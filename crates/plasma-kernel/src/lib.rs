@@ -1356,6 +1356,11 @@ impl Kernel {
                 && tx.try_send(ev.clone()).is_err()
             {
                 self.inner.drops.fetch_add(1, Ordering::Relaxed);
+                self.live(
+                    sid,
+                    kind::HOOK_SKIPPED,
+                    json!({ "method": method, "actor": h.actor(), "reason": "queue full" }),
+                );
             }
         }
         self.live(sid, method, ev.params());

@@ -113,6 +113,34 @@ fn failed_deliveries_in_a_row_grow_one_line() -> Test {
 }
 
 #[test]
+fn failed_deliveries_of_different_methods_stay_separate_lines() -> Test {
+    let mut state = ready();
+    for (i, method) in ["tool.finished", "model.finished", "model.finished"]
+        .into_iter()
+        .enumerate()
+    {
+        send_json(
+            &mut state,
+            &format!("m{i}"),
+            "session.hook.skipped",
+            1500.0 + i as f64,
+            json!({ "sessionID": "ses_1", "actor": "audit", "method": method, "reason": "queue full" }),
+        )?;
+    }
+    let n = hooks(&state);
+    assert_eq!(n.len(), 2);
+    assert_eq!(n[0].method, "tool.finished");
+    assert_eq!(
+        n[1].effect,
+        HookEffect::Failed {
+            reason: "queue full".into(),
+            count: 2
+        }
+    );
+    Ok(())
+}
+
+#[test]
 fn history_shows_decisions_and_plain_synthetics_stay_plain() -> Test {
     let mut state = ready();
     let aclp: SessionMessage = serde_json::from_value(

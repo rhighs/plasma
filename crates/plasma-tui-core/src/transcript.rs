@@ -1379,6 +1379,7 @@ impl Transcript {
             && let MessageKind::Hook(note) = &mut last.kind
             && let HookEffect::Failed { reason: r, count } = &mut note.effect
             && note.actor == actor
+            && note.method == method
         {
             *count += 1;
             *r = reason.to_string();

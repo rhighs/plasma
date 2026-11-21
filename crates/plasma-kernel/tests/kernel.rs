@@ -1251,6 +1251,49 @@ async fn an_aclp_notification_counts_delivered_only_when_the_endpoint_accepts_it
 }
 
 #[tokio::test]
+async fn a_full_aclp_notification_queue_reports_the_drop_and_the_turn_goes_on() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("one")]).await?;
+    let stall = TcpListener::bind("127.0.0.1:0").await?;
+    let stall_url = format!("http://{}/events", stall.local_addr()?);
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((s, _)) = stall.accept().await {
+            held.push(s);
+        }
+    });
+    let mut c = cfg(&e.data, &url);
+    c.hook_queue = 1;
+    c.aclp.push(Binding {
+        deadline_ms: 60_000,
+        ..Binding::new(
+            "slow",
+            &[
+                "session.started",
+                "run.started",
+                "run.finished",
+                "model.finished",
+            ],
+            &stall_url,
+            Delivery::Notification,
+        )
+    });
+    let (k, sid, mut rx) = open(&e, c).await?;
+    let mut skips = k.subscribe();
+    turn(&k, &mut rx, &sid, "r1", "one").await?;
+    match until(&mut skips, kind::HOOK_SKIPPED).await? {
+        Signal::Live { data, .. } => {
+            assert_eq!(data["actor"], "slow");
+            assert_eq!(data["reason"], "queue full");
+            assert!(data["method"].is_string(), "{data}");
+        }
+        Signal::Durable(_) => return Err("skip must be live".into()),
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_hook_past_its_deadline_is_skipped_without_a_decision() -> Test {
     let e = env()?;
     std::fs::write(e.work.join("a.txt"), "hello\n")?;
