@@ -958,7 +958,9 @@ impl Kernel {
             let read_only = self.cascade_child(sid)?;
             let exec = async |c: &Call, input: &Value| -> Result<(Value, ToolRes)> {
                 let mut input = input.clone();
-                let res = if read_only && !crate::cascade::allowed(&c.name) {
+                let res = if cancel.is_cancelled() {
+                    Err(plasma_tools::Error::Cancelled)
+                } else if read_only && !crate::cascade::allowed(&c.name) {
                     Err(plasma_tools::Error::Denied(
                         "Cascade agents are read-only".into(),
                     ))

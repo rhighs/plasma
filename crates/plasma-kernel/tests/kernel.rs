@@ -2224,6 +2224,65 @@ async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn interrupting_a_fan_out_starts_no_further_children() -> Test {
+    const CALLS: usize = 50;
+    const OPEN: usize = 10;
+
+    let e = env()?;
+    let ids: Vec<String> = (0..CALLS).map(|i| format!("call_{i}")).collect();
+    let fan: Vec<(&str, &str, Value)> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let args = json!({
+                "description": format!("child {i}"),
+                "prompt": format!("work {i}"),
+                "run_in_background": false,
+            });
+            (id.as_str(), "agent", args)
+        })
+        .collect();
+    let mut scripts = vec![calls(&fan)];
+    scripts.extend((0..CALLS).map(|_| hang(&[])));
+    let (url, bodies) = serve(scripts).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "delegate").await?;
+    bodies_len(&bodies, 1 + OPEN).await?;
+    assert!(k.interrupt(&sid));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    let r = k.reader().await?;
+    let tasks = k.tasks(&sid).await?;
+    assert_eq!(tasks.len(), OPEN);
+    assert!(tasks.iter().all(|t| t.status == "cancelled"));
+    let children = r
+        .sessions()?
+        .val
+        .iter()
+        .filter(|s| s.parent_id.as_deref() == Some(sid.as_str()))
+        .count();
+    assert_eq!(children, OPEN);
+    assert_eq!(bodies_of(&bodies)?.len(), 1 + OPEN);
+    let parts: Vec<Value> = r
+        .messages(&sid)?
+        .val
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "tool" && p.data["name"] == "agent")
+        .map(|p| p.data.clone())
+        .collect();
+    assert_eq!(parts.len(), CALLS);
+    assert!(
+        parts
+            .iter()
+            .all(|p| p["status"] == "error" && p["output"] == "interrupted"),
+        "every call ends interrupted"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
 async fn restart_resumes_subagent(background: bool, bus: Option<usize>) -> Test {
     let e = env()?;
     let (url, _) = serve(vec![agent_call(background), hang(&[]), hang(&[])]).await?;
