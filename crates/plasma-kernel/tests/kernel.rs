@@ -6434,7 +6434,7 @@ async fn a_failed_skill_substitution_stops_later_commands_and_the_model() -> Tes
         &e,
         &[(
             "ship",
-            "Ship !`printf partial; exit 3` then !`touch should-not-exist`.",
+            "Ship !`printf '%s-%s' secret output; exit 3` then !`touch should-not-exist`.",
         )],
     )?;
     let (url, bodies) = serve(Vec::new()).await?;
@@ -6445,8 +6445,17 @@ async fn a_failed_skill_substitution_stops_later_commands_and_the_model() -> Tes
     let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     assert_eq!(done.data["reason"], "failed");
     let error = done.data["error"].as_str().unwrap_or_default();
-    assert!(error.contains("partial"), "{error}");
+    assert!(
+        !error.contains("secret-output"),
+        "the command's output reaches the public failure: {error}"
+    );
     assert!(error.contains("Exit code: 3"), "{error}");
+    assert!(
+        events(&k, &sid)
+            .await?
+            .iter()
+            .all(|e| !e.data.to_string().contains("secret-output"))
+    );
     assert!(!e.work.join("should-not-exist").exists());
     assert!(bodies_of(&bodies)?.is_empty());
     k.shutdown().await;

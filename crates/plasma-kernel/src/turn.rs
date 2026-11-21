@@ -2088,14 +2088,26 @@ const NOT_ALLOWED: &str = "not allowed, and a skill's inline command never asks:
 
 /// The output of an inline command of a skill. It must exit 0, or 1 for a
 /// command that uses 1 for "nothing found"; anything else, a refusal or a
-/// timeout fails the whole skill.
+/// timeout fails the whole skill. The failure is public, so it names the exit
+/// status and never the command's output.
 fn skill_output(cmd: &str, res: ToolRes) -> std::result::Result<String, String> {
     let failed = |why: &str| format!("Shell command failed for pattern !`{cmd}`: {why}");
-    let o = res.map_err(|e| failed(&e.to_string()))?;
+    let o = res.map_err(|e| match e {
+        plasma_tools::Error::Timeout(d, _) => {
+            failed(&format!("timed out after {}ms", d.as_millis()))
+        }
+        e => failed(&e.to_string()),
+    })?;
     match o.exit {
         Some(0) => Ok(command_output(&o.text)),
         Some(1) if finds_nothing(cmd) => Ok(command_output(&o.text)),
-        _ => Err(failed(&o.text)),
+        _ => Err(failed(
+            o.text
+                .rsplit('\n')
+                .next()
+                .filter(|l| l.starts_with("Exit code: "))
+                .unwrap_or("Exit code: unknown"),
+        )),
     }
 }
 
