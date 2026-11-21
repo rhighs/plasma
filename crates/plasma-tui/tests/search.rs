@@ -79,7 +79,7 @@ fn search_reads_folded_tool_output_without_mutating_the_transcript()
     Ok(())
 }
 
-fn spans_of<'a>(shown: &'a overlays::OverlayView) -> Vec<(&'a str, ratatui::style::Style)> {
+fn spans_of(shown: &overlays::OverlayView) -> Vec<(&str, ratatui::style::Style)> {
     shown
         .lines
         .iter()
