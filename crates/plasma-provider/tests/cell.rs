@@ -58,6 +58,26 @@ price = { input = 0.2, output = 0.6 }
     Ok(())
 }
 
+#[test]
+fn openai_context_windows_follow_the_models_guide() -> Test {
+    let cell = builtins()
+        .into_iter()
+        .find(|c| c.name == "openai")
+        .ok_or("openai")?;
+    for (model, context) in [
+        ("gpt-5.2", 400_000),
+        ("gpt-5.4", 1_050_000),
+        ("gpt-5.4-mini", 400_000),
+        ("gpt-5.4-nano", 400_000),
+        ("gpt-5.5", 1_050_000),
+        ("gpt-5.6-sol", 1_050_000),
+        ("gpt-6.2-astra", 1_050_000),
+    ] {
+        assert_eq!(cell.spec(model).context, Some(context), "{model}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn key_resolution() -> Test {
     let http = http_client()?;

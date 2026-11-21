@@ -115,8 +115,8 @@ pub struct Spec {
 struct Known(&'static str, u32, u32);
 
 /// Prefix-matched, most specific first. Anthropic: platform.claude.com
-/// models overview; OpenAI: the models guide. Reasoning levels are in
-/// `effort::FAMILIES`.
+/// models overview; OpenAI: developers.openai.com/api/docs/models, read
+/// 2026-11-21. Reasoning levels are in `effort::FAMILIES`.
 const ANTHROPIC: &[Known] = &[
     Known("claude-opus-4-5", 64_000, 200_000),
     Known("claude-sonnet-4-5", 64_000, 200_000),
@@ -137,6 +137,11 @@ const ANTHROPIC: &[Known] = &[
 
 const OPENAI: &[Known] = &[
     Known("gpt-6", 128_000, 1_050_000),
+    Known("gpt-5.4-mini", 128_000, 400_000),
+    Known("gpt-5.4-nano", 128_000, 400_000),
+    Known("gpt-5.4", 128_000, 1_050_000),
+    Known("gpt-5.5", 128_000, 1_050_000),
+    Known("gpt-5.6", 128_000, 1_050_000),
     Known("gpt-5", 128_000, 400_000),
 ];
 
