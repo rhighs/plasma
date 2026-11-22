@@ -147,9 +147,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 
 ## Platforms
 
-- macOS: launchd service, `vm_stat` memory stats.
-- Linux: systemd user unit, XDG paths, `/proc/meminfo` stats. The full workspace test suite passes in a `rust:1.93.1` arm64 container.
-- Development on a Mac: `script/linux-test [cargo test args]` builds `plasma-cli` and `plasma-tui` and runs the workspace tests in Docker as a non-root user (root bypasses file modes, so permission tests need it). It mounts the worktree at `/src` and keeps the Linux target dir and cargo registry in the named volumes `plasma-linux-target` and `plasma-linux-cargo`. Arguments pass through, so `script/linux-test -p plasma-kernel` runs one crate. The image comes from `script/linux.Dockerfile`.
+Linux, macOS and Windows differences, and how to test Linux from a Mac, are in [platforms](platforms.md).
 
 ## System stats (Rust TUI)
 

@@ -18,6 +18,14 @@ Plasma builds and runs on Linux, macOS and Windows (x86_64-pc-windows-msvc). Ter
 | TUI CPU and RAM readout | yes | yes | `?` (disk only) |
 | Install | `install.sh` | `install.sh` | `install.ps1` |
 
+## Linux
+
+The full workspace test suite passes on Linux. To run it from a Mac, `script/linux-test [cargo test args]` builds `plasma-cli` and `plasma-tui` and runs the workspace tests in Docker (`rust:1.93.1`, image from `script/linux.Dockerfile`) as a non-root user, because root bypasses file modes and the permission tests need them. It mounts the worktree at `/src` and keeps the Linux target dir and cargo registry in the named volumes `plasma-linux-target` and `plasma-linux-cargo`. Arguments pass through, so `script/linux-test -p plasma-kernel` runs one crate.
+
+## macOS
+
+Directory walks rooted at or above your home skip `~/Library`, so Plasma does not read other apps' data and macOS does not ask "plasma would like to access data from other apps". `install.sh` signs both binaries with a fixed identifier; run `script/codesign-setup` once for a stable identity so macOS remembers permissions across reinstalls. See [troubleshooting](troubleshooting.md).
+
 ## Windows
 
 Windows support is compile- and clippy-checked from macOS with `cargo xwin`; the Windows runtime has not been exercised.
