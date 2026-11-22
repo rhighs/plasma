@@ -61,7 +61,7 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 
 | Key | Action |
 |---|---|
-| `enter` | Submit the draft. On an empty draft, open the progress view of the run the newest tool row started with the `workflow` tool, else the newest child session. |
+| `enter` | Submit the draft. On an empty draft, open the newest child session. |
 | `alt+enter`, `ctrl+j` | Insert a newline. `shift+enter` too, where the terminal reports it apart from `enter`. |
 | `ctrl+c` | Clear the draft without interrupting or quitting, even while a turn is running. |
 | `ctrl+u` | Clear the draft. |
@@ -94,7 +94,7 @@ A stop cancels the task on the server. The row reads from the task's own state: 
 
 The whole word `cascade`, in any case, draws as a rainbow, one hue per letter, in the composer as you type and in your prompt rows. It means the turn is opted in to model-written workflows (see [workflows](workflows.md#cascade)); `cascading` and `cascade_x` do not match. Truecolor uses a smooth hue ramp, 256 and 16 colours the nearest palette entries, and `NO_COLOR` bold and underline.
 
-A `workflow` tool call asks first: the ask lists the workflow's name, description, phases, path and script hash on their own rows. The call's row shows the run's name and id; `enter` on an empty draft opens its progress view. When the run ends or a restart pauses it, a one-row note follows, such as `cascade · review finished · 4/4 agents · $0.31`.
+A `workflow` tool call asks first: the ask lists the workflow's name, description, phases, path and script hash on their own rows. The call's row shows the run's name and id; a click on the row opens its progress view; `ctrl+w` and `/workflows` reach the same view (transcript rows have no keyboard selection). When the run ends or a restart pauses it, a one-row note follows, such as `cascade · review finished · 4/4 agents · $0.31`.
 
 ## Prompt delivery
 

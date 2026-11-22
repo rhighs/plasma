@@ -181,18 +181,17 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
     rows
 }
 
-/// The run id of the newest `workflow` call, when it is in the last tool run.
-pub fn newest_workflow_run(state: &AppState) -> Option<String> {
+/// The run a `workflow` call started, by call id: a click on its row opens
+/// the run's progress view.
+pub fn workflow_run_of_call(state: &AppState, call_id: &str) -> Option<String> {
     let blocks = state.blocks();
-    let run = blocks.iter().rev().find_map(|block| match &block.kind {
-        BlockKind::ToolRun(run) => Some(run),
+    let call = blocks.iter().find_map(|block| match &block.kind {
+        BlockKind::ToolRun(run) => run
+            .calls
+            .iter()
+            .find(|call| call.id == call_id && call.name == "workflow"),
         _ => None,
     })?;
-    let call = run
-        .calls
-        .iter()
-        .rev()
-        .find(|call| call.name == "workflow")?;
     plasma_tui_core::transcript::workflow_run(call.output.as_deref()?).map(|(_, id)| id)
 }
 

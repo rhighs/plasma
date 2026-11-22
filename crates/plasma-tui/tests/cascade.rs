@@ -271,6 +271,26 @@ fn the_workflow_call_row_names_the_run_and_its_id() {
 }
 
 #[test]
+fn the_workflow_row_is_a_click_target_that_names_its_call() {
+    let out = r#"{"run_id":"wfr_9","name":"audit-auth"}"#;
+    let mut r = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Ascii));
+    let b = block(BlockKind::ToolRun(ToolRunBlock {
+        calls: vec![call(out)],
+        live: false,
+        complete: true,
+        started: Some(0.0),
+        completed: Some(1.0),
+    }));
+    let items = [plasma_tui::transcript::Item::Block(&b)];
+    let total = r.measure(&items, 1000.0, 80);
+    let targets = r.targets(&items, 0..total);
+    assert!(
+        matches!(&targets[0], Some(plasma_tui::transcript::Fold::Call(id)) if id == "call_1"),
+        "{targets:?}"
+    );
+}
+
+#[test]
 fn the_run_ref_comes_from_the_tool_output() {
     let out = r#"{"run_id":"wfr_9","name":"audit-auth"}"#;
     assert_eq!(

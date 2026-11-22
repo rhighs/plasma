@@ -1564,14 +1564,6 @@ impl Runtime {
                 self.dirty = true;
             }
             Action::OpenChild | Action::OverlayAccept => {
-                if action == Action::OpenChild
-                    && self.view.agent_focus.is_none()
-                    && let Some(run_id) = transcript::newest_workflow_run(&self.state)
-                {
-                    self.push(Overlay::Workflows);
-                    self.send(Msg::WorkflowOpen { run_id });
-                    return;
-                }
                 // The runtime owns these drill-downs so Escape returns to the parent.
                 if let Some(target) = self.view.agent_open_target(&self.state, &action) {
                     if let Some(session_id) = target {
@@ -1910,6 +1902,13 @@ impl Runtime {
         else {
             return;
         };
+        if let Fold::Call(id) = &fold
+            && let Some(run_id) = transcript::workflow_run_of_call(&self.state, id)
+        {
+            self.push(Overlay::Workflows);
+            self.send(Msg::WorkflowOpen { run_id });
+            return;
+        }
         let now = self.state.connection.now();
         toggle_fold(
             &mut self.renderer,
