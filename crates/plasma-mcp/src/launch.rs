@@ -123,10 +123,9 @@ mod tests {
             resolve("npx.cmd", &path, ext),
             Some(Resolved::Shim(_))
         ));
-        assert!(matches!(
-            resolve("node", &path, ext),
-            Some(Resolved::Exe(_))
-        ));
+        assert!(
+            matches!(resolve("node", &path, ext), Some(Resolved::Exe(p)) if p == b.path().join("node.exe"))
+        );
         assert!(
             matches!(resolve("tool", &path, ext), Some(Resolved::Shim(p)) if p == a.path().join("tool.bat"))
         );
