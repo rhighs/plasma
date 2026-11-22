@@ -130,6 +130,48 @@ fn the_docs_name_only_screen_commands_that_exist() {
     }
 }
 
+/// The prose line closing each table restates its size. A row added without
+/// updating that line is drift.
+#[track_caller]
+fn stated_count(heading: &str) -> usize {
+    let mut lines = MANIFEST.lines().skip_while(|line| line.trim() != heading);
+    assert!(
+        lines.next().is_some(),
+        "manifest is missing the section {heading}"
+    );
+    lines
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| {
+            let rest = line
+                .trim()
+                .strip_prefix("Kept: ")
+                .or_else(|| line.trim().strip_prefix("Deferred: "))?;
+            rest.split_whitespace()
+                .next()?
+                .parse::<usize>()
+                .ok()
+        })
+        .next()
+        .unwrap_or_else(|| panic!("the {heading} table states no count"))
+}
+
+#[test]
+fn the_stated_counts_match_the_tables() {
+    for heading in [
+        "## Kept HTTP operations",
+        "## Deferred HTTP operations",
+        "## Kept events",
+        "## Kept TUI commands",
+        "## Deferred TUI commands",
+    ] {
+        assert_eq!(
+            stated_count(heading),
+            section(heading).len(),
+            "the count stated after the {heading} table is stale"
+        );
+    }
+}
+
 #[test]
 fn every_reducer_event_is_kept() {
     let kept: BTreeSet<&str> = section("## Kept events").into_iter().collect();
