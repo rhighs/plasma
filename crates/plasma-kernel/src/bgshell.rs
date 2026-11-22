@@ -57,13 +57,7 @@ impl Kernel {
     /// Registers the task, then launches under the runs lock, so a delete or
     /// interrupt either sweeps the task or stops the launch. An operator
     /// command ends its turn, so it also takes the turn's token.
-    async fn start_shell_bg(
-        &self,
-        sid: &str,
-        input: Value,
-        ctx: &Ctx,
-        mode: Launch,
-    ) -> ToolResult {
+    async fn start_shell_bg(&self, sid: &str, input: Value, ctx: &Ctx, mode: Launch) -> ToolResult {
         let token = CancellationToken::new();
         let mut task = self.shell_task(sid, &input);
         let path = std::path::PathBuf::from(task.log.as_deref().unwrap_or_default());
@@ -277,7 +271,7 @@ mod tests {
             let detached = detached.clone();
             Box::new(move || {
                 k.track(&task, &detached);
-                assert!(k.detach_shell(&sid, true, || Ok(())).is_ok());
+                assert!(k.detach_shell(&sid, Launch::Handoff, || Ok(())).is_ok());
             })
         };
         // Complete registration and handoff at the point where deletion used to
@@ -335,7 +329,7 @@ mod tests {
         k.track(&task, &detached);
         assert!(!detached.is_cancelled(), "registration missed the sweep");
         let mut spawned = false;
-        let result = k.detach_shell(&sid, true, || {
+        let result = k.detach_shell(&sid, Launch::Handoff, || {
             spawned = true;
             Ok(())
         });
@@ -435,13 +429,14 @@ mod tests {
         );
 
         // A failed launch must not consume the turn's ability to interrupt.
-        let failure =
-            k.detach_shell::<()>(sid, true, || Err(ToolError::Failed("spawn failed".into())));
+        let failure = k.detach_shell::<()>(sid, Launch::Handoff, || {
+            Err(ToolError::Failed("spawn failed".into()))
+        });
         assert!(matches!(failure, Err(ToolError::Failed(_))));
         assert!(k.interrupt(sid));
         assert!(token.is_cancelled());
         let mut spawned = false;
-        let res = k.detach_shell::<()>(sid, true, || {
+        let res = k.detach_shell::<()>(sid, Launch::Handoff, || {
             spawned = true;
             Ok(())
         });

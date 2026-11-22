@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use plasma_workflow::worktree::{create, remove_run, settle};
+use plasma_workflow::worktree::{Settled, create, remove_run, settle};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
