@@ -145,6 +145,12 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 - The server's blocking reads hold at most 8 connections at once. After an `accept` error, such as running out of file descriptors, it waits 10 ms, doubling to 1 s, and logs only the first error of a burst and its recovery.
 - `plasma serve [--port n]`, `plasma stop`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics.
 
+## Platforms
+
+- macOS: launchd service, `vm_stat` memory stats.
+- Linux: systemd user unit, XDG paths, `/proc/meminfo` stats. The full workspace test suite passes in a `rust:1.93.1` arm64 container.
+- Development on a Mac: `script/linux-test [cargo test args]` builds `plasma-cli` and `plasma-tui` and runs the workspace tests in Docker as a non-root user (root bypasses file modes, so permission tests need it). It mounts the worktree at `/src` and keeps the Linux target dir and cargo registry in the named volumes `plasma-linux-target` and `plasma-linux-cargo`. Arguments pass through, so `script/linux-test -p plasma-kernel` runs one crate. The image comes from `script/linux.Dockerfile`.
+
 ## System stats (Rust TUI)
 
 The status bar reserves low-priority, right-aligned space for host-wide CPU and RAM
