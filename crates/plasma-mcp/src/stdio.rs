@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -40,9 +40,15 @@ impl Link {
         cwd: &Path,
         changed: mpsc::UnboundedSender<()>,
     ) -> Result<Self, Fail> {
-        let mut cmd = Command::new(command);
-        cmd.args(args)
-            .envs(env.iter().map(|(k, v)| (k, v)))
+        #[cfg(windows)]
+        let mut cmd = crate::launch::command(command, args, env).map_err(Fail::Closed)?;
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = tokio::process::Command::new(command);
+            c.args(args);
+            c
+        };
+        cmd.envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

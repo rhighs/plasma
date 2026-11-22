@@ -17,6 +17,8 @@ mod config;
 #[cfg(test)]
 mod disconnect_tests;
 mod http;
+#[cfg(any(windows, test))]
+mod launch;
 mod oauth;
 mod rpc;
 mod stdio;

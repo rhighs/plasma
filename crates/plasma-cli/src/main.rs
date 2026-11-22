@@ -34,6 +34,7 @@ mod otlp;
 mod paint;
 mod profile;
 mod run;
+mod secret;
 mod service;
 mod stem;
 mod update;
@@ -1219,7 +1220,7 @@ async fn login(sub: Option<&str>) -> Result<u8, String> {
 }
 
 async fn login_key(cell: &str) -> Result<u8, String> {
-    let key = read_secret(&format!("{cell} API key: "))?;
+    let key = secret::read_secret(&format!("{cell} API key: "))?;
     if key.is_empty() {
         return Err("no key given".into());
     }
@@ -1235,31 +1236,6 @@ async fn login_key(cell: &str) -> Result<u8, String> {
         .map_err(|e| e.to_string())?;
     println!("logged in to {cell}");
     Ok(0)
-}
-
-/// A line from stdin; typed without echo when stdin is a terminal.
-fn read_secret(label: &str) -> Result<String, String> {
-    use std::io::{BufRead, IsTerminal, Write};
-    let tty = std::io::stdin().is_terminal();
-    let stty = |arg: &str| {
-        let _ = std::process::Command::new("stty")
-            .arg(arg)
-            .stdin(std::process::Stdio::inherit())
-            .status();
-    };
-    if tty {
-        eprint!("{label}");
-        let _ = std::io::stderr().flush();
-        stty("-echo");
-    }
-    let mut line = String::new();
-    let res = std::io::stdin().lock().read_line(&mut line);
-    if tty {
-        stty("echo");
-        eprintln!();
-    }
-    res.map_err(|e| format!("cannot read the key: {e}"))?;
-    Ok(line.trim().to_owned())
 }
 
 fn logout(sub: Option<&str>) -> Result<u8, String> {

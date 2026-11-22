@@ -1,0 +1,107 @@
+use std::io::{self, BufRead, IsTerminal, Write};
+
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::terminal;
+
+struct Raw;
+
+impl Raw {
+    fn on() -> io::Result<Self> {
+        terminal::enable_raw_mode()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for Raw {
+    fn drop(&mut self) {
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
+pub(crate) fn read_secret(label: &str) -> Result<String, String> {
+    if !io::stdin().is_terminal() {
+        let mut line = String::new();
+        io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .map_err(|e| format!("cannot read the key: {e}"))?;
+        return Ok(line.trim().to_owned());
+    }
+    eprint!("{label}");
+    let _ = io::stderr().flush();
+    let res = {
+        let _raw = Raw::on().map_err(|e| format!("cannot read the key: {e}"))?;
+        collect(event::read)
+    };
+    eprintln!();
+    res
+}
+
+fn collect(mut next: impl FnMut() -> io::Result<Event>) -> Result<String, String> {
+    let mut key = String::new();
+    loop {
+        let ev = next().map_err(|e| format!("cannot read the key: {e}"))?;
+        let Event::Key(KeyEvent {
+            code,
+            modifiers,
+            kind,
+            ..
+        }) = ev
+        else {
+            continue;
+        };
+        if kind == KeyEventKind::Release {
+            continue;
+        }
+        let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+        match code {
+            KeyCode::Enter => return Ok(key.trim().to_owned()),
+            KeyCode::Char('c' | 'd') if ctrl => return Err("cancelled".into()),
+            KeyCode::Esc => return Err("cancelled".into()),
+            KeyCode::Backspace => {
+                key.pop();
+            }
+            KeyCode::Char(c) if !ctrl => key.push(c),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: KeyCode, m: KeyModifiers) -> Event {
+        Event::Key(KeyEvent::new(code, m))
+    }
+
+    fn run(evs: Vec<Event>) -> Result<String, String> {
+        let mut it = evs.into_iter();
+        collect(|| {
+            it.next()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))
+        })
+    }
+
+    #[test]
+    fn collects_pasted_and_edited_keys() {
+        let n = KeyModifiers::NONE;
+        let mut evs: Vec<Event> = "sk-abx".chars().map(|c| key(KeyCode::Char(c), n)).collect();
+        evs.push(key(KeyCode::Backspace, n));
+        evs.push(Event::Key(KeyEvent::new_with_kind(
+            KeyCode::Char('z'),
+            n,
+            KeyEventKind::Release,
+        )));
+        evs.push(key(KeyCode::Char('1'), n));
+        evs.push(key(KeyCode::Enter, n));
+        assert_eq!(run(evs), Ok("sk-ab1".into()));
+    }
+
+    #[test]
+    fn ctrl_c_cancels_and_eof_errors() {
+        let c = key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(run(vec![c]), Err("cancelled".into()));
+        assert!(run(vec![]).is_err());
+    }
+}
