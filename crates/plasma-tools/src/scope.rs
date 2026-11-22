@@ -12,7 +12,11 @@ pub fn walk_allows(
     home: Option<&Path>,
 ) -> impl Fn(&Path) -> bool + Send + Sync + 'static {
     let lib = home
-        .map(|h| h.join("Library"))
+        .map(|h| {
+            h.canonicalize()
+                .unwrap_or_else(|_| h.to_path_buf())
+                .join("Library")
+        })
         .filter(|l| l != root && l.starts_with(root));
     move |p| lib.as_deref() != Some(p)
 }
