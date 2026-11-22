@@ -112,10 +112,11 @@ fn render(
     let mut question_rows = head..head;
     let mut focus_rows = head..head;
     if let Some(field) = fields.get(focus) {
+        let label = field_label(field);
         let question = match field_description(field) {
             Some(description) => description.to_string(),
-            None if fields.len() == 1 => form.title.clone(),
-            None => field_label(field),
+            None if fields.len() == 1 && label == field.key() => form.title.clone(),
+            None => label,
         };
         lines.extend(wrap_spans(
             &[Span::styled(

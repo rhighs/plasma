@@ -203,6 +203,44 @@ fn a_multi_question_form_names_each_question_once() -> Test {
     Ok(())
 }
 
+fn question_form(titles: &[&str]) -> Result<plasma_tui_core::Requests, Box<dyn Error>> {
+    let fields: Vec<_> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| serde_json::json!({ "type": "string", "key": format!("q{i}"), "title": t, "custom": true }))
+        .collect();
+    let mut requests = plasma_tui_core::Requests::default();
+    requests.queue_form(serde_json::from_value(serde_json::json!({
+        "id": "frm_q", "sessionID": "ses_1", "title": "Question",
+        "metadata": { "kind": "question" }, "fields": fields
+    }))?);
+    Ok(requests)
+}
+
+#[test]
+fn a_single_question_shows_its_text_once() -> Test {
+    let q = "Which database should the migration target, and should it keep the legacy schema?";
+    let requests = question_form(&[q])?;
+    let scope = ["ses_1".to_string()];
+    let rendered = text(&request_zone(&requests, &scope, 40, theme()));
+    let flat = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(flat.matches(q).count(), 1, "{rendered}");
+    assert!(!rendered.contains('…'), "{rendered}");
+    Ok(())
+}
+
+#[test]
+fn several_questions_show_the_focused_text_once() -> Test {
+    let q0 = "Which color should the header use for the new release banner?";
+    let requests = question_form(&[q0, "What label?"])?;
+    let scope = ["ses_1".to_string()];
+    let rendered = text(&request_zone(&requests, &scope, 40, theme()));
+    let flat = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(flat.matches(q0).count(), 1, "{rendered}");
+    assert_eq!(rendered.matches("What label?").count(), 0, "{rendered}");
+    Ok(())
+}
+
 #[test]
 fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
     let map = KeyMap::default();
