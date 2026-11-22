@@ -439,9 +439,7 @@ fn groups(
             line_start,
             (cursor, caret),
             selection,
-            &cmds,
-            &pastes,
-            &keys,
+            (&cmds, &pastes, &keys),
             theme,
         );
         let mut wrapped = wrap_spans(&spans, available);
@@ -765,14 +763,18 @@ pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
     out
 }
 
+type Marks<'a> = (
+    &'a [(usize, usize)],
+    &'a [(usize, usize)],
+    &'a [(usize, usize)],
+);
+
 fn line_spans(
     line: &[char],
     offset: usize,
     (cursor, caret): (usize, bool),
     selection: Option<(usize, usize)>,
-    cmds: &[(usize, usize)],
-    pastes: &[(usize, usize)],
-    keys: &[(usize, usize)],
+    (cmds, pastes, keys): Marks<'_>,
     theme: Theme,
 ) -> Vec<Span<'static>> {
     let text: String = line.iter().collect();

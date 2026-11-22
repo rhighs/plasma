@@ -183,7 +183,7 @@ fn run_row(history: &[Event], status: &str) -> Option<String> {
     let cost: f64 = history
         .iter()
         .filter_map(|e| e.data.pointer("/usage/cost")?.as_f64())
-        .sum();
+        .fold(0.0, |a, c| a + c);
     let verb = if status == "completed" {
         "finished"
     } else {
