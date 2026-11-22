@@ -42,4 +42,14 @@ mod tests {
         assert!(!skips(&home.join("src")));
         assert!(walk_allows(home, None)(&lib));
     }
+
+    #[test]
+    fn a_missing_home_or_root_never_fails() {
+        let gone = Path::new("/nonexistent-plasma-home");
+        assert!(!walk_allows(gone, Some(gone))(&gone.join("Library")));
+        assert!(walk_allows(
+            Path::new("/nonexistent-plasma-root"),
+            Some(gone)
+        )(&gone.join("Library")));
+    }
 }
