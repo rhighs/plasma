@@ -2045,6 +2045,7 @@ dependencies = [
  "plasma-protocol",
  "plasma-provider",
  "plasma-store",
+ "plasma-tools",
  "plasma-workflow",
  "reqwest",
  "rusqlite",

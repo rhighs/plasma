@@ -9,6 +9,7 @@ use serde_json::json;
 
 use crate::fs::resolve;
 use crate::permission::check;
+use crate::scope;
 use crate::{Action, Ctx, Error, Output, Rules};
 
 const MAX_HITS: usize = 100;
@@ -36,10 +37,15 @@ pub(crate) struct GlobArgs {
 }
 
 pub(crate) async fn glob(args: GlobArgs, ctx: &Ctx) -> Result<Output, Error> {
-    glob_within(args, ctx, WALK_WAIT).await
+    glob_within(args, ctx, WALK_WAIT, scope::home()).await
 }
 
-async fn glob_within(args: GlobArgs, ctx: &Ctx, wait: Duration) -> Result<Output, Error> {
+async fn glob_within(
+    args: GlobArgs,
+    ctx: &Ctx,
+    wait: Duration,
+    home: Option<PathBuf>,
+) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
     check(ctx, "glob", &t.subject, t.outside).await?;
     let matcher = matcher(&args.pattern, true)?;
@@ -48,7 +54,7 @@ async fn glob_within(args: GlobArgs, ctx: &Ctx, wait: Duration) -> Result<Output
     log::debug!("glob walk root {}", dir.display());
     let found = Arc::new(Mutex::new((Vec::new(), String::new())));
     let stuck = bounded(&ctx.cancel, wait, found.clone(), move |found| {
-        for entry in walk(&dir) {
+        for entry in walk(&dir, home.as_deref()) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
@@ -88,10 +94,15 @@ pub(crate) struct GrepArgs {
 }
 
 pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
-    grep_within(args, ctx, WALK_WAIT).await
+    grep_within(args, ctx, WALK_WAIT, scope::home()).await
 }
 
-async fn grep_within(args: GrepArgs, ctx: &Ctx, wait: Duration) -> Result<Output, Error> {
+async fn grep_within(
+    args: GrepArgs,
+    ctx: &Ctx,
+    wait: Duration,
+    home: Option<PathBuf>,
+) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
     check(ctx, "grep", &t.subject, t.outside).await?;
     let re = RegexBuilder::new(&args.pattern)
@@ -111,7 +122,7 @@ async fn grep_within(args: GrepArgs, ctx: &Ctx, wait: Duration) -> Result<Output
     let at = Arc::new(Mutex::new(String::new()));
     let walker_at = at.clone();
     spawn(move || {
-        for entry in walk(&dir) {
+        for entry in walk(&dir, home.as_deref()) {
             if tx.is_closed() || cancel.is_cancelled() {
                 return;
             }
@@ -229,12 +240,13 @@ fn matcher(pattern: &str, literal_separator: bool) -> Result<GlobMatcher, Error>
         .compile_matcher())
 }
 
-fn walk(dir: &Path) -> ignore::Walk {
+fn walk(dir: &Path, home: Option<&Path>) -> ignore::Walk {
+    let allows = scope::walk_allows(dir, home);
     ignore::WalkBuilder::new(dir)
         .require_git(false)
         .hidden(false)
         .sort_by_file_name(|a, b| a.cmp(b))
-        .filter_entry(|e| e.file_name() != ".git")
+        .filter_entry(move |e| e.file_name() != ".git" && allows(e.path()))
         .build()
 }
 
@@ -342,6 +354,7 @@ mod tests {
                 serde_json::from_value(json!({ "pattern": "*.txt" }))?,
                 &ctx,
                 wait,
+                None,
             ),
         )
         .await;
@@ -351,6 +364,7 @@ mod tests {
                 serde_json::from_value(json!({ "pattern": "marker" }))?,
                 &ctx,
                 wait,
+                None,
             ),
         )
         .await;
@@ -368,6 +382,71 @@ mod tests {
             assert_eq!(output.metadata["timed_out"], true);
         }
         assert!(took < Duration::from_secs(5), "took {took:?}");
+        Ok(())
+    }
+
+    fn home_ctx(home: &Path) -> Ctx {
+        Ctx {
+            root: home.to_path_buf(),
+            cwd: home.to_path_buf(),
+            rules: Rules::default(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            ask: Arc::new(|_| Box::pin(async { Reply::Allow })),
+            out: None,
+            read: None,
+            web: Arc::default(),
+        }
+    }
+
+    fn fake_home() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+        let home = tempfile::tempdir()?;
+        std::fs::create_dir_all(home.path().join("Library/Containers/x"))?;
+        std::fs::write(home.path().join("Library/Containers/x/file"), "marker\n")?;
+        std::fs::write(home.path().join("normal"), "marker\n")?;
+        Ok(home)
+    }
+
+    #[tokio::test]
+    async fn glob_and_grep_skip_library_from_home_but_not_inside_it() -> R {
+        let home = fake_home()?;
+        let ctx = home_ctx(home.path());
+        let wait = Duration::from_secs(10);
+        let h = Some(home.path().to_path_buf());
+        let globbed = glob_within(
+            serde_json::from_value(json!({ "pattern": "**/*" }))?,
+            &ctx,
+            wait,
+            h.clone(),
+        )
+        .await?;
+        assert!(globbed.text.contains("normal"), "{}", globbed.text);
+        assert!(!globbed.text.contains("Library"), "{}", globbed.text);
+        let grepped = grep_within(
+            serde_json::from_value(json!({ "pattern": "marker" }))?,
+            &ctx,
+            wait,
+            h.clone(),
+        )
+        .await?;
+        assert!(grepped.text.contains("normal"), "{}", grepped.text);
+        assert!(!grepped.text.contains("Library"), "{}", grepped.text);
+        let lib = home.path().join("Library").display().to_string();
+        let globbed = glob_within(
+            serde_json::from_value(json!({ "pattern": "**/*", "path": lib }))?,
+            &ctx,
+            wait,
+            h.clone(),
+        )
+        .await?;
+        assert!(globbed.text.contains("file"), "{}", globbed.text);
+        let grepped = grep_within(
+            serde_json::from_value(json!({ "pattern": "marker", "path": lib }))?,
+            &ctx,
+            wait,
+            h,
+        )
+        .await?;
+        assert!(grepped.text.contains("file"), "{}", grepped.text);
         Ok(())
     }
 }

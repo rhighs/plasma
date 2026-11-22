@@ -8,6 +8,7 @@ mod form;
 mod fs;
 mod html;
 mod permission;
+mod scope;
 mod search;
 mod shell;
 pub mod vcs;
@@ -30,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 pub use flavor::shell_command;
 pub use fs::{Change, restore};
 pub use permission::{Action, Rule, Rules, default_action};
+pub use scope::{home, walk_allows};
 #[doc(hidden)]
 pub use web::Web;
 pub use websearch::{Provider, Search};

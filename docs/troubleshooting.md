@@ -39,6 +39,9 @@ Plasma has no native `bfm` command; BFM runs as an external MCP server configure
 **Where are the logs?**
 The TUI writes `~/.local/share/plasma/log/tui.log`; transcript bodies are left out unless `PLASMA_LOG_TRANSCRIPT=1`.
 
+**macOS asks plasma to access data from other apps.**
+Two causes, both fixed. First, directory walks (glob, grep, `@` completion, stem file watches) that start at your home directory or above no longer enter `~/Library`, where other apps keep their data; a walk started inside `~/Library` still runs because you asked for it. Second, a build signed ad hoc looks like a new app after every reinstall, so an earlier Allow is forgotten. `install.sh` now signs `plasma` and `plasma-tui` on macOS with `PLASMA_CODESIGN_IDENTITY` if set, else the first identity from `security find-identity -v -p codesigning`, else ad hoc. For a stable identity, run `script/codesign-setup` once: it creates a self-signed "Plasma Local Signing" certificate in the login keychain and asks for your password once to trust it for code signing. Then reinstall and click Allow one last time.
+
 ## Server diagnostics
 
 Server diagnostics are off by default. Start a new server with `PLASMA_LOG=info plasma` for lifecycle, retry and provider failure records, or `PLASMA_LOG=debug plasma` for request operations, step and tool timing, provider response status and token counts. Run `plasma stop` first if a server is already running. Foreground `plasma serve` writes diagnostics to stderr; a detached server appends them to `$XDG_DATA_HOME/plasma/log/server.log` (otherwise `~/.local/share/plasma/log/server.log`). The file is mode 0600 and rotates to `server.log.1` at the next detached start after exceeding 5 MiB, not during a run. Service output follows its service manager instead; set `PLASMA_LOG` in the service environment and restart it.

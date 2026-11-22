@@ -55,11 +55,12 @@ const WALK_FILES: usize = 5000;
 const WALK_DEPTH: usize = 8;
 const SKIP: [&str; 4] = [".git", "node_modules", "target", ".venv"];
 
-fn snapshot(dir: &str, patterns: &[String]) -> Option<Snap> {
+fn snapshot(dir: &str, patterns: &[String], home: Option<&Path>) -> Option<Snap> {
     let set = stem::globs(patterns)
         .ok()
         .filter(|_| !patterns.is_empty())?;
     let root = Path::new(dir);
+    let allows = plasma_tools::walk_allows(root, home);
     let mut out = Snap::new();
     let mut todo = vec![(root.to_owned(), 0usize)];
     while let Some((d, depth)) = todo.pop() {
@@ -71,7 +72,7 @@ fn snapshot(dir: &str, patterns: &[String]) -> Option<Snap> {
             let p = e.path();
             if t.is_dir() {
                 let skip = e.file_name().to_str().is_some_and(|n| SKIP.contains(&n));
-                if !skip && depth < WALK_DEPTH {
+                if !skip && depth < WALK_DEPTH && allows(&p) {
                     todo.push((p, depth + 1));
                 }
             } else if t.is_file()
@@ -426,9 +427,10 @@ impl Kernel {
     /// at once. While the stem runs, its own changes become the new baseline.
     async fn stem_triggers(&self, d: &Def, running: bool) -> Option<(&'static str, String)> {
         let (dir, globs, git) = (d.dir.clone(), d.watch.clone(), d.git);
+        let home = plasma_tools::home();
         let (snap, head) = tokio::task::spawn_blocking(move || {
             (
-                snapshot(&dir, &globs),
+                snapshot(&dir, &globs, home.as_deref()),
                 git.then(|| git_head(&dir)).flatten(),
             )
         })
@@ -763,5 +765,28 @@ fn run_check(cmd: &str, dir: &str) -> std::result::Result<String, String> {
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(format!("check failed: {e}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod library_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::snapshot;
+
+    #[test]
+    fn snapshot_skips_library_from_home_but_not_inside_it() {
+        let home = tempfile::tempdir().unwrap();
+        let lib = home.path().join("Library");
+        std::fs::create_dir_all(lib.join("Containers/x")).unwrap();
+        std::fs::write(lib.join("Containers/x/file"), "").unwrap();
+        std::fs::write(home.path().join("normal"), "").unwrap();
+        let all = ["**/*".to_string()];
+        let h = Some(home.path());
+        let snap = snapshot(home.path().to_str().unwrap(), &all, h).unwrap();
+        assert!(snap.contains_key("normal"));
+        assert!(!snap.keys().any(|k| k.starts_with("Library")));
+        let snap = snapshot(lib.to_str().unwrap(), &all, h).unwrap();
+        assert!(snap.contains_key("Containers/x/file"));
     }
 }

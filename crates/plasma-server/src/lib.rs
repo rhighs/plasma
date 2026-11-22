@@ -439,7 +439,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             let query = q.get("query").unwrap_or("").to_owned();
             let limit = limit(q)?.unwrap_or(50);
             let root = d.clone();
-            let data = find(root.into(), query, limit).await;
+            let data = find(root.into(), query, limit, plasma_tools::home()).await;
             Ok(json!({ "location": { "directory": d }, "data": data }))
         }
         "reference.list" => Ok(json!({ "location": { "directory": dir() }, "data": [] })),
@@ -1511,7 +1511,7 @@ async fn vcs_status(dir: &str) -> Vec<Value> {
 /// first. Ignore files are respected. The walk runs on a thread of its own: a
 /// directory whose `open()` never returns costs that thread, and the paths
 /// found by then are what the caller gets.
-async fn find(root: PathBuf, query: String, limit: usize) -> Vec<Value> {
+async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>) -> Vec<Value> {
     log::debug!("fs.find walk root {}", root.display());
     let wait = Duration::from_secs(5);
     let found = Arc::new(Mutex::new((Vec::<(String, bool)>::new(), String::new())));
@@ -1525,7 +1525,9 @@ async fn find(root: PathBuf, query: String, limit: usize) -> Vec<Value> {
                 .chars()
                 .filter(|c| !c.is_whitespace())
                 .collect();
+            let allows = plasma_tools::walk_allows(&walk_root, home.as_deref());
             for e in ignore::WalkBuilder::new(&walk_root)
+                .filter_entry(move |e| allows(e.path()))
                 .build()
                 .flatten()
                 .take(50_000)
@@ -1629,7 +1631,30 @@ mod tests {
 
     use tokio::sync::Semaphore;
 
-    use super::{App, OPERATIONS, Opts, ResponseKind, UNSUPPORTED, accept_wait, method, route};
+    use super::{
+        App, OPERATIONS, Opts, ResponseKind, UNSUPPORTED, accept_wait, find, method, route,
+    };
+
+    #[tokio::test]
+    async fn find_skips_library_from_home_but_not_inside_it() {
+        let home = tempfile::tempdir().unwrap();
+        let lib = home.path().join("Library");
+        std::fs::create_dir_all(lib.join("Containers/x")).unwrap();
+        std::fs::write(lib.join("Containers/x/file"), "").unwrap();
+        std::fs::write(home.path().join("normal"), "").unwrap();
+        let h = Some(home.path().to_path_buf());
+        let paths = |v: Vec<serde_json::Value>| {
+            v.iter()
+                .map(|x| x["path"].to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let out = paths(find(home.path().into(), String::new(), 100, h.clone()).await);
+        assert!(out.contains("normal"), "{out}");
+        assert!(!out.contains("Library"), "{out}");
+        let out = paths(find(lib, String::new(), 100, h).await);
+        assert!(out.contains("file"), "{out}");
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_dropped_request_keeps_its_read_slot_until_the_read_ends() {
