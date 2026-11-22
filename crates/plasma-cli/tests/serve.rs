@@ -1467,7 +1467,7 @@ fn concurrent_shells_start_under_a_low_inherited_descriptor_limit() -> R {
             let (url, password) = (r.url.clone(), r.password.clone());
             let path = format!("/api/session/{id}/shell");
             std::thread::spawn(move || {
-                http(&url, &password, "POST", &path, "{\"command\":\"sleep 2\"}")
+                http(&url, &password, "POST", &path, "{\"command\":\"sleep 3\"}")
                     .map(|(s, _)| s)
                     .map_err(|e| e.to_string())
             })
