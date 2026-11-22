@@ -172,7 +172,7 @@ impl Index {
     pub fn fresh(&self) -> bool {
         !self.stamps.is_empty()
             && self.stamps.iter().all(|(p, s)| match s {
-                Some(PRESENT) => p.exists(),
+                _ if *s == Some(PRESENT) => p.exists(),
                 _ => stamp(p) == *s,
             })
     }
@@ -243,8 +243,8 @@ pub fn index(scan: Scan) -> Index {
 
 /// The skills a session in `dir` sees, found under the `HOME` directory.
 pub fn discover(dir: &Path) -> Scan {
-    match std::env::var_os("HOME") {
-        Some(home) => scan(Path::new(&home), dir),
+    match plasma_store::home_dir() {
+        Some(home) => scan(&home, dir),
         None => Scan::default(),
     }
 }

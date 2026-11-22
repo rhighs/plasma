@@ -1141,17 +1141,24 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .map_or_else(
                 |error| failed(error.to_string()),
                 |attempt| {
-                    let opener = std::env::var("BROWSER").unwrap_or_else(|_| {
+                    let browser = std::env::var("BROWSER").ok();
+                    let opener = browser.clone().unwrap_or_else(|| {
                         if cfg!(target_os = "macos") {
                             "open"
                         } else if cfg!(target_os = "android") {
                             "termux-open-url"
+                        } else if cfg!(windows) {
+                            "rundll32"
                         } else {
                             "xdg-open"
                         }
                         .to_owned()
                     });
-                    let _ = tokio::process::Command::new(opener)
+                    let mut opener = tokio::process::Command::new(opener);
+                    if browser.is_none() && cfg!(windows) {
+                        opener.arg("url.dll,FileProtocolHandler");
+                    }
+                    let _ = opener
                         .arg(&attempt.url)
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())

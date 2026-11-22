@@ -160,21 +160,38 @@ pub fn local_offset() -> i64 {
     {
         return off;
     }
-    let off = std::process::Command::new("date")
-        .arg("+%z")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| {
-            let s = s.trim();
-            let sign = if s.starts_with('-') { -1 } else { 1 };
-            let h: i64 = s.get(1..3)?.parse().ok()?;
-            let m: i64 = s.get(3..5)?.parse().ok()?;
-            Some(sign * (h * 3600 + m * 60))
-        })
-        .unwrap_or(0);
+    let off = system_offset().unwrap_or(0);
     *c = Some((Instant::now(), off));
     off
+}
+
+#[cfg(not(windows))]
+fn system_offset() -> Option<i64> {
+    let out = std::process::Command::new("date")
+        .arg("+%z")
+        .output()
+        .ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let s = text.trim();
+    let sign = if s.starts_with('-') { -1 } else { 1 };
+    let h: i64 = s.get(1..3)?.parse().ok()?;
+    let m: i64 = s.get(3..5)?.parse().ok()?;
+    Some(sign * (h * 3600 + m * 60))
+}
+
+#[cfg(windows)]
+fn system_offset() -> Option<i64> {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "[int][System.TimeZoneInfo]::Local.GetUtcOffset([DateTime]::UtcNow).TotalSeconds",
+        ])
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    String::from_utf8(out.stdout).ok()?.trim().parse().ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,7 +239,7 @@ pub fn valid_name(n: &str) -> bool {
 }
 
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    plasma_store::home_dir()
 }
 
 fn expand(dir: &str) -> Result<String, String> {

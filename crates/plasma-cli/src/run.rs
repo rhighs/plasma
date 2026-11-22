@@ -170,6 +170,14 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+#[cfg(windows)]
+async fn interrupted() -> u8 {
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => 130,
+        Err(_) => std::future::pending().await,
+    }
+}
+
 #[cfg(unix)]
 async fn interrupted() -> u8 {
     use tokio::signal::unix::{SignalKind, signal};
@@ -496,12 +504,6 @@ async fn latest(client: &Client, dir: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no session to continue in {dir}"))
 }
 
-#[cfg(not(unix))]
-pub async fn exec(_: &[String]) -> Result<u8, String> {
-    Err("plasma run needs a Unix server".into())
-}
-
-#[cfg(unix)]
 async fn open(o: &Opts, quiet: bool) -> Result<(Run, mpsc::Receiver<Event>), String> {
     let model = o.model.as_deref().map(model_ref).transpose()?;
     let cwd =
@@ -576,7 +578,6 @@ async fn open(o: &Opts, quiet: bool) -> Result<(Run, mpsc::Receiver<Event>), Str
 
 /// Sends `text` and waits until the session settles; `Some(code)` when the
 /// user interrupted it.
-#[cfg(unix)]
 async fn drive(
     st: &mut Run,
     rx: &mut mpsc::Receiver<Event>,
@@ -631,7 +632,6 @@ async fn drive(
     Ok(code)
 }
 
-#[cfg(unix)]
 pub async fn exec(args: &[String]) -> Result<u8, String> {
     let o = parse(args)?;
     if o.max_chars.is_some() || o.schema.is_some() {
@@ -668,12 +668,6 @@ pub const ASK_USAGE: &str =
 
 const CORRECTIONS: usize = 2;
 
-#[cfg(not(unix))]
-pub async fn ask(_: &[String]) -> Result<u8, String> {
-    Err("plasma ask needs a Unix server".into())
-}
-
-#[cfg(unix)]
 pub async fn ask(args: &[String]) -> Result<u8, String> {
     let mut o = parse(args)?;
     if o.json || o.cont || o.session.is_some() || o.worktree.is_some() {

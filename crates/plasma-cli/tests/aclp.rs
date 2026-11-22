@@ -94,6 +94,7 @@ async fn serve_client(child: &mut tokio::process::Child) -> R<plasma_protocol::C
     Ok(plasma_protocol::Client::new(registration.endpoint(false)?)?)
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remove_only_unregisters_trusted_enabled_entries() -> R {
     use std::os::unix::fs::PermissionsExt;

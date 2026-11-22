@@ -164,10 +164,7 @@ fn slug(s: &str) -> String {
 }
 
 fn shown(p: &Path) -> String {
-    match std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .and_then(|h| p.strip_prefix(h).ok().map(Path::to_owned))
-    {
+    match plasma_store::home_dir().and_then(|h| p.strip_prefix(h).ok().map(Path::to_owned)) {
         Some(rel) => format!("~/{}", rel.display()),
         None => p.display().to_string(),
     }
@@ -175,18 +172,16 @@ fn shown(p: &Path) -> String {
 
 fn private(file: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let err = |e: std::io::Error| format!("{}: {e}", file.display());
     let dir = file.parent().ok_or("no parent directory")?;
     std::fs::create_dir_all(dir).map_err(err)?;
     let tmp = file.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(err)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(&tmp).map_err(err)?;
     f.write_all(text.as_bytes()).map_err(err)?;
     std::fs::rename(&tmp, file).map_err(err)
 }
@@ -494,7 +489,6 @@ pub fn set_enabled(cwd: &Path, trusted: &[PathBuf], name: &str, on: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -537,8 +531,10 @@ mod tests {
             .ok_or("no secret file")??
             .path();
         assert_eq!(std::fs::read_to_string(&secret)?, "Bearer tok-123");
+        #[cfg(unix)]
         assert_eq!(
-            std::fs::metadata(&secret)?.permissions().mode() & 0o777,
+            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&secret)?.permissions())
+                & 0o777,
             0o600
         );
         let all = find(dir.path(), &trusted)?;

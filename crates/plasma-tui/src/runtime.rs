@@ -750,6 +750,7 @@ pub struct Runtime {
     /// `PLASMA_TUI_RELOAD_STATE`: where the active session is recorded for
     /// the CLI's relaunch after an installed replacement.
     reload_file: Option<std::path::PathBuf>,
+    #[cfg_attr(not(unix), allow(dead_code))]
     handshake: Handshake,
     upgrade_tx: UnboundedSender<String>,
     upgrade_rx: UnboundedReceiver<String>,

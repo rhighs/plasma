@@ -9,7 +9,20 @@ pub async fn sample(directory: &Path) -> SystemStats {
     {
         supported::sample(directory).await
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        SystemStats {
+            cpu_percent: None,
+            memory_percent: None,
+            disk_available: fs4::available_space(directory).ok(),
+        }
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        windows
+    )))]
     {
         let _ = directory;
         SystemStats {

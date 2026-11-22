@@ -227,11 +227,17 @@ async fn edit(name: &str) -> Result<u8, String> {
     let s = find(&c, name).await?;
     let editor = std::env::var("VISUAL")
         .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| "vi".to_owned());
-    let st = std::process::Command::new("sh")
-        .args(["-c", "exec $0 \"$1\"", &editor, &s.file])
-        .status()
-        .map_err(|e| e.to_string())?;
+        .unwrap_or_else(|_| if cfg!(windows) { "notepad" } else { "vi" }.to_owned());
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", &editor]);
+        c
+    } else {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", "exec $0 \"$1\"", &editor]);
+        c
+    };
+    let st = cmd.arg(&s.file).status().map_err(|e| e.to_string())?;
     Ok(u8::try_from(st.code().unwrap_or(1)).unwrap_or(1))
 }
 

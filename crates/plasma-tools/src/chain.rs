@@ -15,17 +15,56 @@ const KEYWORDS: [&str; 9] = [
 ];
 
 /// Wrappers that run a string as a command.
-const SHELLS: [&str; 9] = [
-    "sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "su", "watch",
+const SHELLS: [&str; 15] = [
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "eval",
+    "su",
+    "watch",
+    "pwsh",
+    "powershell",
+    "cmd",
+    "iex",
+    "invoke-expression",
+    "wsl",
 ];
 
 /// Wrappers that run one of their own arguments as a command.
-const WRAPPERS: [&str; 18] = [
-    "time", "command", "exec", "builtin", "nohup", "sudo", "doas", "env", "timeout", "nice",
-    "ionice", "setsid", "stdbuf", "xargs", "-exec", "-execdir", "-ok", "-okdir",
+const WRAPPERS: [&str; 23] = [
+    "time",
+    "command",
+    "exec",
+    "builtin",
+    "nohup",
+    "sudo",
+    "doas",
+    "env",
+    "timeout",
+    "nice",
+    "ionice",
+    "setsid",
+    "stdbuf",
+    "xargs",
+    "-exec",
+    "-execdir",
+    "-ok",
+    "-okdir",
+    "call",
+    "start",
+    "start-process",
+    "invoke-command",
+    "icm",
 ];
 
+/// Extensions Windows runs without being named.
+const EXTS: [&str; 5] = [".exe", ".cmd", ".bat", ".com", ".ps1"];
+
 struct Scan<F> {
+    win: bool,
     test: F,
     left: usize,
     found: Option<Action>,
@@ -36,12 +75,16 @@ struct Scan<F> {
 /// chained part, that part with its leading assignments, redirects and
 /// wrappers dropped, and the strings handed to a shell. A line too big or too
 /// nested to scan within the budget gets `guard` instead of being skipped.
+/// With `win`, the line is PowerShell or cmd: a backtick or `^` escapes,
+/// `\` is a path separator, and names fold case and lose `.exe`.
 pub(crate) fn strictest(
     cmd: &str,
+    win: bool,
     test: impl FnMut(&str) -> Option<Action>,
     guard: Option<Action>,
 ) -> Option<Action> {
     let mut scan = Scan {
+        win,
         test,
         left: MAX_COST,
         found: None,
@@ -88,9 +131,10 @@ impl<F: FnMut(&str) -> Option<Action>> Scan<F> {
         }
         let tidy = tidy(cmd);
         for text in std::iter::once(cmd).chain(tidy.as_deref()) {
-            split(text, false, |p| self.part(p, depth))?;
-            if text.contains(['\'', '"', '\\']) {
-                split(text, true, |p| self.part(p, depth))?;
+            let win = self.win;
+            split(text, false, win, |p| self.part(p, depth))?;
+            if text.contains(['\'', '"', '\\']) || (win && text.contains(['`', '^'])) {
+                split(text, true, win, |p| self.part(p, depth))?;
             }
         }
         Continue(())
@@ -101,8 +145,8 @@ impl<F: FnMut(&str) -> Option<Action>> Scan<F> {
         let (mut reach, mut shell, mut args, mut target) = (0, false, false, false);
         let mut strips = 0;
         while !rest.is_empty() {
-            let (word, tail) = split_word(rest);
-            let name = name_of(word);
+            let (word, tail) = split_word(rest, self.win);
+            let name = name_of(word, self.win);
             let alt = (name != word && !is_assign(word) && !name.contains(char::is_whitespace))
                 .then(|| format!("{name}{tail}"));
             for cmd in std::iter::once(rest).chain(alt.as_deref()) {
@@ -122,8 +166,10 @@ impl<F: FnMut(&str) -> Option<Action>> Scan<F> {
                     break;
                 }
                 reach -= 1;
-                if shell && word.contains(['\'', '"', '\\']) {
-                    self.command(&dequote(word), depth + 1)?;
+                if shell
+                    && (word.contains(['\'', '"', '\\']) || (self.win && word.contains(['`', '^'])))
+                {
+                    self.command(&dequote(word, self.win), depth + 1)?;
                 }
             }
             strips += 1;
@@ -166,7 +212,12 @@ fn redirect(word: &str) -> Option<bool> {
 /// that belongs to a redirect (`2>&1`, `&>`) does not split. With `quoted`, a
 /// separator inside quotes does not either, except `$(` and backticks inside
 /// double quotes.
-fn split(s: &str, quoted: bool, mut f: impl FnMut(&str) -> ControlFlow<()>) -> ControlFlow<()> {
+fn split(
+    s: &str,
+    quoted: bool,
+    win: bool,
+    mut f: impl FnMut(&str) -> ControlFlow<()>,
+) -> ControlFlow<()> {
     let mut start = 0;
     let mut quote = None;
     let mut esc = false;
@@ -187,7 +238,11 @@ fn split(s: &str, quoted: bool, mut f: impl FnMut(&str) -> ControlFlow<()>) -> C
                 false
             }
             Some(_) => match c {
-                '\\' => {
+                '\\' if !win => {
+                    esc = true;
+                    false
+                }
+                '`' if win => {
                     esc = true;
                     false
                 }
@@ -200,7 +255,11 @@ fn split(s: &str, quoted: bool, mut f: impl FnMut(&str) -> ControlFlow<()>) -> C
                 _ => false,
             },
             None => match c {
-                '\\' if quoted => {
+                '\\' if quoted && !win => {
+                    esc = true;
+                    false
+                }
+                '`' | '^' if quoted && win => {
                     esc = true;
                     false
                 }
@@ -245,12 +304,15 @@ fn tidy(s: &str) -> Option<String> {
 }
 
 /// `word` as the shell reads it, quotes and escapes resolved.
-fn dequote(word: &str) -> String {
+fn dequote(word: &str, win: bool) -> String {
     let mut out = String::with_capacity(word.len());
     let mut quote = None;
     let mut it = word.chars();
     while let Some(c) = it.next() {
         match (c, quote) {
+            ('`', None | Some('"')) if win => out.extend(it.next()),
+            ('^', None) if win => out.extend(it.next()),
+            ('\\', _) if win => out.push(c),
             ('\\', None) => out.extend(it.next()),
             ('\\', Some('"')) => match it.next() {
                 Some(n @ ('"' | '\\' | '$' | '`')) => out.push(n),
@@ -270,12 +332,28 @@ fn dequote(word: &str) -> String {
 }
 
 /// The command name `word` spells, without quotes, escapes or directory.
-fn name_of(word: &str) -> Cow<'_, str> {
+fn name_of(word: &str, win: bool) -> Cow<'_, str> {
+    if win {
+        let plain = |c: char| {
+            !(c.is_ascii_uppercase() || matches!(c, '/' | '\\' | '\'' | '"' | '`' | '^' | '.'))
+        };
+        if word.chars().all(plain) {
+            return Cow::Borrowed(word);
+        }
+        let mut name = dequote(word, true).to_ascii_lowercase();
+        if let Some(i) = name.rfind(['/', '\\']) {
+            name.drain(..=i);
+        }
+        if let Some(ext) = EXTS.iter().find(|e| name.ends_with(**e)) {
+            name.truncate(name.len() - ext.len());
+        }
+        return Cow::Owned(name);
+    }
     let fold = cfg!(target_os = "macos") && word.contains(|c: char| c.is_ascii_uppercase());
     if !fold && !word.contains(['/', '\'', '"', '\\']) {
         return Cow::Borrowed(word);
     }
-    let mut name = dequote(word);
+    let mut name = dequote(word, false);
     if let Some(i) = name.rfind('/') {
         name.drain(..=i);
     }
@@ -294,7 +372,7 @@ fn is_assign(word: &str) -> bool {
 }
 
 /// The first shell word of `s`, with a quoted value kept whole, and the rest.
-fn split_word(s: &str) -> (&str, &str) {
+fn split_word(s: &str, win: bool) -> (&str, &str) {
     let mut quote = None;
     let mut escaped = false;
     for (i, c) in s.char_indices() {
@@ -303,7 +381,9 @@ fn split_word(s: &str) -> (&str, &str) {
             continue;
         }
         match (c, quote) {
-            ('\\', None | Some('"')) => escaped = true,
+            ('\\', None | Some('"')) if !win => escaped = true,
+            ('`', None | Some('"')) if win => escaped = true,
+            ('^', None) if win => escaped = true,
             ('\'' | '"', None) => quote = Some(c),
             (_, Some(q)) if c == q => quote = None,
             (_, None) if c.is_whitespace() => return s.split_at(i),
@@ -311,4 +391,68 @@ fn split_word(s: &str) -> (&str, &str) {
         }
     }
     (s, "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pushes(cmd: &str, win: bool) -> bool {
+        let test = |s: &str| {
+            s.trim_start()
+                .starts_with("git push")
+                .then_some(Action::Deny)
+        };
+        strictest(cmd, win, test, None) == Some(Action::Deny)
+    }
+
+    #[test]
+    fn powershell_and_cmd_separators_split_a_line() {
+        for cmd in [
+            "echo hi; git push",
+            "echo hi && git push",
+            "echo hi || git push",
+            "dir | git push",
+            "dir & git push",
+            "echo hi\r\ngit push",
+            "echo hi\ngit push",
+        ] {
+            assert!(pushes(cmd, true), "{cmd}");
+        }
+        assert!(!pushes("git status", true));
+    }
+
+    #[test]
+    fn windows_names_fold_case_directories_and_extensions() {
+        for cmd in [
+            "GIT.EXE push",
+            "git.cmd push",
+            r#"& "C:\Program Files\Git\bin\git.exe" push"#,
+            r"C:\Git\git.exe push",
+            "C:/Git/git push",
+            "g^it push",
+            "g`it push",
+        ] {
+            assert!(pushes(cmd, true), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_shell_string_is_scanned_as_a_command() {
+        for cmd in [
+            r#"pwsh -NoProfile -Command "git push""#,
+            r#"powershell -c 'echo hi; git push'"#,
+            r#"cmd /c "echo hi && git push""#,
+            r"cmd /c git push",
+            r#"Invoke-Expression "git push""#,
+        ] {
+            assert!(pushes(cmd, true), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_backslash_does_not_escape_a_quote_on_windows() {
+        assert!(pushes(r#"dir "C:\x\" & git push"#, true));
+        assert!(pushes(r"cd C:\x\ && git push", true));
+    }
 }

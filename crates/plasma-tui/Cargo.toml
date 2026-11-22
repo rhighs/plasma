@@ -46,6 +46,9 @@ signal-hook = "0.3"
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "pty", "time", "termios"] }
 
+[target.'cfg(windows)'.dependencies]
+fs4 = { version = "1", default-features = false, features = ["sync"] }
+
 [build-dependencies]
 plasma-version = { path = "../plasma-version", version = "=0.2.0" }
 

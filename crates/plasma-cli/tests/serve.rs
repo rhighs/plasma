@@ -3,6 +3,8 @@
 //! A shell script stands in for `plasma-tui`: it records the handshake and
 //! exits when its quit file appears.
 
+#![cfg_attr(not(unix), allow(dead_code))]
+
 #[cfg(unix)]
 use std::io::BufRead;
 use std::io::{BufReader, Read, Write};

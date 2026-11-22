@@ -1,11 +1,19 @@
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
+#[cfg(unix)]
 use nix::sys::signal::{Signal, kill};
+#[cfg(unix)]
 use nix::unistd::Pid;
 
 use crate::{Loaded, now_ms, probe};
+
+#[cfg(windows)]
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const READY: Duration = Duration::from_secs(15);
 const LOG_CAP: u64 = 5 << 20;
@@ -40,6 +48,7 @@ pub fn read(path: &Path) -> Option<Reg> {
     })
 }
 
+#[cfg(unix)]
 pub fn alive(pid: u32) -> bool {
     if pid < 2 {
         return false;
@@ -50,6 +59,40 @@ pub fn alive(pid: u32) -> bool {
     !matches!(kill(Pid::from_raw(p), None), Err(nix::errno::Errno::ESRCH))
 }
 
+#[cfg(windows)]
+pub fn alive(pid: u32) -> bool {
+    pid >= 2 && image(pid).is_some()
+}
+
+#[cfg(windows)]
+fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+}
+
+/// The image name of process `pid`, from `tasklist`.
+#[cfg(windows)]
+fn image(pid: u32) -> Option<String> {
+    let out = hidden(&mut std::process::Command::new("tasklist"))
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+        .ok()?;
+    tasklist_image(&String::from_utf8_lossy(&out.stdout), pid)
+}
+
+/// The image name in the `tasklist /FO CSV /NH` row of `pid`.
+#[cfg(any(windows, test))]
+fn tasklist_image(out: &str, pid: u32) -> Option<String> {
+    let want = pid.to_string();
+    out.lines().find_map(|l| {
+        let mut f = l.trim().trim_matches('"').split("\",\"");
+        let name = f.next()?;
+        (f.next()? == want).then(|| name.to_owned())
+    })
+}
+
+#[cfg(unix)]
 fn signal(pid: u32, sig: Signal) -> Result<(), String> {
     if pid < 2 {
         return Err("refusing to signal a process group or init process".into());
@@ -58,6 +101,7 @@ fn signal(pid: u32, sig: Signal) -> Result<(), String> {
     kill(Pid::from_raw(p), sig).map_err(|e| format!("cannot signal pid {pid}: {e}"))
 }
 
+#[cfg(unix)]
 /// Whether `pid` is still the server that wrote the registration: run by the
 /// registration's owner, started no later than it was written, and running the
 /// executable it names. A reused pid starts after the old server died and is
@@ -89,19 +133,21 @@ fn owned(pid: u32, started: Option<u64>, uid: u32, exe: Option<&str>) -> bool {
         && exe.is_none_or(|exe| same_program(exe, comm.trim()))
 }
 
-/// `comm` is the executable's name, cut to 15 characters on Linux and a path
-/// on macOS.
+/// `comm` is the executable's name, cut to 15 characters on Linux, a path
+/// on macOS and the image name (`plasma.exe`, any case) on Windows.
 fn same_program(exe: &str, comm: &str) -> bool {
     let name = |p: &str| {
-        Path::new(p)
+        let n = Path::new(p)
             .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        if cfg!(windows) { n.to_lowercase() } else { n }
     };
     let (want, got) = (name(exe), name(comm));
     !got.is_empty() && (got == want || got == want.chars().take(15).collect::<String>())
 }
 
 /// `ps` etime, `[[dd-]hh:]mm:ss`, in seconds.
+#[cfg(unix)]
 fn elapsed(s: &str) -> Option<u64> {
     let (days, rest) = s.split_once('-').unwrap_or(("0", s));
     let mut secs = days.parse::<u64>().ok()? * 86400;
@@ -123,12 +169,21 @@ async fn live(path: &Path) -> Option<Reg> {
     Some(r)
 }
 
+#[cfg(unix)]
 pub fn detach() {
     let _ = nix::unistd::setsid();
 }
 
+/// Windows detaches the server when the launcher spawns it, with creation flags.
+#[cfg(windows)]
+pub fn detach() {}
+
+#[cfg(windows)]
+pub fn raise_nofile() {}
+
 /// Lifts the soft open-file limit toward the hard one: launchd hands a
 /// detached server 256, which concurrent agent shells and model calls exhaust.
+#[cfg(unix)]
 pub fn raise_nofile() {
     use nix::sys::resource::{Resource, getrlimit, setrlimit};
     let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE) else {
@@ -200,6 +255,17 @@ pub async fn revive(l: &Loaded, yolo: bool) -> Result<(), String> {
     attach(l, yolo).await.map(|_| ())
 }
 
+/// Mode 0600; Windows files stay as the profile's access rules make them.
+fn private(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        Ok(())
+    }
+}
+
 async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
     use std::process::Stdio;
     let reg = l.paths.registration();
@@ -211,19 +277,17 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
     let log = log.join("server.log");
     let rotated = log.with_extension("log.1");
     match std::fs::File::open(&rotated) {
-        Ok(file) => file
-            .set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("{}: {e}", rotated.display()))?,
+        Ok(file) => private(&file).map_err(|e| format!("{}: {e}", rotated.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{}: {e}", rotated.display())),
     }
     let open_log = || {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&log)?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let file = opts.open(&log)?;
+        private(&file)?;
         Ok::<_, std::io::Error>(file)
     };
     let mut out = open_log().map_err(|e| format!("{}: {e}", log.display()))?;
@@ -239,6 +303,11 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
         if yolo {
             cmd.arg("--yolo");
         }
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut cmd,
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+        );
         cmd.stdin(Stdio::null())
             .stdout(out.try_clone().map_err(|e| e.to_string())?)
             .stderr(out.try_clone().map_err(|e| e.to_string())?)
@@ -303,15 +372,11 @@ pub async fn stop(l: &Loaded, mode: Stop) -> Result<u8, String> {
             r.url
         ));
     }
-    if mode == Stop::Force {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(&reg).map_err(|e| format!("{}: {e}", reg.display()))?;
-        if !owned(pid, r.started, meta.uid(), r.exe.as_deref()) {
-            return Err(format!(
-                "pid {pid} cannot be confirmed as the server registered in {}; not killing it",
-                reg.display()
-            ));
-        }
+    if mode == Stop::Force && !confirmed(&reg, pid, r)? {
+        return Err(format!(
+            "pid {pid} cannot be confirmed as the server registered in {}; not killing it",
+            reg.display()
+        ));
     }
     end(pid, mode).await?;
     if read(&reg).is_some_and(|x| x.pid == Some(pid)) {
@@ -321,7 +386,40 @@ pub async fn stop(l: &Loaded, mode: Stop) -> Result<u8, String> {
     Ok(0)
 }
 
-async fn end(pid: u32, mode: Stop) -> Result<(), String> {
+#[cfg(unix)]
+fn confirmed(reg: &Path, pid: u32, r: &Reg) -> Result<bool, String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(reg).map_err(|e| format!("{}: {e}", reg.display()))?;
+    Ok(owned(pid, r.started, meta.uid(), r.exe.as_deref()))
+}
+
+#[cfg(windows)]
+fn confirmed(_: &Path, pid: u32, r: &Reg) -> Result<bool, String> {
+    Ok(r.exe
+        .as_deref()
+        .is_none_or(|exe| image(pid).is_some_and(|i| same_program(exe, &i))))
+}
+
+/// Windows has no signal a detached, console-less server can catch, so both
+/// modes end the process and its children with `taskkill /T /F`. The store
+/// survives a kill.
+#[cfg(windows)]
+fn terminate(pid: u32) -> Result<(), String> {
+    let out = hidden(&mut std::process::Command::new("taskkill"))
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .output()
+        .map_err(|e| format!("cannot run taskkill: {e}"))?;
+    if out.status.success() || !alive(pid) {
+        return Ok(());
+    }
+    Err(format!(
+        "cannot stop pid {pid}: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
+}
+
+#[cfg(unix)]
+fn terminate(pid: u32, mode: Stop) -> Result<(), String> {
     signal(
         pid,
         if mode == Stop::Force {
@@ -329,7 +427,14 @@ async fn end(pid: u32, mode: Stop) -> Result<(), String> {
         } else {
             Signal::SIGTERM
         },
-    )?;
+    )
+}
+
+async fn end(pid: u32, mode: Stop) -> Result<(), String> {
+    #[cfg(unix)]
+    terminate(pid, mode)?;
+    #[cfg(windows)]
+    terminate(pid)?;
     let deadline = Instant::now() + Duration::from_secs(if mode == Stop::Force { 5 } else { 15 });
     while alive(pid) {
         if Instant::now() >= deadline {
@@ -347,19 +452,15 @@ async fn end(pid: u32, mode: Stop) -> Result<(), String> {
 /// and the next one can start. Only a program of the same name run by the same
 /// user is signalled.
 async fn stop_unregistered(l: &Loaded, mode: Stop) -> Result<u8, String> {
-    use std::os::unix::fs::MetadataExt;
     let Some(pid) = plasma_store::lock_holder(&l.paths.data).filter(|p| alive(*p)) else {
         println!("plasma: no server running");
         return Ok(0);
     };
-    let uid = std::fs::metadata(&l.paths.data)
-        .map_err(|e| format!("{}: {e}", l.paths.data.display()))?
-        .uid();
     let exe = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .display()
         .to_string();
-    if !ran_by(pid, uid, &exe) {
+    if !ran_by(&l.paths.data, pid, &exe)? {
         return Err(format!(
             "pid {pid} holds the store but cannot be confirmed as a plasma of yours; not signalling it"
         ));
@@ -369,18 +470,28 @@ async fn stop_unregistered(l: &Loaded, mode: Stop) -> Result<u8, String> {
     Ok(0)
 }
 
-fn ran_by(pid: u32, uid: u32, exe: &str) -> bool {
+#[cfg(unix)]
+fn ran_by(data: &Path, pid: u32, exe: &str) -> Result<bool, String> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = std::fs::metadata(data)
+        .map_err(|e| format!("{}: {e}", data.display()))?
+        .uid();
     let Ok(out) = std::process::Command::new("ps")
         .args(["-o", "uid=,comm=", "-p", &pid.to_string()])
         .output()
     else {
-        return false;
+        return Ok(false);
     };
     let text = String::from_utf8_lossy(&out.stdout);
     let Some((owner, comm)) = text.trim().split_once(char::is_whitespace) else {
-        return false;
+        return Ok(false);
     };
-    out.status.success() && owner.parse() == Ok(uid) && same_program(exe, comm.trim())
+    Ok(out.status.success() && owner.parse() == Ok(uid) && same_program(exe, comm.trim()))
+}
+
+#[cfg(windows)]
+fn ran_by(_: &Path, pid: u32, exe: &str) -> Result<bool, String> {
+    Ok(image(pid).is_some_and(|i| same_program(exe, &i)))
 }
 
 pub async fn status(l: &Loaded) -> String {
@@ -456,6 +567,19 @@ pub async fn connect() -> Result<(String, String), String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn tasklist_rows_name_the_image_of_a_pid() {
+        let out = "\"plasma.exe\",\"4242\",\"Console\",\"1\",\"12,345 K\"\r\n";
+        assert_eq!(
+            super::tasklist_image(out, 4242).as_deref(),
+            Some("plasma.exe")
+        );
+        assert_eq!(super::tasklist_image(out, 424), None);
+        let none = "INFO: No tasks are running which match the specified criteria.\r\n";
+        assert_eq!(super::tasklist_image(none, 4242), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn registry_rejects_process_group_and_invalid_pids_without_signalling()
     -> Result<(), Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
@@ -481,6 +605,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn force_stop_only_trusts_a_pid_started_before_its_registration()
     -> Result<(), Box<dyn std::error::Error>> {

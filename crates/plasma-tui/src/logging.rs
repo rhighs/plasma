@@ -160,24 +160,11 @@ pub fn connection_line(phase: &str, status: &str, attempt: u32, cause: Option<&s
     }
 }
 
-/// `$XDG_DATA_HOME/plasma/log/tui.log`, else
+/// `$XDG_DATA_HOME/plasma/log/tui.log`, else `%LOCALAPPDATA%` on Windows, else
 /// `<home>/.local/share/plasma/log/tui.log`.
 pub fn path() -> Option<PathBuf> {
-    if let Some(directory) = std::env::var_os("XDG_DATA_HOME") {
-        return Some(
-            PathBuf::from(directory)
-                .join("plasma")
-                .join("log")
-                .join("tui.log"),
-        );
-    }
-    crate::config::home().map(|home| {
-        home.join(".local")
-            .join("share")
-            .join("plasma")
-            .join("log")
-            .join("tui.log")
-    })
+    crate::config::data_root("XDG_DATA_HOME", ".local/share")
+        .map(|root| root.join("plasma").join("log").join("tui.log"))
 }
 
 /// The message printed after a panic restored the terminal.

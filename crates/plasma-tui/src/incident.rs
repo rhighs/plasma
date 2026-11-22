@@ -18,10 +18,7 @@ pub(crate) struct Sampler {
 
 impl Sampler {
     pub(crate) fn new() -> Self {
-        let root = std::env::var_os("XDG_DATA_HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| crate::config::home().map(|home| home.join(".local/share")));
+        let root = crate::config::data_root("XDG_DATA_HOME", ".local/share");
         Self {
             path: root.map(|root| root.join("plasma").join(TUI_SAMPLE_FILE)),
             ..Self::default()

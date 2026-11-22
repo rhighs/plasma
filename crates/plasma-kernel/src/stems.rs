@@ -719,10 +719,9 @@ impl Kernel {
 
 fn run_check(cmd: &str, dir: &str) -> std::result::Result<String, String> {
     use std::io::Read;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
-    let mut child = Command::new("sh")
-        .args(["-c", cmd])
+    let mut child = plasma_tools::shell_command(cmd)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

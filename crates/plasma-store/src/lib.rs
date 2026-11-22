@@ -230,11 +230,22 @@ pub struct Part {
     pub data: Value,
 }
 
-pub fn default_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
+/// `$HOME`, else `%USERPROFILE%` on Windows, which does not set `HOME`.
+pub fn home_dir() -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    var("HOME")
+        .or_else(|| var("USERPROFILE").filter(|_| cfg!(windows)))
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+}
+
+/// `$XDG_DATA_HOME/plasma`, else `%LOCALAPPDATA%\plasma` on Windows, else
+/// `~/.local/share/plasma`.
+pub fn default_dir() -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    var("XDG_DATA_HOME")
+        .or_else(|| var("LOCALAPPDATA").filter(|_| cfg!(windows)))
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".local/share")))
         .map(|d| d.join("plasma"))
 }
 

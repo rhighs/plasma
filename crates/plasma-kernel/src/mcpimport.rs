@@ -25,7 +25,7 @@ pub struct Cand {
 pub const SOURCES: [&str; 3] = ["endurance", "codex", "opencode"];
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    plasma_store::home_dir()
 }
 
 fn xdg() -> Option<PathBuf> {

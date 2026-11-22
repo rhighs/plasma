@@ -16,9 +16,11 @@ use crate::rpc::{self, Fail, Kind};
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Fail>>>>>;
 
 const STDERR_KEEP: usize = 2048;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// A server child process in its own process group. Dropping the link kills
-/// the whole group, so nothing outlives the kernel.
+/// A server child process in its own process group (on Windows, killed with
+/// `taskkill /T`). Dropping the link kills the whole tree, so nothing outlives the kernel.
 pub(crate) struct Link {
     out: mpsc::UnboundedSender<String>,
     pending: Pending,
@@ -48,6 +50,8 @@ impl Link {
             .kill_on_drop(true);
         #[cfg(unix)]
         cmd.process_group(0);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
         let mut child = cmd
             .spawn()
             .map_err(|e| Fail::Closed(format!("cannot start {command}: {e}")))?;
@@ -233,6 +237,17 @@ impl Drop for Link {
             use nix::sys::signal::{Signal, killpg};
             use nix::unistd::Pid;
             let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        #[cfg(windows)]
+        if let Some(pid) = self.pid {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
     }
 }

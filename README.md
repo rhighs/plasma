@@ -103,6 +103,7 @@ All three accept `--json`. See [insights](docs/insights.md) for reporting semant
 - [Architecture](docs/architecture.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Platforms (Linux, macOS, Windows)](docs/platforms.md)
 - [Termux (Android)](docs/termux.md)
 - [Releasing](docs/releasing.md)
 - [Upstream](docs/upstream.md)

@@ -342,7 +342,12 @@ fn disk(p: &Path) -> Option<(u64, u64)> {
     ))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn disk(p: &Path) -> Option<(u64, u64)> {
+    Some((fs4::available_space(p).ok()?, fs4::total_space(p).ok()?))
+}
+
+#[cfg(not(any(unix, windows)))]
 fn disk(_: &Path) -> Option<(u64, u64)> {
     None
 }

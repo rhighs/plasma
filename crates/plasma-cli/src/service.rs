@@ -310,6 +310,11 @@ fn unload() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(unix))]
+pub fn active_for_store() -> Option<PathBuf> {
+    None
+}
+
 #[cfg(unix)]
 pub fn active_for_store() -> Option<PathBuf> {
     let c = Ctx::get().ok()?;
@@ -341,6 +346,12 @@ fn dir_arg(args: &[String]) -> Result<Option<PathBuf>, String> {
 }
 
 pub async fn main(args: &[String]) -> Result<u8, String> {
+    if cfg!(windows) {
+        return Err(
+            "plasma service is not supported on Windows; `plasma` starts a detached server on demand"
+                .into(),
+        );
+    }
     match args.first().map(String::as_str) {
         Some("install") => install(dir_arg(&args[1..])?).await,
         Some("uninstall") => uninstall(dir_arg(&args[1..])?),

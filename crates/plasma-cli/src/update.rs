@@ -65,8 +65,17 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn build_and_install(dir: &Path) -> Result<(), String> {
-    let script = dir.join("install.sh");
-    let status = Command::new(&script)
+    let (script, mut cmd) = if cfg!(windows) {
+        let script = dir.join("install.ps1");
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script);
+        (script, cmd)
+    } else {
+        let script = dir.join("install.sh");
+        (script.clone(), Command::new(script))
+    };
+    let status = cmd
         .status()
         .map_err(|e| format!("{}: {e}", script.display()))?;
     if !status.success() {
@@ -78,7 +87,6 @@ fn build_and_install(dir: &Path) -> Result<(), String> {
 /// A managed server keeps running the old binary until it restarts; stop it
 /// so its service brings it back on the new build. Without a service, the
 /// next `plasma` start picks the new build up anyway.
-#[cfg(unix)]
 async fn restart() -> Result<(), String> {
     let managed = crate::service::active_for_store().is_some();
     let l = crate::load()?;
@@ -88,12 +96,6 @@ async fn restart() -> Result<(), String> {
     } else {
         println!("plasma: the next `plasma` starts a server on the new build");
     }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-async fn restart() -> Result<(), String> {
-    println!("plasma: restart any running server to use the new build");
     Ok(())
 }
 

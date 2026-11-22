@@ -8334,6 +8334,7 @@ fn asked(bodies: &Arc<Mutex<Vec<Value>>>, needle: &str) -> usize {
     bodies_of(bodies).map_or(0, |b| last_has(&b, needle).len())
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn script_path_is_bounded_to_the_project_and_the_save_dir() -> Test {
     let e = env()?;

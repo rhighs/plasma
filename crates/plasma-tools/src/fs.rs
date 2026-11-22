@@ -318,7 +318,16 @@ fn copy_metadata(source: &Path, destination: &Path) -> std::io::Result<()> {
             )))
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+    #[cfg(windows)]
+    {
+        std::fs::set_permissions(destination, std::fs::metadata(source)?.permissions())
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        windows
+    )))]
     {
         let _ = (source, destination);
         Err(std::io::Error::new(
@@ -462,16 +471,25 @@ pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Target {
             outside: false,
         },
         Ok(rel) => Target {
-            subject: rel.display().to_string(),
+            subject: subject(rel),
             path,
             outside: false,
         },
         Err(_) => Target {
-            subject: path.display().to_string(),
+            subject: subject(&path),
             path,
             outside: true,
         },
     }
+}
+
+/// The path as rules see it: on Windows with `/` separators and no `\\?\` prefix.
+fn subject(p: &Path) -> String {
+    let s = p.display().to_string();
+    if cfg!(windows) {
+        return s.trim_start_matches(r"\\?\").replace('\\', "/");
+    }
+    s
 }
 
 fn real(abs: &Path) -> PathBuf {

@@ -221,6 +221,7 @@ fn redact_drops_credentials_and_queries() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_token_file_is_read_only_when_private_and_never_both_with_an_env_name() -> Test {
     use std::os::unix::fs::PermissionsExt;

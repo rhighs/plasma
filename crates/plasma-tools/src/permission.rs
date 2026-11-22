@@ -102,6 +102,7 @@ impl Rules {
         }
         action.max(chain::strictest(
             subject,
+            crate::flavor::get().windows(),
             |s| self.restricts(tool, s),
             self.guard(tool),
         ))

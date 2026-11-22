@@ -51,6 +51,16 @@ pub fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// `$<name>` when set and non-empty, else `%LOCALAPPDATA%` on Windows, else
+/// `<home>/<rest>`: the root of data and state files.
+pub fn data_root(name: &str, rest: &str) -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    var(name)
+        .or_else(|| var("LOCALAPPDATA").filter(|_| cfg!(windows)))
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(rest)))
+}
+
 /// Read one file. Reading is the whole interface: nothing here opens it for
 /// writing, and no code path renames or rewrites it.
 pub fn load_from(path: &Path) -> Loaded {

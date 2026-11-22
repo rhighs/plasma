@@ -112,6 +112,7 @@ fn symlinked_skill_folders_are_followed_and_deduplicated_by_real_path() -> Test 
             t.home.join(".claude/skills/mine-link"),
         )?;
     }
+    #[cfg(unix)]
     let idx = t.index(&t.root);
     #[cfg(unix)]
     {

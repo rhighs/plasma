@@ -62,7 +62,7 @@ impl Env {
 
 /// `~/.plasma`, the layer that applies everywhere.
 pub fn global() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".plasma"))
+    plasma_store::home_dir().map(|h| h.join(".plasma"))
 }
 
 /// Project directories `plasma trust` listed, from `~/.plasma/trusted`.
@@ -116,7 +116,7 @@ fn owned(p: &Path, _: Option<u32>) -> bool {
 #[cfg(unix)]
 fn owner() -> Option<u32> {
     use std::os::unix::fs::MetadataExt;
-    let home = std::env::var_os("HOME")?;
+    let home = plasma_store::home_dir()?;
     std::fs::metadata(home).ok().map(|m| m.uid())
 }
 
@@ -128,7 +128,7 @@ fn owner() -> Option<u32> {
 /// `$HOME` as set and as resolved, since a working directory reached through a
 /// symlinked home (macOS `/var` -> `/private/var`) never equals the unresolved one.
 fn homes() -> Vec<PathBuf> {
-    let Some(h) = std::env::var_os("HOME").map(PathBuf::from) else {
+    let Some(h) = plasma_store::home_dir() else {
         return Vec::new();
     };
     let resolved = std::fs::canonicalize(&h).ok().filter(|r| *r != h);
@@ -172,7 +172,7 @@ fn short(p: &Path, cwd: &Path) -> String {
     if let Ok(r) = p.strip_prefix(cwd) {
         return r.display().to_string();
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = plasma_store::home_dir();
     match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
         Some(r) => format!("~/{}", r.display()),
         None => p.display().to_string(),

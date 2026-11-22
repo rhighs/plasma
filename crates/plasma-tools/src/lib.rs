@@ -3,6 +3,7 @@
 //! tools live in `plasma-mcp` and only borrow `permit`.
 
 mod chain;
+mod flavor;
 mod form;
 mod fs;
 mod html;
@@ -26,6 +27,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub use flavor::shell_command;
 pub use fs::{Change, restore};
 pub use permission::{Action, Rule, Rules, default_action};
 #[doc(hidden)]
@@ -195,7 +197,7 @@ pub fn all() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "shell",
-            description: "Run sh -c in the project directory, or cwd; cd and exports do not persist. No stdin. Only the last 30KB of output is kept. timeout in ms (default 120000, max 600000). Never sleep or poll: run_in_background returns at once and notifies you on exit.",
+            description: "Run a command with sh -c (Windows: pwsh, powershell or cmd) in the project directory, or cwd; cd and exports do not persist. No stdin. Only the last 30KB of output is kept. timeout in ms (default 120000, max 600000). Never sleep or poll: run_in_background returns at once and notifies you on exit.",
             schema: obj(
                 json!({ "command": s, "timeout": i, "cwd": s, "run_in_background": b }),
                 &["command"],

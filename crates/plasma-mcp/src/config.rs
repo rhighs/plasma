@@ -69,7 +69,12 @@ pub struct Server {
 /// read, with a leading `~/` meaning the home directory.
 pub fn read_secret(path: &str) -> Result<String, String> {
     let p = match path.strip_prefix("~/") {
-        Some(rest) => PathBuf::from(std::env::var_os("HOME").ok_or("set HOME")?).join(rest),
+        Some(rest) => PathBuf::from(
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE").filter(|_| cfg!(windows)))
+                .ok_or("set HOME")?,
+        )
+        .join(rest),
         None => PathBuf::from(path),
     };
     let meta = std::fs::metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -256,6 +261,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn file_references_read_a_private_file_and_refuse_a_shared_one()
     -> Result<(), Box<dyn std::error::Error>> {

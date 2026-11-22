@@ -12,9 +12,12 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 
+use crate::flavor;
 use crate::permission::check;
 use crate::{Chunk, Ctx, Error, Output, Stream};
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DEFAULT_TIMEOUT: u64 = 120_000;
 pub(crate) const MAX_TIMEOUT: u64 = 600_000;
 const KEEP: usize = 30 * 1024;
@@ -57,10 +60,8 @@ fn launch(
     command: &str,
     dir: &Path,
 ) -> Result<(tokio::process::Child, Group, mpsc::Receiver<Chunk>), Error> {
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(dir)
+    let mut cmd = Command::from(flavor::shell_command(command));
+    cmd.current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -69,7 +70,7 @@ fn launch(
     cmd.process_group(0);
     let mut child = cmd
         .spawn()
-        .map_err(|err| Error::Failed(format!("cannot start sh: {err}")))?;
+        .map_err(|err| Error::Failed(format!("cannot start {}: {err}", flavor::get().program())))?;
     let group = Group(child.id());
     let (tx, rx) = mpsc::channel(64);
     if let Some(out) = child.stdout.take() {
@@ -154,7 +155,8 @@ fn foreground_timeout(args: &ShellArgs) -> Duration {
     Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT))
 }
 
-/// Runs `sh -c` in its own process group. Dropping the future kills the group.
+/// Runs the shell in its own process group (on Windows, killed with its tree).
+/// Dropping the future kills the group.
 pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     let (dir, outside) = workdir(&args, ctx)?;
     check(ctx, "shell", &args.command, outside).await?;
@@ -217,7 +219,7 @@ async fn collect(
                     Ok(exit) => status = Some(exit),
                     Err(err) => break Some(Error::Failed(err.to_string())),
                 }
-                kill_group(group.0.take());
+                reap_group(group.0.take());
             }
             () = sleep(DRAIN), if status.is_some() => break None,
             () = cancel.cancelled() => break Some(Error::Cancelled),
@@ -378,8 +380,27 @@ fn kill_group(pid: Option<u32>) {
     }
 }
 
-#[cfg(not(unix))]
-fn kill_group(_: Option<u32>) {}
+/// Kills what a shell that has exited left in its group; Windows keeps no
+/// group, and its pid may already be reused.
+fn reap_group(pid: Option<u32>) {
+    if cfg!(unix) {
+        kill_group(pid);
+    }
+}
+
+#[cfg(windows)]
+fn kill_group(pid: Option<u32>) {
+    use std::os::windows::process::CommandExt;
+    if let Some(pid) = pid {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
 
 #[cfg(unix)]
 fn signal(st: &std::process::ExitStatus) -> String {

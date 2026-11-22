@@ -67,17 +67,24 @@ pub use suggestion::PROMPT_SUGGESTED;
 /// Opens `url` with `$BROWSER`, else the default browser (`termux-open-url`
 /// under Termux); no answer is waited for.
 pub fn open_url(url: &str) {
-    let tool = std::env::var("BROWSER").unwrap_or_else(|_| {
+    let browser = std::env::var("BROWSER").ok();
+    let tool = browser.clone().unwrap_or_else(|| {
         if cfg!(target_os = "macos") {
             "open"
         } else if cfg!(target_os = "android") {
             "termux-open-url"
+        } else if cfg!(windows) {
+            "rundll32"
         } else {
             "xdg-open"
         }
         .to_owned()
     });
-    let _ = std::process::Command::new(tool)
+    let mut cmd = std::process::Command::new(tool);
+    if browser.is_none() && cfg!(windows) {
+        cmd.arg("url.dll,FileProtocolHandler");
+    }
+    let _ = cmd
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

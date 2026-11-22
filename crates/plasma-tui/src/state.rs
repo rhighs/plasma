@@ -53,18 +53,11 @@ impl Default for StateFile {
     }
 }
 
-/// `$XDG_STATE_HOME/plasma/state.toml`, else
+/// `$XDG_STATE_HOME/plasma/state.toml`, else `%LOCALAPPDATA%` on Windows, else
 /// `<home>/.local/state/plasma/state.toml`.
 pub fn path() -> Option<PathBuf> {
-    if let Some(directory) = std::env::var_os("XDG_STATE_HOME") {
-        return Some(PathBuf::from(directory).join("plasma").join("state.toml"));
-    }
-    crate::config::home().map(|home| {
-        home.join(".local")
-            .join("state")
-            .join("plasma")
-            .join("state.toml")
-    })
+    crate::config::data_root("XDG_STATE_HOME", ".local/state")
+        .map(|root| root.join("plasma").join("state.toml"))
 }
 
 /// Read the consent map. A missing or unreadable file yields defaults: a
