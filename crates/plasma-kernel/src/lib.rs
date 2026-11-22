@@ -227,6 +227,9 @@ pub struct Config {
     /// `[resources]`; off here so an embedded kernel never samples the host
     /// unless asked, while `plasma` turns it on by default.
     pub resources: resources::Settings,
+    /// How long a model's shell call waits before it detaches as a background
+    /// task; an operator's `!` command detaches after 2 s.
+    pub shell_grace: Duration,
 }
 
 impl Config {
@@ -263,6 +266,7 @@ impl Config {
                 enabled: false,
                 ..resources::Settings::default()
             },
+            shell_grace: Duration::from_secs(30),
         }
     }
 }

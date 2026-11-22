@@ -1313,7 +1313,7 @@ fn tool_specs_stay_within_the_token_budget() {
 
 #[test]
 fn only_a_lone_sleep_of_thirty_seconds_or_more_counts() {
-    use plasma_tools::is_long_sleep as long;
+    let long = |s: &str| plasma_tools::sleep_secs(s).is_some_and(|n| n >= 30.0);
     for s in "sleep 60,  sleep 30s  ,sleep 0.5h,sleep 45 && echo done".split(',') {
         assert!(long(s), "{s}");
     }

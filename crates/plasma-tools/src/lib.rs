@@ -197,10 +197,10 @@ pub fn all() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "shell",
-            description: "Run a command with sh -c (Windows: pwsh, powershell or cmd) in the project directory, or cwd; cd and exports do not persist. No stdin. Only the last 30KB of output is kept. timeout in ms (default 120000, max 600000). Never sleep or poll: run_in_background returns at once and notifies you on exit.",
+            description: "Run a command with sh -c (Windows: pwsh, powershell or cmd) in the project directory, or cwd; cd and exports do not persist. No stdin. Last 30KB of output kept. timeout in ms (default 120000, max 600000). Never sleep: run_in_background notifies on exit; wait (seconds, no command) blocks for a task.",
             schema: obj(
-                json!({ "command": s, "timeout": i, "cwd": s, "run_in_background": b }),
-                &["command"],
+                json!({ "command": s, "timeout": i, "cwd": s, "run_in_background": b, "wait": i }),
+                &[],
             ),
         },
         ToolSpec {
@@ -291,10 +291,10 @@ pub async fn shell_start_logged(
     shell::start_logged(parse(args)?, ctx, log, cancel, true).await
 }
 
-/// True when `command` only sleeps for 30 seconds or more, alone or ahead of
-/// `&&` or `;` and another command.
-pub fn is_long_sleep(command: &str) -> bool {
-    shell::long_sleep(command)
+/// The seconds `command` only sleeps, alone or ahead of `&&` or `;` and
+/// another command.
+pub fn sleep_secs(command: &str) -> Option<f64> {
+    shell::sleep_secs(command)
 }
 
 /// Applies the permission rules to a tool this crate does not run, such as an

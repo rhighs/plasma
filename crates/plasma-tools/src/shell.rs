@@ -289,21 +289,16 @@ async fn collect(
     )
 }
 
-pub(crate) fn long_sleep(command: &str) -> bool {
+pub(crate) fn sleep_secs(command: &str) -> Option<f64> {
     let c = command.trim();
-    let Some(rest) = c
+    let rest = c
         .strip_prefix("sleep")
-        .filter(|r| r.starts_with(char::is_whitespace))
-    else {
-        return false;
-    };
+        .filter(|r| r.starts_with(char::is_whitespace))?;
     let rest = rest.trim_start();
     let end = rest
         .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
         .unwrap_or(rest.len());
-    let Ok(n) = rest[..end].parse::<f64>() else {
-        return false;
-    };
+    let n = rest[..end].parse::<f64>().ok()?;
     let mut tail = &rest[end..];
     let mut unit = 1.0;
     if let Some(u) = tail.chars().next().filter(|u| matches!(u, 's' | 'm' | 'h')) {
@@ -320,7 +315,7 @@ pub(crate) fn long_sleep(command: &str) -> bool {
             .strip_prefix("&&")
             .or_else(|| tail.strip_prefix(';'))
             .is_some_and(|r| !r.trim().is_empty());
-    ok && n * unit >= 30.0
+    ok.then_some(n * unit)
 }
 
 async fn pump(mut src: impl AsyncRead + Unpin, stream: Stream, tx: mpsc::Sender<Chunk>) {

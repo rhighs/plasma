@@ -1,11 +1,12 @@
 use std::future::Future;
+use std::time::Duration;
 
 use plasma_tools::{Ctx, Error as ToolError, Output};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::note_of;
-use crate::task::{FOREGROUND_GRACE, Task};
+use crate::task::Task;
 use crate::{Kernel, id, now};
 
 type ToolResult = Result<Output, ToolError>;
@@ -15,7 +16,22 @@ tokio::task_local! {
     pub(crate) static BEFORE_DELETE_RUN: Box<dyn Fn() + Send + Sync>;
 }
 
-const SLEEP_MSG: &str = "not run: a background task is running and you will be notified when it ends. Do not sleep; end your turn or use run_in_background.";
+const SLEEP_MSG: &str = "not run: do not sleep to wait for a background task; you will be notified when it finishes. To wait now, call shell with wait: <seconds>.";
+const WAIT_MAX: u64 = 600;
+const POLL: Duration = Duration::from_millis(20);
+const TAIL_LINES: usize = 40;
+const TAIL_BYTES: usize = 4000;
+
+fn tail_of(log: &[u8]) -> String {
+    let log = String::from_utf8_lossy(log);
+    let lines: Vec<&str> = log.lines().collect();
+    let tail = lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n");
+    let mut cut = tail.len().saturating_sub(TAIL_BYTES);
+    while !tail.is_char_boundary(cut) {
+        cut += 1;
+    }
+    tail[cut..].to_owned()
+}
 
 fn title(cmd: &str) -> String {
     let line = cmd.lines().next().unwrap_or_default().trim();
@@ -34,8 +50,65 @@ enum Launch {
 impl Kernel {
     pub(crate) fn shell_guard(&self, sid: &str, input: &Value) -> Option<ToolError> {
         let cmd = input.get("command")?.as_str()?;
-        (plasma_tools::is_long_sleep(cmd) && self.has_bg(sid))
-            .then(|| ToolError::Failed(SLEEP_MSG.into()))
+        let secs = plasma_tools::sleep_secs(cmd)?;
+        let long = secs >= 30.0 && self.has_bg(sid);
+        let polls = secs >= 5.0 && (cmd.contains("tasks/task_") || cmd.contains("tasks\\task_"));
+        (long || polls).then(|| ToolError::Failed(SLEEP_MSG.into()))
+    }
+
+    /// Blocks until a background task of the session ends or `wait` seconds
+    /// pass. A finished task's note is returned and not sent again.
+    pub(crate) async fn shell_wait(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolResult {
+        if input.get("command").is_some() {
+            return Err(ToolError::Args("wait takes no command".into()));
+        }
+        let secs = input
+            .get("wait")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| ToolError::Args("wait is a number of seconds".into()))?
+            .clamp(1, WAIT_MAX);
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        let text = loop {
+            if let Some(text) = self.take_notes(sid) {
+                break text;
+            }
+            if !self.has_bg(sid) {
+                break "no background task is running".into();
+            }
+            let left = end.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                break self.running_tails(sid, secs).await;
+            }
+            tokio::select! {
+                () = ctx.cancel.cancelled() => return Err(ToolError::Cancelled),
+                () = tokio::time::sleep(POLL.min(left)) => {}
+            }
+        };
+        Ok(Output {
+            text,
+            ..Output::default()
+        })
+    }
+
+    async fn running_tails(&self, sid: &str, secs: u64) -> String {
+        let running: Vec<Task> = self
+            .live_tasks()
+            .values()
+            .filter(|l| l.task.parent_id == sid && l.task.background && !l.task.done())
+            .map(|l| l.task.clone())
+            .collect();
+        let mut out = format!("still running after {secs} s");
+        for t in running {
+            out.push_str(&format!("\ntask {} \"{}\" running", t.id, t.title));
+            if let Some(log) = &t.log {
+                let tail = tail_of(&tokio::fs::read(log).await.unwrap_or_default());
+                if !tail.is_empty() {
+                    out.push('\n');
+                    out.push_str(&tail);
+                }
+            }
+        }
+        out
     }
 
     pub(crate) async fn shell_bg(&self, sid: &str, input: Value, ctx: &Ctx) -> ToolResult {
@@ -126,6 +199,7 @@ impl Kernel {
         sid: &str,
         input: Value,
         ctx: &Ctx,
+        grace: Duration,
     ) -> Result<Output, ToolError> {
         let token = CancellationToken::new();
         let task = self.shell_task(sid, &input);
@@ -143,7 +217,7 @@ impl Kernel {
                 let _ = tokio::fs::remove_file(log).await;
                 result
             }
-            () = tokio::time::sleep(FOREGROUND_GRACE) => {
+            () = tokio::time::sleep(grace) => {
                 self.finish_shell(task, token, async move { run.await.1 }).await
             }
         }
@@ -222,13 +296,14 @@ impl Kernel {
             done.result = Some(format!("{code}\n{}\nfull log: {path}", end.tail));
             done.completed = Some(now);
             done.updated = now;
-            if k.save(&done).await.is_ok() {
-                k.notify(&done.parent_id, note_of(&done));
-            }
+            k.notify(&done.parent_id, note_of(&done));
+            let _ = k.save(&done).await;
         });
         self.track_waiter(&tid, h);
         Output {
-            text: format!("started task {tid}; you will be notified when it exits"),
+            text: format!(
+                "Running in the background as task {tid}. You will be notified when it finishes; do not poll with sleep. To wait now, call shell with wait: <seconds>."
+            ),
             metadata: json!({ "task_id": tid }),
             ..Output::default()
         }

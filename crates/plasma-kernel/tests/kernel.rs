@@ -5260,8 +5260,13 @@ async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code
     let user = wait_user(&k, &sid, |u| u.len() > 1).await?;
     let out = tool_results(&k, &sid).await?;
     assert_eq!(out[0].0, "completed");
-    assert!(out[0].1.starts_with("started task task_"), "{}", out[0].1);
-    assert!(out[0].1.ends_with("; you will be notified when it exits"));
+    assert!(
+        out[0]
+            .1
+            .starts_with("Running in the background as task task_"),
+        "{}",
+        out[0].1
+    );
     let t = k.tasks(&sid).await?.into_iter().next().ok_or("no task")?;
     assert_eq!(
         (t.kind.as_str(), t.status.as_str(), t.background),
@@ -5474,7 +5479,9 @@ async fn a_slow_model_shell_detaches_and_can_still_be_cancelled() -> Test {
         text("noted"),
     ])
     .await?;
-    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    let mut c = shell_cfg(&e, &url, Action::Allow)?;
+    c.shell_grace = Duration::from_millis(500);
+    let (k, sid, mut rx) = open(&e, c).await?;
     turn(&k, &mut rx, &sid, "r1", "go").await?;
     let t = task_status(&k, &sid, "running").await?;
     assert!(t.background);
@@ -8593,6 +8600,169 @@ async fn a_run_started_without_the_tool_gets_no_workflow_tool_on_its_note_turn()
     assert_eq!(b.len(), 1);
     assert!(b[0].to_string().contains(NOTIFIED));
     assert!(tool_names(&b[0]).iter().all(|n| n != "workflow"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backgrounded_shell_tells_the_model_not_to_poll_and_how_to_wait() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({"command": "echo hi", "run_in_background": true}),
+        ),
+        text("done"),
+        text("noted"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let t = k.tasks(&sid).await?.into_iter().next().ok_or("no task")?;
+    assert_eq!(
+        tool_results(&k, &sid).await?[0].1,
+        format!(
+            "Running in the background as task {}. You will be notified when it finishes; do not poll with sleep. To wait now, call shell with wait: <seconds>.",
+            t.id
+        )
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wait_returns_when_a_background_task_finishes_and_the_note_is_not_repeated() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({"command": "sleep 1; echo finished-marker", "run_in_background": true}),
+        ),
+        tool("c2", "shell", json!({"wait": 30})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    let started = std::time::Instant::now();
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let t = k.tasks(&sid).await?.into_iter().next().ok_or("no task")?;
+    let out = tool_results(&k, &sid).await?;
+    assert_eq!(out[1].0, "completed");
+    assert!(
+        out[1].1.contains(&format!("task {} ", t.id))
+            && out[1].1.contains(" completed\n")
+            && out[1].1.contains("finished-marker"),
+        "{}",
+        out[1].1
+    );
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        user_texts(&k, &sid)
+            .await?
+            .iter()
+            .all(|s| !s.contains("<task-notification>"))
+    );
+    assert_eq!(bodies_of(&bodies)?.len(), 3);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wait_returns_the_current_tail_at_its_timeout() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({"command": "echo partial-marker; sleep 30", "run_in_background": true}),
+        ),
+        tool("c2", "shell", json!({"wait": 1})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    let started = std::time::Instant::now();
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let t = k.tasks(&sid).await?.into_iter().next().ok_or("no task")?;
+    assert_eq!(t.status, "running");
+    let out = tool_results(&k, &sid).await?;
+    assert_eq!(out[1].0, "completed");
+    assert!(
+        out[1].1.contains("still running") && out[1].1.contains("partial-marker"),
+        "{}",
+        out[1].1
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_completion_note_reaches_the_model_at_the_next_step_of_the_same_turn() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({"command": "echo bg-marker", "run_in_background": true}),
+        ),
+        tool("c2", "shell", json!({"command": "sleep 1"})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 3);
+    assert!(!b[1].to_string().contains("<task-notification>"));
+    assert!(
+        b[2].to_string().contains("<task-notification>") && b[2].to_string().contains("bg-marker")
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_model_shell_that_ends_within_the_grace_returns_in_the_foreground() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("c1", "shell", json!({"command": "sleep 3; echo fg-marker"})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    assert!(k.tasks(&sid).await?.is_empty());
+    assert_eq!(
+        tool_results(&k, &sid).await?[0].1,
+        "fg-marker\nExit code: 0"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sleep_that_polls_a_task_log_is_refused_with_the_wait_hint() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({"command": "sleep 20; cat ~/.local/share/plasma/tasks/task_x.log"}),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    let started = std::time::Instant::now();
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let out = tool_results(&k, &sid).await?;
+    assert_eq!(out[0].0, "error");
+    assert!(out[0].1.contains("wait"), "{}", out[0].1);
     k.shutdown().await;
     Ok(())
 }

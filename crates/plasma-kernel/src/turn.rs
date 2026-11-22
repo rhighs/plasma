@@ -1251,8 +1251,7 @@ impl Kernel {
                                 self.agent_tool(sid, &c.id, &input, cancel).await
                             } else {
                                 let rules = self.rules(sid, &s.directory)?;
-                                self.run_tool(&mid, &root, owner, rules, cancel, false)
-                                    .await
+                                self.run_tool(&mid, &root, owner, rules, cancel, None).await
                             }
                         }
                     }
@@ -1398,7 +1397,7 @@ impl Kernel {
         owner: Owner,
         rules: Rules,
         cancel: &CancellationToken,
-        operator_background: bool,
+        operator: Option<bool>,
     ) -> ToolRes {
         let started = Instant::now();
         log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.start", "turn_id": owner.turn_id}));
@@ -1443,7 +1442,7 @@ impl Kernel {
                 json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
             );
         };
-        let run = self.dispatch(&owner, &ctx, operator_background);
+        let run = self.dispatch(&owner, &ctx, operator);
         tokio::pin!(run);
         let res = loop {
             tokio::select! {
@@ -1461,7 +1460,7 @@ impl Kernel {
 
     /// MCP tools ask under the tool name `mcp` with the full tool name as the
     /// subject, so `pattern = "mcp__github__*"` covers one server.
-    async fn dispatch(&self, owner: &Owner, ctx: &Ctx, operator_background: bool) -> ToolRes {
+    async fn dispatch(&self, owner: &Owner, ctx: &Ctx, operator: Option<bool>) -> ToolRes {
         let (sid, turn_id) = (owner.sid.as_str(), owner.turn_id.as_str());
         let name = owner.call.name.as_str();
         let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
@@ -1473,7 +1472,10 @@ impl Kernel {
                 .await;
         }
         if matches!(name, "shell" | "bash") {
-            if operator_background {
+            if input.get("wait").is_some() {
+                return self.shell_wait(sid, &input, ctx).await;
+            }
+            if operator == Some(true) {
                 return self.operator_shell_bg(sid, input, ctx).await;
             }
             if plasma_tools::shell_is_background(&input) {
@@ -1483,7 +1485,11 @@ impl Kernel {
                 return Err(e);
             }
             if self.can_detach(sid) {
-                return self.shell_interactive(sid, input, ctx).await;
+                let grace = match operator {
+                    Some(_) => crate::task::FOREGROUND_GRACE,
+                    None => self.inner.cfg.shell_grace,
+                };
+                return self.shell_interactive(sid, input, ctx, grace).await;
             }
         }
         if name.starts_with("stem_") {
@@ -1804,7 +1810,7 @@ impl Kernel {
                 owner,
                 rules,
                 cancel,
-                background,
+                Some(background),
             )
             .await;
         let interrupted = if background {

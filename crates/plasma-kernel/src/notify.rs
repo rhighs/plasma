@@ -308,6 +308,18 @@ impl Kernel {
         Ok(true)
     }
 
+    /// Takes the finished-task notes not yet sent to `sid`, as the model
+    /// reads them, so a blocking wait returns them and they are not sent again.
+    pub(crate) fn take_notes(&self, sid: &str) -> Option<String> {
+        let mut m = self.notes();
+        let e = m.get_mut(sid)?;
+        let (taken, kept): (Vec<Note>, Vec<Note>) = std::mem::take(&mut e.pending)
+            .into_iter()
+            .partition(|n| !n.run);
+        e.pending = kept;
+        (!taken.is_empty()).then(|| taken.iter().map(block).collect::<Vec<_>>().join("\n"))
+    }
+
     pub(crate) fn notes(
         &self,
     ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Notes>> {
