@@ -1,0 +1,463 @@
+//! The home drawn above the composer while no session is open: a header, the
+//! Now panel beside Recent and Stems, and one line of key hints.
+//!
+//! Two columns from [`TWO_COLUMNS`] cells, one stack below it, by priority:
+//! Now, Recent, Stems. A short view trims panel rows first, lowest priority
+//! first, and says `+N more`; the header and the hint stay.
+
+use crate::layout::{clip_line, free_text, grapheme_width, measure, measured};
+use crate::overlays::sessions::short_dir;
+use crate::overlays::{key_hints, state_label};
+use crate::sanitise::one_line;
+use crate::theme::{TextRole, Theme};
+use plasma_tui_core::home::{Home, Item, Kind, Panel, PanelId, Selected};
+use plasma_tui_core::{AppState, chord_label};
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Width from which the panels sit in two columns.
+pub const TWO_COLUMNS: u16 = 100;
+const MARGIN: u16 = 2;
+const GAP: u16 = 4;
+const MARKER: usize = 2;
+const LABEL_MAX: usize = 12;
+/// Name cells below which the `when` column goes, then the state.
+const NAME_MIN: usize = 14;
+
+struct Block<'a> {
+    id: PanelId,
+    title: &'static str,
+    empty: &'static str,
+    panel: &'a Panel,
+}
+
+/// The home in `height` rows: never more, so the composer keeps its place.
+pub fn lines(
+    state: &AppState,
+    version: &str,
+    width: u16,
+    height: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let all = plasma_tui_core::home::home(state);
+    let sel = state.home_selected();
+    let navigates = !all.selectable().is_empty();
+    let gap = u16::from(height >= 8);
+    let budget = usize::from(height.saturating_sub(2 + gap));
+    let inner = width.saturating_sub(2 * MARGIN).max(1);
+    let two = width >= TWO_COLUMNS;
+    let col = if two { (inner - GAP) / 2 } else { inner };
+
+    let mut body = if two {
+        let left = stack(&[now_block(&all)], budget, col, sel, &all, theme);
+        let right = stack(
+            &[recent_block(&all), stems_block(&all)],
+            budget,
+            col,
+            sel,
+            &all,
+            theme,
+        );
+        side_by_side(left, right, col, theme)
+    } else {
+        stack(
+            &[now_block(&all), recent_block(&all), stems_block(&all)],
+            budget,
+            col,
+            sel,
+            &all,
+            theme,
+        )
+    };
+    body.truncate(budget);
+
+    let indent = |line: Line<'static>| {
+        let mut spans = vec![Span::raw(" ".repeat(usize::from(MARGIN)))];
+        spans.extend(line.spans);
+        clip_line(Line::from(spans), width, theme)
+    };
+    let mut out = vec![indent(header(state, version, inner, theme))];
+    if gap > 0 {
+        out.push(Line::default());
+    }
+    out.extend(body.into_iter().map(indent));
+    let hint = indent(hint(state, sel.is_some(), navigates, inner, theme));
+    let room = usize::from(height).saturating_sub(1);
+    out.truncate(room);
+    while out.len() < room {
+        out.push(Line::default());
+    }
+    out.push(hint);
+    out
+}
+
+fn now_block(all: &Home) -> Block<'_> {
+    Block {
+        id: PanelId::Now,
+        title: "now",
+        empty: "nothing running",
+        panel: &all.now,
+    }
+}
+
+fn recent_block(all: &Home) -> Block<'_> {
+    Block {
+        id: PanelId::Recent,
+        title: "recent",
+        empty: "no sessions yet",
+        panel: &all.recent,
+    }
+}
+
+fn stems_block(all: &Home) -> Block<'_> {
+    Block {
+        id: PanelId::Stems,
+        title: "stems",
+        empty: "no stems",
+        panel: &all.stems,
+    }
+}
+
+fn header(state: &AppState, version: &str, inner: u16, theme: Theme) -> Line<'static> {
+    let footer = state.footer();
+    let span = |text: String, role: TextRole| vec![Span::styled(text, theme.style(role))];
+    let mut parts: Vec<(Vec<Span<'static>>, u8)> = vec![(
+        vec![
+            Span::styled(
+                "plasma",
+                theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" {version}"), theme.style(TextRole::Faint)),
+        ],
+        0,
+    )];
+    if let Some(model) = &footer.model {
+        let model = model.split_once('/').map_or(model.as_str(), |(_, m)| m);
+        parts.push((span(one_line(model), TextRole::Dim), 0));
+    }
+    if let Some(dir) = state.location.directory() {
+        let dir = short_dir(dir, usize::from(inner / 3).max(16), theme.ellipsis());
+        parts.push((span(dir, TextRole::Faint), 3));
+    }
+    let low = |name: &str| state.resources.iter().any(|r| r.starts_with(name));
+    if let Some(stats) = footer.system_stats {
+        if !low("disk")
+            && let Some(bytes) = stats.disk_available
+        {
+            let text = format!("disk {}", free_text(bytes));
+            parts.push((span(text, TextRole::SystemStats), 1));
+        }
+        if !low("memory")
+            && let Some(percent) = stats.memory_percent.filter(|p| *p <= 100)
+        {
+            let text = format!("RAM {percent}%");
+            parts.push((span(text, TextRole::SystemStats), 2));
+        }
+    }
+    for text in &state.resources {
+        parts.push((span(one_line(text), TextRole::Warning), 0));
+    }
+    let sep = format!(" {} ", theme.separator());
+    let join = |parts: &[(Vec<Span<'static>>, u8)]| {
+        let mut spans = Vec::new();
+        for (i, (part, _)) in parts.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::styled(sep.clone(), theme.style(TextRole::Faint)));
+            }
+            spans.extend(part.iter().cloned());
+        }
+        Line::from(spans)
+    };
+    while measured(&join(&parts)) > usize::from(inner)
+        && let Some((i, _)) = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, rank))| *rank > 0)
+            .max_by_key(|(_, (_, rank))| *rank)
+    {
+        parts.remove(i);
+    }
+    clip_line(join(&parts), inner, theme)
+}
+
+fn hint(
+    state: &AppState,
+    selected: bool,
+    navigates: bool,
+    inner: u16,
+    theme: Theme,
+) -> Line<'static> {
+    let mut parts: Vec<String> = Vec::new();
+    if selected {
+        parts.push("enter open".to_string());
+        parts.push(format!("tab or {}{} move", theme.up(), theme.down()));
+        parts.push("esc back to the prompt".to_string());
+    } else {
+        parts.push("enter start a session".to_string());
+        if navigates {
+            parts.push(format!("tab or {}{} select", theme.up(), theme.down()));
+        }
+        for (id, default, what) in [
+            ("session.list", "ctrl+s", "sessions"),
+            ("workflow.list", "ctrl+w", "workflows"),
+            ("help.show", "ctrl+g", "help"),
+        ] {
+            if let Some(chord) = chord_label(state, id, default) {
+                parts.push(format!("{chord} {what}"));
+            }
+        }
+    }
+    while parts.len() > 1 && measure(&key_hints(&parts, theme)) > usize::from(inner) {
+        parts.pop();
+    }
+    Line::from(Span::styled(
+        key_hints(&parts, theme),
+        theme.style(TextRole::Faint),
+    ))
+}
+
+fn body_rows(panel: &Panel, shown: usize) -> usize {
+    if panel.rows.is_empty() {
+        return 1;
+    }
+    shown + usize::from(panel.total > shown)
+}
+
+fn stack_height(blocks: &[Block<'_>], shown: &[usize]) -> usize {
+    let rows: usize = blocks
+        .iter()
+        .zip(shown)
+        .map(|(b, n)| 1 + body_rows(b.panel, *n))
+        .sum();
+    rows + blocks.len().saturating_sub(1)
+}
+
+/// Draw panels one above the other in `budget` rows, trimming the lowest
+/// priority first.
+fn stack(
+    blocks: &[Block<'_>],
+    budget: usize,
+    col: u16,
+    sel: Option<&Selected>,
+    all: &Home,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let mut shown: Vec<usize> = blocks.iter().map(|b| b.panel.rows.len()).collect();
+    let mut keep = blocks.len();
+    while stack_height(&blocks[..keep], &shown[..keep]) > budget {
+        if let Some(i) = (0..keep).rev().find(|i| shown[*i] > 1) {
+            shown[i] -= 1;
+        } else if keep > 1 {
+            keep -= 1;
+        } else {
+            break;
+        }
+    }
+    let mut out = Vec::new();
+    for (i, block) in blocks[..keep].iter().enumerate() {
+        if i > 0 {
+            out.push(Line::default());
+        }
+        out.extend(render(block, shown[i], col, sel, all, theme));
+    }
+    out
+}
+
+fn render(
+    block: &Block<'_>,
+    shown: usize,
+    col: u16,
+    sel: Option<&Selected>,
+    all: &Home,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let panel = block.panel;
+    let mut title = vec![
+        Span::raw(" ".repeat(MARKER)),
+        Span::styled(block.title, theme.style(TextRole::Dim)),
+    ];
+    if panel.total > 0 && block.id == PanelId::Now {
+        title.push(Span::styled(
+            format!("  {}", panel.total),
+            theme.style(TextRole::Faint),
+        ));
+    }
+    let mut out = vec![Line::from(title)];
+    if panel.rows.is_empty() {
+        out.push(Line::from(vec![
+            Span::raw(" ".repeat(MARKER)),
+            Span::styled(block.empty, theme.style(TextRole::Faint)),
+        ]));
+        return out;
+    }
+    let at = panel
+        .rows
+        .iter()
+        .position(|item| all.is_selected(block.id, item, sel));
+    let start = at.map_or(0, |i| (i + 1).saturating_sub(shown));
+    let rows = &panel.rows[start..(start + shown).min(panel.rows.len())];
+    let sep = format!(" {} ", theme.separator());
+    let tag = |item: &Item| match item.kind {
+        Kind::Task if block.id == PanelId::Now => "task ",
+        Kind::Workflow => "flow ",
+        Kind::Stem if block.id == PanelId::Now => "stem ",
+        _ => "",
+    };
+    let whens: Vec<String> = rows.iter().map(|i| i.when.join(&sep)).collect();
+    let label_w = rows
+        .iter()
+        .map(|i| measure(&i.label))
+        .max()
+        .unwrap_or(0)
+        .min(LABEL_MAX);
+    let when_w = whens.iter().map(|w| measure(w)).max().unwrap_or(0);
+    let room = usize::from(col).saturating_sub(MARKER);
+    let sep_w = measure(&sep);
+    let mut with_when = when_w > 0;
+    let mut with_label = true;
+    let name_room = |with_label: bool, with_when: bool| {
+        room.saturating_sub(
+            usize::from(with_label) * (sep_w + label_w) + usize::from(with_when) * (sep_w + when_w),
+        )
+    };
+    if name_room(true, with_when) < NAME_MIN {
+        with_when = false;
+    }
+    if name_room(true, false) < NAME_MIN {
+        with_label = false;
+    }
+    let name_room = name_room(with_label, with_when);
+    let name_w = rows
+        .iter()
+        .map(|i| measure(&one_line(&i.name)) + tag(i).len())
+        .max()
+        .unwrap_or(0)
+        .min(name_room);
+    for (item, when) in rows.iter().zip(&whens) {
+        let picked = all.is_selected(block.id, item, sel);
+        let marker = if picked {
+            format!("{} ", theme.arrow())
+        } else {
+            " ".repeat(MARKER)
+        };
+        let name_role = if picked {
+            TextRole::Selected
+        } else {
+            TextRole::Primary
+        };
+        let tag = tag(item);
+        let name = fit(
+            &one_line(&item.name),
+            name_w.saturating_sub(tag.len()),
+            theme,
+        );
+        let mut spans = vec![
+            Span::styled(
+                marker,
+                theme.style(if picked {
+                    TextRole::Selected
+                } else {
+                    TextRole::Primary
+                }),
+            ),
+            Span::styled(tag, theme.style(TextRole::Faint)),
+            Span::styled(
+                pad(&name, name_w.saturating_sub(tag.len())),
+                theme.style(name_role).add_modifier(if picked {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+            ),
+        ];
+        if with_label {
+            let (_, role) = state_label(item.state);
+            let role = if item.warn {
+                TextRole::FeedbackWarning
+            } else {
+                role
+            };
+            spans.push(Span::styled(sep.clone(), theme.style(TextRole::Faint)));
+            spans.push(Span::styled(
+                pad(&fit(&one_line(&item.label), label_w, theme), label_w),
+                theme.style(role),
+            ));
+        }
+        if with_when && !when.is_empty() {
+            spans.push(Span::styled(sep.clone(), theme.style(TextRole::Faint)));
+            spans.push(Span::styled(
+                fit(when, when_w, theme),
+                theme.style(TextRole::Faint),
+            ));
+        }
+        out.push(clip_line(Line::from(spans), col, theme));
+    }
+    if panel.total > shown {
+        out.push(Line::from(vec![
+            Span::raw(" ".repeat(MARKER)),
+            Span::styled(
+                format!("+{} more", panel.total - shown),
+                theme.style(TextRole::Faint),
+            ),
+        ]));
+    }
+    out
+}
+
+fn side_by_side(
+    left: Vec<Line<'static>>,
+    right: Vec<Line<'static>>,
+    col: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let rows = left.len().max(right.len());
+    (0..rows)
+        .map(|i| {
+            let mut spans = left.get(i).cloned().unwrap_or_default().spans;
+            let used: usize = spans.iter().map(|s| measure(&s.content)).sum();
+            let pad = usize::from(col).saturating_sub(used) + usize::from(GAP);
+            if let Some(line) = right.get(i)
+                && !line.spans.is_empty()
+            {
+                spans.push(Span::styled(
+                    " ".repeat(pad),
+                    theme.style(TextRole::Primary),
+                ));
+                spans.extend(line.spans.iter().cloned());
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// `text` cut to `width` cells with the theme's ellipsis.
+fn fit(text: &str, width: usize, theme: Theme) -> String {
+    if measure(text) <= width {
+        return text.to_string();
+    }
+    let ellipsis = theme.ellipsis();
+    let keep = width.saturating_sub(grapheme_width(ellipsis));
+    let mut out = String::new();
+    let mut used = 0;
+    for g in text.graphemes(true) {
+        let w = grapheme_width(g);
+        if used + w > keep {
+            break;
+        }
+        out.push_str(g);
+        used += w;
+    }
+    if width > 0 {
+        out.push_str(ellipsis);
+    }
+    out
+}
+
+fn pad(text: &str, width: usize) -> String {
+    let used = measure(text);
+    format!("{text}{}", " ".repeat(width.saturating_sub(used)))
+}

@@ -862,6 +862,15 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.transcript.append_notice(&session_id, now, &detail);
             Vec::new()
         }
+        Msg::HomeMove { delta } => {
+            crate::home::step(state, delta);
+            Vec::new()
+        }
+        Msg::HomeOpen => crate::home::open(state),
+        Msg::HomeClear => {
+            state.home_sel = None;
+            Vec::new()
+        }
         Msg::ActionCompleted => Vec::new(),
         Msg::ModelSelectionLoaded(selection) => {
             apply_model_selection(state, selection);
@@ -2046,7 +2055,7 @@ fn workflow_run_in_view(state: &AppState) -> Option<String> {
 
 /// Open a run's view. A run another session owns reports its agents' tasks
 /// to that session, so read them for restarts and agent transcripts.
-fn open_workflow(state: &mut AppState, run_id: String) -> Vec<Effect> {
+pub(crate) fn open_workflow(state: &mut AppState, run_id: String) -> Vec<Effect> {
     state.workflow.open_run(&run_id);
     let owner = state
         .workflow
@@ -2517,6 +2526,7 @@ fn apply_active(state: &mut AppState, sessions: &[String], generation: u64) {
             SessionStatus::Idle
         };
         state.sessions.set_status(session_id, status);
+        state.sessions.track_run(session_id, None);
     }
 }
 
@@ -2528,11 +2538,14 @@ fn live_status(state: &mut AppState, session_id: &str, status: SessionStatus) {
     }
     state.sessions.set_status(session_id, status);
     state
+        .sessions
+        .track_run(session_id, Some(state.connection.now()));
+    state
         .status_events
         .insert(session_id.to_string(), state.active_fetch);
 }
 
-fn fetch_active(state: &mut AppState) -> Effect {
+pub(crate) fn fetch_active(state: &mut AppState) -> Effect {
     state.active_fetch = state.active_fetch.saturating_add(1);
     Effect::FetchActive {
         generation: state.active_fetch,
@@ -3630,6 +3643,9 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         );
                     }
                 }
+                state
+                    .sessions
+                    .set_retrying(&data.session_id, data.status.kind == "retry");
                 live_status(
                     state,
                     &data.session_id,

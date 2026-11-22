@@ -182,6 +182,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "",
         "start a new session with the next prompt",
     ),
+    client(
+        "home",
+        Group::Session,
+        "",
+        "show the home: what runs, what ran lately and the stems; the next prompt starts a new session",
+    ),
     bound(
         client(
             "sessions",

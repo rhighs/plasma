@@ -128,7 +128,7 @@ fn column(line: &mut Line<'static>, value: Line<'static>, width: u16, theme: The
 }
 
 /// A directory with `$HOME` written as `~`, cut in the middle past `max` cells.
-fn short_dir(dir: &str, max: usize, ellipsis: &str) -> String {
+pub fn short_dir(dir: &str, max: usize, ellipsis: &str) -> String {
     let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
     let dir = match home.as_deref().and_then(|home| dir.strip_prefix(home)) {
         Some("") => "~".to_string(),

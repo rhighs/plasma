@@ -666,7 +666,7 @@ pub fn prompt_lines_focused(
     let available = width.saturating_sub(marker_width).max(1);
 
     if state.composer.editor().text().is_empty() {
-        return vec![Line::from(vec![
+        let mut spans = vec![
             Span::styled(
                 marker,
                 theme
@@ -683,7 +683,11 @@ pub fn prompt_lines_focused(
                     .style(TextRole::ComposerText)
                     .add_modifier(Modifier::BOLD),
             ),
-        ])];
+        ];
+        if let Some(text) = placeholder(state, available.saturating_sub(1), theme) {
+            spans.push(Span::styled(text, theme.style(TextRole::Faint)));
+        }
+        return vec![Line::from(spans)];
     }
 
     let (_, grouped) = groups(state, available, theme, focused, caret);
@@ -704,6 +708,22 @@ pub fn prompt_lines_focused(
         *row = Line::from(spans);
     }
     rows
+}
+
+/// The hint in an empty composer on the home, which names where a prompt
+/// starts its session.
+fn placeholder(state: &AppState, room: u16, theme: Theme) -> Option<String> {
+    if !state.home_visible() {
+        return None;
+    }
+    let head = "start a new session";
+    let dir = state.location.directory()?;
+    let room = usize::from(room).saturating_sub(head.len() + 4);
+    if room < 4 {
+        return Some(head.to_string());
+    }
+    let dir = crate::overlays::sessions::short_dir(dir, room, theme.ellipsis());
+    Some(format!("{head} in {dir}"))
 }
 
 /// What a copy takes from each prompt row `prompt_lines` draws: the width of

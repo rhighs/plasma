@@ -285,6 +285,11 @@ pub struct KeyContext {
     pub workflow: WorkflowInput,
     /// A stop waits for its answer: the next key gives it.
     pub stop_ask: bool,
+    /// The home is showing with an empty draft and rows to select: tab and
+    /// the arrows move a selection.
+    pub home: bool,
+    /// A home row is selected: enter opens it and escape drops it.
+    pub home_selected: bool,
 }
 
 impl KeyContext {
@@ -312,6 +317,12 @@ pub enum Action {
     ToggleExpand,
     ToggleShell,
     OpenChild,
+    /// Move the home's selection by one row.
+    HomeMove(isize),
+    /// Open the selected home row.
+    HomeOpen,
+    /// Drop the home's selection.
+    HomeClear,
     OpenAgents,
     OpenSessions,
     OpenModels,
@@ -695,6 +706,9 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
     if is_ctrl(key, KeyCode::Char('c')) {
         return Some(Action::ClearDraft);
     }
+    if let Some(action) = home_key(key, context) {
+        return Some(action);
+    }
     let backs_out = (context.agents || context.child) && key.code == KeyCode::Esc;
     if context.running && !backs_out && map.interrupt.completes(key) {
         return Some(Action::Interrupt);
@@ -771,6 +785,26 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
         KeyCode::Char('?') if context.draft_empty => Some(Action::OpenHelp),
         KeyCode::Char(value) => Some(Action::Insert(value)),
         KeyCode::F(1) => Some(Action::OpenHelp),
+        _ => None,
+    }
+}
+
+/// The home's own keys: a selection over its rows while the draft is empty.
+fn home_key(key: KeyEvent, context: &KeyContext) -> Option<Action> {
+    if !context.home
+        || key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return None;
+    }
+    match key.code {
+        KeyCode::Tab | KeyCode::Down => Some(Action::HomeMove(1)),
+        KeyCode::BackTab | KeyCode::Up => Some(Action::HomeMove(-1)),
+        KeyCode::Enter if context.home_selected && key.modifiers.is_empty() => {
+            Some(Action::HomeOpen)
+        }
+        KeyCode::Esc if context.home_selected => Some(Action::HomeClear),
         _ => None,
     }
 }

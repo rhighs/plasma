@@ -27,6 +27,10 @@ pub struct SessionSummary {
     pub tokens: TokenUsage,
     pub updated: f64,
     pub status: SessionStatus,
+    /// When the current run started, as far as the client knows.
+    pub running_since: Option<f64>,
+    /// The provider call is being retried.
+    pub retrying: bool,
     /// The session metadata, where `/goal` keeps the goal.
     pub metadata: Option<serde_json::Value>,
     metadata_event_time: Option<f64>,
@@ -51,6 +55,8 @@ impl SessionSummary {
             tokens: TokenUsage::default(),
             updated: 0.0,
             status: SessionStatus::Idle,
+            running_since: None,
+            retrying: false,
             metadata: None,
             metadata_event_time: None,
             model_ref: None,
@@ -71,6 +77,8 @@ impl SessionSummary {
             tokens: info.tokens.clone(),
             updated: info.time.updated,
             status: SessionStatus::Idle,
+            running_since: None,
+            retrying: false,
             metadata: info.metadata.clone(),
             metadata_event_time: None,
             model_ref: info.model.clone(),
@@ -175,6 +183,8 @@ impl Sessions {
         let mut summary = SessionSummary::from_info(info);
         if let Some(existing) = self.entries.get(&info.id) {
             summary.status = existing.status;
+            summary.running_since = existing.running_since;
+            summary.retrying = existing.retrying;
             summary.resumed_parent_id = existing.resumed_parent_id.clone();
             summary.metadata_event_time = existing.metadata_event_time;
             // An equal millisecond cannot establish that the read includes the event.
@@ -224,6 +234,32 @@ impl Sessions {
             .entry(session_id.to_string())
             .or_insert_with(|| SessionSummary::new(session_id));
         entry.status = status;
+    }
+
+    /// Stamp the run clock after a status change: a run starts at `at`, or at
+    /// the session's last write when the start was not seen, and idle clears
+    /// it with the retry.
+    pub fn track_run(&mut self, session_id: &str, at: Option<f64>) {
+        let Some(entry) = self.entries.get_mut(session_id) else {
+            return;
+        };
+        match entry.status {
+            SessionStatus::Running => {
+                entry
+                    .running_since
+                    .get_or_insert(at.unwrap_or(entry.updated));
+            }
+            SessionStatus::Idle => {
+                entry.running_since = None;
+                entry.retrying = false;
+            }
+        }
+    }
+
+    pub fn set_retrying(&mut self, session_id: &str, retrying: bool) {
+        if let Some(entry) = self.entries.get_mut(session_id) {
+            entry.retrying = retrying;
+        }
     }
 
     pub fn status(&self, session_id: &str) -> Option<SessionStatus> {

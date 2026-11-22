@@ -184,6 +184,8 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
         workflow,
         stop_ask: state.stop_ask.is_some(),
+        home: !overlay && state.home_navigates(),
+        home_selected: state.home_selected().is_some(),
     }
 }
 
@@ -1253,6 +1255,7 @@ impl Runtime {
             return;
         }
         self.view.agent_focus = None;
+        self.state.home_sel = None;
         self.state.composer.paste(&text);
         self.view.popup_dismissed = false;
         self.refresh_popup();
@@ -1437,6 +1440,12 @@ impl Runtime {
                 if let Some(parent) = self.view.trail.back() {
                     self.switch_session(parent);
                 }
+            }
+            Action::HomeMove(delta) => self.send(Msg::HomeMove { delta }),
+            Action::HomeClear => self.send(Msg::HomeClear),
+            Action::HomeOpen => {
+                self.send(Msg::HomeOpen);
+                self.view.popup = None;
             }
             Action::Up => self.move_row(-1),
             Action::Down => self.move_row(1),
@@ -1687,6 +1696,7 @@ impl Runtime {
             }
             return;
         }
+        self.state.home_sel = None;
         self.state.composer.editor_mut().insert_char(value);
         self.view.popup_dismissed = false;
         self.refresh_popup();
@@ -2144,6 +2154,9 @@ impl Runtime {
         if active_after != active_before {
             self.view.agent_focus = None;
             self.view.agent_scroll = None;
+            if active_after.is_none() {
+                self.view.trail = Trail::default();
+            }
             #[cfg(unix)]
             self.incident.reset_cursor();
             if let Some(drafts) = &mut self.drafts {
@@ -2264,6 +2277,10 @@ impl Runtime {
         if !self.state.sessions.loaded() {
             self.state.sessions.begin();
             self.effects.push(Effect::FetchSessions { limit: 50 });
+        }
+        if self.state.home_visible() {
+            let effects = plasma_tui_core::home::effects(&mut self.state);
+            self.effects.extend(effects);
         }
     }
 
@@ -2545,6 +2562,9 @@ impl Runtime {
             screen.agents.len(),
         );
         screen.tail = tail.lines;
+        if self.state.home_visible() {
+            screen.tail = self.home_tail(&screen, area);
+        }
         if !self.state.scroll.following() {
             screen.rule = Some(layout::latest_rule(
                 self.state.scroll.offset(),
@@ -2694,11 +2714,11 @@ impl Runtime {
         }
 
         self.dialog_rows = dialog_body(layout::inline_height(size.height));
-        let (screen, _) = self.screen(
-            transcript::tail_lines(&plan),
-            width,
-            layout::inline_height(size.height),
-        );
+        let inline = layout::inline_height(size.height);
+        let (mut screen, _) = self.screen(transcript::tail_lines(&plan), width, inline);
+        if self.state.home_visible() {
+            screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline));
+        }
         let theme = self.theme;
         self.terminal
             .terminal_mut()
@@ -2847,6 +2867,31 @@ impl Runtime {
             status: self.status_line(pending_requests, width),
         };
         (screen, kind)
+    }
+
+    /// The home's rows for the tail the composer leaves free in `area`.
+    fn home_tail(&self, screen: &Screen, area: Rect) -> Vec<Line<'static>> {
+        let view = layout::viewport_with_pending(
+            area,
+            u16::try_from(screen.prompt.len()).unwrap_or(1),
+            u16::try_from(screen.request.len()).unwrap_or(0),
+            screen.live.is_some(),
+            u16::try_from(screen.agents.len()).unwrap_or(0),
+            u16::try_from(screen.pending.len()).unwrap_or(0),
+        );
+        let height = view
+            .tail
+            .height
+            .saturating_sub(u16::from(screen.breadcrumb.is_some()));
+        crate::home::lines(
+            &self.state,
+            wiring::CLIENT_VERSION
+                .split_once('+')
+                .map_or(wiring::CLIENT_VERSION, |(version, _)| version),
+            area.width,
+            height,
+            self.theme,
+        )
     }
 
     fn latest_hit(&self) -> Option<Rect> {
@@ -3022,6 +3067,7 @@ pub fn tick_redraws(state: &AppState) -> bool {
     });
     state.connection.is_connected()
         && (live
+            || state.home_live()
             || running
             || workflow_open
             || waiting

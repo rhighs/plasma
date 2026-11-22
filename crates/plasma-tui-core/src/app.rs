@@ -1207,6 +1207,8 @@ pub struct AppState {
     pub resources: Vec<String>,
     pub sessions: Sessions,
     pub active_session: Option<String>,
+    /// The home row Enter opens; shown only while the draft is empty.
+    pub home_sel: Option<crate::home::Selected>,
     pub suggestion_turn: Option<(String, u64)>,
     pub suggestion: Option<String>,
     pub transcript: Transcript,

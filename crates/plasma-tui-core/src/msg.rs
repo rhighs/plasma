@@ -50,6 +50,14 @@ pub enum Msg {
     },
     /// Submit the current draft.
     SubmitPrompt,
+    /// Move the home's selection; the first move lands on an end.
+    HomeMove {
+        delta: isize,
+    },
+    /// Open the selected home row.
+    HomeOpen,
+    /// Drop the home's selection.
+    HomeClear,
     AcceptPromptSuggestion,
     /// The server admitted one optimistic prompt.
     PromptAdmitted {

@@ -90,6 +90,20 @@ While subagents run, a panel under the prompt lists the session's agents as a tr
 
 A stop cancels the task on the server. The row reads from the task's own state: `queued` while it waits for a place under `[agents] max_concurrent` or for the session's current work, `blocked`, `needs you` (with `· enter` on the selected row) while it waits for your answer in its own session, and `stopped` for a cancelled agent still shown because you are inside its session. A finished agent leaves the panel. An attached (`resumed`) session is not stopped from here.
 
+## Home
+
+`plasma` without `-c` or `-s` opens on the home, and `/home` shows it again from any session. The composer is focused, so typing and `enter` start a new session. With an empty draft:
+
+| Key | Action |
+|---|---|
+| `tab`, `↓` | Select the next row of the panels: Now, then Recent, then Stems. The first press selects the first row. |
+| `shift+tab`, `↑` | Select the previous row. The first press selects the last row. |
+| `enter` | Open the selected row: a session (a task row opens its agent's session), a workflow run's progress view, or the stem list on that stem. |
+| `esc` | Drop the selection. |
+| any character | Type into the composer; the selection goes away. |
+
+With a draft, these keys edit it as usual. See [the home](tui-interfaces.md#home).
+
 ## The cascade keyword
 
 The whole word `cascade`, in any case, draws as a rainbow, one hue per letter, in the composer as you type and in your prompt rows. It means the turn is opted in to model-written workflows (see [workflows](workflows.md#cascade)); `cascading` and `cascade_x` do not match. Truecolor uses a smooth hue ramp, 256 and 16 colours the nearest palette entries, and `NO_COLOR` bold and underline.
@@ -219,6 +233,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/search` |  | client | Search retained history in a read-only view; enter jumps to the match in fullscreen. |
 | `/return` |  | client | Scroll back to where the last search jump started. |
 | `/new` |  | client | Start a new session with the next prompt. |
+| `/home` |  | client | Show the home: what runs, what ran lately and the stems; the next prompt starts a new session. |
 | `/sessions` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
 | `/rename [title]` |  | client | Rename the session; without a title the server writes one. |
 | `/fork` |  | client | Copy the session into a new one and switch to it. |

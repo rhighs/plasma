@@ -1563,7 +1563,7 @@ fn task_state(status: TaskStatus) -> RowState {
     }
 }
 
-fn workflow_state(status: WorkflowStatus) -> RowState {
+pub(crate) fn workflow_state(status: WorkflowStatus) -> RowState {
     match status {
         WorkflowStatus::Queued => RowState::Pending,
         WorkflowStatus::Running => RowState::Running,

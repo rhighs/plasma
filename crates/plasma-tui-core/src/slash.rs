@@ -201,6 +201,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "theme" => theme(state, arguments),
         "mode" => screen(state, arguments),
         "new" => new_session(state),
+        "home" => crate::home::show(state),
         "sessions" => open_filtered(state, Overlay::Sessions, arguments),
         "rename" => rename(state, arguments),
         "fork" => session(state, "fork")
@@ -424,7 +425,7 @@ fn pending(state: &mut AppState) -> Vec<Effect> {
     push_overlay(state, Overlay::Answer)
 }
 
-fn new_session(state: &mut AppState) -> Vec<Effect> {
+pub(crate) fn leave_session(state: &mut AppState) {
     state.retry_notice = None;
     if state.active_session.take().is_some() {
         state.input_notice = None;
@@ -439,6 +440,10 @@ fn new_session(state: &mut AppState) -> Vec<Effect> {
         state.workflow.close_view();
         state.overlays.close(Overlay::Agents);
     }
+}
+
+fn new_session(state: &mut AppState) -> Vec<Effect> {
+    leave_session(state);
     state.set_notice(Notice::info("new session: the next prompt starts it"));
     Vec::new()
 }

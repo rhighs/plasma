@@ -14,6 +14,7 @@ pub mod diff;
 mod drafts;
 pub mod export;
 pub mod highlight;
+pub mod home;
 #[cfg(unix)]
 mod incident;
 pub mod keys;

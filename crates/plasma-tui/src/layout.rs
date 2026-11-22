@@ -683,18 +683,9 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
                 TextRole::SystemStats,
             ));
         }
-        let disk = stats.disk_available.map_or_else(
-            || "?".to_string(),
-            |bytes| {
-                if bytes >= 1 << 30 {
-                    format!("{}G free", bytes >> 30)
-                } else if bytes >= 1 << 20 {
-                    format!("{}M free", bytes >> 20)
-                } else {
-                    format!("{bytes}B free")
-                }
-            },
-        );
+        let disk = stats
+            .disk_available
+            .map_or_else(|| "?".to_string(), free_text);
         if !narrow || stats.disk_available.is_some() {
             segments.push(Segment::plain(
                 SegmentKind::SystemDisk,
@@ -707,6 +698,17 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
         segments.push(goal_segment(goal));
     }
     segments
+}
+
+/// Free disk space, `120G free`.
+pub fn free_text(bytes: u64) -> String {
+    if bytes >= 1 << 30 {
+        format!("{}G free", bytes >> 30)
+    } else if bytes >= 1 << 20 {
+        format!("{}M free", bytes >> 20)
+    } else {
+        format!("{bytes}B free")
+    }
 }
 
 /// Fit the status segments to the width without wrapping.
