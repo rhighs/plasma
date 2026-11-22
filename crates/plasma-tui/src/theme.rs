@@ -192,7 +192,8 @@ pub enum TextRole {
     FeedbackError,
     /// Output the operator has not seen yet, such as new rows while scrolled.
     Attention,
-    /// A search hit in the retained-history view; reversed in every tier.
+    /// A search hit in the retained-history view; reversed in every tier, in the
+    /// terminal foreground so no state hue is borrowed.
     Match,
     /// The search hit the view is on; reversed, bold and underlined.
     MatchCurrent,
@@ -228,7 +229,9 @@ impl TextRole {
     /// The Console RGB value for a role.
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
-            Self::Primary | Self::User | Self::Hover => (0xe6, 0xe7, 0xea),
+            Self::Primary | Self::User | Self::Hover | Self::Match | Self::MatchCurrent => {
+                (0xe6, 0xe7, 0xea)
+            }
             Self::ProseStrong => (0x9c, 0xc7, 0xd7),
             Self::Prompt => (0xff, 0x8f, 0x2e),
             Self::Dim | Self::SystemStats => (0x8b, 0x90, 0x9c),
@@ -264,8 +267,6 @@ impl TextRole {
             Self::FeedbackWarning => (0xe5, 0xc0, 0x7b),
             Self::FeedbackError => (0xef, 0x6f, 0x6b),
             Self::Attention => (0x5f, 0xc8, 0xd8),
-            Self::Match => (0xe5, 0xc0, 0x7b),
-            Self::MatchCurrent => (0xe9, 0xa1, 0x3b),
             Self::OverlayBorder => (0x8b, 0x90, 0x9c),
             Self::Selected | Self::Title | Self::ComposerCommand => (0x7a, 0xa7, 0xff),
             Self::Phase(index) | Self::ContextPartition(index) => {
@@ -310,8 +311,6 @@ impl TextRole {
             Self::Prompt => (0xa6, 0x44, 0x00),
             Self::Blocked => (0x9a, 0x4a, 0x1f),
             Self::Attention => (0x00, 0x78, 0x8a),
-            Self::Match => (0x8a, 0x61, 0x00),
-            Self::MatchCurrent => (0xa3, 0x5c, 0x00),
             Self::Info | Self::ModeValue | Self::ComposerPaste => (0x5b, 0x62, 0x70),
             Self::ResumedRunning => (0x6a, 0x3e, 0xab),
             Self::Thinking => (0x6b, 0x4f, 0xc4),
@@ -328,9 +327,13 @@ impl TextRole {
     /// Console palette is closer to grey than to its own hue.
     pub fn ansi16(self) -> Color {
         match self {
-            Self::Primary | Self::User | Self::Code | Self::InlineCode | Self::Hover => {
-                Color::Reset
-            }
+            Self::Primary
+            | Self::User
+            | Self::Code
+            | Self::InlineCode
+            | Self::Hover
+            | Self::Match
+            | Self::MatchCurrent => Color::Reset,
             Self::ComposerMarker | Self::ComposerText | Self::DiagramText => Color::Reset,
             Self::ProseStrong => Color::LightCyan,
             Self::DiagramEdge => Color::Cyan,
@@ -345,8 +348,6 @@ impl TextRole {
             | Self::ModeValue
             | Self::ComposerPaste => Color::Gray,
             Self::Attention => Color::LightCyan,
-            Self::Match => Color::LightYellow,
-            Self::MatchCurrent => Color::Yellow,
             Self::Prompt => Color::LightRed,
             Self::Warning => Color::LightYellow,
             Self::Error | Self::FeedbackError => Color::LightRed,
@@ -548,6 +549,8 @@ impl Theme {
                 role,
                 TextRole::Primary
                     | TextRole::User
+                    | TextRole::Match
+                    | TextRole::MatchCurrent
                     | TextRole::Code
                     | TextRole::InlineCode
                     | TextRole::ComposerMarker

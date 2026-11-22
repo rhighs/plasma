@@ -29,8 +29,8 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | `FeedbackWarning` | `#e5c07b` | light yellow | A warning outcome: a workflow warning, a stream that is reconnecting |
 | `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
 | `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |
-| `Match` | `#e5c07b` | light yellow | A search hit in the `/search` view; reversed in every tier. `#8a6100` on a light background |
-| `MatchCurrent` | `#e9a13b` | yellow | The hit the `/search` view is on; reversed, bold and underlined in every tier. `#a35c00` on a light background |
+| `Match` | terminal foreground | terminal foreground | A search hit in the `/search` view; reversed in every tier, with no state hue |
+| `MatchCurrent` | terminal foreground | terminal foreground | The hit the `/search` view is on; reversed, bold and underlined in every tier |
 | `ComposerCommand` | `#7aa7ff` | light blue | A recognized slash command in the draft; bold in mono |
 | `ComposerPaste` | `#a6adbb` | gray | A collapsed paste in the draft, `[Pasted text #1 +42 lines]`; italic in every tier |
 | `ModeOn` | `#6fd39a` | light green | A mode that is on in a completion or settings row; bold in mono |

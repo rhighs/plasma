@@ -286,3 +286,28 @@ fn opaque_background_respects_tiers_and_polarity() {
         None
     );
 }
+
+#[test]
+fn search_matches_borrow_no_state_hue_in_any_tier() {
+    let states = [
+        TextRole::FeedbackWarning,
+        TextRole::Warning,
+        TextRole::Running,
+        TextRole::Waiting,
+        TextRole::Done,
+        TextRole::Failed,
+    ];
+    for color in [ColorTier::TrueColor, ColorTier::Ansi256, ColorTier::Ansi16] {
+        let theme = Theme::new(color, GlyphTier::Blocks);
+        for hit in [TextRole::Match, TextRole::MatchCurrent] {
+            assert_eq!(theme.style(hit).fg, theme.style(TextRole::Primary).fg);
+            for state in states {
+                assert_ne!(
+                    theme.style(hit).fg,
+                    theme.style(state).fg,
+                    "{color:?} {state:?}"
+                );
+            }
+        }
+    }
+}
