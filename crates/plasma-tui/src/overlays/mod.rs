@@ -156,6 +156,12 @@ pub fn view_in(
     })
 }
 
+/// The one format of every key hint row: `key action` parts joined by the
+/// theme separator.
+pub(crate) fn key_hints(parts: &[String], theme: Theme) -> String {
+    parts.join(&format!(" {} ", theme.separator()))
+}
+
 /// The key hint under a list overlay: what enter does, then moving,
 /// filtering and closing. These keys are fixed, so the hint never drifts
 /// from the keymap.
@@ -184,7 +190,6 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         | Overlay::Answer
         | Overlay::Goal => None,
     };
-    let separator = format!(" {} ", theme.separator());
     let mut parts: Vec<String> = Vec::new();
     if let Some(accept) = accept {
         if kind == Overlay::Settings {
@@ -218,7 +223,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
     }
     parts.push("esc close".to_string());
     Line::from(Span::styled(
-        parts.join(&separator),
+        key_hints(&parts, theme),
         theme.style(TextRole::Faint),
     ))
 }

@@ -88,7 +88,7 @@ While subagents run, a panel under the prompt lists the session's agents as a tr
 | `X` | Ask to stop every subagent of the session that has not finished, queued ones too. |
 | `y` | Confirm the question; any other key keeps the agents running. |
 
-A stop cancels the task on the server. The row reads from the task's own state: `queued` while it waits for a place under `[agents] max_concurrent` or for the session's current work, `blocked`, `needs you · enter` while it waits for your answer in its own session, and `stopped` for a cancelled agent still shown because you are inside its session. A finished agent leaves the panel. An attached (`resumed`) session is not stopped from here.
+A stop cancels the task on the server. The row reads from the task's own state: `queued` while it waits for a place under `[agents] max_concurrent` or for the session's current work, `blocked`, `needs you` (with `· enter` on the selected row) while it waits for your answer in its own session, and `stopped` for a cancelled agent still shown because you are inside its session. A finished agent leaves the panel. An attached (`resumed`) session is not stopped from here.
 
 ## The cascade keyword
 

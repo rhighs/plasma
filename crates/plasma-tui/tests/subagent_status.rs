@@ -964,6 +964,20 @@ fn rows_read_their_task_state_and_stop_only_reaches_unfinished_subagents() {
     let row = |name: &str| text.iter().find(|line| line.contains(name));
     assert!(row("held").is_some_and(|line| line.contains("queued")));
     assert!(row("asks").is_some_and(|line| line.contains("needs you")));
+    assert!(row("asks").is_some_and(|line| !line.contains("enter")));
+    let at = panel
+        .agents
+        .iter()
+        .position(|r| r.stoppable() == Some("asks"));
+    let focused: Vec<String> = agents::panel_lines(&panel, at, None, 200.0, 100, theme)
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert!(
+        focused
+            .iter()
+            .any(|line| line.contains("asks") && line.contains("needs you - enter"))
+    );
     assert!(row("ran").is_some_and(|line| !line.contains("queued")));
     assert!(row("done").is_none());
 }

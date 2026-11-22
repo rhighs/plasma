@@ -510,15 +510,20 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         spans.push(Span::styled(sanitise(label), theme.style(TextRole::Dim)));
     }
     if agent.status == TaskStatus::Waiting {
+        let hint = if focused {
+            format!("{separator}enter")
+        } else {
+            String::new()
+        };
         spans.push(Span::styled(
-            format!("{separator}needs you · enter"),
+            format!("{separator}needs you{hint}"),
             theme.style(TextRole::Waiting),
         ));
     } else if queued(agent.status) {
         let label = if agent.status == TaskStatus::Blocked {
-            "blocked · waiting for current work"
+            format!("blocked{separator}waiting for current work")
         } else {
-            "queued"
+            "queued".to_string()
         };
         spans.push(Span::styled(
             format!("{separator}{label}"),

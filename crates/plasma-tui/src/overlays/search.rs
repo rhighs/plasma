@@ -30,7 +30,11 @@ pub(super) fn view(state: &AppState, width: u16, rows: usize, theme: Theme) -> O
                 theme.style(TextRole::Faint),
             ));
         } else if let Some(doc) = search.document() {
-            let wrapped = if search.wrapped { "  wrapped" } else { "" };
+            let wrapped = match (search.wrapped, search.selected) {
+                (false, _) => "",
+                (true, 0) => "  wrapped to first match",
+                (true, _) => "  wrapped to last match",
+            };
             title = format!(
                 "search {} / {}  {}{wrapped}",
                 search.selected + 1,
@@ -58,11 +62,15 @@ pub(super) fn view(state: &AppState, width: u16, rows: usize, theme: Theme) -> O
         }
     }
     lines.truncate(rows);
-    let hint = if state.screen == plasma_tui_core::ScreenMode::Fullscreen {
-        "up/down match, wraps  enter jump  pgup/pgdn scroll  esc close"
-    } else {
-        "up/down match, wraps  pgup/pgdn scroll  esc back to the prompt"
-    };
+    let mut parts = vec![
+        format!("{}{} match", theme.up(), theme.down()),
+        "pgup/pgdn scroll".to_string(),
+    ];
+    if state.screen == plasma_tui_core::ScreenMode::Fullscreen {
+        parts.insert(1, "enter jump".to_string());
+    }
+    parts.push("esc close".to_string());
+    let hint = super::key_hints(&parts, theme);
     OverlayView {
         title,
         lines,

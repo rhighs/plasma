@@ -499,21 +499,23 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
 }
 
 /// The ordinary composer's delivery intent, shortened to fit the border.
-fn delivery_label(state: &AppState, width: u16) -> Option<&'static str> {
-    let labels: &[&str] = if state.composer.mode() == Mode::Shell {
+fn delivery_label(state: &AppState, width: u16, theme: Theme) -> Option<String> {
+    let labels: Vec<String> = if state.composer.mode() == Mode::Shell {
         state.active_session()?;
-        &["Enter: shell command", "shell"]
+        vec!["Enter: shell command".into(), "shell".into()]
     } else if plasma_tui_core::slash::draft_is_command(state) {
         return None;
     } else if state.composer.delivery() == plasma_protocol::InputIntent::Queue {
-        &["Delivery: queue · /delivery steer", "queue"]
+        vec![
+            format!("Delivery: queue {} /delivery steer", theme.separator()),
+            "queue".into(),
+        ]
     } else {
         return None;
     };
     let room = usize::from(width.saturating_sub(5));
     labels
-        .iter()
-        .copied()
+        .into_iter()
         .find(|label| crate::layout::measure(label) <= room)
 }
 
@@ -534,11 +536,11 @@ pub(crate) fn delivery_rule(
         let hint = crate::sanitise::one_line(text);
         let reserve = (crate::layout::measure(&hint) + 8).min(usize::from(width - 10)) as u16;
         let label = show_intent
-            .then(|| delivery_label(state, width - reserve))
+            .then(|| delivery_label(state, width - reserve, theme))
             .flatten();
         let title = label.map_or_else(
             || format!("Tab: {hint}"),
-            |label| format!("{label} · Tab: {hint}"),
+            |label| format!("{label} {} Tab: {hint}", theme.separator()),
         );
         let fitted = clip_line(Line::raw(title), width - 5, theme);
         let title: String = fitted
@@ -548,8 +550,8 @@ pub(crate) fn delivery_rule(
             .collect();
         return titled_rule(&title, width, theme);
     }
-    if show_intent && let Some(label) = delivery_label(state, width) {
-        return titled_rule(label, width, theme);
+    if show_intent && let Some(label) = delivery_label(state, width, theme) {
+        return titled_rule(&label, width, theme);
     }
     clip_line(rule_line(width, theme), width, theme)
 }
@@ -593,7 +595,12 @@ pub fn pending_lines(
         };
         let hidden = pending.len().saturating_sub(visible);
         let label = if rows == 1 && hidden > 0 {
-            format!("{} pending · {}", pending.len(), item.label)
+            format!(
+                "{} pending {} {}",
+                pending.len(),
+                theme.separator(),
+                item.label
+            )
         } else {
             item.label.clone()
         };
@@ -604,7 +611,7 @@ pub fn pending_lines(
         let attachments = if item.attachments == 0 {
             String::new()
         } else {
-            format!(" · {} attached", item.attachments)
+            format!(" {} {} attached", theme.separator(), item.attachments)
         };
         let head = format!("{mark} {label}{attachments}: ");
         let text = crate::layout::fit_end(
@@ -628,7 +635,10 @@ pub fn pending_lines(
     if hidden > 0 && usize::from(rows) > visible {
         lines.push(clip_line(
             Line::from(Span::styled(
-                format!("  +{hidden} pending · /pending for full prompts"),
+                format!(
+                    "  +{hidden} pending {} /pending for full prompts",
+                    theme.separator()
+                ),
                 theme.style(TextRole::Dim),
             )),
             width,
@@ -979,10 +989,13 @@ mod completion_tests {
 
         for draft in ["/", "//path", "/unregistered example"] {
             state.composer.set_draft(draft);
-            assert_eq!(super::delivery_label(&state, 24), Some("queue"));
+            assert_eq!(
+                super::delivery_label(&state, 24, theme).as_deref(),
+                Some("queue")
+            );
         }
         state.composer.set_draft("/delivery steer");
-        assert_eq!(super::delivery_label(&state, 80), None);
+        assert_eq!(super::delivery_label(&state, 80, theme), None);
     }
 
     #[test]

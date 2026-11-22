@@ -70,10 +70,12 @@ pub fn lines(
         let last = input.map_or(0, FormInput::focus) + 1 >= visible_fields(form).len();
         lines.push(clip_line(
             Line::from(Span::styled(
-                format!(
-                    "enter {} {} esc dismiss",
-                    if last { "submit" } else { "next" },
-                    theme.separator(),
+                super::key_hints(
+                    &[
+                        format!("enter {}", if last { "submit" } else { "next" }),
+                        "esc dismiss".to_string(),
+                    ],
+                    theme,
                 ),
                 theme.style(TextRole::Faint),
             )),
@@ -360,11 +362,11 @@ fn hints(focused: Option<&FormField>, fields: usize, last: bool, theme: Theme) -
         parts.push("space toggle".to_string());
     }
     if fields > 1 {
-        parts.push("←→ question".to_string());
+        parts.push(format!("{}{} question", theme.left(), theme.right()));
     }
     parts.push(if last { "enter submit" } else { "enter next" }.to_string());
     parts.push("esc dismiss".to_string());
-    parts.join(&format!(" {} ", theme.separator()))
+    super::key_hints(&parts, theme)
 }
 
 fn field_description(field: &FormField) -> Option<&str> {

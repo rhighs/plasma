@@ -139,10 +139,17 @@ pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<
             theme,
         ));
     }
-    let separator = theme.separator();
+    let hint = super::key_hints(
+        &[
+            "1/a allow".to_string(),
+            "2/s always".to_string(),
+            "3/d/esc reject".to_string(),
+        ],
+        theme,
+    );
     lines.push(clip_line(
         Line::from(Span::styled(
-            format!("  1/a allow {separator} 2/s always {separator} 3/d/esc reject"),
+            format!("  {hint}"),
             theme.style(TextRole::Faint),
         )),
         width,

@@ -623,7 +623,7 @@ fn rejected_prompts_and_permission_answers_commit_their_records() {
     );
     assert!(rendered.contains("please deploy"), "{rendered}");
     assert!(rendered.contains("server offline"), "{rendered}");
-    assert!(rendered.contains("retry"), "{rendered}");
+    assert!(!rendered.contains("retry"), "{rendered}");
 
     let mut state = fixture::ready();
     let generation = state.requests.generation();

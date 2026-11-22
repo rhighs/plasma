@@ -621,7 +621,7 @@ fn context_scrolls_items_and_keeps_the_last_partial_page() -> R {
     );
     let footer = line_text(view.footer.as_ref().ok_or("inspect footer")?);
     assert!(
-        footer.contains("pgup/down items") && footer.contains("r refresh"),
+        footer.contains("pgup/pgdn items") && footer.contains("r refresh"),
         "{footer}"
     );
     Ok(())

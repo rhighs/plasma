@@ -981,7 +981,6 @@ impl Renderer {
                         self.theme.style(TextRole::FeedbackError),
                     ),
                     Span::styled(sanitise(reason), self.theme.style(TextRole::FeedbackError)),
-                    Span::styled(" · retry", self.theme.style(TextRole::Faint)),
                 ]));
                 lines
             }
@@ -1561,7 +1560,7 @@ impl Renderer {
         let open = self.expand_all || self.open_items.contains(&block.id);
         if block.complete() && self.clickable && !open {
             header.push(Span::styled(
-                " · click to expand",
+                format!(" {} click to expand", theme.separator()),
                 theme.style(TextRole::Faint),
             ));
         }

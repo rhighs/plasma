@@ -202,7 +202,10 @@ fn a_move_past_the_last_hit_says_it_wrapped() -> Result<(), Box<dyn std::error::
     update(&mut state, Msg::OverlayMove { delta: 1 });
     assert_eq!(header(&state)?, "search 2 / 2  user");
     update(&mut state, Msg::OverlayMove { delta: 1 });
-    assert_eq!(header(&state)?, "search 1 / 2  user  wrapped");
+    assert_eq!(
+        header(&state)?,
+        "search 1 / 2  user  wrapped to first match"
+    );
     update(&mut state, Msg::OverlayMove { delta: 1 });
     assert_eq!(header(&state)?, "search 2 / 2  user");
     Ok(())

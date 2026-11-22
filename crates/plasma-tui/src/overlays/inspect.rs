@@ -44,16 +44,27 @@ pub fn view(state: &AppState, tab: usize, width: u16, rows: usize, theme: Theme)
             }
         })
         .collect();
-    let hint = match tab {
-        1 => "left/right tabs · up/down partitions · pgup/down items · r refresh · esc close",
-        2 => "left/right tabs · up/down tools · r refresh · esc close",
-        3 => "left/right tabs · up/down servers · r refresh · esc close",
-        _ => "left/right or tab/shift-tab tabs · r refresh · esc close",
-    };
+    let (lr, ud) = (
+        format!("{}{} tabs", theme.left(), theme.right()),
+        |what: &str| format!("{}{} {what}", theme.up(), theme.down()),
+    );
+    let mut parts = vec![lr];
+    match tab {
+        1 => {
+            parts.push(ud("partitions"));
+            parts.push("pgup/pgdn items".to_string());
+        }
+        2 => parts.push(ud("tools")),
+        3 => parts.push(ud("servers")),
+        _ => {}
+    }
+    parts.push("r refresh".to_string());
+    parts.push("esc close".to_string());
+    let hint = super::key_hints(&parts, theme);
     OverlayView {
         title: Overlay::Inspect.title().to_string(),
         lines,
-        footer: Some(text(hint, TextRole::Faint, theme)),
+        footer: Some(text(&hint, TextRole::Faint, theme)),
     }
 }
 
@@ -197,12 +208,13 @@ fn context(
     }
     lines.push(text(
         format!(
-            "{} / {}  {}  ·  {} tokens  ·  {:.0}% of used",
+            "{} / {}  {}  {sep}  {} tokens  {sep}  {:.0}% of used",
             selected + 1,
             categories.len(),
             category_name(&category.category),
             number(category.tokens),
-            category.tokens as f64 / context.total as f64 * 100.0
+            category.tokens as f64 / context.total as f64 * 100.0,
+            sep = theme.separator(),
         ),
         TextRole::Selected,
         theme,
@@ -238,7 +250,10 @@ fn context(
         ));
     }
     lines.push(text(
-        "snapshot · category sizes estimated · excludes hooks",
+        format!(
+            "snapshot {0} category sizes estimated {0} excludes hooks",
+            theme.separator()
+        ),
         TextRole::Faint,
         theme,
     ));
@@ -257,7 +272,8 @@ fn capacity(
         if compact {
             lines.push(text(
                 format!(
-                    "context {percent:.0}% used · {} / {} tokens",
+                    "context {percent:.0}% used {} {} / {} tokens",
+                    theme.separator(),
                     number(context.total),
                     number(limit)
                 ),
@@ -270,9 +286,9 @@ fn capacity(
             format!(
                 "context  {percent:.0}% used{}",
                 if context.estimated {
-                    " · estimated"
+                    format!(" {} estimated", theme.separator())
                 } else {
-                    ""
+                    String::new()
                 }
             ),
             TextRole::Title,
@@ -291,13 +307,21 @@ fn capacity(
             format!("{} available", number(limit - context.total))
         };
         lines.push(text(
-            format!("{} used · {remaining}", number(context.total)),
+            format!(
+                "{} used {} {remaining}",
+                number(context.total),
+                theme.separator()
+            ),
             TextRole::Dim,
             theme,
         ));
     } else {
         lines.push(text(
-            format!("context  {} tokens · limit unknown", number(context.total)),
+            format!(
+                "context  {} tokens {} limit unknown",
+                number(context.total),
+                theme.separator()
+            ),
             TextRole::Title,
             theme,
         ));
@@ -516,14 +540,15 @@ fn tools(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme: T
     lines.push(pair(
         "permission",
         &format!(
-            "{}{}",
+            "{} {} {}",
             tool.permission,
+            theme.separator(),
             if tool.permission == "allow" {
-                " · runs without asking"
+                "runs without asking"
             } else if tool.permission == "deny" {
-                " · refused"
+                "refused"
             } else {
-                " · asks before running"
+                "asks before running"
             }
         ),
         theme,
