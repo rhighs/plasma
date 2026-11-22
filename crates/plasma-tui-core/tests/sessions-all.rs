@@ -200,7 +200,7 @@ fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
         assert!(state.model_retry.is_some());
         assert_eq!(
             state.notice.as_ref().map(|n| n.text.as_str()),
-            Some("pick a model to send this prompt")
+            Some("no model: /model")
         );
 
         let picked = update(&mut state, Msg::OverlayAccept);

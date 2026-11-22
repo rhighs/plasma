@@ -280,11 +280,8 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     }
                     state.saved_input_notice = None;
                 }
-                state.input_notice = Some((
-                    session_id,
-                    input_id,
-                    Notice::error("Session not found; check the server connection before retrying"),
-                ));
+                state.input_notice =
+                    Some((session_id, input_id, Notice::error("session not found")));
             }
             Vec::new()
         }
@@ -1400,7 +1397,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.active_session() == Some(session_id.as_str()) {
                 let notice = match result {
                     Ok(true) => None, // The next provider attempt clears the backoff.
-                    Ok(false) => Some(Notice::info("no step is waiting to retry")),
+                    Ok(false) => Some(Notice::info("nothing to retry: the turn did not fail")),
                     Err(error) => Some(Notice::error(format!("retry failed: {error}"))),
                 };
                 state.retry_feedback =
@@ -2431,6 +2428,7 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
     state.obsolete_input_lookup_through = state.input_lookup_token;
     state.requests.invalidate_reads();
     state.retry_notice = None;
+    state.input_notice = None;
     state.clear_suggestion();
     state.workflow.clear_live();
     state.retry_feedback = None;
@@ -2678,9 +2676,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         return effects;
     }
     if state.stem_run() {
-        state.set_notice(Notice::info(
-            "a stem run is read-only; esc goes back".to_string(),
-        ));
+        state.set_notice(Notice::info("read-only run".to_string()));
         return Vec::new();
     }
     let Some(session_id) = state.active_session.clone() else {
@@ -3248,7 +3244,7 @@ fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str) -> Vec<Eff
         return Vec::new();
     }
     state.model_retry = Some(rejection);
-    state.set_notice(Notice::info("pick a model to send this prompt".to_string()));
+    state.set_notice(Notice::info("no model: /model".to_string()));
     push_overlay(state, Overlay::Models)
 }
 

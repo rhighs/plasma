@@ -15,8 +15,8 @@ const MAX_SESSIONS: usize = 64;
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_PENDING: usize = 8;
 const INTERVAL: Duration = Duration::from_secs(1);
-const NOT_SAVED: &str = "A draft couldn't be saved; sending is unaffected";
-const DRAFT_CONFLICT: &str = "Saved draft kept; it would replace or conflict with a live draft";
+const NOT_SAVED: &str = "draft couldn't be saved; sending is unaffected";
+const DRAFT_CONFLICT: &str = "saved draft kept; it would replace or conflict with a live draft";
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -45,10 +45,10 @@ impl RecordError {
     fn message(&self) -> &'static str {
         match self {
             Self::InvalidSession => NOT_SAVED,
-            Self::Unreadable => "Saved draft is unreadable; file kept, saving paused",
-            Self::Malformed => "Saved draft is malformed; file kept, saving paused",
-            Self::UnsupportedVersion => "Unsupported draft format; file kept, saving paused",
-            Self::NewerVersion => "Newer draft format; file kept, update Plasma to recover it",
+            Self::Unreadable => "saved draft is unreadable; file kept, saving paused",
+            Self::Malformed => "saved draft is malformed; file kept, saving paused",
+            Self::UnsupportedVersion => "unsupported draft format; file kept, saving paused",
+            Self::NewerVersion => "newer draft format; file kept, update Plasma to recover it",
         }
     }
 
@@ -107,10 +107,10 @@ impl Drafts {
             .recursive(true)
             .mode(0o700)
             .create(&dir)
-            .map_err(|_| "Draft directory unavailable")?;
-        let metadata = fs::symlink_metadata(&dir).map_err(|_| "Draft directory unavailable")?;
+            .map_err(|_| "draft directory unavailable")?;
+        let metadata = fs::symlink_metadata(&dir).map_err(|_| "draft directory unavailable")?;
         if !metadata.is_dir() || !private(&metadata) {
-            return Err("Draft directory isn't private; drafts won't be saved");
+            return Err("draft directory isn't private; drafts won't be saved");
         }
         let path = dir.join("owner.lock");
         let mut opts = OpenOptions::new();
@@ -118,15 +118,15 @@ impl Drafts {
         let owner = match opts.clone().create_new(true).open(&path) {
             Ok(file) => file,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                check_file(&path).map_err(|_| "Draft lock isn't private")?;
-                opts.open(&path).map_err(|_| "Draft lock unavailable")?
+                check_file(&path).map_err(|_| "draft lock isn't private")?;
+                opts.open(&path).map_err(|_| "draft lock unavailable")?
             }
-            Err(_) => return Err("Draft lock unavailable"),
+            Err(_) => return Err("draft lock unavailable"),
         };
         match owner.try_lock() {
             Ok(()) => {}
             Err(fs::TryLockError::WouldBlock) => return Ok(None),
-            Err(fs::TryLockError::Error(_)) => return Err("Draft lock unavailable"),
+            Err(fs::TryLockError::Error(_)) => return Err("draft lock unavailable"),
         }
         Ok(Some(Self {
             dir,
@@ -145,7 +145,7 @@ impl Drafts {
 
     #[cfg(not(unix))]
     pub(crate) fn open(_dir: PathBuf) -> Result<Option<Self>> {
-        Err("Private draft storage is unavailable on this platform")
+        Err("private draft storage is unavailable on this platform")
     }
 
     fn path(&self, session: &str) -> Option<PathBuf> {
@@ -340,7 +340,7 @@ impl Drafts {
         let checks = checks(state, &session, &record.pending);
         if !record.pending.is_empty() && state.notice == notice_before {
             if record.pending.iter().all(|pending| pending.rejected) {
-                state.notice = Some(Notice::info("Rejected draft saved; use /recover-draft"));
+                state.notice = Some(Notice::info("rejected draft saved; use /recover-draft"));
             } else {
                 state.set_saved_input_notice(
                     &session,
@@ -716,14 +716,14 @@ impl Drafts {
             unsave(state, &id);
             self.warn(state);
         } else if state.active_session() == Some(session.as_str()) {
-            state.notice = Some(Notice::info("Rejected draft saved; use /recover-draft"));
+            state.notice = Some(Notice::info("rejected draft saved; use /recover-draft"));
         }
     }
 
     pub(crate) fn recover(&mut self, state: &mut AppState) -> Result<Vec<Effect>> {
         let session = state
             .active_session()
-            .ok_or("No session selected")?
+            .ok_or("no session selected")?
             .to_string();
         let mut record = self
             .read_record(state, &session)
@@ -740,7 +740,7 @@ impl Drafts {
         }
         let Some(idx) = record.pending.iter().position(|p| p.rejected) else {
             if record.pending.is_empty() {
-                return Err("No rejected draft to recover");
+                return Err("no rejected draft to recover");
             }
             let effects = checks(state, &session, &record.pending);
             state.set_saved_input_notice(
@@ -840,7 +840,7 @@ fn restore(state: &mut AppState, session: &str, snapshot: Snapshot) -> bool {
     }
     if missing {
         state.notice = Some(Notice::error(
-            "Draft restored, but a picked attachment is missing; review before sending",
+            "draft restored, but a picked attachment is missing; review before sending",
         ));
     }
     true
@@ -1246,7 +1246,7 @@ mod tests {
         for (bytes, reason) in [
             (b"1\n{".as_slice(), "malformed"),
             (b"1\n{}".as_slice(), "malformed"),
-            (b"2\n{}".as_slice(), "Newer"),
+            (b"2\n{}".as_slice(), "newer"),
             (b"\xff".as_slice(), "malformed"),
         ] {
             dir.put("ses_one.json", bytes)?;
@@ -1815,7 +1815,7 @@ mod tests {
         assert!(update(&mut app, no_session).is_empty());
         assert!(
             app.displayed_notice().is_some_and(|notice| {
-                notice.error && notice.text.contains("Session not found")
+                notice.error && notice.text.contains("session not found")
             })
         );
         let record = store.load("ses_one")?;

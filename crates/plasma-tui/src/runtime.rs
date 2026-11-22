@@ -2116,7 +2116,7 @@ impl Runtime {
             let recovered = self
                 .drafts
                 .as_mut()
-                .ok_or("Saved drafts are unavailable")
+                .ok_or("saved drafts are unavailable")
                 .and_then(|drafts| drafts.recover(&mut self.state));
             match recovered {
                 Ok(next) => effects.extend(next),

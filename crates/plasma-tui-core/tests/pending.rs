@@ -708,8 +708,47 @@ fn only_a_matching_saved_input_failure_replaces_the_checking_notice() -> Test {
     assert!(
         state
             .displayed_notice()
-            .is_some_and(|notice| { notice.error && notice.text.contains("Session not found") })
+            .is_some_and(|notice| { notice.error && notice.text.contains("session not found") })
     );
+    Ok(())
+}
+
+#[test]
+fn a_restored_connection_clears_the_session_not_found_notice() -> Test {
+    let mut state = busy()?;
+    history(&mut state, &["saved_input"])?;
+    let token = state
+        .input_fetches
+        .get("saved_input")
+        .ok_or("lookup not issued")?
+        .1;
+    update(
+        &mut state,
+        Msg::InputReceiptFailed {
+            token,
+            session_id: "ses_1".into(),
+            input_id: "saved_input".into(),
+            error: plasma_protocol::Error::NotFound("unknown session".into()),
+        },
+    );
+    assert!(state.displayed_notice().is_some_and(|n| n.error));
+    update(
+        &mut state,
+        Msg::Connection {
+            status: plasma_tui_core::ConnectionStatus::Reconnecting,
+            attempt: 1,
+            error: None,
+        },
+    );
+    update(
+        &mut state,
+        Msg::Connection {
+            status: plasma_tui_core::ConnectionStatus::Connected,
+            attempt: 0,
+            error: None,
+        },
+    );
+    assert!(state.input_notice.is_none());
     Ok(())
 }
 
@@ -911,7 +950,7 @@ fn published_receipt_notice_is_retired_without_clearing_other_notices() -> Test 
         );
         assert!(
             state.displayed_notice().is_some_and(|notice| {
-                notice.error && notice.text.contains("Session not found")
+                notice.error && notice.text.contains("session not found")
             })
         );
         let other = plasma_tui_core::Notice::error("keep this notice");
@@ -1017,7 +1056,7 @@ fn unknown_session_does_not_resend_or_discard_pending_input() -> Test {
     assert!(
         state
             .displayed_notice()
-            .is_some_and(|notice| { notice.error && notice.text.contains("Session not found") })
+            .is_some_and(|notice| { notice.error && notice.text.contains("session not found") })
     );
     assert!(update(&mut state, Msg::Tick { now: 1001.0 }).is_empty());
     assert!(

@@ -862,7 +862,7 @@ fn manual_retry_feedback_expires_without_a_transcript_notice() {
     );
     assert_eq!(
         state.retry_notice().map(|notice| notice.text.as_str()),
-        Some("no step is waiting to retry")
+        Some("nothing to retry: the turn did not fail")
     );
     assert!(state.notice.is_none());
     update(&mut state, Msg::Tick { now: 5000.0 });
