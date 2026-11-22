@@ -11,13 +11,17 @@ pub fn walk_allows(
     root: &Path,
     home: Option<&Path>,
 ) -> impl Fn(&Path) -> bool + Send + Sync + 'static {
-    let lib = home
-        .map(|h| {
-            h.canonicalize()
-                .unwrap_or_else(|_| h.to_path_buf())
-                .join("Library")
-        })
-        .filter(|l| l != root && l.starts_with(root));
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let real_root = real(root);
+    let lib = home.map(|h| real(h).join("Library")).and_then(|l| {
+        Some(
+            root.join(
+                l.strip_prefix(&real_root)
+                    .ok()
+                    .filter(|r| !r.as_os_str().is_empty())?,
+            ),
+        )
+    });
     move |p| lib.as_deref() != Some(p)
 }
 
