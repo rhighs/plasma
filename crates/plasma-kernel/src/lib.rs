@@ -351,6 +351,7 @@ struct Inner {
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
+    buffer: std::sync::RwLock<Buffer>,
     /// The skill index per session directory, rebuilt when a file it read
     /// changes.
     skill_index: Mutex<HashMap<PathBuf, Arc<skills::Index>>>,
@@ -463,7 +464,20 @@ impl Kernel {
     /// as interrupted. Each interrupted top-level turn runs again, then the
     /// prompts still queued behind it, in order.
     pub fn compaction_buffer(&self) -> Buffer {
-        self.inner.cfg.buffer
+        *self
+            .inner
+            .buffer
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies a new compaction trigger from the next step on.
+    pub fn set_compaction_buffer(&self, b: Buffer) {
+        *self
+            .inner
+            .buffer
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = b;
     }
 
     pub fn cells(&self) -> Vec<Cell> {
@@ -542,6 +556,7 @@ impl Kernel {
                 mcp_seen: Mutex::default(),
                 cells: std::sync::RwLock::new(cfg.cells.clone()),
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
+                buffer: std::sync::RwLock::new(cfg.buffer),
                 skill_index: Mutex::default(),
                 slots: Arc::new(Semaphore::new(
                     cfg.max_agents.map_or(Semaphore::MAX_PERMITS, |n| {

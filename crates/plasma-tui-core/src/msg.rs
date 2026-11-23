@@ -423,6 +423,8 @@ pub enum Msg {
         settings: plasma_protocol::SkillSettings,
         saved: bool,
     },
+    /// `[compaction] at` as the server now runs it.
+    CompactionAtSaved(u8),
     /// An `aclp.server.test` answer, or why it failed.
     AclpTested {
         name: String,
@@ -729,6 +731,7 @@ pub enum Effect {
     FetchSkills,
     FetchSkillSettings,
     SetSkillSettings(plasma_protocol::SkillSettingsPatch),
+    SetCompactionAt(u8),
     FetchMcp,
     FetchStems,
     RunStem {

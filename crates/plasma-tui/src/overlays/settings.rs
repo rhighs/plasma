@@ -7,6 +7,7 @@ use crate::layout::clip_line;
 use crate::overlays::marker;
 use crate::sanitise::one_line;
 use crate::theme::{TextRole, Theme};
+use plasma_tui_core::COMPACT_AT;
 use plasma_tui_core::settings::Setting;
 use plasma_tui_core::{Row, RowKind};
 use ratatui::style::Modifier;
@@ -43,9 +44,16 @@ fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
         Span::styled(format!("{:<COLUMN$}", one_line(&row.title)), label),
     ];
     let value = row.detail.as_deref().unwrap_or("");
-    match Setting::from_id(&row.id) {
-        Some(setting) => {
-            for (index, choice) in setting.choices().into_iter().enumerate() {
+    let choices: Option<Vec<String>> = match Setting::from_id(&row.id) {
+        Some(setting) => Some(setting.choices().into_iter().map(str::to_owned).collect()),
+        None if row.id == "compact:at" => {
+            Some(COMPACT_AT.iter().map(|p| format!("{p}%")).collect())
+        }
+        None => None,
+    };
+    match choices {
+        Some(choices) => {
+            for (index, choice) in choices.into_iter().enumerate() {
                 if index > 0 {
                     spans.push(Span::raw("  "));
                 }

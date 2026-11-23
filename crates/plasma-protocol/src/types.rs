@@ -90,6 +90,15 @@ pub struct CompactionInfo {
     pub buffer: Option<u64>,
     #[serde(default)]
     pub buffer_percent: Option<u8>,
+    /// `[compaction] at`: the percentage of the window filled when a step compacts.
+    #[serde(default)]
+    pub at: Option<u8>,
+}
+
+/// `Compaction.Settings`: the trigger as the server runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct CompactionSettings {
+    pub at: u8,
 }
 
 /// A model selection in either `provider/model` or structured form.

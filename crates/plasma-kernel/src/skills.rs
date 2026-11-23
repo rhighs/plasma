@@ -858,9 +858,9 @@ pub fn spec<'a>(
     (d, schema)
 }
 
-/// Sets `key = on` in the `[skills]` table of `file`, keeping every other
-/// byte as written.
-pub fn persist(file: &Path, key: &str, on: bool) -> Result<(), String> {
+/// Sets `key = lit` (a TOML literal) in `[table]` of `file`, keeping every
+/// other byte as written.
+pub fn persist(file: &Path, table: &str, key: &str, lit: &str) -> Result<(), String> {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -877,11 +877,11 @@ pub fn persist(file: &Path, key: &str, on: bool) -> Result<(), String> {
                 .to_owned()
         })
     };
-    let line = format!("{key} = {on}");
+    let line = format!("{key} = {lit}");
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     match lines
         .iter()
-        .position(|l| header(l).as_deref() == Some("skills"))
+        .position(|l| header(l).as_deref() == Some(table))
     {
         Some(a) => {
             let b = (a + 1..lines.len())
@@ -901,7 +901,7 @@ pub fn persist(file: &Path, key: &str, on: bool) -> Result<(), String> {
             if lines.last().is_some_and(|l| !l.trim().is_empty()) {
                 lines.push(String::new());
             }
-            lines.push("[skills]".to_owned());
+            lines.push(format!("[{table}]"));
             lines.push(line);
         }
     }
@@ -909,13 +909,11 @@ pub fn persist(file: &Path, key: &str, on: bool) -> Result<(), String> {
     out.push('\n');
     let parsed: toml::Table =
         toml::from_str(&out).map_err(|e| format!("{}: {e}", file.display()))?;
-    if parsed
-        .get("skills")
-        .and_then(|s| s.get(key))
-        .and_then(toml::Value::as_bool)
-        != Some(on)
-    {
-        return Err(format!("{}: edit [skills] by hand", file.display()));
+    let want = toml::from_str::<toml::Table>(&format!("v = {lit}"))
+        .ok()
+        .and_then(|mut t| t.remove("v"));
+    if parsed.get(table).and_then(|s| s.get(key)) != want.as_ref() {
+        return Err(format!("{}: edit [{table}] by hand", file.display()));
     }
     crate::mcpcfg::save(file, &out)
 }
@@ -931,21 +929,35 @@ mod tests {
         let seed =
             "# mine\nmodel = \"a/b\"  # keep\n\n[skills]\n# note\nmodel = false\n\n[tui]\nx = 1\n";
         std::fs::write(&file, seed).map_err(|e| e.to_string())?;
-        persist(&file, "model", true)?;
-        persist(&file, "enabled", false)?;
+        persist(&file, "skills", "model", "true")?;
+        persist(&file, "skills", "enabled", "false")?;
         let got = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
         assert_eq!(
             got,
             "# mine\nmodel = \"a/b\"  # keep\n\n[skills]\nenabled = false\n# note\nmodel = true\n\n[tui]\nx = 1\n"
         );
         let fresh = dir.path().join("new.toml");
-        persist(&fresh, "model", true)?;
+        persist(&fresh, "skills", "model", "true")?;
         assert_eq!(
             std::fs::read_to_string(&fresh).map_err(|e| e.to_string())?,
             "[skills]\nmodel = true\n"
         );
         std::fs::write(&file, "skills = { model = true }\n").map_err(|e| e.to_string())?;
-        assert!(persist(&file, "model", false).is_err());
+        assert!(persist(&file, "skills", "model", "false").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn persist_writes_a_string_value_into_another_table() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "[skills]\nmodel = true\n").map_err(|e| e.to_string())?;
+        persist(&file, "compaction", "at", "\"80%\"")?;
+        persist(&file, "compaction", "at", "\"90%\"")?;
+        assert_eq!(
+            std::fs::read_to_string(&file).map_err(|e| e.to_string())?,
+            "[skills]\nmodel = true\n\n[compaction]\nat = \"90%\"\n"
+        );
         Ok(())
     }
 

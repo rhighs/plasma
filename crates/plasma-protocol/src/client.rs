@@ -9,14 +9,15 @@ use crate::error::{Error, Result};
 use crate::location::{LocationQuery, encode_component};
 use crate::types::{
     AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
-    ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo,
-    GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList,
-    McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MermaidDiagram,
-    MermaidRequest, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, PermissionReply, PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo,
-    SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch,
-    StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
-    VcsResponse, WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
+    CompactionSettings, ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry,
+    FormAnswer, FormInfo, GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse,
+    LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
+    McpServer, MermaidDiagram, MermaidRequest, MessagePage, ModelInfo, ModelRef, ModelSelection,
+    ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest, ReferenceInfo,
+    RetryResponse, ServerInfo, SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, ToolsInfo,
+    VcsFileStatus, VcsInfo, VcsResponse, WorkflowDefinition, WorkflowDetail, WorkflowRun,
+    WorkflowScript, WorkflowStep,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -974,6 +975,18 @@ operation!(
     &[]
 );
 operation!(
+    COMPACTION_SETTINGS_SET,
+    "compaction.settings.set",
+    Post,
+    "/api/compaction/settings",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Compaction.Settings"),
+    &["at"],
+    QUERY_NONE,
+    &[]
+);
+operation!(
     MCP_LIST,
     "mcp.list",
     Get,
@@ -1369,6 +1382,7 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &SKILL_LIST,
     &SKILL_SETTINGS_GET,
     &SKILL_SETTINGS_SET,
+    &COMPACTION_SETTINGS_SET,
     &MCP_LIST,
     &MCP_SERVER_GET,
     &MCP_SERVER_SET,
@@ -2432,6 +2446,22 @@ impl Client {
             )
             .await?;
         decode_json::<DataEnvelope<SkillSettings>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `POST /api/compaction/settings`: `[compaction] at` is written to
+    /// `~/.plasma/config.toml` and applies from the next step.
+    pub async fn set_compaction_at(&self, at: u8) -> Result<CompactionSettings> {
+        let response = self
+            .send(
+                &COMPACTION_SETTINGS_SET,
+                COMPACTION_SETTINGS_SET.path,
+                None,
+                Some(&serde_json::json!({ "at": at })),
+            )
+            .await?;
+        decode_json::<DataEnvelope<CompactionSettings>>(response)
             .await
             .map(|e| e.data)
     }

@@ -1409,6 +1409,13 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
         })
         .collect();
     rows.extend(skill_rows_for_settings(state));
+    rows.push(header("compaction, saved to config.toml"));
+    let at = state.location.config.compaction.and_then(|c| c.at);
+    rows.push(
+        Row::new("compact:at", "compact at")
+            .detail(at.map_or_else(|| "default".to_string(), |p| format!("{p}%")))
+            .state(RowState::Ready),
+    );
     let modes = state.modes();
     let mut session: Vec<(&str, String)> = [
         ("model", "models"),

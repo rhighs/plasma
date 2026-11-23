@@ -120,3 +120,14 @@ pub fn step_theme(current: &str, delta: isize) -> &'static str {
         .map_or(0, |index| (index as isize + delta).rem_euclid(len) as usize);
     THEMES[index].0
 }
+
+/// The fills `/settings` offers for `[compaction] at`, in percent.
+pub const COMPACT_AT: [u8; 6] = [60, 70, 80, 85, 90, 95];
+
+/// The value `delta` steps from `cur` in [`COMPACT_AT`], wrapping; an unset or
+/// unlisted `cur` steps from 80.
+pub fn step_compact_at(cur: Option<u8>, delta: isize) -> u8 {
+    let len = COMPACT_AT.len() as isize;
+    let i = COMPACT_AT.iter().position(|p| Some(*p) == cur).unwrap_or(2) as isize;
+    COMPACT_AT[(i + delta).rem_euclid(len) as usize]
+}

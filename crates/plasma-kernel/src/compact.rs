@@ -22,6 +22,8 @@ const BUFFER: u64 = 33_000;
 pub enum Buffer {
     Tokens(u64),
     Percent(u8),
+    /// Compact once this percentage of the window is filled.
+    At(u8),
 }
 
 impl Default for Buffer {
@@ -35,7 +37,22 @@ impl Buffer {
         match self {
             Self::Tokens(n) => n,
             Self::Percent(p) => window / 100 * u64::from(p),
+            Self::At(p) => window - window / 100 * u64::from(p),
         }
+    }
+
+    /// `[compaction] at`: a percentage from 50% to 95% of the window.
+    pub fn at(s: &str) -> std::result::Result<Self, crate::Error> {
+        let s = s.trim();
+        s.strip_suffix('%')
+            .and_then(|p| p.trim().parse::<u8>().ok())
+            .filter(|p| (50..=95).contains(p))
+            .map(Self::At)
+            .ok_or_else(|| {
+                crate::Error::Config(format!(
+                    "[compaction] at `{s}` is a percentage of the window from 50% to 95%, such as \"80%\""
+                ))
+            })
     }
 }
 
@@ -120,7 +137,7 @@ impl Kernel {
             .saturating_add(u.cache_write)
             .saturating_add(growth);
         let window = m.cell.spec(&m.id).context.map_or(200_000, u64::from);
-        if used.saturating_add(self.inner.cfg.buffer.tokens(window)) <= window {
+        if used.saturating_add(self.compaction_buffer().tokens(window)) <= window {
             return Ok(());
         }
         self.summarize(sid, turn_id, step, &id("msg"), m, req, "auto", cancel)

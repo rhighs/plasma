@@ -2113,3 +2113,54 @@ fn stale_history_merges_consumed_receipt_live_tool_and_assistant_text() -> Test 
     assert_eq!(after, before);
     Ok(())
 }
+
+#[test]
+fn settings_compact_at_steps_and_applies() -> Test {
+    let mut state = common::ready();
+    update(
+        &mut state,
+        Msg::ConfigLoaded(serde_json::from_value(serde_json::json!([
+            { "type": "document", "path": "/c.toml", "info": { "compaction": { "at": 85 } } }
+        ]))?),
+    );
+    submitted(&mut state, "/settings");
+    let detail = |state: &plasma_tui_core::AppState| {
+        plasma_tui_core::surface_rows(state, state.overlays.top_surface()?)
+            .items()
+            .iter()
+            .find(|r| r.id == "compact:at")
+            .and_then(|r| r.detail.clone())
+    };
+    assert_eq!(detail(&state).as_deref(), Some("85%"));
+    let rows =
+        plasma_tui_core::surface_rows(&state, state.overlays.top_surface().ok_or("no settings")?);
+    let at = rows
+        .items()
+        .iter()
+        .position(|r| r.id == "compact:at")
+        .ok_or("no row")?;
+    let sel = state
+        .overlays
+        .top_surface()
+        .ok_or("no settings")?
+        .selected();
+    update(
+        &mut state,
+        Msg::OverlayMove {
+            delta: at as isize - sel as isize,
+        },
+    );
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: 1 }),
+        [Effect::SetCompactionAt(90)]
+    );
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: -1 }),
+        [Effect::SetCompactionAt(80)]
+    );
+    update(&mut state, Msg::CompactionAtSaved(90));
+    assert_eq!(detail(&state).as_deref(), Some("90%"));
+    assert_eq!(plasma_tui_core::step_compact_at(Some(95), 1), 60);
+    assert_eq!(plasma_tui_core::step_compact_at(None, 1), 85);
+    Ok(())
+}

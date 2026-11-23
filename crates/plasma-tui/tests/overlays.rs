@@ -821,13 +821,14 @@ fn the_btw_answer_wraps_and_the_settings_cursor_skips_titles() -> Test {
     let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let plain = view(&state, 5_000.0, 100, ascii).ok_or("settings is open")?;
     assert!(text(&plain.lines).is_ascii());
-    for _ in 0..4 {
+    for _ in 0..5 {
         update(&mut state, Msg::OverlayMove { delta: 1 });
     }
     let moved = text(&view(&state, 5_000.0, 100, theme()).ok_or("settings")?.lines);
     assert!(moved.contains("› fast"), "{moved}");
-    update(&mut state, Msg::OverlayMove { delta: -1 });
-    update(&mut state, Msg::OverlayMove { delta: -1 });
+    for _ in 0..3 {
+        update(&mut state, Msg::OverlayMove { delta: -1 });
+    }
     assert!(!update(&mut state, Msg::OverlaySideways { delta: -1 }).is_empty());
     assert_eq!(state.settings.theme_name(), "mono");
     Ok(())

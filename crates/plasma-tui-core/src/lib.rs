@@ -60,7 +60,7 @@ pub use overlay::{
 pub use prompt::OutboxEntry;
 pub use scroll::TranscriptScroll;
 pub use session::{SessionStatus, SessionSummary, Sessions, model_slug, parse_model_slug};
-pub use settings::{Setting, Settings, THEMES};
+pub use settings::{COMPACT_AT, Setting, Settings, THEMES, step_compact_at};
 pub use transcript::{
     Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, HookEffect,
     HookNote, MESSAGE_WINDOW, MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart,

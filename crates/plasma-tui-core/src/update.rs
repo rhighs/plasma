@@ -1082,6 +1082,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                         session_setting(state, id)
                     }
                     (None, Some(id)) if id.starts_with("skill:") => session_setting(state, id),
+                    (None, Some("compact:at")) => {
+                        let cur = state.location.config.compaction.and_then(|c| c.at);
+                        vec![Effect::SetCompactionAt(crate::settings::step_compact_at(
+                            cur,
+                            delta.signum(),
+                        ))]
+                    }
                     _ => Vec::new(),
                 }
             }
@@ -1132,6 +1139,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::AclpLoaded(servers) => {
             state.catalog.aclp.succeed(servers);
             settle(state, Overlay::Aclp);
+            Vec::new()
+        }
+        Msg::CompactionAtSaved(at) => {
+            let mut c = state.location.config.compaction.unwrap_or_default();
+            c.at = Some(at);
+            state.location.config.compaction = Some(c);
+            tell(state, &format!("compacts at {at}% of the window"));
             Vec::new()
         }
         Msg::SkillSettingsLoaded { settings, saved } => {
@@ -1489,6 +1503,12 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
                 }
             };
             vec![Effect::SetSkillSettings(patch)]
+        }
+        "compact:at" => {
+            let cur = state.location.config.compaction.and_then(|c| c.at);
+            vec![Effect::SetCompactionAt(crate::settings::step_compact_at(
+                cur, 1,
+            ))]
         }
         id if id.starts_with("key:") => {
             tell(

@@ -173,6 +173,10 @@ impl AppState {
     /// model `slug`; `None` before the server said.
     fn compaction_buffer(&self, slug: Option<&str>) -> Option<u64> {
         let c = self.location.config.compaction?;
+        if let Some(at) = c.at {
+            let w = context_window(&self.catalog.models.items, slug)?;
+            return Some(w - w / 100 * u64::from(at));
+        }
         match c.buffer_percent {
             Some(p) => Some(context_window(&self.catalog.models.items, slug)? / 100 * u64::from(p)),
             None => c.buffer,

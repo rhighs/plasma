@@ -989,6 +989,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 saved: true,
             },
         ),
+        Effect::SetCompactionAt(at) => client.set_compaction_at(at).await.map_or_else(
+            |error| failed(error.to_string()),
+            |s| Msg::CompactionAtSaved(s.at),
+        ),
         Effect::FetchAclp if !supported(ACLP_LIST.id) => Msg::AclpLoaded(Vec::new()),
         Effect::FetchAclp => client.aclp(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Aclp, error),

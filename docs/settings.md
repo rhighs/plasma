@@ -32,6 +32,7 @@ duration = "30m"                        # stop pinging after this much idle time
 
 [compaction]
 buffer = 33000                          # context kept free before compacting: tokens, or "20%" of the window
+# at = "80%"                            # or compact once this much of the window is filled, 50% to 95%; wins over buffer
 
 [agents]
 max_concurrent = 16                     # subagents running at once across all sessions; default unlimited
@@ -131,6 +132,8 @@ When a resource enters low, every session before its next model call, and every 
 The status line shows the low resource; see [TUI interfaces](tui-interfaces.md).
 
 `[compaction] buffer` is the context that must stay free below the model's window: a step whose input would leave less than that compacts. It is a token count (`30000`) or a percentage of the window (`"20%"`, 1% to 90%), so one setting fits small and large windows. The default is 33,000 tokens (a 20,000-token output reserve plus a 13,000 margin). A value that is neither a count nor a percentage fails at startup naming the file.
+
+`[compaction] at` states the same trigger from the other side: the percentage of the model's context window that is filled when a step compacts, `"50%"` to `"95%"` (a bare number, `"40%"` or `"100%"` fails at startup naming the file and `[compaction] at`). It wins over `buffer` when both are set. Unset, the `buffer` default applies: 33,000 tokens kept free, which is 83.5% of a 200k window. The status line's context percentage and the trigger both use the model's window, so the `│` mark sits where `at` says. `/settings` has a `compact at` row (60, 70, 80, 85, 90, 95) that writes `at` to `config.toml` through `compaction.settings.set` and applies from the next step, with no restart.
 
 ## YOLO mode
 

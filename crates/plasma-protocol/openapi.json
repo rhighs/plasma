@@ -14062,6 +14062,80 @@
         }
       }
     },
+    "/api/compaction/settings": {
+      "post": {
+        "tags": [
+          "compaction"
+        ],
+        "operationId": "compaction.settings.set",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Compaction.Settings"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Write [compaction] at to ~/.plasma/config.toml and apply it from the next step. 50 to 95, a percentage of the model's context window.",
+        "summary": "Set compaction trigger",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 95
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/skill/root": {
       "get": {
         "tags": ["skill"],
@@ -24865,6 +24939,11 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 90
+              },
+              "at": {
+                "type": "integer",
+                "minimum": 50,
+                "maximum": 95
               }
             },
             "additionalProperties": false
@@ -33104,6 +33183,18 @@
           }
         },
         "required": ["id", "name", "path", "usage"],
+        "additionalProperties": false
+      },
+      "Compaction.Settings": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at"
+        ],
         "additionalProperties": false
       },
       "Skill.Settings": {

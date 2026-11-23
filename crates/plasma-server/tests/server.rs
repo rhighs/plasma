@@ -2622,6 +2622,26 @@ async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
 }
 
 #[tokio::test]
+async fn compaction_at_is_saved_applied_and_validated() -> Test {
+    let h = Harness::start(vec![]).await?;
+    assert!(h.client.set_compaction_at(40).await.is_err());
+    assert!(h.client.set_compaction_at(100).await.is_err());
+    let now = h.client.set_compaction_at(70).await?;
+    assert_eq!(now.at, 70);
+    assert_eq!(h.kernel.compaction_buffer(), plasma_kernel::Buffer::At(70));
+    let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
+    assert_eq!(file, "[compaction]\nat = \"70%\"\n");
+    let cfg = h.client.config(None).await?;
+    let info = cfg.iter().find_map(|e| match e {
+        plasma_protocol::ConfigEntry::Document { info, .. } => info.compaction,
+        _ => None,
+    });
+    assert_eq!(info.and_then(|c| c.at), Some(70));
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn mermaid_renders_through_the_protocol_and_falls_back() -> Test {
     let h = Harness::start(vec![]).await?;
     let source = "flowchart TD\nA[Start] --> B[End]";

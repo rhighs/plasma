@@ -207,6 +207,7 @@ struct SkillsCfg {
 #[serde(deny_unknown_fields)]
 struct CompactionCfg {
     buffer: Option<BufferCfg>,
+    at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -391,8 +392,13 @@ fn load() -> Result<Loaded, String> {
                 skills.enabled = s.enabled.unwrap_or(skills.enabled);
                 skills.model = s.model.unwrap_or(skills.model);
             }
-            if let Some(b) = cfg.compaction.and_then(|c| c.buffer) {
-                buffer = b.parse().map_err(at)?;
+            if let Some(c) = cfg.compaction {
+                if let Some(b) = c.buffer {
+                    buffer = b.parse().map_err(at)?;
+                }
+                if let Some(a) = c.at {
+                    buffer = Buffer::at(&a).map_err(at)?;
+                }
             }
             if let Some(n) = cfg.agents.and_then(|a| a.max_concurrent) {
                 if n == 0 {
@@ -620,6 +626,7 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # duration = "30m"                    # stop warming after this much idle time
 # [compaction]
 # buffer = "20%"                      # context kept free before compacting: tokens or a percentage; default 33000
+# at = "80%"                          # or compact once this much of the window is filled, 50% to 95%; wins over buffer
 # [agents]
 # max_concurrent = 16                 # subagents running at once across all sessions; the rest wait; default unlimited
 # [resources]                         # warn the agent and the status line when disk or memory runs low
@@ -1514,6 +1521,26 @@ mod config_tests {
         assert_eq!(b.parse().ok(), Some(Buffer::Tokens(30_000)));
         assert!(toml::from_str::<FileCfg>("[cache]\nwarmth = 1\n").is_err());
         assert!(toml::from_str::<FileCfg>("[compaction]\nbuffer = 1.5\n").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn compaction_at_parses_a_percentage_from_50_to_95() -> Result<(), toml::de::Error> {
+        let at = |v: &str| -> Result<Option<String>, toml::de::Error> {
+            let c = toml::from_str::<FileCfg>(&format!("[compaction]\nat = {v}\n"))?;
+            Ok(c.compaction.and_then(|c| c.at))
+        };
+        for ok in ["50%", "80%", "95%"] {
+            let v = at(&format!("\"{ok}\""))?.unwrap_or_default();
+            assert_eq!(
+                Buffer::at(&v).ok(),
+                Some(Buffer::At(ok.trim_end_matches('%').parse().unwrap_or(0)))
+            );
+        }
+        for bad in ["\"40%\"", "\"100%\"", "80", "\"80\""] {
+            let r = at(bad).ok().flatten().map(|v| Buffer::at(&v));
+            assert!(r.is_none_or(|r| r.is_err()), "{bad}");
+        }
         Ok(())
     }
 }

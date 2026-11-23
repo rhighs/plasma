@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plasma_kernel::{Admission, Config, Kernel, NewSession, Signal, kind};
+use plasma_kernel::{Admission, Buffer, Config, Kernel, NewSession, Signal, kind};
 use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -371,4 +371,51 @@ async fn a_read_after_a_summary_does_not_point_at_a_read_the_summary_replaced() 
     assert_eq!(outs[1], outs[0]);
     k.shutdown().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn compaction_fires_at_the_configured_fill_and_not_before() -> Test {
+    for (at, compact) in [
+        (None, false),
+        (Some("95%"), false),
+        (Some("70%"), false),
+        (Some("50%"), true),
+    ] {
+        let tmp = tempfile::tempdir()?;
+        std::fs::write(tmp.path().join("0.txt"), "a\n")?;
+        let mut scripts = vec![read(120_000, 0, 1)];
+        if compact {
+            scripts.push(text("complete summary", Some("stop")));
+        }
+        scripts.push(text("done", Some("stop")));
+        let (url, _) = serve(scripts).await?;
+        let (k, sid) = open(&tmp, &url).await?;
+        if let Some(at) = at {
+            k.set_compaction_buffer(Buffer::at(at)?);
+        }
+        let mut rx = k.subscribe();
+        k.prompt(&sid, "p1", "read the file").await?;
+        finished(&mut rx).await?;
+        let n = k
+            .reader()
+            .await?
+            .aggregate(&sid)?
+            .iter()
+            .filter(|e| e.kind == kind::SESSION_COMPACTED)
+            .count();
+        assert_eq!(n, usize::from(compact), "at={at:?}");
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[test]
+fn at_accepts_50_to_95_percent_only() {
+    assert_eq!(Buffer::at("80%").ok(), Some(Buffer::At(80)));
+    assert_eq!(Buffer::at(" 50 % ").ok(), Some(Buffer::At(50)));
+    assert_eq!(Buffer::at("95%").ok(), Some(Buffer::At(95)));
+    for bad in ["40%", "49%", "96%", "100%", "80", "0.8", "", "%"] {
+        assert!(Buffer::at(bad).is_err(), "{bad}");
+    }
+    assert_eq!(Buffer::At(80).tokens(200_000), 40_000);
 }

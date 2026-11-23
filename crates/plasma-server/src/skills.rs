@@ -85,7 +85,8 @@ pub(crate) async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &
             if let Some(file) = &app.opts.config {
                 for (k, v) in [("enabled", enabled), ("model", model)] {
                     if let Some(v) = v {
-                        skills::persist(file, k, v).map_err(|e| ApiErr(500, e))?;
+                        skills::persist(file, "skills", k, &v.to_string())
+                            .map_err(|e| ApiErr(500, e))?;
                     }
                 }
             }

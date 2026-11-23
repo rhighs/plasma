@@ -337,5 +337,10 @@ fn the_server_compaction_buffer_marks_where_the_context_compacts() -> Test {
     let ctx = state.footer().context;
     assert_eq!(ctx.free, Some(40_000));
     assert_eq!(ctx.compacts_at().map(f64::round), Some(80.0));
+
+    update(&mut state, config(json!({ "compaction": { "at": 70 } }))?);
+    let ctx = state.footer().context;
+    assert_eq!(ctx.free, Some(60_000));
+    assert_eq!(ctx.compacts_at().map(f64::round), Some(70.0));
     Ok(())
 }

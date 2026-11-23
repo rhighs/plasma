@@ -162,7 +162,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "settings",
         Group::App,
         "",
-        "client settings, saved to state.toml",
+        "client settings, saved to state.toml; skills and compact at save to config.toml",
     ),
     hidden(client(
         "theme",

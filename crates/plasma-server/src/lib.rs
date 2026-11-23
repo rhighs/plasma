@@ -414,9 +414,24 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 "compaction": match app.k.compaction_buffer() {
                     plasma_kernel::Buffer::Tokens(n) => json!({ "buffer": n }),
                     plasma_kernel::Buffer::Percent(p) => json!({ "buffer_percent": p }),
+                    plasma_kernel::Buffer::At(p) => json!({ "at": p }),
                 },
             },
         }])),
+        "compaction.settings.set" => {
+            let at = body
+                .get("at")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| bad("at is required"))?;
+            let b =
+                plasma_kernel::Buffer::at(&format!("{at}%")).map_err(|e| bad(&e.to_string()))?;
+            if let Some(file) = &app.opts.config {
+                plasma_kernel::skills::persist(file, "compaction", "at", &format!("\"{at}%\""))
+                    .map_err(|e| ApiErr(500, e))?;
+            }
+            app.k.set_compaction_buffer(b);
+            Ok(json!({ "data": { "at": at } }))
+        }
         "location.get" => Ok(view::location(&dir())),
         "location.reload" => {
             for c in app.k.cells() {

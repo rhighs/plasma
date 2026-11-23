@@ -108,8 +108,9 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `skill.list` | GET | `/api/skill` |
 | `skill.settings.get` | GET | `/api/skill/settings` |
 | `skill.settings.set` | POST | `/api/skill/settings` |
+| `compaction.settings.set` | POST | `/api/compaction/settings` |
 
-Kept: 85 of 92 operations.
+Kept: 86 of 93 operations.
 
 `command.list` carries one entry per name a user can run, aliases included. `skill.list` entries add `args` (the argument hint), `plugin`, `userInvocable` and the `plugin` scope.
 
@@ -164,7 +165,7 @@ MCP imports support Codex, opencode and Endurance.
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 
-Deferred: 7 of 92 operations.
+Deferred: 7 of 93 operations.
 
 ## Kept events
 
