@@ -53,7 +53,7 @@ fn a_task_notification_is_one_line_with_its_result_as_the_body() -> Test {
     assert_eq!(n.len(), 3);
     assert_eq!(
         (n[0].0.as_str(), n[0].1),
-        ("task x failed", TaskStatus::Failed)
+        ("x \u{b7} failed", TaskStatus::Failed)
     );
     assert_eq!(n[1].1, TaskStatus::Completed);
     assert_eq!(n[2].1, TaskStatus::Cancelled);

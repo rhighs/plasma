@@ -46,7 +46,7 @@ fn quiet_hides_only_successful_task_notes_and_counts_them() -> Test {
     assert!(state.quiet);
     assert_eq!(
         shown(&state),
-        ["task b failed", "task c cancelled", "task d timed_out"]
+        ["b \u{b7} failed", "c \u{b7} cancelled", "d \u{b7} timed_out"]
     );
     assert_eq!(state.quiet_hidden(), Some(2));
     assert_eq!(
