@@ -114,13 +114,6 @@ pub fn save_settings_to(path: &Path, settings: &Settings) -> Result<(), String> 
 }
 
 /// Remember the model last picked and keep a short history, newest first.
-/// Nothing calls this in production any more; it stays for the saved state
-/// a test writes.
-pub fn save_model(slug: &str) -> Result<(), String> {
-    let path = path().ok_or_else(|| "no state directory".to_string())?;
-    save_model_to(&path, slug)
-}
-
 pub fn save_model_to(path: &Path, slug: &str) -> Result<(), String> {
     let mut document = read_document(path).unwrap_or_default();
     let prefs = &mut document.preferences;
