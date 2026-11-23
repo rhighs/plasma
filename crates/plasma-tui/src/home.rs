@@ -40,7 +40,7 @@ pub fn lines(
     height: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
-    if width == 0 || height == 0 {
+    if width == 0 || height == 0 || !state.home_visible() {
         return Vec::new();
     }
     let all = plasma_tui_core::home::home(state);
