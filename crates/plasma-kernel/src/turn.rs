@@ -1472,7 +1472,11 @@ impl Kernel {
                 .await;
         }
         if matches!(name, "shell" | "bash") {
-            if input.get("wait").is_some() {
+            let command = input
+                .get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|c| !c.trim().is_empty());
+            if !command && input.get("wait").is_some_and(|w| !w.is_null()) {
                 return self.shell_wait(sid, &input, ctx).await;
             }
             if operator == Some(true) {

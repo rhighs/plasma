@@ -8701,6 +8701,34 @@ async fn a_wait_returns_the_current_tail_at_its_timeout() -> Test {
 }
 
 #[tokio::test]
+async fn a_command_with_a_null_or_zero_wait_runs_as_a_command() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({"command": "echo null-marker", "wait": null}),
+        ),
+        tool(
+            "c2",
+            "shell",
+            json!({"command": "echo zero-marker", "wait": 0}),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let out = tool_results(&k, &sid).await?;
+    assert_eq!(out[0].0, "completed", "{}", out[0].1);
+    assert!(out[0].1.contains("null-marker"), "{}", out[0].1);
+    assert_eq!(out[1].0, "completed", "{}", out[1].1);
+    assert!(out[1].1.contains("zero-marker"), "{}", out[1].1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_completion_note_reaches_the_model_at_the_next_step_of_the_same_turn() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![

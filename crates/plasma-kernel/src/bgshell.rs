@@ -59,9 +59,6 @@ impl Kernel {
     /// Blocks until a background task of the session ends or `wait` seconds
     /// pass. A finished task's note is returned and not sent again.
     pub(crate) async fn shell_wait(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolResult {
-        if input.get("command").is_some() {
-            return Err(ToolError::Args("wait takes no command".into()));
-        }
         let secs = input
             .get("wait")
             .and_then(Value::as_u64)
