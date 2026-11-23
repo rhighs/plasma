@@ -485,15 +485,8 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 .blocking(move |r| {
                     tasks
                         .iter()
-                        .map(|t| {
-                            if t.session_id.is_empty() {
-                                return Ok(view::task(t, None));
-                            }
-                            let u =
-                                view::totals(&r.aggregate_of(&t.session_id, &view::USAGE_KINDS)?);
-                            Ok(view::task(t, Some(&u)))
-                        })
-                        .collect::<Result<Vec<_>, ApiErr>>()
+                        .map(|t| task_row(r, t))
+                        .collect::<Result<Vec<_>, _>>()
                 })
                 .await?;
             Ok(json!({ "data": data }))
@@ -625,9 +618,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             let session = sid().to_owned();
             let request = p[1].to_owned();
             app.blocking(move |r| {
-                r.session(&session)?
-                    .val
-                    .ok_or_else(|| missing(&format!("unknown session {session}")))?;
+                need(r, &session)?;
                 Ok(json!({ "data": r.input(&session, &request)?.val }))
             })
             .await
@@ -642,9 +633,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             let cursor = q.get("cursor").map(str::to_owned);
             let sid = sid().to_owned();
             app.blocking(move |r| {
-                r.session(&sid)?
-                    .val
-                    .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
+                need(r, &sid)?;
                 let snapshot = r.message_page(&sid, asc, cursor.as_deref(), limit)?;
                 let mut page = snapshot.val.ok_or_else(|| {
                     bad(&format!(
@@ -900,10 +889,7 @@ impl App {
     async fn info(&self, sid: &str) -> Res {
         let sid = sid.to_owned();
         self.blocking(move |r| {
-            let s = r
-                .session(&sid)?
-                .val
-                .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
+            let s = need(r, &sid)?;
             Ok(view::session(
                 &s,
                 &view::totals(&r.aggregate_of(&sid, &view::USAGE_KINDS)?),
@@ -913,14 +899,7 @@ impl App {
     }
 
     async fn task(&self, t: plasma_kernel::Task) -> Res {
-        if t.session_id.is_empty() {
-            return Ok(view::task(&t, None));
-        }
-        let child = t.session_id.clone();
-        let usage = self
-            .blocking(move |r| Ok(view::totals(&r.aggregate_of(&child, &view::USAGE_KINDS)?)))
-            .await?;
-        Ok(view::task(&t, Some(&usage)))
+        self.blocking(move |r| task_row(r, &t)).await
     }
 
     async fn find_task(&self, id: &str) -> Result<plasma_kernel::Task, ApiErr> {
@@ -932,12 +911,7 @@ impl App {
 
     async fn session(&self, sid: &str) -> Result<plasma_kernel::Session, ApiErr> {
         let sid = sid.to_owned();
-        self.blocking(move |r| {
-            r.session(&sid)?
-                .val
-                .ok_or_else(|| missing(&format!("unknown session {sid}")))
-        })
-        .await
+        self.blocking(move |r| need(r, &sid)).await
     }
 
     async fn requests(&self, sid: &str, kind: &'static str) -> Result<Vec<Value>, ApiErr> {
@@ -951,9 +925,7 @@ impl App {
             Ok(
                 view::open_requests(&r.aggregate_of(&sid, &view::REQUEST_KINDS)?)
                     .into_iter()
-                    .find(|e| {
-                        e.data.get("request_id").and_then(Value::as_str) == Some(rid.as_str())
-                    })
+                    .find(|e| has_request(e, &rid))
                     .map(|e| e.data.clone()),
             )
         })
@@ -966,7 +938,7 @@ impl App {
         self.blocking(move |r| {
             r.aggregate_of(&sid, &[plasma_kernel::kind::PROMPT_QUEUED])?
                 .into_iter()
-                .find(|e| e.data.get("request_id").and_then(Value::as_str) == Some(rid.as_str()))
+                .find(|e| has_request(e, &rid))
                 .map(|e| {
                     let text = e.data.get("text").and_then(Value::as_str).unwrap_or("");
                     (text.to_owned(), e.created)
@@ -975,6 +947,24 @@ impl App {
         })
         .await
     }
+}
+
+fn task_row(r: &Reader, t: &plasma_kernel::Task) -> Res {
+    if t.session_id.is_empty() {
+        return Ok(view::task(t, None));
+    }
+    let u = view::totals(&r.aggregate_of(&t.session_id, &view::USAGE_KINDS)?);
+    Ok(view::task(t, Some(&u)))
+}
+
+fn need(r: &Reader, sid: &str) -> Result<plasma_kernel::Session, ApiErr> {
+    r.session(sid)?
+        .val
+        .ok_or_else(|| missing(&format!("unknown session {sid}")))
+}
+
+fn has_request(e: &plasma_store::Event, rid: &str) -> bool {
+    e.data.get("request_id").and_then(Value::as_str) == Some(rid)
 }
 
 fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {

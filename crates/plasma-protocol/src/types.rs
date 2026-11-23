@@ -881,15 +881,6 @@ pub enum FormValue {
 /// Answers keyed by field key.
 pub type FormAnswer = BTreeMap<String, FormValue>;
 
-/// A form's lifecycle state.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "status", rename_all = "lowercase")]
-pub enum FormState {
-    Pending,
-    Answered { answer: FormAnswer },
-    Cancelled,
-}
-
 /// A slash command exposed by the server.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
