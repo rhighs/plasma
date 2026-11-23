@@ -40,8 +40,10 @@ fn task(
 }
 
 fn start() -> Result<AppState, Box<dyn std::error::Error>> {
-    let mut state = AppState::default();
-    state.home_on = true;
+    let mut state = AppState {
+        home_on: true,
+        ..AppState::default()
+    };
     update(
         &mut state,
         Msg::Connection {
@@ -133,8 +135,10 @@ fn a_fresh_client_shows_no_home_until_asked() {
 
 #[test]
 fn an_empty_client_shows_the_home_with_nothing_selected() {
-    let mut state = AppState::default();
-    state.home_on = true;
+    let state = AppState {
+        home_on: true,
+        ..AppState::default()
+    };
     let all = home::home(&state);
     assert!(state.home_visible());
     assert!(all.now.rows.is_empty() && all.recent.rows.is_empty() && all.stems.rows.is_empty());

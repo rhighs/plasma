@@ -51,8 +51,10 @@ fn ms(at: f64) -> i64 {
 }
 
 fn connected() -> Result<AppState, Box<dyn Error>> {
-    let mut state = AppState::default();
-    state.home_on = true;
+    let mut state = AppState {
+        home_on: true,
+        ..AppState::default()
+    };
     update(
         &mut state,
         Msg::Connection {
