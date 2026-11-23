@@ -786,43 +786,20 @@ impl Kernel {
         let Some(text) = prev.and_then(|p| plasma_mcp::changes(&p, &now)) else {
             return Ok(());
         };
-        let mid = id("msg");
-        self.append(vec![
-            ev(
-                sid,
-                kind::MESSAGE_CREATED,
-                json!({ "id": mid, "role": "user", "turn_id": turn_id }),
-            ),
-            part(
-                sid,
-                &mid,
-                "mcp:0",
-                "text",
-                json!({ "text": text, "synthetic": true }),
-            ),
-        ])
-        .await?;
+        self.append(synthetic_msg(sid, turn_id, "mcp:0", &text))
+            .await?;
         Ok(())
     }
 
     /// Tells the model the user opted this turn in to workflows, as a
     /// synthetic message ahead of its first request.
     async fn cascade_note(&self, sid: &str, turn_id: &str) -> Result<()> {
-        let mid = id("msg");
-        self.append(vec![
-            ev(
-                sid,
-                kind::MESSAGE_CREATED,
-                json!({ "id": mid, "role": "user", "turn_id": turn_id }),
-            ),
-            part(
-                sid,
-                &mid,
-                "cascade:0",
-                "text",
-                json!({ "text": workflow_tool::NOTE, "synthetic": true }),
-            ),
-        ])
+        self.append(synthetic_msg(
+            sid,
+            turn_id,
+            "cascade:0",
+            workflow_tool::NOTE,
+        ))
         .await?;
         Ok(())
     }
@@ -837,27 +814,13 @@ impl Kernel {
         let Some((text, notes)) = self.resource_note_for(sid, dir) else {
             return Ok(());
         };
-        let mid = id("msg");
         let facts: Vec<Value> = notes
             .iter()
             .map(|(key, free)| json!({ "key": key, "free": free }))
             .collect();
-        self.append(vec![
-            ev(
-                sid,
-                kind::MESSAGE_CREATED,
-                json!({ "id": mid, "role": "user", "turn_id": turn_id }),
-            ),
-            part(
-                sid,
-                &mid,
-                "resources:0",
-                "text",
-                json!({ "text": text, "synthetic": true }),
-            ),
-            ev(sid, kind::RESOURCES_NOTED, json!({ "notes": facts })),
-        ])
-        .await?;
+        let mut evs = synthetic_msg(sid, turn_id, "resources:0", &text);
+        evs.push(ev(sid, kind::RESOURCES_NOTED, json!({ "notes": facts })));
+        self.append(evs).await?;
         Ok(())
     }
 
@@ -1369,22 +1332,8 @@ impl Kernel {
                 return Ok("length");
             }
             continued += 1;
-            let cid = id("msg");
-            self.append(vec![
-                ev(
-                    sid,
-                    kind::MESSAGE_CREATED,
-                    json!({ "id": cid, "role": "user", "turn_id": turn_id }),
-                ),
-                part(
-                    sid,
-                    &cid,
-                    "text",
-                    "text",
-                    json!({ "text": CONTINUE, "synthetic": true }),
-                ),
-            ])
-            .await?;
+            self.append(synthetic_msg(sid, turn_id, "text", CONTINUE))
+                .await?;
         }
     }
 
@@ -2354,6 +2303,24 @@ pub(crate) fn usage_json(u: &Usage) -> Value {
         "cache_write": u.cache_write,
         "reasoning": u.reasoning,
     })
+}
+
+fn synthetic_msg(sid: &str, turn_id: &str, pid: &str, text: &str) -> Vec<NewEvent> {
+    let mid = id("msg");
+    vec![
+        ev(
+            sid,
+            kind::MESSAGE_CREATED,
+            json!({ "id": mid, "role": "user", "turn_id": turn_id }),
+        ),
+        part(
+            sid,
+            &mid,
+            pid,
+            "text",
+            json!({ "text": text, "synthetic": true }),
+        ),
+    ]
 }
 
 pub(crate) fn part(sid: &str, mid: &str, pid: &str, k: &str, data: Value) -> NewEvent {
