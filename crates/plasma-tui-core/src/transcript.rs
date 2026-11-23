@@ -1889,7 +1889,7 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
         } if source == "task" => blocks.push(Block {
             id: BlockId::new(message.id.clone(), 0),
             kind: BlockKind::TaskNote {
-                text: description.as_ref().unwrap_or(text).clone(),
+                text: task_row(description.as_ref().unwrap_or(text)),
                 status: status.unwrap_or(TaskStatus::Completed),
                 body: text
                     .replace("<task-notification>", "")
@@ -1918,7 +1918,7 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
         } if source == "plasma" => blocks.push(Block {
             id: BlockId::new(message.id.clone(), 0),
             kind: BlockKind::Injection {
-                text: description.as_ref().unwrap_or(text).clone(),
+                text: human_note(description.as_ref().unwrap_or(text)),
                 body: text.clone(),
             },
             complete: !message.local,
@@ -1930,7 +1930,7 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             blocks.push(Block {
                 id: BlockId::new(message.id.clone(), 0),
                 kind: BlockKind::System {
-                    text: description.as_ref().unwrap_or(text).clone(),
+                    text: human_note(description.as_ref().unwrap_or(text)),
                 },
                 complete: !message.local,
                 version: message.revision,
@@ -2065,8 +2065,8 @@ pub fn workflow_run(output: &str) -> Option<(String, String)> {
 
 fn span_detail(tool: &ToolPart) -> Option<String> {
     if tool.name == "workflow" {
-        let (name, id) = workflow_run(&tool_output(tool)?)?;
-        return Some(format!("{name} {id}"));
+        let (name, _) = workflow_run(&tool_output(tool)?)?;
+        return Some(name);
     }
     let path = tool_detail(tool)?;
     let ToolInput::Ready(input) = &tool.input else {
@@ -2212,6 +2212,70 @@ pub(crate) fn task_status(metadata: &serde_json::Value) -> Option<TaskStatus> {
     } else {
         TaskStatus::Completed
     })
+}
+
+const STATES: [&str; 6] = [
+    "finished",
+    "completed",
+    "failed",
+    "cancelled",
+    "timed_out",
+    "paused",
+];
+
+/// A task note's one row as `label · state`, from its description
+/// (`task <title> finished`) or the model-facing text (`task <id> "<title>"
+/// completed`); anything else is left as it is.
+pub(crate) fn task_row(text: &str) -> String {
+    let text = text.trim();
+    let first = text
+        .strip_prefix("<task-notification>")
+        .unwrap_or(text)
+        .trim_start()
+        .lines()
+        .next()
+        .unwrap_or_default();
+    let Some(rest) = first.strip_prefix("task ") else {
+        return human_note(text);
+    };
+    let rest = match rest.split_once(' ') {
+        Some((id, tail)) if id.starts_with("task_") => tail,
+        _ => rest,
+    };
+    let Some((label, state)) = rest.trim().rsplit_once(' ') else {
+        return rest.to_string();
+    };
+    if !STATES.contains(&state) {
+        return rest.to_string();
+    }
+    let label = label.trim().trim_matches('"');
+    let state = if state == "completed" {
+        "finished"
+    } else {
+        state
+    };
+    format!("{label} \u{b7} {state}")
+}
+
+/// What a note the model reads says, as the row a user reads.
+pub(crate) fn human_note(text: &str) -> String {
+    let t = text.trim();
+    let running = |title: &str| format!("{title} \u{b7} running in background");
+    if let Some(rest) = t.strip_prefix("Task ")
+        && let Some((_, rest)) = rest.split_once(" (\"")
+        && let Some((title, _)) = rest.split_once("\") is still running in the background")
+    {
+        return running(title);
+    }
+    if let Some(rest) = t.strip_prefix("Started \"")
+        && let Some((title, _)) = rest.split_once("\" in the background")
+    {
+        return running(title);
+    }
+    if t.starts_with("Running in the background as task") {
+        return "running in background".to_string();
+    }
+    text.to_string()
 }
 
 pub fn task_notification(text: &str) -> Option<String> {

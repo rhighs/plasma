@@ -246,7 +246,7 @@ fn call(output: &str) -> ToolCall {
 }
 
 #[test]
-fn the_workflow_call_row_names_the_run_and_its_id() {
+fn the_workflow_call_row_names_the_run() {
     let out = r#"{"run_id":"wfr_9","script_path":null,"name":"audit-auth","phases":[]}"#;
     for tier in TIERS {
         for glyphs in GLYPHS {
@@ -265,7 +265,7 @@ fn the_workflow_call_row_names_the_run_and_its_id() {
             );
             let row = text(&rows[0]);
             assert!(row.contains("workflow"), "{row}");
-            assert!(row.contains("audit-auth wfr_9"), "{row}");
+            assert!(row.contains("audit-auth"), "{row}");
         }
     }
 }

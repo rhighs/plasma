@@ -17,6 +17,7 @@ pub mod highlight;
 pub mod home;
 #[cfg(unix)]
 mod incident;
+mod internals;
 pub mod keys;
 pub mod layout;
 pub mod link;

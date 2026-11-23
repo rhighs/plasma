@@ -14,6 +14,7 @@
 //! place, and a second click collapses it. Other items keep their state.
 
 use crate::diff;
+use crate::internals::scrub;
 use crate::layout::{blank, clip_line, duration, wrap_spans, wrap_text};
 use crate::markdown::Markdown;
 use crate::sanitise::one_line;
@@ -1052,7 +1053,7 @@ impl Renderer {
         };
         let mut head = vec![Span::styled(format!("{glyph} "), theme.style(tone))];
         head.extend(crate::cascade::spans(
-            &one_line(text).replace('\u{b7}', theme.separator()),
+            &scrub(&one_line(text)).replace('\u{b7}', theme.separator()),
             theme.style(TextRole::Dim),
             theme,
         ));
@@ -1239,7 +1240,7 @@ impl Renderer {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("injected: {}", one_line(text)),
+                format!("injected: {}", scrub(&one_line(text))),
                 theme.style(TextRole::Injection),
             ),
         ];
@@ -1749,7 +1750,11 @@ fn call_line(
         let shell = matches!(call.name.as_str(), "bash" | "shell");
         spans.push(Span::raw(" "));
         spans.push(Span::styled(
-            one_line(&first_line(detail)),
+            if expanded {
+                one_line(&first_line(detail))
+            } else {
+                scrub(&one_line(&first_line(detail)))
+            },
             theme.style(if shell {
                 TextRole::InlineCode
             } else {
@@ -1903,7 +1908,7 @@ fn call_body(
         if !expanded {
             return vec![clip_line(
                 Line::from(Span::styled(
-                    format!("  {}", one_line(&first_line(error))),
+                    format!("  {}", scrub(&one_line(&first_line(error)))),
                     theme.style(TextRole::Failed),
                 )),
                 width,
@@ -1981,7 +1986,9 @@ fn call_body(
     {
         return indent(card, INDENT);
     }
-    if !expanded && (!shows_output(&call.name) || !blocked_resumes(call).is_empty()) {
+    let launched =
+        is_shell(&call.name) && call.facts.task_id.is_some() && call.facts.exit.is_none();
+    if !expanded && (launched || !shows_output(&call.name) || !blocked_resumes(call).is_empty()) {
         return lines;
     }
     // The shell tool tells the model "(no output)" and the exit code; the row
@@ -2089,7 +2096,16 @@ fn exit_code(output: &str) -> (&str, Option<&str>) {
 fn shows_output(name: &str) -> bool {
     !matches!(
         name,
-        "read" | "write" | "edit" | "patch" | "agent" | "subagent" | "task" | "question" | "skill"
+        "read"
+            | "write"
+            | "edit"
+            | "patch"
+            | "agent"
+            | "subagent"
+            | "task"
+            | "question"
+            | "skill"
+            | "workflow"
     )
 }
 
