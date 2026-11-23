@@ -405,6 +405,29 @@ fn models_refreshes_a_loaded_catalog_and_accepts_an_unlisted_slug() -> Test {
 }
 
 #[test]
+fn models_names_the_cell_when_two_cells_share_a_model_id() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::ModelsLoaded(vec![
+            model("gpt-5.5", "chatgpt")?,
+            model("gpt-5.5", "varco")?,
+        ]),
+    );
+    assert_eq!(
+        submitted(&mut state, "/models varco/gpt-5.5"),
+        vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            session_id: Some("ses_1".into()),
+            model: plasma_tui_core::parse_model_slug("varco/gpt-5.5"),
+            effort: None,
+        })]
+    );
+    assert!(submitted(&mut state, "/models gpt-5.5").is_empty());
+    assert!(last_notice(&state).contains("varco/gpt-5.5"));
+    Ok(())
+}
+
+#[test]
 fn a_model_picked_before_a_session_exists_starts_the_next_session() -> Test {
     let mut state = AppState::default();
     update(&mut state, Msg::Tick { now: 1_000.0 });

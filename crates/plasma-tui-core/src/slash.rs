@@ -706,11 +706,16 @@ fn models(state: &mut AppState, query: &str) -> Vec<Effect> {
         .items
         .iter()
         .filter(|model| model.enabled)
-        .map(|model| format!("{}/{}", model.provider_id, model.model_id))
+        .map(crate::overlay::model_key)
         .collect();
-    let exact = slugs
+    let mut named = slugs
         .iter()
-        .find(|slug| slug.as_str() == query || slug.rsplit('/').next() == Some(query));
+        .filter(|slug| slug.as_str() == query || slug.rsplit('/').next() == Some(query));
+    let exact = named.next();
+    if let (Some(a), Some(b)) = (exact, named.next()) {
+        warn(state, &format!("{query} is ambiguous: {a}, {b}"));
+        return Vec::new();
+    }
     let Some(slug) = exact.or_else(|| {
         crate::fuzzy::filter(slugs.iter().collect(), query, |slug| slug.as_str())
             .into_iter()

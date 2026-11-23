@@ -358,6 +358,34 @@ fn overlay_accept_switches_sessions_fills_the_palette_and_picks_a_model() -> Tes
     Ok(())
 }
 
+#[test]
+fn picking_the_second_cell_of_a_shared_model_id_selects_that_cell() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Models,
+        },
+    );
+    update(
+        &mut state,
+        Msg::ModelsLoaded(vec![
+            model("gpt-5.5", "chatgpt")?,
+            model("gpt-5.5", "varco")?,
+        ]),
+    );
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    let effects = update(&mut state, Msg::OverlayAccept);
+    let [Effect::SelectModel(selection)] = effects.as_slice() else {
+        return Err("picking a model updates the shared choice".into());
+    };
+    assert_eq!(
+        selection.model,
+        plasma_tui_core::parse_model_slug("varco/gpt-5.5")
+    );
+    Ok(())
+}
+
 fn record(state: &AppState, expected: &str) -> bool {
     state.blocks().iter().any(|block| {
         matches!(&block.kind, plasma_tui_core::BlockKind::Notice { text } if text == expected)

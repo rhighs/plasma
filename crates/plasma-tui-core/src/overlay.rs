@@ -608,6 +608,11 @@ fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
     out
 }
 
+/// `<cell>/<model>`: the row key, since a model id repeats across cells.
+pub(crate) fn model_key(model: &plasma_protocol::ModelInfo) -> String {
+    format!("{}/{}", model.provider_id, model.model_id)
+}
+
 /// Every enabled model, provider ordered.
 pub fn model_rows(state: &AppState) -> Vec<Row> {
     state
@@ -616,20 +621,17 @@ pub fn model_rows(state: &AppState) -> Vec<Row> {
         .items
         .iter()
         .map(|model| {
-            Row::new(
-                model.id.clone(),
-                format!("{}/{}", model.provider_id, model.model_id),
-            )
-            .detail(if model.variants.is_empty() {
-                model.name.clone()
-            } else {
-                format!("{} · {} efforts", model.name, model.variants.len())
-            })
-            .state(if model.enabled {
-                RowState::Ready
-            } else {
-                RowState::Blocked
-            })
+            Row::new(model_key(model), model_key(model))
+                .detail(if model.variants.is_empty() {
+                    model.name.clone()
+                } else {
+                    format!("{} · {} efforts", model.name, model.variants.len())
+                })
+                .state(if model.enabled {
+                    RowState::Ready
+                } else {
+                    RowState::Blocked
+                })
         })
         .collect()
 }

@@ -344,3 +344,38 @@ fn the_server_compaction_buffer_marks_where_the_context_compacts() -> Test {
     assert_eq!(ctx.compacts_at().map(f64::round), Some(70.0));
     Ok(())
 }
+
+#[test]
+fn footer_shows_the_cell_picked_among_models_sharing_an_id() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: plasma_tui_core::Overlay::Models,
+        },
+    );
+    update(
+        &mut state,
+        Msg::ModelsLoaded(vec![
+            model("gpt-5.5", "chatgpt")?,
+            model("gpt-5.5", "varco")?,
+        ]),
+    );
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    let effects = update(&mut state, Msg::OverlayAccept);
+    let [Effect::SelectModel(req)] = effects.as_slice() else {
+        return Err("picking a model selects it".into());
+    };
+    update(
+        &mut state,
+        Msg::ModelSelectionSaved {
+            session_id: req.session_id.clone(),
+            result: Ok(plasma_protocol::ModelSelection {
+                revision: 1,
+                model: req.model.clone(),
+            }),
+        },
+    );
+    assert_eq!(state.footer().model.as_deref(), Some("varco/gpt-5.5"));
+    Ok(())
+}

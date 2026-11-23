@@ -1859,7 +1859,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
                 .models
                 .items
                 .iter()
-                .find(|model| model.id == row.id)
+                .find(|model| crate::overlay::model_key(model) == row.id)
                 .cloned()
             else {
                 return Vec::new();
