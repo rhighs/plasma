@@ -92,15 +92,15 @@ A stop cancels the task on the server. The row reads from the task's own state: 
 
 ## Home
 
-`plasma` without `-c` or `-s` opens on the home, and `/home` shows it again from any session. The composer is focused, so typing and `enter` start a new session. With an empty draft:
+`/home` shows the home from any session; `plasma` itself always starts a new conversation. The composer is focused, so typing and `enter` start a new session. With an empty draft:
 
 | Key | Action |
 |---|---|
 | `tab`, `↓` | Select the next row of the panels: Now, then Recent, then Stems. The first press selects the first row. |
 | `shift+tab`, `↑` | Select the previous row. The first press selects the last row. |
 | `enter` | Open the selected row: a session (a task row opens its agent's session), a workflow run's progress view, or the stem list on that stem. |
-| `esc` | Drop the selection. |
-| any character | Type into the composer; the selection goes away. |
+| `esc` | Return to the conversation. |
+| any character | Type into the composer and return to the conversation. |
 
 With a draft, these keys edit it as usual. See [the home](tui-interfaces.md#home).
 

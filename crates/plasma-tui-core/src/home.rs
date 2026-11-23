@@ -98,9 +98,9 @@ impl Home {
 }
 
 impl AppState {
-    /// The home shows while no session is open.
+    /// The home shows while no session is open and `/home` asked for it.
     pub fn home_visible(&self) -> bool {
-        self.active_session.is_none()
+        self.active_session.is_none() && self.home_on
     }
 
     /// The selection, which only exists while the draft is empty.
@@ -431,6 +431,7 @@ pub fn effects(state: &mut AppState) -> Vec<Effect> {
 /// `/home`: leave the session and show the home.
 pub(crate) fn show(state: &mut AppState) -> Vec<Effect> {
     crate::slash::leave_session(state);
+    state.home_on = true;
     state.home_sel = None;
     effects(state)
 }

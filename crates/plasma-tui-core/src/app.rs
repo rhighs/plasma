@@ -1208,6 +1208,8 @@ pub struct AppState {
     pub sessions: Sessions,
     pub active_session: Option<String>,
     /// The home row Enter opens; shown only while the draft is empty.
+    /// `/home` asked for the home; a fresh launch shows the plain new session.
+    pub home_on: bool,
     pub home_sel: Option<crate::home::Selected>,
     pub suggestion_turn: Option<(String, u64)>,
     pub suggestion: Option<String>,

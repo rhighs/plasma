@@ -41,6 +41,7 @@ fn task(
 
 fn start() -> Result<AppState, Box<dyn std::error::Error>> {
     let mut state = AppState::default();
+    state.home_on = true;
     update(
         &mut state,
         Msg::Connection {
@@ -121,8 +122,19 @@ fn walk(state: &mut AppState, rows: usize) {
 }
 
 #[test]
+fn a_fresh_client_shows_no_home_until_asked() {
+    let mut state = AppState::default();
+    assert!(!state.home_visible());
+    assert!(!state.home_navigates());
+    state.composer.set_draft("/home");
+    update(&mut state, Msg::SubmitPrompt);
+    assert!(state.home_visible());
+}
+
+#[test]
 fn an_empty_client_shows_the_home_with_nothing_selected() {
-    let state = AppState::default();
+    let mut state = AppState::default();
+    state.home_on = true;
     let all = home::home(&state);
     assert!(state.home_visible());
     assert!(all.now.rows.is_empty() && all.recent.rows.is_empty() && all.stems.rows.is_empty());

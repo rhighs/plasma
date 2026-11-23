@@ -290,6 +290,8 @@ pub struct KeyContext {
     pub home: bool,
     /// A home row is selected: enter opens it and escape drops it.
     pub home_selected: bool,
+    /// The home is showing with an empty draft: escape returns to the conversation.
+    pub home_shown: bool,
 }
 
 impl KeyContext {
@@ -791,6 +793,9 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
 
 /// The home's own keys: a selection over its rows while the draft is empty.
 fn home_key(key: KeyEvent, context: &KeyContext) -> Option<Action> {
+    if context.home_shown && key.code == KeyCode::Esc && key.modifiers.is_empty() {
+        return Some(Action::HomeClear);
+    }
     if !context.home
         || key
             .modifiers
@@ -804,7 +809,6 @@ fn home_key(key: KeyEvent, context: &KeyContext) -> Option<Action> {
         KeyCode::Enter if context.home_selected && key.modifiers.is_empty() => {
             Some(Action::HomeOpen)
         }
-        KeyCode::Esc if context.home_selected => Some(Action::HomeClear),
         _ => None,
     }
 }

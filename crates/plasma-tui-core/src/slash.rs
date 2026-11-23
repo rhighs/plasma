@@ -426,6 +426,7 @@ fn pending(state: &mut AppState) -> Vec<Effect> {
 }
 
 pub(crate) fn leave_session(state: &mut AppState) {
+    state.home_on = false;
     state.retry_notice = None;
     if state.active_session.take().is_some() {
         state.input_notice = None;

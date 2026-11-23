@@ -52,6 +52,7 @@ fn ms(at: f64) -> i64 {
 
 fn connected() -> Result<AppState, Box<dyn Error>> {
     let mut state = AppState::default();
+    state.home_on = true;
     update(
         &mut state,
         Msg::Connection {
@@ -233,6 +234,26 @@ fn the_empty_home_says_so_in_every_panel_at_every_size() -> Test {
             "{w}x{h}: the composer sits at the bottom\n{all}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_fresh_launch_shows_no_home_panels() -> Test {
+    let mut state = connected()?;
+    state.home_on = false;
+    assert!(!state.home_visible());
+    let all = draw(&state, 120, 30, plain())?.join("\n");
+    for fact in [
+        "nothing running",
+        "no sessions yet",
+        "no stems",
+        "disk 120G free",
+    ] {
+        assert!(!all.contains(fact), "{fact}\n{all}");
+    }
+    assert!(!text(&prompt_lines(&state, 76, plain())[0]).contains("start a new session"));
+    let ctx = key_context(&state, false, plasma_tui::keys::WorkflowInput::None);
+    assert!(!ctx.home && !ctx.home_shown);
     Ok(())
 }
 
@@ -449,7 +470,7 @@ fn tab_and_the_arrows_move_the_selection_only_on_an_empty_draft_with_rows() -> T
         Some(Action::OpenChild),
         "enter without a selection is the old enter"
     );
-    assert_eq!(press(KeyCode::Esc, &ctx), Some(Action::Back));
+    assert_eq!(press(KeyCode::Esc, &ctx), Some(Action::HomeClear));
 
     let mut picked = state.clone();
     update(&mut picked, Msg::HomeMove { delta: 1 });

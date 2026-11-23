@@ -869,6 +869,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::HomeOpen => crate::home::open(state),
         Msg::HomeClear => {
             state.home_sel = None;
+            state.home_on = false;
             Vec::new()
         }
         Msg::ActionCompleted => Vec::new(),

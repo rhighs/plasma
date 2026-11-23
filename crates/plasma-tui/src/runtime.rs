@@ -186,6 +186,7 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         stop_ask: state.stop_ask.is_some(),
         home: !overlay && state.home_navigates(),
         home_selected: state.home_selected().is_some(),
+        home_shown: state.home_visible() && state.composer.draft().is_empty(),
     }
 }
 
@@ -1257,6 +1258,7 @@ impl Runtime {
         }
         self.view.agent_focus = None;
         self.state.home_sel = None;
+        self.state.home_on = false;
         self.state.composer.paste(&text);
         self.view.popup_dismissed = false;
         self.refresh_popup();
@@ -1698,6 +1700,7 @@ impl Runtime {
             return;
         }
         self.state.home_sel = None;
+        self.state.home_on = false;
         self.state.composer.editor_mut().insert_char(value);
         self.view.popup_dismissed = false;
         self.refresh_popup();
