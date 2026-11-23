@@ -248,6 +248,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/delivery [steer\|queue]` |  | client | Choose delivery for future prompts. |
 | `/pending` |  | client | Show pending prompt details. |
 | `/recover-draft` |  | client | Recover a rejected draft without sending it. |
+| `/copy` |  | client | Copy the whole visible transcript to the clipboard as plain text. |
 | `/copy-command` |  | client | Copy the newest shell command to the clipboard as text; nothing runs. |
 | `/goal [text\|status\|clear\|pause\|resume]` |  | client | Show, set, clear, pause or resume the session goal. |
 | `/btw <question>` |  | client | Ask a side question; the answer is not added to the session. |
@@ -316,7 +317,6 @@ The TypeScript TUI removed in `5dca86a99f` had these commands. Each is left out 
 | `/codex` | Harness sessions (`/api/harness`) need a harness transcript surface this client does not draw. |
 | `/watch`, `/channel`, `/conversations` | Watches, channels and the mailbox (`/api/watch`, `/api/session/{id}/channel`, `/api/session/{id}/mailbox`) need their own panels; out of scope for v1. |
 | `/share`, `/editor` | Sharing is a removed hosted service; an external editor needs a suspend-and-resume terminal path. |
-| `/copy` | The client can write the clipboard with OSC 52, but nothing selects the message to copy: that needs a message cursor in the fullscreen view. In inline mode the terminal's own selection copies scrollback. |
 | `/restart` | The CLI supervises the server process; this client talks only to the endpoint in its handshake and follows a restarted server through the registration file. |
 | `/debug` | `/api/debug/location` is a diagnostic dump; `/mcp` shows MCP state; `plasma doctor` and `plasma debug` show server diagnostics. |
 | `/terminal` | `/api/experimental/session/{id}/terminal` is an experimental persistent PTY that needs an embedded terminal pane; `!` runs one shell command in the session. |

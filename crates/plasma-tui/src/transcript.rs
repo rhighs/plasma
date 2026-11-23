@@ -16,10 +16,10 @@
 use crate::diff;
 use crate::internals::scrub;
 use crate::layout::{blank, clip_line, duration, wrap_spans, wrap_text};
-use crate::markdown::Markdown;
+use crate::markdown::{Markdown, UNWRAPPED};
 use crate::sanitise::one_line;
 use crate::sanitise::sanitise;
-use crate::theme::{TextRole, Theme};
+use crate::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
     AppState, Block, BlockId, BlockKind, HookEffect, HookNote, ToolCall, ToolRunBlock, ToolStatus,
@@ -2306,4 +2306,31 @@ pub fn omitted_line(text: &str, width: u16, theme: Theme) -> Line<'static> {
 /// Whether a rendered block is only blank rows.
 pub fn is_empty(rendered: &Rendered) -> bool {
     rendered.lines.iter().all(blank)
+}
+
+/// The active session's transcript as plain ASCII text, one logical line per
+/// row of the default view, items separated by a blank line. Prompts start
+/// with `> `.
+pub fn plain_text(state: &AppState, compact: bool, now: f64) -> Vec<String> {
+    let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Ascii));
+    renderer.set_compact(compact);
+    let blocks = state.blocks();
+    let subagents = subagents(&state.workflow, state.active_session());
+    let mut out: Vec<String> = Vec::new();
+    for item in sequence(&blocks, &subagents) {
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.extend(
+            renderer
+                .render_item(item, now, UNWRAPPED)
+                .iter()
+                .map(|line| {
+                    let text = line.to_string();
+                    let text = text.strip_prefix(' ').unwrap_or(&text);
+                    text.trim_end().to_owned()
+                }),
+        );
+    }
+    out
 }

@@ -141,6 +141,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "search retained history in a read-only view; enter jumps to the match in fullscreen",
     ),
     client(
+        "copy",
+        Group::Conversation,
+        "",
+        "copy the whole visible transcript to the clipboard as plain text",
+    ),
+    client(
         "copy-command",
         Group::Conversation,
         "",

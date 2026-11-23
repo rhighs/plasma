@@ -2371,6 +2371,24 @@ impl Runtime {
                     self.send(Msg::Notice { text, error });
                     continue;
                 }
+                Effect::CopyTranscript => {
+                    let lines = transcript::plain_text(
+                        &self.state,
+                        self.state.settings.compact_tools(),
+                        self.state.connection.now(),
+                    );
+                    let mut text = lines.join("\n");
+                    text.push('\n');
+                    let (text, error) = match terminal::copy_to_clipboard(&text) {
+                        Ok(_) => {
+                            terminal::copy_to_platform_clipboard(text);
+                            (format!("copied {} lines", lines.len()), false)
+                        }
+                        Err(err) => (format!("copy failed: {err}"), true),
+                    };
+                    self.send(Msg::Notice { text, error });
+                    continue;
+                }
                 Effect::PersistSettings(settings) => {
                     self.apply_settings(&settings);
                     if let Err(error) = crate::state::save_settings(&settings) {

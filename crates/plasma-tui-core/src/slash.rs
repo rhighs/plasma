@@ -150,6 +150,17 @@ fn copy_command(state: &mut AppState) -> Vec<Effect> {
     }
 }
 
+fn copy(state: &mut AppState) -> Vec<Effect> {
+    if session(state, "copy").is_none() {
+        return Vec::new();
+    }
+    if state.blocks().is_empty() {
+        tell(state, "nothing to copy");
+        return Vec::new();
+    }
+    vec![Effect::CopyTranscript]
+}
+
 fn quiet(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     state.quiet = match arguments {
         "" => !state.quiet,
@@ -234,6 +245,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "search" => push_overlay(state, Overlay::Search),
         "return" => crate::update::return_to_reading(state),
         "quiet" => quiet(state, arguments),
+        "copy" => copy(state),
         "copy-command" => copy_command(state),
         "mcp" => mcp(state, arguments),
         "stem" => stem(state, arguments),

@@ -63,3 +63,25 @@ fn copy_command_without_a_shell_call_says_so() -> Test {
     update(&mut state, Msg::Tick { now: 9_000.0 });
     Ok(())
 }
+
+#[test]
+fn copy_emits_the_transcript_clipboard_effect() -> Test {
+    let mut state = ready();
+    load_messages(&mut state, "ses_1", vec![shell_call("c1", "ls", 1.0)?]);
+    let effects = submitted(&mut state, "/copy");
+    assert_eq!(effects, vec![Effect::CopyTranscript]);
+    assert!(state.composer.draft().is_empty());
+    Ok(())
+}
+
+#[test]
+fn copy_of_an_empty_transcript_says_so() -> Test {
+    let mut state = ready();
+    let effects = submitted(&mut state, "/copy");
+    assert!(effects.is_empty());
+    assert_eq!(
+        state.notice.as_ref().map(|notice| notice.text.as_str()),
+        Some("nothing to copy")
+    );
+    Ok(())
+}

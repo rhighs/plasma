@@ -314,6 +314,7 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `search` | client |
 | `return` | client |
 | `quiet` | client |
+| `copy` | client |
 | `copy-command` | client |
 | `new` | client |
 | `home` | client |

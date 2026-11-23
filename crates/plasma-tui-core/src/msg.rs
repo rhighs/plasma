@@ -690,6 +690,9 @@ pub enum Effect {
     CopyText {
         text: String,
     },
+    /// Copy the active session's visible transcript as plain text. The
+    /// runtime renders and performs it.
+    CopyTranscript,
     RecoverDraft,
     /// `session.update`; a field left `None` is not changed.
     UpdateSession {

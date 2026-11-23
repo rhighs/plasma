@@ -25,6 +25,9 @@ use unicode_width::UnicodeWidthStr;
 /// Prose wraps at this column, like an editor ruler; code and tables do not.
 const PROSE_WIDTH: u16 = 80;
 
+/// A layout width within a few columns of this keeps prose on one row per paragraph.
+pub const UNWRAPPED: u16 = 4_000;
+
 /// The frozen prefix for one streaming block.
 #[derive(Debug)]
 struct Frozen {
@@ -904,7 +907,11 @@ impl Emitter<'_> {
     }
 
     fn finish(self) -> Vec<Line<'static>> {
-        let prose = self.width.min(PROSE_WIDTH);
+        let prose = if self.width >= UNWRAPPED - 8 {
+            self.width
+        } else {
+            self.width.min(PROSE_WIDTH)
+        };
         let mut lines: Vec<Line<'static>> = Vec::new();
         // Gaps collapse to one and never lead or trail; rows of a code panel
         // or a table are kept whole even where they are only spaces.

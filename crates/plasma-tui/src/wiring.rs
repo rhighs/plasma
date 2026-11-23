@@ -869,6 +869,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         | Effect::ClearScreen
         | Effect::PersistSettings(_)
         | Effect::CopyText { .. }
+        | Effect::CopyTranscript
         | Effect::RecoverDraft => Msg::ActionCompleted,
         Effect::UpdateSession {
             session_id,
@@ -1413,6 +1414,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::ClearScreen
             | Effect::PersistSettings(_)
             | Effect::CopyText { .. }
+            | Effect::CopyTranscript
             | Effect::RecoverDraft
             | Effect::Generate { .. }
             | Effect::ExportSession { .. }
