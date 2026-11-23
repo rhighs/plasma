@@ -321,6 +321,44 @@ async fn every_wire_yields_the_same_deltas() -> Test {
 }
 
 #[tokio::test]
+async fn openai_cache_writes_are_reported_apart_from_uncached_input() -> Test {
+    for (wire, body) in [
+        (
+            Wire::OpenaiChat,
+            r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":40,"cache_write_tokens":30}}}
+
+data: [DONE]
+
+"#
+            .to_owned(),
+        ),
+        (
+            Wire::OpenaiResponses,
+            r#"data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":40,"cache_write_tokens":30}}}}"#.to_owned(),
+        ),
+    ] {
+        let (result, _) = replay(wire, vec![body.into_bytes()], &request()).await?;
+        let usage = ok(result)?
+            .into_iter()
+            .find_map(|d| match d {
+                Delta::Usage(u) => Some(u),
+                _ => None,
+            })
+            .ok_or("no usage")?;
+        assert_eq!(usage, Usage {
+            input: 30,
+            output: 5,
+            cache_read: 40,
+            cache_write: 30,
+            reasoning: 0,
+        }, "{wire:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn anthropic_request_shape() -> Test {
     let (_, req) = run(Wire::Anthropic, "anthropic.sse").await?;
     assert!(req.starts_with("POST /v1/messages "));
