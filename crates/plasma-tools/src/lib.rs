@@ -254,17 +254,7 @@ pub async fn run(name: &str, args: Value, ctx: &Ctx) -> Result<Output, Error> {
 pub use shell::{Bg, BgEnd};
 
 pub fn shell_is_background(args: &Value) -> bool {
-    shell::is_background(args)
-}
-
-/// Starts a shell command in the background; see `shell::start_bg`.
-pub async fn shell_start_bg(
-    args: Value,
-    ctx: &Ctx,
-    log: &Path,
-    cancel: CancellationToken,
-) -> Result<Bg, Error> {
-    shell::start_bg(parse(args)?, ctx, log, cancel).await
+    args.get("run_in_background").and_then(Value::as_bool) == Some(true)
 }
 
 /// Opens the background log without spawning the command. The caller decides

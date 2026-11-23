@@ -82,26 +82,6 @@ fn launch(
     Ok((child, group, rx))
 }
 
-pub(crate) fn is_background(args: &serde_json::Value) -> bool {
-    args.get("run_in_background")
-        .and_then(serde_json::Value::as_bool)
-        == Some(true)
-}
-
-/// Checks permission and starts the command exactly as a foreground call
-/// would, then returns its completion. The command writes `log` (capped) and
-/// ends on exit, `cancel`, or the call's own `timeout`; dropping the returned
-/// future kills the process group. The call's cancellation does not apply.
-pub(crate) async fn start_bg(
-    args: ShellArgs,
-    ctx: &Ctx,
-    log: &Path,
-    cancel: CancellationToken,
-) -> Result<Bg, Error> {
-    let run = start_logged(args, ctx, log, cancel, false).await?;
-    Ok(Box::pin(async move { run.await.1 }))
-}
-
 pub type LoggedShell = Pin<Box<dyn Future<Output = (Result<Output, Error>, BgEnd)> + Send>>;
 
 pub(crate) async fn start_logged(

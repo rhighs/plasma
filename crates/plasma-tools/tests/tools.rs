@@ -1197,13 +1197,13 @@ async fn a_daemon_in_its_own_session_does_not_hold_the_shell_open() -> R {
     std::fs::remove_file(dir.path().join("ready"))?;
     let started = Instant::now();
     let log = dir.path().join("task.log");
-    let end = plasma_tools::shell_start_bg(
+    let end = plasma_tools::shell_prepare_bg(
         json!({ "command": command }),
         &c,
         &log,
         CancellationToken::new(),
     )
-    .await?
+    .await?()?
     .await;
     assert!(started.elapsed() < Duration::from_secs(4));
     assert_eq!(end.exit, Some(3));
