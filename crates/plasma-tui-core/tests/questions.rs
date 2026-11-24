@@ -299,3 +299,32 @@ fn a_refused_reply_reloads_the_inbox() -> Test {
     assert!(effects.contains(&Effect::FetchQuestions), "{effects:?}");
     Ok(())
 }
+
+#[test]
+fn d_on_a_blocking_question_asks_before_it_ends_the_wait() -> Test {
+    let mut state = ready();
+    load(
+        &mut state,
+        vec![question("q_wait", "ses_2", 20.0, true, "open")?],
+    );
+    submitted(&mut state, "/questions");
+    let effects = update(&mut state, Msg::OverlayKey { key: 'd' });
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(state.requests.forms().len(), 1);
+
+    let effects = update(&mut state, Msg::OverlayKey { key: 'n' });
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(state.requests.forms().len(), 1);
+
+    update(&mut state, Msg::OverlayKey { key: 'd' });
+    let effects = update(&mut state, Msg::OverlayKey { key: 'y' });
+    assert_eq!(
+        effects,
+        vec![Effect::CancelForm {
+            session_id: "ses_2".to_string(),
+            form_id: "q_wait".to_string(),
+        }]
+    );
+    assert!(state.requests.forms().is_empty());
+    Ok(())
+}

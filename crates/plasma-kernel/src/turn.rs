@@ -1588,7 +1588,14 @@ impl Kernel {
             Request::Question(q) => q.get("blocking").and_then(Value::as_bool).unwrap_or(true),
             Request::Permission { .. } => true,
         };
-        if !blocking && self.open_posted(&sid).await.unwrap_or(0) >= crate::questions::MAX_POSTED {
+        let cap = if blocking {
+            None
+        } else {
+            Some(self.inner.question_lock.lock().await)
+        };
+        if cap.is_some()
+            && self.open_posted(&sid).await.unwrap_or(0) >= crate::questions::MAX_POSTED
+        {
             return Reply::Deny(Some(
                 "too many unanswered questions; continue without asking again".into(),
             ));
@@ -1636,6 +1643,7 @@ impl Kernel {
             self.asks().remove(&rid);
             return Reply::Cancel;
         }
+        drop(cap);
         if let Request::Question(q) = &req {
             self.emit(
                 &sid,

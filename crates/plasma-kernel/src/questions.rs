@@ -3,7 +3,6 @@ use plasma_store::{Event, NewEvent, Reader};
 use plasma_tools::Reply;
 use serde_json::{Value, json};
 
-use crate::task::{self, Task};
 use crate::{Error, Kernel, Lifecycle, Result, kind};
 
 pub(crate) const MAX_POSTED: usize = 16;
@@ -37,6 +36,7 @@ pub struct Question {
     pub blocking: bool,
     pub questions: Value,
     pub asked: i64,
+    pub(crate) seq: i64,
     pub status: Status,
     pub closed: Option<i64>,
 }
@@ -78,6 +78,7 @@ pub(crate) fn fold(sid: &str, evs: &[Event]) -> Vec<Question> {
                     blocking: e.data.get("blocking").and_then(Value::as_bool) != Some(false),
                     questions: e.data.get("questions").cloned().unwrap_or(Value::Null),
                     asked: e.created,
+                    seq: e.stream_seq,
                     status: Status::Open,
                     closed: None,
                 });
@@ -128,8 +129,18 @@ fn load(r: &Reader, sid: &str) -> Result<Vec<Asked>> {
     let posted = |q: &Question| q.status == Status::Open && !q.blocking;
     if s.parent_id.is_some() && qs.iter().any(posted) {
         let evs = r.events_where(kind::TASK_UPDATED, "$.task.session_id", sid)?;
-        if task::fold(&evs).iter().any(Task::done) {
-            for q in qs.iter_mut().filter(|q| posted(q)) {
+        let done = evs
+            .iter()
+            .filter(|e| {
+                e.data
+                    .pointer("/task/status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| matches!(s, "completed" | "failed" | "cancelled"))
+            })
+            .map(|e| e.stream_seq)
+            .max();
+        if let Some(done) = done {
+            for q in qs.iter_mut().filter(|q| posted(q) && q.seq < done) {
                 q.status = Status::Expired;
             }
         }

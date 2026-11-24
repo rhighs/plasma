@@ -57,6 +57,22 @@ fn tool(id: &str, name: &str, args: Value) -> Script {
     }
 }
 
+fn tools(tag: &str, n: usize, args: &dyn Fn(usize) -> Value) -> Script {
+    let calls: Vec<Value> = (0..n)
+        .map(|i| {
+            json!({"index":i,"id":format!("{tag}{i}"),"type":"function","function":{"name":"question","arguments":args(i).to_string()}})
+        })
+        .collect();
+    Script {
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    }
+}
+
 type Pick = fn(&Value) -> bool;
 
 fn first_user(b: &Value) -> String {
@@ -65,6 +81,12 @@ fn first_user(b: &Value) -> String {
         .and_then(|m| m.iter().find(|m| m["role"] == "user"))
         .map(Value::to_string)
         .unwrap_or_default()
+}
+
+fn results(b: &Value) -> usize {
+    b["messages"]
+        .as_array()
+        .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count())
 }
 
 fn has_tool(b: &Value) -> bool {
@@ -588,6 +610,69 @@ async fn a_question_of_a_finished_subagent_is_stale_until_dismissed() -> Test {
 
     k.dismiss_question(&id).await?;
     assert!(k.questions().await?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn parallel_posted_questions_never_overshoot_the_cap() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        (
+            |b| results(b) == 0,
+            tools("a", 15, &|i| post(&format!("Which db {i}?"))),
+            false,
+        ),
+        (
+            |b| results(b) == 15,
+            tools("b", 10, &|i| post(&format!("Which cache {i}?"))),
+            false,
+        ),
+        (|b| results(b) > 15, text("done"), true),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert_eq!(k.questions().await?.len(), 16);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_task_does_not_reopen_the_questions_that_went_stale() -> Test {
+    let e = env()?;
+    let (url, _) = serve(parent_and_child(vec![
+        (
+            |b| child(b) && !has_tool(b),
+            tool("q1", "question", post("Which db?")),
+            false,
+        ),
+        (|b| child(b) && has_tool(b), text("finished"), false),
+        (|b| child(b) && has_tool(b), hang(), true),
+    ]))
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    eventually(async || {
+        k.tasks(&sid)
+            .await
+            .is_ok_and(|t| t.iter().any(|t| t.status == "completed"))
+    })
+    .await?;
+    let qs = k.questions().await?;
+    assert_eq!(qs[0].question.status, QuestionStatus::Expired);
+    let id = qs[0].question.id.clone();
+
+    let task = k.tasks(&sid).await?.remove(0);
+    k.restart_task(&task.id).await?;
+    assert!(k.tasks(&sid).await?.iter().any(|t| !t.done()));
+
+    let qs = k.questions().await?;
+    assert_eq!(qs.len(), 1);
+    assert_eq!(qs[0].question.id, id);
+    assert_eq!(qs[0].question.status, QuestionStatus::Expired);
     k.shutdown().await;
     Ok(())
 }

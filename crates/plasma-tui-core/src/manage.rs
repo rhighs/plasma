@@ -85,6 +85,7 @@ pub enum Confirm {
     Mcp(String),
     Aclp(String),
     Stem(String),
+    Dismiss(String),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -449,6 +450,9 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
                 tell(state, &format!("removing {name}"));
                 vec![Effect::RemoveStem { name }]
             }
+            Confirm::Dismiss(form_id) => {
+                crate::update::update(state, Msg::DismissQuestion { form_id })
+            }
         };
     }
     match (overlay, c) {
@@ -505,9 +509,7 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
             })
             .unwrap_or_default(),
         (Overlay::Stems, 'd') => ask(state, overlay, Confirm::Stem),
-        (Overlay::Questions, 'd') => selected(state, overlay)
-            .map(|form_id| crate::update::update(state, Msg::DismissQuestion { form_id }))
-            .unwrap_or_default(),
+        (Overlay::Questions, 'd') => dismiss(state, overlay),
         (Overlay::Aclp, 'a') => open_aclp(state),
         (Overlay::Aclp, 'd') => ask(state, overlay, Confirm::Aclp),
         (Overlay::Aclp, 't') => selected(state, overlay)
@@ -551,6 +553,28 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
         }
         _ => Vec::new(),
     }
+}
+
+fn dismiss(state: &mut AppState, overlay: Overlay) -> Vec<Effect> {
+    let Some(form_id) = selected(state, overlay) else {
+        return Vec::new();
+    };
+    let Some(form) = state.requests.forms().iter().find(|f| f.id == form_id) else {
+        return Vec::new();
+    };
+    if crate::is_posted(form) || crate::is_stale(form) {
+        return crate::update::update(state, Msg::DismissQuestion { form_id });
+    }
+    let who = form
+        .metadata
+        .as_ref()
+        .and_then(|m| m.get("agent"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("the agent")
+        .to_owned();
+    tell(state, &format!("dismiss? this ends {who}'s wait · y/n"));
+    state.manage.confirm = Some(Confirm::Dismiss(form_id));
+    Vec::new()
 }
 
 fn ask(state: &mut AppState, overlay: Overlay, make: fn(String) -> Confirm) -> Vec<Effect> {
