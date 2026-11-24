@@ -146,3 +146,26 @@ fn every_reducer_event_is_kept() {
         "the manifest and the reducer's event set disagree"
     );
 }
+
+#[test]
+fn the_stated_counts_match_the_tables() {
+    let ops = plasma_protocol::client::OPERATIONS.len();
+    let kept = section("## Kept HTTP operations").len();
+    let deferred = section("## Deferred HTTP operations").len();
+    let events = section("## Kept events").len();
+    let kept_cmds = section("## Kept TUI commands").len();
+    let deferred_cmds = section("## Deferred TUI commands").len();
+    assert_eq!(kept + deferred, ops);
+    for line in [
+        format!("Kept: {kept} of {ops} operations."),
+        format!("Deferred: {deferred} of {ops} operations."),
+        format!("Kept: {events} events."),
+        format!("Kept: {kept_cmds} fixed commands."),
+        format!("Deferred: {deferred_cmds} commands."),
+    ] {
+        assert!(
+            MANIFEST.lines().any(|l| l.starts_with(&line)),
+            "stale count: {line}"
+        );
+    }
+}

@@ -110,7 +110,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `skill.settings.set` | POST | `/api/skill/settings` |
 | `compaction.settings.set` | POST | `/api/compaction/settings` |
 
-Kept: 86 of 93 operations.
+Kept: 89 of 96 operations.
 
 `command.list` carries one entry per name a user can run, aliases included. `skill.list` entries add `args` (the argument hint), `plugin`, `userInvocable` and the `plugin` scope.
 
@@ -165,7 +165,7 @@ MCP imports support Codex, opencode and Endurance.
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 
-Deferred: 7 of 93 operations.
+Deferred: 7 of 96 operations.
 
 ## Kept events
 
@@ -237,7 +237,7 @@ carries `ordinal` when its SSE ordinal differs from its zero-based position
 among visible reasoning parts. Provider signatures and redacted payloads
 are not public.
 
-Kept: 44 events. There are no deferred events: every event the TUI reducer
+Kept: 47 events. There are no deferred events: every event the TUI reducer
 handles belongs to the conversation loop or orchestration. The skill lifecycle
 events (`skill.loading`, `skill.loaded`, `skill.failed`, `skill.canceled`)
 update the [skill status line](tui-interfaces.md#skill-invocations).
@@ -341,7 +341,7 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `init` | server skill |
 | `skills` | client |
 
-Kept: 34 fixed commands.
+Kept: 37 fixed commands.
 
 `/<workflow-name> [input]` launches a discovered workflow for the active session
 through the same script approval as `/workflows`. Extra text becomes the string
