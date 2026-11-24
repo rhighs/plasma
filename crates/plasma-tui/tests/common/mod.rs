@@ -122,6 +122,7 @@ pub fn reasoning(text: &str, created: f64, completed: f64) -> AssistantPart {
     AssistantPart::Reasoning {
         text: text.to_string(),
         ordinal: None,
+        hidden: None,
         time: Some(ReasoningTime {
             created,
             completed: Some(completed),

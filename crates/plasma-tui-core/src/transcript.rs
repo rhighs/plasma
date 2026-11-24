@@ -543,6 +543,7 @@ impl TranscriptMessage {
                     text,
                     time,
                     ordinal,
+                    hidden,
                 } => {
                     content.push(AssistantPart::Reasoning(ReasoningPart {
                         ordinal: ordinal.unwrap_or(reasoning_ordinal),
@@ -550,9 +551,14 @@ impl TranscriptMessage {
                         created: time
                             .as_ref()
                             .map_or(message.time.created, |time| time.created),
-                        completed: time.as_ref().and_then(|time| time.completed),
+                        completed: time
+                            .as_ref()
+                            .and_then(|time| time.completed)
+                            .or_else(|| (*hidden == Some(true)).then_some(message.time.created)),
                     }));
-                    reasoning_ordinal = reasoning_ordinal.saturating_add(1);
+                    if *hidden != Some(true) {
+                        reasoning_ordinal = reasoning_ordinal.saturating_add(1);
+                    }
                 }
                 plasma_protocol::AssistantPart::Tool {
                     id,
@@ -1159,6 +1165,9 @@ impl Transcript {
                                     live_state > loaded_state
                                         || (live_state == loaded_state
                                             && existing.revision > position)
+                                }
+                                (AssistantPart::Reasoning(_), AssistantPart::Reasoning(loaded)) => {
+                                    !loaded.text.is_empty()
                                 }
                                 _ => true,
                             };
@@ -2461,7 +2470,9 @@ fn assistant_blocks(
                 index = index.saturating_add(1);
             }
             AssistantPart::Reasoning(reasoning) => {
-                if reasoning_visible {
+                if reasoning_visible
+                    && !(reasoning.completed.is_some() && reasoning.text.is_empty())
+                {
                     blocks.push(Block {
                         id: BlockId::new(message.id.clone(), index),
                         kind: BlockKind::Reasoning {

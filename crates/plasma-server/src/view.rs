@@ -339,8 +339,8 @@ pub(crate) fn hydrate_reasoning_ordinals(
 ) -> plasma_store::Result<()> {
     let needs_rank = |part: &Part| {
         part.kind == "reasoning"
-            && visible_reasoning(&part.data).is_some()
-            && part.data.get("ordinal").and_then(Value::as_u64).is_none()
+            && (visible_reasoning(&part.data).is_none()
+                || part.data.get("ordinal").and_then(Value::as_u64).is_none())
     };
     for message in messages {
         if matches!(message.role.as_str(), "user" | "compaction")
@@ -350,7 +350,13 @@ pub(crate) fn hydrate_reasoning_ordinals(
         }
         let ranks = reader.reasoning_ordinals(&message.session_id, &message.id, at)?;
         for part in message.parts.iter_mut().filter(|part| needs_rank(part)) {
-            if let Some(rank) = ranks.get(&part.id) {
+            let Some(rank) = ranks.get(&part.id) else {
+                continue;
+            };
+            if visible_reasoning(&part.data).is_none() {
+                part.data["hidden"] = json!(true);
+            }
+            if part.data.get("ordinal").and_then(Value::as_u64).is_none() {
                 part.data["ordinal"] = json!(rank);
             }
         }
@@ -367,6 +373,10 @@ fn assistant(m: &Message, step: Option<&Event>) -> Value {
         .filter_map(|p| {
             let mut rendered = part(p, m.created)?;
             if p.kind == "reasoning" {
+                if rendered.get("hidden").is_some() {
+                    rendered["ordinal"] = p.data["ordinal"].clone();
+                    return Some(rendered);
+                }
                 if let Some(ordinal) = p.data.get("ordinal").and_then(Value::as_u64)
                     && ordinal != reasoning_index
                 {
@@ -417,7 +427,13 @@ fn part(p: &Part, created: i64) -> Option<Value> {
     let d = &p.data;
     match p.kind.as_str() {
         "text" => Some(json!({ "type": "text", "text": d.get("text")? })),
-        "reasoning" => Some(json!({ "type": "reasoning", "text": visible_reasoning(d)? })),
+        "reasoning" => match visible_reasoning(d) {
+            Some(text) => Some(json!({ "type": "reasoning", "text": text })),
+            None if d.get("hidden") == Some(&json!(true)) => {
+                Some(json!({ "type": "reasoning", "text": "", "hidden": true }))
+            }
+            None => None,
+        },
         "tool" => Some(json!({
             "type": "tool",
             "id": d.get("call_id")?,

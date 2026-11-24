@@ -330,6 +330,68 @@ fn reasoning_end_updates_history_with_a_sparse_ordinal() -> Test {
 }
 
 #[test]
+fn history_marking_a_hidden_part_matches_the_live_clear() -> Test {
+    use serde_json::json;
+
+    let open = || -> Result<plasma_tui_core::AppState, Box<dyn std::error::Error>> {
+        let mut state = ready();
+        start_assistant(&mut state)?;
+        for (id, ordinal, delta) in [("a", 0, "private A"), ("b", 1, "visible B")] {
+            send_json(
+                &mut state,
+                &format!("evt_{id}_started"),
+                "session.reasoning.started",
+                1001.0,
+                json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": ordinal }),
+            )?;
+            send_json(
+                &mut state,
+                &format!("evt_{id}"),
+                "session.reasoning.delta",
+                1001.0,
+                json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a",
+                    "ordinal": ordinal, "delta": delta }),
+            )?;
+        }
+        Ok(state)
+    };
+    let shown = |state: &plasma_tui_core::AppState| -> Vec<String> {
+        state
+            .blocks()
+            .iter()
+            .filter_map(|block| match &block.kind {
+                BlockKind::Reasoning { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let mut live = open()?;
+    send_json(
+        &mut live,
+        "evt_clear",
+        "session.reasoning.ended",
+        1002.0,
+        json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0, "text": "" }),
+    )?;
+
+    let mut rebuilt = open()?;
+    let snapshot = serde_json::from_value(json!({
+        "id": "msg_a", "time": { "created": 1000.0 }, "type": "assistant",
+        "agent": "build", "model": { "id": "m", "providerID": "p" },
+        "content": [
+            { "type": "reasoning", "text": "", "ordinal": 0, "hidden": true },
+            { "type": "reasoning", "text": "visible B", "ordinal": 1 }
+        ]
+    }))?;
+    load_messages(&mut rebuilt, "ses_1", vec![snapshot]);
+
+    assert_eq!(shown(&live), ["visible B"]);
+    assert_eq!(shown(&rebuilt), shown(&live));
+    Ok(())
+}
+
+#[test]
 fn history_refresh_merges_persisted_tools_with_live_text() -> Test {
     let mut state = ready();
     start_assistant(&mut state)?;

@@ -337,6 +337,8 @@ pub enum AssistantPart {
         #[serde(default)]
         ordinal: Option<u64>,
         #[serde(default)]
+        hidden: Option<bool>,
+        #[serde(default)]
         time: Option<ReasoningTime>,
     },
     Tool {

@@ -31748,6 +31748,10 @@
             "minimum": 0,
             "description": "Stable SSE reasoning ordinal when it differs from this part's zero-based position among visible reasoning parts."
           },
+          "hidden": {
+            "type": "boolean",
+            "description": "True when a client may have shown this reasoning slot and its text is now hidden. The text is empty and the ordinal names the slot to clear."
+          },
           "state": {
             "$ref": "#/components/schemas/Session.Message.ProviderState_1"
           },

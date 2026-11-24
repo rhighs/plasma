@@ -50,6 +50,9 @@ pub fn markdown(export: &SessionExport) -> String {
                 for part in assistant.content {
                     match part {
                         AssistantPart::Text { text } => out.push_str(&format!("\n{text}\n")),
+                        AssistantPart::Reasoning {
+                            hidden: Some(true), ..
+                        } => {}
                         AssistantPart::Reasoning { text, .. } => {
                             let quoted: Vec<String> =
                                 text.lines().map(|line| format!("> {line}")).collect();

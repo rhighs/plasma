@@ -242,7 +242,10 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
             if id == "newer" {
                 assert_eq!(
                     data[0]["content"],
-                    json!([{"type":"reasoning","text":"second","ordinal":1}])
+                    json!([
+                        {"type":"reasoning","text":"","ordinal":0,"hidden":true},
+                        {"type":"reasoning","text":"second","ordinal":1}
+                    ])
                 );
             }
             let next = page["cursor"].get("next").unwrap();

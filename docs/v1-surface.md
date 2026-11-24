@@ -235,9 +235,11 @@ explicit empty-text update to a previously visible part emits
 `session.reasoning.ended` with empty text at that same ordinal. This clears
 the text for a client that receives the update; omission from history alone
 does not signal removal. Reserved slots can leave gaps in SSE ordinals.
-History lists only visible reasoning text in stored order. A reasoning part
+History lists visible reasoning text in stored order. A reasoning part
 carries `ordinal` when its SSE ordinal differs from its zero-based position
-among visible reasoning parts. Provider signatures and redacted payloads
+among visible reasoning parts. A part that was once visible and is now hidden
+is listed with empty `text`, its `ordinal` and `hidden: true`, so a client
+that missed the clear removes that slot. Hidden parts never seen are omitted. Provider signatures and redacted payloads
 are not public.
 
 Kept: 47 events. There are no deferred events: every event the TUI reducer

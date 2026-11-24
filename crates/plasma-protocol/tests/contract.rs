@@ -600,5 +600,17 @@ fn reasoning_history_ordinal_is_an_optional_nonnegative_integer() -> Test {
         let part: AssistantPart = serde_json::from_str(wire)?;
         assert!(matches!(part, AssistantPart::Reasoning { ordinal, .. } if ordinal == expected));
     }
+    assert_eq!(schema["properties"]["hidden"]["type"], "boolean");
+    assert!(!required.contains(&serde_json::json!("hidden")));
+    for (wire, expected) in [
+        (
+            r#"{"type":"reasoning","text":"","ordinal":0,"hidden":true}"#,
+            Some(true),
+        ),
+        (r#"{"type":"reasoning","text":"visible"}"#, None),
+    ] {
+        let part: AssistantPart = serde_json::from_str(wire)?;
+        assert!(matches!(part, AssistantPart::Reasoning { hidden, .. } if hidden == expected));
+    }
     Ok(())
 }

@@ -257,6 +257,7 @@ fn legacy_reasoning_replay_skips_redacted_part() -> plasma_store::Result<()> {
     assert_eq!(
         wire[0]["content"],
         json!([
+            {"type": "reasoning", "text": "", "ordinal": 0, "hidden": true},
             {"type": "reasoning", "text": "second", "ordinal": 1}
         ])
     );
@@ -355,4 +356,65 @@ fn a_failed_tool_event_carries_its_typed_facts_like_a_successful_one() {
         failed.map(|data| &data["metadata"]["timed_out"]),
         Some(&json!(true))
     );
+}
+
+#[test]
+fn history_marks_a_reasoning_part_that_was_visible_and_is_now_hidden() -> plasma_store::Result<()> {
+    use plasma_store::{NewEvent, Store};
+
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let event = |id: &str, kind: &str, data| NewEvent {
+        id: id.into(),
+        aggregate_id: "s".into(),
+        kind: kind.into(),
+        version: 1,
+        data,
+    };
+    let part = |n: u32, id: &str, data| {
+        event(
+            &format!("part-{n}"),
+            kind::MESSAGE_PART_UPDATED,
+            json!({"message_id": "m", "id": id, "kind": "reasoning", "data": data}),
+        )
+    };
+    store.append(vec![
+        event(
+            "create-session",
+            kind::SESSION_CREATED,
+            json!({"directory": dir.path(), "title": "Hidden reasoning"}),
+        ),
+        event(
+            "create-message",
+            kind::MESSAGE_CREATED,
+            json!({"id": "m", "role": "assistant"}),
+        ),
+        part(
+            0,
+            "r0",
+            json!({"text": "first", "signature": "private-sig"}),
+        ),
+        part(1, "r1", json!({"text": "", "redacted": "private-blob"})),
+        part(2, "r2", json!({"text": "second"})),
+        part(3, "r3", json!({"text": "third"})),
+        part(4, "r0", json!({"text": "", "redacted": "private-hidden"})),
+        part(5, "r3", json!({"text": ""})),
+    ])?;
+
+    let reader = store.reader()?;
+    let projection = reader.messages("s")?;
+    let mut history = projection.val;
+    view::hydrate_reasoning_ordinals(&reader, &mut history, projection.at)?;
+    let wire = view::messages(&history, &[]);
+    assert_eq!(
+        wire[0]["content"],
+        json!([
+            {"type": "reasoning", "text": "", "ordinal": 0, "hidden": true},
+            {"type": "reasoning", "text": "second", "ordinal": 1},
+            {"type": "reasoning", "text": "", "ordinal": 2, "hidden": true},
+        ])
+    );
+    let raw = serde_json::to_string(&wire)?;
+    assert!(!raw.contains("private"), "private reasoning data in {raw}");
+    Ok(())
 }

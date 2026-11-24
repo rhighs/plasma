@@ -4206,6 +4206,53 @@ async fn interleaved_thinking_blocks_replay_in_order_across_tool_results_and_res
 }
 
 #[tokio::test]
+async fn a_thinking_block_hidden_after_display_still_replays_in_place() -> Test {
+    let e = env()?;
+    let call = Some(("toolu_1", "shell", json!({"command": "true"})));
+    let (url, _) = serve(vec![step("first", "", call), step("", "ok", None)]).await?;
+    let (k, sid, mut rx) = open(&e, anthropic_cfg(&e.data, &url)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let evs = events(&k, &sid).await?;
+    let shown = of(&evs, kind::MESSAGE_PART_UPDATED)
+        .into_iter()
+        .find(|ev| ev.data["kind"] == "reasoning")
+        .ok_or("no reasoning part")?;
+    let (mid, pid) = (shown.data["message_id"].clone(), shown.data["id"].clone());
+    k.shutdown().await;
+    drop(k);
+
+    plasma_store::Store::open(&e.data)?.append(vec![plasma_store::NewEvent {
+        id: "hide".into(),
+        aggregate_id: sid.clone(),
+        kind: kind::MESSAGE_PART_UPDATED.into(),
+        version: 1,
+        data: json!({
+            "message_id": mid, "id": pid, "kind": "reasoning",
+            "data": {"text": "", "redacted": "opaque"},
+        }),
+    }])?;
+
+    let (url, bodies) = serve(vec![step("", "again", None)]).await?;
+    let k = Kernel::open(&e.data, anthropic_cfg(&e.data, &url)?)?;
+    let mut rx = k.subscribe();
+    turn(&k, &mut rx, &sid, "r2", "more").await?;
+    let b = bodies_of(&bodies)?;
+    let blocks: Vec<&Value> = b[0]["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["role"] == "assistant")
+        .flat_map(|m| m["content"].as_array().into_iter().flatten())
+        .map(|c| &c["type"])
+        .collect();
+    assert_eq!(blocks, ["redacted_thinking", "tool_use", "text"]);
+    assert!(b[0].to_string().contains("\"data\":\"opaque\""));
+    assert!(!b[0].to_string().contains("\"hidden\""));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_chat_tool_calls_extra_content_replays_across_steps_and_restart() -> Test {
     let e = env()?;
     let extra = json!({ "google": { "thought_signature": "c2lnLTE=" } });
