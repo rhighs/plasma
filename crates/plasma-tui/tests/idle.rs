@@ -1,8 +1,27 @@
 mod common;
 
-use plasma_tui::runtime::{tick_period, tick_redraws};
+use plasma_tui::runtime::{draw_wait, tick_period, tick_redraws};
 use plasma_tui_core::{Msg, update};
 use std::time::Duration;
+
+#[test]
+fn a_stream_message_draws_at_once_and_a_burst_draws_once_per_gap() {
+    assert_eq!(draw_wait(Duration::from_secs(1)), Duration::ZERO);
+    assert!(draw_wait(Duration::ZERO) <= Duration::from_millis(16));
+    let mut drawn = Duration::ZERO;
+    let mut frames = 0;
+    for ms in 1..=1000u64 {
+        let now = Duration::from_millis(ms);
+        if draw_wait(now - drawn).is_zero() {
+            drawn = now;
+            frames += 1;
+        }
+    }
+    assert!(
+        (60..=63).contains(&frames),
+        "{frames} frames for 1000 deltas in 1 s"
+    );
+}
 
 #[test]
 fn an_idle_connected_client_schedules_no_render() -> Result<(), serde_json::Error> {

@@ -10,8 +10,9 @@
 //! settles, and committed rows are never repainted, so the omission line and
 //! the page it introduces are written exactly once.
 //!
-//! Stream messages only mark the screen dirty; frames are drawn on input or on
-//! the next tick, so a burst of deltas costs one frame.
+//! Stream messages only mark the screen dirty; a frame is drawn at once when
+//! the last one is older than `DRAW_GAP`, else at the end of that gap, so a
+//! burst of deltas costs one frame per gap and a lone message waits for none.
 
 use crate::agents;
 use crate::composer::{self, Popup};
@@ -47,6 +48,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 /// The tick that keeps elapsed timers moving while a turn is live. It also
 /// bounds how often stream messages can redraw.
 const TICK: Duration = Duration::from_millis(33);
+/// The least time between a frame and the next one a stream message asks for.
+const DRAW_GAP: Duration = Duration::from_millis(16);
 /// The tick while nothing moves on screen. It only advances the clock and
 /// notices a stop signal, well inside the signal thread's grace period.
 const IDLE_TICK: Duration = Duration::from_millis(250);
@@ -714,6 +717,7 @@ pub struct Runtime {
     breadcrumb_row: Option<u16>,
     quit: bool,
     dirty: bool,
+    drawn: tokio::time::Instant,
     focused: bool,
     /// Whether the blinking cursor is in its shown phase, and since when.
     caret: (bool, tokio::time::Instant),
@@ -907,6 +911,7 @@ impl Runtime {
             breadcrumb_row: None,
             quit: false,
             dirty: true,
+            drawn: tokio::time::Instant::now(),
             focused: true,
             caret: (true, tokio::time::Instant::now()),
             attention: false,
@@ -1016,7 +1021,7 @@ impl Runtime {
                 Some(msg) = self.inbox.recv() => {
                     self.on_message(msg);
                     self.watch_request();
-                    (false, None)
+                    (draw_wait(self.drawn.elapsed()).is_zero(), None)
                 }
                 () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
                 () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
@@ -1032,7 +1037,7 @@ impl Runtime {
             if let Some(redraws) = ticked {
                 next_tick = now + tick_period(redraws);
             } else if self.dirty && !frame {
-                next_tick = next_tick.min(now + TICK);
+                next_tick = next_tick.min(now + draw_wait(now.duration_since(self.drawn)));
             }
             if let Some(drafts) = &mut self.drafts
                 && drafts.checkpoint(&mut self.state, now.into_std())
@@ -1044,6 +1049,7 @@ impl Runtime {
                 self.draw()
                     .map_err(|error| format!("render failed: {error}"))?;
                 self.dirty = false;
+                self.drawn = tokio::time::Instant::now();
                 self.effects
                     .extend(
                         self.renderer
@@ -3054,6 +3060,11 @@ const OVERLAY_BODY_ROWS: usize = 12;
 
 fn dialog_body(height: u16) -> usize {
     dialog_rows(height).saturating_sub(DIALOG_FOOTER_ROWS)
+}
+
+/// How long a stream message waits for its frame, `since_draw` after the last.
+pub fn draw_wait(since_draw: Duration) -> Duration {
+    DRAW_GAP.saturating_sub(since_draw)
 }
 
 /// How long the loop sleeps before the next tick.
