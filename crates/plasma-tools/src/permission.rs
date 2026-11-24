@@ -196,12 +196,14 @@ pub(crate) async fn check(
                 Reply::Allow => Ok(()),
                 Reply::Cancel => Err(Error::Cancelled),
                 Reply::Deny(Some(msg)) => Err(Error::Denied(msg)),
-                Reply::Deny(None) | Reply::Answer(_) if outside => Err(Error::Denied(format!(
-                    "{subject} is outside the project root and the user refused access"
-                ))),
-                Reply::Deny(None) | Reply::Answer(_) => Err(Error::Denied(format!(
-                    "the user refused {tool} on {subject}"
-                ))),
+                Reply::Deny(None) | Reply::Answer(_) | Reply::Posted(_) if outside => {
+                    Err(Error::Denied(format!(
+                        "{subject} is outside the project root and the user refused access"
+                    )))
+                }
+                Reply::Deny(None) | Reply::Answer(_) | Reply::Posted(_) => Err(Error::Denied(
+                    format!("the user refused {tool} on {subject}"),
+                )),
             }
         }
     }

@@ -18,6 +18,7 @@ pub mod mcpimport;
 mod notify;
 pub mod permission;
 pub mod prompt;
+mod questions;
 mod readers;
 pub mod resources;
 mod session_errors;
@@ -93,6 +94,7 @@ pub fn open_url(url: &str) {
 }
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
+pub use questions::{Asked, Question, Status as QuestionStatus, validate as validate_answer};
 pub use stems::{Info as StemInfo, Run as StemRun};
 pub use task::{AgentResult, AgentSpec, Task, attached as attached_tasks};
 
@@ -145,6 +147,8 @@ pub enum Error {
     UnknownCommand(String),
     /// An explicit background shell did not detach.
     ShellStart(plasma_tools::Error),
+    UnknownQuestion(String),
+    QuestionClosed(String),
     Stopped,
 }
 
@@ -157,9 +161,12 @@ impl fmt::Display for Error {
             Self::UnknownSession(id) => write!(f, "unknown session {id}"),
             Self::QueueFull(id) => write!(f, "prompt queue is full for session {id}"),
             Self::Busy(id) => write!(f, "session {id} is running a turn"),
-            Self::Config(msg) | Self::Invalid(msg) | Self::Agent(msg) | Self::Unavailable(msg) => {
-                f.write_str(msg)
-            }
+            Self::Config(msg)
+            | Self::Invalid(msg)
+            | Self::Agent(msg)
+            | Self::Unavailable(msg)
+            | Self::QuestionClosed(msg) => f.write_str(msg),
+            Self::UnknownQuestion(id) => write!(f, "unknown question {id}"),
             Self::UnknownCommand(n) => write!(f, "no command or skill named {n}"),
             Self::ShellStart(e) => write!(f, "background shell: {e}"),
             Self::Stopped => f.write_str("kernel is shut down"),
@@ -345,6 +352,7 @@ struct Inner {
     slots: Arc<Semaphore>,
     resume: tokio::sync::Mutex<()>,
     snap: tokio::sync::Mutex<()>,
+    question_lock: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
     resources: Mutex<resources::State>,
     resource_low: AtomicBool,
@@ -582,6 +590,7 @@ impl Kernel {
                 tasks: Mutex::new(HashMap::new()),
                 resume: tokio::sync::Mutex::new(()),
                 snap: tokio::sync::Mutex::new(()),
+                question_lock: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
                 resources: Mutex::default(),
                 resource_low: AtomicBool::new(false),

@@ -8,9 +8,9 @@ use futures_util::StreamExt;
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::sse::{EventClient, EventSource};
 use plasma_protocol::{
-    Client, CommandRequest, Endpoint, Event, MessageListQuery, ModelRef, PermissionReply,
-    PromptFile, PromptRequest, SessionCreateRequest, SessionMessage, SessionUpdate,
-    SkillSettingsPatch,
+    Client, CommandRequest, Endpoint, Event, FormAnswer, FormValue, MessageListQuery, ModelRef,
+    PermissionReply, PromptFile, PromptRequest, SessionCreateRequest, SessionMessage,
+    SessionUpdate, SkillSettingsPatch,
 };
 use plasma_provider::{Auth, Cell, Effort, Model, Reasoning, Wire};
 use plasma_server::Opts;
@@ -4011,5 +4011,74 @@ async fn a_low_resource_reaches_a_new_stream_and_clears_on_recovery() -> Test {
             break;
         }
     }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_posted_question_is_listed_answered_by_id_and_refused_when_late() -> Test {
+    let h = Harness::start(vec![
+        tool(
+            "call_1",
+            "question",
+            json!({"questions": [{"question": "Which db?", "options": ["pg", "sqlite"]}], "blocking": false}),
+        ),
+        text(&["done"]),
+        text(&["noted"]),
+    ])
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "go").await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    assert!(types(&seen).contains(&"form.created"));
+
+    let open = h.client.questions().await?;
+    assert_eq!(open.len(), 1);
+    let meta = open[0].metadata.as_ref().ok_or("no metadata")?;
+    assert_eq!(meta["kind"], "question");
+    assert_eq!(meta["blocking"], false);
+    assert_eq!(meta["status"], "open");
+    assert!(meta["asked"].is_number());
+    assert_eq!(open[0].session_id, sid);
+    assert_eq!(h.client.forms(&sid).await?.len(), 1);
+    let id = open[0].id.clone();
+    let pick = |v: &str| FormAnswer::from([("q0".to_string(), FormValue::String(v.to_string()))]);
+
+    let other = h.session().await?;
+    let wrong = h.client.reply_form(&other, &id, pick("pg")).await.err();
+    assert!(
+        matches!(wrong, Some(plasma_protocol::Error::NotFound(_))),
+        "{wrong:?}"
+    );
+    let (code, _) = status(
+        &h,
+        Method::POST,
+        &format!("api/question/{id}/reply"),
+        Some(json!({ "answer": { "q0": "  " } })),
+    )
+    .await?;
+    assert_eq!(code, 400);
+
+    h.client.reply_question(&id, pick("pg")).await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    assert!(types(&seen).contains(&"form.replied"));
+    assert!(h.client.questions().await?.is_empty());
+
+    let late = h.client.reply_question(&id, pick("sqlite")).await.err();
+    assert!(
+        matches!(&late, Some(plasma_protocol::Error::Conflict(m)) if m.contains("already answered")),
+        "{late:?}"
+    );
+    let cancel = h.client.cancel_question(&id).await.err();
+    assert!(
+        matches!(cancel, Some(plasma_protocol::Error::Conflict(_))),
+        "{cancel:?}"
+    );
+    let unknown = h.client.cancel_question("req_unknown").await.err();
+    assert!(
+        matches!(unknown, Some(plasma_protocol::Error::NotFound(_))),
+        "{unknown:?}"
+    );
+    h.shutdown().await;
     Ok(())
 }

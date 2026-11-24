@@ -446,6 +446,42 @@ operation!(
     &[]
 );
 operation!(
+    QUESTION_LIST,
+    "question.list",
+    Get,
+    "/api/question",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeItems("Form.Info"),
+    FORM_REQUIRED,
+    QUERY_NONE,
+    &[]
+);
+operation!(
+    QUESTION_REPLY,
+    "question.reply",
+    Post,
+    "/api/question/{questionID}/reply",
+    Empty,
+    204,
+    SchemaCheck::None,
+    &[],
+    QUERY_NONE,
+    &["answer"]
+);
+operation!(
+    QUESTION_CANCEL,
+    "question.cancel",
+    Delete,
+    "/api/question/{questionID}",
+    Empty,
+    204,
+    SchemaCheck::None,
+    &[],
+    QUERY_NONE,
+    &[]
+);
+operation!(
     PERMISSION_REQUESTS,
     "permission.request.list",
     Get,
@@ -1339,6 +1375,9 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &SESSION_FORMS,
     &SESSION_FORM_REPLY,
     &SESSION_FORM_CANCEL,
+    &QUESTION_LIST,
+    &QUESTION_REPLY,
+    &QUESTION_CANCEL,
     &PERMISSION_REQUESTS,
     &COMMAND_LIST,
     &REFERENCE_LIST,
@@ -1896,6 +1935,23 @@ impl Client {
     pub async fn cancel_form(&self, session_id: &str, form_id: &str) -> Result<()> {
         let path = render_path(SESSION_FORM_CANCEL.path, &[session_id, form_id]);
         self.delete_empty(&SESSION_FORM_CANCEL, &path).await
+    }
+
+    pub async fn questions(&self) -> Result<Vec<FormInfo>> {
+        self.get::<DataEnvelope<Vec<FormInfo>>>(&QUESTION_LIST, QUESTION_LIST.path, None)
+            .await
+            .map(|envelope| envelope.data)
+    }
+
+    pub async fn reply_question(&self, question_id: &str, answer: FormAnswer) -> Result<()> {
+        let path = render_path(QUESTION_REPLY.path, &[question_id]);
+        self.post_empty(&QUESTION_REPLY, &path, &FormAnswerBody { answer })
+            .await
+    }
+
+    pub async fn cancel_question(&self, question_id: &str) -> Result<()> {
+        let path = render_path(QUESTION_CANCEL.path, &[question_id]);
+        self.delete_empty(&QUESTION_CANCEL, &path).await
     }
 
     /// `GET /api/command`.

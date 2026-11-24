@@ -344,9 +344,9 @@ impl From<plasma_kernel::Error> for ApiErr {
     fn from(e: plasma_kernel::Error) -> Self {
         use plasma_kernel::Error as E;
         let status = match &e {
-            E::UnknownSession(_) | E::UnknownCommand(_) => 404,
+            E::UnknownSession(_) | E::UnknownCommand(_) | E::UnknownQuestion(_) => 404,
             E::NoModel(_) | E::Invalid(_) | E::Agent(_) => 400,
-            E::QueueFull(_) | E::Busy(_) => 409,
+            E::QueueFull(_) | E::Busy(_) | E::QuestionClosed(_) => 409,
             E::Stopped | E::Unavailable(_) => 503,
             E::Store(_) | E::Provider(_) | E::Config(_) | E::ShellStart(_) => 500,
         };
@@ -798,12 +798,37 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         "session.form.reply" => {
             let rid = p.get(1).map_or("", String::as_str);
-            let d = app
-                .request(sid(), rid)
+            let asked = app.k.question(rid).await?;
+            if asked.question.session_id != sid() {
+                return Err(missing(&format!("no open form {rid}")));
+            }
+            app.k
+                .answer_question(rid, body.get("answer").unwrap_or(&Value::Null))
+                .await?;
+            Ok(Value::Null)
+        }
+        "question.list" => {
+            let data: Vec<Value> = app
+                .k
+                .questions()
                 .await?
-                .ok_or_else(|| missing(&format!("no open form {rid}")))?;
-            let answer = view::answer(&d, body.get("answer").unwrap_or(&Value::Null));
-            reply_or_missing(app.k.reply(rid, Reply::Answer(answer)), rid)
+                .iter()
+                .map(view::question)
+                .collect();
+            Ok(json!({ "data": data }))
+        }
+        "question.reply" => {
+            let rid = p.first().map_or("", String::as_str);
+            app.k
+                .answer_question(rid, body.get("answer").unwrap_or(&Value::Null))
+                .await?;
+            Ok(Value::Null)
+        }
+        "question.cancel" => {
+            app.k
+                .dismiss_question(p.first().map_or("", String::as_str))
+                .await?;
+            Ok(Value::Null)
         }
         "session.shell" => {
             let (value, background) = match (body.get("command"), body.get("backgroundCommand")) {
@@ -839,7 +864,12 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         "session.form.cancel" => {
             let rid = p.get(1).map_or("", String::as_str);
-            reply_or_missing(app.k.reply(rid, Reply::Cancel), rid)
+            let asked = app.k.question(rid).await?;
+            if asked.question.session_id != sid() {
+                return Err(missing(&format!("no open form {rid}")));
+            }
+            app.k.dismiss_question(rid).await?;
+            Ok(Value::Null)
         }
         other => Err(ApiErr(500, format!("{other} has no handler"))),
     }
@@ -973,7 +1003,7 @@ fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
         .into_iter()
         .filter(|e| e.data.get("type").and_then(Value::as_str) == Some(kind))
         .map(|e| match kind {
-            "question" => view::form(sid, &e.data),
+            "question" => view::form(sid, &e.data, e.created),
             _ => view::permission(sid, &e.data),
         })
         .collect())

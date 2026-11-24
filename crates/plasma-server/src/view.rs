@@ -488,7 +488,6 @@ pub const REQUEST_KINDS: [&str; 3] = [
     kind::TURN_FINISHED,
 ];
 
-/// Requests opened and not yet resolved, oldest first.
 pub fn open_requests(evs: &[Event]) -> Vec<&Event> {
     let mut open: Vec<&Event> = Vec::new();
     for e in evs {
@@ -498,7 +497,10 @@ pub fn open_requests(evs: &[Event]) -> Vec<&Event> {
                 let rid = e.data.get("request_id");
                 open.retain(|o| o.data.get("request_id") != rid);
             }
-            kind::TURN_FINISHED => open.clear(),
+            kind::TURN_FINISHED => open.retain(|o| {
+                o.data.get("type").and_then(Value::as_str) == Some("question")
+                    && o.data.get("blocking") == Some(&json!(false))
+            }),
             _ => {}
         }
     }
@@ -516,7 +518,7 @@ pub fn permission(sid: &str, d: &Value) -> Value {
 }
 
 /// A question tool call as a form: one field per question.
-pub fn form(sid: &str, d: &Value) -> Value {
+pub fn form(sid: &str, d: &Value, asked: i64) -> Value {
     let fields: Vec<Value> = d
         .get("questions")
         .and_then(Value::as_array)
@@ -551,25 +553,27 @@ pub fn form(sid: &str, d: &Value) -> Value {
         "id": d.get("request_id"),
         "sessionID": sid,
         "title": "Question",
-        "metadata": { "kind": "question" },
+        "metadata": {
+            "kind": "question",
+            "blocking": d.get("blocking").and_then(Value::as_bool) != Some(false),
+            "asked": asked,
+        },
         "fields": fields,
     })
 }
 
-/// The form answer keyed by question text, which is what the model asked.
-pub fn answer(d: &Value, answer: &Value) -> Value {
-    let qs = d.get("questions").and_then(Value::as_array);
-    let mut out = serde_json::Map::new();
-    for (i, q) in qs.into_iter().flatten().enumerate() {
-        let k = q
-            .get("question")
-            .and_then(Value::as_str)
-            .map_or_else(|| format!("q{i}"), str::to_owned);
-        if let Some(v) = answer.get(format!("q{i}")) {
-            out.insert(k, v.clone());
-        }
-    }
-    Value::Object(out)
+pub fn question(a: &plasma_kernel::Asked) -> Value {
+    let q = &a.question;
+    let mut f = form(
+        &q.session_id,
+        &json!({ "request_id": q.id, "questions": q.questions, "blocking": q.blocking }),
+        q.asked,
+    );
+    f["metadata"]["status"] = json!(q.status.as_str());
+    f["metadata"]["sessionTitle"] = json!(a.title);
+    f["metadata"]["agent"] = json!(a.agent);
+    f["metadata"]["subagent"] = json!(a.parent_id.is_some());
+    f
 }
 
 /// A task as `TaskInfo`; `usage` is the child session's spend when known.
@@ -615,6 +619,7 @@ mod tests {
         let f = form(
             "ses_1",
             &json!({ "request_id": "r", "questions": [{ "question": "Which?" }] }),
+            1,
         );
         assert_eq!(f["metadata"]["kind"], "question");
     }

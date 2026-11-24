@@ -70,6 +70,7 @@ pub enum Reply {
     Deny(Option<String>),
     Answer(Value),
     Cancel,
+    Posted(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,12 +216,12 @@ pub fn all() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "question",
-            description: "Ask the user questions, each optionally with options to pick from.",
+            description: "Ask the user; blocking=false does not wait.",
             schema: obj(
                 json!({ "questions": { "type": "array", "items": obj(
                     json!({ "question": s, "options": { "type": "array", "items": s }, "multiple": b }),
                     &["question"],
-                ) } }),
+                ) }, "blocking": b }),
                 &["questions"],
             ),
         },

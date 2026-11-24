@@ -263,7 +263,10 @@ impl Translator {
                 ]
             }
             kind::REQUEST_OPENED => match d.get("type").and_then(Value::as_str) {
-                Some("question") => vec![("form.created", json!({ "form": view::form(sid, d) }))],
+                Some("question") => vec![(
+                    "form.created",
+                    json!({ "form": view::form(sid, d, e.created) }),
+                )],
                 _ => vec![("permission.asked", view::permission(sid, d))],
             },
             kind::REQUEST_RESOLVED => {

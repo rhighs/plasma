@@ -18,8 +18,12 @@ struct Question {
     multiple: bool,
 }
 
+pub const MAX_QUESTIONS: usize = 8;
+pub const MAX_TEXT: usize = 500;
+pub const MAX_OPTIONS: usize = 16;
+pub const MAX_OPTION: usize = 200;
+
 /// The validated arguments go to the caller as-is; the answer comes back as
-/// JSON text. Cancel is a typed outcome, never a hang.
 pub(crate) async fn ask_user(args: Value, ctx: &Ctx) -> Result<Output, Error> {
     let parsed: Args =
         serde_json::from_value(args.clone()).map_err(|err| Error::Args(err.to_string()))?;
@@ -35,7 +39,23 @@ pub(crate) async fn ask_user(args: Value, ctx: &Ctx) -> Result<Output, Error> {
             "each question needs text, and multiple needs options".into(),
         ));
     }
+    if parsed.questions.len() > MAX_QUESTIONS
+        || parsed.questions.iter().any(|q| {
+            q.question.chars().count() > MAX_TEXT
+                || q.options.len() > MAX_OPTIONS
+                || q.options.iter().any(|o| o.chars().count() > MAX_OPTION)
+        })
+    {
+        return Err(Error::Args(format!(
+            "at most {MAX_QUESTIONS} questions of {MAX_TEXT} characters, {MAX_OPTIONS} options of {MAX_OPTION}"
+        )));
+    }
     match ask(ctx, Request::Question(args)).await? {
+        Reply::Posted(_) => Ok(Output {
+            text: "Question posted. The answer arrives later as a message; continue other work."
+                .to_owned(),
+            ..Output::default()
+        }),
         Reply::Answer(answer) => Ok(Output {
             text: answer.to_string(),
             ..Output::default()

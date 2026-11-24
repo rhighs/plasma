@@ -1584,21 +1584,32 @@ impl Kernel {
                 return reply;
             }
         }
+        let blocking = match &req {
+            Request::Question(q) => q.get("blocking").and_then(Value::as_bool).unwrap_or(true),
+            Request::Permission { .. } => true,
+        };
+        if !blocking && self.open_posted(&sid).await.unwrap_or(0) >= crate::questions::MAX_POSTED {
+            return Reply::Deny(Some(
+                "too many unanswered questions; continue without asking again".into(),
+            ));
+        }
         let (tx, rx) = oneshot::channel();
-        self.asks().insert(
-            rid.clone(),
-            Pending {
-                sid: sid.clone(),
-                call_id: call_id.clone(),
-                grant: match &req {
-                    Request::Permission { tool, subject, .. } => {
-                        Some((tool.clone(), subject.clone()))
-                    }
-                    Request::Question(_) => None,
+        if blocking {
+            self.asks().insert(
+                rid.clone(),
+                Pending {
+                    sid: sid.clone(),
+                    call_id: call_id.clone(),
+                    grant: match &req {
+                        Request::Permission { tool, subject, .. } => {
+                            Some((tool.clone(), subject.clone()))
+                        }
+                        Request::Question(_) => None,
+                    },
+                    tx,
                 },
-                tx,
-            },
-        );
+            );
+        }
         let mut data = match &req {
             Request::Permission {
                 tool,
@@ -1613,6 +1624,10 @@ impl Kernel {
         };
         data["request_id"] = json!(rid);
         data["call_id"] = json!(call_id);
+        if matches!(req, Request::Question(_)) {
+            data["blocking"] = json!(blocking);
+            data["turn_id"] = json!(o.turn_id);
+        }
         if self
             .append(vec![ev(&sid, kind::REQUEST_OPENED, data)])
             .await
@@ -1632,6 +1647,9 @@ impl Kernel {
                     interaction: question(q),
                 }),
             );
+        }
+        if !blocking {
+            return Reply::Posted(rid);
         }
         self.task_waiting(&sid, true).await;
         let reply = if let Some(cancel) = cancel {
@@ -1671,7 +1689,9 @@ impl Kernel {
                 decision: match reply {
                     Reply::Allow => PermissionResolvedDecision::Allowed,
                     Reply::Deny(_) => PermissionResolvedDecision::Denied,
-                    Reply::Answer(_) | Reply::Cancel => PermissionResolvedDecision::Cancelled,
+                    Reply::Answer(_) | Reply::Cancel | Reply::Posted(_) => {
+                        PermissionResolvedDecision::Cancelled
+                    }
                 },
                 option_id: None,
                 reason: match reply {
@@ -1688,7 +1708,9 @@ impl Kernel {
                 response: match reply {
                     Reply::Answer(v) => json!({ "status": "accepted", "value": v }),
                     Reply::Deny(_) => json!({ "status": "declined" }),
-                    Reply::Allow | Reply::Cancel => json!({ "status": "cancelled" }),
+                    Reply::Allow | Reply::Cancel | Reply::Posted(_) => {
+                        json!({ "status": "cancelled" })
+                    }
                 },
             }),
         };
@@ -2272,6 +2294,7 @@ fn reply_json(r: &Reply) -> Value {
         Reply::Deny(m) => json!({ "type": "deny", "message": m }),
         Reply::Answer(v) => json!({ "type": "answer", "value": v }),
         Reply::Cancel => json!({ "type": "cancel" }),
+        Reply::Posted(id) => json!({ "type": "posted", "id": id }),
     }
 }
 

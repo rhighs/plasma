@@ -44,6 +44,9 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `session.form.list` | GET | `/api/session/{sessionID}/form` |
 | `session.form.reply` | POST | `/api/session/{sessionID}/form/{formID}/reply` |
 | `session.form.cancel` | DELETE | `/api/session/{sessionID}/form/{formID}` |
+| `question.list` | GET | `/api/question` (open questions of every session, oldest first; each is a form whose `metadata` carries `kind`, `blocking`, `asked`, `status`, `sessionTitle`, `agent` and `subagent`) |
+| `question.reply` | POST | `/api/question/{questionID}/reply` |
+| `question.cancel` | DELETE | `/api/question/{questionID}` |
 | `permission.request.list` | GET | `/api/permission/request` |
 | `reference.list` | GET | `/api/reference` |
 | `model.list` | GET | `/api/model` |
@@ -110,7 +113,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `skill.settings.set` | POST | `/api/skill/settings` |
 | `compaction.settings.set` | POST | `/api/compaction/settings` |
 
-Kept: 89 of 96 operations.
+Kept: 92 of 99 operations.
 
 `command.list` carries one entry per name a user can run, aliases included. `skill.list` entries add `args` (the argument hint), `plugin`, `userInvocable` and the `plugin` scope.
 
@@ -165,15 +168,15 @@ MCP imports support Codex, opencode and Endurance.
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 
-Deferred: 7 of 96 operations.
+Deferred: 7 of 99 operations.
 
 ## Kept events
 
 | Event | Surface |
 | --- | --- |
-| `form.cancelled` | SSE live or durable |
-| `form.created` | SSE live or durable |
-| `form.replied` | SSE live or durable |
+| `form.cancelled` | SSE live or durable; a question dismissed or expired |
+| `form.created` | SSE live or durable; a question asked, its `metadata` naming whether the asker waits (`blocking`) |
+| `form.replied` | SSE live or durable; a question answered |
 | `permission.asked` | SSE live or durable |
 | `permission.replied` | SSE live or durable |
 | `model.selected` | Durable notification to reload the remembered selection for new sessions |
