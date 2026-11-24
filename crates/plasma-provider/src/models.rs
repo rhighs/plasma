@@ -177,7 +177,11 @@ async fn fetch(
                 .filter(|m| {
                     m["output_modalities"].is_null() || has(&m["output_modalities"], "text")
                 })
-                .filter_map(|m| listed(&m["id"], &m["context_window"], &m["max_output_tokens"]))
+                .filter_map(|m| {
+                    let mut l = listed(&m["id"], &m["context_window"], &m["max_output_tokens"])?;
+                    l.levels = effort::deepseek(m);
+                    Some(l)
+                })
                 .collect()
         }
         "api.mistral.ai" => list(&get(format!("{base}/models")).await?, "data")
@@ -201,7 +205,9 @@ async fn fetch(
                     let ctx = list(&all, "data")
                         .find(|a| a["id"] == m["id"])
                         .map_or(Value::Null, |a| a["context_length"].clone());
-                    listed(&m["id"], &ctx, &Value::Null)
+                    let mut l = listed(&m["id"], &ctx, &Value::Null)?;
+                    l.levels = effort::xai(m);
+                    Some(l)
                 })
                 .collect()
         }
@@ -370,6 +376,7 @@ mod tests {
 
     use super::fetch;
     use crate::cell::{Auth, Cell, Key, Wire};
+    use crate::effort::Source;
 
     /// Answers each request with the body of the first route whose prefix
     /// matches `METHOD path?query`.
@@ -466,6 +473,81 @@ mod tests {
             (got[2].context, got[2].output),
             (Some(1_000_000), Some(128_000))
         );
+        Ok(())
+    }
+
+    fn cell(wire: Wire, url: &str) -> Cell {
+        Cell {
+            name: "c".into(),
+            wire,
+            base_url: format!("{url}/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn deepseek_reads_effort_levels() -> Result<(), Box<dyn std::error::Error>> {
+        let url = serve(vec![(
+            "GET /models",
+            json!({ "data": [{
+                "id": "deepseek-v4-pro",
+                "context_window": 1048576,
+                "max_output_tokens": 393216,
+                "effort": { "supported_levels": ["low", "high", "max"], "default_level": "high" },
+            }] }),
+        )])
+        .await?;
+        let http = crate::http_client()?;
+        let got = fetch(
+            &http,
+            &cell(Wire::OpenaiChat, &url),
+            None,
+            "api.deepseek.com",
+        )
+        .await?;
+        let l = got[0].levels.as_ref().ok_or("no levels")?;
+        assert_eq!(l.source, Source::Api);
+        assert_eq!(
+            l.efforts,
+            ["low", "high", "max"].map(|e| e.parse().unwrap_or_default())
+        );
+        assert_eq!(l.default, "high".parse().ok());
+        assert_eq!(l.resolve(&"medium".parse()?), "low".parse().ok());
+        assert_eq!(l.resolve(&"max".parse()?), "max".parse().ok());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn xai_reads_effort_levels() -> Result<(), Box<dyn std::error::Error>> {
+        let url = serve(vec![
+            (
+                "GET /v1/language-models",
+                json!({ "models": [{
+                    "id": "grok-x",
+                    "capabilities": {
+                        "reasoning_effort": ["low", "medium", "high", "xhigh"],
+                        "default_reasoning_effort": "high",
+                    },
+                }] }),
+            ),
+            (
+                "GET /v1/models",
+                json!({ "data": [{ "id": "grok-x", "context_length": 256000 }] }),
+            ),
+        ])
+        .await?;
+        let http = crate::http_client()?;
+        let got = fetch(&http, &cell(Wire::OpenaiChat, &url), None, "api.x.ai").await?;
+        assert_eq!(got[0].context, Some(256_000));
+        let l = got[0].levels.as_ref().ok_or("no levels")?;
+        assert_eq!(l.source, Source::Api);
+        assert_eq!(l.efforts.len(), 4);
+        assert_eq!(l.default, "high".parse().ok());
+        assert_eq!(l.resolve(&"xhigh".parse()?), "xhigh".parse().ok());
+        assert_eq!(l.resolve(&"max".parse()?), "xhigh".parse().ok());
         Ok(())
     }
 }

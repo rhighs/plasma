@@ -289,6 +289,18 @@ pub(crate) fn codex(m: &Value) -> Option<Levels> {
     ))
 }
 
+pub(crate) fn xai(m: &Value) -> Option<Levels> {
+    let c = &m["capabilities"];
+    let list = labels(c["reasoning_effort"].as_array()?);
+    (!list.is_empty()).then(|| levels(list, c["default_reasoning_effort"].as_str(), false, None))
+}
+
+pub(crate) fn deepseek(m: &Value) -> Option<Levels> {
+    let e = &m["effort"];
+    let list = labels(e["supported_levels"].as_array()?);
+    (!list.is_empty()).then(|| levels(list, e["default_level"].as_str(), false, None))
+}
+
 pub(crate) fn ollama(show: &Value) -> Option<Levels> {
     let t = &show["thinking"];
     let list = labels(t["values"].as_array()?);
