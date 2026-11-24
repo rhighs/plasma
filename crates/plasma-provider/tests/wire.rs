@@ -326,7 +326,7 @@ async fn anthropic_request_shape() -> Test {
     assert!(req.starts_with("POST /v1/messages "));
     let lower = req.to_ascii_lowercase();
     assert!(lower.contains("x-api-key: sk-test"));
-    assert!(lower.contains("anthropic-version: 2026-10-21"));
+    assert!(lower.contains("anthropic-version: 2023-06-01"));
     assert!(lower.contains("x-extra: 1"));
     assert!(!lower.contains("context_management") && !lower.contains("anthropic-beta"));
     let body: Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).ok_or("no body")?)?;

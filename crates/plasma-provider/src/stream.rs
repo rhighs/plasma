@@ -13,7 +13,16 @@ use crate::types::{Delta, ModelRequest};
 use crate::wire;
 
 /// https://platform.claude.com/docs/en/api/versioning
-pub(crate) const ANTHROPIC_VERSION: &str = "2026-10-21";
+/// Plasma sends no temperature, top_p or top_k, which 2026-10-21 rejects.
+/// Other hosts may not accept the newer version.
+pub(crate) fn anthropic_version(host: &str) -> &'static str {
+    let host = host.split(':').next().unwrap_or(host);
+    if host == "anthropic.com" || host.ends_with(".anthropic.com") {
+        "2026-10-21"
+    } else {
+        "2023-06-01"
+    }
+}
 
 /// Ends after `Finish` or the first error.
 pub type DeltaStream = Pin<Box<dyn Stream<Item = Result<Delta, Error>> + Send>>;
@@ -55,7 +64,11 @@ pub async fn stream(
         .header("accept", "text/event-stream")
         .json(&body);
     if cell.wire == Wire::Anthropic {
-        rb = rb.header("anthropic-version", ANTHROPIC_VERSION);
+        let host = url::Url::parse(&cell.base_url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        rb = rb.header("anthropic-version", anthropic_version(&host));
         if body.get("context_management").is_some() {
             rb = rb.header("anthropic-beta", "context-management-2025-06-27");
         }
@@ -208,5 +221,18 @@ impl Run {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::anthropic_version;
+
+    #[test]
+    fn anthropic_com_hosts_get_the_current_api_version() {
+        assert_eq!(anthropic_version("api.anthropic.com"), "2026-10-21");
+        assert_eq!(anthropic_version("gw.eu.anthropic.com"), "2026-10-21");
+        assert_eq!(anthropic_version("openrouter.ai"), "2023-06-01");
+        assert_eq!(anthropic_version("notanthropic.com"), "2023-06-01");
     }
 }

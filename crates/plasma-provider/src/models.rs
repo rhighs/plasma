@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::cell::{Auth, Cell, Key, Wire};
 use crate::effort::{self, Levels};
 use crate::error::Error;
-use crate::stream::{ANTHROPIC_VERSION, authorize};
+use crate::stream::{anthropic_version, authorize};
 
 /// A model a provider lists, with the limits it reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -79,9 +79,11 @@ async fn fetch(
             ("generativelanguage.googleapis.com", Some(k)) => {
                 rb.header("x-goog-api-key", k.secret.as_str())
             }
-            _ if cell.wire == Wire::Anthropic => {
-                authorize(rb.header("anthropic-version", ANTHROPIC_VERSION), cell, key)
-            }
+            _ if cell.wire == Wire::Anthropic => authorize(
+                rb.header("anthropic-version", anthropic_version(host)),
+                cell,
+                key,
+            ),
             _ => authorize(rb, cell, key),
         };
         let res = rb.send().await?;
