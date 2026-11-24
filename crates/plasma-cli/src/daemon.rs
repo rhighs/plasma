@@ -16,6 +16,9 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const READY: Duration = Duration::from_secs(15);
+/// The wait between readiness checks. A check without a registration is one
+/// failed file open, so a server that registers mid-wait is found within it.
+const POLL: Duration = Duration::from_millis(10);
 const LOG_CAP: u64 = 5 << 20;
 /// How long `status` waits for a server that is busy but alive.
 const PROBE: Duration = Duration::from_secs(5);
@@ -240,7 +243,7 @@ async fn attach(l: &Loaded, yolo: bool) -> Result<Reg, String> {
                             log.display()
                         ));
                     }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    tokio::time::sleep(POLL).await;
                 }
             }
             None => spawn(l, yolo).await,
@@ -339,7 +342,7 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
         if Instant::now() >= deadline {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(POLL).await;
     }
     if !exited {
         let _ = child.kill();
@@ -640,6 +643,12 @@ mod tests {
         );
         assert_eq!(super::elapsed("1:2:3:4"), None);
         Ok(())
+    }
+
+    #[test]
+    fn readiness_is_checked_often_enough_not_to_delay_the_handoff() {
+        let checks_per_old_poll = 100 / super::POLL.as_millis();
+        assert!(checks_per_old_poll >= 5, "{checks_per_old_poll}");
     }
 
     /// Answers `GET /api/session/active` after `delay`, or never.
