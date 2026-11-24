@@ -48,7 +48,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_agent_slug.sql"),
     include_str!("../migrations/0006_files.sql"),
     include_str!("../migrations/0007_denied_inputs.sql"),
+    include_str!("../migrations/0008_transcript.sql"),
 ];
+const TRANSCRIPT_SCHEMA: u32 = 8;
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
 
@@ -88,6 +90,100 @@ pub const AGGREGATE_OF_SQL: &str = "SELECT stream_seq, id, aggregate_id, aggrega
      WHERE aggregate_id = ?1 \
        AND type IN (SELECT value FROM json_each(?2)) \
      ORDER BY aggregate_seq";
+
+/// The page statement before schema 8, for a store this binary has not
+/// migrated: it ranks every ref of the session, so its cost follows the session.
+const MESSAGE_PAGE_LEGACY_SQL: &str = "WITH refs AS (
+    SELECT id, 'message' AS kind, created, 0 AS synthetic, -ord AS tie,
+        CASE WHEN role = 'user' AND json_type(data, '$.request_id') = 'text'
+            THEN json_extract(data, '$.request_id') ELSE id END AS public_id
+    FROM messages WHERE session_id = ?1
+    UNION ALL
+    SELECT id, 'hook', created, 1, -aggregate_seq, 'msg_aclp_' || id
+    FROM events INDEXED BY events_type WHERE aggregate_id = ?1 AND type = 'hook.decision'
+        AND json_extract(data, '$.source') = 'aclp'
+        AND json_extract(data, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')
+    UNION ALL
+    SELECT id, 'failure', created, 2, -aggregate_seq, 'msg_err_' || id
+    FROM events INDEXED BY events_type WHERE aggregate_id = ?1 AND type = 'step.failed'
+        AND json_extract(data, '$.message_id') IS NULL
+        AND json_extract(data, '$.aborted') IS NOT 1
+), ordered AS (
+    SELECT *, row_number() OVER (ORDER BY created DESC, synthetic, tie) AS pos,
+        count(*) OVER (PARTITION BY public_id) AS public_count
+    FROM refs
+), anchor AS (
+    SELECT (SELECT pos FROM ordered
+        WHERE kind || ':' || id = ?3
+            OR (public_id = ?3 AND (SELECT count(*) FROM ordered WHERE public_id = ?3) = 1)
+        ORDER BY CASE WHEN kind || ':' || id = ?3 THEN 0 ELSE 1 END LIMIT 1) AS pos
+), page AS (
+    SELECT ordered.id, kind, CASE WHEN public_count = 1
+        AND public_id NOT IN (SELECT kind || ':' || id FROM ordered)
+        THEN public_id ELSE kind || ':' || ordered.id END AS cursor, ordered.pos FROM ordered, anchor AS a
+    WHERE ?3 IS NULL OR CASE WHEN ?2 THEN ordered.pos < a.pos ELSE ordered.pos > a.pos END
+    ORDER BY CASE WHEN ?2 THEN -ordered.pos ELSE ordered.pos END LIMIT ?4
+)
+SELECT page.id, page.kind, page.cursor, (?3 IS NULL OR anchor.pos IS NOT NULL)
+FROM anchor LEFT JOIN page ON 1
+ORDER BY CASE WHEN ?2 THEN -page.pos ELSE page.pos END";
+
+/// The transcript position of a cursor: a `kind:id` ref, else the one ref with
+/// that public id. `?1` session, `?2` cursor, `?3` kind and `?4` id of the cursor read as a ref.
+pub const TRANSCRIPT_ANCHOR_SQL: &str = "SELECT rev, synthetic, tie FROM (
+        SELECT 0 AS pri, rev, synthetic, tie FROM transcript
+            WHERE session_id = ?1 AND kind = ?3 AND id = ?4
+        UNION ALL
+        SELECT 1, rev, synthetic, tie FROM transcript INDEXED BY transcript_public
+            WHERE session_id = ?1 AND public_id = ?2
+                AND (SELECT count(*) FROM transcript WHERE session_id = ?1 AND public_id = ?2) = 1
+    ) ORDER BY pri LIMIT 1";
+
+macro_rules! transcript_page_sql {
+    ($filter:literal, $order:literal) => {
+        concat!(
+            "SELECT t.id, t.kind, CASE WHEN
+                (SELECT count(*) FROM transcript p WHERE p.session_id = t.session_id AND p.public_id = t.public_id) = 1
+                AND NOT EXISTS (SELECT 1 FROM transcript c WHERE c.session_id = t.session_id
+                    AND c.kind = substr(t.public_id, 1, instr(t.public_id, ':') - 1)
+                    AND c.id = substr(t.public_id, instr(t.public_id, ':') + 1))
+                THEN t.public_id ELSE t.kind || ':' || t.id END
+            FROM (SELECT session_id, kind, id, rev, synthetic, tie, public_id FROM transcript
+                WHERE session_id = ?1", $filter, " ORDER BY ", $order, " LIMIT ?2) t ORDER BY ", $order
+        )
+    };
+}
+
+/// The statements behind `Reader::message_page` on schema 8, exported for
+/// `tests/read_plan.rs`: newest first from the top, oldest first from the top,
+/// then older and newer than the position `?3 ?4 ?5` of a cursor. Each walks
+/// `transcript_order` from its start and stops at `?2` rows.
+pub const TRANSCRIPT_PAGE_SQL: [&str; 4] = [
+    transcript_page_sql!("", "rev, synthetic, tie"),
+    transcript_page_sql!("", "rev DESC, synthetic DESC, tie DESC"),
+    transcript_page_sql!(
+        " AND (rev, synthetic, tie) > (?3, ?4, ?5)",
+        "rev, synthetic, tie"
+    ),
+    transcript_page_sql!(
+        " AND (rev, synthetic, tie) < (?3, ?4, ?5)",
+        "rev DESC, synthetic DESC, tie DESC"
+    ),
+];
+
+/// The events a page carries on schema 8: the rows it shows by id and the step
+/// outcome of each of its messages, through `events_step`. Exported for
+/// `tests/read_plan.rs`.
+pub const TRANSCRIPT_EVENTS_SQL: &str =
+    "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created
+    FROM events WHERE +aggregate_id = ?1 AND id IN (SELECT value FROM json_each(?2))
+    UNION ALL
+    SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created
+    FROM events INDEXED BY events_step WHERE aggregate_id = ?1
+        AND type IN ('step.finished', 'step.failed')
+        AND CASE WHEN json_valid(data) THEN json_extract(data, '$.message_id') END
+            IN (SELECT value FROM json_each(?3))
+    ORDER BY aggregate_seq";
 
 /// The statement behind `Reader::recent_tools`, exported for
 /// `tests/read_plan.rs`: it must stop at the newest `?2` tool parts, not read
@@ -408,7 +504,7 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(
-            "DELETE FROM sessions; DELETE FROM messages; DELETE FROM message_parts;
+            "DELETE FROM sessions; DELETE FROM messages; DELETE FROM message_parts; DELETE FROM transcript;
              DELETE FROM grants; DELETE FROM files; UPDATE aggregates SET deleted = 0;",
         )?;
         {
@@ -612,53 +708,53 @@ impl Reader {
         limit: usize,
     ) -> Result<Snapshot<Option<MessagePage>>> {
         self.snapshot(|tx| {
-            let mut stmt = tx.prepare_cached(
-                "WITH refs AS (
-                    SELECT id, 'message' AS kind, created, 0 AS synthetic, -ord AS tie,
-                        CASE WHEN role = 'user' AND json_type(data, '$.request_id') = 'text'
-                            THEN json_extract(data, '$.request_id') ELSE id END AS public_id
-                    FROM messages WHERE session_id = ?1
-                    UNION ALL
-                    SELECT id, 'hook', created, 1, -aggregate_seq, 'msg_aclp_' || id
-                    FROM events INDEXED BY events_type WHERE aggregate_id = ?1 AND type = 'hook.decision'
-                        AND json_extract(data, '$.source') = 'aclp'
-                        AND json_extract(data, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')
-                    UNION ALL
-                    SELECT id, 'failure', created, 2, -aggregate_seq, 'msg_err_' || id
-                    FROM events INDEXED BY events_type WHERE aggregate_id = ?1 AND type = 'step.failed'
-                        AND json_extract(data, '$.message_id') IS NULL
-                        AND json_extract(data, '$.aborted') IS NOT 1
-                ), ordered AS (
-                    SELECT *, row_number() OVER (ORDER BY created DESC, synthetic, tie) AS pos,
-                        count(*) OVER (PARTITION BY public_id) AS public_count
-                    FROM refs
-                ), anchor AS (
-                    SELECT (SELECT pos FROM ordered
-                        WHERE kind || ':' || id = ?3
-                            OR (public_id = ?3 AND (SELECT count(*) FROM ordered WHERE public_id = ?3) = 1)
-                        ORDER BY CASE WHEN kind || ':' || id = ?3 THEN 0 ELSE 1 END LIMIT 1) AS pos
-                ), page AS (
-                    SELECT ordered.id, kind, CASE WHEN public_count = 1
-                        AND public_id NOT IN (SELECT kind || ':' || id FROM ordered)
-                        THEN public_id ELSE kind || ':' || ordered.id END AS cursor, ordered.pos FROM ordered, anchor AS a
-                    WHERE ?3 IS NULL OR CASE WHEN ?2 THEN ordered.pos < a.pos ELSE ordered.pos > a.pos END
-                    ORDER BY CASE WHEN ?2 THEN -ordered.pos ELSE ordered.pos END LIMIT ?4
-                )
-                SELECT page.id, page.kind, page.cursor, (?3 IS NULL OR anchor.pos IS NOT NULL)
-                FROM anchor LEFT JOIN page ON 1
-                ORDER BY CASE WHEN ?2 THEN -page.pos ELSE page.pos END",
-            )?;
-            let mut rows = stmt.query(params![
-                session, asc, cursor,
-                i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX)
-            ])?;
+            let ver: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
             let mut refs = Vec::new();
-            while let Some(row) = rows.next()? {
-                if !row.get::<_, bool>(3)? {
-                    return Ok(None);
+            if ver < TRANSCRIPT_SCHEMA {
+                let mut stmt = tx.prepare_cached(MESSAGE_PAGE_LEGACY_SQL)?;
+                let mut rows = stmt.query(params![
+                    session, asc, cursor,
+                    i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX)
+                ])?;
+                while let Some(row) = rows.next()? {
+                    if !row.get::<_, bool>(3)? {
+                        return Ok(None);
+                    }
+                    if let Some(id) = row.get::<_, Option<String>>(0)? {
+                        refs.push((id, row.get::<_, String>(1)?, row.get::<_, String>(2)?));
+                    }
                 }
-                if let Some(id) = row.get::<_, Option<String>>(0)? {
-                    refs.push((id, row.get::<_, String>(1)?, row.get::<_, String>(2)?));
+            } else {
+                let lim = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+                let anchor = match cursor {
+                    None => None,
+                    Some(c) => {
+                        let (kind, id) = c.split_once(':').unwrap_or(("", ""));
+                        let mut stmt = tx.prepare_cached(TRANSCRIPT_ANCHOR_SQL)?;
+                        let found = stmt
+                            .query_row(params![session, c, kind, id], |r| {
+                                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+                            })
+                            .optional()?;
+                        match found {
+                            Some(pos) => Some(pos),
+                            None => return Ok(None),
+                        }
+                    }
+                };
+                let sql = match (asc, anchor) {
+                    (false, None) => TRANSCRIPT_PAGE_SQL[0],
+                    (true, None) => TRANSCRIPT_PAGE_SQL[1],
+                    (false, Some(_)) => TRANSCRIPT_PAGE_SQL[2],
+                    (true, Some(_)) => TRANSCRIPT_PAGE_SQL[3],
+                };
+                let mut stmt = tx.prepare_cached(sql)?;
+                let mut rows = match anchor {
+                    None => stmt.query(params![session, lim])?,
+                    Some((c, s, t)) => stmt.query(params![session, lim, c, s, t])?,
+                };
+                while let Some(row) = rows.next()? {
+                    refs.push((row.get(0)?, row.get(1)?, row.get(2)?));
                 }
             }
             let next = if refs.len() > limit {
@@ -701,12 +797,16 @@ impl Reader {
             // recorded is quiet: the resumed turn reports its own outcome.
             let extras: Vec<&str> = refs.iter().filter(|(_, kind, _)| kind != "message")
                 .map(|(id, _, _)| id.as_str()).collect();
-            let mut stmt = tx.prepare_cached(&format!(
-                "{EVENT_SELECT} WHERE aggregate_id = ?1 AND (
-                    id IN (SELECT value FROM json_each(?2)) OR
-                    (type IN ('step.finished', 'step.failed') AND json_extract(data, '$.message_id') IN
-                        (SELECT value FROM json_each(?3)))) ORDER BY aggregate_seq"
-            ))?;
+            let mut stmt = if ver < TRANSCRIPT_SCHEMA {
+                tx.prepare_cached(&format!(
+                    "{EVENT_SELECT} WHERE aggregate_id = ?1 AND (
+                        id IN (SELECT value FROM json_each(?2)) OR
+                        (type IN ('step.finished', 'step.failed') AND json_extract(data, '$.message_id') IN
+                            (SELECT value FROM json_each(?3)))) ORDER BY aggregate_seq"
+                ))?
+            } else {
+                tx.prepare_cached(TRANSCRIPT_EVENTS_SQL)?
+            };
             let events = collect(stmt.query(params![session, serde_json::to_string(&extras)?, ids])?)?;
             Ok(Some(MessagePage { messages, events, next }))
         })

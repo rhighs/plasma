@@ -48,6 +48,7 @@ fn colliding_public_ids_traverse_each_message_once() -> Test {
     ])?;
     let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
     db.execute("UPDATE messages SET created = 10", [])?;
+    db.execute("UPDATE transcript SET rev = -10", [])?;
     let reader = store.reader()?;
     for (asc, expected) in [
         (false, ["m2", "shared", "m1", "m0"]),
@@ -124,6 +125,7 @@ fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
         .sum();
     let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
     db.execute("UPDATE messages SET created = 10", [])?;
+    db.execute("UPDATE transcript SET rev = -10", [])?;
     db.execute(
         "UPDATE message_parts SET data = 'invalid json' WHERE message_id = 'm0'",
         [],
@@ -268,6 +270,11 @@ fn a_turn_failure_without_a_message_is_one_row_of_exactly_one_page() -> Test {
         [],
     )?;
     db.execute(
+        "UPDATE transcript SET rev = -CASE id WHEN 'm0' THEN 10 WHEN 'm1' THEN 20 WHEN 'm2' THEN 40
+         WHEN 'f0' THEN 15 WHEN 'f3' THEN 50 ELSE 30 END",
+        [],
+    )?;
+    db.execute(
         "UPDATE events SET created = CASE id WHEN 'f0' THEN 15 WHEN 'f3' THEN 50 ELSE 30 END WHERE id LIKE 'f%'",
         [],
     )?;
@@ -358,6 +365,7 @@ fn equal_timestamp_hooks_page_newest_first_like_messages() -> Test {
     let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
     db.execute("UPDATE messages SET created = 10", [])?;
     db.execute("UPDATE events SET created = 10", [])?;
+    db.execute("UPDATE transcript SET rev = -10", [])?;
     let reader = store.reader()?;
     for (asc, expected) in [
         (false, ["m1", "m0", "hook2", "hook1"]),

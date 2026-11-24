@@ -94,6 +94,8 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
             .execute([sid])?;
             tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
                 .execute([sid])?;
+            tx.prepare_cached("DELETE FROM transcript WHERE session_id = ?1")?
+                .execute([sid])?;
             tx.prepare_cached("DELETE FROM sessions WHERE id = ?1")?
                 .execute([sid])?;
             tx.prepare_cached("DELETE FROM grants WHERE scope = ?1")?
@@ -117,6 +119,7 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                 serde_json::to_string(&ev.data)?,
                 ev.created
             ])?;
+            transcript_message(tx, &d.id)?;
         }
         // A synthetic input is for the model, not a draft the user can resend,
         // so it stays in history. Restart recovery once rejected inputs that
@@ -170,6 +173,7 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                 serde_json::json!({ "reason": d.reason }).to_string(),
                 ev.created
             ])?;
+            transcript_message(tx, &d.id)?;
             tx.prepare_cached(
                 "INSERT INTO message_parts (message_id, id, ord, kind, data)
                  VALUES (?1, 'summary', ?2, 'summary', ?3) ON CONFLICT (message_id, id) DO NOTHING",
@@ -187,7 +191,51 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
             )?
             .execute(params![sid, d.tool, d.pattern])?;
         }
+        "hook.decision" => {
+            tx.prepare_cached(
+                "INSERT INTO transcript (session_id, kind, id, rev, synthetic, tie, public_id)
+                 SELECT ?1, 'hook', ?2, -?3, 1, -?4, 'msg_aclp_' || ?2
+                 WHERE json_extract(?5, '$.source') = 'aclp'
+                   AND json_extract(?5, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')
+                 ON CONFLICT DO NOTHING",
+            )?
+            .execute(params![
+                sid,
+                ev.id,
+                ev.created,
+                ev.aggregate_seq,
+                serde_json::to_string(&ev.data)?
+            ])?;
+        }
+        "step.failed" => {
+            tx.prepare_cached(
+                "INSERT INTO transcript (session_id, kind, id, rev, synthetic, tie, public_id)
+                 SELECT ?1, 'failure', ?2, -?3, 2, -?4, 'msg_err_' || ?2
+                 WHERE json_extract(?5, '$.message_id') IS NULL
+                   AND json_extract(?5, '$.aborted') IS NOT 1
+                 ON CONFLICT DO NOTHING",
+            )?
+            .execute(params![
+                sid,
+                ev.id,
+                ev.created,
+                ev.aggregate_seq,
+                serde_json::to_string(&ev.data)?
+            ])?;
+        }
         _ => {}
     }
+    Ok(())
+}
+
+fn transcript_message(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO transcript (session_id, kind, id, rev, synthetic, tie, public_id)
+         SELECT session_id, 'message', id, -created, 0, -ord,
+             CASE WHEN role = 'user' AND json_type(data, '$.request_id') = 'text'
+                 THEN json_extract(data, '$.request_id') ELSE id END
+         FROM messages WHERE id = ?1 ON CONFLICT DO NOTHING",
+    )?
+    .execute([id])?;
     Ok(())
 }
