@@ -244,11 +244,12 @@ impl State {
             )
         {
             let cached = num(u, "/prompt_tokens_details/cached_tokens").min(input);
+            let written = num(u, "/prompt_tokens_details/cache_write_tokens").min(input - cached);
             out.push_back(Delta::Usage(Usage {
-                input: input - cached,
+                input: input - cached - written,
                 output,
                 cache_read: cached,
-                cache_write: 0,
+                cache_write: written,
                 reasoning: num(u, "/completion_tokens_details/reasoning_tokens"),
             }));
         }

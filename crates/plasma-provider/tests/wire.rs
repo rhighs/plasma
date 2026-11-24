@@ -1272,3 +1272,43 @@ async fn usage_in_the_chunk_of_an_error_frame_is_still_yielded() -> Test {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn openai_cache_writes_are_reported_apart_from_uncached_input() -> Test {
+    for (wire, data) in [
+        (
+            Wire::OpenaiChat,
+            concat!(
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5,",
+                "\"prompt_tokens_details\":{\"cached_tokens\":40,\"cache_write_tokens\":30}}}\n\n",
+                "data: [DONE]\n\n"
+            ),
+        ),
+        (
+            Wire::OpenaiResponses,
+            concat!(
+                "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":100,",
+                "\"output_tokens\":5,\"input_tokens_details\":{\"cached_tokens\":40,\"cache_write_tokens\":30}}}}\n\n"
+            ),
+        ),
+    ] {
+        let (out, _) = replay(wire, vec![data.as_bytes().to_vec()], &request()).await?;
+        let usage = ok(out)?.into_iter().find_map(|d| match d {
+            Delta::Usage(u) => Some(u),
+            _ => None,
+        });
+        assert_eq!(
+            usage,
+            Some(Usage {
+                input: 30,
+                output: 5,
+                cache_read: 40,
+                cache_write: 30,
+                reasoning: 0,
+            }),
+            "{wire:?}"
+        );
+    }
+    Ok(())
+}
