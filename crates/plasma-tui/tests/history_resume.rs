@@ -291,7 +291,7 @@ async fn real_server_history_survives_fresh_clients_and_restart() -> R {
     let replay = Replay::start()?;
     std::fs::write(
         root.join("home/.plasma/config.toml"),
-        "model = 'local/history-replay'\n[web.search]\nprovider = 'none'\n",
+        "model = 'local/history-replay'\n[web.search]\nprovider = 'none'\n[resources]\nenabled = false\n",
     )?;
     std::fs::write(
         root.join("config/plasma/cells/local/cell.toml"),
