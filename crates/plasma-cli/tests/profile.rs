@@ -61,11 +61,13 @@ fn profile_reports_every_latency_and_leaves_no_files() -> Test {
             shape,
             [
                 (Some("short"), Some(32), Some(1)),
-                (Some("long"), Some(1025), Some(17))
+                (Some("long"), Some(1025), Some(17)),
+                (Some("huge"), Some(5000), Some(79))
             ]
         );
         for history in histories {
             assert!(history["first_page_us"].as_u64().is_some_and(|us| us > 0));
+            assert!(history["switch_page_us"].as_u64().is_some_and(|us| us > 0));
             assert!(history["first_page_us"].as_u64() <= history["page_walk_us"].as_u64());
         }
     }
@@ -88,11 +90,16 @@ fn profile_reports_every_latency_and_leaves_no_files() -> Test {
             "store open",
             "kernel open",
             "server ready",
-            "session list (2)",
+            "session list (3)",
             "short first page (32 of 32)",
+            "short switch page (32 of 32)",
             "short full load (1 page)",
             "long first page (64 of 1025)",
+            "long switch page (200 of 1025)",
             "long full load (17 pages)",
+            "huge first page (64 of 5000)",
+            "huge switch page (200 of 5000)",
+            "huge full load (79 pages)",
             "turn first event",
             "turn first text",
         ]

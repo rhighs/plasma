@@ -21,8 +21,9 @@ use tokio_util::sync::CancellationToken;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-const HISTORIES: [(&str, u32); 2] = [("short", 32), ("long", 1025)];
+const HISTORIES: [(&str, u32); 3] = [("short", 32), ("long", 1025), ("huge", 5000)];
 const PAGE_SIZE: u32 = 64;
+const SWITCH_SIZE: u32 = 200;
 const TEXT: &str = "Synthetic history for a local profile. ";
 pub(crate) const USAGE: &str = "plasma profile [--samples <1-30>] [--json]";
 const MODEL: &str = "replay/replay";
@@ -53,6 +54,7 @@ struct History {
     name: &'static str,
     messages: u32,
     first_page_us: u128,
+    switch_page_us: u128,
     page_walk_us: u128,
     pages: u32,
 }
@@ -79,7 +81,7 @@ pub(crate) fn run(rt: Runtime, args: &[String]) -> std::result::Result<(), Strin
     let report = Report {
         schema_version: 1,
         plasma_version: crate::VERSION,
-        fixture: "local-history-v2",
+        fixture: "local-history-v3",
         page_size: PAGE_SIZE,
         samples,
     };
@@ -111,6 +113,11 @@ fn table(report: &Report) -> String {
         row(format!("{name} first page ({first} of {messages})"), &|s| {
             s.histories[i].first_page_us
         });
+        let switch = messages.min(SWITCH_SIZE);
+        row(
+            format!("{name} switch page ({switch} of {messages})"),
+            &|s| s.histories[i].switch_page_us,
+        );
         let pages = messages.div_ceil(PAGE_SIZE);
         let unit = if pages == 1 { "page" } else { "pages" };
         row(format!("{name} full load ({pages} {unit})"), &|s| {
@@ -386,7 +393,27 @@ async fn turn(client: &Client, mut events: EventClient) -> Result<(Duration, Dur
     }
 }
 
+/// The newest page a session switch asks for (the TUI's message window).
+async fn switch_page(client: &Client, name: &str, messages: u32) -> Result<Duration> {
+    let query = MessageListQuery {
+        limit: Some(SWITCH_SIZE),
+        order: Some(Order::Desc),
+        cursor: None,
+    };
+    let start = Instant::now();
+    let page = client
+        .messages(name, &query)
+        .await
+        .map_err(|_| "profile: switch page request failed")?;
+    let elapsed = start.elapsed();
+    if page.data.len() != messages.min(SWITCH_SIZE) as usize {
+        return Err("profile: unexpected switch page size");
+    }
+    Ok(elapsed)
+}
+
 async fn page_walk(client: &Client, name: &'static str, messages: u32) -> Result<History> {
+    let switch_page = switch_page(client, name, messages).await?;
     let mut query = MessageListQuery {
         limit: Some(PAGE_SIZE),
         order: Some(Order::Desc),
@@ -430,6 +457,7 @@ async fn page_walk(client: &Client, name: &'static str, messages: u32) -> Result
         name,
         messages,
         first_page_us: first_page.as_micros(),
+        switch_page_us: switch_page.as_micros(),
         page_walk_us: total.as_micros(),
         pages,
     })
