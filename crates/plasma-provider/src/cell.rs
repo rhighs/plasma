@@ -70,6 +70,9 @@ pub struct Model {
     pub reasoning: Option<bool>,
     /// How an Anthropic-wire model thinks: `adaptive`, `budget` or `both`.
     pub thinking: Option<Think>,
+    /// Sends this model over the other OpenAI wire than the cell's, for a
+    /// gateway that serves it better there.
+    pub wire: Option<Wire>,
 }
 
 impl Model {
@@ -237,8 +240,17 @@ impl Cell {
         }
     }
 
+    /// The wire `model` goes over: its own `wire`, else the cell's.
+    pub fn wire_of(&self, model: &str) -> Wire {
+        self.models
+            .iter()
+            .find(|m| m.id == model)
+            .and_then(|m| m.wire)
+            .unwrap_or(self.wire)
+    }
+
     pub fn spec(&self, model: &str) -> Spec {
-        let table = match self.wire {
+        let table = match self.wire_of(model) {
             Wire::Anthropic | Wire::OpenaiChat => ANTHROPIC,
             Wire::OpenaiResponses => OPENAI,
         };
@@ -273,7 +285,9 @@ impl Cell {
     /// `high` there until the gateway reports its own.
     fn capped(&self, model: &str, mut l: Levels) -> Levels {
         let id = model.rsplit('/').next().unwrap_or(model);
-        if self.wire == Wire::OpenaiChat && (id.starts_with("claude-") || id.starts_with("gpt-")) {
+        if self.wire_of(model) == Wire::OpenaiChat
+            && (id.starts_with("claude-") || id.starts_with("gpt-"))
+        {
             let top = Effort::HIGH.rank();
             l.efforts.retain(|e| e.rank() <= top);
             l.default = l.default.filter(|d| l.efforts.contains(d));
@@ -291,7 +305,7 @@ impl Cell {
     /// and `gpt-*` models on a chat wire, except the open-weight gpt-oss that
     /// other providers serve.
     pub fn takes_fast(&self, model: &str) -> bool {
-        match self.wire {
+        match self.wire_of(model) {
             Wire::OpenaiResponses => true,
             Wire::OpenaiChat => {
                 let id = model.rsplit('/').next().unwrap_or(model);
@@ -557,6 +571,15 @@ pub fn parse_cell(path: &Path) -> Result<Cell, Error> {
         return Err(fail(format!("unknown kind `{}`", raw.kind)));
     }
     for m in &raw.models {
+        if let Some(w) = m.wire
+            && (w == Wire::Anthropic || raw.wire == Wire::Anthropic)
+            && w != raw.wire
+        {
+            return Err(fail(format!(
+                "model `{}`: `wire` switches only between openai-chat and openai-responses",
+                m.id
+            )));
+        }
         match (&m.default, &m.efforts) {
             (Some(d), Some(list)) if !list.contains(d) => {
                 return Err(fail(format!(

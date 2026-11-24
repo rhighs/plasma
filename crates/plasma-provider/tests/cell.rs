@@ -308,6 +308,11 @@ fn a_bad_cell_names_the_file_and_the_problem() -> Test {
             format!("{model}default = \"high\""),
             "`default` needs `efforts`",
         ),
+        (
+            "anthropic-switch",
+            format!("{model}wire = \"anthropic\""),
+            "switches only between openai-chat and openai-responses",
+        ),
     ] {
         let dir = tmp(&format!("bad-{name}"))?;
         let body = if body.starts_with("kind") {
@@ -324,5 +329,21 @@ fn a_bad_cell_names_the_file_and_the_problem() -> Test {
             other => return Err(format!("expected a cell error, got {other:?}").into()),
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_models_wire_comes_from_its_cell_entry() -> Test {
+    let dir = tmp("model-wire")?;
+    write_cell(
+        &dir,
+        "gw",
+        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[models]]\nid = \"gpt-6\"\nwire = \"openai-responses\"\n",
+    )?;
+    let cells = catalog(&dir)?;
+    let gw = cells.iter().find(|c| c.name == "gw").ok_or("gw missing")?;
+    assert_eq!(gw.wire_of("gpt-6"), Wire::OpenaiResponses);
+    assert_eq!(gw.wire_of("other"), Wire::OpenaiChat);
+    assert!(gw.takes_fast("gpt-6"));
     Ok(())
 }

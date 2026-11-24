@@ -1323,3 +1323,43 @@ async fn anthropic_context_window_stop_is_truncation() -> Test {
     assert_eq!(ok(out)?.last(), Some(&Delta::Finish(Finish::Length)));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_model_can_take_the_other_openai_wire_than_its_cell() -> Test {
+    let model = |id: &str, wire| plasma_provider::Model {
+        id: id.into(),
+        wire,
+        ..Default::default()
+    };
+    let (url, server) = serve(
+        SSE_HEAD,
+        fixture("openai_responses_reasoning.sse")?,
+        Duration::ZERO,
+    )
+    .await?;
+    let mut cell = cell(Wire::OpenaiChat, &format!("{url}/v1"));
+    cell.models = vec![
+        model("gpt-6", Some(Wire::OpenaiResponses)),
+        model("glm", None),
+    ];
+    assert_eq!(cell.wire_of("gpt-6"), Wire::OpenaiResponses);
+    assert_eq!(cell.wire_of("glm"), Wire::OpenaiChat);
+    let req = ModelRequest {
+        model: "gpt-6".into(),
+        effort: Some(Effort::HIGH),
+        ..request()
+    };
+    let key = Key::new("sk-test");
+    let out: Vec<_> = stream(&http_client()?, &cell, Some(&key), &req, IDLE)
+        .await?
+        .collect()
+        .await;
+    let raw = server.await??;
+    assert!(raw.starts_with("POST /v1/responses "), "{raw}");
+    assert!(raw.contains(r#""summary":"auto""#), "{raw}");
+    assert_eq!(
+        texts(&out).0,
+        "**Weighing the retry policy**\n\nBackoff doubles each attempt."
+    );
+    Ok(())
+}

@@ -282,6 +282,7 @@ mandatory = false                       # optional: the model always reasons (no
 reasoning = false                       # optional: this model takes no effort at all
 thinking = "budget"                     # optional, anthropic wire: "adaptive", "budget" or "both"
 effort = "high"                         # legacy: the ladder low..max up to this level
+wire = "openai-responses"               # optional: send this model over the other OpenAI wire than the cell's
 ```
 
 An `openai-chat` cell with a base URL on the `https://api.openai.com` origin, such as `https://api.openai.com/v1`, uses the `"openai"` style automatically. Other origins use the `"default"` style. An explicit `style` overrides either choice. The built-in `openai` and `chatgpt` cells use the Responses wire; subscription requests through `chatgpt` omit the output cap.
@@ -305,7 +306,7 @@ Reasoning levels. A level is an opaque label (`[a-z0-9_-]`, up to 32; `off` is `
 
 Built-in limits cover current Anthropic models (128K output, adaptive thinking; 64K and a thinking budget for the 4.5 models) and OpenAI `gpt-5*` and `gpt-6*` on the Responses wire. An unknown Anthropic model gets `max_tokens` 32000 and no thinking; an unknown OpenAI model, and every OpenAI-compatible chat model the table and the provider do not know, gets neither an output cap nor reasoning effort. On a chat-wire gateway the built-in levels of `claude-*` and `gpt-*` models stop at `high` until the gateway reports its own. Reasoning shows in the transcript only when the provider returns it: the Responses wire asks for `summary = "auto"` summaries, the chat wire reads `reasoning_content` and `reasoning`, and the `reasoning` setting in `/settings` shows or hides it.
 
-A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. Add a second cell for them, for example `~/.config/plasma/cells/varco-gpt/cell.toml` with `wire = "openai-responses"`, `base_url = "https://varco.example/v1"`, `discovery = "litellm"` and the same `[auth]`, and pick `varco-gpt/gpt-6-astra`. Summaries still depend on the model: a short question may return none.
+A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. Give those models `wire = "openai-responses"` in the cell's `[[models]]` (one entry per model id, for example `id = "gpt-6-astra"`); they keep their `varco/gpt-6-astra` id and every other model stays on chat. Summaries still depend on the model: a short question may return none.
 
 A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/connect chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/connect <cell> <key>` writes `credentials/<cell>` (mode 0600); `/connect custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
 

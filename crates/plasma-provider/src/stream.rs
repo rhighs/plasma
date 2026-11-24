@@ -45,9 +45,10 @@ pub async fn stream(
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
     let started = Instant::now();
-    log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.request", "wire": format!("{:?}", cell.wire), "idle_ms": idle.as_millis()}));
-    let (path, mut body) = wire::body(cell.wire, cell.reasoning.style, req);
-    if cell.wire == Wire::OpenaiResponses
+    let kind = cell.wire_of(&req.model);
+    log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.request", "wire": format!("{kind:?}"), "idle_ms": idle.as_millis()}));
+    let (path, mut body) = wire::body(kind, cell.reasoning.style, req);
+    if kind == Wire::OpenaiResponses
         && (cell.auth == Auth::ChatGpt || !cell.levels(&req.model).efforts.is_empty())
         && let Some(b) = body.as_object_mut()
     {
@@ -114,7 +115,7 @@ pub async fn stream(
     let run = Run {
         body: Box::pin(res.bytes_stream()),
         sse: Decoder::default(),
-        wire: wire::State::new(cell.wire),
+        wire: wire::State::new(kind),
         out: VecDeque::new(),
         err: None,
         idle,
