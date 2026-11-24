@@ -330,6 +330,18 @@ async fn eventually(limit: Duration, mut f: impl AsyncFnMut() -> bool) -> Test {
     Ok(tokio::time::timeout(limit, wait).await?)
 }
 
+async fn completions(k: &Kernel, id: &str, n: usize) -> Test {
+    eventually(Duration::from_secs(60), async || {
+        events(k, id).await.is_ok_and(|es| {
+            es.iter()
+                .filter(|e| e.kind == plasma_workflow::kind::COMPLETED)
+                .count()
+                >= n
+        })
+    })
+    .await
+}
+
 async fn opened(rx: &mut broadcast::Receiver<Signal>) -> Result<Value, Box<dyn std::error::Error>> {
     match until(rx, kind::REQUEST_OPENED).await? {
         Signal::Durable(e) => Ok(e.data),
@@ -8091,11 +8103,11 @@ async fn a_worktree_agent_that_changes_a_file_keeps_its_worktree_and_branch() ->
     let e = env()?;
     repo(&e)?;
     let (url, _) = serve(write_change("changed")).await?;
-    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let (k, sid, _rx) = open(&e, yolo(&e, &url)).await?;
     let run = k
         .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
         .await?;
-    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    completions(&k, &run.run.id, 1).await?;
     let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
     assert_eq!(detail.run.status, plasma_workflow::Status::Completed);
     let wts = e.data.join("worktrees").join(&run.run.id);
@@ -8137,7 +8149,7 @@ async fn a_worktree_schema_result_carries_the_worktree_beside_it() -> Test {
     let e = env()?;
     repo(&e)?;
     let (url, _) = serve(write_change(r#"{"ok": true}"#)).await?;
-    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let (k, sid, _rx) = open(&e, yolo(&e, &url)).await?;
     let run = k
         .start_workflow(
             &sid,
@@ -8145,7 +8157,7 @@ async fn a_worktree_schema_result_carries_the_worktree_beside_it() -> Test {
             None,
         )
         .await?;
-    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    completions(&k, &run.run.id, 1).await?;
     let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
     let result = detail.run.result.ok_or("no result")?;
     assert_eq!(result["ok"], true);
@@ -8165,11 +8177,11 @@ async fn a_worktree_agent_that_changes_nothing_leaves_no_worktree_or_branch() ->
     let e = env()?;
     repo(&e)?;
     let (url, _) = serve(vec![text("nothing to do")]).await?;
-    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let (k, sid, _rx) = open(&e, yolo(&e, &url)).await?;
     let run = k
         .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
         .await?;
-    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    completions(&k, &run.run.id, 1).await?;
     let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
     assert_eq!(detail.run.result, Some(json!("nothing to do")));
     assert!(!e.data.join("worktrees").join(&run.run.id).exists());
@@ -8184,15 +8196,15 @@ async fn replaying_a_worktree_run_reuses_the_journal_and_creates_no_second_workt
     let e = env()?;
     repo(&e)?;
     let (url, bodies) = serve(write_change("changed")).await?;
-    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let (k, sid, _rx) = open(&e, yolo(&e, &url)).await?;
     let run = k
         .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
         .await?;
     let id = run.run.id;
-    until_in(&mut rx, &id, plasma_workflow::kind::COMPLETED).await?;
+    completions(&k, &id, 1).await?;
     let first = k.workflow(&id).await?.ok_or("missing run")?.run.result;
     assert!(k.continue_workflow(&id).await?);
-    until_in(&mut rx, &id, plasma_workflow::kind::COMPLETED).await?;
+    completions(&k, &id, 2).await?;
     let again = k.workflow(&id).await?.ok_or("missing run")?.run.result;
     assert_eq!(first, again);
     assert_eq!(bodies_of(&bodies)?.len(), 2);
@@ -8262,11 +8274,11 @@ async fn deleting_the_session_removes_worktrees_but_keeps_the_branches_holding_w
     let e = env()?;
     repo(&e)?;
     let (url, _) = serve(write_change("changed")).await?;
-    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let (k, sid, _rx) = open(&e, yolo(&e, &url)).await?;
     let run = k
         .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
         .await?;
-    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    completions(&k, &run.run.id, 1).await?;
     let wts = e.data.join("worktrees").join(&run.run.id);
     assert!(wts.exists());
     assert_eq!(
