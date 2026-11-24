@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::cell::{Auth, Cell, Key, Wire};
 use crate::effort::{self, Levels};
 use crate::error::Error;
-use crate::stream::authorize;
+use crate::stream::{ANTHROPIC_VERSION, authorize};
 
 /// A model a provider lists, with the limits it reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -80,7 +80,7 @@ async fn fetch(
                 rb.header("x-goog-api-key", k.secret.as_str())
             }
             _ if cell.wire == Wire::Anthropic => {
-                authorize(rb.header("anthropic-version", "2023-06-01"), cell, key)
+                authorize(rb.header("anthropic-version", ANTHROPIC_VERSION), cell, key)
             }
             _ => authorize(rb, cell, key),
         };

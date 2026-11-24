@@ -12,6 +12,9 @@ use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
 use crate::wire;
 
+/// https://platform.claude.com/docs/en/api/versioning
+pub(crate) const ANTHROPIC_VERSION: &str = "2026-10-21";
+
 /// Ends after `Finish` or the first error.
 pub type DeltaStream = Pin<Box<dyn Stream<Item = Result<Delta, Error>> + Send>>;
 
@@ -52,7 +55,7 @@ pub async fn stream(
         .header("accept", "text/event-stream")
         .json(&body);
     if cell.wire == Wire::Anthropic {
-        rb = rb.header("anthropic-version", "2023-06-01");
+        rb = rb.header("anthropic-version", ANTHROPIC_VERSION);
         if body.get("context_management").is_some() {
             rb = rb.header("anthropic-beta", "context-management-2025-06-27");
         }
