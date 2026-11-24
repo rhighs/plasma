@@ -1312,3 +1312,14 @@ async fn openai_cache_writes_are_reported_apart_from_uncached_input() -> Test {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn anthropic_context_window_stop_is_truncation() -> Test {
+    let data = concat!(
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\"},\"usage\":{\"output_tokens\":3}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+    );
+    let (out, _) = replay(Wire::Anthropic, vec![data.as_bytes().to_vec()], &request()).await?;
+    assert_eq!(ok(out)?.last(), Some(&Delta::Finish(Finish::Length)));
+    Ok(())
+}

@@ -196,9 +196,12 @@ impl State {
             }
             "message_delta" => {
                 if let Some(r) = v.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                    // `refusal` and `pause_turn` stay `Other`: the reason is
+                    // kept for the caller, and no server tools are sent.
+                    // https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons
                     self.finish = Some(match r {
                         "end_turn" | "stop_sequence" => Finish::Stop,
-                        "max_tokens" => Finish::Length,
+                        "max_tokens" | "model_context_window_exceeded" => Finish::Length,
                         "tool_use" => Finish::ToolUse,
                         r => Finish::Other(r.to_owned()),
                     });
