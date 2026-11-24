@@ -220,6 +220,11 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             .unwrap_or_default(),
         "export" => export(state, arguments),
         "tasks" => push_overlay(state, Overlay::Agents),
+        "questions" => {
+            let mut effects = push_overlay(state, Overlay::Questions);
+            effects.push(Effect::FetchQuestions);
+            effects
+        }
         "goal" => goal(state, arguments),
         "btw" => btw(state, arguments),
         "undo" => undo(state),

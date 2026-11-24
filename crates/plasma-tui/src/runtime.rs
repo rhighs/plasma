@@ -1746,7 +1746,13 @@ impl Runtime {
                 return;
             }
             Some(Overlay::Form) => return self.send(Msg::FormInsert { value }),
-            Some(Overlay::Mcp | Overlay::Aclp | Overlay::Stems | Overlay::Import) => {
+            Some(
+                Overlay::Mcp
+                | Overlay::Aclp
+                | Overlay::Stems
+                | Overlay::Import
+                | Overlay::Questions,
+            ) => {
                 return self.send(Msg::OverlayKey { key: value });
             }
             _ => {}
@@ -1768,7 +1774,8 @@ impl Runtime {
                 plasma_tui_core::Overlay::Mcp
                 | plasma_tui_core::Overlay::Aclp
                 | plasma_tui_core::Overlay::Stems
-                | plasma_tui_core::Overlay::Import,
+                | plasma_tui_core::Overlay::Import
+                | plasma_tui_core::Overlay::Questions,
             ) => return,
             _ => {}
         }
@@ -2998,6 +3005,7 @@ impl Runtime {
             goal: footer.goal.as_ref(),
             fast: footer.fast,
             waiting: pending_requests,
+            questions: u32::try_from(self.state.requests.posted().count()).unwrap_or(u32::MAX),
             subagents: agents::panel(&self.state).running_subs(),
             quiet: self.state.quiet_hidden(),
             connection,
@@ -3313,8 +3321,11 @@ pub fn holds_commits(state: &AppState, emitted: Option<&str>) -> bool {
 }
 
 fn pending(state: &AppState) -> u32 {
-    u32::try_from(state.requests.permissions().len() + state.requests.forms().len())
-        .unwrap_or(u32::MAX)
+    u32::try_from(
+        state.requests.permissions().len() + state.requests.forms().len()
+            - state.requests.posted().count(),
+    )
+    .unwrap_or(u32::MAX)
 }
 
 /// Clears `k`'s rerun mark and reports whether it was set; drops `k` when not.

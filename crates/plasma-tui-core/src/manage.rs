@@ -8,7 +8,7 @@ use std::fmt;
 use plasma_protocol::{McpCandidate, McpConfig};
 
 use crate::app::AppState;
-use crate::msg::Effect;
+use crate::msg::{Effect, Msg};
 use crate::overlay::Overlay;
 use crate::slash::{tell, warn};
 use crate::update::push_overlay;
@@ -505,6 +505,9 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
             })
             .unwrap_or_default(),
         (Overlay::Stems, 'd') => ask(state, overlay, Confirm::Stem),
+        (Overlay::Questions, 'd') => selected(state, overlay)
+            .map(|form_id| crate::update::update(state, Msg::DismissQuestion { form_id }))
+            .unwrap_or_default(),
         (Overlay::Aclp, 'a') => open_aclp(state),
         (Overlay::Aclp, 'd') => ask(state, overlay, Confirm::Aclp),
         (Overlay::Aclp, 't') => selected(state, overlay)

@@ -492,6 +492,10 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.requests.replace_forms(&session_id, forms);
             Vec::new()
         }
+        Msg::QuestionsLoaded(questions) => {
+            state.requests.replace_questions(questions);
+            Vec::new()
+        }
         Msg::QueueReadFailed {
             session_id,
             generation,
@@ -837,6 +841,8 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         } => reply_permission(state, &request_id, decision),
         Msg::ReplyForm { form_id } => reply_form(state, &form_id),
         Msg::CancelForm { form_id } => cancel_form(state, &form_id),
+        Msg::OpenQuestion { form_id } => open_question(state, &form_id),
+        Msg::DismissQuestion { form_id } => dismiss_question(state, &form_id),
         Msg::Interrupt => interrupt(state),
         Msg::Background => state
             .active_session
@@ -923,6 +929,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     session_id,
                     generation: state.requests.generation(),
                 },
+                Effect::FetchQuestions,
                 fetch_active(state),
             ]
         }
@@ -1785,6 +1792,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 effects.push(Effect::FetchSkillSettings);
             }
         }
+        Overlay::Questions => effects.push(Effect::FetchQuestions),
         Overlay::Themes | Overlay::Answer | Overlay::Goal | Overlay::Form | Overlay::Import => {}
     }
     effects
@@ -1899,6 +1907,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             state.composer.set_draft(format!("/{} ", row.id));
             Vec::new()
         }
+        Overlay::Questions => open_question(state, &row.id),
         Overlay::Form => crate::manage::accept_form(state, selected),
         Overlay::Import => crate::manage::import_accept(state),
         Overlay::Mcp if row.id.starts_with('@') => match row.id.as_str() {
@@ -2354,7 +2363,36 @@ fn reply_form(state: &mut AppState, form_id: &str) -> Vec<Effect> {
     }
 }
 
+fn open_question(state: &mut AppState, form_id: &str) -> Vec<Effect> {
+    if state.requests.open_question(form_id) {
+        state.overlays.close(Overlay::Questions);
+        return Vec::new();
+    }
+    if state.requests.forms().iter().any(|form| form.id == form_id) {
+        tell(
+            state,
+            "the agent that asked has finished; d dismisses this question",
+        );
+    }
+    Vec::new()
+}
+
+fn dismiss_question(state: &mut AppState, form_id: &str) -> Vec<Effect> {
+    let Some(form) = state.requests.resolve_form(form_id) else {
+        return Vec::new();
+    };
+    state.requests.reset_scroll();
+    vec![Effect::CancelForm {
+        session_id: form.session_id,
+        form_id: form.id,
+    }]
+}
+
 fn cancel_form(state: &mut AppState, form_id: &str) -> Vec<Effect> {
+    if state.requests.opened() == Some(form_id) {
+        state.requests.close_open();
+        return Vec::new();
+    }
     let Some(form) = state.requests.resolve_form(form_id) else {
         return Vec::new();
     };
@@ -2466,6 +2504,7 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
     effects.push(Effect::FetchModelSelection);
     effects.extend(reconcile_inputs(state, true));
     effects.extend(refetch_held_queues(state));
+    effects.push(Effect::FetchQuestions);
     effects
 }
 
@@ -3927,6 +3966,20 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                     return fetch_task_requests(state, &before_scope, None);
                 }
                 state.workflow.apply_task(&data.task);
+                let ended = matches!(
+                    data.task.status,
+                    TaskStatus::Completed
+                        | TaskStatus::Failed
+                        | TaskStatus::Cancelled
+                        | TaskStatus::TimedOut
+                );
+                let asked =
+                    data.task.session_id.as_deref().is_some_and(|id| {
+                        state.requests.posted().any(|form| form.session_id == id)
+                    });
+                if ended && asked {
+                    return vec![Effect::FetchQuestions];
+                }
                 Vec::new()
             }
             None => Vec::new(),

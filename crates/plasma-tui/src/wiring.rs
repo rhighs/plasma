@@ -852,16 +852,20 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             session_id,
             form_id,
             answer,
-        } => match client.reply_form(&session_id, &form_id, answer).await {
+        } => match client.reply_question(&form_id, answer).await {
             Ok(()) => Msg::ActionCompleted,
             Err(error) => failed_in(session_id, error.to_string()),
         },
         Effect::CancelForm {
             session_id,
             form_id,
-        } => match client.cancel_form(&session_id, &form_id).await {
+        } => match client.cancel_question(&form_id).await {
             Ok(()) => Msg::ActionCompleted,
             Err(error) => failed_in(session_id, error.to_string()),
+        },
+        Effect::FetchQuestions => match client.questions().await {
+            Ok(questions) => Msg::QuestionsLoaded(questions),
+            Err(_) => Msg::ActionCompleted,
         },
         // The runtime performs these before effects reach this edge.
         Effect::SetScreen { .. }
@@ -1390,6 +1394,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FindFiles { .. }
             | Effect::FetchPermissions { .. }
             | Effect::FetchForms { .. }
+            | Effect::FetchQuestions
             | Effect::FetchTasks { .. }
             | Effect::FetchWorkflows { .. }
             | Effect::FetchWorkflowRecent

@@ -239,6 +239,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl+a",
     ),
     client(
+        "questions",
+        Group::Session,
+        "",
+        "list the questions agents asked you, from every session",
+    ),
+    client(
         "goal",
         Group::Conversation,
         "[text|status|clear|pause|resume]",

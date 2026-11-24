@@ -73,7 +73,7 @@ pub fn lines(
                 super::key_hints(
                     &[
                         format!("enter {}", if last { "submit" } else { "next" }),
-                        "esc dismiss".to_string(),
+                        esc(form).to_string(),
                     ],
                     theme,
                 ),
@@ -146,7 +146,7 @@ fn render(
     let last = focus + 1 >= fields.len();
     lines.push(clip_line(
         Line::from(Span::styled(
-            hints(fields.get(focus).copied(), fields.len(), last, theme),
+            hints(fields.get(focus).copied(), fields.len(), last, form, theme),
             theme.style(TextRole::Faint),
         )),
         width,
@@ -352,7 +352,13 @@ fn option_description<'a>(field: &'a FormField, value: &str) -> Option<&'a str> 
 
 /// The key hints for the focused question, such as
 /// `↑↓ choose · ←→ question · enter next · esc dismiss`.
-fn hints(focused: Option<&FormField>, fields: usize, last: bool, theme: Theme) -> String {
+fn hints(
+    focused: Option<&FormField>,
+    fields: usize,
+    last: bool,
+    form: &FormInfo,
+    theme: Theme,
+) -> String {
     let choices = focused.map(field_choices).unwrap_or_default();
     let multi = matches!(focused, Some(FormField::Multiselect { .. }));
     let mut parts: Vec<String> = Vec::new();
@@ -366,8 +372,16 @@ fn hints(focused: Option<&FormField>, fields: usize, last: bool, theme: Theme) -
         parts.push(format!("{}{} question", theme.left(), theme.right()));
     }
     parts.push(if last { "enter submit" } else { "enter next" }.to_string());
-    parts.push("esc dismiss".to_string());
+    parts.push(esc(form).to_string());
     super::key_hints(&parts, theme)
+}
+
+fn esc(form: &FormInfo) -> &'static str {
+    if plasma_tui_core::is_posted(form) {
+        "esc back to inbox"
+    } else {
+        "esc dismiss"
+    }
 }
 
 fn field_description(field: &FormField) -> Option<&str> {

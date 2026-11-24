@@ -21,6 +21,7 @@ pub enum Overlay {
     Models,
     Help,
     Agents,
+    Questions,
     Workflows,
     Approvals,
     Palette,
@@ -53,6 +54,7 @@ impl Overlay {
             Self::Models => "models",
             Self::Help => "help",
             Self::Agents => "tasks",
+            Self::Questions => "questions",
             Self::Workflows => "workflows",
             Self::Approvals => "approvals",
             Self::Palette => "commands",
@@ -85,6 +87,7 @@ impl Overlay {
             Self::Models => "no models",
             Self::Help => "no help",
             Self::Agents => "no child sessions",
+            Self::Questions => "no questions waiting",
             Self::Workflows => "no workflows",
             Self::Approvals => "no saved approvals",
             Self::Palette => "no commands",
@@ -114,6 +117,7 @@ impl Overlay {
             Self::Models => "no matching models",
             Self::Help => "no matching help",
             Self::Agents => "no matching agents",
+            Self::Questions => "no matching questions",
             Self::Workflows => "no matching workflows",
             Self::Approvals => "no matching approvals",
             Self::Palette => "no matching commands",
@@ -469,6 +473,7 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Sessions => session_tree(state, &needle),
         Overlay::Models => model_rows(state),
         Overlay::Agents => agent_rows(state),
+        Overlay::Questions => question_rows(state),
         Overlay::Workflows => workflow_rows(state),
         Overlay::Approvals => approval_rows(state),
         Overlay::Palette => command_rows(state),
@@ -637,6 +642,63 @@ pub fn model_rows(state: &AppState) -> Vec<Row> {
 }
 
 /// Every child of the active session: loaded summaries plus parented tasks.
+pub fn question_rows(state: &AppState) -> Vec<Row> {
+    let mut forms: Vec<&plasma_protocol::FormInfo> = state
+        .requests
+        .forms()
+        .iter()
+        .filter(|form| crate::is_question(form))
+        .collect();
+    let asked = |form: &plasma_protocol::FormInfo| {
+        form.metadata
+            .as_ref()
+            .and_then(|m| m.get("asked"))
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or_default()
+    };
+    forms.sort_by(|a, b| asked(a).total_cmp(&asked(b)));
+    forms
+        .into_iter()
+        .map(|form| {
+            let meta = |key: &str| {
+                form.metadata
+                    .as_ref()
+                    .and_then(|m| m.get(key))
+                    .and_then(serde_json::Value::as_str)
+            };
+            let title = form
+                .fields
+                .first()
+                .map(crate::field_label)
+                .filter(|label| !label.is_empty())
+                .unwrap_or_else(|| form.title.clone());
+            let session = meta("sessionTitle")
+                .map(str::to_string)
+                .or_else(|| {
+                    state
+                        .sessions
+                        .get(&form.session_id)
+                        .and_then(|summary| summary.title.clone())
+                })
+                .unwrap_or_else(|| "session".to_string());
+            let who = match meta("agent") {
+                Some(agent) => format!("{agent} in {session}"),
+                None => session,
+            };
+            Row::new(form.id.clone(), title)
+                .detail(who)
+                .state(if crate::is_stale(form) {
+                    RowState::Blocked
+                } else if crate::is_posted(form) {
+                    RowState::Pending
+                } else {
+                    RowState::Waiting
+                })
+                .usage(0.0, asked(form))
+        })
+        .collect()
+}
+
 pub fn agent_rows(state: &AppState) -> Vec<Row> {
     let Some(active) = state.active_session() else {
         return Vec::new();

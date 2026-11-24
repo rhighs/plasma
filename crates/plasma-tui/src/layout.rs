@@ -398,6 +398,7 @@ pub enum SegmentKind {
     Goal,
     Place,
     Waiting,
+    Questions,
     Subagents,
     Quiet,
     Keyword,
@@ -417,6 +418,7 @@ impl SegmentKind {
             Self::Model
                 | Self::Goal
                 | Self::Waiting
+                | Self::Questions
                 | Self::Subagents
                 | Self::Quiet
                 | Self::Connection
@@ -438,6 +440,7 @@ impl SegmentKind {
             Self::Model
             | Self::Goal
             | Self::Waiting
+            | Self::Questions
             | Self::Subagents
             | Self::Quiet
             | Self::Connection
@@ -458,6 +461,7 @@ pub struct StatusInput<'a> {
     pub goal: Option<&'a GoalFooter>,
     pub fast: bool,
     pub waiting: u32,
+    pub questions: u32,
     pub subagents: usize,
     /// Quiet mode is on and hides this many notes.
     pub quiet: Option<usize>,
@@ -618,6 +622,21 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
             SegmentKind::Waiting,
             format!("{} waiting", input.waiting),
             TextRole::Waiting,
+        ));
+    }
+    if input.questions > 0 {
+        segments.push(Segment::plain(
+            SegmentKind::Questions,
+            format!(
+                "{} {}",
+                input.questions,
+                if input.questions == 1 {
+                    "question"
+                } else {
+                    "questions"
+                }
+            ),
+            TextRole::Info,
         ));
     }
     if let Some(hidden) = input.quiet {

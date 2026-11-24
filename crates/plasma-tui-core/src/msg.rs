@@ -157,6 +157,7 @@ pub enum Msg {
         session_id: String,
         forms: Vec<FormInfo>,
     },
+    QuestionsLoaded(Vec<FormInfo>),
     /// A permission or form read failed without a snapshot. `retryable`
     /// failed on the transport, so the active session is read again soon.
     QueueReadFailed {
@@ -309,6 +310,12 @@ pub enum Msg {
         form_id: String,
     },
     CancelForm {
+        form_id: String,
+    },
+    OpenQuestion {
+        form_id: String,
+    },
+    DismissQuestion {
         form_id: String,
     },
     /// Interrupt the active session's turn.
@@ -554,6 +561,7 @@ pub enum Effect {
         generation: u64,
         session_id: String,
     },
+    FetchQuestions,
     FetchTasks {
         session_id: String,
     },

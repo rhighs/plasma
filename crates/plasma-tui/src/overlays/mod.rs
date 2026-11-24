@@ -12,6 +12,7 @@ mod inspect;
 pub mod manage;
 pub mod models;
 pub mod permission;
+mod questions;
 mod search;
 pub mod sessions;
 mod settings;
@@ -80,6 +81,9 @@ pub fn view_in(
                 }
                 plasma_tui_core::Overlay::Models => models::lines(visible, selected, width, theme),
                 plasma_tui_core::Overlay::Agents => agents::lines(visible, selected, width, theme),
+                plasma_tui_core::Overlay::Questions => {
+                    questions::lines(visible, selected, now, width, theme)
+                }
                 plasma_tui_core::Overlay::Help => help::lines(visible, selected, width, theme),
                 plasma_tui_core::Overlay::Settings => {
                     settings::lines(visible, selected, width, theme)
@@ -171,6 +175,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Sessions => Some("switch"),
         Overlay::Models => Some("switch model"),
         Overlay::Agents => Some("open"),
+        Overlay::Questions => Some("answer"),
         Overlay::Workflows => Some("open"),
         Overlay::Palette => Some("run"),
         Overlay::Help => Some("use"),
@@ -206,6 +211,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
             Overlay::Mcp => Some("a add, e edit, d delete, i import, l login, x logout, r reload"),
             Overlay::Aclp => Some("a add, d delete, t test, e toggle, r reload"),
             Overlay::Stems => Some("n new, r run, p pause, m model, d delete"),
+            Overlay::Questions => Some("d dismiss"),
             Overlay::Settings => Some("type to filter"),
             Overlay::Form => Some("type to fill, space changes a choice"),
             Overlay::Import => Some("space marks, a marks all"),
@@ -282,7 +288,7 @@ pub fn request_zone_in(
         + requests
             .forms()
             .iter()
-            .filter(|form| in_scope(&form.session_id))
+            .filter(|form| in_scope(&form.session_id) && !plasma_tui_core::is_posted(form))
             .count())
     .saturating_sub(shown);
     let hidden_row = hidden > 0 && rows > if form.is_some() { 3 } else { 1 };
@@ -296,7 +302,9 @@ pub fn request_zone_in(
     }
     let mut form_rows = None;
     if let Some(form) = form {
-        if form.session_id != *active && (permission.is_some() || max_rows > 3) {
+        if plasma_tui_core::is_posted(form) {
+            lines.push(questions::origin(form, theme));
+        } else if form.session_id != *active && (permission.is_some() || max_rows > 3) {
             lines.push(origin(&form.session_id));
         }
         let view = form::lines(

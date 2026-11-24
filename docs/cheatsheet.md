@@ -240,6 +240,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/export [md\|json]` |  | client | Write the transcript to a file in the temporary directory. |
 | `/cd <directory>` |  | client | Move the session to another directory; before a session, switch the location. |
 | `/tasks` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
+| `/questions` |  | client | List the questions agents asked you, from every session. |
 
 ### Conversation
 

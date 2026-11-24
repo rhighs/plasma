@@ -325,6 +325,7 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `rename` | client |
 | `cd` | client |
 | `tasks` | client |
+| `questions` | client |
 | `goal` | client |
 | `diff` | client |
 | `retry` | client |
@@ -344,7 +345,7 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `init` | server skill |
 | `skills` | client |
 
-Kept: 37 fixed commands.
+Kept: 38 fixed commands.
 
 `/<workflow-name> [input]` launches a discovered workflow for the active session
 through the same script approval as `/workflows`. Extra text becomes the string

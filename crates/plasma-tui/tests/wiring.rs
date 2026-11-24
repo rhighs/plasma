@@ -715,17 +715,14 @@ async fn a_picked_question_answer_posts_a_form_reply_the_schema_accepts() -> Tes
     let msg = execute(&client, None, effect).await;
     assert!(matches!(msg, Msg::ActionCompleted), "{msg:?}");
     let requests = recorded(handle)?;
-    assert_eq!(
-        requests[0].line,
-        "POST /api/session/ses_1/form/frm_q/reply HTTP/1.1"
-    );
+    assert_eq!(requests[0].line, "POST /api/question/frm_q/reply HTTP/1.1");
     assert_eq!(
         requests[0].body,
         json!({ "answer": { "q0": "Large", "q1": ["tui"] } })
     );
     let document = openapi()?;
     let schema = document
-        .pointer("/paths/~1api~1session~1{sessionID}~1form~1{formID}~1reply/post/requestBody/content/application~1json/schema")
+        .pointer("/paths/~1api~1question~1{questionID}~1reply/post/requestBody/content/application~1json/schema")
         .ok_or("the form reply has no request schema")?;
     conforms(&document, schema, &requests[0].body)?;
     assert!(

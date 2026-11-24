@@ -380,7 +380,24 @@ pub struct Requests {
     permissions: Vec<PermissionRequest>,
     forms: Vec<FormInfo>,
     inputs: BTreeMap<String, FormInput>,
+    open: Option<String>,
     scroll: usize,
+}
+
+fn meta<'a>(form: &'a FormInfo, key: &str) -> Option<&'a serde_json::Value> {
+    form.metadata.as_ref()?.get(key)
+}
+
+pub fn is_question(form: &FormInfo) -> bool {
+    meta(form, "kind").and_then(serde_json::Value::as_str) == Some("question")
+}
+
+pub fn is_posted(form: &FormInfo) -> bool {
+    is_question(form) && meta(form, "blocking").and_then(serde_json::Value::as_bool) == Some(false)
+}
+
+pub fn is_stale(form: &FormInfo) -> bool {
+    meta(form, "status").and_then(serde_json::Value::as_str) == Some("expired")
 }
 
 impl Requests {
@@ -418,12 +435,40 @@ impl Requests {
 
     /// The first form raised by any session in `scope`, in arrival order.
     pub fn form_in(&self, scope: &[String]) -> Option<&FormInfo> {
-        self.forms
-            .iter()
-            .find(|form| scope.contains(&form.session_id))
+        let pulled = self
+            .open
+            .as_deref()
+            .and_then(|id| self.forms.iter().find(|form| form.id == id));
+        pulled.or_else(|| {
+            self.forms
+                .iter()
+                .find(|form| scope.contains(&form.session_id) && !is_posted(form))
+        })
     }
 
-    /// Permissions plus forms queued for one session.
+    pub fn posted(&self) -> impl Iterator<Item = &FormInfo> {
+        self.forms.iter().filter(|form| is_posted(form))
+    }
+
+    pub fn opened(&self) -> Option<&str> {
+        self.open.as_deref()
+    }
+
+    pub fn open_question(&mut self, form_id: &str) -> bool {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return false;
+        };
+        if is_stale(form) {
+            return false;
+        }
+        self.open = Some(form_id.to_string());
+        true
+    }
+
+    pub fn close_open(&mut self) {
+        self.open = None;
+    }
+
     pub fn pending_for(&self, session_id: &str) -> usize {
         self.permissions
             .iter()
@@ -432,7 +477,7 @@ impl Requests {
             + self
                 .forms
                 .iter()
-                .filter(|form| form.session_id == session_id)
+                .filter(|form| form.session_id == session_id && !is_posted(form))
                 .count()
     }
 
@@ -485,7 +530,8 @@ impl Requests {
             return;
         }
         self.inputs
-            .insert(form.id.clone(), FormInput::for_form(&form));
+            .entry(form.id.clone())
+            .or_insert_with(|| FormInput::for_form(&form));
         self.forms.push(form);
     }
 
@@ -502,6 +548,9 @@ impl Requests {
         self.generation = self.generation.wrapping_add(1);
         let index = self.forms.iter().position(|form| form.id == form_id)?;
         self.inputs.remove(form_id);
+        if self.open.as_deref() == Some(form_id) {
+            self.open = None;
+        }
         Some(self.forms.remove(index))
     }
 
@@ -922,9 +971,43 @@ impl Requests {
     /// Replace one session's forms without disturbing other owners.
     pub fn replace_forms(&mut self, session_id: &str, forms: Vec<FormInfo>) {
         let generation = self.generation;
+        let keep: Vec<&str> = forms.iter().map(|form| form.id.as_str()).collect();
+        let gone: Vec<String> = self
+            .forms
+            .iter()
+            .filter(|form| form.session_id == session_id && !keep.contains(&form.id.as_str()))
+            .map(|form| form.id.clone())
+            .collect();
         self.forms.retain(|form| form.session_id != session_id);
+        for id in &gone {
+            self.inputs.remove(id);
+        }
+        if self.open.as_ref().is_some_and(|id| gone.contains(id)) {
+            self.open = None;
+        }
         for form in forms {
             self.queue_form(form);
+        }
+        self.generation = generation;
+    }
+
+    pub fn replace_questions(&mut self, questions: Vec<FormInfo>) {
+        let generation = self.generation;
+        let keep: Vec<&str> = questions.iter().map(|form| form.id.as_str()).collect();
+        let gone: Vec<String> = self
+            .forms
+            .iter()
+            .filter(|form| is_question(form) && !keep.contains(&form.id.as_str()))
+            .map(|form| form.id.clone())
+            .collect();
+        for id in &gone {
+            self.resolve_form(id);
+        }
+        for form in questions {
+            match self.forms.iter_mut().find(|queued| queued.id == form.id) {
+                Some(queued) => *queued = form,
+                None => self.queue_form(form),
+            }
         }
         self.generation = generation;
     }
@@ -933,6 +1016,7 @@ impl Requests {
         self.permissions.clear();
         self.forms.clear();
         self.inputs.clear();
+        self.open = None;
         self.scroll = 0;
     }
 }

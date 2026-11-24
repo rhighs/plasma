@@ -797,6 +797,7 @@ fn reconnect_freezes_timers_clears_live_and_refetches() -> Test {
             },
             Effect::FetchActive { generation: 2 },
             Effect::FetchModelSelection,
+            Effect::FetchQuestions,
         ]
     );
     assert_eq!(

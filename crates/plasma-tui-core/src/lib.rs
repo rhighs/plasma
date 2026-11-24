@@ -35,7 +35,8 @@ pub mod workflow;
 pub use app::{
     AnswerKind, AppState, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches,
     FormInput, Loaded, LocationState, Notice, QueuedItem, Requests, RetryClock, StopAsk,
-    Unsupported, field_choices, field_hidden, field_label, field_options, typable, visible_fields,
+    Unsupported, field_choices, field_hidden, field_label, field_options, is_posted, is_question,
+    is_stale, typable, visible_fields,
 };
 pub use commands::{COMMANDS, CommandSpec, Group, Scope};
 pub use composer::{
