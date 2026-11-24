@@ -3998,8 +3998,9 @@ mod mouse_tests {
                     buffer[(1, 1)].fg,
                     original.fg.unwrap_or(ratatui::style::Color::Reset)
                 );
-                assert!(buffer[(1, 1)].modifier.contains(Modifier::UNDERLINED));
-                assert!(!buffer[(0, 1)].modifier.contains(Modifier::UNDERLINED));
+                assert!(buffer[(1, 1)].modifier.contains(Modifier::BOLD));
+                assert!(!buffer[(1, 1)].modifier.contains(Modifier::UNDERLINED));
+                assert!(!buffer[(0, 1)].modifier.contains(Modifier::BOLD));
             }
         }
     }

@@ -580,7 +580,7 @@ impl Theme {
     /// The style for a semantic role. Emphasis survives mono.
     pub fn style(self, role: TextRole) -> Style {
         if role == TextRole::Hover {
-            return Style::default().add_modifier(Modifier::UNDERLINED);
+            return Style::default().add_modifier(Modifier::BOLD);
         }
         let style = match self.fg(role) {
             Some(color) => Style::default().fg(color),
