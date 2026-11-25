@@ -1293,26 +1293,6 @@ impl Runtime {
         if self.view.agent_focus.is_some() && !self.state.overlays.is_empty() {
             self.view.agent_focus = None;
         }
-        if self.view.agent_focus.is_some() && !self.context().form && !self.context().permission {
-            match action {
-                Action::Up => {
-                    self.move_agent(-1);
-                    return;
-                }
-                Action::Down => {
-                    self.move_agent(1);
-                    return;
-                }
-                Action::Submit => {
-                    let panel = agents::panel(&self.state);
-                    if let Some(session_id) = self.view.focused_agent_session(&panel) {
-                        self.open_session(session_id.to_owned());
-                    }
-                    return;
-                }
-                _ => {}
-            }
-        }
         match action {
             Action::Quit => self.quit = true,
             Action::Interrupt => self.send(Msg::Interrupt),
@@ -1330,13 +1310,7 @@ impl Runtime {
                 self.view.popup_dismissed = false;
                 self.send(Msg::SubmitPrompt);
             }
-            Action::Newline => {
-                self.view.agent_focus = None;
-                self.state.composer.editor_mut().insert_newline();
-                self.view.popup_dismissed = false;
-                self.refresh_popup();
-                self.dirty = true;
-            }
+            Action::Newline => self.edit(|editor| editor.insert_newline()),
             Action::ToggleReasoning => {
                 if let Some(session_id) = self.state.active_session().map(str::to_string) {
                     self.reasoning_touched.insert(session_id);
@@ -1707,10 +1681,7 @@ impl Runtime {
         }
         self.state.home_sel = None;
         self.state.home_on = false;
-        self.state.composer.editor_mut().insert_char(value);
-        self.view.popup_dismissed = false;
-        self.refresh_popup();
-        self.dirty = true;
+        self.edit(|editor| editor.insert_char(value));
     }
 
     fn delete_backward(&mut self) {
@@ -1730,10 +1701,7 @@ impl Runtime {
             self.filter_pop();
             return;
         }
-        self.state.composer.editor_mut().delete_backward();
-        self.view.popup_dismissed = false;
-        self.refresh_popup();
-        self.dirty = true;
+        self.edit(|editor| editor.delete_backward());
     }
 
     fn filter_push(&mut self, value: char) {
@@ -1791,6 +1759,10 @@ impl Runtime {
     fn move_row(&mut self, delta: isize) {
         if !self.state.overlays.is_empty() {
             self.send(Msg::OverlayMove { delta });
+            return;
+        }
+        if self.context().agents {
+            self.move_agent(delta);
             return;
         }
         // Down from an empty draft moves focus into the agents.
