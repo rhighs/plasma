@@ -80,9 +80,18 @@ async fn replay(
     ];
     let provider = tokio::spawn(async move {
         let mut seen = [false; 4];
-        for _ in 0..4 {
+        while !seen.iter().all(|s| *s) {
             let (mut socket, _) = listener.accept().await?;
             let (route, body) = request(&mut socket).await?;
+            if route.contains("/responses") {
+                socket
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                    )
+                    .await?;
+                socket.shutdown().await?;
+                continue;
+            }
             let messages = body["messages"]
                 .as_array()
                 .ok_or_else(|| std::io::Error::other("missing messages"))?;

@@ -44,8 +44,49 @@ pub async fn stream(
     req: &ModelRequest,
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
+    let by_default = cell.defaults_to_responses(&req.model);
+    let res = open(http, cell, key, req, idle, cell.wire_of(&req.model)).await;
+    match res {
+        Err(Error::Http { status, body, .. }) if by_default && lacks_responses(status, &body) => {
+            let res = open(http, cell, key, req, idle, Wire::OpenaiChat).await;
+            if res.is_ok() {
+                cell.lacks_responses();
+            }
+            res
+        }
+        res => res,
+    }
+}
+
+/// A 404 or 405, or a 400 that calls the endpoint itself unsupported.
+fn lacks_responses(status: u16, body: &str) -> bool {
+    let body = body.to_lowercase();
+    let at = ["endpoint", "route", "url", "path"]
+        .iter()
+        .any(|w| body.contains(w));
+    let no = [
+        "not supported",
+        "unsupported",
+        "not found",
+        "unknown",
+        "no route",
+        "not implemented",
+        "does not exist",
+    ]
+    .iter()
+    .any(|w| body.contains(w));
+    matches!(status, 404 | 405) || (status == 400 && at && no)
+}
+
+async fn open(
+    http: &reqwest::Client,
+    cell: &Cell,
+    key: Option<&Key>,
+    req: &ModelRequest,
+    idle: Duration,
+    kind: Wire,
+) -> Result<DeltaStream, Error> {
     let started = Instant::now();
-    let kind = cell.wire_of(&req.model);
     log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.request", "wire": format!("{kind:?}"), "idle_ms": idle.as_millis()}));
     let (path, mut body) = wire::body(kind, cell.reasoning.style, req);
     if kind == Wire::OpenaiResponses

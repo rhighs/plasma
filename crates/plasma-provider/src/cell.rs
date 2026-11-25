@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
 use url::Url;
@@ -12,6 +13,17 @@ use crate::types::{Effort, ModelRequest, Style};
 /// The output cap sent to an Anthropic model plasma has no limits for; the
 /// wire requires one.
 pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
+
+/// Cells whose `/responses` answered as missing, by name.
+static NO_RESPONSES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// An OpenAI `gpt-*` or `o1`, `o3`, `o4` model, with or without a gateway
+/// prefix such as `openai/`. The open-weight gpt-oss is served on chat.
+fn openai_model(model: &str) -> bool {
+    let id = model.rsplit('/').next().unwrap_or(model);
+    !id.starts_with("gpt-oss")
+        && (id.starts_with("gpt-") || ["o1", "o3", "o4"].iter().any(|p| id.starts_with(p)))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -240,13 +252,44 @@ impl Cell {
         }
     }
 
-    /// The wire `model` goes over: its own `wire`, else the cell's.
+    /// The wire `model` goes over: its own `wire`, else `/responses` for an
+    /// OpenAI model on a plain chat cell, else the cell's.
     pub fn wire_of(&self, model: &str) -> Wire {
-        self.models
+        match self
+            .models
             .iter()
             .find(|m| m.id == model)
             .and_then(|m| m.wire)
-            .unwrap_or(self.wire)
+        {
+            Some(w) => w,
+            None if self.defaults_to_responses(model) => Wire::OpenaiResponses,
+            None => self.wire,
+        }
+    }
+
+    /// Whether `model` takes `/responses` only because it is an OpenAI model
+    /// on a chat cell that has not turned out to lack the endpoint. Not for
+    /// Openrouter or Deepseek cells, nor a model with its own `wire`.
+    pub(crate) fn defaults_to_responses(&self, model: &str) -> bool {
+        self.wire == Wire::OpenaiChat
+            && matches!(self.reasoning.style, Style::Default | Style::Openai)
+            && !self
+                .models
+                .iter()
+                .any(|m| m.id == model && m.wire.is_some())
+            && openai_model(model)
+            && !NO_RESPONSES
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&self.name)
+    }
+
+    /// Sends this cell's models to chat for the rest of the process.
+    pub(crate) fn lacks_responses(&self) {
+        NO_RESPONSES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(self.name.clone());
     }
 
     pub fn spec(&self, model: &str) -> Spec {
@@ -282,10 +325,11 @@ impl Cell {
 
     /// A chat-wire cell is often a gateway that maps `reasoning_effort` onto
     /// its own scale, so the built-in levels of Claude and GPT models stop at
-    /// `high` there until the gateway reports its own.
+    /// `high` there until the gateway reports its own, also when a GPT model
+    /// goes to its `/responses` by default.
     fn capped(&self, model: &str, mut l: Levels) -> Levels {
         let id = model.rsplit('/').next().unwrap_or(model);
-        if self.wire_of(model) == Wire::OpenaiChat
+        if (self.wire_of(model) == Wire::OpenaiChat || self.defaults_to_responses(model))
             && (id.starts_with("claude-") || id.starts_with("gpt-"))
         {
             let top = Effort::HIGH.rank();

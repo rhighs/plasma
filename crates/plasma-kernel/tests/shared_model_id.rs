@@ -95,6 +95,7 @@ fn cell(name: &str, addr: std::net::SocketAddr) -> Cell {
         headers: Vec::new(),
         models: vec![Model {
             id: "gpt-5.5".into(),
+            wire: Some(Wire::OpenaiChat),
             ..Model::default()
         }],
         reasoning: Reasoning {

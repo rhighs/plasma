@@ -2046,6 +2046,7 @@ async fn switching_models_changes_the_next_provider_request() -> Test {
     let h = Harness::start_with(vec![text(&["one"]), text(&["two"])], |cfg| {
         cfg.cells[0].models.push(Model {
             id: "gpt-6.2-sol".into(),
+            wire: Some(Wire::OpenaiChat),
             ..Model::default()
         });
     })

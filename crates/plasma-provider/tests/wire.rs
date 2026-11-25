@@ -184,7 +184,7 @@ async fn chat_output_cap_field_follows_the_cell_style() -> Test {
         std::fs::write(
             &path,
             format!(
-                "kind = \"provider\"\nname = \"{name}\"\nwire = \"openai-chat\"\nbase_url = \"{base}\"\n{style}\n[[models]]\nid = \"gpt-5\"\nmax_output = 1000\nefforts = [\"low\"]\n"
+                "kind = \"provider\"\nname = \"{name}\"\nwire = \"openai-chat\"\nbase_url = \"{base}\"\n{style}\n[[models]]\nid = \"gpt-5\"\nwire = \"openai-chat\"\nmax_output = 1000\nefforts = [\"low\"]\n"
             ),
         )?;
         let cell = parse_cell(&path);
@@ -1360,6 +1360,254 @@ async fn a_model_can_take_the_other_openai_wire_than_its_cell() -> Test {
     assert_eq!(
         texts(&out).0,
         "**Weighing the retry policy**\n\nBackoff doubles each attempt."
+    );
+    Ok(())
+}
+
+fn status(code: &str, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 {code}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+fn sse(name: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut out = SSE_HEAD.as_bytes().to_vec();
+    out.extend(fixture(name)?.concat());
+    Ok(out)
+}
+
+async fn answer(
+    sock: &mut tokio::net::TcpStream,
+    replies: &[(&str, Vec<u8>)],
+) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    loop {
+        let n = sock.read(&mut tmp).await?;
+        buf.extend_from_slice(&tmp[..n]);
+        let text = String::from_utf8_lossy(&buf).to_string();
+        if let Some(end) = text.find("\r\n\r\n") {
+            let len = text[..end]
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length:")?
+                        .trim()
+                        .parse()
+                        .ok()
+                })
+                .unwrap_or(0usize);
+            if buf.len() >= end + 4 + len {
+                break;
+            }
+        }
+        if n == 0 {
+            break;
+        }
+    }
+    let raw = String::from_utf8_lossy(&buf).to_string();
+    let line = raw.lines().next().unwrap_or_default().to_owned();
+    let reply = replies
+        .iter()
+        .find(|(path, _)| line.contains(path))
+        .map_or_else(|| status("404 Not Found", "no route"), |(_, r)| r.clone());
+    sock.write_all(&reply).await?;
+    sock.shutdown().await?;
+    Ok(raw)
+}
+
+type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+async fn gateway(
+    responses: Vec<u8>,
+    chat: Vec<u8>,
+) -> Result<(String, Seen), Box<dyn std::error::Error>> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let seen = Seen::default();
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let replies = [
+                ("/responses", responses.clone()),
+                ("/chat/completions", chat.clone()),
+            ];
+            if let Ok(raw) = answer(&mut sock, &replies).await
+                && let Ok(mut log) = log.lock()
+            {
+                log.push(raw);
+            }
+        }
+    });
+    Ok((url, seen))
+}
+
+fn paths(seen: &Seen) -> Vec<String> {
+    seen.lock()
+        .map(|l| {
+            l.iter()
+                .map(|r| r.split_whitespace().nth(1).unwrap_or_default().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn ask(cell: &Cell, model: &str) -> Result<Vec<Result<Delta, Error>>, Error> {
+    let req = ModelRequest {
+        model: model.into(),
+        effort: Some(Effort::HIGH),
+        ..request()
+    };
+    let key = Key::new("sk-test");
+    Ok(stream(&http_client()?, cell, Some(&key), &req, IDLE)
+        .await?
+        .collect()
+        .await)
+}
+
+#[tokio::test]
+async fn a_gpt_model_on_a_chat_cell_takes_responses_and_others_stay_on_chat() -> Test {
+    let (url, seen) = gateway(
+        sse("openai_responses_reasoning.sse")?,
+        sse("openai_chat.sse")?,
+    )
+    .await?;
+    let mut c = cell(Wire::OpenaiChat, &url);
+    c.name = "wire-default".into();
+    for model in ["gpt-6", "openai/gpt-5.4", "o3-mini"] {
+        assert_eq!(c.wire_of(model), Wire::OpenaiResponses, "{model}");
+    }
+    for model in [
+        "gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "glm-5",
+        "claude-opus-4-5",
+    ] {
+        assert_eq!(c.wire_of(model), Wire::OpenaiChat, "{model}");
+    }
+    ok(ask(&c, "gpt-6").await?)?;
+    ok(ask(&c, "glm-5").await?)?;
+    assert_eq!(paths(&seen), ["/v1/responses", "/v1/chat/completions"]);
+    let raw = seen.lock().map_err(|e| e.to_string())?[0].clone();
+    assert!(raw.contains(r#""summary":"auto""#), "{raw}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_responses_endpoint_falls_back_to_chat_and_is_remembered() -> Test {
+    for (name, code, body) in [
+        ("wire-404", "404 Not Found", "not here"),
+        ("wire-405", "405 Method Not Allowed", ""),
+        (
+            "wire-400",
+            "400 Bad Request",
+            r#"{"error":"Unsupported endpoint: /v1/responses"}"#,
+        ),
+    ] {
+        let (url, seen) = gateway(status(code, body), sse("openai_chat.sse")?).await?;
+        let mut c = cell(Wire::OpenaiChat, &url);
+        c.name = name.into();
+        ok(ask(&c, "gpt-6").await?)?;
+        assert_eq!(c.wire_of("gpt-6"), Wire::OpenaiChat, "{name}");
+        ok(ask(&c, "gpt-6").await?)?;
+        assert_eq!(
+            paths(&seen),
+            [
+                "/v1/responses",
+                "/v1/chat/completions",
+                "/v1/chat/completions"
+            ],
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn other_responses_errors_do_not_fall_back() -> Test {
+    for (name, code, body, want) in [
+        ("wire-401", "401 Unauthorized", "bad key", 401),
+        ("wire-429", "429 Too Many Requests", "slow down", 429),
+        ("wire-500", "500 Internal Server Error", "boom", 500),
+        (
+            "wire-400-param",
+            "400 Bad Request",
+            "Unsupported parameter: reasoning.summary",
+            400,
+        ),
+    ] {
+        let (url, seen) = gateway(status(code, body), sse("openai_chat.sse")?).await?;
+        let mut c = cell(Wire::OpenaiChat, &url);
+        c.name = name.into();
+        let Err(Error::Http { status, .. }) = ask(&c, "gpt-6").await else {
+            return Err(format!("{name}: expected an HTTP error").into());
+        };
+        assert_eq!(status, want, "{name}");
+        assert_eq!(c.wire_of("gpt-6"), Wire::OpenaiResponses, "{name}");
+        assert_eq!(paths(&seen), ["/v1/responses"], "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_explicit_model_wire_keeps_gpt_on_chat() -> Test {
+    let (url, seen) = gateway(
+        sse("openai_responses_reasoning.sse")?,
+        sse("openai_chat.sse")?,
+    )
+    .await?;
+    let mut c = cell(Wire::OpenaiChat, &url);
+    c.name = "wire-pinned".into();
+    c.models = vec![plasma_provider::Model {
+        id: "gpt-6".into(),
+        wire: Some(Wire::OpenaiChat),
+        ..Default::default()
+    }];
+    assert_eq!(c.wire_of("gpt-6"), Wire::OpenaiChat);
+    ok(ask(&c, "gpt-6").await?)?;
+    assert_eq!(paths(&seen), ["/v1/chat/completions"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cells_that_are_not_plain_openai_chat_are_untouched() -> Test {
+    for style in [Style::Openrouter, Style::Deepseek] {
+        let mut c = cell(Wire::OpenaiChat, "http://x/v1");
+        c.reasoning.style = style;
+        assert_eq!(c.wire_of("openai/gpt-5.4"), Wire::OpenaiChat);
+    }
+    let c = cell(Wire::Anthropic, "http://x/v1");
+    assert_eq!(c.wire_of("gpt-6"), Wire::Anthropic);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cell_is_not_marked_when_chat_fails_too() -> Test {
+    let (url, seen) = gateway(
+        status("404 Not Found", "no such model"),
+        status("404 Not Found", "no such model"),
+    )
+    .await?;
+    let mut c = cell(Wire::OpenaiChat, &url);
+    c.name = "wire-both-404".into();
+    for _ in 0..2 {
+        let Err(Error::Http { status, .. }) = ask(&c, "gpt-6").await else {
+            return Err("expected an HTTP error".into());
+        };
+        assert_eq!(status, 404);
+    }
+    assert_eq!(c.wire_of("gpt-6"), Wire::OpenaiResponses);
+    assert_eq!(
+        paths(&seen),
+        [
+            "/v1/responses",
+            "/v1/chat/completions",
+            "/v1/responses",
+            "/v1/chat/completions"
+        ]
     );
     Ok(())
 }
