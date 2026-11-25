@@ -138,26 +138,6 @@ impl ScreenMode {
     }
 }
 
-/// Workflow preferences carried by `workflow` in `[tui]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct WorkflowPreferences {
-    /// `workflow.large_run.agents`: the agent count that triggers the warning.
-    pub large_run_agents: Option<u32>,
-    /// `workflow.large_run.tokens`: the projected tokens that trigger it.
-    pub large_run_tokens: Option<u64>,
-}
-
-impl WorkflowPreferences {
-    /// The large-run thresholds, with each unset value at its default.
-    pub fn thresholds(&self) -> crate::workflow::LargeRunThresholds {
-        let defaults = crate::workflow::LargeRunThresholds::default();
-        crate::workflow::LargeRunThresholds {
-            agents: self.large_run_agents.unwrap_or(defaults.agents),
-            tokens: self.large_run_tokens.unwrap_or(defaults.tokens),
-        }
-    }
-}
-
 /// What a selection does with the clipboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyMode {
@@ -175,7 +155,6 @@ pub struct CliConfig {
     pub keybinds: BTreeMap<String, KeybindValue>,
     pub session: SessionPreferences,
     pub terminal: TerminalPreferences,
-    pub workflow: WorkflowPreferences,
 }
 
 impl CliConfig {
@@ -213,7 +192,6 @@ impl CliConfig {
                 .unwrap_or_default(),
             session: parse_session(object.get("session")),
             terminal: parse_terminal(object.get("terminal")),
-            workflow: parse_workflow(object.get("workflow")),
         })
     }
 
@@ -253,26 +231,6 @@ fn parse_session(value: Option<&serde_json::Value>) -> SessionPreferences {
             Some("rendered") => Some(Markdown::Rendered),
             _ => None,
         },
-    }
-}
-
-fn parse_workflow(value: Option<&serde_json::Value>) -> WorkflowPreferences {
-    let Some(large) = value
-        .and_then(|workflow| workflow.get("large_run"))
-        .and_then(serde_json::Value::as_object)
-    else {
-        return WorkflowPreferences::default();
-    };
-    WorkflowPreferences {
-        large_run_agents: large
-            .get("agents")
-            .and_then(serde_json::Value::as_u64)
-            .filter(|agents| *agents > 0)
-            .and_then(|agents| u32::try_from(agents).ok()),
-        large_run_tokens: large
-            .get("tokens")
-            .and_then(serde_json::Value::as_u64)
-            .filter(|tokens| *tokens > 0),
     }
 }
 

@@ -57,18 +57,6 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `task.get` | GET | `/api/task/{taskID}` |
 | `task.cancel` | POST | `/api/task/{taskID}/cancel` |
 | `task.restart` | POST | `/api/task/{taskID}/restart` |
-| `workflow.list` | GET | `/api/session/{sessionID}/workflow` |
-| `workflow.recent` | GET | `/api/workflow` |
-| `workflow.definition.list` | GET | `/api/session/{sessionID}/workflow/definition` |
-| `workflow.definition.source` | GET | `/api/session/{sessionID}/workflow/definition/{workflow}/source` |
-| `workflow.start` | POST | `/api/session/{sessionID}/workflow` |
-| `workflow.save` | POST | `/api/workflow/{runID}/save` |
-| `workflow.get` | GET | `/api/workflow/{runID}` |
-| `workflow.pause` | POST | `/api/workflow/{runID}/pause` |
-| `workflow.resume` | POST | `/api/workflow/{runID}/resume` |
-| `workflow.retry` | POST | `/api/workflow/{runID}/retry` |
-| `workflow.cancel` | POST | `/api/workflow/{runID}/cancel` |
-| `workflow.skip` | POST | `/api/workflow/{runID}/step/{stepID}/skip` |
 | `vcs.status` | GET | `/api/vcs/status` |
 | `fs.find` | GET | `/api/fs/find` |
 | `event.subscribe` | GET | `/api/event` |
@@ -113,7 +101,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `skill.settings.set` | POST | `/api/skill/settings` |
 | `compaction.settings.set` | POST | `/api/compaction/settings` |
 
-Kept: 92 of 99 operations.
+Kept: 80 of 87 operations.
 
 `command.list` carries one entry per name a user can run, aliases included. `skill.list` entries add `args` (the argument hint), `plugin`, `userInvocable` and the `plugin` scope.
 
@@ -144,14 +132,6 @@ The Agents panel shows that step’s input (including cached input once), with
 step so far. It follows each child step as it ends: the cumulative output of
 the last task read plus the steps the event stream reported after `lastStepSeq`.
 
-`workflow.save` saves a run's journaled script under a reusable name in the
-project's `.plasma/workflows/` or the server user's `~/.plasma/workflows/`. It
-returns the saved definition without overwriting existing files. A run
-launched by the `workflow` tool saves like any other. The TUI refreshes
-discovery after saving. `workflow.start` accepts optional JSON `args`; when
-present, even `null`, it supplies the script's `args` instead of the legacy
-string `input`.
-
 MCP imports support Codex, opencode and Endurance.
 
 `session.shell` takes exactly one of `command` or `backgroundCommand`. Both use the session queue. `backgroundCommand` starts directly as a shell task with its own log and cancellation; older servers reject it rather than falling back to foreground execution.
@@ -168,7 +148,7 @@ MCP imports support Codex, opencode and Endurance.
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 
-Deferred: 7 of 99 operations.
+Deferred: 7 of 87 operations.
 
 ## Kept events
 
@@ -219,8 +199,6 @@ Deferred: 7 of 99 operations.
 | `skill.loaded` | Durable skill load status |
 | `skill.loading` | Durable skill load status |
 | `task.updated` | SSE live or durable |
-| `workflow.run.updated` | SSE live or durable |
-| `workflow.step.updated` | SSE live or durable |
 
 For `session.reasoning.started`, `session.reasoning.delta`, and
 `session.reasoning.ended`, `data.ordinal` is the zero-based position of the
@@ -242,7 +220,7 @@ is listed with empty `text`, its `ordinal` and `hidden: true`, so a client
 that missed the clear removes that slot. Hidden parts never seen are omitted. Provider signatures and redacted payloads
 are not public.
 
-Kept: 47 events. There are no deferred events: every event the TUI reducer
+Kept: 45 events. There are no deferred events: every event the TUI reducer
 handles belongs to the conversation loop or orchestration. The skill lifecycle
 events (`skill.loading`, `skill.loaded`, `skill.failed`, `skill.canceled`)
 update the [skill status line](tui-interfaces.md#skill-invocations).
@@ -340,18 +318,12 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `mcp` | client |
 | `stem` | client |
 | `inspect` | client |
-| `workflows` | client |
-| `approvals` | client |
 | `compact` | client |
 | `review` | server skill |
 | `init` | server skill |
 | `skills` | client |
 
-Kept: 38 fixed commands.
-
-`/<workflow-name> [input]` launches a discovered workflow for the active session
-through the same script approval as `/workflows`. Extra text becomes the string
-input. Built-in slash commands, server commands and skills keep precedence.
+Kept: 36 fixed commands.
 
 ## Deferred TUI commands
 

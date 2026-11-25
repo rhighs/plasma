@@ -49,8 +49,10 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0006_files.sql"),
     include_str!("../migrations/0007_denied_inputs.sql"),
     include_str!("../migrations/0008_transcript.sql"),
+    include_str!("../migrations/0009_remove_workflows.sql"),
 ];
 const TRANSCRIPT_SCHEMA: u32 = 8;
+const REMOVE_WORKFLOWS_SCHEMA: usize = 9;
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
 
@@ -503,17 +505,7 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(
-            "DELETE FROM sessions; DELETE FROM messages; DELETE FROM message_parts; DELETE FROM transcript;
-             DELETE FROM grants; DELETE FROM files; UPDATE aggregates SET deleted = 0;",
-        )?;
-        {
-            let mut stmt = tx.prepare(&format!("{EVENT_SELECT} ORDER BY stream_seq"))?;
-            let mut rows = stmt.query([])?;
-            while let Some(row) = rows.next()? {
-                project::apply(&tx, &event(row)?)?;
-            }
-        }
+        rebuild(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -1061,11 +1053,32 @@ impl Reader {
 fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let cur: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    for sql in MIGRATIONS.iter().skip(cur as usize) {
-        tx.execute_batch(sql)?;
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(cur as usize) {
+        if i + 1 == REMOVE_WORKFLOWS_SCHEMA {
+            let before = head(&tx)?;
+            tx.execute_batch(sql)?;
+            if head(&tx)? != before {
+                rebuild(&tx)?;
+            }
+        } else {
+            tx.execute_batch(sql)?;
+        }
     }
     tx.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
     tx.commit()?;
+    Ok(())
+}
+
+fn rebuild(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "DELETE FROM sessions; DELETE FROM messages; DELETE FROM message_parts; DELETE FROM transcript;
+         DELETE FROM grants; DELETE FROM files; UPDATE aggregates SET deleted = 0;",
+    )?;
+    let mut stmt = tx.prepare(&format!("{EVENT_SELECT} ORDER BY stream_seq"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        project::apply(tx, &event(row)?)?;
+    }
     Ok(())
 }
 

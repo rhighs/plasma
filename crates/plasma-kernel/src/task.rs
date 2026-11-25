@@ -46,9 +46,6 @@ pub struct Task {
     pub log: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_id: Option<String>,
-    /// Run by a workflow, which runs its interrupted calls again itself.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub workflow: bool,
     pub created: i64,
     pub updated: i64,
     pub started: Option<i64>,
@@ -108,7 +105,6 @@ pub struct AgentResult {
 pub(crate) struct Live {
     pub(crate) task: Task,
     cancel: CancellationToken,
-    workflow: bool,
     pub(crate) bg: Option<JoinHandle<()>>,
 }
 
@@ -145,26 +141,10 @@ pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
 
 impl Kernel {
     pub(crate) fn can_detach(&self, sid: &str) -> bool {
-        let Ok(mut session) = self.session(sid) else {
+        let Ok(session) = self.session(sid) else {
             return false;
         };
-        if self.in_stem_run(&session) {
-            return false;
-        }
-        while let Some(parent) = session.parent_id.as_deref() {
-            if self
-                .live_tasks()
-                .values()
-                .any(|l| l.workflow && l.task.session_id == session.id)
-            {
-                return false;
-            }
-            let Ok(next) = self.session(parent) else {
-                return false;
-            };
-            session = next;
-        }
-        true
+        !self.in_stem_run(&session)
     }
 
     pub async fn tasks(&self, parent: &str) -> Result<Vec<Task>> {
@@ -208,13 +188,7 @@ impl Kernel {
             ));
         }
         if !t.done() {
-            return match self.restart_workflow_task(task_id).await? {
-                Some(id) => self
-                    .task(&id)
-                    .await?
-                    .ok_or_else(|| Error::Agent(format!("unknown task {id}"))),
-                None => Err(Error::Busy(t.session_id)),
-            };
+            return Err(Error::Busy(t.session_id));
         }
         let now = now();
         t.attempt += 1;
@@ -299,7 +273,7 @@ impl Kernel {
         };
         if bg {
             let (t, token) = self
-                .start_task(parent, spec, None, true, None, false)
+                .start_task(parent, spec, None, true, None)
                 .await
                 .map_err(fail)?;
             let text = format!(
@@ -311,14 +285,7 @@ impl Kernel {
         }
         let detach = self.can_detach(parent);
         let (t, token) = self
-            .start_task(
-                parent,
-                spec,
-                None,
-                false,
-                (!detach).then_some(cancel),
-                false,
-            )
+            .start_task(parent, spec, None, false, (!detach).then_some(cancel))
             .await
             .map_err(fail)?;
         let r = if detach {
@@ -420,7 +387,6 @@ impl Kernel {
         effort: Option<&str>,
         background: bool,
         scope: Option<&CancellationToken>,
-        workflow: bool,
     ) -> Result<(Task, CancellationToken)> {
         let p = self.session(parent)?;
         let defs = self.agent_defs(Path::new(&p.directory));
@@ -495,7 +461,6 @@ impl Kernel {
             error: None,
             log: None,
             call_id: spec.call_id,
-            workflow,
             created: now,
             updated: now,
             started: (!queued).then_some(now),
@@ -759,8 +724,6 @@ impl Kernel {
                     title: t.title.clone(),
                     status,
                     body,
-                    run: false,
-                    cascade: false,
                     row: None,
                 },
             );
@@ -786,7 +749,6 @@ impl Kernel {
             Live {
                 task: t.clone(),
                 cancel: token.clone(),
-                workflow: t.workflow,
                 bg: None,
             },
         );
@@ -856,8 +818,7 @@ pub(crate) fn reason(e: &Event) -> String {
 }
 
 /// Cancels the unfinished tasks a restart cannot carry on and returns the
-/// subagents to resume: a shell's process is gone, and a workflow runs its
-/// interrupted calls again when it resumes. Each resumed task answers its
+/// subagents to resume. A shell's process is gone. Each resumed task answers its
 /// parent's still-running `agent` call, so the retried parent turn does not
 /// dispatch a duplicate.
 pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
@@ -868,7 +829,7 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     let mut all = read.events_with(kind::TASK_UPDATED)?;
     all.sort_by_key(|e| (e.aggregate_seq, e.stream_seq));
     for mut t in fold(&all).into_iter().filter(|t| !t.done()) {
-        if t.kind != "shell" && !t.workflow && !t.session_id.is_empty() {
+        if t.kind != "shell" && !t.session_id.is_empty() {
             resume.push(t);
             continue;
         }
@@ -998,7 +959,6 @@ mod tests {
                 error: None,
                 log: None,
                 call_id: None,
-                workflow: false,
                 created: now,
                 updated: now,
                 started: Some(now),
@@ -1043,11 +1003,7 @@ mod tests {
             call_id: None,
             dir: None,
         };
-        assert!(
-            k.start_task(&sid, spec, None, true, None, false)
-                .await
-                .is_err()
-        );
+        assert!(k.start_task(&sid, spec, None, true, None).await.is_err());
         assert!(k.live_tasks().is_empty());
         k.shutdown().await;
         Ok(())

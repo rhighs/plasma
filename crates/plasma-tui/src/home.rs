@@ -203,7 +203,6 @@ fn hint(
         }
         for (id, default, what) in [
             ("session.list", "ctrl+s", "sessions"),
-            ("workflow.list", "ctrl+w", "workflows"),
             ("help.show", "ctrl+g", "help"),
         ] {
             if let Some(chord) = chord_label(state, id, default) {
@@ -303,7 +302,6 @@ fn render(
     let sep = format!(" {} ", theme.separator());
     let tag = |item: &Item| match item.kind {
         Kind::Task if block.id == PanelId::Now => "task ",
-        Kind::Workflow => "flow ",
         Kind::Stem if block.id == PanelId::Now => "stem ",
         _ => "",
     };

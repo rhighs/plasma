@@ -6,7 +6,6 @@
 
 pub mod agents;
 mod cards;
-pub mod cascade;
 pub mod composer;
 pub mod config;
 pub mod diagram;
@@ -33,4 +32,3 @@ pub mod terminal;
 pub mod theme;
 pub mod transcript;
 pub mod wiring;
-pub mod workflow;

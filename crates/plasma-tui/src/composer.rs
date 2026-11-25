@@ -169,7 +169,6 @@ fn arg_trigger(state: &AppState, chars: &[char], cursor: usize) -> Option<(usize
 /// so labels, usage and mode strings are built only for the matches.
 enum Slash<'a> {
     Server(&'a plasma_protocol::CommandInfo),
-    Workflow(&'a plasma_protocol::WorkflowDefinition),
     Builtin(&'static plasma_tui_core::CommandSpec),
 }
 
@@ -177,7 +176,6 @@ impl Slash<'_> {
     fn name(&self) -> &str {
         match self {
             Self::Server(command) => &command.name,
-            Self::Workflow(definition) => &definition.name,
             Self::Builtin(spec) => spec.name,
         }
     }
@@ -194,23 +192,7 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
     let builtin = commands::completed(query)
         .filter(|spec| commands::available(state.unsupported, spec.name))
         .map(Slash::Builtin);
-    let workflows = state
-        .active_session()
-        .into_iter()
-        .flat_map(|sid| state.workflow.definitions(sid))
-        .filter(|d| {
-            d.name != "login"
-                && !d.name.chars().any(char::is_whitespace)
-                && commands::find(&d.name).is_none()
-                && !plasma_tui_core::is_known_command(&state.catalog.commands.items, &d.name)
-                && !plasma_tui_core::is_known_skill(&state.catalog.skills.items, &d.name)
-        })
-        .map(Slash::Workflow);
-    let matched = fuzzy::filter(
-        server.chain(builtin).chain(workflows).collect(),
-        query,
-        Slash::name,
-    );
+    let matched = fuzzy::filter(server.chain(builtin).collect(), query, Slash::name);
     let modes = if matched.iter().any(|c| matches!(c, Slash::Builtin(..))) {
         state.modes()
     } else {
@@ -233,19 +215,6 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
                     (Some(args), None) => Some(args.clone()),
                     (None, d) => d.clone(),
                 },
-                known: true,
-                file: None,
-                mode: None,
-            },
-            Slash::Workflow(definition) => PopupItem {
-                value: definition.name.clone(),
-                label: format!("/{}", definition.name),
-                detail: Some(
-                    definition
-                        .description
-                        .clone()
-                        .unwrap_or_else(|| "workflow".into()),
-                ),
                 known: true,
                 file: None,
                 mode: None,
@@ -426,7 +395,6 @@ fn groups(
         .into_iter()
         .map(|(start, end, _)| (start, end))
         .collect();
-    let keys = crate::cascade::ranges(editor.text());
     let mut out = Vec::new();
     let mut line_start = 0usize;
     while line_start <= chars.len() {
@@ -439,7 +407,7 @@ fn groups(
             line_start,
             (cursor, caret),
             selection,
-            (&cmds, &pastes, &keys),
+            (&cmds, &pastes),
             theme,
         );
         let mut wrapped = wrap_spans(&spans, available);
@@ -793,18 +761,14 @@ pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
     out
 }
 
-type Marks<'a> = (
-    &'a [(usize, usize)],
-    &'a [(usize, usize)],
-    &'a [(usize, usize)],
-);
+type Marks<'a> = (&'a [(usize, usize)], &'a [(usize, usize)]);
 
 fn line_spans(
     line: &[char],
     offset: usize,
     (cursor, caret): (usize, bool),
     selection: Option<(usize, usize)>,
-    (cmds, pastes, keys): Marks<'_>,
+    (cmds, pastes): Marks<'_>,
     theme: Theme,
 ) -> Vec<Span<'static>> {
     let text: String = line.iter().collect();
@@ -826,13 +790,6 @@ fn line_spans(
             TextRole::ComposerText
         };
         let mut style = theme.style(role);
-        if role == TextRole::ComposerText
-            && let Some(&(from, _)) = keys.iter().find(|&&(from, to)| start >= from && start < to)
-        {
-            style = style
-                .patch(theme.rainbow(start - from))
-                .add_modifier(Modifier::BOLD);
-        }
         if selected {
             style = style.add_modifier(Modifier::REVERSED);
         }

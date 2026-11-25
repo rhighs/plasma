@@ -11,11 +11,9 @@ use plasma_tui::transcript::Renderer;
 use plasma_tui_core::AppState;
 use serde_json::json;
 
-const LEAKS: [&str; 9] = [
+const LEAKS: [&str; 7] = [
     "task_",
     "ses_",
-    "wf_",
-    "wfr_",
     "call_",
     ".local/share/plasma",
     "tasks/",
@@ -119,26 +117,6 @@ fn an_injection_without_a_description_does_not_echo_model_text() {
     );
     for theme in themes() {
         clean(&screen(vec![msg.clone()], theme));
-    }
-}
-
-#[test]
-fn a_workflow_call_row_names_the_workflow_only() {
-    let call = fixture::tool_completed(
-        "call_w",
-        "workflow",
-        json!({"name": "audit-auth"}),
-        r#"{"run_id":"wfr_9","script_path":null,"name":"audit-auth","phases":[]}"#,
-        1.0,
-        2.0,
-    );
-    for theme in themes() {
-        let s = screen(
-            vec![fixture::assistant("msg_a", 1.0, 2.0, vec![call.clone()])],
-            theme,
-        );
-        clean(&s);
-        assert!(s.contains("audit-auth"), "{s}");
     }
 }
 

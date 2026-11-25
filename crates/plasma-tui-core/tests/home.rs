@@ -91,14 +91,6 @@ fn start() -> Result<AppState, Box<dyn std::error::Error>> {
     );
     update(
         &mut state,
-        Msg::WorkflowRecentLoaded(vec![serde_json::from_value(json!({
-            "id": "wfr_1", "sessionID": "ses_run", "workflow": "review",
-            "source": "project", "status": "running",
-            "time": { "created": 8_000.0, "updated": 9_000.0 }
-        }))?]),
-    );
-    update(
-        &mut state,
         Msg::StemsLoaded(serde_json::from_value(json!([
             { "name": "tidy", "enabled": true, "schedule": "0 3 * * *", "next": 4_000_000, "dir": "/w", "file": "/h/t.md",
               "last": { "sessionID": "s", "started": 5_000, "trigger": "schedule", "status": "stop" } },
@@ -160,11 +152,10 @@ fn the_panels_hold_what_runs_what_ran_and_the_stems() -> Test {
         vec![
             (Kind::Session, "fix the build", "working"),
             (Kind::Task, "explore the tests", "working"),
-            (Kind::Workflow, "review", "running"),
             (Kind::Stem, "nightly", "running"),
         ]
     );
-    assert_eq!(all.now.total, 4);
+    assert_eq!(all.now.total, 3);
     let recent: Vec<&str> = all.recent.rows.iter().map(|i| i.name.as_str()).collect();
     assert_eq!(
         recent,
@@ -224,7 +215,7 @@ fn tab_and_the_arrows_walk_every_row_in_reading_order_and_wrap() -> Test {
         Some((PanelId::Now, Target::Session("ses_run".into())))
     );
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..7 {
         step(&mut state, 1);
         seen.push(selected(&state));
     }
@@ -232,7 +223,6 @@ fn tab_and_the_arrows_walk_every_row_in_reading_order_and_wrap() -> Test {
         seen,
         vec![
             Some((PanelId::Now, Target::Session("ses_kid".into()))),
-            Some((PanelId::Now, Target::Run("wfr_1".into()))),
             Some((PanelId::Now, Target::Stem("nightly".into()))),
             Some((PanelId::Recent, Target::Session("ses_here".into()))),
             Some((PanelId::Recent, Target::Session("ses_far".into()))),
@@ -285,7 +275,7 @@ fn typing_a_character_goes_to_the_composer_and_hides_the_selection() -> Test {
 #[test]
 fn enter_on_a_session_row_opens_it_and_the_home_gives_way() -> Test {
     let mut state = start()?;
-    walk(&mut state, 5);
+    walk(&mut state, 4);
     assert_eq!(
         selected(&state),
         Some((PanelId::Recent, Target::Session("ses_here".into())))
@@ -308,23 +298,6 @@ fn enter_on_a_task_row_opens_its_session() -> Test {
     walk(&mut state, 2);
     update(&mut state, Msg::HomeOpen);
     assert_eq!(state.active_session(), Some("ses_kid"));
-    Ok(())
-}
-
-#[test]
-fn enter_on_a_run_row_opens_its_progress_view_in_the_workflows_overlay() -> Test {
-    let mut state = start()?;
-    walk(&mut state, 3);
-    let effects = update(&mut state, Msg::HomeOpen);
-    assert_eq!(state.overlays.top(), Some(Overlay::Workflows));
-    assert_eq!(
-        state.workflow.view().map(|v| v.run_id.as_str()),
-        Some("wfr_1")
-    );
-    assert!(effects.contains(&Effect::FetchWorkflow {
-        run_id: "wfr_1".into()
-    }));
-    assert!(state.home_visible(), "the home stays under the view");
     Ok(())
 }
 
@@ -371,7 +344,6 @@ fn slash_home_leaves_the_session_and_reads_the_home_once() -> Test {
             .iter()
             .any(|e| matches!(e, Effect::FetchActive { .. }))
     );
-    assert!(effects.contains(&Effect::FetchWorkflowRecent));
     assert!(effects.contains(&Effect::FetchStems));
     assert!(
         !effects

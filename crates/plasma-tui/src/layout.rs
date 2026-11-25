@@ -263,26 +263,6 @@ pub fn wrap_text(input: &str, width: u16, style: Style) -> Vec<Line<'static>> {
     lines
 }
 
-/// `wrap_text` with every whole-word `cascade` in its rainbow.
-pub fn wrap_cascade(input: &str, width: u16, style: Style, theme: Theme) -> Vec<Line<'static>> {
-    let text = expand_tabs(&sanitise(input));
-    let mut lines = Vec::new();
-    for logical in text.split('\n') {
-        if logical.is_empty() {
-            lines.push(Line::default());
-            continue;
-        }
-        lines.extend(wrap_spans(
-            &crate::cascade::spans(logical, style, theme),
-            width,
-        ));
-    }
-    if lines.is_empty() {
-        lines.push(Line::default());
-    }
-    lines
-}
-
 /// Clip one line to the width, ending it with the overflow marker. Used for
 /// code, which does not wrap.
 pub fn clip_line(line: Line<'static>, width: u16, theme: Theme) -> Line<'static> {

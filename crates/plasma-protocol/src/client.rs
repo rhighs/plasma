@@ -16,8 +16,7 @@ use crate::types::{
     ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest, ReferenceInfo,
     RetryResponse, ServerInfo, SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings,
     SkillSettingsPatch, StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, ToolsInfo,
-    VcsFileStatus, VcsInfo, VcsResponse, WorkflowDefinition, WorkflowDetail, WorkflowRun,
-    WorkflowScript, WorkflowStep,
+    VcsFileStatus, VcsInfo, VcsResponse,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -148,12 +147,6 @@ const TASK_REQUIRED: &[&str] = &[
     "background",
     "time",
 ];
-const WORKFLOW_REQUIRED: &[&str] = &["id", "sessionID", "workflow", "source", "status", "time"];
-const WORKFLOW_STEP_REQUIRED: &[&str] =
-    &["runID", "id", "kind", "title", "state", "attempt", "time"];
-const WORKFLOW_DETAIL_REQUIRED: &[&str] = &["run", "steps"];
-const WORKFLOW_DEFINITION_REQUIRED: &[&str] = &["name", "source"];
-const WORKFLOW_SOURCE_REQUIRED: &[&str] = &["script", "digest"];
 const VCS_FILE_REQUIRED: &[&str] = &["file", "additions", "deletions", "status"];
 const FS_ENTRY_REQUIRED: &[&str] = &["path", "type"];
 
@@ -646,150 +639,6 @@ operation!(
     200,
     SchemaCheck::Ref("Task.Info"),
     TASK_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_LIST,
-    "workflow.list",
-    Get,
-    "/api/session/{sessionID}/workflow",
-    Envelope,
-    200,
-    SchemaCheck::EnvelopeItems("Workflow.Run"),
-    WORKFLOW_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_RECENT,
-    "workflow.recent",
-    Get,
-    "/api/workflow",
-    Envelope,
-    200,
-    SchemaCheck::EnvelopeItems("Workflow.Run"),
-    WORKFLOW_REQUIRED,
-    &["sessionID", "limit"],
-    &[]
-);
-operation!(
-    WORKFLOW_DEFINITIONS,
-    "workflow.definition.list",
-    Get,
-    "/api/session/{sessionID}/workflow/definition",
-    Envelope,
-    200,
-    SchemaCheck::EnvelopeItems("Workflow.Definition"),
-    WORKFLOW_DEFINITION_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_SOURCE,
-    "workflow.definition.source",
-    Get,
-    "/api/session/{sessionID}/workflow/definition/{workflow}/source",
-    Json,
-    200,
-    SchemaCheck::Inline,
-    WORKFLOW_SOURCE_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_START,
-    "workflow.start",
-    Post,
-    "/api/session/{sessionID}/workflow",
-    Json,
-    200,
-    SchemaCheck::Ref("Workflow.Run"),
-    WORKFLOW_REQUIRED,
-    QUERY_NONE,
-    &["workflow"]
-);
-operation!(
-    WORKFLOW_SAVE,
-    "workflow.save",
-    Post,
-    "/api/workflow/{runID}/save",
-    Json,
-    200,
-    SchemaCheck::Ref("Workflow.Definition"),
-    WORKFLOW_DEFINITION_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_GET,
-    "workflow.get",
-    Get,
-    "/api/workflow/{runID}",
-    Json,
-    200,
-    SchemaCheck::Ref("Workflow.Detail"),
-    WORKFLOW_DETAIL_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_PAUSE,
-    "workflow.pause",
-    Post,
-    "/api/workflow/{runID}/pause",
-    Json,
-    200,
-    SchemaCheck::Ref("Workflow.Run"),
-    WORKFLOW_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_RESUME,
-    "workflow.resume",
-    Post,
-    "/api/workflow/{runID}/resume",
-    Json,
-    200,
-    SchemaCheck::Ref("Workflow.Run"),
-    WORKFLOW_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_RETRY,
-    "workflow.retry",
-    Post,
-    "/api/workflow/{runID}/retry",
-    Json,
-    200,
-    SchemaCheck::Ref("Workflow.Run"),
-    WORKFLOW_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_CANCEL,
-    "workflow.cancel",
-    Post,
-    "/api/workflow/{runID}/cancel",
-    Json,
-    200,
-    SchemaCheck::Ref("Workflow.Run"),
-    WORKFLOW_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    WORKFLOW_SKIP,
-    "workflow.skip",
-    Post,
-    "/api/workflow/{runID}/step/{stepID}/skip",
-    Json,
-    200,
-    SchemaCheck::Ref("Workflow.Step"),
-    WORKFLOW_STEP_REQUIRED,
     QUERY_NONE,
     &[]
 );
@@ -1392,18 +1241,6 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &TASK_GET,
     &TASK_CANCEL,
     &TASK_RESTART,
-    &WORKFLOW_LIST,
-    &WORKFLOW_RECENT,
-    &WORKFLOW_DEFINITIONS,
-    &WORKFLOW_SOURCE,
-    &WORKFLOW_START,
-    &WORKFLOW_SAVE,
-    &WORKFLOW_GET,
-    &WORKFLOW_PAUSE,
-    &WORKFLOW_RESUME,
-    &WORKFLOW_RETRY,
-    &WORKFLOW_CANCEL,
-    &WORKFLOW_SKIP,
     &VCS_STATUS,
     &FS_FIND,
     &SESSION_UPDATE,
@@ -2255,102 +2092,6 @@ impl Client {
         self.post_no_body(&TASK_RESTART, &path).await
     }
 
-    /// `GET /api/session/:sessionID/workflow`.
-    pub async fn workflows(&self, session_id: &str) -> Result<Vec<WorkflowRun>> {
-        let path = render_path(WORKFLOW_LIST.path, &[session_id]);
-        self.get::<DataEnvelope<Vec<WorkflowRun>>>(&WORKFLOW_LIST, &path, None)
-            .await
-            .map(|envelope| envelope.data)
-    }
-
-    /// `GET /api/workflow`, optionally limited to one session.
-    pub async fn recent_workflows(&self, query: &WorkflowRecentQuery) -> Result<Vec<WorkflowRun>> {
-        let limit = query.limit.map(|limit| limit.to_string());
-        let encoded = build_query([
-            parameter("sessionID", query.session_id.as_deref()),
-            parameter("limit", limit.as_deref()),
-        ]);
-        self.get::<DataEnvelope<Vec<WorkflowRun>>>(&WORKFLOW_RECENT, WORKFLOW_RECENT.path, encoded)
-            .await
-            .map(|envelope| envelope.data)
-    }
-
-    /// `GET /api/session/:sessionID/workflow/definition`.
-    pub async fn workflow_definitions(&self, session_id: &str) -> Result<Vec<WorkflowDefinition>> {
-        let path = render_path(WORKFLOW_DEFINITIONS.path, &[session_id]);
-        self.get::<DataEnvelope<Vec<WorkflowDefinition>>>(&WORKFLOW_DEFINITIONS, &path, None)
-            .await
-            .map(|envelope| envelope.data)
-    }
-
-    /// `GET /api/session/:sessionID/workflow/definition/:workflow/source`: the
-    /// script the server would run for a named workflow, read by the server.
-    pub async fn workflow_script(
-        &self,
-        session_id: &str,
-        workflow: &str,
-    ) -> Result<WorkflowScript> {
-        let path = render_path(WORKFLOW_SOURCE.path, &[session_id, workflow]);
-        self.get(&WORKFLOW_SOURCE, &path, None).await
-    }
-
-    /// `POST /api/session/:sessionID/workflow`.
-    pub async fn start_workflow(
-        &self,
-        session_id: &str,
-        request: &WorkflowStartRequest,
-    ) -> Result<WorkflowRun> {
-        let path = render_path(WORKFLOW_START.path, &[session_id]);
-        self.post(&WORKFLOW_START, &path, request).await
-    }
-
-    /// `POST /api/workflow/:runID/save`.
-    pub async fn save_workflow(
-        &self,
-        run_id: &str,
-        request: &WorkflowSaveRequest,
-    ) -> Result<WorkflowDefinition> {
-        let path = render_path(WORKFLOW_SAVE.path, &[run_id]);
-        self.post(&WORKFLOW_SAVE, &path, request).await
-    }
-
-    /// `GET /api/workflow/:runID`.
-    pub async fn workflow(&self, run_id: &str) -> Result<WorkflowDetail> {
-        let path = render_path(WORKFLOW_GET.path, &[run_id]);
-        self.get(&WORKFLOW_GET, &path, None).await
-    }
-
-    /// `POST /api/workflow/:runID/pause`.
-    pub async fn pause_workflow(&self, run_id: &str) -> Result<WorkflowRun> {
-        let path = render_path(WORKFLOW_PAUSE.path, &[run_id]);
-        self.post_no_body(&WORKFLOW_PAUSE, &path).await
-    }
-
-    /// `POST /api/workflow/:runID/resume`.
-    pub async fn resume_workflow(&self, run_id: &str) -> Result<WorkflowRun> {
-        let path = render_path(WORKFLOW_RESUME.path, &[run_id]);
-        self.post_no_body(&WORKFLOW_RESUME, &path).await
-    }
-
-    /// `POST /api/workflow/:runID/retry`.
-    pub async fn retry_workflow(&self, run_id: &str) -> Result<WorkflowRun> {
-        let path = render_path(WORKFLOW_RETRY.path, &[run_id]);
-        self.post_no_body(&WORKFLOW_RETRY, &path).await
-    }
-
-    /// `POST /api/workflow/:runID/cancel`.
-    pub async fn cancel_workflow(&self, run_id: &str) -> Result<WorkflowRun> {
-        let path = render_path(WORKFLOW_CANCEL.path, &[run_id]);
-        self.post_no_body(&WORKFLOW_CANCEL, &path).await
-    }
-
-    /// `POST /api/workflow/:runID/step/:stepID/skip`: stop one agent; its
-    /// `agent()` call resolves to null.
-    pub async fn skip_workflow_step(&self, run_id: &str, step_id: &str) -> Result<WorkflowStep> {
-        let path = render_path(WORKFLOW_SKIP.path, &[run_id, step_id]);
-        self.post_no_body(&WORKFLOW_SKIP, &path).await
-    }
-
     /// `GET /api/fs/find`: ranked paths under the location matching `query`,
     /// with the directory they are relative to.
     pub async fn find_files(
@@ -2879,45 +2620,6 @@ pub struct SessionListQuery {
     pub order: Option<Order>,
     pub archived: bool,
     pub tree: bool,
-}
-
-/// Optional filters for `workflow.recent`.
-#[derive(Debug, Clone, Default)]
-pub struct WorkflowRecentQuery {
-    pub session_id: Option<String>,
-    pub limit: Option<u32>,
-}
-
-/// The body of `workflow.start`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowStartRequest {
-    pub workflow: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input: Option<String>,
-    /// A JSON value takes precedence over `input`, even when explicitly null.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub args: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub script: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    /// The SHA-256 of the script the operator approved; the server refuses the
-    /// start when the definition's file no longer has it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub digest: Option<String>,
-}
-
-/// The body of `workflow.save`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowSaveRequest {
-    pub name: String,
-    /// `project` or `global`; the personal scope is the global directory.
-    pub scope: &'static str,
-    /// Legacy option; the native server does not support overwriting.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub overwrite: bool,
 }
 
 /// Optional filters for `session.message.list`.

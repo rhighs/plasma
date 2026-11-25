@@ -127,7 +127,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
         return AgentPanel::default();
     };
     let mut attached = HashMap::<&str, &TaskInfo>::new();
-    for task in state.workflow.tasks() {
+    for task in state.tasks.tasks() {
         if task.kind.as_deref() == Some("resumed")
             && visible(task)
             && let Some(id) = task.session_id.as_deref()
@@ -157,7 +157,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
                     .and_then(|session| session.parent_id.as_deref())
             })
             .or_else(|| {
-                state.workflow.tasks().find_map(|task| {
+                state.tasks.tasks().find_map(|task| {
                     (task.session_id.as_deref() == Some(root)
                         && task.kind.as_deref() != Some("resumed"))
                     .then_some(task.parent_id.as_str())
@@ -246,7 +246,7 @@ fn collect(
 ) {
     let started = |task: &TaskInfo| task.time.started.unwrap_or(task.time.created);
     let mut tasks: Vec<_> = state
-        .workflow
+        .tasks
         .tasks()
         .filter(|task| {
             task.parent_id == parent
@@ -323,8 +323,8 @@ fn task_usage(state: &AppState, task: &TaskInfo) -> (Option<u64>, Option<u64>) {
         return (None, None);
     };
     let snapshot = task.usage.as_ref();
-    let reported = snapshot.filter(|usage| plasma_tui_core::workflow::task_usage_reported(usage));
-    if let Some((step, output)) = state.workflow.step_usage(session_id) {
+    let reported = snapshot.filter(|usage| plasma_tui_core::tasks::task_usage_reported(usage));
+    if let Some((step, output)) = state.tasks.step_usage(session_id) {
         // Without a checkpoint the totals may overlap. Keep the larger
         // observed subtotal instead of adding them.
         let output = output
@@ -658,7 +658,7 @@ fn only_spawning_calls_are_running<'a>(
         }
         let since = tool.started.unwrap_or(tool.created);
         let mut children = state
-            .workflow
+            .tasks
             .tasks()
             .filter(|task| {
                 task.parent_id == session_id

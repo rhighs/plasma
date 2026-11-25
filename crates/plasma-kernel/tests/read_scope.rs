@@ -65,20 +65,6 @@ async fn task_queries_do_not_deserialize_unrelated_session_history() -> Test {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn workflow_listing_does_not_deserialize_unrelated_session_history() -> Test {
-    let linked = NewEvent {
-        id: "linked".into(),
-        aggregate_id: "parent".into(),
-        kind: kernel_kind::WORKFLOW_LINKED.into(),
-        version: 1,
-        data: json!({ "run_id": "run1" }),
-    };
-    let (_tmp, kernel) = kernel_with_corrupted_unrelated(vec![linked]).await?;
-    assert!(kernel.workflows("parent").await?.is_empty());
-    Ok(())
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn a_task_lookup_does_not_deserialize_other_tasks() -> Test {
     let tmp = tempfile::tempdir()?;
     let data = tmp.path().join("data");

@@ -185,8 +185,7 @@ pub enum TextRole {
     Info,
     /// Host resource measurements in the status bar.
     SystemStats,
-    /// A warning outcome, such as a workflow warning or a stream that is
-    /// reconnecting.
+    /// A warning outcome, such as a stream that is reconnecting.
     FeedbackWarning,
     /// A failure outcome, such as a failed command or a lost connection.
     FeedbackError,
@@ -199,24 +198,20 @@ pub enum TextRole {
     MatchCurrent,
     /// The frame of a summoned overlay.
     OverlayBorder,
-    /// The row under the pointer in a navigable list, with its pointer and
-    /// the item it opens, such as the selected phase or agent of a workflow.
+    /// The selected row of a navigable list.
     Selected,
     /// An actionable row under the mouse.
     Hover,
-    /// A surface's own name, such as a workflow's name over its phases.
+    /// A surface title.
     Title,
     /// Text plasma or an ACLP server added to the conversation on its own.
     Injection,
-    /// A structural phase colour, used only by the workflow progress table.
-    Phase(usize),
     ContextPartition(usize),
     Effort(u8),
 }
 
-/// The structural phase ramp. These hues never encode state; they only tell
-/// adjacent phases apart in the one workflow table.
-const PHASE_RAMP: [(u8, u8, u8); 6] = [
+/// Structural colours that distinguish the context partitions.
+const PARTITION_RAMP: [(u8, u8, u8); 6] = [
     (0x5b, 0x8d, 0xef),
     (0x4f, 0xb3, 0xbf),
     (0x8b, 0x7c, 0xf6),
@@ -269,9 +264,7 @@ impl TextRole {
             Self::Attention => (0x5f, 0xc8, 0xd8),
             Self::OverlayBorder => (0x8b, 0x90, 0x9c),
             Self::Selected | Self::Title | Self::ComposerCommand => (0x7a, 0xa7, 0xff),
-            Self::Phase(index) | Self::ContextPartition(index) => {
-                PHASE_RAMP[index % PHASE_RAMP.len()]
-            }
+            Self::ContextPartition(index) => PARTITION_RAMP[index % PARTITION_RAMP.len()],
             Self::Effort(level) => match level {
                 0 => (0x8b, 0x90, 0x9c),
                 1 => (0x6f, 0xd3, 0x9a),
@@ -284,7 +277,7 @@ impl TextRole {
     }
 
     /// The value for a light background: every state and feedback role
-    /// darkened to at least 4.5:1 on white. Structural phase hues read on both
+    /// darkened to at least 4.5:1 on white. Context partition hues read on both
     /// backgrounds and keep their value.
     pub fn light_rgb(self) -> (u8, u8, u8) {
         match self {
@@ -381,7 +374,7 @@ impl TextRole {
                 4 => Color::Yellow,
                 _ => Color::LightRed,
             },
-            Self::Phase(index) | Self::ContextPartition(index) => match index % PHASE_RAMP.len() {
+            Self::ContextPartition(index) => match index % PARTITION_RAMP.len() {
                 0 => Color::Blue,
                 1 => Color::Cyan,
                 2 => Color::Magenta,
@@ -640,28 +633,8 @@ impl Theme {
         }
     }
 
-    /// One letter of a rainbow word: the hue steps 45 degrees a letter and
-    /// cycles. Truecolor gets the hue itself, the other tiers its nearest
-    /// palette entry, and mono bold and underline.
-    pub fn rainbow(self, idx: usize) -> Style {
-        let hue = (idx % 8) as f32 * 45.0;
-        let (r, g, b) = hue_rgb(hue, if self.light { 0.6 } else { 1.0 });
-        match self.color {
-            ColorTier::Mono => Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-            ColorTier::TrueColor => Style::default().fg(Color::Rgb(r, g, b)),
-            ColorTier::Ansi256 => Style::default().fg(Color::Indexed(nearest_256(r, g, b))),
-            ColorTier::Ansi16 if self.light => Style::default().fg(on_light(nearest_16(r, g, b))),
-            ColorTier::Ansi16 => Style::default().fg(nearest_16(r, g, b)),
-        }
-    }
-
     pub fn user_style(self) -> Style {
         self.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
-    }
-
-    /// A phase's structural colour. Never used for a state.
-    pub fn phase_style(self, index: usize) -> Style {
-        self.style(TextRole::Phase(index))
     }
 
     pub fn partition_border(self) -> ratatui::symbols::border::Set<'static> {
@@ -727,59 +700,11 @@ impl Theme {
         }
     }
 
-    /// A settled success in a workflow's phases and agents.
-    pub fn tick(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "✔",
-            GlyphTier::Ascii => "+",
-        }
-    }
-
-    /// A failed, skipped or blocked workflow agent or phase.
-    pub fn heavy_cross(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "✘",
-            GlyphTier::Ascii => "x",
-        }
-    }
-
-    /// The selection pointer of the workflow view.
-    pub fn pointer(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "❯",
-            GlyphTier::Ascii => ">",
-        }
-    }
-
-    /// Running work: an agent, a tool call or a run.
-    pub fn dot(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "●",
-            GlyphTier::Ascii => "*",
-        }
-    }
-
     /// Work waiting for a slot, or stopped before it finished.
     pub fn dotted(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "◌",
             GlyphTier::Ascii => "o",
-        }
-    }
-
-    /// A run that is queued or paused.
-    pub fn ring(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "◯",
-            GlyphTier::Ascii => "o",
-        }
-    }
-
-    /// One cell of a workflow progress bar.
-    pub fn cell(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "⠿",
-            GlyphTier::Ascii => "#",
         }
     }
 
@@ -984,21 +909,6 @@ fn on_light(color: Color) -> Color {
         Color::DarkGray => Color::Gray,
         other => other,
     }
-}
-
-/// The colour of a hue in degrees at full saturation, scaled to `val`.
-fn hue_rgb(hue: f32, val: f32) -> (u8, u8, u8) {
-    let x = 1.0 - ((hue / 60.0) % 2.0 - 1.0).abs();
-    let (r, g, b) = match (hue / 60.0) as u8 {
-        0 => (1.0, x, 0.0),
-        1 => (x, 1.0, 0.0),
-        2 => (0.0, 1.0, x),
-        3 => (0.0, x, 1.0),
-        4 => (x, 0.0, 1.0),
-        _ => (1.0, 0.0, x),
-    };
-    let c = |v: f32| (v * val * 255.0).round() as u8;
-    (c(r), c(g), c(b))
 }
 
 /// Nearest xterm-256 index for an RGB triple.

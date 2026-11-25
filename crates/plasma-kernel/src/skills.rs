@@ -10,15 +10,10 @@ use serde_json::Value;
 use crate::agent::Def;
 use crate::skill::{self, Plugin, Skill, Vars};
 
-const BUILTIN: [(&str, &str); 3] = [
+const BUILTIN: [(&str, &str); 2] = [
     ("review", include_str!("builtin/review.md")),
     ("init", include_str!("builtin/init.md")),
-    (CASCADE, include_str!("builtin/cascade.md")),
 ];
-
-/// The workflow authoring reference. It stays out of every listing; a turn
-/// whose prompt says `cascade` may load it.
-pub const CASCADE: &str = "cascade";
 
 /// The longest description a listing keeps, in characters.
 const DESC_CAP: usize = 1536;
@@ -147,25 +142,15 @@ pub struct Index {
     stamps: Vec<(PathBuf, Stamp)>,
 }
 
-/// Which kinds of skill the model may load.
-#[derive(Clone, Copy)]
-pub struct Listing {
-    pub models: bool,
-    pub cascade: bool,
-}
-
 impl Index {
     /// The skill `name` invokes, by its name or an alias, ignoring case.
     pub fn find(&self, name: &str) -> Option<&Skill> {
         skill::find(&self.skills, name)
     }
 
-    /// The skills the model may load: those it may load by itself when
-    /// `load.models`, and the cascade reference when `load.cascade`.
-    pub fn loadable(&self, load: Listing) -> impl Iterator<Item = &Skill> {
-        self.skills
-            .iter()
-            .filter(move |s| (load.models && s.model) || (load.cascade && s.name == CASCADE))
+    /// Skills the model may load on its own.
+    pub fn loadable(&self) -> impl Iterator<Item = &Skill> {
+        self.skills.iter().filter(|s| s.model)
     }
 
     /// Whether nothing the scan read has changed since.

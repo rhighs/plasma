@@ -5,7 +5,7 @@ Every key and slash command the Rust TUI implements. This page is built from two
 - `crates/plasma-tui/src/keys.rs`: the default chords (`KeyMap::default`), the ids that rebind them (`BINDINGS`), and the fixed keys of each surface.
 - `crates/plasma-tui/keybind-manifest.json`: the committed keybind manifest. The `cheatsheet` tests in `crates/plasma-tui/tests/keys.rs` (`cargo test -p plasma-tui --test keys`) check this page against it.
 
-The manifest lists 257 ids, because keybinds written for earlier clients must still load. The Rust client binds 18 of them. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
+The manifest lists 250 ids, including ids from earlier clients. The Rust client binds 12 and reads `leader` as a sequence prefix. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
 
 ## Reading this page
 
@@ -16,7 +16,6 @@ The manifest lists 257 ids, because keybinds written for earlier clients must st
   ```toml
   [tui.keybinds]
   "session.list" = "ctrl+o"
-  "workflow.stop" = "x"
   "session.toggle.thinking" = "<leader>r"
   "model.list" = "none"
   ```
@@ -26,7 +25,6 @@ The manifest lists 257 ids, because keybinds written for earlier clients must st
   - `session.toggle.thinking` is the only id that accepts a `<leader>` sequence. `leader` (default `ctrl+x`) only sets the first key of that sequence.
   - `session.interrupt`, `session.page.up` and `session.page.down` take a plain key or a `ctrl+` chord.
   - The other global ids take one `ctrl+` chord. A plain key or a `<leader>` sequence for them parses but never fires.
-  - The workflow ids take a plain key or a `ctrl+` chord, active only inside the workflow surfaces.
 
 ## Rebindable keys
 
@@ -39,25 +37,18 @@ The manifest lists 257 ids, because keybinds written for earlier clients must st
 | `ctrl+t` | Models overlay | `model.list` | `<leader>m` |
 | `ctrl+p` | Commands overlay (palette) | `command.palette.show` | `ctrl+p` |
 | `ctrl+a` | Tasks overlay: children of this session (`/tasks`) | `agents.focus` | `<leader>o` |
-| `ctrl+w` | Workflows overlay: runs across sessions | `workflow.list` | `ctrl+w` |
 | `ctrl+g` | Help sheet | `help.show` | `f1` |
 | `ctrl+r` | Retry the newest rejected prompt | `session.retry` | `<leader>shift+r` |
 | `ctrl+o` | Expand every tool call in the transcript; again to fold them back. Fullscreen re-renders in place; in `--inline` it applies to calls not yet printed | `transcript.expand` | `none` |
 | `pageup` | Scroll the fullscreen transcript one page toward older output | `session.page.up` | `pageup,ctrl+alt+b` |
 | `pagedown` | Scroll the fullscreen transcript one page toward newer output | `session.page.down` | `pagedown,ctrl+alt+f` |
-| `p` | Pause or resume the run (progress view) | `workflow.pause` | `p` |
-| `s` | Stop the run (progress view) | `workflow.stop` | `s` |
-| `r` | Restart the selected agent (progress view) | `workflow.restart` | `r` |
-| `w` | Save the run's script (progress view) | `workflow.save` | `w` |
-| `f` | Cycle the status filter (progress view) | `workflow.filter` | `f` |
-| `a` | Saved approvals (progress view; in the workflow list only when rebound to a `ctrl` chord, or use `/approvals`) | `workflow.approvals` | `a` |
 | `ctrl+x` | First key of a `<leader>` sequence | `leader` | `ctrl+x` |
 
 `ctrl+m`, `ctrl+enter` and `shift+enter` send the same byte as `enter` in most terminals. Without the Kitty keyboard protocol (`terminal.kitty_keyboard`, probed at startup) they submit the draft, so no default uses them: the models overlay is `ctrl+t`, and `alt+enter` or `ctrl+j` inserts a newline everywhere.
 
 ## Global keys
 
-These keys are fixed. They apply when no popup, request, workflow surface or overlay is open.
+These keys are fixed. They apply when no popup, request or overlay is open.
 
 | Key | Action |
 |---|---|
@@ -98,17 +89,11 @@ A stop cancels the task on the server. The row reads from the task's own state: 
 |---|---|
 | `tab`, `↓` | Select the next row of the panels: Now, then Recent, then Stems. The first press selects the first row. |
 | `shift+tab`, `↑` | Select the previous row. The first press selects the last row. |
-| `enter` | Open the selected row: a session (a task row opens its agent's session), a workflow run's progress view, or the stem list on that stem. |
+| `enter` | Open the selected row: a session (a task row opens its agent's session) or the stem list on that stem. |
 | `esc` | Return to the conversation. |
 | any character | Type into the composer and return to the conversation. |
 
 With a draft, these keys edit it as usual. See [the home](tui-interfaces.md#home).
-
-## The cascade keyword
-
-The whole word `cascade`, in any case, draws as a rainbow, one hue per letter, in the composer as you type and in your prompt rows. It means the turn is opted in to model-written workflows (see [workflows](workflows.md#cascade)); `cascading` and `cascade_x` do not match. Truecolor uses a smooth hue ramp, 256 and 16 colours the nearest palette entries, and `NO_COLOR` bold and underline.
-
-A `workflow` tool call asks first: the ask lists the workflow's name, description, phases, path and script hash on their own rows. The call's row shows the run's name and id; a click on the row opens its progress view; `ctrl+w` and `/workflows` reach the same view (transcript rows have no keyboard selection). When the run ends or a restart pauses it, a one-row note follows, such as `cascade · review finished · 4/4 agents · $0.31`.
 
 ## Prompt delivery
 
@@ -164,7 +149,7 @@ A permission or form raised by a subagent of the active session appears here too
 
 ## Overlays
 
-Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings, approvals, the `/btw` answer and help:
+Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings, the `/btw` answer and help:
 
 | Key | Action |
 |---|---|
@@ -176,38 +161,6 @@ Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, th
 The `/search` view takes typed text as the query, `up` / `down` for the next and previous hit (they wrap), `pgup` / `pgdn` to scroll the hit, and `enter` to jump to it in fullscreen; `/return` goes back to where the jump started.
 
 The `/inspect` overlay uses `left` / `right` or `tab` / `shift+tab` to cycle tabs, `up` / `down` to scroll the active tab's rows, and `esc` to close.
-
-## Workflow surfaces
-
-Workflow list (`ctrl+w` or `/workflows`):
-
-| Key | Action |
-|---|---|
-| `enter` | Open a run's progress view, or launch the selected definition. |
-| `↑` `↓`, `pgup` `pgdn` | Move the selection. |
-| typing, `backspace` | Filter. Every letter goes to the filter; to stop a run, open it and press `s`. |
-| `esc` | Back. |
-
-Progress view:
-
-| Key | Action |
-|---|---|
-| `↑` `↓`, `k` `j` | Select a phase or an agent. On the agent detail, scroll it. |
-| `pgup` / `pgdn` | Move five rows, or scroll the agent detail ten rows. |
-| `enter` | Drill down: phase, then agent detail. On the agent detail, return to its phase. |
-| `p` | Pause, or resume a paused or waiting run. |
-| `s` | Stop the run. |
-| `r` | Restart the selected agent. |
-| `w` | Save the run's script. |
-| `f` | Cycle the filter: all, running, waiting, failed, done. |
-| `a` | Saved approvals. |
-| `esc` | Back one level. |
-
-Launch approval dialog: `o` once, `a` always, `d` deny, `esc` back. `↑` `↓`, `k` `j`, `pgup` `pgdn` scroll the phases and the whole script; the digest and the answers stay on the bottom row.
-
-Save dialog: type the name, `tab` switches between project and personal scope, `enter` saves, `esc` goes back.
-
-Saved approvals: `↑` `↓` or `k` `j` move, `x` or `d` revokes, `esc` goes back.
 
 ## Slash commands
 
@@ -280,13 +233,6 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/stem [new]` |  | client | Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, m sets the model, d deletes. |
 | `/aclp [add\|remove <name>\|enable\|disable\|test <name>\|recent]` |  | client | ACLP servers: a adds, d deletes, t tests, e toggles, enter shows what one did this session. |
 | `/connect [provider [key\|code]]` |  | client | Log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL. |
-
-### Workflows
-
-| Command | Key | Source | What it does |
-|---|---|---|---|
-| `/workflows` | `ctrl+w` | client | Workflow runs across sessions and launchable definitions. |
-| `/approvals` |  | client | Saved workflow launch approvals. |
 
 <!-- commands:end -->
 

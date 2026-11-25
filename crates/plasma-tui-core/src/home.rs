@@ -6,14 +6,12 @@
 
 use crate::app::AppState;
 use crate::msg::Effect;
-use crate::overlay::{self, Overlay, format_age, format_in, stem_state};
-use crate::update::{fetch_active, open_workflow, push_overlay, select_session};
-use crate::workflow::{PhaseStatus, RowState, elapsed_text};
-use plasma_protocol::{TaskStatus, WorkflowStatus};
+use crate::overlay::{Overlay, RowState, format_age, format_in, stem_state};
+use crate::update::{fetch_active, push_overlay, select_session};
+use plasma_protocol::TaskStatus;
 
 const NOW_SESSIONS: usize = 5;
 const NOW_TASKS: usize = 3;
-const NOW_RUNS: usize = 3;
 const NOW_STEMS: usize = 3;
 const RECENT: usize = 8;
 const STEMS: usize = 4;
@@ -29,7 +27,6 @@ pub enum PanelId {
 pub enum Kind {
     Session,
     Task,
-    Workflow,
     Stem,
 }
 
@@ -37,7 +34,6 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Session(String),
-    Run(String),
     Stem(String),
 }
 
@@ -129,12 +125,10 @@ pub fn home(state: &AppState) -> Home {
     let here = state.location.directory();
     let (sessions, running_ids) = running_sessions(state, now);
     let tasks = running_tasks(state, now);
-    let runs = live_runs(state, now);
     let stem_runs = running_stems(state, now);
-    let total = sessions.1 + tasks.1 + runs.1 + stem_runs.1;
+    let total = sessions.1 + tasks.1 + stem_runs.1;
     let mut rows = sessions.0;
     rows.extend(tasks.0);
-    rows.extend(runs.0);
     rows.extend(stem_runs.0);
     Home {
         now: Panel { rows, total },
@@ -161,16 +155,10 @@ fn running_sessions(state: &AppState, now: f64) -> ((Vec<Item>, usize), Vec<Stri
         if !running && asking == 0 {
             continue;
         }
-        let held = state
-            .workflow
-            .tasks()
-            .any(|t| t.parent_id == s.id && t.waiting_until.is_some_and(|until| until > now));
         let (label, row_state, warn) = if asking > 0 {
             ("needs you", RowState::Waiting, false)
         } else if s.retrying {
             ("retrying", RowState::Running, true)
-        } else if held {
-            ("waiting", RowState::Waiting, false)
         } else {
             ("working", RowState::Running, false)
         };
@@ -211,11 +199,10 @@ fn running_sessions(state: &AppState, now: f64) -> ((Vec<Item>, usize), Vec<Stri
 
 fn running_tasks(state: &AppState, now: f64) -> (Vec<Item>, usize) {
     let mut tasks: Vec<_> = state
-        .workflow
+        .tasks
         .tasks()
         .filter(|t| {
             matches!(t.status, TaskStatus::Running | TaskStatus::Waiting)
-                && t.workflow.is_none()
                 && t.kind.as_deref() != Some("resumed")
         })
         .collect();
@@ -242,55 +229,6 @@ fn running_tasks(state: &AppState, now: f64) -> (Vec<Item>, usize) {
                 label: label.to_string(),
                 warn: false,
                 when: vec![elapsed_text(now - t.time.started.unwrap_or(t.time.created))],
-            }
-        })
-        .collect();
-    (rows, total)
-}
-
-fn live_runs(state: &AppState, now: f64) -> (Vec<Item>, usize) {
-    let live: Vec<_> = state
-        .workflow
-        .runs()
-        .filter(|r| {
-            matches!(
-                r.status,
-                WorkflowStatus::Queued | WorkflowStatus::Running | WorkflowStatus::Waiting
-            )
-        })
-        .collect();
-    let total = live.len();
-    let rows = live
-        .into_iter()
-        .take(NOW_RUNS)
-        .map(|run| {
-            let proj = state.workflow.projection_for(&run.id);
-            let (done, all) = proj.totals();
-            let mut parts = Vec::new();
-            if let Some(phase) = proj
-                .phases
-                .iter()
-                .find(|p| p.status == PhaseStatus::Running)
-            {
-                parts.push(phase.title.clone());
-            }
-            if all > 0 {
-                parts.push(format!("{done}/{all} agents"));
-            }
-            let cost = proj.cost();
-            if cost > 0.0 {
-                parts.push(format!("${cost:.2}"));
-            }
-            parts.push(elapsed_text(proj.elapsed(now)));
-            let row_state = overlay::workflow_state(run.status);
-            Item {
-                kind: Kind::Workflow,
-                target: Some(Target::Run(run.id.clone())),
-                name: run.workflow.clone(),
-                state: row_state,
-                label: row_state.label().to_string(),
-                warn: false,
-                when: parts,
             }
         })
         .collect();
@@ -414,18 +352,13 @@ fn title(text: Option<&str>) -> String {
         .to_string()
 }
 
-/// The reads the home needs once, when it opens: who is running, the live
-/// runs and the stems. Events keep them current afterwards.
+/// Read active sessions and stems when the home opens. Events keep them current.
 pub fn effects(state: &mut AppState) -> Vec<Effect> {
     if !state.connection.is_connected() {
         return Vec::new();
     }
     state.catalog.stems.begin();
-    vec![
-        fetch_active(state),
-        Effect::FetchWorkflowRecent,
-        Effect::FetchStems,
-    ]
+    vec![fetch_active(state), Effect::FetchStems]
 }
 
 /// `/home`: leave the session and show the home.
@@ -483,11 +416,6 @@ pub(crate) fn open(state: &mut AppState) -> Vec<Effect> {
             }
             select_session(state, &id)
         }
-        Target::Run(id) => {
-            let mut effects = push_overlay(state, Overlay::Workflows);
-            effects.extend(open_workflow(state, id));
-            effects
-        }
         Target::Stem(name) => {
             let effects = push_overlay(state, Overlay::Stems);
             let at = state
@@ -503,4 +431,21 @@ pub(crate) fn open(state: &mut AppState) -> Vec<Effect> {
             effects
         }
     }
+}
+
+/// A compact elapsed time: `51s`, `3m43s`, `2h05m`, `1d03h`.
+fn elapsed_text(milliseconds: f64) -> String {
+    let seconds = (milliseconds.max(0.0) / 1000.0).floor() as u64;
+    if seconds < 60 {
+        return format!("{seconds}s");
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        return format!("{minutes}m{:02}s", seconds % 60);
+    }
+    let hours = minutes / 60;
+    if hours < 24 {
+        return format!("{hours}h{:02}m", minutes % 60);
+    }
+    format!("{}d{:02}h", hours / 24, hours % 24)
 }

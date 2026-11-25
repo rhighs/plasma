@@ -6,7 +6,7 @@
 //! request-body field or a required response field.
 
 use plasma_protocol::client::{
-    OPERATIONS, OperationSpec, ResponseKind, SESSION_MESSAGES, SchemaCheck, WORKFLOW_START,
+    OPERATIONS, OperationSpec, ResponseKind, SESSION_MESSAGES, SchemaCheck,
 };
 use plasma_protocol::location::{PARAMETER, PROPERTIES};
 use serde_json::{Map, Value};
@@ -337,28 +337,16 @@ fn the_operation_table_has_no_duplicates() {
     assert_eq!(paths.len(), OPERATIONS.len());
 }
 
-/// Workflow parity fields are optional on the wire, so the required-field check
-/// cannot see them. The client reads them anyway; their disappearance is drift.
+/// Optional task fields the client reads are not covered by the required-field check.
 #[test]
-fn optional_parity_fields_the_client_reads_stay_in_the_document() -> Test {
+fn optional_task_fields_the_client_reads_stay_in_the_document() -> Test {
     let document = document()?;
     for (schema, fields) in [
+        ("Task.Info", &["usage", "attempt"][..]),
         (
-            "Task.Info",
-            vec![
-                "usage",
-                "attempt",
-                "stalled",
-                "stallRestarted",
-                "waitingUntil",
-            ],
+            "Task.Usage",
+            &["cost", "tokens", "lastStepTokens", "lastStepSeq"],
         ),
-        ("Workflow.Run", vec!["waitingUntil", "projection"]),
-        (
-            "Workflow.Projection",
-            vec!["agents", "tokens", "projectedTokens"],
-        ),
-        ("Task.Usage", vec!["cost", "tokens"]),
     ] {
         let value = document
             .pointer(&format!("/components/schemas/{schema}"))
@@ -366,7 +354,7 @@ fn optional_parity_fields_the_client_reads_stay_in_the_document() -> Test {
         let properties = object_properties(value)
             .ok_or_else(|| format!("schema {schema} no longer declares properties"))?;
         for field in fields {
-            if !properties.contains_key(field) {
+            if !properties.contains_key(*field) {
                 return Err(format!("schema {schema} no longer declares {field}").into());
             }
         }
@@ -379,8 +367,6 @@ fn optional_parity_fields_the_client_reads_stay_in_the_document() -> Test {
 fn optional_request_fields_the_client_sends_stay_in_the_document() -> Test {
     let document = document()?;
     for (operation_id, fields) in [
-        ("workflow.start", vec!["script", "path", "input"]),
-        ("workflow.save", vec!["name", "scope"]),
         ("session.create", vec!["location", "agent", "model"]),
         ("session.prompt", vec!["files", "id"]),
         ("session.update", vec!["title", "metadata"]),
@@ -477,55 +463,6 @@ fn session_message_list_has_a_next_only_cursor() -> Test {
     assert_eq!(
         next["anyOf"],
         serde_json::json!([{"type": "string"}, {"type": "null"}])
-    );
-    Ok(())
-}
-
-/// Launch consent binds to the bytes that run only while the server accepts
-/// the approved digest on `workflow.start`.
-#[test]
-fn workflow_start_accepts_the_approved_digest() -> Test {
-    let document = document()?;
-    let method = method_entry(&document, &WORKFLOW_START).map_err(Box::<dyn Error>::from)?;
-    let schema = method
-        .pointer("/requestBody/content/application~1json/schema")
-        .ok_or("workflow.start lost its JSON request body")?;
-    let properties = object_properties(resolve(&document, schema))
-        .ok_or("workflow.start body no longer declares properties")?;
-    assert!(properties.contains_key("digest"), "{properties:?}");
-    Ok(())
-}
-
-#[test]
-fn workflow_start_args_are_optional_and_preserve_explicit_null() -> Test {
-    let document = document()?;
-    let method = method_entry(&document, &WORKFLOW_START).map_err(Box::<dyn Error>::from)?;
-    let schema = resolve(
-        &document,
-        &method["requestBody"]["content"]["application/json"]["schema"],
-    );
-    let properties = object_properties(schema).ok_or("workflow.start lost its properties")?;
-    assert!(properties.contains_key("args"));
-    assert!(
-        !schema["required"]
-            .as_array()
-            .ok_or("missing required list")?
-            .contains(&serde_json::json!("args"))
-    );
-
-    let mut request = plasma_protocol::WorkflowStartRequest {
-        workflow: "review".into(),
-        input: Some("fallback".into()),
-        args: None,
-        script: None,
-        path: None,
-        digest: None,
-    };
-    assert!(serde_json::to_value(&request)?.get("args").is_none());
-    request.args = Some(serde_json::Value::Null);
-    assert_eq!(
-        serde_json::to_value(&request)?.get("args"),
-        Some(&serde_json::Value::Null)
     );
     Ok(())
 }

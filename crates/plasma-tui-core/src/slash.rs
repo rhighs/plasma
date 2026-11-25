@@ -2,8 +2,7 @@
 //!
 //! Only a draft that starts with `/` reaches this module: `new` typed as a
 //! word is a prompt. A manifest name runs here; a name only the
-//! server lists runs on the server. A discovered workflow asks for approval;
-//! anything else stays a prompt.
+//! server lists runs on the server; anything else stays a prompt.
 
 use crate::app::{AppState, Notice};
 use crate::commands::{self, CommandSpec, Scope};
@@ -20,7 +19,6 @@ enum CommandTarget {
     Login,
     Builtin(&'static CommandSpec),
     Server,
-    Workflow,
 }
 
 fn command_target(state: &AppState, name: &str) -> Option<CommandTarget> {
@@ -32,12 +30,6 @@ fn command_target(state: &AppState, name: &str) -> Option<CommandTarget> {
         || is_known_skill(&state.catalog.skills.items, name)
     {
         Some(CommandTarget::Server)
-    } else if !state.stem_run()
-        && state
-            .active_session()
-            .is_some_and(|sid| state.workflow.definition(sid, name).is_some())
-    {
-        Some(CommandTarget::Workflow)
     } else {
         None
     }
@@ -97,20 +89,8 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
         }
         return Some(run(state, spec, &arguments));
     }
-    if matches!(target, CommandTarget::Server) {
-        state.composer.take_for_command();
-        return Some(server_command(state, name, arguments));
-    }
-    let session_id = state.active_session()?.to_string();
     state.composer.take_for_command();
-    state.notice = None;
-    let input = (!arguments.is_empty()).then_some(arguments);
-    Some(crate::update::launch_definition(
-        state,
-        &session_id,
-        &name,
-        input,
-    ))
+    Some(server_command(state, name, arguments))
 }
 
 /// The exact `command` input of the newest shell call in the session.
@@ -260,8 +240,6 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             .map(|session_id| vec![Effect::FetchDiff { session_id }])
             .unwrap_or_default(),
         "effort" => effort(state, arguments),
-        "workflows" => push_overlay(state, Overlay::Workflows),
-        "approvals" => push_overlay(state, Overlay::Approvals),
         "fast" => fast(state, arguments),
         "cd" => change_directory(state, arguments),
         _ => Vec::new(),
@@ -455,7 +433,6 @@ pub(crate) fn leave_session(state: &mut AppState) {
         state.scroll.reset();
         state.reading.clear();
         state.jump = None;
-        state.workflow.close_view();
         state.overlays.close(Overlay::Agents);
     }
 }

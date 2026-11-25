@@ -16,8 +16,7 @@ pub mod types;
 
 pub use client::{
     Client, MessageListQuery, Method, OPERATIONS, OperationSpec, Order, PromptRequest,
-    Registration, SchemaCheck, SessionListQuery, USERNAME, WorkflowRecentQuery,
-    WorkflowSaveRequest, WorkflowStartRequest, basic_authorization,
+    Registration, SchemaCheck, SessionListQuery, USERNAME, basic_authorization,
 };
 pub use client::{
     CommandRequest, Endpoint, PromptFile, PromptMention, ResponseKind, SessionCreateRequest,

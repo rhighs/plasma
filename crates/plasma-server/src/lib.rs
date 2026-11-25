@@ -4,7 +4,6 @@
 
 mod aclp;
 mod events;
-mod flows;
 mod login;
 mod mcp;
 mod mermaid;
@@ -501,7 +500,6 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         o if UNSUPPORTED.contains(&o) => {
             Err(missing(&format!("{o} is not available in this build")))
         }
-        o if o.starts_with("workflow.") => flows::handle(app, o, p, q, body).await,
         o if o.starts_with("aclp.") => aclp::handle(app, o, p, &dir(), body).await,
         o @ ("mcp.list"
         | "mcp.server.get"
@@ -1195,12 +1193,10 @@ impl Sink {
     }
 }
 
-/// What one event stream carries between reads: how events become frames,
-/// the workflow runs it has folded and the newest cursor it sent.
+/// The event translator and the newest cursor the stream sent.
 #[derive(Default)]
 struct Stream {
     tr: Translator,
-    runs: Runs,
     last: i64,
 }
 
@@ -1250,14 +1246,12 @@ impl Stream {
             Ok(Tail::Events(evs)) => evs,
             Ok(Tail::Reset { floor, head }) => {
                 self.last = head;
-                self.runs.clear();
                 return (vec![reset_frame(floor, head)], false);
             }
             Err(_) => {
                 let head = r.head().unwrap_or(self.last);
                 let floor = self.last;
                 self.last = head.max(self.last);
-                self.runs.clear();
                 return (vec![reset_frame(floor, head)], false);
             }
         };
@@ -1277,62 +1271,15 @@ impl Stream {
 
     /// The frames of one durable event; `None` when a read it needed failed.
     fn durable(&mut self, r: &Reader, e: &plasma_store::Event) -> Option<Vec<Bytes>> {
-        let mut frames: Vec<Bytes> = self
-            .tr
-            .with_input(r, e)
-            .ok()?
-            .iter()
-            .map(|o| line(o.seq, &o.json))
-            .collect();
-        frames.extend(workflow_frames(r, &mut self.runs, e));
-        Some(frames)
-    }
-}
-
-/// Running runs this stream has folded, keyed by run ID.
-type Runs = HashMap<String, plasma_workflow::Detail>;
-
-/// A workflow event is folded with its run's history, so a client gets whole
-/// run and step snapshots. A running run's view is kept and advanced one
-/// event at a time; any other run is folded again from the store, up to this
-/// event, when it next changes. Only the last frame carries the event's
-/// cursor, so a client resuming from it has seen every frame of the event.
-fn workflow_frames(r: &Reader, runs: &mut Runs, e: &plasma_store::Event) -> Vec<Bytes> {
-    if !e.kind.starts_with("workflow.") {
-        return Vec::new();
-    }
-    let d = match runs.remove(&e.aggregate_id) {
-        Some(mut d) => {
-            d.apply(e);
-            d
-        }
-        None => {
-            let history: Vec<_> = r
-                .aggregate(&e.aggregate_id)
-                .unwrap_or_default()
+        Some(
+            self.tr
+                .with_input(r, e)
+                .ok()?
                 .into_iter()
-                .filter(|h| h.stream_seq <= e.stream_seq)
-                .collect();
-            let Some(d) = plasma_workflow::fold(&history) else {
-                return Vec::new();
-            };
-            d
-        }
-    };
-    let ups = flows::updates(e, &d);
-    let n = ups.len();
-    let frames = ups
-        .into_iter()
-        .enumerate()
-        .map(|(i, (t, data))| {
-            let v = events::envelope(&format!("{}:w{i}", e.id), t, e.created, data, Some(e));
-            line((i + 1 == n).then_some(e.stream_seq), &v)
-        })
-        .collect();
-    if d.run.status == plasma_workflow::Status::Running {
-        runs.insert(e.aggregate_id.clone(), d);
+                .map(|o| line(o.seq, &o.json))
+                .collect(),
+        )
     }
-    frames
 }
 
 fn line(seq: Option<i64>, v: &Value) -> Bytes {
@@ -1851,7 +1798,6 @@ mod tests {
         let src = [
             include_str!("lib.rs"),
             include_str!("aclp.rs"),
-            include_str!("flows.rs"),
             include_str!("login.rs"),
             include_str!("mcp.rs"),
             include_str!("skills.rs"),

@@ -1,11 +1,8 @@
-//! `state.toml`: launch consent and client preferences, always written with
+//! `state.toml`: client preferences, always written with
 //! mode 0600. `config.toml` stays read-only: anything the client must
 //! remember lives here instead.
-//!
-//! The core decides what an approval means; this module only loads and stores
-//! the map, so a replay never depends on the filesystem.
 
-use plasma_tui_core::{Approvals, Settings};
+use plasma_tui_core::Settings;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 #[cfg(unix)]
@@ -34,8 +31,6 @@ struct StateFile {
     #[serde(default = "version")]
     version: u32,
     #[serde(default)]
-    approvals: Approvals,
-    #[serde(default)]
     preferences: Preferences,
 }
 
@@ -47,7 +42,6 @@ impl Default for StateFile {
     fn default() -> Self {
         Self {
             version: version(),
-            approvals: Approvals::default(),
             preferences: Preferences::default(),
         }
     }
@@ -58,18 +52,6 @@ impl Default for StateFile {
 pub fn path() -> Option<PathBuf> {
     crate::config::data_root("XDG_STATE_HOME", ".local/state")
         .map(|root| root.join("plasma").join("state.toml"))
-}
-
-/// Read the consent map. A missing or unreadable file yields defaults: a
-/// client that cannot read its own state still starts, and asks again.
-pub fn load() -> Approvals {
-    path().map_or_else(Approvals::default, |path| {
-        load_from(&path).unwrap_or_default()
-    })
-}
-
-pub fn load_from(path: &Path) -> Result<Approvals, String> {
-    Ok(read_document(path)?.approvals)
 }
 
 /// Read the preferences. A missing file yields defaults.
@@ -83,25 +65,13 @@ pub fn load_preferences_from(path: &Path) -> Result<Preferences, String> {
     Ok(read_document(path)?.preferences)
 }
 
-/// Write the consent map atomically with mode 0600, preserving preferences.
-pub fn save(approvals: &Approvals) -> Result<(), String> {
-    let path = path().ok_or_else(|| "no state directory is known".to_string())?;
-    save_to(&path, approvals)
-}
-
-pub fn save_to(path: &Path, approvals: &Approvals) -> Result<(), String> {
-    let mut document = read_document(path).unwrap_or_default();
-    document.approvals = approvals.clone();
-    write_document(path, &document)
-}
-
 pub fn save_preferences_to(path: &Path, preferences: &Preferences) -> Result<(), String> {
     let mut document = read_document(path).unwrap_or_default();
     document.preferences = preferences.clone();
     write_document(path, &document)
 }
 
-/// Write the settings, preserving every other preference and the approvals.
+/// Write the settings, preserving every other preference.
 pub fn save_settings(settings: &Settings) -> Result<(), String> {
     let path = path().ok_or_else(|| "no state directory is known".to_string())?;
     save_settings_to(&path, settings)

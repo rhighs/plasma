@@ -23,17 +23,15 @@ pub enum Group {
     Conversation,
     Model,
     Tools,
-    Workflow,
 }
 
 impl Group {
-    pub const ALL: [Group; 6] = [
+    pub const ALL: [Group; 5] = [
         Group::App,
         Group::Session,
         Group::Conversation,
         Group::Model,
         Group::Tools,
-        Group::Workflow,
     ];
 
     pub fn label(self) -> &'static str {
@@ -43,7 +41,6 @@ impl Group {
             Self::Conversation => "conversation",
             Self::Model => "model",
             Self::Tools => "tools and integrations",
-            Self::Workflow => "workflows",
         }
     }
 }
@@ -361,22 +358,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         Group::Tools,
         "[provider [key|code]]",
         "log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL",
-    ),
-    bound(
-        client(
-            "workflows",
-            Group::Workflow,
-            "",
-            "workflow runs across sessions and launchable definitions",
-        ),
-        "workflow.list",
-        "ctrl+w",
-    ),
-    client(
-        "approvals",
-        Group::Workflow,
-        "",
-        "saved workflow launch approvals",
     ),
 ];
 

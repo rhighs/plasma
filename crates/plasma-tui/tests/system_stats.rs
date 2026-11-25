@@ -190,7 +190,7 @@ fn long_directory_is_shortened_instead_of_displacing_all_stats() {
 }
 
 #[test]
-fn stats_do_not_displace_connection_or_workflow_status() {
+fn stats_do_not_displace_connection_or_subagent_status() {
     let goal = GoalFooter {
         text: "finish the release".into(),
         state: GoalState::Active,

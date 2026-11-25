@@ -33,8 +33,6 @@ mod task;
 mod turn;
 mod warm;
 pub mod wording;
-mod workflow;
-mod workflow_tool;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -121,7 +119,6 @@ pub mod kind {
     pub const RESOURCES: &str = "resources.updated";
     pub const RESOURCES_NOTED: &str = "resources.noted";
     pub const TASK_UPDATED: &str = "task.updated";
-    pub const WORKFLOW_LINKED: &str = "session.workflow.linked";
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -356,7 +353,6 @@ struct Inner {
     notes: Mutex<HashMap<String, notify::Notes>>,
     resources: Mutex<resources::State>,
     resource_low: AtomicBool,
-    workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
@@ -392,11 +388,6 @@ struct Run {
     grants: Vec<Rule>,
     /// The model a skill chose for the turn.
     model: Option<String>,
-    /// The turn's prompt opted in to the `workflow` tool.
-    cascade: bool,
-    /// The opt-in came from the user's own prompt, so the turn's first
-    /// request tells the model.
-    cascade_note: bool,
     /// Cancels the idle cache-warming pings.
     warm: Option<CancellationToken>,
     suggestion: Option<CancellationToken>,
@@ -444,8 +435,6 @@ struct Job {
     /// `/name args`: the skill expands into a message of its own when the
     /// turn starts.
     command: Option<Invocation>,
-    /// The prompt names `cascade`: its turn may start workflows.
-    cascade: bool,
     done: Option<oneshot::Sender<Result<()>>>,
 }
 
@@ -526,7 +515,6 @@ impl Kernel {
         let resume = task::recover(&mut store)?;
         let resumed: HashSet<String> = resume.iter().map(|t| t.session_id.clone()).collect();
         let mut queued = recover(&mut store, &resumed)?;
-        workflow::recover(&mut store)?;
         queued.extend(notify::recover(&mut store)?);
         let read = store.reader()?;
         let head = Arc::new(AtomicI64::new(read.head()?));
@@ -594,7 +582,6 @@ impl Kernel {
                 notes: Mutex::new(HashMap::new()),
                 resources: Mutex::default(),
                 resource_low: AtomicBool::new(false),
-                workflows: Mutex::new(HashMap::new()),
                 stem_seen: Mutex::new(HashMap::new()),
             }),
         };
@@ -849,7 +836,6 @@ impl Kernel {
         if let Some(t) = task {
             let _ = t.await;
         }
-        self.drop_worktrees(sid).await;
         let deleted = self
             .append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
             .await;
@@ -1114,14 +1100,6 @@ impl Kernel {
         {
             return Err(Error::QueueFull(sid.to_owned()));
         }
-        job.cascade = job.cascade
-            || (job.synthetic.is_none()
-                && job.command.is_none()
-                && s.parent_id.is_none()
-                && workflow_tool::opts_in(text));
-        if job.cascade {
-            job.steer = false;
-        }
         let intent = if job.steer { "steer" } else { "queue" };
         if job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none() {
             self.warm_index(Path::new(&s.directory)).await;
@@ -1135,9 +1113,6 @@ impl Kernel {
         });
         if let Some(c) = &job.command {
             data["command"] = json!({ "name": c.name, "args": c.args });
-        }
-        if job.cascade {
-            data["cascade"] = json!(true);
         }
         if let Some(s) = &job.synthetic {
             data["synthetic"] = json!(true);
@@ -2137,7 +2112,6 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     command: e.data.get("command").and_then(invocation),
-                    cascade: e.data.get("cascade") == Some(&json!(true)),
                     synthetic: (e.data.get("synthetic") == Some(&json!(true))).then(|| Synthetic {
                         description: e
                             .data

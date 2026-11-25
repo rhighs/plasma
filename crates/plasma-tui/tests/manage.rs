@@ -213,7 +213,7 @@ fn inspect_overview_shows_session_totals_and_connections() -> R {
         state.composer.editor_mut().insert_char(ch);
     }
     let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-    let context = plasma_tui::runtime::key_context(&state, false, Default::default());
+    let context = plasma_tui::runtime::key_context(&state, false);
     assert_eq!(keys.dispatch(enter, &map, &context), Some(Action::Submit));
     update(&mut state, Msg::SubmitPrompt);
     assert_eq!(state.overlays.top(), Some(Overlay::Inspect));

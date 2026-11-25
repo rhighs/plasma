@@ -22,8 +22,8 @@ use crate::sanitise::sanitise;
 use crate::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
-    AppState, Block, BlockId, BlockKind, HookEffect, HookNote, ToolCall, ToolRunBlock, ToolStatus,
-    WorkflowState,
+    AppState, Block, BlockId, BlockKind, HookEffect, HookNote, TaskState, ToolCall, ToolRunBlock,
+    ToolStatus,
 };
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -149,15 +149,11 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
             )
         })
         .collect();
-    for task in state
-        .workflow
-        .tasks()
-        .filter(|task| task.parent_id == active)
-    {
+    for task in state.tasks.tasks().filter(|task| task.parent_id == active) {
         let Some(session_id) = &task.session_id else {
             continue;
         };
-        let usage = state.workflow.usage(session_id);
+        let usage = state.tasks.usage(session_id);
         let running = matches!(task.status, TaskStatus::Running | TaskStatus::Waiting);
         // The task settles with the child, while a summary only refreshes on
         // the next session read, so the task decides whether it still runs.
@@ -182,24 +178,10 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
     rows
 }
 
-/// The run a `workflow` call started, by call id: a click on its row opens
-/// the run's progress view.
-pub fn workflow_run_of_call(state: &AppState, call_id: &str) -> Option<String> {
-    let blocks = state.blocks();
-    let call = blocks.iter().find_map(|block| match &block.kind {
-        BlockKind::ToolRun(run) => run
-            .calls
-            .iter()
-            .find(|call| call.id == call_id && call.name == "workflow"),
-        _ => None,
-    })?;
-    plasma_tui_core::transcript::workflow_run(call.output.as_deref()?).map(|(_, id)| id)
-}
-
 /// The child session enter should open: a subagent waiting on a permission
 /// or question, then the newest subagent block, then the newest child session.
 pub fn newest_child(state: &AppState) -> Option<String> {
-    let blocks = subagents(&state.workflow, state.active_session());
+    let blocks = subagents(&state.tasks, state.active_session());
     blocks
         .iter()
         .rev()
@@ -219,13 +201,13 @@ pub fn newest_child(state: &AppState) -> Option<String> {
 }
 
 /// Project the active session's tasks into inline subagent blocks. It takes
-/// the workflow state rather than the whole `AppState`, so the blocks can stay
+/// the task state rather than the whole `AppState`, so the blocks can stay
 /// borrowed while the caller moves the scroll position.
-pub fn subagents<'a>(workflow: &'a WorkflowState, active: Option<&str>) -> Vec<SubagentBlock<'a>> {
+pub fn subagents<'a>(tasks: &'a TaskState, active: Option<&str>) -> Vec<SubagentBlock<'a>> {
     let Some(active) = active else {
         return Vec::new();
     };
-    let mut tasks: Vec<&TaskInfo> = workflow
+    let mut tasks: Vec<&TaskInfo> = tasks
         .tasks()
         .filter(|task| task.parent_id == active && task.kind.as_deref() != Some("shell"))
         .collect();
@@ -302,7 +284,7 @@ impl Item<'_> {
 /// The session's blocks with each subagent placed right after the tool run
 /// that spawned it, so a re-emit keeps the original order. The spawning run is
 /// the newest spawning-tool run that started before the task. A subagent
-/// without one, such as a workflow step or one spawned before the retained
+/// without one, such as one spawned before the retained
 /// window, stays in agent details rather than under an unrelated run or below
 /// newer conversation.
 ///
@@ -1052,10 +1034,9 @@ impl Renderer {
             _ => theme.arrow(),
         };
         let mut head = vec![Span::styled(format!("{glyph} "), theme.style(tone))];
-        head.extend(crate::cascade::spans(
-            &scrub(&one_line(text)).replace('\u{b7}', theme.separator()),
+        head.push(Span::styled(
+            scrub(&one_line(text)).replace('\u{b7}', theme.separator()),
             theme.style(TextRole::Dim),
-            theme,
         ));
         let mut lines = vec![clip_line(Line::from(head), width, theme)];
         if self.expand_all || self.open_items.contains(&block.id) {
@@ -1294,8 +1275,7 @@ impl Renderer {
         let available = width
             .min(PROSE_WIDTH)
             .saturating_sub(u16::try_from(crate::layout::measure(&mark)).unwrap_or(2));
-        let mut lines =
-            crate::layout::wrap_cascade(text, available, self.theme.user_style(), self.theme);
+        let mut lines = wrap_text(text, available, self.theme.user_style());
         if let Some(first) = lines.first_mut() {
             let mut spans = vec![Span::styled(mark, self.theme.style(TextRole::Faint))];
             spans.append(&mut first.spans);
@@ -2096,16 +2076,7 @@ fn exit_code(output: &str) -> (&str, Option<&str>) {
 fn shows_output(name: &str) -> bool {
     !matches!(
         name,
-        "read"
-            | "write"
-            | "edit"
-            | "patch"
-            | "agent"
-            | "subagent"
-            | "task"
-            | "question"
-            | "skill"
-            | "workflow"
+        "read" | "write" | "edit" | "patch" | "agent" | "subagent" | "task" | "question" | "skill"
     )
 }
 
@@ -2315,7 +2286,7 @@ pub fn plain_text(state: &AppState, compact: bool, now: f64) -> Vec<String> {
     let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Ascii));
     renderer.set_compact(compact);
     let blocks = state.blocks();
-    let subagents = subagents(&state.workflow, state.active_session());
+    let subagents = subagents(&state.tasks, state.active_session());
     let mut out: Vec<String> = Vec::new();
     for item in sequence(&blocks, &subagents) {
         if !out.is_empty() {

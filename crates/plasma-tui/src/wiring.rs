@@ -8,8 +8,7 @@
 use plasma_protocol::client::{
     ACLP_LIST, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_IMPORT_LIST, MCP_LIST,
     MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, SKILL_LIST, STEM_LIST,
-    SessionCreateRequest, SessionListQuery, SessionUpdate, WorkflowRecentQuery,
-    WorkflowSaveRequest, WorkflowStartRequest,
+    SessionCreateRequest, SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::sse::{EventClient, EventSource};
 use plasma_protocol::{AttemptStatus, Endpoint, LocationQuery, USERNAME, supported};
@@ -550,113 +549,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                     tasks,
                 })
         }
-        Effect::FetchWorkflows { session_id } => client.workflows(&session_id).await.map_or_else(
-            |error| Msg::CatalogFailed {
-                part: CatalogPart::Workflows,
-                error: error.to_string(),
-            },
-            |runs| Msg::WorkflowsLoaded { session_id, runs },
-        ),
-        Effect::FetchWorkflowRecent => client
-            .recent_workflows(&WorkflowRecentQuery {
-                session_id: None,
-                limit: Some(20),
-            })
-            .await
-            .map_or_else(
-                |error| Msg::CatalogFailed {
-                    part: CatalogPart::Workflows,
-                    error: error.to_string(),
-                },
-                Msg::WorkflowRecentLoaded,
-            ),
-        Effect::FetchWorkflowDefinitions { session_id } => {
-            client.workflow_definitions(&session_id).await.map_or_else(
-                |error| Msg::CatalogFailed {
-                    part: CatalogPart::Workflows,
-                    error: error.to_string(),
-                },
-                |definitions| Msg::WorkflowDefinitionsLoaded {
-                    session_id,
-                    definitions,
-                },
-            )
-        }
-        Effect::ReadWorkflowScript {
-            session_id,
-            workflow,
-            input,
-        } => match client.workflow_script(&session_id, &workflow).await {
-            Ok(source) => Msg::WorkflowScriptLoaded {
-                session_id,
-                workflow,
-                input,
-                script: source.script,
-            },
-            Err(error) => Msg::WorkflowScriptFailed {
-                session_id,
-                workflow,
-                input,
-                message: error.to_string(),
-            },
-        },
-        Effect::StartWorkflow {
-            session_id,
-            workflow,
-            input,
-            digest,
-        } => client
-            .start_workflow(
-                &session_id,
-                &WorkflowStartRequest {
-                    workflow,
-                    input,
-                    args: None,
-                    script: None,
-                    path: None,
-                    digest,
-                },
-            )
-            .await
-            .map_or_else(
-                |error| Msg::WorkflowActionFailed {
-                    message: error.to_string(),
-                },
-                |run| Msg::WorkflowStarted(Box::new(run)),
-            ),
-        Effect::PauseWorkflow { run_id } => client.pause_workflow(&run_id).await.map_or_else(
-            |error| Msg::WorkflowActionFailed {
-                message: error.to_string(),
-            },
-            |_| Msg::ActionCompleted,
-        ),
-        Effect::ResumeWorkflow { run_id } => client.resume_workflow(&run_id).await.map_or_else(
-            |error| Msg::WorkflowActionFailed {
-                message: error.to_string(),
-            },
-            |_| Msg::ActionCompleted,
-        ),
-        Effect::CancelWorkflow { run_id } => client.cancel_workflow(&run_id).await.map_or_else(
-            |error| Msg::WorkflowActionFailed {
-                message: error.to_string(),
-            },
-            |_| Msg::ActionCompleted,
-        ),
-        Effect::SkipWorkflowStep { run_id, step_id } => client
-            .skip_workflow_step(&run_id, &step_id)
-            .await
-            .map_or_else(
-                |error| Msg::WorkflowActionFailed {
-                    message: error.to_string(),
-                },
-                |_| Msg::ActionCompleted,
-            ),
-        Effect::RestartTask { task_id } => client.restart_task(&task_id).await.map_or_else(
-            |error| Msg::WorkflowActionFailed {
-                message: error.to_string(),
-            },
-            |_| Msg::ActionCompleted,
-        ),
         Effect::CancelTasks { task_ids } => {
             let mut first = None;
             for task_id in task_ids {
@@ -666,34 +558,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             }
             first.map_or(Msg::ActionCompleted, failed)
         }
-        Effect::SaveWorkflow {
-            run_id,
-            name,
-            scope,
-        } => client
-            .save_workflow(
-                &run_id,
-                &WorkflowSaveRequest {
-                    name,
-                    scope: scope.wire(),
-                    overwrite: false,
-                },
-            )
-            .await
-            .map_or_else(
-                |error| Msg::WorkflowActionFailed {
-                    message: error.to_string(),
-                },
-                |definition| Msg::WorkflowSaved(Box::new(definition)),
-            ),
-        Effect::PersistApprovals(approvals) => crate::state::save(&approvals).map_or_else(
-            |message| Msg::WorkflowActionFailed { message },
-            |()| Msg::ActionCompleted,
-        ),
-        Effect::FetchWorkflow { run_id } => client
-            .workflow(&run_id)
-            .await
-            .map_or_else(read_failed, |detail| Msg::WorkflowLoaded(Box::new(detail))),
         Effect::FetchLocation => client
             .location(location)
             .await
@@ -1368,8 +1232,6 @@ pub fn coalesce_key(effect: &Effect) -> Option<String> {
     match effect {
         Effect::FetchModels => Some("models".to_owned()),
         Effect::FetchTasks { session_id } => Some(format!("tasks:{session_id}")),
-        Effect::FetchWorkflows { session_id } => Some(format!("workflows:{session_id}")),
-        Effect::FetchWorkflow { run_id } => Some(format!("workflow:{run_id}")),
         _ => None,
     }
 }
@@ -1396,11 +1258,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchForms { .. }
             | Effect::FetchQuestions
             | Effect::FetchTasks { .. }
-            | Effect::FetchWorkflows { .. }
-            | Effect::FetchWorkflowRecent
-            | Effect::FetchWorkflowDefinitions { .. }
-            | Effect::ReadWorkflowScript { .. }
-            | Effect::FetchWorkflow { .. }
             | Effect::FetchLocation
             | Effect::FetchModelSelection
             | Effect::FetchConfig

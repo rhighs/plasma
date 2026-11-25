@@ -244,7 +244,6 @@ impl Kernel {
             result: None,
             error: None,
             call_id: None,
-            workflow: false,
             log: Some(log.to_string_lossy().into_owned()),
             created: at,
             updated: at,

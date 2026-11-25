@@ -1,8 +1,8 @@
-//! Reconnect: frozen timers, one notice, cleared live line and refetch.
+//! Reconnect: frozen timers, connection notices, and refetch.
 
 mod common;
 
-use common::{Test, event, fixture_events, form, permission, ready, send, session_info};
+use common::{Test, event, form, permission, ready, send, session_info};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
     AppState, BlockKind, CONNECTION_LOST, ConnectionStatus, Effect, MessageKind, Msg, SERVER_GONE,
@@ -19,18 +19,6 @@ fn notices(state: &AppState) -> usize {
             matches!(&message.kind, MessageKind::Notice { text } if text == CONNECTION_LOST)
         })
         .count()
-}
-
-fn replay_workflow(state: &mut AppState) -> Test {
-    for event in fixture_events("workflow.jsonl")? {
-        if event.event_type == "workflow.run.updated"
-            || event.event_type == "workflow.step.updated"
-            || event.event_type == "task.updated"
-        {
-            send(state, event);
-        }
-    }
-    Ok(())
 }
 
 #[test]
@@ -52,7 +40,7 @@ fn reconnect_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
         )?,
     );
     assert_eq!(
-        state.workflow.task("tsk_resume").map(|task| task.status),
+        state.tasks.task("tsk_resume").map(|task| task.status),
         Some(TaskStatus::Pending)
     );
     update(
@@ -88,7 +76,7 @@ fn reconnect_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
             },
         );
         let visible = state
-            .workflow
+            .tasks
             .task("tsk_resume")
             .ok_or("missing resumed task")?;
         assert_eq!(visible.status, TaskStatus::Blocked);
@@ -149,7 +137,7 @@ fn reset_in_a_nested_child_refreshes_ancestor_task_lists() -> Test {
     sibling.time.updated = 2_000.0;
     tasks_loaded(&mut state, "ses_1", vec![branch, sibling]);
     assert_eq!(
-        state.workflow.task("tsk_sibling").map(|task| task.status),
+        state.tasks.task("tsk_sibling").map(|task| task.status),
         Some(TaskStatus::Completed)
     );
     assert_eq!(state.active_session(), Some("ses_child"));
@@ -722,10 +710,8 @@ fn a_task_read_that_discovers_detach_restores_original_ancestry() -> Test {
 }
 
 #[test]
-fn reconnect_freezes_timers_clears_live_and_refetches() -> Test {
+fn reconnect_freezes_timers_and_refetches() -> Test {
     let mut state = ready();
-    replay_workflow(&mut state)?;
-    assert!(state.workflow.live().is_some());
     update(&mut state, Msg::Tick { now: 6000.0 });
     let before = state.elapsed_ms(1000.0);
     assert_eq!(before, 5000.0);
@@ -738,7 +724,6 @@ fn reconnect_freezes_timers_clears_live_and_refetches() -> Test {
             error: Some("stream closed".to_string()),
         },
     );
-    assert!(state.workflow.live().is_none());
     assert_eq!(state.connection.frozen_at(), Some(6000.0));
     assert_eq!(notices(&state), 1);
 
@@ -788,12 +773,6 @@ fn reconnect_freezes_timers_clears_live_and_refetches() -> Test {
             },
             Effect::FetchTasks {
                 session_id: "ses_1".to_string()
-            },
-            Effect::FetchWorkflowDefinitions {
-                session_id: "ses_1".to_string()
-            },
-            Effect::FetchWorkflow {
-                run_id: "wfr_1".to_string()
             },
             Effect::FetchActive { generation: 2 },
             Effect::FetchModelSelection,

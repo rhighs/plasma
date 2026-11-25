@@ -136,14 +136,6 @@ fn busy() -> Result<AppState, Box<dyn Error>> {
     );
     update(
         &mut state,
-        Msg::WorkflowRecentLoaded(vec![serde_json::from_value(json!({
-            "id": "wfr_1", "sessionID": "run_0", "workflow": "superflow",
-            "source": "project", "status": "running",
-            "time": { "created": now - 200_000.0, "updated": now }
-        }))?]),
-    );
-    update(
-        &mut state,
         Msg::StemsLoaded(serde_json::from_value(json!([
             { "name": "nightly", "enabled": true, "dir": "/w", "file": "/h/n.md",
               "last": { "sessionID": "t", "started": ms(now - 40_000.0), "trigger": "schedule", "status": "running", "running": true } },
@@ -254,7 +246,7 @@ fn a_fresh_launch_shows_no_home_panels() -> Test {
         assert!(!all.contains(fact), "{fact}\n{all}");
     }
     assert!(!text(&prompt_lines(&state, 76, plain())[0]).contains("start a new session"));
-    let ctx = key_context(&state, false, plasma_tui::keys::WorkflowInput::None);
+    let ctx = key_context(&state, false);
     assert!(!ctx.home && !ctx.home_shown);
     Ok(())
 }
@@ -282,7 +274,6 @@ fn the_busy_home_lists_every_panel_in_one_row_format() -> Test {
         format!("running session number 1 {sep} needs you"),
         "running session number 0".to_string(),
         "task subagent".to_string(),
-        "flow superflow".to_string(),
         "stem nightly".to_string(),
         "older session 1".to_string(),
         "tidy".to_string(),
@@ -461,7 +452,7 @@ fn press(code: KeyCode, ctx: &KeyContext) -> Option<Action> {
 #[test]
 fn tab_and_the_arrows_move_the_selection_only_on_an_empty_draft_with_rows() -> Test {
     let state = busy()?;
-    let ctx = key_context(&state, false, plasma_tui::keys::WorkflowInput::None);
+    let ctx = key_context(&state, false);
     assert!(ctx.home && !ctx.home_selected);
     assert_eq!(press(KeyCode::Tab, &ctx), Some(Action::HomeMove(1)));
     assert_eq!(press(KeyCode::Down, &ctx), Some(Action::HomeMove(1)));
@@ -476,13 +467,13 @@ fn tab_and_the_arrows_move_the_selection_only_on_an_empty_draft_with_rows() -> T
 
     let mut picked = state.clone();
     update(&mut picked, Msg::HomeMove { delta: 1 });
-    let ctx = key_context(&picked, false, plasma_tui::keys::WorkflowInput::None);
+    let ctx = key_context(&picked, false);
     assert_eq!(press(KeyCode::Enter, &ctx), Some(Action::HomeOpen));
     assert_eq!(press(KeyCode::Esc, &ctx), Some(Action::HomeClear));
 
     let mut typed = state.clone();
     typed.composer.editor_mut().insert_char('a');
-    let ctx = key_context(&typed, false, plasma_tui::keys::WorkflowInput::None);
+    let ctx = key_context(&typed, false);
     assert!(!ctx.home);
     assert_eq!(press(KeyCode::Tab, &ctx), Some(Action::Insert('\t')));
     assert_eq!(press(KeyCode::Up, &ctx), Some(Action::Up));
@@ -493,7 +484,7 @@ fn tab_and_the_arrows_move_the_selection_only_on_an_empty_draft_with_rows() -> T
 fn any_character_goes_to_the_composer_even_with_a_selection() -> Test {
     let mut state = busy()?;
     update(&mut state, Msg::HomeMove { delta: 1 });
-    let ctx = key_context(&state, false, plasma_tui::keys::WorkflowInput::None);
+    let ctx = key_context(&state, false);
     for c in ['a', 'x', 'j', '/', ' '] {
         assert_eq!(
             press(KeyCode::Char(c), &ctx),
@@ -514,7 +505,7 @@ fn the_home_gives_the_keys_back_in_a_session_and_while_an_overlay_is_open() -> T
                 overlay: plasma_tui_core::Overlay::Help,
             },
         );
-        key_context(&state, false, plasma_tui::keys::WorkflowInput::None)
+        key_context(&state, false)
     };
     assert!(!overlay.home);
     let mut open = busy()?;
@@ -524,6 +515,6 @@ fn the_home_gives_the_keys_back_in_a_session_and_while_an_overlay_is_open() -> T
             session_id: "run_0".into(),
         },
     );
-    assert!(!key_context(&open, false, plasma_tui::keys::WorkflowInput::None).home);
+    assert!(!key_context(&open, false).home);
     Ok(())
 }

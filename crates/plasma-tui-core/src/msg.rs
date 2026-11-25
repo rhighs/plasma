@@ -9,12 +9,10 @@ use crate::composer::AttachedFile;
 use crate::config::ScreenMode;
 use crate::overlay::Overlay;
 use crate::settings::Settings;
-use crate::workflow::{ApprovalDecision, Approvals, SaveScope};
 use plasma_protocol::{
     AgentInfo, CommandInfo, ConfigEntry, Event, FileEntry, FormAnswer, FormInfo, InboxUser,
     IntegrationInfo, LocationInfo, McpServer, MermaidDiagram, ModelInfo, ModelRef, PermissionReply,
     PermissionRequest, ReferenceInfo, SessionInfo, SessionMessage, SkillInfo, TaskInfo,
-    WorkflowDefinition, WorkflowDetail, WorkflowRun,
 };
 use serde_json::Value;
 
@@ -174,41 +172,6 @@ pub enum Msg {
         session_id: String,
         tasks: Vec<TaskInfo>,
     },
-    /// A workflow list response.
-    WorkflowsLoaded {
-        session_id: String,
-        runs: Vec<WorkflowRun>,
-    },
-    /// A `workflow.recent` response across sessions.
-    WorkflowRecentLoaded(Vec<WorkflowRun>),
-    /// A `workflow.definition.list` response.
-    WorkflowDefinitionsLoaded {
-        session_id: String,
-        definitions: Vec<WorkflowDefinition>,
-    },
-    /// A workflow definition was picked and its script read from disk.
-    WorkflowScriptLoaded {
-        session_id: String,
-        workflow: String,
-        input: Option<String>,
-        script: String,
-    },
-    /// Reading a definition's script failed; the approval still shows the
-    /// phases with the reason the script is missing.
-    WorkflowScriptFailed {
-        session_id: String,
-        workflow: String,
-        input: Option<String>,
-        message: String,
-    },
-    /// The server accepted a launch.
-    WorkflowStarted(Box<WorkflowRun>),
-    /// The server saved a run's script.
-    WorkflowSaved(Box<WorkflowDefinition>),
-    /// A workflow action failed at the I/O edge.
-    WorkflowActionFailed {
-        message: String,
-    },
     /// Ask whether to stop these subagents, named by `label`.
     AskStop {
         tasks: Vec<String>,
@@ -218,62 +181,6 @@ pub enum Msg {
     AnswerStop {
         yes: bool,
     },
-    /// A `workflow.get` response.
-    WorkflowLoaded(Box<WorkflowDetail>),
-    /// Open one run in the progress view.
-    WorkflowOpen {
-        run_id: String,
-    },
-    /// Move the progress view selection.
-    WorkflowMove {
-        delta: isize,
-    },
-    /// Scroll the launch dialog or the agent detail by rows, up to `max`, the
-    /// offset of the body's last full page.
-    WorkflowScroll {
-        delta: isize,
-        max: usize,
-    },
-    /// Drill one level into the progress view, or activate the list row.
-    WorkflowDrill,
-    /// Return one level in the progress view, then close it.
-    WorkflowBack,
-    /// Cycle the progress view's status filter.
-    WorkflowCycleFilter,
-    /// Pause a running run, or resume a paused one.
-    WorkflowPause,
-    /// Close the workflow view and its list.
-    WorkflowClose,
-    /// Stop the selected list run, the run in view at the phase list, or the
-    /// selected running agent.
-    WorkflowStop {
-        run_id: Option<String>,
-    },
-    /// Restart the selected agent's task, leaving siblings running.
-    WorkflowRestart,
-    /// Open the save dialog for the run in view.
-    WorkflowSaveOpen,
-    /// Append one character to the save dialog's name.
-    WorkflowSaveName {
-        value: char,
-    },
-    /// Delete the last character of the save dialog's name.
-    WorkflowSaveBackspace,
-    /// Toggle the save scope between project and personal.
-    WorkflowSaveScope,
-    WorkflowSaveSubmit,
-    /// Answer the launch consent dialog.
-    WorkflowApproval {
-        decision: ApprovalDecision,
-    },
-    /// Open the approvals list.
-    WorkflowApprovals,
-    /// Revoke the approval selected in the approvals list.
-    WorkflowRevoke {
-        workflow: String,
-    },
-    /// The persisted consent map arrived from the state file.
-    StateLoaded(Approvals),
     /// A `location.get` response.
     LocationLoaded(Box<LocationInfo>),
     /// A `config.get` response.
@@ -343,7 +250,7 @@ pub enum Msg {
         message: String,
     },
 
-    /// Switch the transcript and the workflow surface to another session.
+    /// Switch the transcript to another session.
     SelectSession {
         session_id: String,
     },
@@ -565,59 +472,9 @@ pub enum Effect {
     FetchTasks {
         session_id: String,
     },
-    FetchWorkflows {
-        session_id: String,
-    },
-    FetchWorkflowRecent,
-    FetchWorkflowDefinitions {
-        session_id: String,
-    },
-    /// Read a named workflow's script through the server, which reads it
-    /// where the run would.
-    ReadWorkflowScript {
-        session_id: String,
-        workflow: String,
-        input: Option<String>,
-    },
-    /// `digest` is the SHA-256 of the approved script; the server refuses the
-    /// start when the file no longer has it. A built-in has none.
-    StartWorkflow {
-        session_id: String,
-        workflow: String,
-        input: Option<String>,
-        digest: Option<String>,
-    },
-    PauseWorkflow {
-        run_id: String,
-    },
-    ResumeWorkflow {
-        run_id: String,
-    },
-    CancelWorkflow {
-        run_id: String,
-    },
-    /// Stop one running agent; its `agent()` call resolves to null.
-    SkipWorkflowStep {
-        run_id: String,
-        step_id: String,
-    },
-    RestartTask {
-        task_id: String,
-    },
     /// Cancel these tasks, each through `task.cancel`.
     CancelTasks {
         task_ids: Vec<String>,
-    },
-    /// Copy a run's script into a scope. The server owns the destination
-    /// and refuses a symlinked target.
-    SaveWorkflow {
-        run_id: String,
-        name: String,
-        scope: SaveScope,
-    },
-    PersistApprovals(Approvals),
-    FetchWorkflow {
-        run_id: String,
     },
     FetchLocation,
     FetchConfig,

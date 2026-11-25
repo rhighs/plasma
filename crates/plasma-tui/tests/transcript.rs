@@ -613,7 +613,7 @@ fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
             ],
         },
     );
-    let blocks = transcript::subagents(&state.workflow, state.active_session());
+    let blocks = transcript::subagents(&state.tasks, state.active_session());
     assert_eq!(blocks.len(), 2);
     assert_eq!(transcript::newest_child(&state).as_deref(), Some("ses_b"));
 
@@ -733,7 +733,7 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview_that_expands()
         ],
     );
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state.workflow, state.active_session());
+    let subagents = transcript::subagents(&state.tasks, state.active_session());
     let mut renderer = Renderer::new(theme());
     let plan = renderer.plan(&blocks, &subagents, false, 5_000.0, 100);
     let mut lines = transcript::commit_lines(&plan);
@@ -1048,7 +1048,7 @@ fn a_finished_subagent_commits_once_without_a_following_answer() -> Test {
         },
     );
     let blocks = state.blocks();
-    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let subs = transcript::subagents(&state.tasks, state.active_session());
     let mut renderer = Renderer::new(theme());
     let plan = renderer.plan(&blocks, &subs, false, 400.0, 80);
     assert!(plan.tail.is_empty(), "a completed sub must not stay pinned");
@@ -1098,7 +1098,7 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
         },
     );
     let mut renderer = Renderer::new(theme());
-    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let subs = transcript::subagents(&state.tasks, state.active_session());
     let first = renderer.plan(&state.blocks(), &subs, false, 400.0, 80);
     assert!(
         all_text(&transcript::commit_lines(&first))
@@ -1121,7 +1121,7 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
             )],
         },
     );
-    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let subs = transcript::subagents(&state.tasks, state.active_session());
     let blocks = state.blocks();
     let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
     assert!(late.commit.is_empty());
@@ -1186,7 +1186,7 @@ fn a_late_cancelled_or_failed_sub_is_one_ordinary_row_in_retained_order() -> Tes
             },
         );
         let mut renderer = Renderer::new(theme());
-        let subs = transcript::subagents(&state.workflow, state.active_session());
+        let subs = transcript::subagents(&state.tasks, state.active_session());
         let first = renderer.plan(&state.blocks(), &subs, false, 400.0, 80);
         renderer.mark_committed(&first.commit_ids());
         update(
@@ -1196,7 +1196,7 @@ fn a_late_cancelled_or_failed_sub_is_one_ordinary_row_in_retained_order() -> Tes
                 tasks: vec![make(status, 500.0)],
             },
         );
-        let subs = transcript::subagents(&state.workflow, state.active_session());
+        let subs = transcript::subagents(&state.tasks, state.active_session());
         let blocks = state.blocks();
         let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
         assert!(late.commit.is_empty() && late.tail.is_empty(), "{status:?}");
@@ -1268,7 +1268,7 @@ fn a_late_resume_failure_is_reported_once_without_switching_sessions() -> Test {
         },
     );
     let mut renderer = Renderer::new(theme());
-    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let subs = transcript::subagents(&state.tasks, state.active_session());
     let first = renderer.plan(&state.blocks(), &subs, false, 400.0, 80);
     assert!(
         all_text(&transcript::commit_lines(&first))
@@ -1283,7 +1283,7 @@ fn a_late_resume_failure_is_reported_once_without_switching_sessions() -> Test {
             tasks: vec![make(TaskStatus::Failed, 500.0)],
         },
     );
-    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let subs = transcript::subagents(&state.tasks, state.active_session());
     let blocks = state.blocks();
     let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
     let output = all_text(&transcript::commit_lines(&late));
@@ -1334,7 +1334,7 @@ fn resumed_old_subagents_without_retained_spawns_never_dump_at_the_bottom() -> T
                 .collect(),
         },
     );
-    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let subs = transcript::subagents(&state.tasks, state.active_session());
     assert_eq!(subs.len(), 20);
     assert_eq!(transcript::children(&state).len(), 20);
     let blocks = state.blocks();
@@ -1398,7 +1398,7 @@ fn a_subagent_sits_after_the_tool_run_that_spawned_it() -> Test {
         },
     );
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state.workflow, state.active_session());
+    let subagents = transcript::subagents(&state.tasks, state.active_session());
     let order: Vec<String> = transcript::sequence(&blocks, &subagents)
         .iter()
         .map(|item| item.id().to_string())
@@ -2052,7 +2052,7 @@ fn a_reused_call_id_anchors_a_task_to_the_call_it_followed() -> Test {
         call("msg_new", 500.0),
     ]);
     let blocks = apart.blocks();
-    let children = transcript::subagents(&apart.workflow, apart.active_session());
+    let children = transcript::subagents(&apart.tasks, apart.active_session());
     let sequence = transcript::sequence(&blocks, &children);
     assert!(
         matches!(
@@ -2068,7 +2068,7 @@ fn a_reused_call_id_anchors_a_task_to_the_call_it_followed() -> Test {
 
     let joined = loaded(vec![call("msg_old", 100.0), call("msg_new", 500.0)]);
     let blocks = joined.blocks();
-    let children = transcript::subagents(&joined.workflow, joined.active_session());
+    let children = transcript::subagents(&joined.tasks, joined.active_session());
     let sequence = transcript::sequence(&blocks, &children);
     assert!(
         matches!(
@@ -2317,10 +2317,10 @@ fn a_subagent_without_a_spawning_call_never_hangs_under_an_unrelated_tool_run() 
         Msg::TasksLoaded {
             session_id: "ses_1".into(),
             tasks: vec![fixture::task(
-                "task_wf",
+                "task_audit",
                 "ses_1",
-                "ses_wf",
-                "workflow step",
+                "ses_audit",
+                "audit the config",
                 TaskStatus::Completed,
                 150.0,
                 180.0,
@@ -2328,7 +2328,7 @@ fn a_subagent_without_a_spawning_call_never_hangs_under_an_unrelated_tool_run() 
         },
     );
     let blocks = state.blocks();
-    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let subs = transcript::subagents(&state.tasks, state.active_session());
     let order: Vec<String> = transcript::sequence(&blocks, &subs)
         .iter()
         .map(|item| item.id().to_string())
@@ -2347,9 +2347,9 @@ fn a_fresh_completion_without_a_retained_spawn_shows_once_as_its_task_note() -> 
     let note = |created: f64| -> Result<plasma_protocol::SessionMessage, Box<dyn Error>> {
         Ok(serde_json::from_value(json!({
             "type": "synthetic", "id": "msg_note", "time": { "created": created },
-            "text": "<task-notification><summary>task_wf finished</summary></task-notification>",
-            "description": "task_wf finished",
-            "metadata": { "source": "task", "tasks": [{ "id": "task_wf", "status": "completed" }] }
+            "text": "<task-notification><summary>task_audit finished</summary></task-notification>",
+            "description": "task_audit finished",
+            "metadata": { "source": "task", "tasks": [{ "id": "task_audit", "status": "completed" }] }
         }))?)
     };
     let history = || -> Result<Vec<plasma_protocol::SessionMessage>, Box<dyn Error>> {
@@ -2361,10 +2361,10 @@ fn a_fresh_completion_without_a_retained_spawn_shows_once_as_its_task_note() -> 
     };
     let task = || {
         fixture::task(
-            "task_wf",
+            "task_audit",
             "ses_1",
-            "ses_wf",
-            "workflow step",
+            "ses_audit",
+            "audit the config",
             TaskStatus::Completed,
             150.0,
             290.0,
@@ -2372,7 +2372,7 @@ fn a_fresh_completion_without_a_retained_spawn_shows_once_as_its_task_note() -> 
     };
     let shown = |state: &plasma_tui_core::AppState| {
         let blocks = state.blocks();
-        let subs = transcript::subagents(&state.workflow, state.active_session());
+        let subs = transcript::subagents(&state.tasks, state.active_session());
         let items = transcript::sequence(&blocks, &subs);
         let notes = blocks
             .iter()
@@ -2641,7 +2641,7 @@ fn resumed_subagent_anchors_to_its_own_call_and_spins_purple() -> Test {
         },
     );
     let blocks = state.blocks();
-    let children = transcript::subagents(&state.workflow, state.active_session());
+    let children = transcript::subagents(&state.tasks, state.active_session());
     let sequence = transcript::sequence(&blocks, &children);
     assert!(
         matches!(sequence.as_slice(), [transcript::Item::Spawner(_, ids), transcript::Item::Subagent(_)] if ids == &["resume"])
@@ -2694,7 +2694,7 @@ fn an_agent_task_anchors_to_the_call_that_spawned_it() -> Test {
         },
     );
     let blocks = state.blocks();
-    let children = transcript::subagents(&state.workflow, state.active_session());
+    let children = transcript::subagents(&state.tasks, state.active_session());
     let sequence = transcript::sequence(&blocks, &children);
     assert!(
         matches!(
@@ -2752,7 +2752,7 @@ fn a_resume_batch_shows_blocked_children_alongside_attached_children() -> Test {
         },
     );
     let blocks = state.blocks();
-    let children = transcript::subagents(&state.workflow, state.active_session());
+    let children = transcript::subagents(&state.tasks, state.active_session());
     assert_eq!(children.len(), 1);
     for compact in [false, true] {
         let mut renderer = Renderer::new(theme());

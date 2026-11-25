@@ -468,7 +468,7 @@ async fn history_resume_client_process() -> R {
     assert!(pages > 1);
     assert_eq!(previous_count, TURNS * 3);
     let blocks = state.blocks();
-    let agents = subagents(&state.workflow, state.active_session());
+    let agents = subagents(&state.tasks, state.active_session());
     let items = sequence(&blocks, &agents);
     for width in [100, 47] {
         let count = renderer.measure(&items, 0.0, width);

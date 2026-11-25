@@ -7,7 +7,7 @@
 //!
 //! The wire is treated as volatile. Streaming events mutate only sessions the
 //! transcript already follows; a reconnect refetches session, permission, form,
-//! task and workflow state instead of replaying a missed event.
+//! task state instead of replaying a missed event.
 
 pub mod app;
 pub mod commands;
@@ -28,9 +28,9 @@ pub mod search;
 pub mod session;
 pub mod settings;
 pub mod slash;
+pub mod tasks;
 pub mod transcript;
 pub mod update;
-pub mod workflow;
 
 pub use app::{
     AnswerKind, AppState, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches,
@@ -46,22 +46,23 @@ pub use composer::{
 };
 pub use config::{
     CliConfig, Config, CopyMode, Grouping, KeybindValue, Markdown, ScreenMode, SessionPreferences,
-    TerminalPreferences, Verbosity, WorkflowPreferences,
+    TerminalPreferences, Verbosity,
 };
 pub use footer::{
     CONTEXT_CRITICAL, CONTEXT_WARNING, ContextUsage, Footer, SystemStats, UsageLevel,
-    context_tokens, context_window,
+    context_tokens, context_window, token_count,
 };
 pub use modes::ModeState;
 pub use msg::{Effect, ExportFormat, Msg};
 pub use overlay::{
-    Overlay, Overlays, Row, RowKind, Rows, Surface, chord_label, format_age, format_in, help_rows,
-    rows, stem_state, surface_rows,
+    Overlay, Overlays, Row, RowKind, RowState, Rows, Surface, chord_label, format_age, format_in,
+    help_rows, rows, stem_state, surface_rows,
 };
 pub use prompt::OutboxEntry;
 pub use scroll::TranscriptScroll;
 pub use session::{SessionStatus, SessionSummary, Sessions, model_slug, parse_model_slug};
 pub use settings::{COMPACT_AT, Setting, Settings, THEMES, step_compact_at};
+pub use tasks::TaskState;
 pub use transcript::{
     Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, HookEffect,
     HookNote, MESSAGE_WINDOW, MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart,
@@ -69,11 +70,3 @@ pub use transcript::{
     TranscriptMessage,
 };
 pub use update::{CONNECTION_LOST, SERVER_GONE, update};
-pub use workflow::{
-    AgentCall, AgentDetail, AgentRow, AgentStatus, AgentTask, ApprovalDecision, ApprovalDialog,
-    ApprovalEntry, Approvals, CallStatus, IDLE_MS, LARGE_RUN_AGENTS, LARGE_RUN_TOKENS,
-    LargeRunThresholds, LiveLine, PhaseGroup, PhaseStatus, RowState, SaveDialog, SaveScope,
-    SessionUsage, StatusFilter, WorkflowDialog, WorkflowLevel, WorkflowProjection, WorkflowState,
-    WorkflowView, compact, duration_text, elapsed_text, model_label, resume_in, script_digest,
-    slug, titles_match, token_count,
-};

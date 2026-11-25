@@ -8,9 +8,24 @@
 use crate::app::{AppState, ConnectionStatus};
 use crate::commands::{self, Group};
 use crate::settings::{Setting, THEMES, screen_label};
-use crate::workflow::{RowState, duration_text, resume_in, token_count};
-use plasma_protocol::{StemInfo, TaskStatus, WorkflowStatus};
+use plasma_protocol::{StemInfo, TaskStatus};
 use std::collections::{BTreeSet, HashMap, HashSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowState {
+    Idle,
+    Pending,
+    Ready,
+    Blocked,
+    Running,
+    Waiting,
+    Completed,
+    Failed,
+    Cancelled,
+    TimedOut,
+    #[default]
+    Unknown,
+}
 
 /// One summoned surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,8 +37,6 @@ pub enum Overlay {
     Help,
     Agents,
     Questions,
-    Workflows,
-    Approvals,
     Palette,
     Skills,
     Mcp,
@@ -55,8 +68,6 @@ impl Overlay {
             Self::Help => "help",
             Self::Agents => "tasks",
             Self::Questions => "questions",
-            Self::Workflows => "workflows",
-            Self::Approvals => "approvals",
             Self::Palette => "commands",
             Self::Skills => "skills",
             Self::Mcp => "mcp servers",
@@ -88,8 +99,6 @@ impl Overlay {
             Self::Help => "no help",
             Self::Agents => "no child sessions",
             Self::Questions => "no questions waiting",
-            Self::Workflows => "no workflows",
-            Self::Approvals => "no saved approvals",
             Self::Palette => "no commands",
             Self::Skills => "no skills installed",
             Self::Mcp => "no mcp servers; a adds one, i imports from Codex or opencode",
@@ -118,8 +127,6 @@ impl Overlay {
             Self::Help => "no matching help",
             Self::Agents => "no matching agents",
             Self::Questions => "no matching questions",
-            Self::Workflows => "no matching workflows",
-            Self::Approvals => "no matching approvals",
             Self::Palette => "no matching commands",
             Self::Skills => "no matching skills",
             Self::Mcp => "no matching mcp servers",
@@ -140,11 +147,9 @@ impl Overlay {
 /// What activating a row means beyond selecting it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RowKind {
-    /// The surface's own entity: a session, model, command or run.
+    /// The surface's own entity, such as a session, model or command.
     #[default]
     Item,
-    /// A workflow definition the operator can launch.
-    WorkflowDefinition,
     /// A section title of the help sheet; accepting it does nothing.
     Header,
     /// A help row for a slash command; accepting it puts it in the draft.
@@ -188,11 +193,6 @@ impl Row {
 
     fn kind(mut self, kind: RowKind) -> Self {
         self.kind = kind;
-        self
-    }
-
-    fn definition(mut self) -> Self {
-        self.kind = RowKind::WorkflowDefinition;
         self
     }
 
@@ -474,8 +474,6 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Models => model_rows(state),
         Overlay::Agents => agent_rows(state),
         Overlay::Questions => question_rows(state),
-        Overlay::Workflows => workflow_rows(state),
-        Overlay::Approvals => approval_rows(state),
         Overlay::Palette => command_rows(state),
         Overlay::Help => help_rows(state),
         Overlay::Skills => skill_rows(state),
@@ -717,7 +715,7 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
             .state(match summary.status {
                 crate::session::SessionStatus::Running => RowState::Running,
                 crate::session::SessionStatus::Idle => state
-                    .workflow
+                    .tasks
                     .tasks()
                     .filter(|task| task.session_id.as_deref() == Some(summary.id.as_str()))
                     .max_by(|a, b| a.time.updated.total_cmp(&b.time.updated))
@@ -726,18 +724,14 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
             .usage(summary.cost, summary.updated)
         })
         .collect();
-    for task in state
-        .workflow
-        .tasks()
-        .filter(|task| task.parent_id == active)
-    {
+    for task in state.tasks.tasks().filter(|task| task.parent_id == active) {
         let Some(session_id) = &task.session_id else {
             continue;
         };
         if rows.iter().any(|row| &row.id == session_id) {
             continue;
         }
-        let usage = state.workflow.usage(session_id);
+        let usage = state.tasks.usage(session_id);
         rows.push(
             Row::new(session_id.clone(), task.title.clone())
                 .detail(task.agent.clone().unwrap_or_else(|| "agent".to_string()))
@@ -753,105 +747,6 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
             .then_with(|| left.id.cmp(&right.id))
     });
     rows
-}
-
-/// Every workflow run the client has seen, newest write first, then the
-/// definitions the active session can launch.
-pub fn workflow_rows(state: &AppState) -> Vec<Row> {
-    let mut rows: Vec<Row> = state
-        .workflow
-        .runs()
-        .map(|run| {
-            let projection = state.workflow.projection_for(&run.id);
-            let (_, total) = projection.totals();
-            let mut parts = vec![duration_text(projection.elapsed(state.connection.now()))];
-            if total > 0 {
-                parts.push(format!(
-                    "{total} {}",
-                    if total == 1 { "agent" } else { "agents" }
-                ));
-            }
-            let tokens = projection.tokens();
-            if tokens > 0 {
-                parts.push(format!("{} tok", token_count(tokens)));
-            }
-            let resume = state.workflow.resume_at(run);
-            if let Some(resume) = resume {
-                parts.push(format!(
-                    "resumes in {}",
-                    resume_in(state.connection.now(), resume)
-                ));
-            }
-            let detail = parts.join(" · ");
-            Row::new(run.id.clone(), run.workflow.clone())
-                .detail(detail)
-                .state(if resume.is_some() {
-                    RowState::Waiting
-                } else {
-                    workflow_state(run.status)
-                })
-                .usage(projection.cost(), run.time.updated)
-        })
-        .collect();
-    if let Some(session_id) = state.active_session() {
-        let mut definitions: Vec<Row> = state
-            .workflow
-            .definitions(session_id)
-            .iter()
-            .map(|definition| {
-                let phases = definition.phases.len();
-                let detail = match definition.description.clone() {
-                    Some(description) => format!(
-                        "launch · {} phases · {} · {description}",
-                        phases,
-                        source_label(definition.source)
-                    ),
-                    None => format!(
-                        "launch · {} phases · {}",
-                        phases,
-                        source_label(definition.source)
-                    ),
-                };
-                Row::new(definition.name.clone(), definition.name.clone())
-                    .detail(detail)
-                    .state(RowState::Ready)
-                    .definition()
-            })
-            .collect();
-        definitions.sort_by(|left, right| left.title.cmp(&right.title));
-        rows.extend(definitions);
-    }
-    rows
-}
-
-/// Every saved `always` approval for the project this client is attached to.
-pub fn approval_rows(state: &AppState) -> Vec<Row> {
-    let Some(project) = state.location.directory() else {
-        return Vec::new();
-    };
-    state
-        .workflow
-        .approvals()
-        .for_project(project)
-        .into_iter()
-        .map(|entry| {
-            Row::new(entry.workflow.clone(), entry.workflow.clone())
-                .detail(format!(
-                    "always · script {} · {project}",
-                    &entry.digest[..8.min(entry.digest.len())]
-                ))
-                .state(RowState::Ready)
-        })
-        .collect()
-}
-
-fn source_label(source: plasma_protocol::WorkflowSource) -> &'static str {
-    match source {
-        plasma_protocol::WorkflowSource::Builtin => "built-in",
-        plasma_protocol::WorkflowSource::Project => "project",
-        plasma_protocol::WorkflowSource::Global => "personal",
-        plasma_protocol::WorkflowSource::Dynamic => "dynamic",
-    }
 }
 
 /// The server commands the client manifest does not name, then the
@@ -1030,35 +925,6 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
         Some("session.page.down"),
         "pagedown",
         "scroll the fullscreen transcript toward newer output",
-    ),
-    (
-        None,
-        "enter · esc · space",
-        "open a phase's agents then an agent · back one level · close",
-    ),
-    (Some("workflow.pause"), "p", "pause or resume the workflow"),
-    (
-        Some("workflow.stop"),
-        "x",
-        "stop the workflow, or the selected running agent",
-    ),
-    (Some("workflow.restart"), "r", "restart the selected agent"),
-    (Some("workflow.save"), "s", "save the workflow script"),
-    (
-        Some("workflow.filter"),
-        "f",
-        "cycle the agent status filter",
-    ),
-    (
-        Some("workflow.approvals"),
-        "a",
-        "open the saved launch approvals from the progress view",
-    ),
-    (None, "x · d", "revoke the selected saved approval"),
-    (
-        None,
-        "o · a · d",
-        "allow once · always · deny a workflow launch",
     ),
     (None, "tab", "next form field"),
     (
@@ -1631,16 +1497,5 @@ fn task_state(status: TaskStatus) -> RowState {
         TaskStatus::Failed => RowState::Failed,
         TaskStatus::Cancelled => RowState::Cancelled,
         TaskStatus::TimedOut => RowState::TimedOut,
-    }
-}
-
-pub(crate) fn workflow_state(status: WorkflowStatus) -> RowState {
-    match status {
-        WorkflowStatus::Queued => RowState::Pending,
-        WorkflowStatus::Running => RowState::Running,
-        WorkflowStatus::Waiting | WorkflowStatus::Paused => RowState::Waiting,
-        WorkflowStatus::Completed => RowState::Completed,
-        WorkflowStatus::Failed => RowState::Failed,
-        WorkflowStatus::Cancelled => RowState::Cancelled,
     }
 }

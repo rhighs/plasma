@@ -62,23 +62,10 @@ pub struct KeyMap {
     pub sessions: Chord,
     pub models: Chord,
     pub palette: Chord,
-    pub workflows: Chord,
     pub help: Chord,
     pub retry: Chord,
     /// Expand every tool call of the transcript, or fold them back.
     pub expand: Chord,
-    /// Progress-view pause or resume.
-    pub workflow_pause: Chord,
-    /// Stop the selected run.
-    pub workflow_stop: Chord,
-    /// Restart the selected agent.
-    pub workflow_restart: Chord,
-    /// Open the save dialog.
-    pub workflow_save: Chord,
-    /// Cycle the status filter.
-    pub workflow_filter: Chord,
-    /// Open the saved approvals.
-    pub workflow_approvals: Chord,
     /// Scroll the fullscreen transcript one page toward older rows.
     pub page_up: Chord,
     /// Scroll the fullscreen transcript one page toward newer rows.
@@ -98,16 +85,9 @@ impl Default for KeyMap {
             // enter, so the advertised chord would submit the draft.
             models: Chord::Ctrl(KeyCode::Char('t')),
             palette: Chord::Ctrl(KeyCode::Char('p')),
-            workflows: Chord::Ctrl(KeyCode::Char('w')),
             help: Chord::Ctrl(KeyCode::Char('g')),
             retry: Chord::Ctrl(KeyCode::Char('r')),
             expand: Chord::Ctrl(KeyCode::Char('o')),
-            workflow_pause: Chord::Plain(KeyCode::Char('p')),
-            workflow_stop: Chord::Plain(KeyCode::Char('x')),
-            workflow_restart: Chord::Plain(KeyCode::Char('r')),
-            workflow_save: Chord::Plain(KeyCode::Char('s')),
-            workflow_filter: Chord::Plain(KeyCode::Char('f')),
-            workflow_approvals: Chord::Plain(KeyCode::Char('a')),
             page_up: Chord::Plain(KeyCode::PageUp),
             page_down: Chord::Plain(KeyCode::PageDown),
         }
@@ -127,16 +107,9 @@ const BINDINGS: &[(&str, Field)] = &[
     ("session.list", |map| &mut map.sessions),
     ("model.list", |map| &mut map.models),
     ("command.palette.show", |map| &mut map.palette),
-    ("workflow.list", |map| &mut map.workflows),
     ("help.show", |map| &mut map.help),
     ("session.retry", |map| &mut map.retry),
     ("transcript.expand", |map| &mut map.expand),
-    ("workflow.pause", |map| &mut map.workflow_pause),
-    ("workflow.stop", |map| &mut map.workflow_stop),
-    ("workflow.restart", |map| &mut map.workflow_restart),
-    ("workflow.save", |map| &mut map.workflow_save),
-    ("workflow.filter", |map| &mut map.workflow_filter),
-    ("workflow.approvals", |map| &mut map.workflow_approvals),
     ("session.page.up", |map| &mut map.page_up),
     ("session.page.down", |map| &mut map.page_down),
 ];
@@ -235,23 +208,6 @@ impl KeyMap {
         Ok(map)
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum WorkflowInput {
-    #[default]
-    None,
-    /// The across-session run and definition list.
-    List,
-    /// The drill-down progress view.
-    Progress,
-    /// One agent's detail inside the progress view: arrows scroll it.
-    Detail,
-    /// The launch consent dialog.
-    Approval,
-    /// The save dialog.
-    Save,
-    /// The saved-approval list.
-    Approvals,
-}
 
 /// Which surface owns input right now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -281,8 +237,6 @@ pub struct KeyContext {
     pub draft_empty: bool,
     /// The editor is in shell mode.
     pub shell: bool,
-    /// The workflow surface that owns input.
-    pub workflow: WorkflowInput,
     /// A stop waits for its answer: the next key gives it.
     pub stop_ask: bool,
     /// The home is showing with an empty draft and rows to select: tab and
@@ -329,7 +283,6 @@ pub enum Action {
     OpenSessions,
     OpenModels,
     OpenPalette,
-    OpenWorkflows,
     OpenHelp,
     /// Ask to stop the selected agent of the panel.
     StopAgent,
@@ -383,28 +336,6 @@ pub enum Action {
     Sideways(isize),
     HistoryPrevious,
     HistoryNext,
-    /// Move the progress view selection.
-    WorkflowUp,
-    WorkflowDown,
-    WorkflowPageUp,
-    WorkflowPageDown,
-    /// Scroll the launch dialog or the agent detail by rows.
-    WorkflowScroll(isize),
-    WorkflowDrill,
-    WorkflowBack,
-    WorkflowClose,
-    WorkflowPause,
-    WorkflowStop,
-    WorkflowRestart,
-    WorkflowSave,
-    WorkflowFilter,
-    WorkflowApprovals,
-    WorkflowRevoke,
-    WorkflowApproveOnce,
-    WorkflowApproveAlways,
-    WorkflowApproveDeny,
-    WorkflowToggleScope,
-    WorkflowSubmitSave,
 }
 
 /// The prefix state of a chord.
@@ -461,16 +392,11 @@ impl KeyState {
         if context.form {
             return form_key(key);
         }
-        // 3. A workflow surface owns its own keys: select, drill, scroll,
-        // pause, stop, restart, save and back.
-        if context.workflow != WorkflowInput::None {
-            return workflow_key(key, map, context.workflow);
-        }
-        // 4. An overlay owns navigation and filtering.
+        // 3. An overlay owns navigation and filtering.
         if context.overlay {
             return overlay_key(key, context.sideways);
         }
-        // 5. The transcript, a running turn and finally the draft.
+        // 4. The transcript, a running turn and finally the draft.
         global_key(key, map, context)
     }
 
@@ -576,108 +502,6 @@ fn form_key(key: KeyEvent) -> Option<Action> {
                 .map(Action::FormChoose)
         }
         KeyCode::Char(value) if plain(key) => Some(Action::Insert(value)),
-        _ => None,
-    }
-}
-
-fn workflow_key(key: KeyEvent, map: &KeyMap, input: WorkflowInput) -> Option<Action> {
-    if key.code == KeyCode::Esc {
-        return Some(Action::WorkflowBack);
-    }
-    match input {
-        WorkflowInput::None => None,
-        WorkflowInput::Approval => match key.code {
-            KeyCode::Char('o') if plain(key) => Some(Action::WorkflowApproveOnce),
-            KeyCode::Char('a') if plain(key) => Some(Action::WorkflowApproveAlways),
-            KeyCode::Char('d') if plain(key) => Some(Action::WorkflowApproveDeny),
-            _ => scroll_key(key),
-        },
-        WorkflowInput::Save => match key.code {
-            KeyCode::Enter => Some(Action::WorkflowSubmitSave),
-            KeyCode::Tab => Some(Action::WorkflowToggleScope),
-            KeyCode::Backspace => Some(Action::DeleteBackward),
-            KeyCode::Char(value) if plain(key) => Some(Action::Insert(value)),
-            _ => None,
-        },
-        WorkflowInput::Approvals => match key.code {
-            KeyCode::Up | KeyCode::Char('k') if plain(key) => Some(Action::Up),
-            KeyCode::Down | KeyCode::Char('j') if plain(key) => Some(Action::Down),
-            KeyCode::Char('x') | KeyCode::Char('d') if plain(key) => Some(Action::WorkflowRevoke),
-            _ => None,
-        },
-        // The list takes typed text as its filter, so a plain letter never
-        // acts on a run. Stop is deliberate: open the run, then stop it in the
-        // progress view. A binding rebound to a modified chord still works.
-        WorkflowInput::List => {
-            if !matches!(map.workflow_approvals, Chord::Plain(_))
-                && map.workflow_approvals.completes(key)
-            {
-                return Some(Action::WorkflowApprovals);
-            }
-            match key.code {
-                KeyCode::Enter => Some(Action::WorkflowDrill),
-                KeyCode::Up => Some(Action::Up),
-                KeyCode::Down => Some(Action::Down),
-                KeyCode::PageUp => Some(Action::ScrollUp),
-                KeyCode::PageDown => Some(Action::ScrollDown),
-                KeyCode::Backspace => Some(Action::DeleteBackward),
-                KeyCode::Char(value) if plain(key) => Some(Action::Insert(value)),
-                _ => None,
-            }
-        }
-        WorkflowInput::Progress | WorkflowInput::Detail => {
-            if map.workflow_pause.completes(key) {
-                return Some(Action::WorkflowPause);
-            }
-            if map.workflow_stop.completes(key) {
-                return Some(Action::WorkflowStop);
-            }
-            if map.workflow_restart.completes(key) {
-                return Some(Action::WorkflowRestart);
-            }
-            if map.workflow_save.completes(key) {
-                return Some(Action::WorkflowSave);
-            }
-            if map.workflow_filter.completes(key) {
-                return Some(Action::WorkflowFilter);
-            }
-            if map.workflow_approvals.completes(key) {
-                return Some(Action::WorkflowApprovals);
-            }
-            let card = input == WorkflowInput::Detail;
-            match key.code {
-                KeyCode::Enter => Some(Action::WorkflowDrill),
-                KeyCode::Right if !card => Some(Action::WorkflowDrill),
-                KeyCode::Left => Some(Action::WorkflowBack),
-                KeyCode::Char(' ') if plain(key) => Some(Action::WorkflowClose),
-                KeyCode::Up => Some(Action::WorkflowUp),
-                KeyCode::Down => Some(Action::WorkflowDown),
-                KeyCode::Char('k') | KeyCode::Char('j') | KeyCode::PageUp | KeyCode::PageDown
-                    if card =>
-                {
-                    scroll_key(key)
-                }
-                KeyCode::PageUp => Some(Action::WorkflowPageUp),
-                KeyCode::PageDown => Some(Action::WorkflowPageDown),
-                KeyCode::Char('k') if plain(key) => Some(Action::WorkflowUp),
-                KeyCode::Char('j') if plain(key) => Some(Action::WorkflowDown),
-                _ => None,
-            }
-        }
-    }
-}
-
-/// Rows a scroll key moves a scrollable workflow surface by.
-const SCROLL_PAGE: isize = 10;
-
-fn scroll_key(key: KeyEvent) -> Option<Action> {
-    match key.code {
-        KeyCode::Up => Some(Action::WorkflowScroll(-1)),
-        KeyCode::Down => Some(Action::WorkflowScroll(1)),
-        KeyCode::Char('k') if plain(key) => Some(Action::WorkflowScroll(-1)),
-        KeyCode::Char('j') if plain(key) => Some(Action::WorkflowScroll(1)),
-        KeyCode::PageUp => Some(Action::WorkflowScroll(-SCROLL_PAGE)),
-        KeyCode::PageDown => Some(Action::WorkflowScroll(SCROLL_PAGE)),
         _ => None,
     }
 }
@@ -831,9 +655,6 @@ fn control_key(key: KeyEvent, map: &KeyMap) -> Option<Action> {
     }
     if map.palette.completes(key) {
         return Some(Action::OpenPalette);
-    }
-    if map.workflows.completes(key) {
-        return Some(Action::OpenWorkflows);
     }
     if map.help.completes(key) {
         return Some(Action::OpenHelp);

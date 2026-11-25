@@ -103,7 +103,7 @@ fn mono_and_no_color_emit_no_colour_and_keep_emphasis() {
             assert!(has(role, Modifier::DIM), "{role:?}");
         }
         assert!(!has(TextRole::Primary, Modifier::DIM));
-        assert_eq!(theme.phase_style(2).fg, None);
+        assert_eq!(theme.style(TextRole::ContextPartition(2)).fg, None);
     }
     let color = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     assert!(
@@ -160,10 +160,10 @@ fn both_glyph_tiers_keep_bars_and_marks_aligned() {
 }
 
 #[test]
-fn the_phase_ramp_never_borrows_a_state_hue() {
+fn the_context_partition_ramp_never_borrows_a_state_hue() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     for index in 0..6 {
-        assert!(theme.fg(TextRole::Phase(index)).is_some());
+        assert!(theme.fg(TextRole::ContextPartition(index)).is_some());
         for state in [
             TextRole::Running,
             TextRole::Waiting,
@@ -171,7 +171,11 @@ fn the_phase_ramp_never_borrows_a_state_hue() {
             TextRole::Failed,
             TextRole::Queued,
         ] {
-            assert_ne!(TextRole::Phase(index).rgb(), state.rgb(), "{state:?}");
+            assert_ne!(
+                TextRole::ContextPartition(index).rgb(),
+                state.rgb(),
+                "{state:?}"
+            );
         }
     }
 }

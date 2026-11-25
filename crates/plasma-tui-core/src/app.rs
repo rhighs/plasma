@@ -9,8 +9,8 @@ use crate::config::Config;
 use crate::overlay::Overlays;
 use crate::scroll::TranscriptScroll;
 use crate::session::Sessions;
+use crate::tasks::{TaskState, is_resumed_attachment};
 use crate::transcript::{Block, Emission, Shape, Transcript};
-use crate::workflow::{WorkflowState, is_resumed_attachment};
 use plasma_protocol::{
     AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
     FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply,
@@ -1211,7 +1211,6 @@ pub enum CatalogPart {
     Agents,
     Commands,
     References,
-    Workflows,
     Skills,
     Mcp,
     Aclp,
@@ -1231,7 +1230,6 @@ impl CatalogPart {
             Self::Stems => crate::overlay::Overlay::Stems,
             Self::Integrations => crate::overlay::Overlay::Connect,
             Self::Commands | Self::Agents | Self::References => crate::overlay::Overlay::Palette,
-            Self::Workflows => crate::overlay::Overlay::Workflows,
         }
     }
 }
@@ -1316,7 +1314,7 @@ pub struct AppState {
     pub stem_polled: f64,
     pub overlays: Overlays,
     pub requests: Requests,
-    pub workflow: WorkflowState,
+    pub tasks: TaskState,
     /// The first prompt of a session create that is still in flight. A submit
     /// while it is set is ignored, so one Enter creates one session.
     pub creating: Option<String>,
@@ -1538,14 +1536,14 @@ impl AppState {
             .sessions
             .get(session_id)
             .and_then(|summary| summary.resumed_parent_id.as_deref());
-        self.workflow.resumed_parent(session_id, hint)
+        self.tasks.resumed_parent(session_id, hint)
     }
 
     pub(crate) fn task_parent(&self, session_id: &str) -> Option<&str> {
         self.resumed_parent(session_id)
             .or_else(|| self.sessions.get(session_id)?.parent_id.as_deref())
             .or_else(|| {
-                self.workflow.tasks().find_map(|task| {
+                self.tasks.tasks().find_map(|task| {
                     (task.session_id.as_deref() == Some(session_id)
                         && task.kind.as_deref() != Some("resumed"))
                     .then_some(task.parent_id.as_str())
@@ -1594,12 +1592,12 @@ impl AppState {
             })
             .chain(self.sessions.summaries().into_iter().filter_map(|summary| {
                 let hint = summary.resumed_parent_id.as_deref()?;
-                self.workflow
+                self.tasks
                     .resumed_parent(&summary.id, Some(hint))
                     .map(|parent| (parent, summary.id.as_str()))
             }))
             .chain(
-                self.workflow
+                self.tasks
                     .tasks()
                     .filter(|task| {
                         task.kind.as_deref() != Some("resumed") || is_resumed_attachment(task)

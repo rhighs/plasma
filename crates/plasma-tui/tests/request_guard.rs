@@ -3,7 +3,7 @@
 mod common;
 
 use common as fixture;
-use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState, WorkflowInput};
+use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
 use plasma_tui::runtime::{RequestGuard, key_context, request_head};
 use plasma_tui_core::{AppState, Msg, Overlay, update};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -67,7 +67,7 @@ fn ask_form(state: &mut AppState) {
 fn context(state: &AppState, guard: &mut RequestGuard, at: Instant) -> KeyContext {
     KeyContext {
         guard: guard.holds(at),
-        ..key_context(state, false, WorkflowInput::None)
+        ..key_context(state, false)
     }
 }
 

@@ -4,7 +4,7 @@ mod common;
 
 use common as fixture;
 use plasma_protocol::PermissionReply;
-use plasma_tui::keys::{Action, KeyMap, KeyState, WorkflowInput};
+use plasma_tui::keys::{Action, KeyMap, KeyState};
 use plasma_tui::layout;
 use plasma_tui::overlays::{OVERLAY_ROWS, request_zone, view};
 use plasma_tui::runtime::{emission, key_context};
@@ -246,7 +246,7 @@ fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
     let map = KeyMap::default();
     let mut keys = KeyState::default();
     let mut state = fixture::ready();
-    assert!(key_context(&state, true, WorkflowInput::None).popup);
+    assert!(key_context(&state, true).popup);
     let generation = state.requests.generation();
     update(
         &mut state,
@@ -256,7 +256,7 @@ fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
             requests: vec![fixture::permission("per_1", "shell", "ls")],
         },
     );
-    let ctx = key_context(&state, true, WorkflowInput::None);
+    let ctx = key_context(&state, true);
     assert!(!ctx.popup && ctx.permission);
     assert_eq!(
         keys.dispatch(press('a'), &map, &ctx),
@@ -269,7 +269,7 @@ fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
             overlay: Overlay::Models,
         },
     );
-    let ctx = key_context(&state, false, WorkflowInput::None);
+    let ctx = key_context(&state, false);
     assert!(!ctx.permission && !ctx.form, "{ctx:?}");
     assert_eq!(
         keys.dispatch(press('s'), &map, &ctx),
@@ -280,7 +280,7 @@ fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
         Some(Action::Back)
     );
     update(&mut state, Msg::PopOverlay);
-    let ctx = key_context(&state, false, WorkflowInput::None);
+    let ctx = key_context(&state, false);
     assert_eq!(
         keys.dispatch(press('s'), &map, &ctx),
         Some(Action::RequestAllowAlways)

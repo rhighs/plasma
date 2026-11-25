@@ -414,41 +414,6 @@
       "description": "Show what fills the context window"
     },
     {
-      "id": "workflow.list",
-      "default": "ctrl+w",
-      "description": "List workflow runs across sessions"
-    },
-    {
-      "id": "workflow.pause",
-      "default": "p",
-      "description": "Pause or resume the selected workflow run"
-    },
-    {
-      "id": "workflow.stop",
-      "default": "s",
-      "description": "Stop the selected workflow run"
-    },
-    {
-      "id": "workflow.restart",
-      "default": "r",
-      "description": "Restart the selected workflow agent"
-    },
-    {
-      "id": "workflow.save",
-      "default": "w",
-      "description": "Save the workflow script"
-    },
-    {
-      "id": "workflow.filter",
-      "default": "f",
-      "description": "Cycle the workflow status filter"
-    },
-    {
-      "id": "workflow.approvals",
-      "default": "a",
-      "description": "List saved workflow launch approvals"
-    },
-    {
       "id": "session.goal",
       "default": "none",
       "description": "Set the session goal"

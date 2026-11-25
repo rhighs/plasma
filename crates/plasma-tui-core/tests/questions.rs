@@ -2,8 +2,8 @@ mod common;
 
 use common::{Test, ready, send_json, submitted};
 use plasma_protocol::{FormAnswer, FormInfo, FormValue};
+use plasma_tui_core::RowState;
 use plasma_tui_core::overlay::rows;
-use plasma_tui_core::workflow::RowState;
 use plasma_tui_core::{Effect, Msg, Overlay, update};
 use serde_json::json;
 

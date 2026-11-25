@@ -54,7 +54,6 @@ fn is_event(value: &str) -> bool {
             | "session"
             | "skill"
             | "task"
-            | "workflow"
     ) {
         return false;
     }

@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 use plasma_protocol::{
     Client, Endpoint, Event, EventClient, EventSource, LocationRef, ModelRef, Order,
     PermissionReply, PromptRequest, SessionCreateRequest, SessionListQuery, SessionOutcome,
-    SessionUpdate, TaskStatus, WorkflowStatus,
+    SessionUpdate, TaskStatus,
 };
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::paint::Paint;
+
+mod schema;
 
 pub const USAGE: &str = "usage: plasma run [options] [<prompt>... | -]";
 
@@ -244,13 +246,6 @@ fn terminal(s: TaskStatus) -> bool {
     )
 }
 
-fn live(s: WorkflowStatus) -> bool {
-    matches!(
-        s,
-        WorkflowStatus::Queued | WorkflowStatus::Running | WorkflowStatus::Waiting
-    )
-}
-
 fn clip(s: &str, n: usize) -> String {
     let one = s.lines().next().unwrap_or("");
     match one.char_indices().nth(n) {
@@ -298,23 +293,13 @@ impl Run {
         {
             return Ok(true);
         }
-        if self
+        Ok(self
             .client
             .tasks(&self.sid)
             .await
             .map_err(err)?
             .iter()
-            .any(|t| !terminal(t.status))
-        {
-            return Ok(true);
-        }
-        Ok(self
-            .client
-            .workflows(&self.sid)
-            .await
-            .map_err(err)?
-            .iter()
-            .any(|w| live(w.status)))
+            .any(|t| !terminal(t.status)))
     }
 
     async fn cancel(&self) {
@@ -322,11 +307,6 @@ impl Run {
         if let Ok(tasks) = self.client.tasks(&self.sid).await {
             for t in tasks.iter().filter(|t| !terminal(t.status)) {
                 let _ = self.client.cancel_task(&t.id).await;
-            }
-        }
-        if let Ok(runs) = self.client.workflows(&self.sid).await {
-            for w in runs.iter().filter(|w| live(w.status)) {
-                let _ = self.client.cancel_workflow(&w.id).await;
             }
         }
         let end = Instant::now() + Duration::from_secs(5);
@@ -737,8 +717,8 @@ fn check(reply: &str, max: Option<usize>, schema: Option<&Value>) -> Result<Stri
             _ => reply.to_owned(),
         });
     };
-    let v = plasma_workflow::reply(None, reply)?;
-    plasma_workflow::validate(s, &v).map_err(|e| format!("it does not match the schema: {e}"))?;
+    let v = schema::reply(reply)?;
+    schema::validate(s, &v).map_err(|e| format!("it does not match the schema: {e}"))?;
     let out = v.to_string();
     match max {
         Some(n) if out.chars().count() > n => Err(format!(

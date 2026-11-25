@@ -7,7 +7,7 @@
 
 <p align="center">
   <b>A terminal coding agent, written in Rust.</b><br>
-  Read and edit code, run commands, and delegate to subagents and workflows.<br>
+  Read and edit code, run commands, and delegate to subagents.<br>
   Sessions stay local. Work keeps running when you close the terminal.
 </p>
 
@@ -15,7 +15,6 @@
   <a href="#quickstart">Quickstart</a> ·
   <a href="docs/cheatsheet.md">Keys & commands</a> ·
   <a href="docs/settings.md">Settings</a> ·
-  <a href="docs/workflows.md">Workflows</a> ·
   <a href="docs/architecture.md">Architecture</a>
   <br>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
@@ -24,9 +23,9 @@
 ## Why Plasma
 
 - **Terminal first.** Use inline or fullscreen mode, with keyboard navigation, themes and expandable tool output.
-- **Work survives the UI.** A persistent background server runs turns, subagents and workflows. Exit the TUI and reattach later.
+- **Work survives the UI.** A persistent background server runs turns and subagents. Exit the TUI and reattach later.
 - **Choose your model.** Connect an API provider, a ChatGPT subscription or a local OpenAI-compatible server.
-- **Delegate work.** Start subagents or run multi-step workflows without leaving the conversation.
+- **Delegate work.** Start subagents without leaving the conversation.
 - **Control tool access.** Allow, ask and deny rules govern commands and file access. Project allow rules need explicit trust.
 - **Inspect what happened.** Sessions, tool results and model usage are stored locally, with trace and insights commands.
 
@@ -57,7 +56,7 @@ plasma -c       # continue the last session
 plasma doctor   # inspect paths, providers, the default model and the server
 ```
 
-In the TUI, `esc` interrupts a running turn, `ctrl+c` clears the prompt, `ctrl+w` opens workflows, and `!` on an empty draft toggles shell mode. The [cheatsheet](docs/cheatsheet.md) lists keys and commands.
+In the TUI, `esc` interrupts a running turn, `ctrl+c` clears the prompt, and `!` on an empty draft toggles shell mode. The [cheatsheet](docs/cheatsheet.md) lists keys and commands.
 
 ### A server that stays running
 
@@ -98,7 +97,6 @@ All three accept `--json`. See [insights](docs/insights.md) for reporting semant
 - [CLI reference](docs/cli.md)
 - [TUI cheatsheet](docs/cheatsheet.md)
 - [Settings](docs/settings.md)
-- [Workflows](docs/workflows.md)
 - [Insights](docs/insights.md)
 - [Architecture](docs/architecture.md)
 - [Benchmarks](docs/benchmarks.md)

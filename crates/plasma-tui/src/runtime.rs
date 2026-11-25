@@ -16,7 +16,7 @@
 
 use crate::agents;
 use crate::composer::{self, Popup};
-use crate::keys::{Action, KeyContext, KeyMap, KeyState, WorkflowInput};
+use crate::keys::{Action, KeyContext, KeyMap, KeyState};
 use crate::layout::{self, StatusInput};
 use crate::logging::{self, Logger};
 use crate::overlays;
@@ -28,8 +28,8 @@ use crate::wiring::{self, Handshake, HandshakeArgs, Session};
 use plasma_protocol::LocationQuery;
 use plasma_protocol::client::Client;
 use plasma_tui_core::{
-    AppState, ApprovalDecision, BlockId, BlockKind, CliConfig, ConnectionStatus, Effect, Msg,
-    Notice, Overlay, SERVER_GONE, ScreenMode, TranscriptScroll, WorkflowDialog, prepare_paste,
+    AppState, BlockId, BlockKind, CliConfig, ConnectionStatus, Effect, Msg, Notice, Overlay,
+    SERVER_GONE, ScreenMode, TranscriptScroll, prepare_paste,
     search::{Back, Jump, Reading},
     surface_rows, update,
 };
@@ -158,7 +158,7 @@ fn composer_contents_focused(
 }
 
 /// Who owns the next key press, from the state and the runtime's own view.
-pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> KeyContext {
+pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     let active = state.active_session();
     let scope = state.request_scope();
     let permission = state.requests.permission_in(&scope).is_some();
@@ -185,7 +185,6 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         child: false,
         draft_empty: state.composer.draft().is_empty(),
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
-        workflow,
         stop_ask: state.stop_ask.is_some(),
         home: !overlay && state.home_navigates(),
         home_selected: state.home_selected().is_some(),
@@ -419,7 +418,7 @@ pub fn reemit(
 ) -> Option<HistoryEmission> {
     state.active_session()?;
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state.workflow, state.active_session());
+    let subagents = transcript::subagents(&state.tasks, state.active_session());
     let mut output = HistoryEmission::default();
     for item in transcript::sequence(&blocks, &subagents)
         .into_iter()
@@ -454,7 +453,7 @@ pub fn emission(
     // The page is a suffix of the session's blocks; subagents keep their place
     // inside it, and one spawned before the page stays outside it.
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state.workflow, state.active_session());
+    let subagents = transcript::subagents(&state.tasks, state.active_session());
     let start = emission
         .blocks
         .first()
@@ -570,8 +569,8 @@ enum AgentFocus {
 }
 
 impl View {
-    fn key_context(&self, state: &AppState, workflow: WorkflowInput) -> KeyContext {
-        let mut context = key_context(state, self.popup.is_some(), workflow);
+    fn key_context(&self, state: &AppState) -> KeyContext {
+        let mut context = key_context(state, self.popup.is_some());
         context.child = !self.trail.is_empty();
         context.slash_popup = context.popup
             && self
@@ -732,8 +731,6 @@ pub struct Runtime {
     history_view: bool,
     /// The width of the last draw, used for request-zone scrolling.
     last_width: u16,
-    /// The dialog body rows of the last draw, used for card scrolling.
-    dialog_rows: usize,
     /// The terminal area the inline viewport was last anchored in.
     last_area: Rect,
     /// `terminal.title` from `[tui]`.
@@ -843,8 +840,6 @@ impl Runtime {
         let (upgrade_tx, upgrade_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut state = AppState::default();
         state.composer.set_process(wiring::process_tag());
-        state.workflow.set_thresholds(config.workflow.thresholds());
-        update(&mut state, Msg::StateLoaded(crate::state::load()));
         state.keybinds = keymap.labels();
         state.screen = mode;
         let reasoning_default = settings
@@ -920,7 +915,6 @@ impl Runtime {
             reemit_all: false,
             history_view: false,
             last_width: 80,
-            dialog_rows: OVERLAY_BODY_ROWS,
             last_area: Rect::default(),
             terminal_title: config.terminal.title.unwrap_or(false),
             reasoning_default,
@@ -1205,28 +1199,12 @@ impl Runtime {
     fn context(&self) -> KeyContext {
         KeyContext {
             guard: self.guard_held,
-            ..self.view.key_context(&self.state, self.workflow_input())
+            ..self.view.key_context(&self.state)
         }
     }
 
     fn watch_request(&mut self) {
         self.guard.watch(request_head(&self.state), Instant::now());
-    }
-
-    fn workflow_input(&self) -> WorkflowInput {
-        match self.state.overlays.top() {
-            Some(Overlay::Approvals) => WorkflowInput::Approvals,
-            Some(Overlay::Workflows) => match self.state.workflow.dialog() {
-                Some(WorkflowDialog::Approval(_)) => WorkflowInput::Approval,
-                Some(WorkflowDialog::Save(_)) => WorkflowInput::Save,
-                None => match self.state.workflow.view().map(|view| view.level) {
-                    Some(plasma_tui_core::WorkflowLevel::Agent) => WorkflowInput::Detail,
-                    Some(_) => WorkflowInput::Progress,
-                    None => WorkflowInput::List,
-                },
-            },
-            _ => WorkflowInput::None,
-        }
     }
 
     fn paste(&mut self, text: &str) {
@@ -1247,12 +1225,6 @@ impl Runtime {
                     self.state.requests.insert_form(&form, value);
                 }
                 self.dirty = true;
-            }
-            return;
-        }
-        if context.workflow == WorkflowInput::Save {
-            for value in text.chars().filter(|value| *value != '\n') {
-                self.send(Msg::WorkflowSaveName { value });
             }
             return;
         }
@@ -1382,7 +1354,6 @@ impl Runtime {
             Action::OpenSessions => self.push(Overlay::Sessions),
             Action::OpenModels => self.push(Overlay::Models),
             Action::OpenPalette => self.push(Overlay::Palette),
-            Action::OpenWorkflows => self.push(Overlay::Workflows),
             Action::OpenHelp => self.push(Overlay::Help),
             Action::StopAgent => {
                 let panel = agents::panel(&self.state);
@@ -1578,75 +1549,6 @@ impl Runtime {
             Action::OverlayScope => self.send(Msg::SessionsScope),
             Action::HistoryPrevious => self.edit(|editor| editor.history_previous()),
             Action::HistoryNext => self.edit(|editor| editor.history_next()),
-            Action::WorkflowUp => self.send(Msg::WorkflowMove { delta: -1 }),
-            Action::WorkflowDown => self.send(Msg::WorkflowMove { delta: 1 }),
-            Action::WorkflowPageUp => self.send(Msg::WorkflowMove { delta: -5 }),
-            Action::WorkflowPageDown => self.send(Msg::WorkflowMove { delta: 5 }),
-            Action::WorkflowScroll(delta) => {
-                let max = crate::workflow::scroll_limit(
-                    &self.state,
-                    self.last_width.saturating_sub(layout::COMPOSER_INSET),
-                    self.dialog_rows,
-                    self.theme,
-                );
-                self.send(Msg::WorkflowScroll { delta, max });
-            }
-            Action::WorkflowDrill => self.send(Msg::WorkflowDrill),
-            Action::WorkflowBack => self.send(Msg::WorkflowBack),
-            Action::WorkflowClose => self.send(Msg::WorkflowClose),
-            Action::WorkflowPause => self.send(Msg::WorkflowPause),
-            Action::WorkflowStop => self.workflow_stop(),
-            Action::WorkflowRestart => self.send(Msg::WorkflowRestart),
-            Action::WorkflowSave => self.send(Msg::WorkflowSaveOpen),
-            Action::WorkflowFilter => self.send(Msg::WorkflowCycleFilter),
-            Action::WorkflowApprovals => self.push(Overlay::Approvals),
-            Action::WorkflowRevoke => self.workflow_revoke(),
-            Action::WorkflowApproveOnce => self.send(Msg::WorkflowApproval {
-                decision: ApprovalDecision::Once,
-            }),
-            Action::WorkflowApproveAlways => self.send(Msg::WorkflowApproval {
-                decision: ApprovalDecision::Always,
-            }),
-            Action::WorkflowApproveDeny => self.send(Msg::WorkflowApproval {
-                decision: ApprovalDecision::Deny,
-            }),
-            Action::WorkflowToggleScope => self.send(Msg::WorkflowSaveScope),
-            Action::WorkflowSubmitSave => self.send(Msg::WorkflowSaveSubmit),
-        }
-    }
-
-    /// Stop acts on the selected run: the list row, or the run in view.
-    fn workflow_stop(&mut self) {
-        if self.state.overlays.top() == Some(Overlay::Workflows)
-            && self.state.workflow.view().is_none()
-        {
-            let Some(surface) = self.state.overlays.top_surface() else {
-                return;
-            };
-            let Some(row) = surface_rows(&self.state, surface)
-                .items()
-                .get(surface.selected())
-                .filter(|row| row.kind == plasma_tui_core::RowKind::Item)
-                .map(|row| row.id.clone())
-            else {
-                return;
-            };
-            self.send(Msg::WorkflowStop { run_id: Some(row) });
-            return;
-        }
-        self.send(Msg::WorkflowStop { run_id: None });
-    }
-
-    fn workflow_revoke(&mut self) {
-        let Some(surface) = self.state.overlays.top_surface() else {
-            return;
-        };
-        let workflow = surface_rows(&self.state, surface)
-            .items()
-            .get(surface.selected())
-            .map(|row| row.id.clone());
-        if let Some(workflow) = workflow {
-            self.send(Msg::WorkflowRevoke { workflow });
         }
     }
 
@@ -1665,10 +1567,6 @@ impl Runtime {
                 self.state.requests.insert_form(&form_id, value);
             }
             self.dirty = true;
-            return;
-        }
-        if context.workflow == WorkflowInput::Save {
-            self.send(Msg::WorkflowSaveName { value });
             return;
         }
         if context.overlay {
@@ -1691,10 +1589,6 @@ impl Runtime {
                 self.state.requests.backspace_form(&form_id);
             }
             self.dirty = true;
-            return;
-        }
-        if context.workflow == WorkflowInput::Save {
-            self.send(Msg::WorkflowSaveBackspace);
             return;
         }
         if context.overlay {
@@ -1799,16 +1693,7 @@ impl Runtime {
                 self.dirty = true;
             }
             Some(WheelTarget::Request) => self.scroll(delta.signum()),
-            Some(WheelTarget::Prompt) => match self.workflow_input() {
-                WorkflowInput::Progress => self.send(Msg::WorkflowMove {
-                    delta: delta.signum(),
-                }),
-                WorkflowInput::Detail | WorkflowInput::Approval => {
-                    self.apply(Action::WorkflowScroll(delta));
-                }
-                WorkflowInput::Save => {}
-                _ => self.scroll(delta.signum()),
-            },
+            Some(WheelTarget::Prompt) => self.scroll(delta.signum()),
             Some(WheelTarget::Popup) => {
                 self.apply(if delta < 0 {
                     Action::PopupPrevious
@@ -1901,13 +1786,6 @@ impl Runtime {
         else {
             return;
         };
-        if let Fold::Call(id) = &fold
-            && let Some(run_id) = transcript::workflow_run_of_call(&self.state, id)
-        {
-            self.push(Overlay::Workflows);
-            self.send(Msg::WorkflowOpen { run_id });
-            return;
-        }
         let now = self.state.connection.now();
         toggle_fold(
             &mut self.renderer,
@@ -2523,7 +2401,6 @@ impl Runtime {
         let size = self.terminal.terminal_mut().size()?;
         let width = size.width;
         self.last_width = width;
-        self.dialog_rows = dialog_body(size.height);
         let now = self.state.connection.now();
         let (mut screen, prompt) = self.screen(Vec::new(), width, size.height);
 
@@ -2705,7 +2582,7 @@ impl Runtime {
 
         let plan = self.renderer.plan(
             &self.state.blocks(),
-            &transcript::subagents(&self.state.workflow, self.state.active_session()),
+            &transcript::subagents(&self.state.tasks, self.state.active_session()),
             holds_commits(&self.state, self.emitted.as_deref()),
             now,
             width,
@@ -2720,7 +2597,6 @@ impl Runtime {
             self.note_output(false, true);
         }
 
-        self.dialog_rows = dialog_body(layout::inline_height(size.height));
         let inline = layout::inline_height(size.height);
         let (mut screen, _) = self.screen(transcript::tail_lines(&plan), width, inline);
         if self.state.home_visible() {
@@ -2749,12 +2625,7 @@ impl Runtime {
         if interrupt == "esc" && !self.view.trail.is_empty() {
             interrupt = "/interrupt".to_string();
         }
-        let live = self
-            .state
-            .workflow
-            .live()
-            .map(|line| crate::workflow::line::line(line, now, self.theme))
-            .or_else(|| agents::working(&self.state, now, &interrupt, width, self.theme));
+        let live = agents::working(&self.state, now, &interrupt, width, self.theme);
         let panel = agents::panel(&self.state);
         let agent_index = self.view.agent_index(&panel);
         let agents = agents::panel_lines(
@@ -2922,9 +2793,6 @@ impl Runtime {
     /// The filter typed into the top list dialog; `None` for a dialog that
     /// takes no filter, such as a `/btw` answer.
     fn dialog_filter(&self) -> Option<&str> {
-        if self.state.workflow.view().is_some() || self.state.workflow.dialog().is_some() {
-            return None;
-        }
         let surface = self.state.overlays.top_surface()?;
         (!matches!(surface.kind(), Overlay::Answer | Overlay::Inspect)).then(|| surface.filter())
     }
@@ -3032,16 +2900,6 @@ fn dialog_height(width: u16, height: u16, live: bool, agents: usize) -> usize {
     )
 }
 
-/// The blank row and the key hint under a dialog's body.
-const DIALOG_FOOTER_ROWS: usize = 2;
-
-/// The body rows before the first draw has measured the terminal.
-const OVERLAY_BODY_ROWS: usize = 12;
-
-fn dialog_body(height: u16) -> usize {
-    dialog_rows(height).saturating_sub(DIALOG_FOOTER_ROWS)
-}
-
 /// How long a stream message waits for its frame, `since_draw` after the last.
 pub fn draw_wait(since_draw: Duration) -> Duration {
     DRAW_GAP.saturating_sub(since_draw)
@@ -3053,14 +2911,12 @@ pub fn tick_period(redraws: bool) -> Duration {
 }
 
 /// Whether a timer tick must repaint: only a moving clock (a running turn, a
-/// live workflow, an open progress view or a pending request) is worth a frame.
+/// running agent or a pending request) is worth a frame.
 /// An idle, connected client renders nothing between inputs.
 pub fn tick_redraws(state: &AppState) -> bool {
-    let live = state.workflow.live().is_some();
     let running = state
         .active_session()
         .is_some_and(|session_id| state.sessions.is_running(session_id));
-    let workflow_open = state.workflow.view().is_some() || state.workflow.dialog().is_some();
     let waiting = state
         .active_session()
         .is_some_and(|session_id| state.requests.pending_for(session_id) > 0);
@@ -3079,10 +2935,8 @@ pub fn tick_redraws(state: &AppState) -> bool {
         )
     });
     state.connection.is_connected()
-        && (live
-            || state.home_live()
+        && (state.home_live()
             || running
-            || workflow_open
             || waiting
             || agents
             || session_tree_running
@@ -3113,7 +2967,7 @@ pub fn fullscreen_tail(
 ) -> FullscreenTail {
     let head = transcript_head(state, width, theme);
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state.workflow, state.active_session());
+    let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let total = head.len() + renderer.measure(&items, now, width);
     if std::mem::take(&mut state.history_prepended) {
@@ -3245,7 +3099,7 @@ fn refold(
 ) {
     let head = transcript_head(state, width, theme).len();
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state.workflow, state.active_session());
+    let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let before = renderer.measure(&items, now, width);
     apply(renderer);
@@ -4023,16 +3877,16 @@ mod mouse_tests {
             },
         );
         state
-            .workflow
+            .tasks
             .apply_task(&agent_task("scout", TaskStatus::Running, 1.0)?);
         let mut view = View::default();
         view.focus_agent(&agents::panel(&state), Some(0));
         assert!(
-            view.key_context(&state, WorkflowInput::None).agents,
+            view.key_context(&state).agents,
             "empty draft keeps the agent hotkeys"
         );
         state.composer.editor_mut().insert_char('p');
-        let context = view.key_context(&state, WorkflowInput::None);
+        let context = view.key_context(&state);
         assert!(!context.agents);
         let key = KeyEvent::new(event::KeyCode::Char('x'), event::KeyModifiers::NONE);
         assert_eq!(
@@ -4054,21 +3908,21 @@ mod mouse_tests {
         );
         for (idx, id) in ["left", "target", "right"].into_iter().enumerate() {
             state
-                .workflow
+                .tasks
                 .apply_task(&agent_task(id, TaskStatus::Running, idx as f64)?);
         }
         let mut view = View::default();
         view.focus_agent(&agents::panel(&state), Some(2));
 
         state
-            .workflow
+            .tasks
             .apply_task(&agent_task("left", TaskStatus::Completed, 4.0)?);
         let panel = agents::panel(&state);
         assert_eq!(view.agent_index(&panel), Some(1));
         assert_eq!(view.focused_agent_session(&panel), Some("target"));
 
         state
-            .workflow
+            .tasks
             .apply_task(&agent_task("target", TaskStatus::Completed, 5.0)?);
         let panel = agents::panel(&state);
         assert_eq!(view.agent_index(&panel), None);
@@ -4087,10 +3941,10 @@ mod mouse_tests {
             },
         );
         state
-            .workflow
+            .tasks
             .apply_task(&agent_task("target", TaskStatus::Running, 1.0)?);
         state
-            .workflow
+            .tasks
             .apply_task(&agent_task("other", TaskStatus::Running, 2.0)?);
         state.overlays.push(Overlay::Agents);
         let surface = state
@@ -4125,9 +3979,9 @@ mod mouse_tests {
             },
         );
         let other = agent_task("other", TaskStatus::Running, 1.0)?;
-        state.workflow.apply_task(&other);
+        state.tasks.apply_task(&other);
         state
-            .workflow
+            .tasks
             .apply_task(&agent_task("target", TaskStatus::Running, 2.0)?);
         state.overlays.push(Overlay::Agents);
         let surface = state.overlays.top_surface().ok_or("missing Tasks picker")?;
@@ -4184,14 +4038,14 @@ mod mouse_tests {
             },
         );
         state
-            .workflow
+            .tasks
             .apply_task(&agent_task("other", TaskStatus::Running, 1.0)?);
         state
-            .workflow
+            .tasks
             .apply_task(&agent_task("target", TaskStatus::Running, 2.0)?);
         let mut task_only = agent_task("task-only", TaskStatus::Running, 3.0)?;
         task_only.session_id = None;
-        state.workflow.apply_task(&task_only);
+        state.tasks.apply_task(&task_only);
         let mut view = View::default();
         let enter = enter_action(&state, &view)?;
         assert_eq!(enter, Action::OpenChild);
@@ -4227,7 +4081,7 @@ mod mouse_tests {
         let mut waiting = agent_task("other", TaskStatus::Running, 1.0)?;
         waiting.status = TaskStatus::Waiting;
         waiting.time.updated = 4.0;
-        state.workflow.apply_task(&waiting);
+        state.tasks.apply_task(&waiting);
 
         for (idx, task) in [
             (3, task_only),
@@ -4238,7 +4092,7 @@ mod mouse_tests {
             let mut completed = task;
             completed.status = TaskStatus::Completed;
             completed.time.updated = 4.0;
-            state.workflow.apply_task(&completed);
+            state.tasks.apply_task(&completed);
 
             assert_eq!(transcript::newest_child(&state).as_deref(), Some("other"));
             assert_eq!(
@@ -4264,7 +4118,7 @@ mod mouse_tests {
             .dispatch(
                 KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
                 &KeyMap::default(),
-                &view.key_context(state, WorkflowInput::None),
+                &view.key_context(state),
             )
             .ok_or("Enter did not dispatch an action")
     }

@@ -128,17 +128,11 @@ fn compatibility_commands_run_but_stay_out_of_discovery() {
             spec.name
         );
     }
-    // Typed compatibility and the dynamic surfaces keep their own commands.
-    for name in ["theme", "mode", "settings", "workflows", "approvals"] {
+    // Typed compatibility keeps these commands available.
+    for name in ["theme", "mode", "settings"] {
         assert!(
             plasma_tui_core::commands::find(name).is_some(),
             "/{name} still resolves"
-        );
-    }
-    for name in ["workflows", "approvals"] {
-        assert!(
-            palette.iter().any(|row| row.id == name),
-            "/{name} is still on the palette"
         );
     }
 }
@@ -265,7 +259,6 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
             "conversation",
             "model",
             "tools and integrations",
-            "workflows",
             "keys"
         ]
     );

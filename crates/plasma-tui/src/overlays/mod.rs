@@ -63,11 +63,6 @@ pub fn view_in(
             theme,
         ));
     }
-    if surface.kind() == plasma_tui_core::Overlay::Workflows
-        && let Some(view) = crate::workflow::overlay(state, width, rows, theme)
-    {
-        return Some(view);
-    }
     let mut lines = match surface_rows(state, surface) {
         Rows::Loading => status("loading", TextRole::Faint, width, theme),
         Rows::Error(error) => status(&format!("error: {error}"), TextRole::Failed, width, theme),
@@ -112,12 +107,6 @@ pub fn view_in(
                     manage::import_lines(visible, selected, width, theme)
                 }
                 plasma_tui_core::Overlay::Palette => palette_lines(visible, selected, width, theme),
-                plasma_tui_core::Overlay::Workflows => {
-                    crate::workflow::list::lines(visible, selected, now, width, theme)
-                }
-                plasma_tui_core::Overlay::Approvals => {
-                    crate::workflow::approvals(state, visible, selected, width, theme)
-                }
             }
         }
     };
@@ -176,7 +165,6 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Models => Some("switch model"),
         Overlay::Agents => Some("open"),
         Overlay::Questions => Some("answer"),
-        Overlay::Workflows => Some("open"),
         Overlay::Palette => Some("run"),
         Overlay::Help => Some("use"),
         Overlay::Skills => Some("insert"),
@@ -189,11 +177,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Themes => Some("apply"),
         Overlay::Effort => Some("set effort"),
         Overlay::Settings => Some("change"),
-        Overlay::Search
-        | Overlay::Inspect
-        | Overlay::Approvals
-        | Overlay::Answer
-        | Overlay::Goal => None,
+        Overlay::Search | Overlay::Inspect | Overlay::Answer | Overlay::Goal => None,
     };
     let mut parts: Vec<String> = Vec::new();
     if let Some(accept) = accept {
@@ -222,10 +206,6 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
             parts.push("r resume".to_string());
             parts.push("tab all or this directory".to_string());
         }
-    }
-    if kind == Overlay::Approvals {
-        parts.push(format!("{}{} move", theme.up(), theme.down()));
-        parts.push("x revoke".to_string());
     }
     parts.push("esc close".to_string());
     Line::from(Span::styled(
@@ -378,7 +358,7 @@ pub fn state_label(state: RowState) -> (&'static str, TextRole) {
         RowState::Waiting => ("waiting", TextRole::Waiting),
         RowState::Completed => ("done", TextRole::Done),
         RowState::Failed | RowState::TimedOut => ("failed", TextRole::Failed),
-        RowState::Cancelled | RowState::Interrupted => ("cancelled", TextRole::Queued),
+        RowState::Cancelled => ("cancelled", TextRole::Queued),
         RowState::Unknown => ("unknown", TextRole::Faint),
     }
 }
@@ -501,14 +481,6 @@ pub(crate) fn scrolled(lines: Vec<Line<'static>>, scroll: usize) -> (Vec<Line<'s
     let overflow = lines.len() > rows;
     let start = scroll.min(lines.len().saturating_sub(rows));
     (lines.into_iter().skip(start).take(rows).collect(), overflow)
-}
-
-pub(crate) fn pad(lines: &mut Vec<Line<'static>>) {
-    let rows = usize::from(OVERLAY_ROWS);
-    if lines.len() < rows {
-        lines.resize(rows, Line::default());
-    }
-    lines.truncate(rows);
 }
 
 trait SkipLines {

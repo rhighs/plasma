@@ -1070,31 +1070,15 @@ pub struct TaskInfo {
     pub kind: Option<String>,
     #[serde(rename = "callID", default)]
     pub call_id: Option<String>,
-    #[serde(default)]
-    pub isolation: Option<TaskIsolation>,
-    #[serde(default)]
-    pub worktree: Option<TaskWorktree>,
-    #[serde(default)]
-    pub workflow: Option<TaskWorkflowRef>,
     #[serde(rename = "teamID", default)]
     pub team_id: Option<String>,
     /// Child session spend, joined at read time. Absent until the session
     /// records usage.
     #[serde(default)]
     pub usage: Option<TaskUsage>,
-    /// The workflow step's attempt for a workflow task, or the runtime attempt
-    /// count otherwise.
+    /// Runtime attempt count.
     #[serde(default)]
     pub attempt: Option<u32>,
-    /// Runtime only: no observed progress for the stall window.
-    #[serde(default)]
-    pub stalled: Option<bool>,
-    /// Runtime only: the current attempt replaced one that stalled.
-    #[serde(default)]
-    pub stall_restarted: Option<bool>,
-    /// Runtime only: when a provider asked the task to wait.
-    #[serde(default)]
-    pub waiting_until: Option<f64>,
     #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
@@ -1117,35 +1101,6 @@ pub enum TaskStatus {
     TimedOut,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TaskIsolation {
-    Worktree,
-}
-
-/// The worktree a task was isolated in.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskWorktree {
-    pub directory: String,
-    #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
-    pub base: Option<String>,
-    #[serde(default)]
-    pub kept: Option<bool>,
-}
-
-/// The workflow step a task belongs to.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskWorkflowRef {
-    #[serde(rename = "runID")]
-    pub run_id: String,
-    #[serde(rename = "stepID")]
-    pub step_id: String,
-}
-
 /// Task timestamps.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1158,212 +1113,6 @@ pub struct TaskTime {
     pub started: Option<f64>,
     #[serde(default)]
     pub completed: Option<f64>,
-}
-
-/// Run-level rollup used by the large-run warning.
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowProjectionInfo {
-    #[serde(default)]
-    pub agents: u32,
-    #[serde(default)]
-    pub tokens: u64,
-    #[serde(default)]
-    pub projected_tokens: u64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowRun {
-    pub id: String,
-    #[serde(rename = "sessionID")]
-    pub session_id: String,
-    pub workflow: String,
-    pub source: WorkflowSource,
-    #[serde(default)]
-    pub path: Option<String>,
-    #[serde(default)]
-    pub input: Option<String>,
-    pub status: WorkflowStatus,
-    #[serde(default)]
-    pub current_step: Option<String>,
-    #[serde(default)]
-    pub reason: Option<String>,
-    #[serde(default)]
-    pub result: Option<Value>,
-    #[serde(default)]
-    pub error: Option<String>,
-    /// The nearest provider resume time any held task reported.
-    #[serde(default)]
-    pub waiting_until: Option<f64>,
-    #[serde(default)]
-    pub projection: Option<WorkflowProjectionInfo>,
-    /// `meta.description` of the run's script.
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub args: Option<Value>,
-    pub time: WorkflowTime,
-}
-
-/// Where a run's definition came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WorkflowSource {
-    Builtin,
-    Project,
-    Global,
-    Dynamic,
-}
-
-/// Run lifecycle state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WorkflowStatus {
-    Queued,
-    Running,
-    Waiting,
-    Paused,
-    Failed,
-    Completed,
-    Cancelled,
-}
-
-/// Run timestamps.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowTime {
-    #[serde(default)]
-    pub created: f64,
-    #[serde(default)]
-    pub updated: f64,
-    #[serde(default)]
-    pub completed: Option<f64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowStep {
-    #[serde(rename = "runID")]
-    pub run_id: String,
-    pub id: String,
-    #[serde(rename = "parentID", default)]
-    pub parent_id: Option<String>,
-    pub kind: WorkflowStepKind,
-    pub title: String,
-    pub state: WorkflowStepState,
-    #[serde(default)]
-    pub attempt: f64,
-    #[serde(default)]
-    pub input: Option<Value>,
-    #[serde(default)]
-    pub result: Option<Value>,
-    #[serde(default)]
-    pub error: Option<String>,
-    #[serde(rename = "taskID", default)]
-    pub task_id: Option<String>,
-    /// 1-based `agent()` call order within the run.
-    #[serde(default)]
-    pub index: Option<u32>,
-    /// The phase title the agent was grouped under.
-    #[serde(default)]
-    pub phase: Option<String>,
-    #[serde(default)]
-    pub agent: Option<String>,
-    /// Resolved `providerID/modelID` the agent runs on.
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub isolation: Option<TaskIsolation>,
-    #[serde(default)]
-    pub tool_calls: Option<u32>,
-    #[serde(default)]
-    pub last_progress_at: Option<f64>,
-    /// Served from the resume journal.
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
-    pub attempt_reason: Option<AttemptReason>,
-    /// The user skipped the agent.
-    #[serde(default)]
-    pub skipped: Option<bool>,
-    pub time: TaskTime,
-}
-
-/// Why a step is on a later attempt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum AttemptReason {
-    Stalled,
-    UserRetry,
-    Throttled,
-}
-
-/// The kind of work a step performs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WorkflowStepKind {
-    Task,
-    Shell,
-    Verify,
-    Approve,
-    Phase,
-    Log,
-    Criterion,
-    Message,
-    Step,
-}
-
-/// A step's lifecycle state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WorkflowStepState {
-    Pending,
-    Running,
-    Waiting,
-    Completed,
-    Failed,
-    Cancelled,
-    Interrupted,
-}
-
-/// A run plus its ordered steps.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowDetail {
-    pub run: WorkflowRun,
-    #[serde(default)]
-    pub steps: Vec<WorkflowStep>,
-}
-
-/// One phase a definition declares up front.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowPhase {
-    pub title: String,
-    #[serde(default)]
-    pub detail: Option<String>,
-}
-
-/// A workflow the launcher can start by name.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowDefinition {
-    pub name: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub phases: Vec<WorkflowPhase>,
-    pub source: WorkflowSource,
-    #[serde(default)]
-    pub path: Option<String>,
-}
-
-/// A named workflow's script as the server reads it, and its SHA-256.
-#[derive(Debug, Clone, Deserialize)]
-pub struct WorkflowScript {
-    pub script: String,
-    pub digest: String,
 }
 
 /// One changed file in the working tree.

@@ -215,3 +215,20 @@ pub fn count(value: f64) -> u64 {
     let rounded = value as u64;
     rounded
 }
+
+/// A token count with lowercase unit suffixes: `950`, `1k`, `92.4k`, `1.2m`.
+pub fn token_count(value: u64) -> String {
+    if value < 1_000 {
+        return value.to_string();
+    }
+    let units = [(1_000.0, "k"), (1_000_000.0, "m"), (1_000_000_000.0, "b")];
+    let value = value as f64;
+    for (index, (scale, suffix)) in units.iter().enumerate() {
+        let scaled = (value / scale * 10.0).round() / 10.0;
+        if scaled < 1_000.0 || index == units.len() - 1 {
+            let text = format!("{scaled:.1}");
+            return format!("{}{suffix}", text.replacen(".0", "", 1));
+        }
+    }
+    value.to_string()
+}

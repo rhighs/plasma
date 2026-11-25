@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, Signal, agent,
     compact, ev, id, kind, model_ref, prompt, session_errors, session_inspect, session_resume,
-    skill, skills, workflow_tool,
+    skill, skills,
 };
 
 /// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
@@ -65,8 +65,6 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.cancel = Some(cancel.clone());
             run.grants.clear();
             run.model = None;
-            run.cascade = job.cascade;
-            run.cascade_note = job.cascade && job.synthetic.is_none();
             (job, cancel)
         };
         let turn_id = if job.shell.is_none() && job.compact.is_none() {
@@ -111,8 +109,6 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         if let Some(run) = k.runs().get_mut(&sid) {
             run.grants.clear();
             run.model = None;
-            run.cascade = false;
-            run.cascade_note = false;
         }
         out.cont = cont;
         if !out.reason.is_empty()
@@ -655,15 +651,9 @@ impl Kernel {
         let s = self.session(sid).map_err(|e| fail(e.to_string()))?;
         self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
-        let (models, opted) = (self.skill_settings().model, self.opted(sid));
+        let models = self.skill_settings().model;
         idx.find(name)
-            .filter(|k| {
-                idx.loadable(skills::Listing {
-                    models,
-                    cascade: opted,
-                })
-                .any(|l| l.name == k.name)
-            })
+            .filter(|k| models && idx.loadable().any(|l| l.name == k.name))
             .ok_or_else(|| fail(format!("no skill named {name} for the model")))?;
         self.apply_for_turn(sid, &skill::with_uses(&idx.skills, name));
         let rules = self
@@ -791,19 +781,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// Tells the model the user opted this turn in to workflows, as a
-    /// synthetic message ahead of its first request.
-    async fn cascade_note(&self, sid: &str, turn_id: &str) -> Result<()> {
-        self.append(synthetic_msg(
-            sid,
-            turn_id,
-            "cascade:0",
-            workflow_tool::NOTE,
-        ))
-        .await?;
-        Ok(())
-    }
-
     /// Warns the model that disk or memory is low, once per episode, as a
     /// synthetic message ahead of the next request.
     async fn resource_note(&self, sid: &str, turn_id: &str, dir: &str) -> Result<()> {
@@ -883,19 +860,10 @@ impl Kernel {
             tools.push(session_inspect::spec());
         }
         tools.extend(self.stem_tools(s0));
-        let opted = s0.parent_id.is_none() && self.opted(&s0.id);
-        if opted && allows(workflow_tool::NAME) {
-            tools.push(workflow_tool::spec());
-        }
         let models = self.skill_settings().model;
-        if (models || opted) && allows(skills::TOOL) {
+        if models && allows(skills::TOOL) {
             let idx = self.skills(Path::new(&s0.directory));
-            let mut listed = idx
-                .loadable(skills::Listing {
-                    models,
-                    cascade: opted,
-                })
-                .peekable();
+            let mut listed = idx.loadable().peekable();
             if listed.peek().is_some() {
                 let (description, schema) = skills::spec(listed, self.skill_budget(s0));
                 tools.push(Tool {
@@ -937,9 +905,6 @@ impl Kernel {
         let s0 = self.session(sid)?;
         self.inner.mcp.settled(MCP_WAIT).await;
         self.mcp_note(sid, turn_id).await?;
-        if self.runs().get(sid).is_some_and(|r| r.cascade_note) {
-            self.cascade_note(sid, turn_id).await?;
-        }
         for (server, error) in self.inner.mcp.take_failures() {
             self.live(
                 sid,
@@ -1447,9 +1412,6 @@ impl Kernel {
         }
         if name.starts_with("stem_") {
             return self.stem_tool(sid, name, &input).await;
-        }
-        if name == workflow_tool::NAME {
-            return self.workflow_tool(sid, &input, ctx).await;
         }
         if name == skills::TOOL {
             return self.skill_tool(sid, turn_id, &input, ctx).await;

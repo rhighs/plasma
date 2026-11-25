@@ -466,65 +466,6 @@ async fn find_files_reads_ranked_entries_for_the_location() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn the_workflow_script_is_read_through_the_server_and_its_digest_starts_the_run() -> Test {
-    let script = "export default async () => \"ok\"\n";
-    let digest = plasma_tui_core::script_digest(script);
-    let (url, handle) = serve(vec![
-        json!({ "script": script, "digest": digest }),
-        json!({ "id": "wfr_1", "sessionID": "ses_1", "workflow": "review", "source": "project", "status": "running", "time": { "created": 1.0, "updated": 1.0 } }),
-    ])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    // The location names a directory that does not exist here: the script must
-    // come from the server, never from this client's disk.
-    let location = LocationQuery::directory("/nonexistent/remote/project");
-    let loaded = execute(
-        &client,
-        Some(&location),
-        Effect::ReadWorkflowScript {
-            session_id: "ses_1".to_string(),
-            workflow: "review".to_string(),
-            input: Some("review the parser".into()),
-        },
-    )
-    .await;
-    let Msg::WorkflowScriptLoaded {
-        script: read,
-        input,
-        ..
-    } = loaded
-    else {
-        return Err(format!("expected the script, got {loaded:?}").into());
-    };
-    assert_eq!(read, script);
-    let started = execute(
-        &client,
-        Some(&location),
-        Effect::StartWorkflow {
-            session_id: "ses_1".to_string(),
-            workflow: "review".to_string(),
-            input,
-            digest: Some(plasma_tui_core::script_digest(&read)),
-        },
-    )
-    .await;
-    assert!(matches!(started, Msg::WorkflowStarted(_)), "{started:?}");
-    let requests = recorded(handle)?;
-    assert!(
-        requests[0]
-            .line
-            .starts_with("GET /api/session/ses_1/workflow/definition/review/source"),
-        "{}",
-        requests[0].line
-    );
-    assert_eq!(requests[1].body["digest"], Value::String(digest));
-    assert_eq!(requests[1].body["workflow"], "review");
-    assert_eq!(requests[1].body["input"], "review the parser");
-    assert!(requests[1].body.get("args").is_none());
-    assert!(requests[1].body.get("script").is_none());
-    Ok(())
-}
-
 #[test]
 fn the_reload_states_match_what_the_cli_schema_decodes() -> Test {
     use plasma_tui::wiring::{ReloadIntent, ReloadState};
@@ -1111,12 +1052,6 @@ async fn transport_failures_of_background_reads_ask_for_a_reread() -> Test {
     let client = Client::new(Endpoint::parse(&url)?)?;
     let mut reads = rereads(true);
     reads.extend([
-        (
-            Effect::FetchWorkflow {
-                run_id: "run_1".to_string(),
-            },
-            Want::Quiet,
-        ),
         (Effect::FetchLocation, Want::Quiet),
         (Effect::FetchConfig, Want::Quiet),
         (Effect::FetchSkillSettings, Want::Quiet),

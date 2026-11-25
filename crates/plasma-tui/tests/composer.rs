@@ -103,42 +103,6 @@ fn a_slash_popup_completes_known_commands_without_submitting() -> Test {
 }
 
 #[test]
-fn slash_completion_lists_workflows_without_shadowing_commands() -> Test {
-    let mut state = ready();
-    update(
-        &mut state,
-        Msg::CommandsLoaded(vec![fixture::command("review-remote")]),
-    );
-    update(
-        &mut state,
-        Msg::WorkflowDefinitionsLoaded {
-            session_id: "ses_1".into(),
-            definitions: serde_json::from_value(serde_json::json!([
-                { "name": "review-cards", "source": "project", "description": "Review cards", "phases": [] },
-                { "name": "review-remote", "source": "global", "phases": [] }
-            ]))?,
-        },
-    );
-    state.composer.set_draft("/review-");
-    let popup = composer::popup(&state, 0).ok_or("workflow completion opens")?;
-    assert_eq!(
-        popup
-            .items
-            .iter()
-            .filter(|i| i.value == "review-remote")
-            .count(),
-        1
-    );
-    assert!(
-        popup
-            .items
-            .iter()
-            .any(|i| i.value == "review-cards" && i.detail.as_deref() == Some("Review cards"))
-    );
-    Ok(())
-}
-
-#[test]
 fn slash_completion_lists_each_command_once() -> Test {
     let mut state = ready();
     update(

@@ -144,7 +144,6 @@ impl Kernel {
                 error: None,
                 log: None,
                 call_id: Some(call.into()),
-                workflow: false,
                 created: time,
                 updated: time,
                 started: None,

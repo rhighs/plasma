@@ -563,7 +563,7 @@ fn subagent_usage_keeps_the_accepted_snapshot_at_an_equal_checkpoint() -> Result
             if list {
                 load_usage_task(state, task.clone());
             } else {
-                state.workflow.apply_task(task);
+                state.tasks.apply_task(task);
             }
         };
         let without_step = snapshot(8, 10.0, None);
@@ -663,7 +663,7 @@ fn task_list_cannot_apply_usage_from_a_replaced_child() {
         let mut replacement = old.clone();
         replacement.session_id = Some("ses_replacement".into());
         replacement.time.updated = 3_000.0;
-        state.workflow.apply_task(&replacement);
+        state.tasks.apply_task(&replacement);
 
         old.time.updated = updated;
         old.usage = Some(TaskUsage {
@@ -680,7 +680,7 @@ fn task_list_cannot_apply_usage_from_a_replaced_child() {
         let row = &agents::panel(&state).agents[1];
         assert_eq!(row.session_id.as_deref(), Some("ses_replacement"));
         assert_eq!((row.input, row.output), (None, None));
-        assert!(state.workflow.step_usage("ses_a").is_none());
+        assert!(state.tasks.step_usage("ses_a").is_none());
     }
 }
 
@@ -1114,7 +1114,7 @@ fn matching_slugs_show_session_ids_in_the_panel_and_transcript() {
         },
     );
     let panel = agents::panel(&state);
-    let blocks = plasma_tui::transcript::subagents(&state.workflow, state.active_session());
+    let blocks = plasma_tui::transcript::subagents(&state.tasks, state.active_session());
     for (index, name) in ["reviewer (one)", "reviewer (two)"].into_iter().enumerate() {
         assert_eq!(panel.agents[index + 1].name, name);
         assert_eq!(blocks[index].name, name);
@@ -1124,8 +1124,8 @@ fn matching_slugs_show_session_ids_in_the_panel_and_transcript() {
 
 #[test]
 fn an_idle_child_row_shows_its_task_outcome() {
+    use plasma_tui_core::RowState;
     use plasma_tui_core::overlay::agent_rows;
-    use plasma_tui_core::workflow::RowState;
     let mut state = fixture::ready();
     update(
         &mut state,

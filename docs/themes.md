@@ -26,7 +26,7 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | `OverlayBorder` | `#8b909c` | gray | The frame of a summoned overlay |
 | `Info` | `#a6adbb` | gray | An informational status-line notice, such as the model the next session starts on |
 | `SystemStats` | `#8b909c` | gray | Host CPU, RAM and free workspace disk space in the status bar; dim in mono |
-| `FeedbackWarning` | `#e5c07b` | light yellow | A warning outcome: a workflow warning, a stream that is reconnecting |
+| `FeedbackWarning` | `#e5c07b` | light yellow | A warning, such as a reconnecting stream |
 | `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
 | `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |
 | `Match` | terminal foreground | terminal foreground | A search hit in the `/search` view; reversed in every tier, with no state hue |
@@ -37,9 +37,6 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | `ModeValue` | `#a6adbb` | gray | The current value of a mode that is not a switch, such as the effort |
 | `FormSelected` | `#7aa7ff` | light blue | The highlighted or picked choice and its marker, in forms, the palette and completion popups |
 | `Injection` | `#c084fc` | magenta | The strip of text plasma or an ACLP server injected, and a skill's `skill(name)` strip; `#7e22ce` on a light background, bold in mono |
-| `Phase(n)` | 6-step ramp | blue, cyan, magenta, … | Workflow phases only. Tells adjacent phases apart; never encodes state |
-
-`Theme::rainbow(i)` is not a role: it paints the letters of the whole word `cascade` in a prompt, one hue per letter, cycling every 8. Truecolor takes the hue itself (darker on a light background), 256 and 16-colour the nearest palette entry, and `mono` bold and underline.
 
 The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).
 

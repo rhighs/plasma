@@ -1,8 +1,8 @@
 use serde_json::Value;
 
-/// Checks `v` against the JSON Schema subset workflow authors use: `type`, `properties`, `required`, `items`,
+/// Checks `v` against the supported JSON Schema subset: `type`, `properties`, `required`, `items`,
 /// `enum`. Returns the first mismatch as a path and reason.
-pub fn validate(schema: &Value, v: &Value) -> Result<(), String> {
+pub(super) fn validate(schema: &Value, v: &Value) -> Result<(), String> {
     check(schema, v, "$")
 }
 
@@ -65,12 +65,7 @@ fn is(ty: &str, v: &Value) -> bool {
     }
 }
 
-/// The JSON an agent replied with: the structured value when the runner has one, else the reply text with an
-/// optional Markdown code fence stripped.
-pub fn reply(json: Option<&Value>, text: &str) -> Result<Value, String> {
-    if let Some(v) = json {
-        return Ok(v.clone());
-    }
+pub(super) fn reply(text: &str) -> Result<Value, String> {
     let t = text.trim();
     let t = t
         .strip_prefix("```json")

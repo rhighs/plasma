@@ -35,7 +35,7 @@ fn a_config_with_unknown_and_retired_keys_loads() -> R {
       screen = "split"
       [tui.keybinds]
       "session.list" = "ctrl+y"
-      "workflow.stop" = false
+      "session.interrupt" = false
       "session.child.next" = "ctrl+n"
       "which-key.toggle" = "ctrl+k"
       "app.exit" = ["ctrl+d", "<leader>q"]
@@ -45,7 +45,10 @@ fn a_config_with_unknown_and_retired_keys_loads() -> R {
     assert_eq!(cfg.session.thinking, Some(false));
     assert_eq!(cfg.session.markdown, Some(Markdown::Source));
     assert_eq!(cfg.terminal.screen, None);
-    assert_eq!(cfg.keybind("workflow.stop"), Some(&KeybindValue::Disabled));
+    assert_eq!(
+        cfg.keybind("session.interrupt"),
+        Some(&KeybindValue::Disabled)
+    );
     assert_eq!(
         cfg.keybind("app.exit"),
         Some(&KeybindValue::Chords(vec![
@@ -89,9 +92,6 @@ fn config_toml_is_never_modified_and_state_writes_are_owner_only() -> R {
     );
 
     let state_file = dir.join("state.toml");
-    let mut approvals = plasma_tui_core::Approvals::default();
-    approvals.grant("/work/proj", "review", "digest");
-    state::save_to(&state_file, &approvals)?;
     let prefs = Preferences {
         model: Some("anthropic/claude-sonnet-4-6".to_string()),
         recent_models: vec!["anthropic/claude-sonnet-4-6".to_string()],
@@ -105,7 +105,6 @@ fn config_toml_is_never_modified_and_state_writes_are_owner_only() -> R {
         std::fs::metadata(&state_file)?.permissions().mode() & 0o777,
         0o600
     );
-    assert_eq!(state::load_from(&state_file)?, approvals);
     assert_eq!(state::load_preferences_from(&state_file)?, prefs);
 
     for slug in ["a/one", "b/two#high", "a/one"] {
@@ -117,21 +116,6 @@ fn config_toml_is_never_modified_and_state_writes_are_owner_only() -> R {
         prefs.recent_models,
         ["a/one", "b/two#high", "anthropic/claude-sonnet-4-6"]
     );
-    assert_eq!(state::load_from(&state_file)?, approvals);
     let _ = std::fs::remove_dir_all(dir);
-    Ok(())
-}
-
-#[test]
-fn the_large_run_thresholds_come_from_config() -> R {
-    assert_eq!(
-        CliConfig::parse("")?.workflow.thresholds(),
-        plasma_tui_core::LargeRunThresholds::default()
-    );
-    let t = CliConfig::parse("[tui.workflow.large_run]\nagents = 0\ntokens = 9")?
-        .workflow
-        .thresholds();
-    assert_eq!(t.agents, plasma_tui_core::LARGE_RUN_AGENTS);
-    assert_eq!(t.tokens, 9);
     Ok(())
 }

@@ -2,7 +2,6 @@ mod common;
 
 use common as fixture;
 use plasma_protocol::FormInfo;
-use plasma_tui::keys::WorkflowInput;
 use plasma_tui::layout::{self, SegmentKind, StatusInput};
 use plasma_tui::overlays::{OVERLAY_ROWS, request_zone, view};
 use plasma_tui::runtime::{key_context, request_head};
@@ -139,7 +138,7 @@ fn posted_questions_show_a_count_and_never_a_request() -> Test {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     assert!(request_zone(&state.requests, &scope, 80, theme).is_empty());
     assert!(request_head(&state).is_none());
-    let ctx = key_context(&state, false, WorkflowInput::None);
+    let ctx = key_context(&state, false);
     assert!(!ctx.form, "a posted question never takes the keys");
 
     let kinds = |questions| {
@@ -194,7 +193,7 @@ fn a_question_opened_from_the_inbox_shows_who_asked_and_owns_the_keys() -> Test 
     );
     let scope = state.request_scope();
     assert_eq!(request_head(&state).as_deref(), Some("q_b"));
-    assert!(key_context(&state, false, WorkflowInput::None).form);
+    assert!(key_context(&state, false).form);
     for colors in COLORS {
         for glyphs in GLYPHS {
             let theme = Theme::new(colors, glyphs);
@@ -215,6 +214,6 @@ fn a_question_opened_from_the_inbox_shows_who_asked_and_owns_the_keys() -> Test 
         },
     );
     assert!(request_head(&state).is_none());
-    assert!(!key_context(&state, false, WorkflowInput::None).form);
+    assert!(!key_context(&state, false).form);
     Ok(())
 }

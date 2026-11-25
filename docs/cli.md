@@ -37,7 +37,7 @@ plasma --version
 
 | Command | Description |
 |---|---|
-| `plasma` | Open the TUI in the current directory, as a client of the persistent background server. It attaches to the server registered in `server.toml` when one answers, else starts `plasma serve` detached (own session, no terminal, output appended to `~/.local/share/plasma/log/server.log`, rotated at 5 MB) and waits up to 15 s for it. Leaving the TUI by `/exit`, SIGTERM, SIGHUP, closing the terminal or a crash never stops the server: running turns, subagents and workflows continue, and `plasma -s <id>` or the next `plasma` picks them up. |
+| `plasma` | Open the TUI in the current directory, as a client of the persistent background server. It attaches to the server registered in `server.toml` when one answers, else starts `plasma serve` detached (own session, no terminal, output appended to `~/.local/share/plasma/log/server.log`, rotated at 5 MB) and waits up to 15 s for it. Leaving the TUI by `/exit`, SIGTERM, SIGHUP, closing the terminal or a crash never stops the server: running turns, subagents and background shell tasks continue, and `plasma -s <id>` or the next `plasma` picks them up. |
 | `-c`, `--continue` | Continue the last session. |
 | `-s`, `--session <id>` | Continue a specific session. |
 | `--inline` | Draw an inline viewport instead of the alternate screen. The terminal's own selection copies raw cells there, borders included; fullscreen selects content only. |
@@ -61,7 +61,7 @@ plasma --version
 
 - The prompt is read from stdin when it is `-` or missing.
 - `--model` and `--dir` (default: the current directory) pick the model and where the session runs; `-c` and `-s` resume.
-- It waits for the turn and for the background shells, subagents and workflow runs it started (their notifications start follow-up turns) until the session has stayed idle for 1.5 s, then exits 0, or 1 when the last turn failed.
+- It waits for the turn and for the background shells and subagents it started (their notifications start follow-up turns) until the session has stayed idle for 1.5 s, then exits 0, or 1 when the last turn failed.
 - SIGINT or SIGTERM interrupts the session and cancels its tasks (exit 130 or 143).
 - `--json` prints every event of the session as one JSON line and ends with `{"type":"run.finished","outcome":...}`.
 - `-w` runs in a new detached git worktree, a sibling directory `<repo>-<name>` (default name `run-<ms>`) that is kept; it cannot be combined with `-c` or `-s`.

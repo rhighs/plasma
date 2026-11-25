@@ -1,4 +1,4 @@
-const ID_PREFIXES: [&str; 6] = ["task_", "ses_", "wf_", "wfr_", "call_", "msg_"];
+const ID_PREFIXES: [&str; 4] = ["task_", "ses_", "call_", "msg_"];
 const READERS: [&str; 5] = ["cat", "tail", "head", "less", "more"];
 
 fn data_path(word: &str) -> bool {

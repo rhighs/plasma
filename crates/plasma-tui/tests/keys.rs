@@ -68,12 +68,8 @@ fn a_configured_ctrl_thinking_binding_fires_once_and_keeps_the_next_character()
 }
 
 #[test]
-fn unsupported_configured_modifiers_cannot_register_a_bare_stop_key()
+fn unsupported_configured_modifiers_cannot_register_a_bare_key()
 -> Result<(), Box<dyn std::error::Error>> {
-    let ctx = KeyContext {
-        workflow: plasma_tui::keys::WorkflowInput::Progress,
-        ..KeyContext::idle()
-    };
     let map = KeyMap::default();
     for modifier in ["alt", "meta", "super", "typo"] {
         for value in [
@@ -82,7 +78,7 @@ fn unsupported_configured_modifiers_cannot_register_a_bare_stop_key()
             format!("[\"{modifier}+z\", \"ctrl+z\"]"),
         ] {
             let cfg = plasma_tui_core::CliConfig::parse(&format!(
-                "[tui.keybinds]\n\"workflow.stop\" = {value}"
+                "[tui.keybinds]\n\"session.toggle.thinking\" = {value}"
             ))?;
             let error: plasma_tui::keys::KeybindError = KeyMap::from_config(&cfg)
                 .err()
@@ -91,10 +87,6 @@ fn unsupported_configured_modifiers_cannot_register_a_bare_stop_key()
             assert_eq!(error.chord, format!("{modifier}+z"));
             assert!(error.to_string().contains("unsupported key modifier"));
             let mut keys = KeyState::default();
-            assert_ne!(
-                keys.dispatch(ch('z'), &map, &ctx),
-                Some(Action::WorkflowStop)
-            );
             assert_eq!(
                 keys.dispatch(ch('z'), &map, &drafting()),
                 Some(Action::Insert('z'))
@@ -102,17 +94,17 @@ fn unsupported_configured_modifiers_cannot_register_a_bare_stop_key()
         }
     }
     let cfg = plasma_tui_core::CliConfig::parse(
-        "[tui.keybinds]\n\"workflow.stop\" = [\"ctrl+z\", \"ctrl+y\"]",
+        "[tui.keybinds]\n\"session.toggle.thinking\" = [\"ctrl+z\", \"ctrl+y\"]",
     )?;
     let map = KeyMap::from_config(&cfg)?;
     let mut keys = KeyState::default();
     assert_eq!(
-        keys.dispatch(ctrl('z'), &map, &ctx),
-        Some(Action::WorkflowStop)
+        keys.dispatch(ctrl('z'), &map, &KeyContext::idle()),
+        Some(Action::ToggleReasoning)
     );
     assert_ne!(
-        keys.dispatch(ctrl('y'), &map, &ctx),
-        Some(Action::WorkflowStop)
+        keys.dispatch(ctrl('y'), &map, &KeyContext::idle()),
+        Some(Action::ToggleReasoning)
     );
     for binding in ["leader", "session.toggle.thinking"] {
         let cfg = plasma_tui_core::CliConfig::parse(&format!(
@@ -126,10 +118,6 @@ fn unsupported_configured_modifiers_cannot_register_a_bare_stop_key()
 #[test]
 fn supported_configured_ctrl_shift_and_sequence_bindings_keep_working()
 -> Result<(), Box<dyn std::error::Error>> {
-    let ctx = KeyContext {
-        workflow: plasma_tui::keys::WorkflowInput::Progress,
-        ..KeyContext::idle()
-    };
     for (chord, event) in [
         ("ctrl+z", ctrl('z')),
         ("control+z", ctrl('z')),
@@ -139,14 +127,17 @@ fn supported_configured_ctrl_shift_and_sequence_bindings_keep_working()
         ),
     ] {
         let cfg = plasma_tui_core::CliConfig::parse(&format!(
-            "[tui.keybinds]\n\"workflow.stop\" = \"{chord}\""
+            "[tui.keybinds]\n\"session.toggle.thinking\" = \"{chord}\""
         ))?;
         let map = KeyMap::from_config(&cfg)?;
         let mut keys = KeyState::default();
-        assert_eq!(keys.dispatch(event, &map, &ctx), Some(Action::WorkflowStop));
+        assert_eq!(
+            keys.dispatch(event, &map, &KeyContext::idle()),
+            Some(Action::ToggleReasoning)
+        );
         assert_ne!(
-            keys.dispatch(ch('z'), &map, &ctx),
-            Some(Action::WorkflowStop)
+            keys.dispatch(ch('z'), &map, &KeyContext::idle()),
+            Some(Action::ToggleReasoning)
         );
     }
     for text in [
@@ -183,7 +174,6 @@ fn the_fixed_keys_map_to_their_actions_and_releases_are_ignored() {
         (ctrl('s'), Action::OpenSessions),
         (ctrl('t'), Action::OpenModels),
         (ctrl('p'), Action::OpenPalette),
-        (ctrl('w'), Action::OpenWorkflows),
         (key(KeyCode::Up), Action::Up),
         (ch('x'), Action::Insert('x')),
     ] {

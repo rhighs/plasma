@@ -111,7 +111,7 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 
 `[cache] warm = true` keeps an idle session's prompt cache alive. After a turn whose last request hit the Anthropic cache, the server replays that exact request every `interval` (`auto` is the 5-minute cache's TTL minus a minute, so 4 minutes) until `duration` of idle time has passed, reading only until the provider reports its cached input and then dropping the stream. A ping is a step of its own marked `warming`: its cost counts in the session totals and `plasma insights`, but it never reaches the transcript or the history, and a new prompt, deleting the session or shutting the server down cancels it. It applies only to the Anthropic wire (other wires cache automatically), never to a request that did not use the cache, and is off when the cache outlasts `duration`. Each ping bills the cached prefix at the cache-read rate, so leave it off unless idle gaps are shorter than the TTL and the prefix is large. Layers merge key by key; the innermost wins.
 
-`[agents] max_concurrent` caps the child sessions (subagents and workflow `agent()` calls) that run at once across every session; the default is no limit. A positive integer; the innermost layer wins, `0` fails at startup naming the file, and it applies when the server starts. A child past the cap waits in order of start, its task reads `pending`, and it begins as soon as another child ends. It never fails, and cancelling it ends it without a turn. Foreground, detached and `run_in_background` children all count. `plasma config` shows the active limit.
+`[agents] max_concurrent` caps the subagents that run at once across every session; the default is no limit. A positive integer; the innermost layer wins, `0` fails at startup naming the file, and it applies when the server starts. A child past the cap waits in order of start, its task reads `pending`, and it begins as soon as another child ends. It never fails, and cancelling it ends it without a turn. Foreground, detached and `run_in_background` children all count. `plasma config` shows the active limit.
 
 `[resources]` warns the agent and you when disk space or memory runs low. The monitor runs in the persistent server (`plasma serve`, which `plasma` starts) and samples every 30 seconds.
 
@@ -151,7 +151,6 @@ A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers
 | `SYSTEM.md` | Replaces the built-in system prompt; the innermost wins. |
 | `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
-| `workflows/*.js` | Workflow scripts; an inner file replaces an outer one with the same name. |
 
 The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the configured wording section, the environment block, the project root's `AGENTS.md`, every `APPEND.md` outermost first, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
 
@@ -357,13 +356,13 @@ enabled = true    # off: no skill commands, nothing loaded
 model = true      # on: the model may load skills itself with the `skill` tool
 ```
 
-Change both settings in `/settings`; they apply at once. With `model` on, the `skill` tool lists every skill the model may load, one `- name: description` line each (description plus `when_to_use`, at most 1,536 characters). The listing spends about 1% of the session model's context window, four characters per token. Names count against that budget: when they do not all fit, the listing ends with `…and N more`; when only descriptions do not fit, they drop from the last skill backward. A skill named but not listed can still be loaded by name. The built-in `/review` and `/init` are not listed, and neither is `cascade`, which only a turn whose prompt says `cascade` may load (it is offered then even with `model` off). With no skill to list, the tool is absent and the request prefix is unchanged. See [the transcript display](tui-interfaces.md#skill-invocations).
+Change both settings in `/settings`; they apply at once. With `model` on, the `skill` tool lists every skill the model may load, one `- name: description` line each (description plus `when_to_use`, at most 1,536 characters). The listing spends about 1% of the session model's context window, four characters per token. Names count against that budget: when they do not all fit, the listing ends with `…and N more`; when only descriptions do not fit, they drop from the last skill backward. A skill named but not listed can still be loaded by name. The built-in `/review` and `/init` are not listed. With no skill to list, the tool is absent and the request prefix is unchanged. See [the transcript display](tui-interfaces.md#skill-invocations).
 
 A skill folder nested below the session directory (a monorepo package's own `.claude/skills`) is not read.
 
-## Agents and workflows
+## Agents
 
-Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in `agents/` of every `.plasma` layer. The `agents/*.md` of a [plugin](#skills) are agent types too, named `<plugin>:<agent>`, with Claude Code tool names (`Bash`, `WebFetch`) read as Plasma's and `disallowedTools` taken away from `tools` (or from every tool when `tools` is absent). An entry with a scope, `Bash(rm *)`, takes the whole tool away, and `mcp__server` (or `mcp__server__*`) every tool of that MCP server. A running agent whose type is no longer defined stops with an error instead of running with every tool; when a plugin list (`installed_plugins.json`) could not be read just now, the error is one to retry, so a resumed agent is not lost for good. Only you run one, by mentioning `@name` in a prompt or naming it in a workflow script; subagents the model starts are plain copies of the session. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
+Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in `agents/` of every `.plasma` layer. The `agents/*.md` of a [plugin](#skills) are agent types too, named `<plugin>:<agent>`, with Claude Code tool names (`Bash`, `WebFetch`) read as Plasma's and `disallowedTools` taken away from `tools` (or from every tool when `tools` is absent). An entry with a scope, `Bash(rm *)`, takes the whole tool away, and `mcp__server` (or `mcp__server__*`) every tool of that MCP server. A running agent whose type is no longer defined stops with an error instead of running with every tool; when a plugin list (`installed_plugins.json`) could not be read just now, the error is one to retry, so a resumed agent is not lost for good. Only you run one, by mentioning `@name` in a prompt; subagents the model starts are plain copies of the session.
 
 ## `[tui]`
 
@@ -379,7 +378,6 @@ thinking = "hide"
 
 [tui.keybinds]
 "session.list" = "ctrl+y"
-"workflow.stop" = "none"
 ```
 
 If the file or the table is missing, the client uses defaults. If it cannot be read or decoded, the client prints `plasma-tui: <path>: <error>; using defaults`, logs the same line, and starts with defaults.
@@ -388,21 +386,19 @@ If the file or the table is missing, the client uses defaults. If it cannot be r
 
 | Key under `[tui]` | Effect in the Rust client |
 |---|---|
-| `keybinds.<id>` | Rebinds the 15 ids listed in the [cheatsheet](cheatsheet.md#rebindable-keys). `"none"` or `false` unbinds. |
+| `keybinds.<id>` | Rebinds the ids listed in the [cheatsheet](cheatsheet.md#rebindable-keys). `"none"` or `false` unbinds. |
 | `keybinds.leader` | The first key of a `<leader>` sequence. Only `session.toggle.thinking` accepts a sequence. |
 | `theme.name` | Accepted and mapped to the one Console palette. Any name, including old ids such as `darkened`, `catppuccin-mocha` or `plasma-dark`, gives the same result. See [themes](themes.md). |
 | `session.thinking` | `show` (default) or `hide`: reasoning visibility the first time a session is shown. `ctrl+x t` overrides it per session. |
 | `terminal.title` | `true` sets the terminal title (`plasma` and `plasma · input needed`); terminal multiplexers such as tmux use it to rename panes and windows. Default `false`. |
 | `terminal.screen` | `inline` draws an inline viewport under the terminal's scrollback. Default `fullscreen`: the alternate screen, with a transcript that `pageup`, `pagedown` and the mouse wheel scroll, printed back to the main screen on quit. `plasma --inline` and `--fullscreen` override it for one launch, and `/mode [inline|fullscreen]` switches while running. |
 | `terminal.kitty_keyboard` | `false` never requests the Kitty keyboard protocol. Default `true`: the client requests it only when the startup probe says the terminal supports it. |
-| `workflow.large_run.agents` | The projected agent count at which a workflow launch shows the large-run warning. Default `25`. |
-| `workflow.large_run.tokens` | The projected token count at which a workflow launch shows the large-run warning. Default `1500000`. |
 
 The client parses `session.grouping`, `session.verbosity`, `session.markdown`, `terminal.copy` and a top-level `model`, but v1 does not act on them. All other keys from earlier clients, for example `tabs.*`, `diff.*`, `animations`, `mouse` and `leader.timeout`, are ignored.
 
 ### Retired keybind ids
 
-`crates/plasma-tui/keybind-manifest.json` lists every keybind id earlier clients defined. Ids marked `reserved: true` are tombstones with no command. The client parses every id and binds only its 15; an unknown or retired id is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists both groups.
+`crates/plasma-tui/keybind-manifest.json` lists every keybind id earlier clients defined. Ids marked `reserved: true` are tombstones with no command. The client parses every id and binds only the ids listed as rebindable; an unknown or retired id is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists both groups.
 
 ## `state.toml`
 
@@ -411,13 +407,12 @@ The Rust client keeps its own state in `state.toml` (`crates/plasma-tui/src/stat
 - **Location.** `$XDG_STATE_HOME/plasma/state.toml`, else `$HOME/.local/state/plasma/state.toml`.
 - **Permissions.** Each write creates a new temporary file with mode 0600, sets 0600 again, then renames it over `state.toml`. The write never follows a symlink at the temporary path.
 - **Contents.** A versioned envelope (`version = 1`) with:
-  - `approvals`: workflow launch consent, as project directory → workflow name → script digest. An `always` answer in the launch dialog adds an entry. If the script changes, its digest changes, and the client asks again. `/approvals` lists the entries for the current project, and `x` revokes one. See [workflows](workflows.md#launch-approval).
   - `preferences`: `model` and `recent_models` are unused since the shared model selection moved to the server; they stay in the file and are neither read nor written. A session created without a model starts on the shared selection — the last model picked outside a session, or `model` in `config.toml` — and picking a model inside an active session changes only that session. With neither, the footer shows `no model` and a prompt opens the picker. And `settings`, which `/settings` and `/theme` write:
     - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `[tui]`; a `--screen` flag wins over it.
     - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
     - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).
 - **`/settings` view.** Below the three editable rows it lists the active session's state (model, effort, fast, goal, agent, whether reasoning shows here, directory, branch) and the server's (connection, configured model), then the keys. Those rows are read-only; `/fast`, `/effort` and `/models` change them.
-- **Failure.** If the file is missing or unreadable, the client starts with no saved approvals and asks again.
+- **Failure.** If the file is missing or unreadable, the client uses the configured settings or defaults.
 
 ## Logs
 

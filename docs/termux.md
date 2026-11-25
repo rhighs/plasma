@@ -16,7 +16,7 @@ cd plasma
 ./install.sh
 ```
 
-`clang` is needed for the bundled SQLite and TLS code, and to generate the workflow engine's bindings, which have no prebuilt Android version.
+`clang` is needed for the bundled SQLite and TLS code.
 
 ## Cross-compile from a desktop
 
@@ -28,7 +28,6 @@ TC="$NDK/toolchains/llvm/prebuilt/$(uname -s | tr A-Z a-z)-x86_64/bin"
 export CC_aarch64_linux_android="$TC/aarch64-linux-android24-clang"
 export AR_aarch64_linux_android="$TC/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
-export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--target=aarch64-linux-android24 --sysroot=$TC/../sysroot"
 cargo build --release --target aarch64-linux-android -p plasma-cli -p plasma-tui
 ```
 

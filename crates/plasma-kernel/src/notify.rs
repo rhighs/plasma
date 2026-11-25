@@ -1,4 +1,4 @@
-//! Completion notifications: when a background task or a workflow run ends,
+//! Completion notifications: when a background task ends,
 //! the parent session gets a synthetic user message with each result, so the
 //! model never has to poll. Completions gather into one message while the
 //! parent has not read the previous one, and a session is woken at most once
@@ -28,12 +28,6 @@ pub(crate) struct Note {
     pub title: String,
     pub status: String,
     pub body: String,
-    /// A workflow run: no restart derives its note again, so it leaves
-    /// without waiting for the parent to read an earlier one.
-    pub run: bool,
-    /// The run was launched on a turn that opted in to workflows, so the
-    /// turn this note starts is opted in too.
-    pub cascade: bool,
     /// The transcript row of a run's note, when it has one of its own.
     pub row: Option<String>,
 }
@@ -64,8 +58,6 @@ pub(crate) fn note_of(t: &Task) -> Note {
         title: t.title.clone(),
         status: t.status.clone(),
         body: body.unwrap_or_default(),
-        run: false,
-        cascade: false,
         row: None,
     }
 }
@@ -234,8 +226,7 @@ impl Kernel {
     }
 
     /// Sends the oldest notes that fit one message, once the parent has read
-    /// the last one and `GAP` has passed; notes of a workflow run go at
-    /// once. A batch that failed is sent again under its own request id, so
+    /// the last one and `GAP` has passed. A failed batch keeps its request id, so
     /// a row it already wrote is the one that counts. Returns whether notes
     /// remain.
     async fn flush_notes(&self, sid: &str) -> Result<bool> {
@@ -262,16 +253,7 @@ impl Kernel {
                 let n = fit(&e.pending);
                 (id("inbox"), e.pending.drain(..n).collect())
             } else {
-                let (mut run, rest): (Vec<Note>, Vec<Note>) = std::mem::take(&mut e.pending)
-                    .into_iter()
-                    .partition(|n| n.run);
-                e.pending = rest;
-                let n = fit(&run);
-                e.pending.splice(0..0, run.drain(n..));
-                if run.is_empty() {
-                    return Ok(true);
-                }
-                (id("inbox"), run)
+                return Ok(true);
             }
         };
         let (text, desc, meta) = compose(&batch);
@@ -283,7 +265,6 @@ impl Kernel {
         } else {
             let job = Job {
                 steer: true,
-                cascade: batch.iter().any(|n| n.cascade),
                 synthetic: Some(Synthetic {
                     description: Some(desc),
                     metadata: Some(meta),
@@ -313,10 +294,7 @@ impl Kernel {
     pub(crate) fn take_notes(&self, sid: &str) -> Option<String> {
         let mut m = self.notes();
         let e = m.get_mut(sid)?;
-        let (taken, kept): (Vec<Note>, Vec<Note>) = std::mem::take(&mut e.pending)
-            .into_iter()
-            .partition(|n| !n.run);
-        e.pending = kept;
+        let taken = std::mem::take(&mut e.pending);
         (!taken.is_empty()).then(|| taken.iter().map(block).collect::<Vec<_>>().join("\n"))
     }
 
@@ -330,39 +308,23 @@ impl Kernel {
     }
 }
 
-/// Finished background tasks and workflow runs whose parent was never told,
-/// because the process ended first, and runs a restart paused. Returns the
+/// Finished background tasks whose parent was never told because the
+/// process ended first. Returns the
 /// jobs that start a turn.
 pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let live: HashSet<String> = read.sessions()?.val.into_iter().map(|s| s.id).collect();
-    let mut parents = read.aggregates_with(kind::TASK_UPDATED)?;
-    parents.extend(read.aggregates_with(kind::WORKFLOW_LINKED)?);
-    parents.sort();
-    parents.dedup();
+    let parents = read.aggregates_with(kind::TASK_UPDATED)?;
     let mut evs = Vec::new();
     let mut jobs = Vec::new();
     for p in parents.into_iter().filter(|p| live.contains(p)) {
-        let log = read.aggregate_of(
-            &p,
-            &[
-                kind::PROMPT_QUEUED,
-                kind::TASK_UPDATED,
-                kind::WORKFLOW_LINKED,
-            ],
-        )?;
+        let log = read.aggregate_of(&p, &[kind::PROMPT_QUEUED, kind::TASK_UPDATED])?;
         let seen = notified(&log);
-        let mut notes: Vec<Note> = task::fold(&log)
+        let notes: Vec<Note> = task::fold(&log)
             .iter()
-            .filter(|t| t.done() && t.background && !t.workflow)
+            .filter(|t| t.done() && t.background)
             .map(note_of)
             .collect();
-        for l in log.iter().filter(|e| e.kind == kind::WORKFLOW_LINKED) {
-            if let Some(run) = l.data.get("run_id").and_then(Value::as_str) {
-                notes
-                    .extend(crate::workflow::run_note(&read.aggregate(run)?).filter(|n| n.cascade));
-            }
-        }
         let notes: Vec<Note> = notes
             .into_iter()
             .map(clipped)
@@ -377,20 +339,15 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                 evs.extend(note_events(&p, &text, &desc, &meta));
                 continue;
             }
-            let cascade = list.iter().any(|n| n.cascade);
             let rid = id("inbox");
-            let mut queued = json!({ "request_id": rid, "text": text, "synthetic": true, "description": desc, "metadata": meta });
-            if cascade {
-                queued["cascade"] = json!(true);
-            }
+            let queued = json!({ "request_id": rid, "text": text, "synthetic": true, "description": desc, "metadata": meta });
             evs.push(ev(&p, kind::PROMPT_QUEUED, queued));
             jobs.push((
                 p.clone(),
                 Job {
                     request_id: Some(rid),
                     text: Some(text),
-                    steer: !cascade,
-                    cascade,
+                    steer: true,
                     synthetic: Some(Synthetic {
                         description: Some(desc),
                         metadata: Some(meta),
@@ -417,15 +374,13 @@ mod tests {
 
     type Test = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    fn note(id: &str, run: bool) -> Note {
+    fn note(id: &str) -> Note {
         Note {
             id: id.into(),
             attempt: 1,
             title: id.into(),
             status: "completed".into(),
             body: format!("result {id}"),
-            run,
-            cascade: false,
             row: None,
         }
     }
@@ -493,7 +448,7 @@ mod tests {
     #[tokio::test]
     async fn a_flush_that_fails_after_the_append_does_not_queue_twice() -> Test {
         let (_dir, k, sid) = open().await?;
-        push(&k, &sid, note("t1", false));
+        push(&k, &sid, note("t1"));
         k.inner.stopping.store(true, Ordering::Release);
         assert!(matches!(k.flush_notes(&sid).await, Err(Error::Stopped)));
         assert_eq!(rows(&k, &sid).await?, [["t1"]]);
@@ -509,77 +464,10 @@ mod tests {
         let (_dir, k, sid) = open().await?;
         k.runs().remove(&sid);
         k.delete(&sid).await?;
-        push(&k, &sid, note("t1", false));
+        push(&k, &sid, note("t1"));
         assert!(!k.flush_notes(&sid).await?);
         assert!(k.notes().get(&sid).is_none());
         k.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn only_a_workflow_run_leaves_while_the_parent_has_an_unread_note() -> Test {
-        let (_dir, k, sid) = open().await?;
-        push(&k, &sid, note("t1", false));
-        assert!(!k.flush_notes(&sid).await?);
-        push(&k, &sid, note("t2", false));
-        push(&k, &sid, note("w1", true));
-        assert!(k.flush_notes(&sid).await?);
-        assert_eq!(rows(&k, &sid).await?, [vec!["t1"], vec!["w1"]]);
-        assert!(k.flush_notes(&sid).await?);
-        assert_eq!(rows(&k, &sid).await?.len(), 2);
-        assert_eq!(k.notes().get(&sid).map(|e| e.pending.len()), Some(1));
-        k.shutdown().await;
-        Ok(())
-    }
-
-    fn done_task(id: &str, parent: &str, workflow: bool) -> crate::task::Task {
-        crate::task::Task {
-            id: id.into(),
-            parent_id: parent.into(),
-            session_id: format!("child-{id}"),
-            agent: None,
-            slug: None,
-            kind: "agent".into(),
-            title: id.into(),
-            prompt: "p".into(),
-            model: None,
-            background: true,
-            status: "cancelled".into(),
-            attempt: 1,
-            result: None,
-            error: Some("The server restarted while the task ran".into()),
-            log: None,
-            call_id: None,
-            workflow,
-            created: 1,
-            updated: 2,
-            started: Some(1),
-            completed: Some(2),
-        }
-    }
-
-    #[tokio::test]
-    async fn recovery_does_not_renotify_a_workflow_task() -> Test {
-        let (dir, k, sid) = open().await?;
-        k.runs().remove(&sid);
-        k.shutdown().await;
-        drop(k);
-        let mut store = Store::open(dir.path())?;
-        store.append(vec![
-            crate::task::snapshot(&done_task("wf", &sid, true)),
-            crate::task::snapshot(&done_task("plain", &sid, false)),
-        ])?;
-        let jobs = recover(&mut store)?;
-        let read = store.reader()?;
-        let ids: Vec<String> = read
-            .aggregate(&sid)?
-            .iter()
-            .filter(|e| e.kind == kind::PROMPT_QUEUED)
-            .filter_map(|e| e.data.pointer("/metadata/tasks")?.as_array().cloned())
-            .flatten()
-            .filter_map(|t| t["id"].as_str().map(str::to_owned))
-            .collect();
-        assert!(ids.iter().all(|i| i != "wf"), "{ids:?} {}", jobs.len());
         Ok(())
     }
 
@@ -590,7 +478,7 @@ mod tests {
             &sid,
             Note {
                 body: "x".repeat(10 * CAP),
-                ..note("t1", false)
+                ..note("t1")
             },
         );
         let len = k

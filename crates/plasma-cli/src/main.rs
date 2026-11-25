@@ -663,7 +663,6 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 #   SYSTEM.md        replaces the built-in system prompt (innermost wins)
 #   APPEND.md        appended to the system prompt (every layer, outermost first)
 #   agents/*.md      agent definitions (frontmatter: name, description, tools, model)
-#   workflows/*.js   workflow scripts
 # `plasma config` shows what is in effect; `plasma config --prompt` prints the prompt.
 "#;
 
@@ -723,16 +722,10 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
     }
     for x in &l.layers {
         let d = &x.dir;
-        let found: Vec<&str> = [
-            "config.toml",
-            "SYSTEM.md",
-            "APPEND.md",
-            "agents",
-            "workflows",
-        ]
-        .into_iter()
-        .filter(|f| d.join(f).exists())
-        .collect();
+        let found: Vec<&str> = ["config.toml", "SYSTEM.md", "APPEND.md", "agents"]
+            .into_iter()
+            .filter(|f| d.join(f).exists())
+            .collect();
         let mut trust = match (x.trusted, x.ignored) {
             (true, _) => "trusted".to_owned(),
             (false, 0) => "untrusted".to_owned(),

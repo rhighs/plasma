@@ -30,9 +30,6 @@ The background server reads them at start. `plasma stop`, then `plasma`. This al
 **The server outlives `/exit`.**
 By design. `plasma stop` ends it; `plasma stop --force` kills one that does not answer.
 
-**A workflow stopped after a restart.**
-Runs that were running when the process stopped open paused. Open the run from `ctrl+w` and press `p` to resume; finished `agent()` calls replay from the journal.
-
 **`plasma bfm status` says BFM is not running, but BFM tools work.**
 Plasma has no native `bfm` command; BFM runs as an external MCP server configured in `config.toml` (`[mcp.bfm]`). Use the BFM CLI directly and `plasma mcp test bfm` to check Plasma's MCP connection to it; Plasma does not start, reconfigure or migrate the backend automatically.
 

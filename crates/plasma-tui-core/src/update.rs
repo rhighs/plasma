@@ -17,13 +17,10 @@ use crate::settings::{Setting, step_theme};
 use crate::slash::{self, tell, warn};
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, PAGE_SIZE, TranscriptMessage};
 use crate::transcript::{SkillLoadStatus, ToolInput, ToolStatus};
-use crate::workflow::{
-    ApprovalDecision, ApprovalDialog, WorkflowDialog, script_digest, workflow_finished,
-};
 use plasma_protocol::SessionInfo;
 use plasma_protocol::{
     Event, FinishReason, FormInfo, InboxUser, ModelRef, PermissionRequest, StructuredError,
-    TaskInfo, TaskStatus, TokenUsage, ToolContent, WorkflowRun, WorkflowStatus, WorkflowStep,
+    TaskInfo, TaskStatus, TokenUsage, ToolContent,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -167,7 +164,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::Shutdown => {
             state.connection.shutdown();
-            state.workflow.clear_live();
             Vec::new()
         }
         Msg::AcceptPromptSuggestion => {
@@ -352,9 +348,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SessionLoaded(info) => {
             let before: Vec<_> = task_lineage(state).into_iter().map(str::to_owned).collect();
             state.sessions.insert(&info);
-            state
-                .workflow
-                .apply_usage(&info.id, info.cost, &info.tokens);
+            state.tasks.apply_usage(&info.id, info.cost, &info.tokens);
             let mut effects = follow_directory(state, &info);
             if state.connection.is_connected() && before.contains(&info.id) {
                 effects.extend(fetch_new_ancestors(state, &before));
@@ -520,8 +514,8 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::TasksLoaded { session_id, tasks } => {
             let before: Vec<_> = task_lineage(state).into_iter().map(str::to_owned).collect();
             let before_scope = state.request_scope();
-            state.workflow.task_refresh_seen.insert(session_id.clone());
-            state.workflow.replace_tasks(&session_id, tasks);
+            state.tasks.task_refresh_seen.insert(session_id.clone());
+            state.tasks.replace_tasks(&session_id, tasks);
             let attachments: HashSet<_> = state
                 .sessions
                 .summaries()
@@ -530,7 +524,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .map(|summary| summary.id.clone())
                 .chain(
                     state
-                        .workflow
+                        .tasks
                         .tasks()
                         .filter(|task| {
                             task.parent_id == session_id && task.kind.as_deref() == Some("resumed")
@@ -542,13 +536,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 sync_attachment(state, &session_id, &id);
             }
             let children: Vec<_> = state
-                .workflow
+                .tasks
                 .tasks()
                 .filter(|task| task.parent_id == session_id)
                 .filter_map(|task| {
                     let child = task.session_id.clone()?;
                     let live = matches!(task.status, TaskStatus::Running | TaskStatus::Waiting);
-                    (live || state.workflow.tasks().any(|task| task.parent_id == child))
+                    (live || state.tasks.tasks().any(|task| task.parent_id == child))
                         .then_some(child)
                 })
                 .collect();
@@ -563,90 +557,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .collect::<HashSet<_>>();
             effects.extend(fetch_task_requests(state, &before_scope, Some(&session_id)));
             for child in children {
-                if !lineage.contains(&child)
-                    && state.workflow.task_refresh_seen.insert(child.clone())
+                if !lineage.contains(&child) && state.tasks.task_refresh_seen.insert(child.clone())
                 {
                     effects.push(Effect::FetchTasks { session_id: child });
                 }
             }
             effects
-        }
-        Msg::WorkflowsLoaded { session_id, runs } => {
-            settle(state, Overlay::Workflows);
-            match state.workflow.apply_runs(&session_id, &runs) {
-                Some(run_id) => vec![Effect::FetchWorkflow { run_id }],
-                None => Vec::new(),
-            }
-        }
-        Msg::WorkflowLoaded(detail) => {
-            let active_session = state.active_session.clone();
-            state
-                .workflow
-                .apply_detail(&detail, active_session.as_deref());
-            settle(state, Overlay::Workflows);
-            Vec::new()
-        }
-        Msg::WorkflowRecentLoaded(runs) => {
-            state.workflow.apply_recent(&runs);
-            settle(state, Overlay::Workflows);
-            Vec::new()
-        }
-        Msg::WorkflowDefinitionsLoaded {
-            session_id,
-            definitions,
-        } => {
-            state.workflow.apply_definitions(&session_id, definitions);
-            Vec::new()
-        }
-        Msg::WorkflowScriptLoaded {
-            session_id,
-            workflow,
-            input,
-            script,
-        } => launch(state, &session_id, &workflow, input, Some(script), None),
-        Msg::WorkflowScriptFailed {
-            session_id,
-            workflow,
-            input,
-            message,
-        } => launch(state, &session_id, &workflow, input, None, Some(message)),
-        Msg::WorkflowStarted(run) => {
-            let active_session = state.active_session.clone();
-            state.workflow.set_dialog(None);
-            state.workflow.apply_run(&run, active_session.as_deref());
-            note(state, &format!("started workflow {}", run.workflow));
-            vec![
-                Effect::FetchWorkflow {
-                    run_id: run.id.clone(),
-                },
-                Effect::FetchWorkflowDefinitions {
-                    session_id: run.session_id.clone(),
-                },
-            ]
-        }
-        Msg::WorkflowSaved(definition) => {
-            let scope = match state.workflow.dialog() {
-                Some(WorkflowDialog::Save(dialog)) => dialog.scope,
-                _ => Default::default(),
-            };
-            state.workflow.set_dialog(None);
-            note(
-                state,
-                &format!("saved workflow {} ({})", definition.name, scope.label()),
-            );
-            state.active_session().map_or_else(Vec::new, |session_id| {
-                vec![Effect::FetchWorkflowDefinitions {
-                    session_id: session_id.to_string(),
-                }]
-            })
-        }
-        Msg::WorkflowActionFailed { message } => {
-            if matches!(state.workflow.dialog(), Some(WorkflowDialog::Save(_))) {
-                state.workflow.save_error(message);
-                return Vec::new();
-            }
-            note(state, &format!("workflow: {message}"));
-            Vec::new()
         }
         Msg::AskStop { tasks, label } => {
             if tasks.is_empty() {
@@ -673,87 +589,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 task_ids: ask.tasks,
             }]
         }
-        Msg::WorkflowOpen { run_id } => open_workflow(state, run_id),
-        Msg::WorkflowMove { delta } => match state.workflow.move_selection(delta) {
-            Some(session_id) => vec![fetch_newest(state, session_id, PAGE_SIZE)],
-            None => Vec::new(),
-        },
-        Msg::WorkflowDrill => workflow_drill(state),
-        Msg::WorkflowScroll { delta, max } => {
-            state.workflow.scroll(delta, max);
-            Vec::new()
-        }
-        Msg::WorkflowBack => {
-            let had_view = state.workflow.view().is_some();
-            if state.workflow.back() {
-                return Vec::new();
-            }
-            if !had_view {
-                state.overlays.pop();
-            }
-            Vec::new()
-        }
-        Msg::WorkflowCycleFilter => {
-            state.workflow.cycle_filter();
-            Vec::new()
-        }
-        Msg::WorkflowClose => {
-            state.workflow.close_view();
-            if state.overlays.top() == Some(Overlay::Workflows) {
-                state.overlays.pop();
-            }
-            Vec::new()
-        }
-        Msg::WorkflowPause => workflow_pause(state),
-        Msg::WorkflowStop { run_id } => workflow_stop(state, run_id),
-        Msg::WorkflowRestart => {
-            let Some(task_id) = state.workflow.restart_target() else {
-                note(state, "workflow: select an agent to restart");
-                return Vec::new();
-            };
-            vec![Effect::RestartTask { task_id }]
-        }
-        Msg::WorkflowSaveOpen => {
-            if state
-                .unsupported
-                .blocks(plasma_protocol::client::WORKFLOW_SAVE.id)
-            {
-                note(state, "saving a workflow is not available in this build");
-                return Vec::new();
-            }
-            state.workflow.open_save();
-            Vec::new()
-        }
-        Msg::WorkflowSaveName { value } => {
-            state.workflow.save_name_push(value);
-            Vec::new()
-        }
-        Msg::WorkflowSaveBackspace => {
-            state.workflow.save_name_pop();
-            Vec::new()
-        }
-        Msg::WorkflowSaveScope => {
-            state.workflow.toggle_save_scope();
-            Vec::new()
-        }
-        Msg::WorkflowSaveSubmit => workflow_save_submit(state),
-        Msg::WorkflowApproval { decision } => workflow_approval(state, decision),
-        Msg::WorkflowApprovals => push_overlay(state, Overlay::Approvals),
-        Msg::WorkflowRevoke { workflow } => {
-            let Some(project) = state.location.directory().map(str::to_string) else {
-                return Vec::new();
-            };
-            if !state.workflow.revoke_approval(&project, &workflow) {
-                return Vec::new();
-            }
-            settle(state, Overlay::Approvals);
-            note(state, &format!("revoked the saved approval for {workflow}"));
-            vec![Effect::PersistApprovals(state.workflow.approvals().clone())]
-        }
-        Msg::StateLoaded(approvals) => {
-            state.workflow.set_approvals(approvals);
-            Vec::new()
-        }
         Msg::LocationLoaded(info) => {
             if state.location.directory() != Some(info.directory.as_str()) {
                 state.catalog.commands = Default::default();
@@ -777,13 +612,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             for info in &sessions {
                 state.sessions.insert(info);
                 let parent = state
-                    .workflow
+                    .tasks
                     .attachment_hint(&info.id, info.resumed_parent_id.as_deref())
                     .map(str::to_owned);
                 state.sessions.set_attachment(&info.id, parent);
-                state
-                    .workflow
-                    .apply_usage(&info.id, info.cost, &info.tokens);
+                state.tasks.apply_usage(&info.id, info.cost, &info.tokens);
             }
             state.sessions.succeed();
             settle(state, Overlay::Sessions);
@@ -828,7 +661,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 CatalogPart::Stems => state.catalog.stems.fail(error.clone()),
                 CatalogPart::Aclp => state.catalog.aclp.fail(error.clone()),
                 CatalogPart::Integrations => state.catalog.integrations.fail(error.clone()),
-                CatalogPart::Workflows => {}
             }
             if let Some(surface) = state.overlays.surface_mut(part.overlay()) {
                 surface.fail(error);
@@ -1643,8 +1475,6 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     state.transcript.ensure(session_id);
     state.overlays.close(Overlay::Sessions);
     state.overlays.close(Overlay::Agents);
-    state.workflow.close_view();
-    state.workflow.select_for_session(session_id);
     if !state.connection.is_connected() {
         return Vec::new();
     }
@@ -1708,23 +1538,6 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             if !state.catalog.references.loaded {
                 state.catalog.references.begin();
                 effects.push(Effect::FetchReferences);
-            }
-        }
-        Overlay::Workflows => {
-            if let Some(surface) = state.overlays.surface_mut(overlay) {
-                surface.begin();
-            }
-            effects.push(Effect::FetchWorkflowRecent);
-            if let Some(session_id) = state.active_session.clone() {
-                effects.push(Effect::FetchWorkflows {
-                    session_id: session_id.clone(),
-                });
-                effects.push(Effect::FetchWorkflowDefinitions { session_id });
-            }
-        }
-        Overlay::Approvals => {
-            if let Some(surface) = state.overlays.surface_mut(overlay) {
-                surface.complete();
             }
         }
         Overlay::Skills => {
@@ -2039,242 +1852,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             state.overlays.pop();
             Vec::new()
         }
-        Overlay::Workflows => {
-            if row.kind == RowKind::WorkflowDefinition {
-                let Some(session_id) = state.active_session().map(str::to_string) else {
-                    return Vec::new();
-                };
-                return launch_definition(state, &session_id, &row.id, None);
-            }
-            open_workflow(state, row.id)
-        }
-        Overlay::Approvals => {
-            state.overlays.pop();
-            Vec::new()
-        }
     }
-}
-
-/// Read the script through the server before asking, so the dialog shows the
-/// bytes the digest covers. The start carries that digest and the server
-/// refuses it when the file changed, so an edited file cannot slip through an
-/// older approval or the open dialog.
-pub(crate) fn launch_definition(
-    state: &mut AppState,
-    session_id: &str,
-    workflow: &str,
-    input: Option<String>,
-) -> Vec<Effect> {
-    if state.workflow.definition(session_id, workflow).is_none() {
-        return Vec::new();
-    }
-    vec![Effect::ReadWorkflowScript {
-        session_id: session_id.to_string(),
-        workflow: workflow.to_string(),
-        input,
-    }]
-}
-
-fn workflow_run_in_view(state: &AppState) -> Option<String> {
-    state
-        .workflow
-        .view()
-        .map(|view| view.run_id.clone())
-        .or_else(|| state.workflow.current().map(str::to_string))
-}
-
-/// Open a run's view. A run another session owns reports its agents' tasks
-/// to that session, so read them for restarts and agent transcripts.
-pub(crate) fn open_workflow(state: &mut AppState, run_id: String) -> Vec<Effect> {
-    state.workflow.open_run(&run_id);
-    let owner = state
-        .workflow
-        .run(&run_id)
-        .map(|run| run.session_id.clone())
-        .filter(|session_id| state.active_session.as_deref() != Some(session_id.as_str()));
-    let mut effects = vec![Effect::FetchWorkflow { run_id }];
-    effects.extend(owner.map(|session_id| Effect::FetchTasks { session_id }));
-    effects
-}
-
-fn workflow_drill(state: &mut AppState) -> Vec<Effect> {
-    if state.workflow.view().is_none() {
-        return overlay_accept(state, false);
-    }
-    // A card's tool calls live in the child transcript; read its newest page
-    // when the card opens.
-    match state.workflow.drill() {
-        Some(session_id) => vec![fetch_newest(state, session_id, PAGE_SIZE)],
-        None => Vec::new(),
-    }
-}
-
-/// `x`: the list row's run, the run in view at the phase list, or the
-/// selected running agent.
-fn workflow_stop(state: &mut AppState, run_id: Option<String>) -> Vec<Effect> {
-    if let Some(run_id) = run_id {
-        return vec![Effect::CancelWorkflow { run_id }];
-    }
-    let Some(view) = state.workflow.view() else {
-        return state
-            .workflow
-            .current()
-            .map(|run_id| {
-                vec![Effect::CancelWorkflow {
-                    run_id: run_id.to_string(),
-                }]
-            })
-            .unwrap_or_default();
-    };
-    if view.level != crate::workflow::WorkflowLevel::Phases {
-        if state
-            .unsupported
-            .blocks(plasma_protocol::client::WORKFLOW_SKIP.id)
-        {
-            note(state, "skipping a step is not available in this build");
-            return Vec::new();
-        }
-        return state
-            .workflow
-            .skip_target()
-            .map(|(run_id, step_id)| vec![Effect::SkipWorkflowStep { run_id, step_id }])
-            .unwrap_or_default();
-    }
-    let run_id = view.run_id.clone();
-    if state
-        .workflow
-        .run(&run_id)
-        .is_none_or(|run| workflow_finished(run.status))
-    {
-        return Vec::new();
-    }
-    vec![Effect::CancelWorkflow { run_id }]
-}
-
-fn workflow_pause(state: &mut AppState) -> Vec<Effect> {
-    let Some(run_id) = workflow_run_in_view(state) else {
-        return Vec::new();
-    };
-    let Some(run) = state.workflow.run(&run_id) else {
-        return Vec::new();
-    };
-    // A waiting run is held on a person, not stopped: `p` pauses it like a
-    // running one.
-    match run.status {
-        WorkflowStatus::Paused => vec![Effect::ResumeWorkflow { run_id }],
-        _ => vec![Effect::PauseWorkflow { run_id }],
-    }
-}
-
-fn workflow_save_submit(state: &mut AppState) -> Vec<Effect> {
-    let Some(WorkflowDialog::Save(dialog)) = state.workflow.dialog().cloned() else {
-        return Vec::new();
-    };
-    let name = crate::workflow::slug(dialog.name.trim());
-    vec![Effect::SaveWorkflow {
-        run_id: dialog.run_id,
-        name,
-        scope: dialog.scope,
-    }]
-}
-
-fn workflow_approval(state: &mut AppState, decision: ApprovalDecision) -> Vec<Effect> {
-    let Some(WorkflowDialog::Approval(dialog)) = state.workflow.dialog().cloned() else {
-        return Vec::new();
-    };
-    if decision == ApprovalDecision::Deny {
-        state.workflow.set_dialog(None);
-        note(state, &format!("launch of {} denied", dialog.workflow));
-        return Vec::new();
-    }
-    // Consent covers bytes the operator saw; a script the server could not
-    // read has none to approve.
-    if dialog.script.is_none() {
-        state.workflow.set_dialog(None);
-        note(
-            state,
-            &format!(
-                "launch of {} not started: its script could not be read",
-                dialog.workflow
-            ),
-        );
-        return Vec::new();
-    }
-    let mut effects = Vec::new();
-    if decision == ApprovalDecision::Always {
-        state.workflow.grant_open_approval();
-        effects.push(Effect::PersistApprovals(state.workflow.approvals().clone()));
-    }
-    state.workflow.set_dialog(None);
-    effects.push(Effect::StartWorkflow {
-        digest: Some(dialog.digest),
-        session_id: dialog.session_id,
-        workflow: dialog.workflow,
-        input: dialog.input,
-    });
-    effects
-}
-
-/// Check consent for one definition, then either start it or open the dialog.
-fn launch(
-    state: &mut AppState,
-    session_id: &str,
-    workflow: &str,
-    input: Option<String>,
-    script: Option<String>,
-    script_error: Option<String>,
-) -> Vec<Effect> {
-    if state.active_session() != Some(session_id) {
-        return Vec::new();
-    }
-    let Some(definition) = state.workflow.definition(session_id, workflow).cloned() else {
-        state.workflow.set_dialog(None);
-        note(
-            state,
-            &format!("workflow: {workflow} is no longer available"),
-        );
-        return Vec::new();
-    };
-    let project = state.location.directory().unwrap_or_default().to_string();
-    let digest = script.as_deref().map(script_digest).unwrap_or_default();
-    if script.is_some()
-        && state
-            .workflow
-            .approvals()
-            .allows(&project, workflow, &digest)
-    {
-        return vec![Effect::StartWorkflow {
-            session_id: session_id.to_string(),
-            workflow: workflow.to_string(),
-            input,
-            digest: Some(digest),
-        }];
-    }
-    if state.overlays.top() != Some(Overlay::Workflows) {
-        state.overlays.push(Overlay::Workflows);
-    }
-    state
-        .workflow
-        .set_dialog(Some(WorkflowDialog::Approval(ApprovalDialog {
-            session_id: session_id.to_string(),
-            workflow: workflow.to_string(),
-            project,
-            input,
-            phases: definition.phases.clone(),
-            script,
-            script_error,
-            digest,
-            scroll: 0,
-        })));
-    Vec::new()
-}
-
-fn note(state: &mut AppState, text: &str) {
-    let Some(session_id) = state.active_session.clone() else {
-        return;
-    };
-    let now = state.connection.now();
-    state.transcript.append_notice(&session_id, now, text);
 }
 
 fn reply_permission(
@@ -2458,7 +2036,6 @@ fn apply_connection(
     let changed = gone != (state.connection.error() == Some(SERVER_GONE));
     let lost = state.connection.disconnect(status, attempt, error);
     state.obsolete_input_lookup_through = state.input_lookup_token;
-    state.workflow.clear_live();
     if !lost && !changed {
         return Vec::new();
     }
@@ -2498,7 +2075,6 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
     state.retry_notice = None;
     state.input_notice = None;
     state.clear_suggestion();
-    state.workflow.clear_live();
     state.retry_feedback = None;
     let mut effects = refetch_active(state);
     effects.push(Effect::FetchModelSelection);
@@ -2631,7 +2207,7 @@ fn fetch_new_ancestors(state: &mut AppState, before: &[String]) -> Vec<Effect> {
         .collect();
     let mut effects = Vec::new();
     for id in ancestors {
-        if state.workflow.task_refresh_seen.insert(id.clone()) {
+        if state.tasks.task_refresh_seen.insert(id.clone()) {
             effects.push(Effect::FetchTasks {
                 session_id: id.clone(),
             });
@@ -2651,8 +2227,8 @@ fn refetch_active(state: &mut AppState) -> Vec<Effect> {
     let Some(session_id) = state.active_session.clone() else {
         return Vec::new();
     };
-    state.workflow.task_refresh_seen.clear();
-    state.workflow.task_refresh_seen.insert(session_id.clone());
+    state.tasks.task_refresh_seen.clear();
+    state.tasks.task_refresh_seen.insert(session_id.clone());
     let messages = fetch_newest(state, session_id.clone(), MESSAGE_WINDOW);
     let mut effects = vec![
         Effect::FetchSession {
@@ -2670,16 +2246,7 @@ fn refetch_active(state: &mut AppState) -> Vec<Effect> {
         Effect::FetchTasks {
             session_id: session_id.clone(),
         },
-        Effect::FetchWorkflowDefinitions {
-            session_id: session_id.clone(),
-        },
     ];
-    match state.workflow.current() {
-        Some(run_id) => effects.push(Effect::FetchWorkflow {
-            run_id: run_id.to_string(),
-        }),
-        None => effects.push(Effect::FetchWorkflows { session_id }),
-    }
     effects.push(fetch_active(state));
     effects.extend(fetch_new_ancestors(state, &[]));
     effects
@@ -2696,7 +2263,7 @@ fn fetch_task_requests(
     let generation = state.requests.generation();
     let mut seen = HashSet::new();
     let mut effects = Vec::new();
-    for task in state.workflow.tasks() {
+    for task in state.tasks.tasks() {
         if !matches!(task.status, TaskStatus::Running | TaskStatus::Waiting) {
             continue;
         }
@@ -2722,12 +2289,12 @@ fn fetch_task_requests(
 }
 
 fn sync_attachment(state: &mut AppState, parent: &str, child: &str) {
-    state.workflow.reconcile_attachment(parent, child);
+    state.tasks.reconcile_attachment(parent, child);
     let hint = state
         .sessions
         .get(child)
         .and_then(|summary| summary.resumed_parent_id.as_deref());
-    if hint == Some(parent) && state.workflow.attachment_hint(child, hint).is_none() {
+    if hint == Some(parent) && state.tasks.attachment_hint(child, hint).is_none() {
         state.sessions.set_attachment(child, None);
     }
 }
@@ -3363,7 +2930,7 @@ fn record_step_usage(
         .as_ref()
         .filter(|d| d.aggregate_id == session_id)
     {
-        state.workflow.record_step(session_id, durable.seq, tokens);
+        state.tasks.record_step(session_id, durable.seq, tokens);
     }
 }
 
@@ -3961,11 +3528,11 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                     && let Some(id) = data.task.session_id.as_deref()
                 {
                     let before_scope = state.request_scope();
-                    state.workflow.apply_task(&data.task);
+                    state.tasks.apply_task(&data.task);
                     sync_attachment(state, &data.task.parent_id, id);
                     return fetch_task_requests(state, &before_scope, None);
                 }
-                state.workflow.apply_task(&data.task);
+                state.tasks.apply_task(&data.task);
                 let ended = matches!(
                     data.task.status,
                     TaskStatus::Completed
@@ -3980,23 +3547,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                 if ended && asked {
                     return vec![Effect::FetchQuestions];
                 }
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "workflow.run.updated" => match decode::<RunUpdated>(state, event) {
-            Some(data) => {
-                let active_session = state.active_session.clone();
-                state
-                    .workflow
-                    .apply_run(&data.run, active_session.as_deref());
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "workflow.step.updated" => match decode::<StepUpdated>(state, event) {
-            Some(data) => {
-                state.workflow.apply_step(&data.step);
                 Vec::new()
             }
             None => Vec::new(),
@@ -4055,8 +3605,8 @@ fn in_transcript_scope(state: &AppState, session_id: &str) -> bool {
             .any(|scoped| scoped == session_id)
 }
 
-/// Show a user or synthetic message admitted by another client (the GUI, a
-/// workflow, a resume) when it is delivered, so it sits before the reply it
+/// Show a user or synthetic message admitted by another client, or by a resume,
+/// when it is delivered, so it sits before the reply it
 /// causes. This client's own prompts already have a row.
 fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<Effect> {
     if state
@@ -4482,16 +4032,4 @@ struct FormRef {
 #[serde(rename_all = "camelCase")]
 struct TaskUpdated {
     task: TaskInfo,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RunUpdated {
-    run: WorkflowRun,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StepUpdated {
-    step: WorkflowStep,
 }
