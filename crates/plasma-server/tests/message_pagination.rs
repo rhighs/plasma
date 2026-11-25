@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
 use plasma_kernel::{Config, Kernel};
+use plasma_protocol::client::Backend;
+use plasma_server::{Local, Opts};
 use plasma_store::{NewEvent, Store, kind};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-use tokio_util::sync::CancellationToken;
 
 #[allow(dead_code)]
 #[path = "../src/view.rs"]
@@ -12,8 +12,37 @@ mod view;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
+fn local(kernel: &Kernel, dir: &std::path::Path) -> Local {
+    Local::new(
+        kernel.clone(),
+        Opts {
+            dir: dir.to_string_lossy().into_owned(),
+            version: "test".into(),
+            model: None,
+            config: None,
+            providers: dir.join("cells"),
+            oauth: Default::default(),
+        },
+    )
+}
+
+async fn page(
+    local: &Local,
+    sid: &str,
+    order: &str,
+    limit: Option<usize>,
+    cursor: Option<&str>,
+) -> plasma_protocol::Result<Value> {
+    let mut query = vec![("order", order.to_owned())];
+    query.extend(limit.map(|n| ("limit", n.to_string())));
+    query.extend(cursor.map(|id| ("cursor", id.to_owned())));
+    local
+        .call("session.message.list", &[sid], &query, Value::Null)
+        .await
+}
+
 #[tokio::test]
-async fn http_pages_match_the_full_transcript_without_providers() -> Test {
+async fn local_pages_match_the_full_transcript_without_providers() -> Test {
     let dir = tempfile::tempdir()?;
     let data = dir.path().join("data");
     let mut store = Store::open(&data)?;
@@ -133,30 +162,7 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
     drop(reader);
     drop(store);
     let kernel = Kernel::open(&data, Config::new(Vec::new(), dir.path().join("creds")))?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/api/session/s/message", listener.local_addr()?);
-    let collision_url = reqwest::Url::parse(&format!(
-        "http://{}/api/session/collision/message",
-        listener.local_addr()?
-    ))?;
-    let stop = CancellationToken::new();
-    let (clients, _) = tokio::sync::watch::channel(0);
-    let server = tokio::spawn(plasma_server::serve(
-        kernel,
-        listener,
-        plasma_server::Opts {
-            dir: dir.path().to_string_lossy().into_owned(),
-            password: "pw".into(),
-            version: "test".into(),
-            model: None,
-            config: None,
-            providers: dir.path().join("cells"),
-            oauth: plasma_provider::OAuth::default(),
-            clients,
-        },
-        stop.clone(),
-    ));
-    let client = reqwest::Client::new();
+    let local = local(&kernel, dir.path());
     for asc in [false, true] {
         let mut expected = expected.clone();
         if asc {
@@ -167,17 +173,7 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
             let mut start = 0;
             loop {
                 let order = if asc { "asc" } else { "desc" };
-                let mut page_url = format!("{url}?order={order}&limit={limit}");
-                if let Some(cursor) = &cursor {
-                    page_url.push_str(&format!("&cursor={cursor}"));
-                }
-                let response = client
-                    .get(page_url)
-                    .basic_auth("plasma", Some("pw"))
-                    .send()
-                    .await?;
-                assert_eq!(response.status(), 200);
-                let page: Value = serde_json::from_slice(&response.bytes().await?)?;
+                let page = page(&local, "s", order, Some(limit), cursor.as_deref()).await?;
                 let end = (start + limit).min(expected.len());
                 assert_eq!(page["data"], json!(&expected[start..end]));
                 cursor = page["cursor"]["next"].as_str().map(str::to_owned);
@@ -191,21 +187,14 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
         }
         let last = expected.last().unwrap()["id"].as_str().unwrap();
         let order = if asc { "asc" } else { "desc" };
-        let response = client
-            .get(format!("{url}?order={order}&cursor={last}"))
-            .basic_auth("plasma", Some("pw"))
-            .send()
-            .await?;
-        let page: Value = serde_json::from_slice(&response.bytes().await?)?;
+        let page = page(&local, "s", order, None, Some(last)).await?;
         assert_eq!(page, json!({"data":[],"cursor":{"next":null}}));
     }
     for cursor in ["unknown", "m0", "msg_aclp_hook4", "msg_aclp_non-aclp0"] {
-        let response = client
-            .get(format!("{url}?cursor={cursor}"))
-            .basic_auth("plasma", Some("pw"))
-            .send()
-            .await?;
-        assert_eq!(response.status(), 400);
+        assert!(matches!(
+            page(&local, "s", "desc", None, Some(cursor)).await,
+            Err(plasma_protocol::Error::Rejected { status: 400, .. })
+        ));
     }
 
     for order in ["asc", "desc"] {
@@ -220,21 +209,7 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
         }
         let mut cursor: Option<String> = None;
         for (i, (kind, id)) in expected.into_iter().enumerate() {
-            let mut page_url = collision_url.clone();
-            page_url
-                .query_pairs_mut()
-                .append_pair("order", order)
-                .append_pair("limit", "1");
-            if let Some(cursor) = cursor.as_deref() {
-                page_url.query_pairs_mut().append_pair("cursor", cursor);
-            }
-            let response = client
-                .get(page_url)
-                .basic_auth("plasma", Some("pw"))
-                .send()
-                .await?;
-            assert_eq!(response.status(), 200, "{order} page {i}");
-            let page: Value = serde_json::from_slice(&response.bytes().await?)?;
+            let page = page(&local, "collision", order, Some(1), cursor.as_deref()).await?;
             let data = page["data"].as_array().unwrap();
             assert_eq!(data.len(), 1, "{order} page {i}");
             assert_eq!(data[0]["type"], kind, "{order} page {i}");
@@ -256,8 +231,8 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
             }
         }
     }
-    stop.cancel();
-    server.await??;
+    drop(local);
+    kernel.shutdown().await;
     Ok(())
 }
 
@@ -335,34 +310,9 @@ async fn restart_terminalizes_unfinished_tools_before_ending_the_turn() -> Test 
 
     let cfg = || Config::new(Vec::new(), dir.path().join("creds"));
     let kernel = Kernel::open(&data, cfg())?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/api/session/s/message", listener.local_addr()?);
-    let stop = CancellationToken::new();
-    let (clients, _) = tokio::sync::watch::channel(0);
-    let server = tokio::spawn(plasma_server::serve(
-        kernel.clone(),
-        listener,
-        plasma_server::Opts {
-            dir: dir.path().to_string_lossy().into_owned(),
-            password: "pw".into(),
-            version: "test".into(),
-            model: None,
-            config: None,
-            providers: dir.path().join("cells"),
-            oauth: plasma_provider::OAuth::default(),
-            clients,
-        },
-        stop.clone(),
-    ));
-    let response = reqwest::Client::new()
-        .get(url)
-        .basic_auth("plasma", Some("pw"))
-        .send()
-        .await?
-        .error_for_status()?;
-    let page: Value = serde_json::from_slice(&response.bytes().await?)?;
-    stop.cancel();
-    server.await??;
+    let local = local(&kernel, dir.path());
+    let page = page(&local, "s", "desc", None, None).await?;
+    drop(local);
     kernel.shutdown().await;
     drop(kernel);
 

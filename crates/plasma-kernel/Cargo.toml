@@ -12,7 +12,6 @@ log = "0.4"
 aclp = "0.1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.3"
-globset = { version = "0.4", default-features = false }
 plasma-agent = { path = "../plasma-agent", version = "=0.2.0" }
 plasma-mcp = { path = "../plasma-mcp", version = "=0.2.0" }
 plasma-provider = { path = "../plasma-provider", version = "=0.2.0" }

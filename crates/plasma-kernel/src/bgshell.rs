@@ -116,11 +116,6 @@ impl Kernel {
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
-        if !self.can_detach(sid) {
-            return Err(ToolError::Denied(
-                "This session cannot detach a shell command".into(),
-            ));
-        }
         self.start_shell_bg(sid, input, ctx, Launch::Handoff).await
     }
 

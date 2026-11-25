@@ -1,5 +1,5 @@
 use crate::paint::Paint;
-use crate::{aclp, incident, keys, mcp, profile, run, service, stem, update};
+use crate::{aclp, incident, keys, mcp, profile, run, update};
 
 const WIDTH: usize = 80;
 const COL: usize = 26;
@@ -34,17 +34,9 @@ const TOP: &[(&str, Rows)] = &[
         ],
     ),
     (
-        "Server",
-        &[
-            ("serve", "Run the server in the foreground"),
-            ("stop", "Stop the background server"),
-            ("service", "Install or remove the managed service"),
-            ("doctor", "Show versions, server, paths and cells"),
-        ],
-    ),
-    (
         "Inspect",
         &[
+            ("doctor", "Show version, paths and cells"),
             ("sessions", "List past sessions"),
             ("trace", "Show one session's steps and tool calls"),
             ("insights", "Show where tokens were wasted"),
@@ -62,7 +54,6 @@ const TOP: &[(&str, Rows)] = &[
             ("logout", "Remove a provider login"),
             ("mcp", "Manage MCP servers"),
             ("aclp", "Manage ACLP servers"),
-            ("stem", "Manage stems"),
         ],
     ),
     (
@@ -86,7 +77,7 @@ fn page(name: &str) -> Option<Page> {
     Some(match name {
         "run" => Page {
             usage: vec![run::USAGE, "plasma run -c|-s <id> [<prompt>... | -]"],
-            about: "Run one prompt without the TUI against the background server, started when none runs. The answer streams to stdout; the last stderr line is `plasma -s <id>`. Exits 0, or 1 when the last turn failed.",
+            about: "Run one prompt without the TUI in this process. The answer streams to stdout; the last stderr line is `plasma -s <id>`. Exits 0, or 1 when the last turn failed.",
             sections: &[(
                 "Options",
                 &[
@@ -122,51 +113,11 @@ fn page(name: &str) -> Option<Page> {
                     HELP,
                 ],
             )],
-            example: Some("plasma ask --max-chars 200 \"what does serve do?\""),
-        },
-        "serve" => Page {
-            usage: vec!["plasma serve [--port <n>] [--yolo]"],
-            about: "Run the server in the foreground without the TUI. It ends on ctrl+c or SIGTERM, never because clients disconnect.",
-            sections: &[(
-                "Options",
-                &[("--port <n>", "Port to listen on"), YOLO, HELP],
-            )],
-            example: None,
-        },
-        "stop" => Page {
-            usage: vec!["plasma stop [--force]"],
-            about: "Stop the background server, which stops every session it runs. Says `no server running` when there is none.",
-            sections: &[(
-                "Options",
-                &[("--force", "Send SIGKILL to the registered server"), HELP],
-            )],
-            example: None,
-        },
-        "service" => Page {
-            usage: vec![service::USAGE],
-            about: "Install, remove or inspect the service that keeps the server running.",
-            sections: &[
-                (
-                    "Commands",
-                    &[
-                        ("install", "Install the service"),
-                        ("uninstall", "Remove the service"),
-                        ("status", "Show the service state"),
-                    ],
-                ),
-                (
-                    "Options",
-                    &[
-                        ("--dir <path>", "Write or remove only the files there"),
-                        HELP,
-                    ],
-                ),
-            ],
-            example: Some("plasma service install --dir ./svc"),
+            example: Some("plasma ask --max-chars 200 \"what does this project do?\""),
         },
         "doctor" => Page {
             usage: vec!["plasma doctor"],
-            about: "Print versions, the server state, paths, cells and their credential state, the default model, rule count and the first-request token estimate.",
+            about: "Print version, paths, cells and their credential state, the default model, rule count and the first-request token estimate.",
             sections: &[("Options", &[HELP])],
             example: None,
         },
@@ -205,7 +156,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "incident" => Page {
             usage: vec![incident::USAGE],
-            about: "Save a local, metadata-only incident snapshot without talking to the server. It never overwrites a file. Keep the bundle private.",
+            about: "Save a local, metadata-only incident snapshot. It never overwrites a file. Keep the bundle private.",
             sections: &[(
                 "Options",
                 &[("--output <new-file>", "File to create, mode 0600"), HELP],
@@ -214,7 +165,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "profile" => Page {
             usage: vec![profile::USAGE],
-            about: "Measure the latencies a user feels, against a temporary store, server and replay provider. It never opens your sessions or data directory.",
+            about: "Measure the latencies a user feels, against a temporary store and replay provider. It never opens your sessions or data directory.",
             sections: &[(
                 "Options",
                 &[
@@ -270,7 +221,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "mcp" => Page {
             usage: vec![mcp::USAGE],
-            about: "Manage MCP servers in config.toml. A running server applies changes at once.",
+            about: "Manage MCP servers in config.toml. Changes apply on the next launch.",
             sections: &[
                 (
                     "Commands",
@@ -327,28 +278,9 @@ fn page(name: &str) -> Option<Page> {
             ],
             example: None,
         },
-        "stem" => Page {
-            usage: vec![stem::USAGE],
-            about: "Manage stems.",
-            sections: &[
-                (
-                    "Commands",
-                    &[
-                        ("list [--json]", "List stems"),
-                        ("new", "Create a stem"),
-                        ("run|logs <name>", "Run a stem or show its logs"),
-                        ("pause|resume <name>", "Pause or resume a stem"),
-                        ("edit <name>", "Edit a stem"),
-                        ("rm <name> [-y]", "Remove a stem"),
-                    ],
-                ),
-                ("Options", &[HELP]),
-            ],
-            example: None,
-        },
         "update" => Page {
             usage: vec![update::USAGE],
-            about: "Install the latest development commit from origin/main, then stop a managed server so its service restarts it on the new build.",
+            about: "Install the latest development commit from origin/main.",
             sections: &[("Options", &[HELP])],
             example: None,
         },

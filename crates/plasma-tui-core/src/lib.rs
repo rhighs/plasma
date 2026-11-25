@@ -55,8 +55,8 @@ pub use footer::{
 pub use modes::ModeState;
 pub use msg::{Effect, ExportFormat, Msg};
 pub use overlay::{
-    Overlay, Overlays, Row, RowKind, RowState, Rows, Surface, chord_label, format_age, format_in,
-    help_rows, rows, stem_state, surface_rows,
+    Overlay, Overlays, Row, RowKind, RowState, Rows, Surface, chord_label, format_age, help_rows,
+    rows, surface_rows,
 };
 pub use prompt::OutboxEntry;
 pub use scroll::TranscriptScroll;

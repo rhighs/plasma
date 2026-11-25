@@ -1,17 +1,19 @@
+use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
-    AssistantPart, Client, Endpoint, FinishReason, MessageListQuery, PromptRequest,
-    SessionCreateRequest, SessionMessage, ToolContent, ToolState,
+    AssistantPart, Client, FinishReason, MessageListQuery, PromptRequest, SessionCreateRequest,
+    SessionMessage, ToolContent, ToolState,
 };
+use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
+use plasma_server::{Local, Opts};
 use plasma_tui::theme::Theme;
 use plasma_tui::transcript::{Renderer, sequence, subagents};
-use plasma_tui::wiring::{self, HandshakeArgs};
+use plasma_tui::wiring::{self, LaunchArgs};
 use plasma_tui_core::{AppState, Effect, Msg, update};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
@@ -19,8 +21,6 @@ use std::time::{Duration, Instant};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const TURNS: usize = 170;
-const CHILD_URL: &str = "PLASMA_HISTORY_TEST_URL";
-const CHILD_SESSION: &str = "PLASMA_HISTORY_TEST_SESSION";
 const CHILD_TASK: &str = "history-child-task";
 const CHILD_RESULT: &str = "history-output-child result from the subagent";
 
@@ -168,97 +168,38 @@ fn replay(connection: &mut TcpStream, calls: &AtomicUsize) -> R {
     Ok(())
 }
 
-struct Server {
-    child: Child,
-    endpoint: Endpoint,
-    password: String,
-}
-
-impl Server {
-    fn start(root: &Path) -> R<Self> {
-        let binary = std::env::var_os("PLASMA_HISTORY_TEST_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                std::env::var_os("CARGO_TARGET_DIR")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
-                    .join("debug/plasma")
-            });
-        assert!(
-            binary.is_file(),
-            "build first: cargo build -p plasma-cli -p plasma-tui"
-        );
-        let child = Command::new(binary)
-            .args(["serve", "--port", "0", "--yolo"])
-            .current_dir(root)
-            .env("HOME", root.join("home"))
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("XDG_DATA_HOME", root.join("data"))
-            .env("XDG_STATE_HOME", root.join("state"))
-            .env("PLASMA_STATE", root.join("state/plasma"))
-            .env_remove("PLASMA_AUTH")
-            .env_remove("PLASMA_MODEL")
-            .env_remove("PLASMA_CONFIG_HOME")
-            .env_remove("PLASMA_CONFIG_FILE")
-            .env_remove("PLASMA_CONFIG_CONTENT")
-            .stdout(Stdio::piped())
-            .stderr(std::fs::File::create(root.join("server.stderr"))?)
-            .spawn()?;
-        let mut server = Self {
-            child,
-            endpoint: Endpoint::parse("http://127.0.0.1:1")?,
-            password: String::new(),
-        };
-        let stdout = server.child.stdout.take().ok_or("missing server stdout")?;
-        let mut line = String::new();
-        if BufReader::new(stdout).read_line(&mut line)? == 0 {
-            let status = server.child.wait()?;
-            let stderr = std::fs::read_to_string(root.join("server.stderr"))?;
-            return Err(format!("server exited with {status}: {stderr}").into());
-        }
-        let started: serde_json::Value = serde_json::from_str(&line)?;
-        let registration = std::fs::read_to_string(
-            started["registration"]
-                .as_str()
-                .ok_or("missing registration")?,
-        )?;
-        let password: String = serde_json::from_str(
-            registration
-                .lines()
-                .find_map(|line| line.strip_prefix("password = "))
-                .ok_or("missing password")?,
-        )?;
-        let url = started["url"].as_str().ok_or("missing server URL")?;
-        assert!(url.starts_with("http://127.0.0.1:"));
-        server.endpoint = Endpoint::parse(url)?.with_password(password.clone());
-        server.password = password;
-        Ok(server)
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn resume_process(root: &Path, server: &Server, session: &str) -> R {
-    let output = Command::new(std::env::current_exe()?)
-        .args(["--exact", "history_resume_client_process", "--nocapture"])
-        .current_dir(root)
-        .env(CHILD_URL, server.endpoint.url().as_str())
-        .env("PLASMA_HISTORY_TEST_PASSWORD", &server.password)
-        .env(CHILD_SESSION, session)
-        .output()?;
-    assert!(
-        output.status.success(),
-        "fresh client failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+fn start(root: &Path, address: std::net::SocketAddr) -> R<(Kernel, Local)> {
+    let data = root.join("data");
+    let mut config = Config::new(
+        vec![Provider {
+            name: "local".into(),
+            wire: Wire::OpenaiChat,
+            base_url: format!("http://{address}"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: vec![Model {
+                id: "history-replay".into(),
+                context: Some(1_000_000),
+                ..Model::default()
+            }],
+            reasoning: Reasoning::default(),
+        }],
+        data.join("cred"),
     );
-    print!("{}", String::from_utf8_lossy(&output.stdout));
-    Ok(())
+    config.model = Some("local/history-replay".into());
+    config.rules.set_yolo(true);
+    config.skill_load = |work| plasma_kernel::skills::scan(&work.join("home"), work);
+    let options = Opts {
+        dir: root.display().to_string(),
+        version: String::new(),
+        model: config.model.clone(),
+        config: None,
+        providers: root.join("cells"),
+        oauth: plasma_provider::OAuth::default(),
+    };
+    let kernel = Kernel::open(&data, config)?;
+    let local = Local::new(kernel.clone(), options);
+    Ok((kernel, local))
 }
 
 async fn newest_message(client: &Client, session: &str) -> R<String> {
@@ -273,36 +214,17 @@ async fn newest_message(client: &Client, session: &str) -> R<String> {
 }
 
 #[tokio::test]
-async fn real_server_history_survives_fresh_clients_and_restart() -> R {
-    let root = std::env::temp_dir().join(format!(
-        "plasma-history-resume-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(root.join("home"))?;
-    std::fs::create_dir_all(root.join("home/.plasma"))?;
-    std::fs::create_dir_all(root.join("config/plasma/cells/local"))?;
+async fn history_survives_fresh_local_clients_and_kernel_restart() -> R {
+    let temporary = tempfile::tempdir()?;
+    let root = temporary.path();
+    std::fs::create_dir(root.join("home"))?;
     std::fs::write(
         root.join("AGENTS.md"),
         "This is an isolated history replay test.\n",
     )?;
     let replay = Replay::start()?;
-    std::fs::write(
-        root.join("home/.plasma/config.toml"),
-        "model = 'local/history-replay'\n[web.search]\nprovider = 'none'\n[resources]\nenabled = false\n",
-    )?;
-    std::fs::write(
-        root.join("config/plasma/cells/local/cell.toml"),
-        format!(
-            "kind = 'provider'\nwire = 'openai-chat'\ndiscovery = 'none'\nbase_url = 'http://{}'\n\n\
-             [[models]]\nid = 'history-replay'\ncontext = 1000000\n",
-            replay.address
-        ),
-    )?;
-    let server = Server::start(&root)?;
-    let client = Client::new(server.endpoint.clone())?;
+    let (kernel, local) = start(root, replay.address)?;
+    let client = local.client();
     let session = client
         .create_session(&SessionCreateRequest::default())
         .await?;
@@ -344,50 +266,45 @@ async fn real_server_history_survives_fresh_clients_and_restart() -> R {
     let requests = TURNS * 2 + 1;
     assert_eq!(replay.calls.load(Ordering::SeqCst), requests);
     let newest = newest_message(&client, &session.id).await?;
-    resume_process(&root, &server, &session.id)?;
+    check_resumed_history(&local.client(), &session.id).await?;
     assert_eq!(newest_message(&client, &session.id).await?, newest);
-    drop(server);
-    let server = Server::start(&root)?;
-    resume_process(&root, &server, &session.id)?;
-    let client = Client::new(server.endpoint.clone())?;
+    drop(client);
+    drop(local);
+    kernel.shutdown().await;
+    drop(kernel);
+
+    let (kernel, local) = start(root, replay.address)?;
+    let client = local.client();
+    check_resumed_history(&client, &session.id).await?;
     assert_eq!(newest_message(&client, &session.id).await?, newest);
     assert_eq!(
         replay.calls.load(Ordering::SeqCst),
         requests,
         "resuming never sends a model request"
     );
-    drop(server);
-    drop(replay);
-    std::fs::remove_dir_all(root)?;
+    kernel.shutdown().await;
     Ok(())
 }
 
-#[tokio::test]
-async fn history_resume_client_process() -> R {
-    let Ok(url) = std::env::var(CHILD_URL) else {
-        return Ok(());
-    };
-    let session = std::env::var(CHILD_SESSION)?;
-    let client = Client::new(
-        Endpoint::parse(&url)?.with_password(std::env::var("PLASMA_HISTORY_TEST_PASSWORD")?),
-    )?;
+async fn check_resumed_history(client: &Client, session: &str) -> R {
+    let session = session.to_owned();
     let mut state = AppState::default();
-    let args = HandshakeArgs {
+    let args = LaunchArgs {
         directory: Some(std::env::current_dir()?.display().to_string()),
         session_id: Some(session.clone()),
-        ..HandshakeArgs::default()
+        ..LaunchArgs::default()
     };
     assert_eq!(
-        wiring::initial_session(&client, &args, None).await?,
+        wiring::initial_session(client, &args).await?,
         Some(session.clone())
     );
-    let resumed = HandshakeArgs {
+    let resumed = LaunchArgs {
         session_id: None,
         continue_session: true,
         ..args.clone()
     };
     assert_eq!(
-        wiring::initial_session(&client, &resumed, None).await?,
+        wiring::initial_session(client, &resumed).await?,
         Some(session.clone()),
         "-c picks the root session even though its child ran last"
     );
@@ -406,13 +323,13 @@ async fn history_resume_client_process() -> R {
         },
     );
     for effect in fetch {
-        let msg = wiring::execute(&client, None, effect).await;
+        let msg = wiring::execute(client, None, effect).await;
         let _ = update(&mut state, msg);
     }
     let mut previous_count = state.transcript.messages(&session).len();
     assert_eq!(previous_count, plasma_tui_core::transcript::MESSAGE_WINDOW);
     let tasks = wiring::execute(
-        &client,
+        client,
         None,
         Effect::FetchTasks {
             session_id: session.clone(),
@@ -437,7 +354,7 @@ async fn history_resume_client_process() -> R {
                 ..
             }
         ));
-        let completed = wiring::execute(&client, None, effects[0].clone()).await;
+        let completed = wiring::execute(client, None, effects[0].clone()).await;
         let messages = match &completed {
             Msg::OlderMessagesLoaded { messages, .. } => messages,
             other => return Err(format!("unexpected page result: {other:?}").into()),

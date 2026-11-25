@@ -161,7 +161,11 @@ fn opening_v8_purges_only_native_workflow_history() -> Result<(), Box<dyn std::e
         );
     }
     assert!(reader.session("reused")?.val.is_some());
-    assert_eq!(reader.session("ordinary")?.val.unwrap().parent_id, None);
+    let ordinary = reader
+        .session("ordinary")?
+        .val
+        .ok_or("missing ordinary session")?;
+    assert_eq!(ordinary.parent_id, None);
     let root = reader.aggregate("root")?;
     for event in &root {
         let before = &original[(event.stream_seq - 1) as usize];

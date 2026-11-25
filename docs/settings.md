@@ -1,15 +1,15 @@
 # Settings
 
-Settings are TOML files. `plasma` reads `config.toml` and the cells directory; the terminal client reads `[tui]` from `~/.plasma/config.toml` and keeps its own `state.toml`.
+Plasma reads TOML configuration and provider cells at launch. The terminal UI reads `[tui]` from `~/.plasma/config.toml` and saves preferences in `state.toml`.
 
 | File | Read by | Written by |
 |---|---|---|
-| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma`, and `plasma-tui` (`[tui]` of `~/.plasma/config.toml`) | You, and `plasma init` |
+| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, and `plasma init` |
 | `~/.config/plasma/cells/<name>/cell.toml` | `plasma` | You |
 | `~/.local/share/plasma/credentials/` | `plasma` | You, and `plasma login` |
-| `~/.local/state/plasma/state.toml` | `plasma-tui` | `plasma-tui` |
-| `~/.local/share/plasma/log/tui.log` | You | `plasma-tui` |
-| `~/.local/share/plasma/kernel.db`, `server.toml` | `plasma` | `plasma` |
+| `~/.local/state/plasma/state.toml` | `plasma` | `plasma` |
+| `~/.local/share/plasma/log/tui.log` | You | `plasma` |
+| `~/.local/share/plasma/kernel.db` | `plasma` | `plasma` |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` replace the `~/.config`, `~/.local/share` and `~/.local/state` bases.
 
@@ -63,7 +63,7 @@ delivery = "request"                    # request (blocks, may inject or deny) o
 
 `fast` asks OpenAI for the priority processing tier (`service_tier = "priority"`): lower latency at a higher price, and a ChatGPT subscription spends its usage faster. It is sent only on the Responses wire (the `chatgpt` and `openai` cells, and gateway cells with `wire = "openai-responses"`) and for `gpt-*` models on a chat-wire cell; no other model or wire gets it, and a model that lacks it just runs normally. `fast = true` makes new sessions start with it on. `/fast [on|off]` sets it for one session (stored as the session's `fast` metadata, so it survives a restart) and the status line shows `fast` while it is on. A gateway must forward `service_tier` for it to take effect; compaction summaries never use it.
 
-Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. Global rules are read at server start. Project rules and their trust status are read from each session's directory when resolving tool permissions, not inherited from the server's launch directory. Project rule and trust edits apply at the next permission check without restarting the server. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file. A session inherits the session grants of the sessions it descends from, so a subagent runs a call its parent already allowed always without asking again; grants are exact (`tool` plus subject, such as one shell command or one file path), and a call nothing in the chain covers still asks in the session that runs it.
+Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. Global rules are read at startup. Project rules and their trust status are read from each session's directory when resolving tool permissions, not inherited from the launch directory. Project rule and trust edits apply at the next permission check without restarting Plasma. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file. A session inherits the session grants of the sessions it descends from, so a subagent runs a call its parent already allowed always without asking again; grants are exact (`tool` plus subject, such as one shell command or one file path), and a call nothing in the chain covers still asks in the session that runs it.
 
 A deny or ask rule on `shell` also matches each command a line may run, not only the whole string. The line is split on `;`, `&`, `|`, newlines, parentheses and backticks.
 
@@ -89,7 +89,7 @@ plasma config set wording.register casual
 plasma config set wording.detail short
 ```
 
-These commands write your global `~/.plasma/config.toml`. A project can override them in its `.plasma/config.toml`. Layers merge each field separately, so a project can change detail without changing tone. Changes apply on the next turn, without restarting the server. Invalid values fail with the file name instead of silently using a default. `plasma config` shows the active pair; `plasma config --prompt` shows the small `# Wording` section sent to the model. This is prompt guidance, not a second model rewriting answers. `APPEND.md` and explicit project instructions can still override it.
+These commands write your global `~/.plasma/config.toml`. A project can override them in its `.plasma/config.toml`. Layers merge each field separately, so a project can change detail without changing tone. Changes apply on the next turn, without restarting Plasma. Invalid values fail with the file name instead of silently using a default. `plasma config` shows the active pair; `plasma config --prompt` shows the small `# Wording` section sent to the model. This is prompt guidance, not a second model rewriting answers. `APPEND.md` and explicit project instructions can still override it.
 
 ### Web
 
@@ -109,18 +109,18 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 
 `[web]` is read only from `~/.plasma` and trusted layers, so a cloned repository cannot point search at its own server or open the private network. The innermost layer's `allow_private` and `[web.search]` win. A missing key (brave, tavily), an unknown provider or a searxng without `url` is an error at startup. `plasma config` and `plasma doctor` print a `web` line with the active search.
 
-`[cache] warm = true` keeps an idle session's prompt cache alive. After a turn whose last request hit the Anthropic cache, the server replays that exact request every `interval` (`auto` is the 5-minute cache's TTL minus a minute, so 4 minutes) until `duration` of idle time has passed, reading only until the provider reports its cached input and then dropping the stream. A ping is a step of its own marked `warming`: its cost counts in the session totals and `plasma insights`, but it never reaches the transcript or the history, and a new prompt, deleting the session or shutting the server down cancels it. It applies only to the Anthropic wire (other wires cache automatically), never to a request that did not use the cache, and is off when the cache outlasts `duration`. Each ping bills the cached prefix at the cache-read rate, so leave it off unless idle gaps are shorter than the TTL and the prefix is large. Layers merge key by key; the innermost wins.
+`[cache] warm = true` keeps an idle session's prompt cache alive. After a turn whose last request hit the Anthropic cache, Plasma replays that exact request every `interval` (`auto` is the 5-minute cache's TTL minus a minute, so 4 minutes) until `duration` of idle time has passed, reading only until the provider reports its cached input and then dropping the stream. A ping is a step of its own marked `warming`: its cost counts in the session totals and `plasma insights`, but it never reaches the transcript or the history, and a new prompt, deleting the session or shutting the server down cancels it. It applies only to the Anthropic wire (other wires cache automatically), never to a request that did not use the cache, and is off when the cache outlasts `duration`. Each ping bills the cached prefix at the cache-read rate, so leave it off unless idle gaps are shorter than the TTL and the prefix is large. Layers merge key by key; the innermost wins.
 
-`[agents] max_concurrent` caps the subagents that run at once across every session; the default is no limit. A positive integer; the innermost layer wins, `0` fails at startup naming the file, and it applies when the server starts. A child past the cap waits in order of start, its task reads `pending`, and it begins as soon as another child ends. It never fails, and cancelling it ends it without a turn. Foreground, detached and `run_in_background` children all count. `plasma config` shows the active limit.
+`[agents] max_concurrent` caps the subagents that run at once across every session; the default is no limit. A positive integer; the innermost layer wins, `0` fails at startup naming the file, and it applies when Plasma starts. A child past the cap waits in order of start, its task reads `pending`, and it begins as soon as another child ends. It never fails, and cancelling it ends it without a turn. Foreground, detached and `run_in_background` children all count. `plasma config` shows the active limit.
 
-`[resources]` warns the agent and you when disk space or memory runs low. The monitor runs in the persistent server (`plasma serve`, which `plasma` starts) and samples every 30 seconds.
+`[resources]` warns the agent and you when disk space or memory runs low. The foreground process samples every 30 seconds.
 
 - It samples free space on the volume of its data dir and on each distinct volume of a running session's directory.
 - It samples available memory (`MemAvailable` on Linux; free, inactive and speculative pages from `vm_stat` on macOS; other systems report none).
 - A reading that fails is skipped.
 - A resource is low when it falls below its threshold and stays low until it recovers above the threshold times 1.2.
 
-`disk_min_free` and `memory_min_available` take a byte size with a unit (`"5GiB"`, `"500MB"`) or a percentage of the volume or of physical memory (`"5%"`). `B` is one byte; `KB`, `MB`, `GB`, `TB` are powers of 1000 and `KiB`, `MiB`, `GiB`, `TiB` powers of 1024. Layers merge key by key, the innermost wins, and a bad value fails at startup naming the file and the key. Settings apply when the server starts.
+`disk_min_free` and `memory_min_available` take a byte size with a unit (`"5GiB"`, `"500MB"`) or a percentage of the volume or of physical memory (`"5%"`). `B` is one byte; `KB`, `MB`, `GB`, `TB` are powers of 1000 and `KiB`, `MiB`, `GiB`, `TiB` powers of 1024. Layers merge key by key, the innermost wins, and a bad value fails at startup naming the file and the key. Settings apply when Plasma starts.
 
 When a resource enters low, every session before its next model call, and every turn that starts while it is low, reads one short synthetic message. It says what is low with its numbers, then tells the agent to stop parallel builds and spawning agents, delete regenerable artifacts it created, and ask you before deleting anything else.
 
@@ -137,7 +137,7 @@ The status line shows the low resource; see [TUI interfaces](tui-interfaces.md).
 
 ## YOLO mode
 
-Launch `plasma --yolo` or `plasma serve --yolo` to bypass tool permission prompts, including access outside the project root and ask rules. This allows the agent to execute commands and change files without confirmation; use it only in an environment you trust. Deny rules, tool safety checks, and interactive questions still apply. YOLO can also be enabled with `yolo = true` in `~/.plasma/config.toml`; it is rejected in project settings. The launch flag enables it for one launch. It applies to the whole server and all its clients. A client refuses to attach if its requested mode differs from the existing server; stop that server to change modes.
+Launch `plasma --yolo` to bypass tool permission prompts, including access outside the project root and ask rules. This allows the agent to execute commands and change files without confirmation; use it only in an environment you trust. Deny rules, tool safety checks, and interactive questions still apply. YOLO can also be enabled with `yolo = true` in `~/.plasma/config.toml`; it is rejected in project settings. The launch flag enables it for one launch.
 
 ## Project settings: `.plasma/`
 
@@ -181,9 +181,9 @@ plasma aclp add memory-observe http://127.0.0.1:8788/aclp --event session.starte
 plasma aclp test memory
 ```
 
-`memory` is a request entry: the kernel waits for its reply to `input.submitted`, and the context it returns reaches the model for that prompt. `memory-observe` is a notification entry for events the server only takes as notifications; asking for `--delivery request` on one of those (for example `session.started`) is refused with `request delivery needs a blocking boundary`. Notifications are acknowledged on admission only (HTTP 202), which does not say the server stored anything. `plasma aclp test <name>` reads `/.well-known/aclp` and runs the handshake against the running server.
+`memory` is a request entry: the kernel waits for its reply to `input.submitted`, and the context it returns reaches the model for that prompt. `memory-observe` is a notification entry for events the server only takes as notifications; asking for `--delivery request` on one of those (for example `session.started`) is refused with `request delivery needs a blocking boundary`. Notifications are acknowledged on admission only (HTTP 202), which does not say the server stored anything. `plasma aclp test <name>` reads `/.well-known/aclp` and checks the configured ACLP endpoint.
 
-A malformed entry is an error naming the file. `plasma aclp` edits the file without touching other text, and `/aclp enable|disable` applies changes to a running server; other edits apply after `plasma stop` and `plasma`. See [extensions](extensions.md#aclp-servers) and the [CLI reference](cli.md).
+A malformed entry is an error naming the file. `plasma aclp` edits the file without touching other text, and `/aclp enable|disable` applies changes within the current invocation; restart Plasma to pick up file edits. See [extensions](extensions.md#aclp-servers) and the [CLI reference](cli.md).
 
 ## MCP servers
 
@@ -209,55 +209,11 @@ action = "allow"
 
 A server has either `command` or `url`. Server names cannot contain `__`, the tool-name separator, or end in `_`, even when disabled, so two servers never share a tool name; single inner underscores are allowed. A server started with such a name by other means shows as failed. Upstream tool names are unchanged. `${NAME}` in `env` and `headers` values reads the environment, and an unset variable is an error that names the server. `${file:PATH}` reads a secret file instead (`~/` is your home): it must be a regular file only you can read (mode 0600), else the server is refused with a message naming it; the value is the file's trimmed contents. A project layer that has not been trusted never reads a file. `plasma mcp add` and the `/mcp` form write that reference for you and keep what you type in `<data>/credentials`, so a secret never reaches `config.toml`. A server is a command to run, so tables apply only from `~/.plasma` and from trusted layers; `plasma config` counts the ones it ignored. Servers connect in the background; `plasma doctor` lists each with its tool count and the prompt tokens its tools add to every request. MCP tools ask by default; rules match `tool = "mcp"` and the pattern runs over `mcp__<server>__<tool>`. Plasma speaks MCP 2026-07-28 and falls back to the `initialize` revisions (2025-11-25, 2025-06-18, 2025-03-26) for a server that does not answer `server/discover`; `plasma doctor` shows the revision each server negotiated. Not supported: resources, prompts, sampling, roots, elicitation and tasks.
 
-A remote server that answers 401 with a `WWW-Authenticate` challenge is listed as `needs auth`. `plasma mcp login <name>` (or `l` in `/mcp`, or `/mcp login <name>`) finds the server's authorization server from its protected-resource metadata, registers plasma as a public client, opens the browser on the authorization page and waits on a loopback port for the redirect (PKCE S256; the server then connects). The server must offer dynamic client registration. Tokens are bound to the exact configured endpoint URL and the discovered resource; changing the URL or loading an older login without that binding requires logging in again. Tokens are saved under `<data>/credentials/mcp-oauth-<name>.toml` (mode 0600) and refresh themselves, one refresh at a time within a process; a refresh that loses to another plasma process adopts the tokens that process saved; a temporary failure of the token endpoint keeps the login, a rejected refresh token returns the server to `needs auth`. `plasma mcp logout <name>` (or `x` in `/mcp`) forgets the tokens. A server whose `headers` already set `Authorization` never uses OAuth. Without a running server, `plasma mcp login` runs the flow in its own process and the tokens are picked up on the next start.
+A remote server that answers 401 with a `WWW-Authenticate` challenge is listed as `needs auth`. `plasma mcp login <name>` (or `l` in `/mcp`, or `/mcp login <name>`) finds the server's authorization server from its protected-resource metadata, registers plasma as a public client, opens the browser on the authorization page and waits on a loopback port for the redirect (PKCE S256; the server then connects). The server must offer dynamic client registration. Tokens are bound to the exact configured endpoint URL and the discovered resource; changing the URL or loading an older login without that binding requires logging in again. Tokens are saved under `<data>/credentials/mcp-oauth-<name>.toml` (mode 0600) and refresh themselves, one refresh at a time within a process; a refresh that loses to another plasma process adopts the tokens that process saved; a temporary failure of the token endpoint keeps the login, a rejected refresh token returns the server to `needs auth`. `plasma mcp logout <name>` (or `x` in `/mcp`) forgets the tokens. A server whose `headers` already set `Authorization` never uses OAuth. `plasma mcp login` saves tokens for the next Plasma launch.
 
-A turn waits at most 2 seconds for servers that are still connecting, so quick ones reach the first request and slow ones join a later turn. When tools joined or left since the session last looked (a server connected, disconnected or changed its list), the next request starts with one synthetic message naming them. There is one connection per server for the whole plasma server process, shared by every session and project, so there is no `pool` setting.
+A turn waits at most 2 seconds for servers that are still connecting, so quick ones reach the first request and slow ones join a later turn. When tools joined or left since the session last looked (a server connected, disconnected or changed its list), the next request starts with one synthetic message naming them. There is one connection per server for the current Plasma process, shared by every session and project, so there is no `pool` setting.
 
-`/mcp` is interactive: enter connects or disconnects, `a` adds a server (a form: name, url or command, header or env lines `NAME=value`, `NAME=${VAR}` or `NAME=@file:PATH`, and where to write it, ending with the line it will write), `e` edits one, `d` deletes (y confirms), `i` imports from Codex, opencode and Endurance with a checklist, `l` logs in to a server that needs auth, `x` logs out, `r` rereads. With no servers it offers add, import and, when `~/.config/endurance/config.json` exists, one-key Endurance. Changes apply to the running server at once. It lists every configured server: connected, starting, failed or disabled, where it runs (`stdio <command>` or the URL host, never arguments, headers or environment), its tool count and the prompt tokens its tools add to every request, and the reason when it failed or is switched off. A server with `enabled = false` or from an untrusted project is listed as disabled with what to do. Enter on a row disconnects or reconnects that server for this process: a disconnect kills a stdio child and drops its tools from the next request, and a reconnect starts it again. A server that fails to start is also noted once in the transcript (`mcp <name>: failed to start: <reason>`). Changes to `[mcp.<name>]` apply when plasma restarts (`plasma stop`, then `plasma`).
-
-## Stems
-
-A stem is a scheduled agent: a markdown file `~/.plasma/stems/<name>.md` (`<name>` is `a-z`, `0-9` and `-`) that the persistent server runs on its own. Each run is an ordinary session in the stem's `dir`, titled `stem:<name>` and tagged in its metadata, so it appears in `/sessions`, `plasma trace` and `plasma insights`.
-
-```markdown
----
-description: Summarise yesterday's commits
-schedule: 0 9 * * 1-5
-model: varco/glm-5.3-flash#low
-dir: ~/repos/plasma
-check: git log --since=yesterday --oneline | head -20 | grep .
----
-Read the commits listed in the check output and append a three-line summary to your memory file.
-```
-
-Frontmatter keys (an unknown key makes the file an error that names it):
-
-| Key | Meaning |
-| --- | --- |
-| `description` | One line shown in lists. |
-| `schedule` | Five cron fields (minute hour day month weekday) in local time: `*`, `a`, `a-b`, `*/n`, `a-b/n` and lists. When both day and weekday are set, either matches. Absent, with no `watch` or `git`, means manual runs only; a run that is due fires once even if the server was off. |
-| `model` | `<cell>/<model>#<effort>`; the server's default when absent. `m` in `/stem`, `stem_update` and the API refuse a model that is not configured; a file that names one anyway makes its scheduled runs end as `skipped` with the reason. |
-| `dir` | Absolute or `~` path the run works in; defaults to your home. |
-| `enabled` | `false` pauses the stem. `plasma stem pause` and `resume` edit this line. |
-| `watch` | Comma-separated globs relative to `dir` (`src/**/*.rs`, `*.toml`; `*` stays within one folder, `**` crosses them). The stem runs once a matching file has changed and held still for one 15 s tick; the first message names up to ten changed paths. Folders `.git`, `node_modules`, `target` and `.venv` are skipped, and at most 5,000 files at depth 8 are looked at. Changes made while the stem itself runs never trigger another run. |
-| `git` | `true` runs the stem when a new commit lands on the `HEAD` of the repository at `dir`. |
-| `check` | A shell command run in `dir` before each scheduled run (not before a manual one). Exit 0 starts the run and its first 2,000 characters of stdout are appended to the first message as `check output`; a nonzero exit or a 30 s timeout skips the run without a session and is recorded as `skipped` with the reason in `plasma stem logs` and `/stem`. A scheduled start that fails otherwise (a missing `dir`, an unknown `model`) is recorded the same way, once per due time. It runs with your privileges like any shell command. |
-
-The body is the stem's instructions. Next to the file the server keeps `<name>.memory.md`; its path is in the stem's system prompt, and the stem reads and appends to it with the normal file tools. A run that is overdue when the server starts (its last scheduled time passed with no run since) fires once, a stem that is still running is skipped, and edits to the files apply within seconds without a restart.
-
-Scheduled and triggered stem runs respect `[agents] max_concurrent` too: while that many stem runs are in flight, a due stem waits and starts on a later 15 s tick, still counting as overdue. Its subagents count toward the cap as well. A run in flight when the server restarts resumes like any interrupted turn. `plasma stem pause`, `resume` and `m` keep the file's age, so a run that was overdue before them still fires; saving the file in an editor counts as a fresh start for the schedule.
-
-A stem run is autonomous: it and every subagent under it run in yolo mode whatever the server's setting, so nothing waits for an answer, and they have no `question` tool. Deny rules still apply. The stem tools of a creation session never ask either.
-
-A project can carry its own stems in `<project>/.plasma/stems/*.md`, in the same format; they load only for a project you trusted with `plasma trust` (an untrusted project's stems are ignored, so a repository cannot start a job or a `check` on its own) and are picked up within seconds. Their `dir` defaults to the project root, and their memory file lives in `~/.plasma/stems` beside your own. When a project stem has the name of one of yours, yours wins and the project's is listed as an error naming both files.
-
-Create one with `/stem new` or `plasma stem new`: the session's agent interviews you, writes the file, test-runs it and confirms. Only that session has the four tools `stem_create`, `stem_update`, `stem_list` and `stem_run`; other sessions never see them, so they add nothing to a normal request.
-
-`plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list beside the selected stem's schedule, triggers, model, directory, check, last run and instructions: enter opens the latest run (read-only: only the stem writes to it, and esc comes back), `n` germinates, `r` runs now, `p` pauses or resumes, `m` picks its model from the same list as `/models`, `d` deletes (`y` confirms), which also works on a stem whose file has an error; past runs stay in `/sessions`.
-
-### Running stems without a terminal
-
-The server runs stems only while it is up. `plasma service install` registers `plasma serve` so it restarts if it dies: on macOS a launchd LaunchDaemon (`/Library/LaunchDaemons/to.superaligned.plasma.plist`) that runs as you and starts at boot, without a login; on Linux a systemd user unit (`~/.config/systemd/user/plasma.service`) that starts at login. On macOS, install and uninstall run `sudo` to write the plist and load it. It records your `PATH` and `HOME` at install time (so `check` commands and stems find your tools; install again after changing `PATH`. On macOS, uninstall the previous service first if its settings changed, which stops the managed server), and logs to `~/.local/share/plasma/log/service.log`. Turns a restart interrupts run again when the server starts, followed by the prompts queued behind them. A prompt that reached the transcript but not the model before a restart is sent once, by a rerun that survives further restarts. If another plasma server holds the store, the service waits and takes over when that server exits. Run `plasma stop` to switch sooner, but it ends the sessions on the current server. With the service installed, `plasma stop` restarts the server with the new settings; `plasma service uninstall` removes it and stops the server it ran, and `plasma service status` shows both. `--dir <path>` only writes the plist and the unit there, for inspection. A laptop that is asleep runs nothing; a run that came due meanwhile fires once on wake.
+`/mcp` is interactive: enter connects or disconnects, `a` adds a server (a form: name, url or command, header or env lines `NAME=value`, `NAME=${VAR}` or `NAME=@file:PATH`, and where to write it, ending with the line it will write), `e` edits one, `d` deletes (y confirms), `i` imports from Codex, opencode and Endurance with a checklist, `l` logs in to a server that needs auth, `x` logs out, `r` rereads. With no servers it offers add, import and, when `~/.config/endurance/config.json` exists, one-key Endurance. Changes made through `/mcp` apply at once. It lists every configured server: connected, starting, failed or disabled, where it runs (`stdio <command>` or the URL host, never arguments, headers or environment), its tool count and the prompt tokens its tools add to every request, and the reason when it failed or is switched off. A server with `enabled = false` or from an untrusted project is listed as disabled with what to do. Enter on a row disconnects or reconnects that server for this process: a disconnect kills a stdio child and drops its tools from the next request, and a reconnect starts it again. A server that fails to start is also noted once in the transcript (`mcp <name>: failed to start: <reason>`). Changes to `[mcp.<name>]` apply on the next Plasma launch.
 
 ## Cells
 
@@ -298,14 +254,14 @@ Set `discovery = "litellm"` to use LiteLLM discovery or `discovery = "none"` to 
 Reasoning levels. A level is an opaque label (`[a-z0-9_-]`, up to 32; `off` is `none`). A model's levels come from the first source that knows them:
 
 1. `[[models]]` in the cell file (`efforts`, `default`, `reasoning = false`, legacy `effort`).
-2. What the provider reports, fetched in the background and cached for 24 hours under `~/.local/share/plasma/discovery/<cell>.json`: OpenRouter (`reasoning.supported_efforts`), Anthropic (`/v1/models` capabilities), ChatGPT (`supported_reasoning_levels`), xAI (`/language-models` `capabilities`), DeepSeek (`effort`), Ollama (`/api/show` thinking values), LM Studio (reasoning capability), and LiteLLM gateways (`GET <base>/model/info`, then `/v1/model/info`, 5 s timeout, auto-detected on hosts that are not a known provider). Restarting the server (`plasma stop`, then `plasma`) drops the cache. Discovery never blocks a request.
+2. What the provider reports, fetched in the background and cached for 24 hours under `~/.local/share/plasma/discovery/<cell>.json`: OpenRouter (`reasoning.supported_efforts`), Anthropic (`/v1/models` capabilities), ChatGPT (`supported_reasoning_levels`), xAI (`/language-models` `capabilities`), DeepSeek (`effort`), Ollama (`/api/show` thinking values), LM Studio (reasoning capability), and LiteLLM gateways (`GET <base>/model/info`, then `/v1/model/info`, 5 s timeout, auto-detected on hosts that are not a known provider). Restarting Plasma drops the cache. Discovery never blocks a request.
 3. A built-in table by model-name prefix (Claude, GPT-5/6, o-series, gpt-oss, Gemini 2.5/3, Grok 4.6/4.7, DeepSeek V4). An unknown model has no levels.
 
 `plasma doctor` shows the source and the levels of the selected model. `/effort` lists the available levels. `/effort <label>` changes the current session’s effort and remembers that choice for new sessions. Existing sessions keep their own choice. A request spells the label per wire: `reasoning_effort` on chat cells, `reasoning.effort` on OpenRouter and the Responses wire, `thinking` plus `output_config.effort` on Anthropic (a token budget on the 4.5 models), and `thinking` enabled or disabled with `reasoning_effort` on DeepSeek. A label the model lacks is rejected when you pick it explicitly (`#<label>`) and clamped when it comes from `effort`.
 
 Built-in limits cover current Anthropic models (128K output, adaptive thinking; 64K and a thinking budget for the 4.5 models) and OpenAI `gpt-5*` and `gpt-6*` on the Responses wire. An unknown Anthropic model gets `max_tokens` 32000 and no thinking; an unknown OpenAI model, and every OpenAI-compatible chat model the table and the provider do not know, gets neither an output cap nor reasoning effort. On a chat-wire gateway the built-in levels of `claude-*` and `gpt-*` models stop at `high` until the gateway reports its own. Reasoning shows in the transcript only when the provider returns it: the Responses wire asks for `summary = "auto"` summaries, the chat wire reads `reasoning_content` and `reasoning`, and the `reasoning` setting in `/settings` shows or hides it.
 
-A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. So on an `openai-chat` cell, models whose id is `gpt-*`, `o1*`, `o3*` or `o4*` (also behind a prefix such as `openai/`) go to `/responses` by default, with no config; `gpt-oss*` and every other model stay on chat. Cells with the `openrouter` or `deepseek` style are left alone. If `/responses` answers 404 or 405, or a 400 that says the endpoint is unsupported, the request is retried once on chat and the cell stays on chat until the server restarts; auth errors, 429 and 5xx are not retried. A `wire` in a `[[models]]` entry overrides the default either way: `wire = "openai-chat"` keeps a `gpt-*` model on chat, `wire = "openai-responses"` sends a model to `/responses` without the fallback. Summaries still depend on the model: a short question may return none.
+A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. So on an `openai-chat` cell, models whose id is `gpt-*`, `o1*`, `o3*` or `o4*` (also behind a prefix such as `openai/`) go to `/responses` by default, with no config; `gpt-oss*` and every other model stay on chat. Cells with the `openrouter` or `deepseek` style are left alone. If `/responses` answers 404 or 405, or a 400 that says the endpoint is unsupported, the request is retried once on chat and the cell stays on chat until Plasma exits; auth errors, 429 and 5xx are not retried. A `wire` in a `[[models]]` entry overrides the default either way: `wire = "openai-chat"` keeps a `gpt-*` model on chat, `wire = "openai-responses"` sends a model to `/responses` without the fallback. Summaries still depend on the model: a short question may return none.
 
 A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/connect chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/connect <cell> <key>` writes `credentials/<cell>` (mode 0600); `/connect custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
 
@@ -348,7 +304,7 @@ The body is expanded once, from the file's own text, so an argument can never be
 - `@./file` inlines a file inside the skill's folder and `@other-skill` another skill.
 - `` !`cmd` `` and a fenced block opened by ```` ```! ```` run in the session directory with stderr merged and a two-minute limit; the output replaces them. `!` must start a line or follow a blank. Each argument value is quoted for the quotes it sits in (bare, `'…'` or `"…"`), so it reaches the command as one literal word. Where that quoting cannot be followed, an argument takes only plain words (letters, digits and `_-.:/@%+=,~`) and any other value stops the skill: a command that ends inside a quote or has a `#`, `$'…'`, `$(…)`, backticks, a here-document or a `${…}` of its own, and one that hands text to another parser (`eval`, `sh -c`, `ssh`). A path (`${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`) is not an argument: it is quoted, spaces included, never refused. A command that fails stops the skill with `Shell command failed for pattern ...`, which names its exit status and never its output; exit 1 is accepted for `grep`, `find`, `diff` and `git diff`.
 
-Inline commands follow your permission rules and never prompt. Each one goes through the same request hooks and start and finish events as a model's shell call, so a hook can deny, change or watch it. A deny rule stops the skill. Under `--yolo` everything else runs. Otherwise a command runs only when a rule allows it or the skill's `allowed-tools` does, and anything else stops the skill. The same applies to project skills. If the server restarts while a skill is still expanding, its commands may already have run: the load ends as failed (`skill.failed`, reason `restart`) instead of running them again, the model does not see the raw `/name args`, and the input is marked rejected (reason `restart`) so the command can be sent again.
+Inline commands follow your permission rules and never prompt. Each one goes through the same request hooks and start and finish events as a model's shell call, so a hook can deny, change or watch it. A deny rule stops the skill. Under `--yolo` everything else runs. Otherwise a command runs only when a rule allows it or the skill's `allowed-tools` does, and anything else stops the skill. The same applies to project skills. If Plasma exits while a skill is still expanding, its commands may already have run: the load ends as failed (`skill.failed`, reason `restart`) instead of running them again, the model does not see the raw `/name args`, and the input is marked rejected (reason `restart`) so the command can be sent again.
 
 ```toml
 [skills]
@@ -366,7 +322,7 @@ Agent definitions are markdown with frontmatter (`name`, `description`, `tools`,
 
 ## `[tui]`
 
-The client reads the `[tui]` table of `~/.plasma/config.toml` at startup and never writes it (`crates/plasma-tui/src/config.rs`). `PLASMA_CLI_CONFIG_CONTENT`, when set, replaces the file's text. The server ignores `[tui]`, and a project's `.plasma/config.toml` does not change the client.
+The client reads the `[tui]` table of `~/.plasma/config.toml` at startup and never writes it (`crates/plasma-tui/src/config.rs`). `PLASMA_CLI_CONFIG_CONTENT`, when set, replaces the file's text. A project's `.plasma/config.toml` does not override `[tui]`.
 
 ```toml
 [tui.terminal]
@@ -407,25 +363,22 @@ The Rust client keeps its own state in `state.toml` (`crates/plasma-tui/src/stat
 - **Location.** `$XDG_STATE_HOME/plasma/state.toml`, else `$HOME/.local/state/plasma/state.toml`.
 - **Permissions.** Each write creates a new temporary file with mode 0600, sets 0600 again, then renames it over `state.toml`. The write never follows a symlink at the temporary path.
 - **Contents.** A versioned envelope (`version = 1`) with:
-  - `preferences`: `model` and `recent_models` are unused since the shared model selection moved to the server; they stay in the file and are neither read nor written. A session created without a model starts on the shared selection — the last model picked outside a session, or `model` in `config.toml` — and picking a model inside an active session changes only that session. With neither, the footer shows `no model` and a prompt opens the picker. And `settings`, which `/settings` and `/theme` write:
+  - `preferences`: `model` and `recent_models` are unused since the shared model selection moved to the runtime; they stay in the file and are neither read nor written. A session created without a model starts on the shared selection — the last model picked outside a session, or `model` in `config.toml` — and picking a model inside an active session changes only that session. With neither, the footer shows `no model` and a prompt opens the picker. And `settings`, which `/settings` and `/theme` write:
     - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `[tui]`; a `--screen` flag wins over it.
     - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
     - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).
-- **`/settings` view.** Below the three editable rows it lists the active session's state (model, effort, fast, goal, agent, whether reasoning shows here, directory, branch) and the server's (connection, configured model), then the keys. Those rows are read-only; `/fast`, `/effort` and `/models` change them.
+- **`/settings` view.** Below the three editable rows it lists the active session's state (model, effort, fast, goal, agent, whether reasoning shows here, directory, branch) and the configured model, then the keys. Those rows are read-only; `/fast`, `/effort` and `/models` change them.
 - **Failure.** If the file is missing or unreadable, the client uses the configured settings or defaults.
 
 ## Logs
 
-The detached server writes stdout and stderr to `$XDG_DATA_HOME/plasma/log/server.log`, else `$HOME/.local/share/plasma/log/server.log`. The launcher sets mode 0600 on the file, including before rotation to `server.log.1` at 5 MiB. Restart the server to apply this to an existing active log.
-
 The client log is `$XDG_DATA_HOME/plasma/log/tui.log`, else `$HOME/.local/share/plasma/log/tui.log` (`crates/plasma-tui/src/logging.rs`).
 
 - The file has mode 0600 and its directory has mode 0700.
-- The client redacts every line before it writes it, so a password in a handshake error or an `Authorization` header does not reach the file.
+- The client redacts every line before it writes it, so a credential in an `Authorization` header does not reach the file.
 - At 2 MiB the file rotates once, to `tui.log.1`.
 - Transcript bodies are not logged unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). Those lines are redacted too.
-- On an open event subscription, the client logs each loss reason at most once: `malformed_frame`, `oversized_frame`, or `invalid_known_payload`. These lines contain no event data.
-- After a panic, the client restores the terminal, then prints `plasma-tui crashed. Diagnostics: <path>`.
+- After a panic, the client restores the terminal, then prints the path to the diagnostic log.
 
 ### Composer drafts
 

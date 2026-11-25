@@ -1,20 +1,25 @@
 //! Kernel signals rendered as the protocol events the TUI reducer handles.
-//! Durable reasoning uses stored order; live deltas track starts per connection.
+//! Durable reasoning uses stored order; live deltas track starts per subscription.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use plasma_kernel::{Signal, kind};
-use plasma_store::Event;
+use plasma_protocol::{DurableEvent, Event};
+use plasma_store::{Event as StoredEvent, Reader, Tail};
 use serde_json::{Value, json};
 
-use crate::view;
+use tokio::sync::{broadcast, mpsc};
+
+use crate::{App, view};
 
 #[cfg(test)]
 #[path = "events_tests.rs"]
 mod tests;
 
+const BACKLOG_PAGE: usize = 512;
 const OUTPUT_CAP: usize = 64 * 1024;
 
 /// A running tool's output is sent in full, at most this often: a command
@@ -39,7 +44,7 @@ struct Progress {
 }
 
 impl Progress {
-    fn frame(&self, call: &str) -> Out {
+    fn event(&self, call: &str) -> Out {
         let data = json!({
             "sessionID": self.sid,
             "assistantMessageID": self.mid,
@@ -48,7 +53,7 @@ impl Progress {
         });
         Out {
             seq: None,
-            json: envelope(&unique("live"), "session.tool.progress", now(), data, None),
+            event: envelope(&unique("live"), "session.tool.progress", now(), data, None),
         }
     }
 }
@@ -57,18 +62,17 @@ impl Progress {
 /// reconnects and drops repeats.
 static LIVE: AtomicU64 = AtomicU64::new(0);
 
-/// One SSE frame: the payload and, on the last frame of a durable event, the
-/// stream cursor, so a resume from it never skips the event's other frames.
+/// Only the last projection of a stored event advances the replay cursor.
 pub struct Out {
     pub seq: Option<i64>,
-    pub json: Value,
+    pub event: Event,
 }
 
 impl Translator {
     pub fn with_input(
         &mut self,
         reader: &plasma_store::Reader,
-        e: &Event,
+        e: &StoredEvent,
     ) -> plasma_store::Result<Vec<Out>> {
         let mut ordinal = e.data.pointer("/data/ordinal").and_then(Value::as_u64);
         if e.kind == kind::MESSAGE_PART_UPDATED
@@ -94,7 +98,7 @@ impl Translator {
             }
             out.push(Out {
                 seq: Some(e.stream_seq),
-                json: envelope(
+                event: envelope(
                     &format!("{}:input", e.id),
                     "session.input.updated",
                     e.created,
@@ -118,11 +122,11 @@ impl Translator {
         }
     }
 
-    pub fn durable(&mut self, e: &Event) -> Vec<Out> {
+    pub fn durable(&mut self, e: &StoredEvent) -> Vec<Out> {
         self.durable_with_ordinal(e, e.data.pointer("/data/ordinal").and_then(Value::as_u64))
     }
 
-    fn durable_with_ordinal(&mut self, e: &Event, ordinal: Option<u64>) -> Vec<Out> {
+    fn durable_with_ordinal(&mut self, e: &StoredEvent, ordinal: Option<u64>) -> Vec<Out> {
         let sid = e.aggregate_id.as_str();
         let d = &e.data;
         let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
@@ -315,7 +319,7 @@ impl Translator {
             .enumerate()
             .map(|(i, (t, data))| Out {
                 seq: (i + 1 == n).then_some(e.stream_seq),
-                json: envelope(&format!("{}:{i}", e.id), t, e.created, data, Some(e)),
+                event: envelope(&format!("{}:{i}", e.id), t, e.created, data, Some(e)),
             })
             .collect()
     }
@@ -405,7 +409,7 @@ impl Translator {
         if k == plasma_kernel::PROMPT_SUGGESTED {
             return vec![Out {
                 seq: None,
-                json: envelope(&unique("live"), k, now(), d.clone(), None),
+                event: envelope(&unique("live"), k, now(), d.clone(), None),
             }];
         }
         if k == kind::HOOK_SKIPPED {
@@ -417,13 +421,13 @@ impl Translator {
             });
             return vec![Out {
                 seq: None,
-                json: envelope(&unique("live"), "session.hook.skipped", now(), data, None),
+                event: envelope(&unique("live"), "session.hook.skipped", now(), data, None),
             }];
         }
         if k == kind::RESOURCES {
             return vec![Out {
                 seq: None,
-                json: envelope(&unique("live"), "server.resources", now(), d.clone(), None),
+                event: envelope(&unique("live"), "server.resources", now(), d.clone(), None),
             }];
         }
         if k == kind::MCP_FAILED {
@@ -434,7 +438,7 @@ impl Translator {
             });
             return vec![Out {
                 seq: None,
-                json: envelope(&unique("live"), "session.mcp.failed", now(), data, None),
+                event: envelope(&unique("live"), "session.mcp.failed", now(), data, None),
             }];
         }
         if k != kind::PART_DELTA {
@@ -499,14 +503,14 @@ impl Translator {
                 } else {
                     p.sent = Some(at);
                     p.held = false;
-                    return vec![p.frame(call)];
+                    return vec![p.event(call)];
                 }
             }
         }
         out.into_iter()
             .map(|(t, data)| Out {
                 seq: None,
-                json: envelope(&unique("live"), t, now(), data, None),
+                event: envelope(&unique("live"), t, now(), data, None),
             })
             .collect()
     }
@@ -527,7 +531,7 @@ impl Translator {
             if p.held && p.sent.is_none_or(|t| at >= t + PROGRESS_EVERY) {
                 p.held = false;
                 p.sent = Some(at);
-                out.push(p.frame(call));
+                out.push(p.event(call));
             }
         }
         out
@@ -543,20 +547,201 @@ pub fn unique(prefix: &str) -> String {
     format!("{prefix}:{}", LIVE.fetch_add(1, Ordering::Relaxed) + 1)
 }
 
-pub fn envelope(id: &str, t: &str, created: i64, data: Value, e: Option<&Event>) -> Value {
-    let mut v = json!({ "id": id, "type": t, "created": created, "data": data });
-    if let Some(e) = e {
-        v["durable"] = json!({
-            "aggregateID": e.aggregate_id,
-            "seq": e.aggregate_seq,
-            "version": e.version,
-        });
+fn envelope(id: &str, t: &str, created: i64, data: Value, e: Option<&StoredEvent>) -> Event {
+    Event {
+        id: id.to_owned(),
+        event_type: t.to_owned(),
+        created: created as f64,
+        data,
+        durable: e.map(|e| DurableEvent {
+            aggregate_id: e.aggregate_id.clone(),
+            seq: u64::try_from(e.aggregate_seq).unwrap_or_default(),
+            version: e.version,
+        }),
+        metadata: None,
+        location: None,
     }
-    v
 }
 
 pub fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+type Delivery = (Event, Option<i64>);
+
+pub(crate) async fn subscribe(
+    app: Arc<App>,
+    after: Option<i64>,
+) -> plasma_protocol::Result<mpsc::Receiver<Delivery>> {
+    // Subscribe before reading the head so nothing committed after it is lost.
+    let rx = app.k.subscribe();
+    let last = match after {
+        Some(cursor) => cursor,
+        None => app.blocking(|r| Ok(r.head()?)).await?,
+    };
+    let (tx, out) = mpsc::channel(256);
+    tokio::spawn(async move {
+        tokio::select! {
+            () = tx.closed() => {}
+            () = follow(&app, rx, &tx, last, after.is_some()) => {}
+        }
+    });
+    Ok(out)
+}
+
+async fn follow(
+    app: &App,
+    mut rx: broadcast::Receiver<Signal>,
+    tx: &mpsc::Sender<Delivery>,
+    last: i64,
+    replay: bool,
+) {
+    let mut stream = Stream {
+        last,
+        ..Stream::default()
+    };
+    let connected = envelope("connected", "server.connected", 0, json!({}), None);
+    if tx.send((connected, None)).await.is_err() {
+        return;
+    }
+    let low = app.k.resources_low();
+    if low["low"].as_array().is_some_and(|l| !l.is_empty()) {
+        let event = envelope(&unique("live"), "server.resources", now(), low, None);
+        if tx.send((event, None)).await.is_err() {
+            return;
+        }
+    }
+    if replay && !stream.catch_up(app, tx).await {
+        return;
+    }
+    loop {
+        let due = stream.tr.next_flush();
+        let out = tokio::select! {
+            signal = rx.recv() => match signal {
+                Ok(Signal::Durable(e)) => {
+                    if e.stream_seq <= stream.last {
+                        continue;
+                    }
+                    stream.last = e.stream_seq;
+                    match stream.read(app, move |st, r| st.tr.with_input(r, &e)).await {
+                        Some(Ok(out)) => out,
+                        Some(Err(_)) => {
+                            send(tx, [reset(stream.last, stream.last)]).await;
+                            return;
+                        }
+                        None => return,
+                    }
+                }
+                Ok(live) => stream.tr.signal(&live),
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let last = stream.last;
+                    if !stream.catch_up(app, tx).await {
+                        return;
+                    }
+                    // Live deltas cannot be replayed. Refetch the projection.
+                    vec![reset(last, stream.last)]
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+            () = async {
+                match due {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
+                }
+            } => stream.tr.flush(Instant::now()),
+        };
+        if !send(tx, out).await {
+            return;
+        }
+    }
+}
+
+async fn send(tx: &mpsc::Sender<Delivery>, events: impl IntoIterator<Item = Out>) -> bool {
+    for out in events {
+        if tx.send((out.event, out.seq)).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+fn reset(floor: i64, head: i64) -> Out {
+    Out {
+        seq: Some(head),
+        event: envelope(
+            &unique("reset"),
+            "stream.reset",
+            now(),
+            json!({ "floor": floor, "head": head }),
+            None,
+        ),
+    }
+}
+
+#[derive(Default)]
+struct Stream {
+    tr: Translator,
+    last: i64,
+}
+
+impl Stream {
+    async fn read<T: Send + 'static>(
+        &mut self,
+        app: &App,
+        f: impl FnOnce(&mut Self, &Reader) -> T + Send + 'static,
+    ) -> Option<T> {
+        let mut st = std::mem::take(self);
+        let (st, out) = app
+            .blocking(move |r| {
+                let out = f(&mut st, r);
+                Ok((st, out))
+            })
+            .await
+            .ok()?;
+        *self = st;
+        Some(out)
+    }
+
+    async fn catch_up(&mut self, app: &App, tx: &mpsc::Sender<Delivery>) -> bool {
+        loop {
+            let Some((out, more)) = self.read(app, Self::pull).await else {
+                return false;
+            };
+            if !send(tx, out).await {
+                return false;
+            }
+            if !more {
+                return true;
+            }
+        }
+    }
+
+    fn pull(&mut self, r: &Reader) -> (Vec<Out>, bool) {
+        let events = match r.events_after(self.last, BACKLOG_PAGE) {
+            Ok(Tail::Events(events)) => events,
+            Ok(Tail::Reset { floor, head }) => {
+                self.last = head;
+                return (vec![reset(floor, head)], false);
+            }
+            Err(_) => {
+                let last = self.last;
+                self.last = r.head().unwrap_or(last).max(last);
+                return (vec![reset(last, self.last)], false);
+            }
+        };
+        let mut out = Vec::new();
+        for e in &events {
+            self.last = e.stream_seq;
+            match self.tr.with_input(r, e) {
+                Ok(projected) => out.extend(projected),
+                Err(_) => {
+                    out.push(reset(self.last, self.last));
+                    return (out, false);
+                }
+            }
+        }
+        (out, !events.is_empty())
+    }
 }

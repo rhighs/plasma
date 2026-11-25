@@ -1849,7 +1849,6 @@ name = "plasma-cli"
 version = "0.2.0"
 dependencies = [
  "aclp",
- "base64 0.22.1",
  "crossterm",
  "getrandom 0.3.4",
  "log",
@@ -1860,6 +1859,7 @@ dependencies = [
  "plasma-provider",
  "plasma-server",
  "plasma-store",
+ "plasma-tui",
  "plasma-version",
  "reqwest",
  "rustls",
@@ -1879,7 +1879,6 @@ dependencies = [
  "fs4",
  "futures-util",
  "getrandom 0.3.4",
- "globset",
  "log",
  "nix 0.31.3",
  "plasma-agent",
@@ -1922,15 +1921,9 @@ dependencies = [
 name = "plasma-protocol"
 version = "0.2.0"
 dependencies = [
- "base64 0.22.1",
- "bytes",
- "futures-util",
- "reqwest",
- "rustls",
  "serde",
  "serde_json",
  "tokio",
- "toml",
  "url",
 ]
 
@@ -1957,11 +1950,7 @@ dependencies = [
 name = "plasma-server"
 version = "0.2.0"
 dependencies = [
- "bytes",
  "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
  "ignore",
  "log",
  "mmdflux",
@@ -2016,7 +2005,10 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "fs4",
+ "plasma-kernel",
  "plasma-protocol",
+ "plasma-provider",
+ "plasma-server",
  "plasma-tui-core",
  "plasma-version",
  "pulldown-cmark",
@@ -2026,6 +2018,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "syntect",
+ "tempfile",
  "tokio",
  "toml",
  "two-face",

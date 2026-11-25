@@ -1,20 +1,17 @@
-//! The Rust server driven through the TUI's own protocol client: every
-//! response and event below is decoded by `plasma-protocol` types.
+//! Kernel-backed tests through the same local client and events the TUI uses.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::StreamExt;
 use plasma_kernel::{Config, Kernel};
-use plasma_protocol::sse::{EventClient, EventSource};
+use plasma_protocol::client::Backend;
 use plasma_protocol::{
-    Client, CommandRequest, Endpoint, Event, FormAnswer, FormValue, MessageListQuery, ModelRef,
+    Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, MessageListQuery, ModelRef,
     PermissionReply, PromptFile, PromptRequest, SessionCreateRequest, SessionMessage,
     SessionUpdate, SkillSettingsPatch,
 };
 use plasma_provider::{Auth, Effort, Model, Provider, Reasoning, Wire};
-use plasma_server::Opts;
-use reqwest::Method;
+use plasma_server::{Local, Opts};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -194,10 +191,7 @@ struct Harness {
     work: std::path::PathBuf,
     kernel: Kernel,
     client: Client,
-    endpoint: Endpoint,
-    url: String,
-    stop: CancellationToken,
-    clients: tokio::sync::watch::Receiver<usize>,
+    local: Local,
 }
 
 impl Harness {
@@ -270,41 +264,29 @@ impl Harness {
         tune(&mut cfg);
         seed(&tmp.path().join("data"), &work)?;
         let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let url = format!("http://{}/", listener.local_addr()?);
-        let stop = CancellationToken::new();
-        let (clients, watching) = tokio::sync::watch::channel(0);
-        tokio::spawn(plasma_server::serve(
+        let local = Local::new(
             kernel.clone(),
-            listener,
             Opts {
                 dir: work.to_string_lossy().into_owned(),
-                password: "pw".into(),
                 version: "test".into(),
                 model: model.map(Into::into),
                 config: Some(tmp.path().join("config.toml")),
                 providers: tmp.path().join("cells"),
                 oauth,
-                clients,
             },
-            stop.clone(),
-        ));
-        let endpoint = Endpoint::parse(&url)?.with_password("pw");
+        );
         Ok(Self {
-            client: Client::new(endpoint.clone())?,
+            client: local.client(),
             tmp,
             bodies,
             work,
             kernel,
-            endpoint,
-            url,
-            stop,
-            clients: watching,
+            local,
         })
     }
 
     async fn events(&self) -> Result<EventClient, Box<dyn std::error::Error>> {
-        let mut ev = EventClient::new(EventSource::Endpoint(self.endpoint.clone()))?;
+        let mut ev = self.local.events();
         ev.subscribe().await?;
         let first = ev.next().await?;
         assert_eq!(first.event_type, "server.connected");
@@ -352,7 +334,6 @@ impl Harness {
     }
 
     async fn shutdown(self) {
-        self.stop.cancel();
         self.kernel.shutdown().await;
     }
 }
@@ -383,22 +364,14 @@ fn types(evs: &[Event]) -> Vec<&str> {
     evs.iter().map(|e| e.event_type.as_str()).collect()
 }
 
-async fn status(
+async fn call(
     h: &Harness,
-    method: Method,
-    path: &str,
-    body: Option<Value>,
-) -> Result<(u16, Value), Box<dyn std::error::Error>> {
-    let mut req = reqwest::Client::new()
-        .request(method, format!("{}{path}", h.url))
-        .basic_auth("plasma", Some("pw"));
-    if let Some(b) = body {
-        req = req.json(&b);
-    }
-    let res = req.send().await?;
-    let code = res.status().as_u16();
-    let text = res.text().await?;
-    Ok((code, serde_json::from_str(&text).unwrap_or(Value::Null)))
+    op: &'static str,
+    params: &[&str],
+    query: &[(&str, String)],
+    body: Value,
+) -> plasma_protocol::Result<Value> {
+    h.local.call(op, params, query, body).await
 }
 
 async fn eventually<F, Fut>(what: &str, mut check: F) -> Test
@@ -546,66 +519,29 @@ async fn assert_reasoning_stream_matches_retained_history(
     assert_public: impl Fn(&str, &[u8]),
 ) -> Test {
     let sid = h.session().await?;
-    let http = reqwest::Client::builder().no_proxy().build()?;
-
-    // Inspect wire JSON before protocol decoding can discard unknown fields.
-    let response = http
-        .get(format!("{}api/event", h.url))
-        .basic_auth("plasma", Some("pw"))
-        .send()
-        .await?
-        .error_for_status()?;
-    let mut stream = response.bytes_stream();
-    let mut decoder = plasma_protocol::sse::SseDecoder::new();
-    let live = tokio::time::timeout(WAIT, async {
-        let mut seen = Vec::new();
-        let mut terminal = None;
-        while let Some(bytes) = stream.next().await {
-            let mut idle = false;
-            for frame in decoder.push(&bytes?) {
-                let plasma_protocol::sse::Frame::Data(data) = frame else {
-                    continue;
-                };
-                assert_public("SSE", data.as_bytes());
-                let event: Event = serde_json::from_str(&data)?;
-                if event.event_type == "server.connected" {
-                    h.prompt(&sid, "reasoning-parity", "go").await?;
-                } else if event.data["sessionID"] == sid {
-                    match event.event_type.as_str() {
-                        "session.execution.succeeded"
-                        | "session.execution.failed"
-                        | "session.execution.interrupted" => {
-                            assert!(
-                                terminal.replace(event.event_type).is_none(),
-                                "multiple terminal events for {sid}"
-                            );
-                        }
-                        "session.idle" => idle = true,
-                        kind if kind.starts_with("session.reasoning.") => seen.push(event),
-                        _ => {}
-                    }
-                }
-            }
-            if idle {
-                assert_eq!(terminal.as_deref(), Some("session.execution.succeeded"));
-                return Ok::<_, Box<dyn std::error::Error>>(seen);
-            }
+    let mut events = h.events().await?;
+    h.prompt(&sid, "reasoning-parity", "go").await?;
+    let seen = until(&mut events, "session.idle").await?;
+    let mut live = Vec::new();
+    let mut terminal = None;
+    for event in seen {
+        assert_public("event", event.data.to_string().as_bytes());
+        if event.data["sessionID"] != sid {
+            continue;
         }
-        Err("SSE closed before the reasoning session went idle".into())
-    })
-    .await??;
-    drop(stream);
-
-    let response = http
-        .get(format!("{}api/session/{sid}/message", h.url))
-        .basic_auth("plasma", Some("pw"))
-        .send()
-        .await?;
-    let code = response.status().as_u16();
-    let body = response.bytes().await?;
-    assert_public("HTTP history", &body);
-    assert_eq!(code, 200);
-    let page: Value = serde_json::from_slice(&body)?;
+        match event.event_type.as_str() {
+            "session.execution.succeeded"
+            | "session.execution.failed"
+            | "session.execution.interrupted" => {
+                assert!(terminal.replace(event.event_type).is_none());
+            }
+            kind if kind.starts_with("session.reasoning.") => live.push(event),
+            _ => {}
+        }
+    }
+    assert_eq!(terminal.as_deref(), Some("session.execution.succeeded"));
+    let page = call(h, "session.message.list", &[&sid], &[], Value::Null).await?;
+    assert_public("history", page.to_string().as_bytes());
     let assistant = &page["data"][0];
     assert_eq!(assistant["type"], "assistant");
     let mid = assistant["id"].as_str().ok_or("missing assistant ID")?;
@@ -825,44 +761,31 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
 
         let boundary = seen.last().ok_or("missing live replay boundary")?;
         let replayed = tokio::time::timeout(WAIT, async {
-            let response = reqwest::Client::new()
-                .get(format!("{}api/event", h.url))
-                .basic_auth("plasma", Some("pw"))
-                .header("Last-Event-ID", cursor.to_string())
-                .send()
-                .await?
-                .error_for_status()?;
-            let mut stream = response.bytes_stream();
-            let mut decoder = plasma_protocol::sse::SseDecoder::new();
+            let mut events = h.local.events();
+            events.subscribe_after(cursor).await?;
             let mut failures = Vec::new();
-            while let Some(chunk) = stream.next().await {
-                for decoded in decoder.push(&chunk?) {
-                    let plasma_protocol::sse::Frame::Data(data) = decoded else {
-                        continue;
-                    };
-                    let event: Event = serde_json::from_str(&data)?;
-                    if event.data["sessionID"] != sid {
-                        continue;
-                    }
-                    assert!(!data.contains(FAILURE_BODY_MARKER));
-                    if event.id == boundary.id {
-                        assert_eq!(event.event_type, boundary.event_type);
-                        assert_eq!(event.data, boundary.data);
-                        return Ok::<_, Box<dyn std::error::Error>>(failures);
-                    }
-                    if matches!(
-                        event.event_type.as_str(),
-                        "session.step.failed"
-                            | "session.step.ended"
-                            | "session.execution.failed"
-                            | "session.execution.succeeded"
-                            | "session.execution.interrupted"
-                    ) {
-                        failures.push(event);
-                    }
+            loop {
+                let event = events.next().await?;
+                if event.data["sessionID"] != sid {
+                    continue;
+                }
+                assert!(!event.data.to_string().contains(FAILURE_BODY_MARKER));
+                if event.id == boundary.id {
+                    assert_eq!(event.event_type, boundary.event_type);
+                    assert_eq!(event.data, boundary.data);
+                    return Ok::<_, Box<dyn std::error::Error>>(failures);
+                }
+                if matches!(
+                    event.event_type.as_str(),
+                    "session.step.failed"
+                        | "session.step.ended"
+                        | "session.execution.failed"
+                        | "session.execution.succeeded"
+                        | "session.execution.interrupted"
+                ) {
+                    failures.push(event);
                 }
             }
-            Err("replay ended before the metadata boundary".into())
         })
         .await??;
 
@@ -1077,7 +1000,7 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_project_grant_answered_over_http_covers_new_sessions() -> Test {
+async fn a_project_grant_answered_locally_covers_new_sessions() -> Test {
     let h = Harness::start(vec![
         tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
         text(&["done"]),
@@ -1100,10 +1023,15 @@ async fn a_project_grant_answered_over_http_covers_new_sessions() -> Test {
         .err()
         .ok_or("another session's path answered the request")?;
     assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
-    let path = format!("api/session/{first}/permission/{}/reply", open[0].id);
     let body = json!({ "decision": "always", "scope": "project" });
-    let (code, _) = status(&h, Method::POST, &path, Some(body)).await?;
-    assert_eq!(code, 204);
+    call(
+        &h,
+        "session.permission.reply",
+        &[&first, &open[0].id],
+        &[],
+        body,
+    )
+    .await?;
     let seen = until(&mut ev, "session.execution.succeeded").await?;
     assert!(types(&seen).contains(&"permission.replied"));
     assert_eq!(std::fs::read_to_string(h.work.join("b.txt"))?, "x");
@@ -1205,7 +1133,7 @@ async fn parallel_tools(interrupt: bool) -> Test {
     let sid = h.session().await?;
     // Unattended runs keep foreground children attached, even past the grace period.
     h.kernel
-        .set_metadata(&sid, json!({"stem":"replay"}))
+        .set_metadata(&sid, json!({"note":"replay"}))
         .await?;
     h.prompt(&sid, "p1", "run both agents").await?;
     let mut terminals = Vec::new();
@@ -1314,42 +1242,23 @@ async fn tool_terminals(
         .collect())
 }
 
-/// `(id, type)` of each frame until a reset arrives or the stream is quiet.
-async fn frames(
-    res: reqwest::Response,
+/// Events until a reset arrives or the subscription is quiet.
+async fn collect_events(
+    mut events: EventClient,
 ) -> Result<Vec<(Option<i64>, String)>, Box<dyn std::error::Error>> {
-    let mut body = res.bytes_stream();
-    let mut buf = String::new();
     let mut out = Vec::new();
-    while let Ok(b) = tokio::time::timeout(Duration::from_millis(500), body.next()).await {
-        buf.push_str(&String::from_utf8_lossy(&b.ok_or("stream ended")??));
-        while let Some(end) = buf.find("\n\n") {
-            let frame: String = buf.drain(..end + 2).collect();
-            let id = frame
-                .lines()
-                .find_map(|l| l.strip_prefix("id: "))
-                .and_then(|v| v.parse().ok());
-            let Some(data) = frame.lines().find_map(|l| l.strip_prefix("data: ")) else {
-                continue;
-            };
-            let v: Value = serde_json::from_str(data)?;
-            let t = v["type"].as_str().unwrap_or("").to_owned();
-            let reset = t == "stream.reset";
-            out.push((id, t));
-            if reset {
-                return Ok(out);
-            }
+    let mut cursor = events.cursor();
+    while let Ok(event) = tokio::time::timeout(Duration::from_millis(500), events.next()).await {
+        let event = event?;
+        let next = events.cursor();
+        let reset = event.event_type == "stream.reset";
+        out.push(((next != cursor).then_some(next).flatten(), event.event_type));
+        cursor = next;
+        if reset {
+            break;
         }
     }
     Ok(out)
-}
-
-async fn tail(h: &Harness, query: &str) -> Result<reqwest::Response, Box<dyn std::error::Error>> {
-    Ok(reqwest::Client::new()
-        .get(format!("{}api/event{query}", h.url))
-        .basic_auth("plasma", Some("pw"))
-        .send()
-        .await?)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1372,7 +1281,9 @@ async fn a_cursor_resumes_without_gaps_or_duplicates_and_a_stale_one_resets() ->
         .map(|e| e.stream_seq)
         .ok_or("no finished turn")?;
 
-    let got = frames(tail(&h, &format!("?after={mid}")).await?).await?;
+    let mut replay = h.local.events();
+    replay.subscribe_after(mid).await?;
+    let got = collect_events(replay).await?;
     assert_eq!(got[0].1, "server.connected");
     let seqs: Vec<i64> = got.iter().filter_map(|f| f.0).collect();
     assert!(seqs.iter().all(|s| *s > mid && *s <= head), "{seqs:?}");
@@ -1389,7 +1300,9 @@ async fn a_cursor_resumes_without_gaps_or_duplicates_and_a_stale_one_resets() ->
         "live deltas are never replayed"
     );
 
-    let reset = frames(tail(&h, &format!("?after={}", head + 1000)).await?).await?;
+    let mut stale = h.local.events();
+    stale.subscribe_after(head + 1000).await?;
+    let reset = collect_events(stale).await?;
     assert_eq!(reset.last().map(|f| f.1.as_str()), Some("stream.reset"));
     h.shutdown().await;
     Ok(())
@@ -1402,10 +1315,10 @@ async fn a_lagging_stream_resets_instead_of_dropping_deltas() -> Test {
     let parts: Vec<&str> = (0..n).map(|_| part.as_str()).collect();
     let h = Harness::start_with(vec![text(&parts)], |c| c.bus = 4).await?;
     let sid = h.session().await?;
-    let res = tail(&h, "").await?;
+    let events = h.events().await?;
     h.prompt(&sid, "p1", "go").await?;
     h.client.wait_idle(&sid).await?;
-    let got = frames(res).await?;
+    let got = collect_events(events).await?;
     let deltas = got.iter().filter(|f| f.1 == "session.text.delta").count();
     let reset = got.iter().any(|f| f.1 == "stream.reset");
     assert!(
@@ -1495,26 +1408,6 @@ async fn an_attached_file_with_a_plus_in_its_name_is_read() -> Test {
     until(&mut ev, "session.execution.succeeded").await?;
     let body = h.last_body();
     assert!(body.contains("plus survives"), "{body}");
-    h.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_oversized_body_is_refused_before_it_is_read() -> Test {
-    let h = Harness::start(Vec::new()).await?;
-    let sid = h.session().await?;
-    let addr = h.url.trim_start_matches("http://").trim_end_matches('/');
-    let mut sock = tokio::net::TcpStream::connect(addr).await?;
-    let head = format!(
-        "POST /api/session/{sid}/prompt HTTP/1.1\r\nhost: x\r\nauthorization: {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{{\"text\":\"",
-        plasma_protocol::basic_authorization("plasma", "pw"),
-        100 << 20
-    );
-    sock.write_all(head.as_bytes()).await?;
-    let mut buf = [0u8; 256];
-    let n = tokio::time::timeout(Duration::from_secs(2), sock.read(&mut buf)).await??;
-    let reply = String::from_utf8_lossy(&buf[..n]);
-    assert!(reply.starts_with("HTTP/1.1 413"), "{reply}");
     h.shutdown().await;
     Ok(())
 }
@@ -1645,7 +1538,6 @@ async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
     eventually("the request", || async { Ok(!h.last_body().is_empty()) }).await?;
     assert!(h.last_body().contains("\"reasoning_effort\":\"low\""));
 
-    let path = format!("api/session/{sid}/prompt");
     for (body, want) in [
         (
             json!({ "text": "a", "id": "p2", "delivery": "queue" }),
@@ -1653,15 +1545,14 @@ async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
         ),
         (json!({ "text": "b", "id": "p3" }), "steer"),
     ] {
-        let (code, v) = status(&h, Method::POST, &path, Some(body)).await?;
-        assert_eq!(
-            (code, v["data"]["delivery"].as_str()),
-            (200, Some(want)),
-            "{v}"
-        );
+        let v = call(&h, "session.prompt", &[&sid], &[], body).await?;
+        assert_eq!(v["data"]["delivery"].as_str(), Some(want), "{v}");
     }
     let bad = json!({ "text": "c", "delivery": "later" });
-    assert_eq!(status(&h, Method::POST, &path, Some(bad)).await?.0, 400);
+    assert!(matches!(
+        call(&h, "session.prompt", &[&sid], &[], bad).await,
+        Err(plasma_protocol::Error::Rejected { status: 400, .. })
+    ));
     h.shutdown().await;
     Ok(())
 }
@@ -1696,79 +1587,54 @@ async fn gpt_5_2_pro_catalog_lists_only_supported_effort_variants() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bad_credentials_and_malformed_requests_are_rejected() -> Test {
+async fn conflicting_and_invalid_operations_are_rejected() -> Test {
+    use plasma_protocol::Error;
+
     let h = Harness::start(vec![text(&["one"])]).await?;
-    let bad = Client::new(Endpoint::parse(&h.url)?.with_password("nope"))?;
-    let err = bad
-        .server_info()
-        .await
-        .err()
-        .ok_or("accepted a wrong password")?;
-    assert!(
-        matches!(err, plasma_protocol::Error::Unauthorized(_)),
-        "{err}"
-    );
     let mut ev = h.events().await?;
     let a = h.session().await?;
     let b = h.session().await?;
     h.prompt(&a, "p1", "first").await?;
     until(&mut ev, "session.execution.succeeded").await?;
-    let (pa, pb) = (
-        format!("api/session/{a}/prompt"),
-        format!("api/session/{b}/prompt"),
-    );
     let dup = json!({ "text": "changed", "id": "p1" });
-    let (_, v) = status(&h, Method::POST, &pa, Some(dup.clone())).await?;
+    let v = call(&h, "session.prompt", &[&a], &[], dup.clone()).await?;
     assert_eq!(v["data"]["payload"]["text"], "first", "{v}");
-
-    let msgs = format!("api/session/{a}/message");
-    for (m, path, body, want) in [
-        (Method::POST, pb, Some(dup), 409),
-        (
-            Method::POST,
-            "api/session/ses_nope/interrupt".into(),
-            None,
-            404,
-        ),
-        (Method::GET, "api/session/ses_nope/task".into(), None, 404),
-        (Method::GET, format!("{msgs}?limit=abc"), None, 400),
-        (Method::GET, format!("{msgs}?cursor=zzz"), None, 400),
-        (Method::GET, "api/event?after=abc".into(), None, 400),
-        (
-            Method::POST,
-            "api/session".into(),
-            Some(json!({ "id": "ses_custom" })),
-            400,
-        ),
-        (
-            Method::POST,
-            "api/session".into(),
-            Some(json!({ "id": a })),
-            200,
-        ),
-    ] {
-        assert_eq!(status(&h, m, &path, body).await?.0, want, "{path}");
+    assert!(matches!(
+        call(&h, "session.prompt", &[&b], &[], dup).await,
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(
+        h.client.interrupt("ses_nope").await,
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(
+        h.client.tasks("ses_nope").await,
+        Err(Error::NotFound(_))
+    ));
+    for query in [[("limit", "abc".into())], [("cursor", "zzz".into())]] {
+        assert!(matches!(
+            call(&h, "session.message.list", &[&a], &query, Value::Null).await,
+            Err(Error::Rejected { status: 400, .. })
+        ));
     }
-    let missing = json!({ "location": { "directory": "/nonexistent/x" } });
-    assert_eq!(
-        status(&h, Method::POST, "api/session", Some(missing))
-            .await?
-            .0,
-        400
-    );
+    for body in [
+        json!({ "id": "ses_custom" }),
+        json!({ "location": { "directory": "/nonexistent/x" } }),
+    ] {
+        assert!(matches!(
+            call(&h, "session.create", &[], &[], body).await,
+            Err(Error::Rejected { status: 400, .. })
+        ));
+    }
+    call(&h, "session.create", &[], &[], json!({ "id": a })).await?;
     h.shutdown().await;
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn open_event_streams_are_counted_and_metadata_streams_as_session_updated() -> Test {
-    let mut h = Harness::start(Vec::new()).await?;
+async fn metadata_streams_as_session_updated() -> Test {
+    let h = Harness::start(Vec::new()).await?;
     let mut ev = h.events().await?;
-    let other = h.events().await?;
-    tokio::time::timeout(WAIT, h.clients.wait_for(|n| *n == 2)).await??;
-    drop(other);
-    tokio::time::timeout(WAIT, h.clients.wait_for(|n| *n == 1)).await??;
-
     let sid = h.session().await?;
     let goal = json!({ "goal": { "text": "ship it", "status": "paused" } });
     let update = SessionUpdate {
@@ -1994,7 +1860,7 @@ async fn mcp_rows(
 }
 
 #[tokio::test]
-async fn mcp_servers_list_log_in_and_toggle_over_http_without_secrets() -> Test {
+async fn mcp_servers_list_log_in_and_toggle_locally_without_secrets() -> Test {
     let url = mcp_fake().await?;
     let h = Harness::start_with(vec![], |c| {
         c.mcp.push(plasma_mcp::ServerCfg {
@@ -2046,7 +1912,7 @@ async fn mcp_servers_list_log_in_and_toggle_over_http_without_secrets() -> Test 
         idle.status.error.as_deref(),
         Some("set enabled = true to run it")
     );
-    let (_, body) = status(&h, Method::GET, "api/mcp", None).await?;
+    let body = call(&h, "mcp.list", &[], &[], Value::Null).await?;
     assert!(!body.to_string().contains("sekret"), "{body}");
 
     let why = |e: Option<plasma_protocol::Error>| e.map(|e| e.to_string()).unwrap_or_default();
@@ -2080,7 +1946,7 @@ async fn mcp_servers_list_log_in_and_toggle_over_http_without_secrets() -> Test 
 }
 
 #[tokio::test]
-async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
+async fn skills_list_run_by_slash_and_turn_off_locally() -> Test {
     let h = Harness::start(vec![text(&["reviewed"])]).await?;
     std::fs::create_dir_all(h.work.join(".plasma/commands"))?;
     std::fs::write(
@@ -2114,21 +1980,20 @@ async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
         [
             Some("bundled"),
             Some("bundled"),
-            Some("bundled"),
             Some("project"),
             Some("project"),
             Some("project"),
             Some("plugin")
         ]
     );
-    let agent = &skills[3];
+    let agent = &skills[2];
     assert_eq!(
         (agent.name.as_str(), agent.user_invocable),
         ("agent-only", false)
     );
     assert!(agent.autoinvoke);
-    assert_eq!(skills[6].plugin.as_deref(), Some("kit"));
-    assert_eq!(skills[6].args.as_deref(), Some("[where]"));
+    assert_eq!(skills[5].plugin.as_deref(), Some("kit"));
+    assert_eq!(skills[5].args.as_deref(), Some("[where]"));
     assert!(skills[0].user_invocable && !skills[0].autoinvoke);
 
     let mut ev = h.events().await?;
@@ -2252,13 +2117,17 @@ async fn mermaid_renders_through_the_protocol_and_falls_back() -> Test {
             .await?
             .is_none()
     );
-    let response = reqwest::Client::new()
-        .post(format!("{}api/mermaid", h.url))
-        .basic_auth("plasma", Some("pw"))
-        .json(&json!({"source": source, "width": -1}))
-        .send()
-        .await?;
-    assert_eq!(response.status(), 400);
+    assert!(matches!(
+        call(
+            &h,
+            "mermaid.render",
+            &[],
+            &[],
+            json!({"source": source, "width": -1})
+        )
+        .await,
+        Err(plasma_protocol::Error::Rejected { status: 400, .. })
+    ));
     Ok(())
 }
 
@@ -2266,7 +2135,6 @@ async fn mermaid_renders_through_the_protocol_and_falls_back() -> Test {
 async fn shell_rejects_missing_ambiguous_and_invalid_commands() -> Test {
     let h = Harness::start(vec![]).await?;
     let sid = h.session().await?;
-    let client = reqwest::Client::new();
     for body in [
         json!({}),
         json!({"command": "printf foreground", "backgroundCommand": "printf background"}),
@@ -2274,19 +2142,20 @@ async fn shell_rejects_missing_ambiguous_and_invalid_commands() -> Test {
         json!({"backgroundCommand": 1}),
         json!({"backgroundCommand": "  "}),
     ] {
-        let response = client
-            .post(format!("{}api/session/{sid}/shell", h.url))
-            .basic_auth("plasma", Some("pw"))
-            .json(&body)
-            .send()
-            .await?;
-        assert_eq!(response.status(), 400, "{body}");
+        let result = call(&h, "session.shell", &[&sid], &[], body.clone()).await;
+        assert!(
+            matches!(
+                result,
+                Err(plasma_protocol::Error::Rejected { status: 400, .. })
+            ),
+            "{body}: {result:?}"
+        );
     }
     Ok(())
 }
 
 #[tokio::test]
-async fn foreground_shell_executes_in_the_session_directory_over_http() -> Test {
+async fn foreground_shell_executes_in_the_session_directory_locally() -> Test {
     let h = Harness::start(vec![]).await?;
     let result = async {
         std::fs::write(h.work.join("shell-input"), "foreground-fixture\n")?;
@@ -2321,7 +2190,7 @@ async fn foreground_shell_executes_in_the_session_directory_over_http() -> Test 
 }
 
 #[tokio::test]
-async fn background_shell_executes_and_completes_its_task_over_http() -> Test {
+async fn background_shell_executes_and_completes_its_task_locally() -> Test {
     let h = Harness::start(vec![]).await?;
     let result = async {
         std::fs::write(h.work.join("shell-input"), "background-fixture\n")?;
@@ -2381,7 +2250,7 @@ async fn shell_task_event(
 }
 
 #[tokio::test]
-async fn background_shell_failure_and_log_tail_are_retrievable_over_http() -> Test {
+async fn background_shell_failure_and_log_tail_are_retrievable_locally() -> Test {
     use plasma_protocol::TaskStatus;
 
     let h = Harness::start(vec![]).await?;
@@ -2430,7 +2299,7 @@ async fn background_shell_failure_and_log_tail_are_retrievable_over_http() -> Te
 }
 
 #[tokio::test]
-async fn background_shell_cancellation_is_scoped_to_its_task_over_http() -> Test {
+async fn background_shell_cancellation_is_scoped_to_its_task_locally() -> Test {
     use plasma_protocol::TaskStatus;
 
     let h = Harness::start(vec![]).await?;
@@ -2502,20 +2371,15 @@ async fn a_full_session_queue_does_not_block_another_sessions_shell() -> Test {
             None
         );
 
-        let (code, body) = tokio::time::timeout(
+        let result = tokio::time::timeout(
             WAIT,
-            status(
-                &h,
-                Method::POST,
-                &format!("api/session/{first}/shell"),
-                Some(json!({"backgroundCommand": "printf blocked > shell-blocked"})),
-            ),
+            h.client
+                .user_shell(&first, "printf blocked > shell-blocked", true),
         )
-        .await??;
-        assert_eq!(code, 409, "{body}");
-        assert_eq!(
-            body["message"],
-            format!("prompt queue is full for session {first}"),
+        .await?;
+        assert!(
+            matches!(result, Err(plasma_protocol::Error::Conflict(message))
+            if message == format!("prompt queue is full for session {first}"))
         );
 
         tokio::time::timeout(
@@ -2679,17 +2543,10 @@ async fn context_breakdown_matches_retained_request() -> Test {
         })
         .sum();
     assert_eq!(category("conversation").tokens, conversation);
-    assert_eq!(
-        status(
-            &h,
-            Method::GET,
-            "api/session/missing/context/breakdown",
-            None
-        )
-        .await?
-        .0,
-        404
-    );
+    assert!(matches!(
+        h.client.context_breakdown("missing").await,
+        Err(plasma_protocol::Error::NotFound(_))
+    ));
     h.shutdown().await;
     Ok(())
 }
@@ -2718,7 +2575,7 @@ async fn session_tools_match_the_model_visible_tools() -> Test {
         tools
             .tools
             .iter()
-            .all(|t| matches!(t.source.as_str(), "builtin" | "session" | "stems" | "mcp"))
+            .all(|t| matches!(t.source.as_str(), "builtin" | "session" | "mcp"))
     );
     assert!(
         tools
@@ -2741,18 +2598,16 @@ async fn session_tools_match_the_model_visible_tools() -> Test {
             .collect::<Vec<_>>(),
         model_tools
     );
-    assert_eq!(
-        status(&h, Method::GET, "api/session/missing/tools", None)
-            .await?
-            .0,
-        404
-    );
+    assert!(matches!(
+        h.client.session_tools("missing").await,
+        Err(plasma_protocol::Error::NotFound(_))
+    ));
     h.shutdown().await;
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn prompt_delivery_preserves_steer_and_queue_at_http_boundary() -> Test {
+async fn prompt_delivery_preserves_steer_and_queue_at_local_boundary() -> Test {
     use plasma_protocol::{InputAdmission, InputDelivery, InputIntent, InputState};
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -2857,148 +2712,8 @@ async fn prompt_delivery_preserves_steer_and_queue_at_http_boundary() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn session_input_errors_match_openapi() -> Test {
-    use tokio::io::{AsyncBufReadExt, BufReader};
-
-    let h = Harness::start(vec![text(&["done"])]).await?;
-    let owner = h.session().await?;
-    let other = h.session().await?;
-    h.prompt(&owner, "msg_contract_conflict", "first").await?;
-    let conflict_path = format!("api/session/{other}/prompt");
-    let addr = h.url.trim_start_matches("http://").trim_end_matches('/');
-    let auth = plasma_protocol::basic_authorization("plasma", "pw");
-    let document: Value = serde_json::from_str(include_str!("../../plasma-protocol/openapi.json"))?;
-    let http = reqwest::Client::builder().no_proxy().build()?;
-    for (method, template, path, errors) in [
-        (
-            Method::POST,
-            "/api/session/{sessionID}/prompt",
-            "api/session/ses_missing/prompt",
-            &["400", "401", "404", "409", "413", "500", "503"][..],
-        ),
-        (
-            Method::GET,
-            "/api/session/{sessionID}/input/{requestID}",
-            "api/session/ses_missing/input/msg_missing",
-            &["400", "401", "404", "413", "500", "503"][..],
-        ),
-    ] {
-        let operation = &document["paths"][template][method.as_str().to_ascii_lowercase()];
-        let responses = operation["responses"]
-            .as_object()
-            .ok_or("missing OpenAPI responses")?;
-        let mut advertised: Vec<_> = responses
-            .keys()
-            .map(String::as_str)
-            .filter(|code| !code.starts_with('2'))
-            .collect();
-        advertised.sort_unstable();
-        assert_eq!(advertised, errors, "{method} {template}");
-        // Pin the closed, message-only schema for every reachable error,
-        // including server failures we don't induce in this fixture.
-        for &code in errors {
-            let pointer = responses[code]["content"]["application/json"]["schema"]["$ref"]
-                .as_str()
-                .and_then(|reference| reference.strip_prefix('#'))
-                .ok_or_else(|| format!("{method} {template} {code}: missing local schema ref"))?;
-            assert_eq!(
-                document.pointer(pointer),
-                Some(&json!({
-                    "type": "object",
-                    "properties": {"message": {"type": "string"}},
-                    "required": ["message"],
-                    "additionalProperties": false
-                })),
-                "{method} {template} {code}"
-            );
-        }
-
-        let check_body = |expected: u16, bytes: &[u8]| -> Test {
-            let body: Value = serde_json::from_slice(bytes)?;
-            // Validate the instance against the closed schema checked above.
-            assert!(
-                body.as_object().is_some_and(|object| object.len() == 1)
-                    && body["message"].is_string(),
-                "{method} {template} {expected}: {body}"
-            );
-            Ok(())
-        };
-        let mut cases = vec![
-            (401, path, false, "{"),
-            (400, path, true, "{"),
-            (404, path, true, r#"{"text":"hello"}"#),
-        ];
-        if method == Method::POST {
-            cases.push((
-                409,
-                conflict_path.as_str(),
-                true,
-                r#"{"text":"second","id":"msg_contract_conflict"}"#,
-            ));
-        }
-        for (expected, path, authenticated, body) in cases {
-            let mut req = http
-                .request(method.clone(), format!("{}{path}", h.url))
-                .header("content-type", "application/json")
-                .body(body);
-            if authenticated {
-                req = req.basic_auth("plasma", Some("pw"));
-            }
-            let response = req.send().await?;
-            assert_eq!(response.status().as_u16(), expected, "{method} {path}");
-            assert_eq!(
-                response.headers()["content-type"],
-                "application/json",
-                "{method} {path} {expected}"
-            );
-            check_body(expected, &response.bytes().await?)?;
-        }
-
-        // Like the early-rejection test, declare an oversized body without
-        // sending it. Read the framed response without waiting for EOF.
-        let mut socket = BufReader::new(tokio::net::TcpStream::connect(addr).await?);
-        let request = format!(
-            "{method} /{path} HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
-            100 << 20
-        );
-        socket.get_mut().write_all(request.as_bytes()).await?;
-        tokio::time::timeout(Duration::from_secs(2), async {
-            let mut line = String::new();
-            socket.read_line(&mut line).await?;
-            assert!(line.starts_with("HTTP/1.1 413 "), "{method} {path}: {line}");
-            let mut length = None;
-            let mut is_json = false;
-            loop {
-                line.clear();
-                if socket.read_line(&mut line).await? == 0 {
-                    return Err("incomplete 413 response headers".into());
-                }
-                if line == "\r\n" {
-                    break;
-                }
-                if let Some((name, value)) = line.trim_end().split_once(':') {
-                    if name.eq_ignore_ascii_case("content-length") {
-                        length = Some(value.trim().parse::<usize>()?);
-                    }
-                    if name.eq_ignore_ascii_case("content-type") {
-                        is_json = value.trim() == "application/json";
-                    }
-                }
-            }
-            assert!(is_json, "{method} {path} 413: missing JSON content type");
-            let mut body = vec![0; length.ok_or("missing 413 content length")?];
-            socket.read_exact(&mut body).await?;
-            check_body(413, &body)
-        })
-        .await??;
-    }
-    h.shutdown().await;
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn input_receipts_match_http_durable_events_and_lost_ack_replay() -> Test {
+async fn input_receipts_match_durable_events_and_lost_ack_replay() -> Test {
     let h = Harness::start(vec![text(&["done"])]).await?;
     let sid = h.session().await?;
     assert_eq!(h.client.input(&sid, "missing").await?, None);
@@ -3033,26 +2748,15 @@ async fn input_receipts_match_http_durable_events_and_lost_ack_replay() -> Test 
         .find(|e| e.kind == plasma_store::kind::SESSION_CREATED)
         .ok_or("missing session event")?
         .stream_seq;
-    let response = reqwest::Client::new()
-        .get(format!("{}api/event", h.url))
-        .basic_auth("plasma", Some("pw"))
-        .header("Last-Event-ID", cursor.to_string())
-        .send()
-        .await?;
-    let mut stream = response.bytes_stream();
-    let mut decoder = plasma_protocol::sse::SseDecoder::new();
+    let mut replay = h.local.events();
+    replay.subscribe_after(cursor).await?;
     let replayed = tokio::time::timeout(WAIT, async {
-        while let Some(chunk) = stream.next().await {
-            for decoded in decoder.push(&chunk?) {
-                if let plasma_protocol::sse::Frame::Data(data) = decoded {
-                    let event: Event = serde_json::from_str(&data)?;
-                    if event.id == frame.id {
-                        return Ok::<_, Box<dyn std::error::Error>>(event);
-                    }
-                }
+        loop {
+            let event = replay.next().await?;
+            if event.id == frame.id {
+                return Ok::<_, plasma_protocol::Error>(event);
             }
         }
-        Err("missing replayed receipt".into())
     })
     .await??;
     assert_eq!(frame.data, replayed.data);
@@ -3191,8 +2895,7 @@ async fn the_open_permission_list_reads_only_running_sessions() -> Test {
     h.prompt(&sid, "p1", "write").await?;
     until(&mut ev, "permission.asked").await?;
     poison(&h, "type = 'request.opened' AND aggregate_id LIKE 'idle%'")?;
-    let (code, body) = status(&h, Method::GET, "api/permission/request", None).await?;
-    assert_eq!(code, 200, "{body}");
+    let body = call(&h, "permission.request.list", &[], &[], Value::Null).await?;
     let rows = body["data"].as_array().ok_or("no data")?;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["sessionID"], sid);
@@ -3236,8 +2939,14 @@ async fn the_session_tree_decodes_no_task_but_resumed_ones() -> Test {
     )
     .await?;
     poison(&h, "type = 'task.updated'")?;
-    let (code, body) = status(&h, Method::GET, "api/session?tree=true", None).await?;
-    assert_eq!(code, 200, "{body}");
+    let body = call(
+        &h,
+        "session.list",
+        &[],
+        &[("tree", "true".into())],
+        Value::Null,
+    )
+    .await?;
     assert_eq!(body["data"].as_array().ok_or("no data")?.len(), 30);
     h.shutdown().await;
     Ok(())
@@ -3268,18 +2977,21 @@ async fn message_list_rejects_a_zero_limit_and_caps_a_huge_one() -> Test {
         },
     )
     .await?;
-    let (code, body) = status(&h, Method::GET, "api/session/big/message?limit=0", None).await?;
-    assert_eq!(code, 400, "{body}");
-    let (code, body) = status(
-        &h,
-        Method::GET,
-        "api/session/big/message?limit=100000",
-        None,
-    )
-    .await?;
-    assert_eq!(code, 200, "{body}");
-    assert_eq!(body["data"].as_array().map(Vec::len), Some(1000), "{body}");
-    assert!(body["cursor"]["next"].is_string(), "{body}");
+    let zero = MessageListQuery {
+        limit: Some(0),
+        ..Default::default()
+    };
+    assert!(matches!(
+        h.client.messages("big", &zero).await,
+        Err(plasma_protocol::Error::Rejected { status: 400, .. })
+    ));
+    let huge = MessageListQuery {
+        limit: Some(100000),
+        ..Default::default()
+    };
+    let page = h.client.messages("big", &huge).await?;
+    assert_eq!(page.data.len(), 1000);
+    assert!(page.cursor.next.is_some());
     h.shutdown().await;
     Ok(())
 }
@@ -3534,14 +3246,10 @@ async fn a_posted_question_is_listed_answered_by_id_and_refused_when_late() -> T
         matches!(wrong, Some(plasma_protocol::Error::NotFound(_))),
         "{wrong:?}"
     );
-    let (code, _) = status(
-        &h,
-        Method::POST,
-        &format!("api/question/{id}/reply"),
-        Some(json!({ "answer": { "q0": "  " } })),
-    )
-    .await?;
-    assert_eq!(code, 400);
+    assert!(matches!(
+        h.client.reply_question(&id, pick("  ")).await,
+        Err(plasma_protocol::Error::Rejected { status: 400, .. })
+    ));
 
     h.client.reply_question(&id, pick("pg")).await?;
     let seen = until(&mut ev, "session.execution.succeeded").await?;

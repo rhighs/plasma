@@ -52,15 +52,11 @@ fn capture(data: &Path, selector: &str, output: &Path) -> Result<u8, String> {
         "store": store,
         "processes": {
             "capture_cli_version": crate::VERSION,
-            "server_registration": registration(&data.join("server.toml")),
-            "live_server_identity": "unavailable_not_probed",
             "live_tui_identity": "unavailable_not_verified",
         },
         "live": {
             "tui_transcript_text": "not_captured",
             "tui_sample": tui,
-            "client_sse_cursor": "unavailable_not_published",
-            "server_sse_delivery_cursor": "unavailable_not_published",
             "provider_and_tool_waits": "unavailable_current_state_not_published_see_durable_step",
             "pending_permissions_and_questions": "unavailable_current_state_not_published_see_recorded_pending_requests",
         },
@@ -127,38 +123,6 @@ fn regular_file(path: &Path) -> std::io::Result<std::fs::File> {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
     std::fs::File::open(path)
-}
-
-#[cfg(unix)]
-fn registration(path: &Path) -> Value {
-    fn read(path: &Path) -> Option<Value> {
-        let mut text = String::new();
-        regular_file(path)
-            .ok()?
-            .take(4097)
-            .read_to_string(&mut text)
-            .ok()?;
-        if text.len() > 4096 {
-            return None;
-        }
-        let reg: toml::Value = toml::from_str(&text).ok()?;
-        let version = reg
-            .get("version")
-            .and_then(toml::Value::as_str)
-            .and_then(version);
-        let pid = reg
-            .get("pid")
-            .and_then(toml::Value::as_integer)
-            .filter(|p| (2..=i64::from(i32::MAX)).contains(p));
-        let started = reg
-            .get("started")
-            .and_then(toml::Value::as_integer)
-            .filter(|t| *t > 0);
-        Some(
-            json!({"source": "registration_not_live_verified", "pid": pid, "version": version, "started_ms": started}),
-        )
-    }
-    read(path).unwrap_or_else(|| json!({"unavailable": "missing_or_unreadable_registration"}))
 }
 
 #[cfg(unix)]

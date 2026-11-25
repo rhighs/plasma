@@ -84,7 +84,6 @@ pub struct Form {
 pub enum Confirm {
     Mcp(String),
     Aclp(String),
-    Stem(String),
     Dismiss(String),
 }
 
@@ -446,10 +445,6 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
                 tell(state, &format!("removing {name}"));
                 vec![Effect::RemoveAclp { name }]
             }
-            Confirm::Stem(name) => {
-                tell(state, &format!("removing {name}"));
-                vec![Effect::RemoveStem { name }]
-            }
             Confirm::Dismiss(form_id) => {
                 crate::update::update(state, Msg::DismissQuestion { form_id })
             }
@@ -482,33 +477,6 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
                 vec![Effect::LogoutMcp { name }]
             })
             .unwrap_or_default(),
-        (Overlay::Stems, 'n') => {
-            state.overlays.close(Overlay::Stems);
-            crate::slash::germinate(state)
-        }
-        (Overlay::Stems, 'r') => selected(state, overlay)
-            .map(|name| {
-                tell(state, &format!("running {name}"));
-                vec![Effect::RunStem { name }]
-            })
-            .unwrap_or_default(),
-        (Overlay::Stems, 'p') => selected(state, overlay)
-            .and_then(|name| {
-                let stem = state.catalog.stems.items.iter().find(|s| s.name == name)?;
-                Some(vec![Effect::SetStem {
-                    enabled: Some(!stem.enabled),
-                    model: None,
-                    name,
-                }])
-            })
-            .unwrap_or_default(),
-        (Overlay::Stems, 'm') => selected(state, overlay)
-            .map(|name| {
-                state.stem_model = Some(name);
-                push_overlay(state, Overlay::Models)
-            })
-            .unwrap_or_default(),
-        (Overlay::Stems, 'd') => ask(state, overlay, Confirm::Stem),
         (Overlay::Questions, 'd') => dismiss(state, overlay),
         (Overlay::Aclp, 'a') => open_aclp(state),
         (Overlay::Aclp, 'd') => ask(state, overlay, Confirm::Aclp),

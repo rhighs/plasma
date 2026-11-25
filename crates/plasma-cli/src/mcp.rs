@@ -1,6 +1,5 @@
 //! `plasma mcp`: list, add, remove, enable, disable, test, import and the
-//! Endurance preset. Writes go through `plasma_kernel::mcpcfg`; a running
-//! server picks them up at once.
+//! Endurance preset. Writes go through `plasma_kernel::mcpcfg`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -35,34 +34,6 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
     }
 }
 
-fn client() -> Option<plasma_protocol::Client> {
-    let paths = crate::Paths::get().ok()?;
-    let reg = crate::daemon::read(&paths.registration())?;
-    if reg.pid.is_some_and(|p| !crate::daemon::alive(p)) {
-        return None;
-    }
-    let ep = plasma_protocol::Endpoint::parse(&reg.url).ok()?;
-    plasma_protocol::Client::new(ep.with_password(reg.password)).ok()
-}
-
-pub(crate) async fn live() {
-    let p = Paint::stdout();
-    let Some(client) = client() else {
-        return;
-    };
-    match client
-        .with_timeout(Duration::from_secs(30))
-        .reload_location()
-        .await
-    {
-        Ok(()) => println!("{}", p.green("applied to the running server")),
-        Err(e) => println!(
-            "{}",
-            p.yellow(&format!("the running server did not apply it: {e}"))
-        ),
-    }
-}
-
 fn state(f: &mcpcfg::Found) -> &'static str {
     match (f.cfg.enabled, f.trusted) {
         (Some(false), _) => "disabled",
@@ -78,21 +49,6 @@ async fn list(args: &[String]) -> Result<u8, String> {
         _ => return Err(USAGE.to_owned()),
     };
     let all = mcpcfg::find(&cwd()?, &prompt::trusted())?;
-    let running = match client() {
-        Some(c) => c
-            .with_timeout(Duration::from_secs(5))
-            .mcp_servers(None)
-            .await
-            .ok()
-            .unwrap_or_default(),
-        None => Vec::new(),
-    };
-    let live = |f: &mcpcfg::Found| {
-        running
-            .iter()
-            .find(|r| f.trusted && r.name == f.name)
-            .map(|r| r.status.status.as_str())
-    };
     let label = |f: &mcpcfg::Found| {
         plasma_mcp::parse_with(&f.name, f.cfg.clone(), &|_| Some(String::new()), false)
             .ok()
@@ -105,7 +61,7 @@ async fn list(args: &[String]) -> Result<u8, String> {
     if json {
         let rows: Vec<_> = all
             .iter()
-            .map(|f| serde_json::json!({ "name": f.name, "state": state(f), "status": live(f), "transport": label(f), "file": f.file }))
+            .map(|f| serde_json::json!({ "name": f.name, "state": state(f), "transport": label(f), "file": f.file }))
             .collect();
         println!("{}", serde_json::Value::Array(rows));
         return Ok(0);
@@ -126,13 +82,6 @@ async fn list(args: &[String]) -> Result<u8, String> {
             p.bold(&format!("{:<18}", f.name)),
             p.dim(&label(f))
         );
-        if live(f) == Some("needs_auth") {
-            println!(
-                "{:<18} {}",
-                "",
-                p.yellow(&format!("needs auth: run `plasma mcp login {}`", f.name))
-            );
-        }
         if !f.trusted && f.cfg.enabled != Some(false) {
             println!(
                 "{:<18} {}",
@@ -215,7 +164,6 @@ async fn done(msg: &str, layer: Layer, cwd: &std::path::Path, trusted: &[PathBuf
             p.yellow("this project is not trusted yet: run `plasma trust` so the server runs")
         );
     }
-    live().await;
 }
 
 async fn remove(args: &[String]) -> Result<u8, String> {
@@ -226,7 +174,6 @@ async fn remove(args: &[String]) -> Result<u8, String> {
     let file = mcpcfg::remove(&cwd, &trusted, &creds()?, name)?
         .ok_or_else(|| format!("no MCP server named `{name}`; see plasma mcp list"))?;
     println!("removed `{name}` from {}", file.display());
-    live().await;
     Ok(0)
 }
 
@@ -238,7 +185,6 @@ async fn toggle(args: &[String], on: bool) -> Result<u8, String> {
         return Err(format!("no MCP server named `{name}`; see plasma mcp list"));
     }
     println!("{} `{name}`", if on { "enabled" } else { "disabled" });
-    live().await;
     Ok(0)
 }
 
@@ -307,34 +253,6 @@ fn one(args: &[String]) -> Result<&str, String> {
 async fn login(args: &[String]) -> Result<u8, String> {
     let name = one(args)?;
     let p = Paint::stdout();
-    if let Some(c) = client() {
-        let c = c.with_timeout(Duration::from_secs(30));
-        let url = c
-            .mcp_login(name, None)
-            .await
-            .map_err(|e| e.to_string())?
-            .url;
-        println!("opening your browser to log in to {name}; if it does not open, visit:\n{url}");
-        for _ in 0..WAIT {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let rows = c.mcp_servers(None).await.map_err(|e| e.to_string())?;
-            let Some(row) = rows.iter().find(|r| r.name == name) else {
-                return Err(format!("{name} is no longer configured"));
-            };
-            match (row.status.status.as_str(), row.status.error.as_deref()) {
-                ("connected", _) => {
-                    println!("{}", p.green(&format!("logged in; {name} is connected")));
-                    return Ok(0);
-                }
-                ("needs_auth", Some(e)) if !e.starts_with("run `plasma mcp login") => {
-                    return Err(format!("login failed: {e}"));
-                }
-                ("failed", Some(e)) => return Err(format!("login worked but {name} failed: {e}")),
-                _ => {}
-            }
-        }
-        return Err("timed out waiting for the browser".to_owned());
-    }
     let servers = start_one(name).await?;
     let url = servers.login(name).await?;
     plasma_kernel::open_url(&url);
@@ -368,14 +286,7 @@ async fn login(args: &[String]) -> Result<u8, String> {
 
 async fn logout(args: &[String]) -> Result<u8, String> {
     let name = one(args)?;
-    if let Some(c) = client() {
-        c.with_timeout(Duration::from_secs(30))
-            .mcp_logout(name, None)
-            .await
-            .map_err(|e| e.to_string())?;
-    } else {
-        plasma_mcp::forget_login(&creds()?, name);
-    }
+    plasma_mcp::forget_login(&creds()?, name);
     println!(
         "{}",
         Paint::stdout().green(&format!("logged out of {name}"))
@@ -451,7 +362,6 @@ async fn import(args: &[String]) -> Result<u8, String> {
             }
         }
     }
-    live().await;
     Ok(u8::from(failed > 0))
 }
 
@@ -465,6 +375,5 @@ async fn endurance(args: &[String]) -> Result<u8, String> {
     let (cwd, trusted) = (cwd()?, prompt::trusted());
     let file = mcpcfg::add(&cwd, &trusted, &creds()?, &d, Some(Layer::Global), true)?;
     println!("wrote `endurance` to {}", file.display());
-    live().await;
     check("endurance").await
 }

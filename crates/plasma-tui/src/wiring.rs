@@ -1,27 +1,14 @@
-//! The stdin handshake and the I/O edge that executes core effects.
-//!
-//! The CLI owns discovery and supervision: it writes one JSON handshake, closes
-//! stdin, and the client talks only to the given endpoint. The SSE client
-//! re-reads the registration file before every reconnect so a restarted server
-//! is picked up without a restart of the UI.
+//! Launch options and the I/O edge that executes core effects.
 
 use plasma_protocol::client::{
     ACLP_LIST, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_IMPORT_LIST, MCP_LIST,
-    MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, SKILL_LIST, STEM_LIST,
+    MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, SKILL_LIST,
     SessionCreateRequest, SessionListQuery, SessionUpdate,
 };
-use plasma_protocol::sse::{EventClient, EventSource};
-use plasma_protocol::{AttemptStatus, Endpoint, LocationQuery, USERNAME, supported};
+use plasma_protocol::{AttemptStatus, LocationQuery, supported};
 use plasma_tui_core::{CatalogPart, Effect, Msg};
-use serde::{Deserialize, Serialize};
-use std::io::{self, BufRead};
-use std::sync::Arc;
 
-/// The handshake version the CLI and the client must agree on.
-pub const HANDSHAKE_VERSION: u32 = 1;
-
-/// The version this binary reports and the CLI expects.
-pub const CLIENT_VERSION: &str = env!("PLASMA_VERSION");
+pub(crate) const VERSION: &str = env!("PLASMA_VERSION");
 
 /// The tag that keeps this process's prompt ids apart from another client's:
 /// the outbox counter restarts at 1 in every process.
@@ -42,301 +29,19 @@ pub fn prompt_id(client_id: &str) -> String {
     plasma_tui_core::prompt::prompt_id(&process_tag(), client_id)
 }
 
-/// The one line `plasma-tui --version` prints, and the CLI probes for.
-pub fn version_line() -> String {
-    format!("plasma-tui {CLIENT_VERSION}")
-}
-
-/// The one-line JSON handshake on stdin.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Handshake {
-    pub version: u32,
-    pub endpoint: HandshakeEndpoint,
-    /// The version the CLI resolved and probed before spawning this binary.
-    #[serde(default)]
-    pub client_version: Option<String>,
-    #[serde(default)]
-    pub registration_file: Option<String>,
-    /// The client binary the CLI launched; a re-exec after a server upgrade
-    /// runs it again, since the file may have been replaced.
-    #[serde(default)]
-    pub tui_bin: Option<String>,
-    #[serde(default)]
-    pub args: HandshakeArgs,
-    /// The state the previous client left before an installed replacement
-    /// relaunched the CLI. It names the session to reopen.
-    #[serde(default)]
-    pub initial_state: Option<ReloadState>,
-}
-
-/// The environment variable naming the file the CLI reads the reload state
-/// from after it stops this client for an installed replacement.
-pub const RELOAD_STATE_ENV: &str = "PLASMA_TUI_RELOAD_STATE";
-
-/// The reload state the CLI hands from one client process to the next.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReloadState {
-    pub intent: ReloadIntent,
-    pub startup: ReloadStartup,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum ReloadIntent {
-    Home {
-        location: ReloadLocation,
-    },
-    Session {
-        #[serde(rename = "sessionID")]
-        session_id: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReloadLocation {
-    pub directory: String,
-    #[serde(
-        rename = "workspaceID",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub workspace_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReloadStartup {
-    pub route_consumed: bool,
-    pub prompt_consumed: bool,
-    #[serde(rename = "promptID", default, skip_serializing_if = "Option::is_none")]
-    pub prompt_id: Option<String>,
-}
-
-impl ReloadState {
-    /// The state that reopens `session_id`: the launch route and prompt are
-    /// spent, so the next process never resumes or resubmits them.
-    pub fn session(session_id: &str) -> Self {
-        Self::spent(ReloadIntent::Session {
-            session_id: session_id.to_string(),
-        })
-    }
-
-    /// The state that reopens the empty prompt in `directory`.
-    pub fn home(directory: &str) -> Self {
-        Self::spent(ReloadIntent::Home {
-            location: ReloadLocation {
-                directory: directory.to_string(),
-                workspace_id: None,
-            },
-        })
-    }
-
-    fn spent(intent: ReloadIntent) -> Self {
-        Self {
-            intent,
-            startup: ReloadStartup {
-                route_consumed: true,
-                prompt_consumed: true,
-                prompt_id: None,
-            },
-        }
-    }
-}
-
-/// Record what the screen shows where the CLI reads it after stopping this
-/// client. The CLI may kill the client at any moment, so the file is kept
-/// current on every switch instead of written at exit. `None` removes the
-/// file: the relaunch then follows the launch arguments.
-pub fn write_reload_state(path: &std::path::Path, state: Option<&ReloadState>) -> io::Result<()> {
-    let Some(state) = state else {
-        return match std::fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
-    };
-    let text = serde_json::to_string(state).map_err(io::Error::other)?;
-    let partial = path.with_extension("partial");
-    std::fs::write(&partial, text)?;
-    std::fs::rename(&partial, path)
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct HandshakeEndpoint {
-    pub url: String,
-    #[serde(default)]
-    pub auth: Option<HandshakeAuth>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct HandshakeAuth {
-    pub username: String,
-    pub password: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HandshakeArgs {
-    #[serde(rename = "sessionID")]
+/// Options for starting the foreground TUI.
+#[derive(Debug, Clone, Default)]
+pub struct LaunchArgs {
     pub session_id: Option<String>,
-    #[serde(rename = "continue", default)]
     pub continue_session: bool,
     /// `--inline` asks for the inline viewport over `terminal.screen`.
-    #[serde(default)]
     pub screen: Option<String>,
-    /// The directory `plasma` was started in. The server may belong to a
-    /// `plasma` started elsewhere, so its default location is not this one.
-    #[serde(default)]
+    /// The directory `plasma` was started in.
     pub directory: Option<String>,
 }
 
-/// The launch directory, for requests made before the first location read
-/// resolves one.
-static LAUNCH: std::sync::OnceLock<LocationQuery> = std::sync::OnceLock::new();
-
-impl Handshake {
-    /// Validate the versions and build the transport endpoint.
-    pub fn endpoint(&self) -> Result<Endpoint, String> {
-        if self.version != HANDSHAKE_VERSION {
-            return Err(format!(
-                "plasma-tui speaks handshake {HANDSHAKE_VERSION}, but the CLI sent {}. Rebuild both from the same revision.",
-                self.version
-            ));
-        }
-        if let Some(expected) = &self.client_version
-            && expected != CLIENT_VERSION
-        {
-            return Err(format!(
-                "plasma-tui version mismatch: the CLI expects {expected}, this binary is {CLIENT_VERSION}. Rebuild both from the same revision."
-            ));
-        }
-        let mut endpoint = Endpoint::parse(&self.endpoint.url)
-            .map_err(|error| format!("connection endpoint rejected: {error}"))?;
-        if let Some(auth) = &self.endpoint.auth {
-            if auth.username != USERNAME {
-                return Err(format!(
-                    "the server expected the Basic username {USERNAME}, but the handshake carried {}",
-                    auth.username
-                ));
-            }
-            endpoint = endpoint.with_password(auth.password.clone());
-        }
-        Ok(endpoint)
-    }
-}
-
-/// The connected protocol pieces.
-pub struct Session {
-    pub client: Arc<Client>,
-    pub events: EventClient,
-}
-
-static RAW_HANDSHAKE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// The environment variable naming the server version a re-exec already
-/// tried, so an upgrade re-execs at most once per server version.
-pub const UPGRADED_ENV: &str = "PLASMA_TUI_UPGRADED";
-
-#[cfg(unix)]
-/// Replace this process with the installed client for a server running
-/// `server_version`, handing it the same handshake on a fresh stdin plus the
-/// state that reopens `state`. Returns only when the exec failed.
-pub fn reexec(
-    handshake: &Handshake,
-    server_version: &str,
-    state: Option<&ReloadState>,
-) -> Result<std::convert::Infallible, String> {
-    use std::os::unix::process::CommandExt;
-    let raw = RAW_HANDSHAKE.get().ok_or("no handshake to hand over")?;
-    let mut hs: serde_json::Value =
-        serde_json::from_str(raw).map_err(|err| format!("invalid handshake: {err}"))?;
-    if let Some(obj) = hs.as_object_mut() {
-        obj.remove("clientVersion");
-        if let Some(state) = state {
-            obj.insert(
-                "initialState".into(),
-                serde_json::to_value(state).map_err(|err| err.to_string())?,
-            );
-        }
-    }
-    let bin = match &handshake.tui_bin {
-        Some(bin) => std::path::PathBuf::from(bin),
-        None => std::env::var_os("PLASMA_TUI_BIN")
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from)
-            .map_or_else(
-                || std::env::current_exe().map_err(|err| err.to_string()),
-                Ok,
-            )?,
-    };
-    if !bin.is_file() {
-        return Err(format!("{} is not a file", bin.display()));
-    }
-    let (rd, mut wr) = io::pipe().map_err(|err| err.to_string())?;
-    io::Write::write_all(&mut wr, format!("{hs}\n").as_bytes()).map_err(|err| err.to_string())?;
-    drop(wr);
-    let err = std::process::Command::new(&bin)
-        .stdin(rd)
-        .env(UPGRADED_ENV, server_version)
-        .exec();
-    Err(format!("cannot start {}: {err}", bin.display()))
-}
-
-/// Read and decode the handshake from stdin.
-pub fn read_handshake() -> Result<Handshake, String> {
-    let mut line = String::new();
-    io::stdin()
-        .lock()
-        .read_line(&mut line)
-        .map_err(|error| format!("could not read the handshake: {error}"))?;
-    if line.trim().is_empty() {
-        return Err(
-            "plasma-tui is launched by `plasma`; it expects a JSON handshake on stdin".to_string(),
-        );
-    }
-    let _ = RAW_HANDSHAKE.set(line.trim().to_string());
-    serde_json::from_str(line.trim()).map_err(|error| format!("invalid handshake: {error}"))
-}
-
-/// Build the HTTP and SSE clients from a handshake.
-pub fn connect(handshake: &Handshake) -> Result<Session, String> {
-    let endpoint = handshake.endpoint()?;
-    if let Some(dir) = &handshake.args.directory {
-        let _ = LAUNCH.set(LocationQuery::directory(dir.clone()));
-    }
-    let client = Client::new(endpoint.clone())
-        .map_err(|error| format!("could not build the HTTP client: {error}"))?;
-    // HTTP follows the same registration file as the event stream, so both
-    // reach a background server that restarted on a new address.
-    let client = match &handshake.registration_file {
-        Some(path) => client.with_registration(path, false),
-        None => client,
-    };
-    let events = match &handshake.registration_file {
-        Some(path) => EventClient::from_registration(path, false),
-        None => EventClient::new(EventSource::Endpoint(endpoint)),
-    }
-    .map_err(|error| format!("could not build the event client: {error}"))?;
-    Ok(Session {
-        client: Arc::new(client),
-        events,
-    })
-}
-
-/// Pick the session to show before the stream connects. A relaunch after an
-/// installed replacement reopens the session the previous client showed.
-pub async fn initial_session(
-    client: &Client,
-    args: &HandshakeArgs,
-    initial: Option<&ReloadState>,
-) -> Result<Option<String>, String> {
-    if let Some(ReloadState {
-        intent: ReloadIntent::Session { session_id },
-        ..
-    }) = initial
-    {
-        return Ok(Some(session_id.clone()));
-    }
+/// Pick the session to open, if requested.
+pub async fn initial_session(client: &Client, args: &LaunchArgs) -> Result<Option<String>, String> {
     if let Some(session_id) = &args.session_id {
         return Ok(Some(session_id.clone()));
     }
@@ -363,7 +68,6 @@ pub async fn initial_session(
 /// Execute one effect and return the reducer message it produced. Transport
 /// failures are messages too: the reducer decides where the reason is shown.
 pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
-    let location = location.or(LAUNCH.get());
     match effect {
         Effect::CreateSession { text, agent, model } => {
             let request = SessionCreateRequest {
@@ -817,31 +521,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| catalog_failed(CatalogPart::Mcp, error),
             Msg::McpLoaded,
         ),
-        Effect::FetchStems if !supported(STEM_LIST.id) => Msg::StemsLoaded(Vec::new()),
-        Effect::FetchStems => client.stems(location).await.map_or_else(
-            |error| catalog_failed(CatalogPart::Stems, error),
-            Msg::StemsLoaded,
-        ),
-        Effect::RunStem { name } => client
-            .stem_run(&name, location)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |_| Msg::StemsChanged),
-        Effect::SetStem {
-            name,
-            enabled,
-            model,
-        } => client
-            .stem_set(
-                &name,
-                &plasma_protocol::StemPatch { enabled, model },
-                location,
-            )
-            .await
-            .map_or_else(|error| failed(error.to_string()), |_| Msg::StemsChanged),
-        Effect::RemoveStem { name } => client
-            .stem_remove(&name, location)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::StemsChanged),
         Effect::FetchSkillSettings => {
             client
                 .skill_settings()
@@ -1283,7 +962,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchSkills
             | Effect::FetchSkillSettings
             | Effect::FetchMcp
-            | Effect::FetchStems
             | Effect::FetchAclp
             | Effect::FetchMcpConfig { .. }
             | Effect::FetchMcpCandidates

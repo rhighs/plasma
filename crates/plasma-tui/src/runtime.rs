@@ -18,18 +18,17 @@ use crate::agents;
 use crate::composer::{self, Popup};
 use crate::keys::{Action, KeyContext, KeyMap, KeyState};
 use crate::layout::{self, StatusInput};
-use crate::logging::{self, Logger};
+use crate::logging::Logger;
 use crate::overlays;
 pub use crate::overlays::OverlayView;
 use crate::terminal::{self, TerminalSession};
 use crate::theme::{ColorTier, TextRole, Theme};
 use crate::transcript::{self, Fold, Renderer};
-use crate::wiring::{self, Handshake, HandshakeArgs, Session};
-use plasma_protocol::LocationQuery;
-use plasma_protocol::client::Client;
+use crate::wiring::{self, LaunchArgs};
+use plasma_protocol::{Client, EventClient, LocationQuery};
 use plasma_tui_core::{
-    AppState, BlockId, BlockKind, CliConfig, ConnectionStatus, Effect, Msg, Notice, Overlay,
-    SERVER_GONE, ScreenMode, TranscriptScroll, prepare_paste,
+    AppState, BlockId, BlockKind, Effect, Msg, Notice, Overlay, ScreenMode, TranscriptScroll,
+    prepare_paste,
     search::{Back, Jump, Reading},
     surface_rows, update,
 };
@@ -486,35 +485,6 @@ pub fn emission(
     Some(output)
 }
 
-/// The session a relaunch reopens: the top of the view, not a subagent's
-/// child session the operator drilled into, so prompts after the reload go to
-/// the conversation they belong to.
-pub fn reload_session<'a>(state: &'a AppState, trail: &'a Trail) -> Option<&'a str> {
-    let active = state.active_session()?;
-    let mut session = trail.parents().first().map_or(active, String::as_str);
-    let mut seen = BTreeSet::new();
-    while seen.insert(session) {
-        let Some(parent) = state
-            .sessions
-            .get(session)
-            .and_then(|summary| summary.parent_id.as_deref())
-        else {
-            break;
-        };
-        session = parent;
-    }
-    Some(session)
-}
-
-/// What a relaunch reopens: the session [`reload_session`] names, else the
-/// empty prompt in the resolved directory. `None` before either is known.
-pub fn reload_state(state: &AppState, trail: &Trail) -> Option<wiring::ReloadState> {
-    if let Some(session_id) = reload_session(state, trail) {
-        return Some(wiring::ReloadState::session(session_id));
-    }
-    state.location.directory().map(wiring::ReloadState::home)
-}
-
 /// The sessions a child was opened from, innermost last. Escape walks back
 /// one level at a time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -671,7 +641,7 @@ fn update_preserving_agent_selection(state: &mut AppState, msg: Msg) -> Vec<Effe
 }
 
 /// The running client.
-pub struct Runtime {
+pub(crate) struct Runtime {
     state: AppState,
     renderer: Renderer,
     terminal: TerminalSession,
@@ -743,61 +713,40 @@ pub struct Runtime {
     #[cfg(unix)]
     incident: crate::incident::Sampler,
     drafts: Option<crate::drafts::Drafts>,
-    /// When the handshake arrived (the server is ready); cleared by the first
-    /// frame, which logs the cold-start time.
-    handshake_at: Option<std::time::Instant>,
-    /// The launch arguments: a connect that finds no active session resumes
-    /// the newest one only for `--continue`.
-    launch: HandshakeArgs,
-    /// `PLASMA_TUI_RELOAD_STATE`: where the active session is recorded for
-    /// the CLI's relaunch after an installed replacement.
-    reload_file: Option<std::path::PathBuf>,
-    #[cfg_attr(not(unix), allow(dead_code))]
-    handshake: Handshake,
-    upgrade_tx: UnboundedSender<String>,
-    upgrade_rx: UnboundedReceiver<String>,
+    started_at: Option<Instant>,
 }
 
 impl Runtime {
-    /// Read the handshake, connect, and build the running client.
-    pub async fn start() -> Result<Self, String> {
-        // A dumb terminal cannot host an inline viewport. Refuse before the
-        // handshake, so the operator gets the plain message immediately.
+    pub(crate) async fn start(
+        client: Client,
+        events: &mut EventClient,
+        args: LaunchArgs,
+    ) -> Result<Self, String> {
+        let started_at = Instant::now();
         terminal::require_capable(&terminal::environment)?;
+        terminal::attach_terminal()?;
         let loaded = crate::config::load();
-        let logger = Logger::init();
+        let log = Logger::init();
         if let Some(warning) = &loaded.warning {
             eprintln!("plasma-tui: {warning}; using defaults");
-            logger.event(&format!("config warning: {warning}"));
+            log.event(&format!("config warning: {warning}"));
         }
-        let theme = Theme::from_config(loaded.config.theme.as_deref(), terminal::environment);
-        let handshake = wiring::read_handshake()?;
-        let handshake_at = std::time::Instant::now();
-        // Version and endpoint problems are reported before the terminal is
-        // touched, so a non-interactive launch still names both versions.
-        handshake.endpoint()?;
-        // The handshake consumed stdin. Terminal input needs the tty back before
-        // the event source or the input thread can be created.
-        terminal::attach_terminal()?;
-        Self::with_handshake(handshake, handshake_at, theme, loaded.config, logger).await
-    }
-
-    async fn with_handshake(
-        handshake: Handshake,
-        handshake_at: std::time::Instant,
-        theme: Theme,
-        config: CliConfig,
-        log: Logger,
-    ) -> Result<Self, String> {
+        let config = loaded.config;
+        let theme = Theme::from_config(config.theme.as_deref(), terminal::environment);
         let keymap = KeyMap::from_config(&config).map_err(|error| error.to_string())?;
-        let Session { client, events } = wiring::connect(&handshake)?;
         let settings = crate::state::load_preferences().settings;
-        let session_id =
-            wiring::initial_session(&client, &handshake.args, handshake.initial_state.as_ref())
-                .await
-                .unwrap_or(None);
-        let mode = handshake
-            .args
+        events
+            .subscribe()
+            .await
+            .map_err(|error| format!("could not subscribe to events: {error}"))?;
+        let session_id = match wiring::initial_session(&client, &args).await {
+            Ok(session_id) => session_id,
+            Err(error) => {
+                log.event(&format!("could not find a session to continue: {error}"));
+                None
+            }
+        };
+        let mode = args
             .screen
             .as_deref()
             .and_then(ScreenMode::parse)
@@ -815,8 +764,8 @@ impl Runtime {
         // prints the final line naming the log file.
         crate::logging::install_panic_hook(log.clone());
         log.event(&format!(
-            "start {} built={} pid={} server={} session={}",
-            wiring::version_line(),
+            "start plasma {} built={} pid={} session={}",
+            wiring::VERSION,
             std::env::current_exe()
                 .and_then(std::fs::metadata)
                 .and_then(|metadata| metadata.modified())
@@ -824,20 +773,14 @@ impl Runtime {
                 .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |elapsed| elapsed.as_secs()),
             std::process::id(),
-            handshake.endpoint().map_or_else(
-                |_| "-".into(),
-                |endpoint| endpoint.url().origin().ascii_serialization()
-            ),
             session_id.as_deref().unwrap_or("-")
         ));
 
         let (inbox_tx, inbox) = tokio::sync::mpsc::unbounded_channel();
         let (input_tx, inputs) = tokio::sync::mpsc::unbounded_channel();
         spawn_input(input_tx);
-        spawn_events(events, inbox_tx.clone(), log.clone());
-
+        let client = Arc::new(client);
         let ordered_tx = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
-        let (upgrade_tx, upgrade_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut state = AppState::default();
         state.composer.set_process(wiring::process_tag());
         state.keybinds = keymap.labels();
@@ -864,19 +807,20 @@ impl Runtime {
                 }
             }
         });
-        let effects = drafts
+        let mut effects = drafts
             .as_mut()
             .map(|drafts| drafts.enter(&mut state))
             .unwrap_or_default();
+        effects.extend([Effect::FetchLocation, Effect::FetchConfig]);
         let mut renderer = Renderer::new(theme);
         renderer.set_clickable(mode == ScreenMode::Fullscreen);
-        let runtime = Self {
+        Ok(Self {
             state,
             renderer,
             terminal,
             theme,
             client,
-            location: None,
+            location: args.directory.map(LocationQuery::directory),
             inbox,
             inputs,
             ordered_tx,
@@ -923,150 +867,92 @@ impl Runtime {
             #[cfg(unix)]
             incident: crate::incident::Sampler::new(),
             drafts,
-            handshake_at: Some(handshake_at),
-            launch: handshake.args.clone(),
-            reload_file: std::env::var_os(wiring::RELOAD_STATE_ENV).map(std::path::PathBuf::from),
-            handshake,
-            upgrade_tx,
-            upgrade_rx,
-        };
-        // The launch session is recorded before any switch: the CLI may stop
-        // this client before the operator does anything.
-        runtime.record_reload_state();
-        Ok(runtime)
+            started_at: Some(started_at),
+        })
     }
 
-    fn check_server_version(&self) {
-        let client = Arc::clone(&self.client);
-        let tx = self.upgrade_tx.clone();
-        tokio::spawn(async move {
-            if let Ok(info) = client.server_info().await
-                && info.version != wiring::CLIENT_VERSION
-            {
-                let _ = tx.send(info.version);
-            }
-        });
-    }
-
-    fn on_server_upgrade(&mut self, version: &str) {
-        let notice = format!("server upgraded to {version}; restart plasma");
-        self.log
-            .event(&format!("server version {version} differs from client"));
-        let tried = std::env::var(wiring::UPGRADED_ENV).is_ok_and(|v| v == version);
-        #[cfg(unix)]
-        let state = reload_state(&self.state, &self.view.trail);
-        #[cfg(not(unix))]
-        let _ = tried;
-        #[cfg(unix)]
-        if !tried {
-            if let Some(drafts) = &mut self.drafts {
-                drafts.flush(&mut self.state);
-            }
-            self.record_reload_state();
-            self.terminal.restore();
-            let err = wiring::reexec(&self.handshake, version, state.as_ref()).err();
-            self.log.event(&format!(
-                "re-exec failed: {}",
-                err.as_deref().unwrap_or("unknown")
-            ));
-            eprintln!("plasma-tui: {notice}");
-            self.quit = true;
-            return;
-        }
-        self.state.notice = Some(plasma_tui_core::Notice::error(notice));
-        self.state.notice_until = None;
-        self.dirty = true;
-    }
-
-    fn record_reload_state(&self) {
-        let Some(path) = &self.reload_file else {
-            return;
-        };
-        let state = reload_state(&self.state, &self.view.trail);
-        if let Err(error) = wiring::write_reload_state(path, state.as_ref()) {
-            self.log
-                .event(&format!("reload state not written: {error}"));
-        }
-    }
-
-    /// Run until the operator quits.
-    pub async fn run(mut self) -> Result<(), String> {
+    /// Run until the operator quits or the local event stream closes.
+    pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
         terminal::record_tmux_session(self.state.active_session());
         #[cfg(unix)]
         self.incident.publish(&self.state);
         let mut next_tick = tokio::time::Instant::now() + TICK;
-        loop {
-            // A stream message only marks the screen dirty; the next input or
-            // tick draws it, so a burst of deltas costs one frame.
-            let (frame, ticked) = tokio::select! {
-                Some(input) = self.inputs.recv() => {
-                    self.on_input(input);
-                    self.watch_request();
-                    if !self.caret.0 {
-                        self.dirty = true;
+        self.spawn_effects();
+        let result =
+            loop {
+                // A stream message only marks the screen dirty; the next input or
+                // tick draws it, so a burst of deltas costs one frame.
+                let (frame, ticked) = tokio::select! {
+                    Some(input) = self.inputs.recv() => {
+                        self.on_input(input);
+                        self.watch_request();
+                        if !self.caret.0 {
+                            self.dirty = true;
+                        }
+                        self.caret = (true, tokio::time::Instant::now());
+                        (true, None)
                     }
-                    self.caret = (true, tokio::time::Instant::now());
-                    (true, None)
+                    event = events.next() => {
+                        match event {
+                            Ok(event) => self.on_message(Msg::Event(Box::new(event))),
+                            Err(error) => break Err(format!("could not read events: {error}")),
+                        }
+                        self.watch_request();
+                        (draw_wait(self.drawn.elapsed()).is_zero(), None)
+                    }
+                    Some(msg) = self.inbox.recv() => {
+                        self.on_message(msg);
+                        self.watch_request();
+                        (draw_wait(self.drawn.elapsed()).is_zero(), None)
+                    }
+                    () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
+                    () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
+                        self.caret = (!self.caret.0, tokio::time::Instant::now());
+                        self.dirty = true;
+                        (true, None)
+                    }
+                };
+                // The fast tick runs only while a clock moves on screen or a
+                // message left the screen dirty; an idle client wakes four times
+                // a second instead of thirty.
+                let now = tokio::time::Instant::now();
+                if let Some(redraws) = ticked {
+                    next_tick = now + tick_period(redraws);
+                } else if self.dirty && !frame {
+                    next_tick = next_tick.min(now + draw_wait(now.duration_since(self.drawn)));
                 }
-                Some(version) = self.upgrade_rx.recv() => {
-                    self.on_server_upgrade(&version);
-                    (true, None)
-                }
-                Some(msg) = self.inbox.recv() => {
-                    self.on_message(msg);
-                    self.watch_request();
-                    (draw_wait(self.drawn.elapsed()).is_zero(), None)
-                }
-                () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
-                () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
-                    self.caret = (!self.caret.0, tokio::time::Instant::now());
+                if let Some(drafts) = &mut self.drafts
+                    && drafts.checkpoint(&mut self.state, now.into_std())
+                {
                     self.dirty = true;
-                    (true, None)
                 }
-            };
-            // The fast tick runs only while a clock moves on screen or a
-            // message left the screen dirty; an idle client wakes four times
-            // a second instead of thirty.
-            let now = tokio::time::Instant::now();
-            if let Some(redraws) = ticked {
-                next_tick = now + tick_period(redraws);
-            } else if self.dirty && !frame {
-                next_tick = next_tick.min(now + draw_wait(now.duration_since(self.drawn)));
-            }
-            if let Some(drafts) = &mut self.drafts
-                && drafts.checkpoint(&mut self.state, now.into_std())
-            {
-                self.dirty = true;
-            }
-            self.spawn_effects();
-            if self.dirty && frame {
-                self.draw()
-                    .map_err(|error| format!("render failed: {error}"))?;
-                self.dirty = false;
-                self.drawn = tokio::time::Instant::now();
-                self.effects
-                    .extend(
-                        self.renderer
-                            .take_diagrams()
-                            .into_iter()
-                            .map(|(source, width)| Effect::RenderMermaid {
+                self.spawn_effects();
+                if self.dirty && frame {
+                    if let Err(error) = self.draw() {
+                        break Err(format!("render failed: {error}"));
+                    }
+                    self.dirty = false;
+                    self.drawn = tokio::time::Instant::now();
+                    self.effects
+                        .extend(self.renderer.take_diagrams().into_iter().map(
+                            |(source, width)| Effect::RenderMermaid {
                                 source,
                                 width,
                                 ascii: self.theme.glyph_tier() == crate::theme::GlyphTier::Ascii,
-                            }),
-                    );
-                self.spawn_effects();
-                if let Some(at) = self.handshake_at.take() {
-                    self.log.event(&format!(
-                        "interactive {}ms after handshake",
-                        at.elapsed().as_millis()
-                    ));
+                            },
+                        ));
+                    self.spawn_effects();
+                    if let Some(at) = self.started_at.take() {
+                        self.log.event(&format!(
+                            "interactive {}ms after launch",
+                            at.elapsed().as_millis()
+                        ));
+                    }
                 }
-            }
-            if self.quit {
-                break;
-            }
-        }
+                if self.quit {
+                    break Ok(());
+                }
+            };
         if let Some(drafts) = &mut self.drafts {
             drafts.flush(&mut self.state);
         }
@@ -1075,8 +961,8 @@ impl Runtime {
             task.abort();
         }
         self.terminal.restore();
-        // A stop signal is a relaunch or a kill, not the operator leaving.
-        if !terminal::stop_requested()
+        if result.is_ok()
+            && !terminal::stop_requested()
             && let Some(session_id) = self.resumable_session()
         {
             let color = std::io::stdout().is_terminal()
@@ -1084,7 +970,7 @@ impl Runtime {
                 && std::env::var("TERM").is_ok_and(|t| t != "dumb");
             println!("{}", wiring::resume_line(&session_id, color));
         }
-        Ok(())
+        result
     }
 
     /// The top-level session the operator was in, once it holds a message:
@@ -1534,9 +1420,7 @@ impl Runtime {
                     }
                     return;
                 }
-                // Any list that opens a session — the stems list or the
-                // sessions list, where a stem's run also appears — is a
-                // drill-down, so escape comes back to the page left behind.
+                // Escape returns to the session left behind when a list opens a new one.
                 let prev = self.state.active_session().map(str::to_owned);
                 self.send(Msg::OverlayAccept);
                 if let Some(cur) = self.state.active_session().map(str::to_owned)
@@ -1608,13 +1492,7 @@ impl Runtime {
                 return;
             }
             Some(Overlay::Form) => return self.send(Msg::FormInsert { value }),
-            Some(
-                Overlay::Mcp
-                | Overlay::Aclp
-                | Overlay::Stems
-                | Overlay::Import
-                | Overlay::Questions,
-            ) => {
+            Some(Overlay::Mcp | Overlay::Aclp | Overlay::Import | Overlay::Questions) => {
                 return self.send(Msg::OverlayKey { key: value });
             }
             _ => {}
@@ -1635,7 +1513,6 @@ impl Runtime {
             Some(
                 plasma_tui_core::Overlay::Mcp
                 | plasma_tui_core::Overlay::Aclp
-                | plasma_tui_core::Overlay::Stems
                 | plasma_tui_core::Overlay::Import
                 | plasma_tui_core::Overlay::Questions,
             ) => return,
@@ -2037,7 +1914,6 @@ impl Runtime {
             self.emitted = None;
             self.reemit_all = false;
             self.view.popup = None;
-            self.record_reload_state();
             // `session.thinking` from `[tui]` is the default for a session
             // this process has not toggled yet. An explicit toggle wins and is
             // never overwritten by a later switch.
@@ -2079,34 +1955,6 @@ impl Runtime {
         if let Msg::Event(event) = &msg {
             self.log.session_event(event);
         }
-        if matches!(
-            &msg,
-            Msg::Connection {
-                status: ConnectionStatus::Connected,
-                ..
-            }
-        ) {
-            if self.location.is_none() {
-                self.effects.push(Effect::FetchLocation);
-                self.effects.push(Effect::FetchConfig);
-            } else {
-                self.start_catalog();
-            }
-            self.check_server_version();
-            let args = self.launch.clone();
-            self.launch.continue_session = false;
-            if args.continue_session && self.state.active_session().is_none() {
-                let client = Arc::clone(&self.client);
-                let tx = self.effect_tx.clone();
-                tokio::spawn(async move {
-                    if let Ok(Some(session_id)) =
-                        wiring::initial_session(&client, &args, None).await
-                    {
-                        let _ = tx.send(Msg::SelectSession { session_id });
-                    }
-                });
-            }
-        }
         if let Msg::LocationLoaded(info) = &msg {
             self.location = Some(LocationQuery::directory(info.directory.clone()));
         }
@@ -2116,14 +1964,12 @@ impl Runtime {
             // Catalogue reads use the resolved directory, so they start after
             // the first location read rather than racing it.
             self.start_catalog();
-            self.record_reload_state();
         }
         self.refresh_popup();
         self.dirty = true;
     }
 
-    /// Start every catalogue read that has not completed. A reconnect retries
-    /// the ones that failed while the stream was down.
+    /// Start catalogue reads once the location resolves.
     fn start_catalog(&mut self) {
         if !self.state.catalog.models.loaded {
             self.state.catalog.models.begin();
@@ -2687,7 +2533,6 @@ impl Runtime {
                         && self.state.overlays.is_empty()
                         && !self.history_view
                         && self.view.popup.is_none()
-                        && !self.state.stem_run()
                         && self.view.agent_focus.is_none(),
                     self.state.prompt_suggestion().filter(|_| {
                         width >= 20
@@ -2763,9 +2608,9 @@ impl Runtime {
             .saturating_sub(u16::from(screen.breadcrumb.is_some()));
         crate::home::lines(
             &self.state,
-            wiring::CLIENT_VERSION
+            wiring::VERSION
                 .split_once('+')
-                .map_or(wiring::CLIENT_VERSION, |(version, _)| version),
+                .map_or(wiring::VERSION, |(version, _)| version),
             area.width,
             height,
             self.theme,
@@ -2849,7 +2694,7 @@ impl Runtime {
             subagents: agents::panel(&self.state).running_subs(),
             quiet: self.state.quiet_hidden(),
             connection,
-            server_gone: self.state.connection.error() == Some(SERVER_GONE),
+            server_gone: false,
             resources: &self.state.resources,
             attention: self.attention,
             focused: self.focused,
@@ -3174,8 +3019,13 @@ fn spawn_ordered(
         tokio::sync::mpsc::unbounded_channel::<(Effect, Option<LocationQuery>)>();
     tokio::spawn(async move {
         while let Some((effect, location)) = ordered.recv().await {
+            if tx.is_closed() {
+                break;
+            }
             let msg = wiring::execute(&client, location.as_ref(), effect).await;
-            let _ = tx.send(msg);
+            if tx.send(msg).is_err() {
+                break;
+            }
         }
     });
     ordered_tx
@@ -3183,7 +3033,7 @@ fn spawn_ordered(
 
 fn spawn_input(tx: UnboundedSender<Input>) {
     std::thread::spawn(move || {
-        loop {
+        while !tx.is_closed() {
             let mut idle = false;
             let ready = {
                 // The poll and read must both hold the lock: a cursor-position
@@ -3254,102 +3104,6 @@ fn spawn_input(tx: UnboundedSender<Input>) {
                 }
                 Some(Err(_)) | None => break,
             }
-        }
-    });
-}
-
-/// Failed subscribes with no registration before the TUI says the server is
-/// not running: a restart leaves the file missing for a moment.
-const GONE_AFTER: u32 = 3;
-
-fn stream_error(error: &plasma_protocol::Error, failures: u32) -> String {
-    match error {
-        plasma_protocol::Error::Registration(_) if failures >= GONE_AFTER => SERVER_GONE.to_owned(),
-        other => other.to_string(),
-    }
-}
-
-fn spawn_events(
-    mut events: plasma_protocol::sse::EventClient,
-    tx: UnboundedSender<Msg>,
-    log: Logger,
-) {
-    tokio::spawn(async move {
-        let mut attempt = 0u32;
-        loop {
-            match events.subscribe().await {
-                Ok(()) => {
-                    attempt = 0;
-                    log.event(&logging::connection_line("subscribe", "Connected", 0, None));
-                    if tx
-                        .send(Msg::Connection {
-                            status: ConnectionStatus::Connected,
-                            attempt,
-                            error: None,
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                    let mut reported = plasma_protocol::sse::LiveFrameDrops::default();
-                    loop {
-                        match events.next().await {
-                            Ok(event) => {
-                                let drops = events.live_frame_drops();
-                                if drops.malformed && !reported.malformed {
-                                    log.event("event stream loss: reason=malformed_frame");
-                                }
-                                if drops.oversized && !reported.oversized {
-                                    log.event("event stream loss: reason=oversized_frame");
-                                }
-                                reported = drops;
-                                if tx.send(Msg::Event(Box::new(event))).is_err() {
-                                    return;
-                                }
-                            }
-                            Err(error) => {
-                                let oversized = events.oversized_frames();
-                                let malformed = events.malformed_frames();
-                                if oversized > 0 || malformed > 0 {
-                                    log.event(&format!(
-                                        "event stream dropped frames: oversized={oversized} malformed={malformed}"
-                                    ));
-                                }
-                                log.event(&logging::connection_line(
-                                    "read",
-                                    "Reconnecting",
-                                    attempt.saturating_add(1),
-                                    Some(&plasma_protocol::sse::cause(&error)),
-                                ));
-                                let error = error.to_string();
-                                let _ = tx.send(Msg::Connection {
-                                    status: ConnectionStatus::Reconnecting,
-                                    attempt: attempt.saturating_add(1),
-                                    error: Some(error),
-                                });
-                                break;
-                            }
-                        }
-                    }
-                }
-                Err(error) => {
-                    log.event(&logging::connection_line(
-                        "subscribe",
-                        "Reconnecting",
-                        attempt.saturating_add(1),
-                        Some(&plasma_protocol::sse::cause(&error)),
-                    ));
-                    let error = stream_error(&error, attempt);
-                    let _ = tx.send(Msg::Connection {
-                        status: ConnectionStatus::Reconnecting,
-                        attempt: attempt.saturating_add(1),
-                        error: Some(error),
-                    });
-                }
-            }
-            attempt = attempt.saturating_add(1);
-            let delay = Duration::from_millis(250u64.saturating_mul(1u64 << attempt.min(5)));
-            tokio::time::sleep(delay).await;
         }
     });
 }
@@ -4171,19 +3925,5 @@ mod mouse_tests {
             agent_hits(&panel, Some(0), None, Rect::new(0, 10, 80, 2), 10),
             vec![(10, "0".into()), (11, "1".into())]
         );
-    }
-}
-
-#[cfg(test)]
-mod stream_error_tests {
-    use super::*;
-
-    #[test]
-    fn a_missing_registration_is_the_server_not_running_after_a_few_failures() {
-        let missing = plasma_protocol::Error::Registration("server.toml: not found".into());
-        assert!(stream_error(&missing, GONE_AFTER - 1).starts_with("registration: "));
-        assert_eq!(stream_error(&missing, GONE_AFTER), SERVER_GONE);
-        let refused = plasma_protocol::Error::Retryable("event stream request failed".into());
-        assert_eq!(stream_error(&refused, 50), refused.to_string());
     }
 }

@@ -221,38 +221,35 @@ fn a_crash_message_names_the_log_file() {
 }
 
 #[test]
-fn connection_failures_keep_their_cause_and_client_without_secrets()
--> Result<(), Box<dyn std::error::Error>> {
+fn connection_lines_include_the_supplied_cause_and_client() -> Result<(), Box<dyn std::error::Error>>
+{
     let directory = directory("connection")?;
     let path = directory.join("tui.log");
     let first = Logger::new(path.clone(), false, MAX_LOG_BYTES);
     let second = Logger::new(path.clone(), false, MAX_LOG_BYTES);
     assert_ne!(first.client(), second.client(), "each client is distinct");
-    let auth = plasma_protocol::Error::Unauthorized(
-        "Authorization: Basic c3ludGhldGljOnNlY3JldA== rejected".into(),
-    );
     first.event(&logging::connection_line(
         "subscribe",
-        "Reconnecting",
-        2,
-        Some(&plasma_protocol::sse::cause(&auth)),
+        "Failed",
+        0,
+        Some("subscribe_failed"),
     ));
-    let silent = plasma_protocol::Error::Retryable("event stream silent for 45s".into());
     second.event(&logging::connection_line(
         "read",
-        "Reconnecting",
-        1,
-        Some(&plasma_protocol::sse::cause(&silent)),
+        "Closed",
+        0,
+        Some("stream_closed"),
     ));
     first.event(&logging::connection_line("subscribe", "Connected", 0, None));
     let text = std::fs::read_to_string(&path)?;
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 3);
     assert!(lines[0].contains(first.client()));
-    assert!(lines[0].ends_with("connection Reconnecting attempt=2 phase=subscribe cause=http_401"));
-    assert!(!text.contains("Basic") && !text.contains("c3ludGhldGljOnNlY3JldA"));
+    assert!(
+        lines[0].ends_with("connection Failed attempt=0 phase=subscribe cause=subscribe_failed")
+    );
     assert!(lines[1].contains(second.client()));
-    assert!(lines[1].ends_with("connection Reconnecting attempt=1 phase=read cause=timeout"));
+    assert!(lines[1].ends_with("connection Closed attempt=0 phase=read cause=stream_closed"));
     assert!(lines[2].ends_with("connection Connected attempt=0 phase=subscribe"));
     let _ = std::fs::remove_dir_all(directory);
     Ok(())

@@ -8,7 +8,7 @@
 <p align="center">
   <b>A terminal coding agent, written in Rust.</b><br>
   Read and edit code, run commands, and delegate to subagents.<br>
-  Sessions stay local. Work keeps running when you close the terminal.
+  Run in your terminal and reopen saved sessions later.
 </p>
 
 <p align="center">
@@ -23,7 +23,6 @@
 ## Why Plasma
 
 - **Terminal first.** Use inline or fullscreen mode, with keyboard navigation, themes and expandable tool output.
-- **Work survives the UI.** A persistent background server runs turns and subagents. Exit the TUI and reattach later.
 - **Choose your model.** Connect an API provider, a ChatGPT subscription or a local OpenAI-compatible server.
 - **Delegate work.** Start subagents without leaving the conversation.
 - **Control tool access.** Allow, ask and deny rules govern commands and file access. Project allow rules need explicit trust.
@@ -39,7 +38,7 @@ cd plasma
 ./install.sh
 ```
 
-The installer builds `plasma` and `plasma-tui` and links `plasma` into `~/.local/bin`. Make sure that directory is on your `PATH`.
+The installer builds `plasma` and links it into `~/.local/bin`. Make sure that directory is on your `PATH`.
 
 Configure a provider and open your project. For example:
 
@@ -52,22 +51,21 @@ plasma
 Or run `plasma login chatgpt` to use a ChatGPT subscription. See [settings](docs/settings.md) for provider cells and local models.
 
 ```sh
-plasma -c       # continue the last session
-plasma doctor   # inspect paths, providers, the default model and the server
+plasma -c                 # continue the last session
+plasma --session <id>     # reopen a saved session
+plasma doctor             # inspect local settings and providers
 ```
 
 In the TUI, `esc` interrupts a running turn, `ctrl+c` clears the prompt, and `!` on an empty draft toggles shell mode. The [cheatsheet](docs/cheatsheet.md) lists keys and commands.
 
-### A server that stays running
-
-Closing the TUI does not stop the server or its work. The next `plasma` reattaches.
-
-The server reads configuration when it starts. After changing settings, MCP servers or keys, or after reinstalling, restart it:
+### Run one prompt
 
 ```sh
-plasma stop
-plasma
+plasma run "Summarize the changes in this checkout"
+plasma ask "What does this project do?"
 ```
+
+`run` streams its reply and saves the session. `ask` prints only the final reply. Work runs in the foreground process, so exiting stops active work. To apply changes to your config or environment, exit and start `plasma` again.
 
 ## Configure your project
 
@@ -110,9 +108,8 @@ All three accept `--json`. See [insights](docs/insights.md) for reporting semant
 ## Development
 
 ```sh
-cargo build -p plasma-cli -p plasma-tui
-target/debug/plasma            # finds plasma-tui next to itself
-cargo test -p plasma-tui       # run tests for the changed crate
+cargo build --locked -p plasma-cli --bin plasma
+script/tui-drive/agent-enter-test.sh  # isolated terminal test
 ```
 
 MIT licensed. See [LICENSE](LICENSE). Banner art generated with [Dithered](https://github.com/superaligned-to/dithered).

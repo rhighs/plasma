@@ -189,7 +189,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "home",
         Group::Session,
         "",
-        "show the home: what runs, what ran lately and the stems; the next prompt starts a new session",
+        "show the home: what runs and what ran lately; the next prompt starts a new session",
     ),
     bound(
         client(
@@ -342,12 +342,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         "MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out",
     ),
     client(
-        "stem",
-        Group::Tools,
-        "[new]",
-        "stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, m sets the model, d deletes",
-    ),
-    client(
         "aclp",
         Group::Tools,
         "[add|remove <name>|enable|disable|test <name>|recent]",
@@ -393,7 +387,6 @@ pub fn available(unsupported: Unsupported, name: &str) -> bool {
         "skills" => &[&client::SKILL_LIST],
         "mcp" => &[&client::MCP_LIST],
         "aclp" => &[&client::ACLP_LIST],
-        "stem" => &[&client::STEM_LIST],
         "connect" => &[&client::INTEGRATION_LIST],
         "review" | "init" => &[&client::SESSION_COMMAND],
         _ => &[],

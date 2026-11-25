@@ -197,6 +197,7 @@ fn unknown_slash_names_and_absolute_paths_are_sent_as_prompts() {
     for text in [
         "/claer",
         "/sesions",
+        "/stem new",
         "/tmp",
         "/usr/local/bin/plasma fix this",
         "/help/file",

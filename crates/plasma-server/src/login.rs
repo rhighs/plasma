@@ -29,9 +29,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) -> Res {
-    let integration = p.first().map_or("", String::as_str);
-    let attempt = p.get(1).map_or("", String::as_str);
+pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) -> Res {
+    let integration = p.first().copied().unwrap_or("");
+    let attempt = p.get(1).copied().unwrap_or("");
     match op {
         "integration.list" => {
             let http = plasma_provider::http_client().map_err(|e| ApiErr(500, e.to_string()))?;

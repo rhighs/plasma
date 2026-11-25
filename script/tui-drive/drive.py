@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-import base64
 import json
 import os
 import pwd
@@ -13,12 +12,11 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BASE = Path(os.environ.get("DRIVE_DIR") or Path(tempfile.gettempdir()) / "plasma-tui-drive")
+BASE = Path(os.environ.get("DRIVE_DIR") or Path(tempfile.gettempdir()) / "plasma-drive")
 BIN = Path(os.environ.get("PLASMA_BIN_DIR") or HERE.parents[1] / "target/debug")
 TMUX = shutil.which("tmux")
 MARK = "PLASMA_DRIVE_DIR"
@@ -103,33 +101,6 @@ class Sess:
                          timeout=3) as r:
             return json.loads(r.read())
 
-    def reg(self):
-        try:
-            return tomllib.loads((self.dir / "data/plasma/server.toml").read_text())
-        except (OSError, tomllib.TOMLDecodeError):
-            return None
-
-    def api(self, path, method="GET", body=None):
-        reg = self.reg()
-        if not reg:
-            raise RuntimeError("no server registered (server.toml missing)")
-        tok = base64.b64encode(f"plasma:{reg['password']}".encode()).decode()
-        hdr = {"Authorization": "Basic " + tok, "Content-Type": "application/json"}
-        data = None if body is None else json.dumps(body).encode()
-        with OPENER.open(urllib.request.Request(reg["url"].rstrip("/") + path, data=data, headers=hdr,
-                                                method=method), timeout=5) as r:
-            raw = r.read()
-            return json.loads(raw) if raw else None
-
-    def server_pid(self):
-        reg = self.reg()
-        pid = reg and reg.get("pid")
-        if not isinstance(pid, int) or not alive(pid):
-            return None
-        cmd = ps_cmd(pid)
-        return pid if reg.get("exe") == str(self.bin / "plasma") and " serve" in cmd else None
-
-
 def sessions():
     return sorted(p.parent.name for p in BASE.glob("*/meta.json"))
 
@@ -142,26 +113,6 @@ def pick(a):
     if len(ss) == 1:
         return Sess(ss[0])
     die("no sessions; run `drive.py start`" if not ss else "several sessions; pass -S <id>: " + ", ".join(ss))
-
-
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-
-def ps_cmd(pid):
-    return subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-
-
-def children(pid):
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
-    rows = (ln.split(None, 2) for ln in out.splitlines())
-    return [(int(r[0]), r[2]) for r in rows if len(r) == 3 and r[1] == str(pid)]
 
 
 def marked(d):
@@ -299,9 +250,8 @@ def first_paint(s, timeout):
 
 def cmd_start(a):
     bin_dir = Path(a.bin_dir).resolve()
-    for exe in ("plasma", "plasma-tui"):
-        if not (bin_dir / exe).is_file():
-            die(f"{bin_dir / exe} missing; run `cargo build -p plasma-cli -p plasma-tui` or pass --bin-dir")
+    if not (bin_dir / "plasma").is_file():
+        die(f"{bin_dir / 'plasma'} missing; run `cargo build -p plasma-cli --bin plasma` or pass --bin-dir")
     env = dict(kv.split("=", 1) for kv in a.env)
     if bad := [k for k in env if k == MARK or k == "HOME" or k.startswith("XDG_")]:
         die(f"--env {bad[0]} would break isolation")
@@ -354,7 +304,8 @@ def launch(s, a):
     ms = first_paint(s, a.timeout)
     print(f"session {s.id}  (export DRIVE_SESSION={s.id})\ndir {s.dir}\nwork {s.work}\nfirst paint after {ms}ms")
     time.sleep(0.4)
-    show(s)
+    if not a.quiet:
+        show(s)
 
 
 def cmd_keys(a):
@@ -407,27 +358,6 @@ def cmd_wait_for(a):
             show(s, a)
             sys.exit(2)
         time.sleep(0.03)
-
-
-def cmd_wait_idle(a):
-    s = pick(a)
-    t0 = time.time()
-    idle, act = 0, None
-    while time.time() - t0 < a.timeout:
-        try:
-            act = s.api("/api/session/active")["data"]
-        except (RuntimeError, OSError, KeyError) as e:
-            act = f"api error: {e}"
-        idle = 0 if act else idle + 1
-        if idle >= 3:
-            print(f"idle after {int((time.time() - t0) * 1000)}ms")
-            if a.show:
-                show(s, a)
-            return
-        time.sleep(0.1)
-    print(f"TIMEOUT: still active: {act}", file=sys.stderr)
-    show(s, a)
-    sys.exit(2)
 
 
 def cmd_resize(a):
@@ -514,53 +444,16 @@ def cmd_provider_log(a):
               f"{r['k']:2d}  {(r['directive'] or r['last_user'])[:40]:40} {out}")
 
 
-def serve_up(s, wait):
-    end = time.time() + wait
-    while time.time() < end:
-        if pid := s.server_pid():
-            return pid
-        time.sleep(0.1)
-    log = open(s.dir / "serve.log", "ab")
-    subprocess.Popen([str(s.bin / "plasma"), "serve", "--port", "0"] + (["--yolo"] if s.meta["yolo"] else []),
-                     cwd=s.work, env=s.env(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                     start_new_session=True)
-    end = time.time() + 15
-    while time.time() < end:
-        if pid := s.server_pid():
-            return pid
-        time.sleep(0.05)
-    die("server did not register in 15s; see serve.log")
-
-
-def cmd_server(a):
-    s = pick(a)
-    if a.action in ("stop", "restart"):
-        p = subprocess.run([str(s.bin / "plasma"), "stop"], env=s.env(), capture_output=True, text=True,
-                           cwd=s.work, timeout=30)
-        print((p.stdout + p.stderr).strip() or "plasma stop: ok")
-    if a.action == "kill":
-        pid = s.server_pid() or die("no owned server running")
-        os.kill(pid, signal.SIGKILL)
-        print(f"SIGKILL {pid}")
-    if a.action in ("start", "restart"):
-        print(f"server up pid={serve_up(s, 3 if a.action == 'restart' else 0)}")
-
-
-def tui_pid(s, info):
-    pids = [p for p, c in children(info["pid"]) if "plasma-tui" in c] if info else []
-    return pids[0] if pids else die("no plasma-tui child of the pane process found")
-
-
 def cmd_tui(a):
     s = pick(a)
     info = pane_info(s) or die("tmux pane gone (session stopped?)")
-    if a.action == "kill":
-        pid = tui_pid(s, info)
-        os.kill(pid, getattr(signal, "SIG" + a.signal))
-        print(f"sent {a.signal} to plasma-tui pid {pid}")
-    elif a.action == "close-terminal":
-        os.kill(info["pid"], signal.SIGHUP)
-        print(f"SIGHUP to pane process {info['pid']}")
+    if a.action != "relaunch":
+        pid = info["pid"]
+        if info["dead"] or pid <= 0 or pid not in marked(s.dir):
+            die("no live Plasma process in this pane")
+        sig = "HUP" if a.action == "close-terminal" else a.signal
+        os.kill(pid, getattr(signal, "SIG" + sig))
+        print(f"sent {sig} to pane process {pid}")
     else:
         if a.inline is not None:
             s.meta["inline"] = a.inline
@@ -580,11 +473,6 @@ def cmd_plasma(a):
     sys.exit(p.returncode)
 
 
-def cmd_api(a):
-    s = pick(a)
-    print(json.dumps(s.api(a.path, a.method, json.loads(a.body) if a.body else None), indent=1)[:a.max])
-
-
 def cmd_events(a):
     s = pick(a)
     con = sqlite3.connect(f"file:{s.dir / 'data/plasma/kernel.db'}?mode=ro", uri=True, timeout=2)
@@ -598,7 +486,7 @@ def cmd_events(a):
 
 def cmd_logs(a):
     s = pick(a)
-    f = s.dir / "data/plasma/log" / f"{a.which}.log"
+    f = s.dir / "data/plasma/log/tui.log"
     if not f.exists():
         die(f"{f} missing")
     print("\n".join(f.read_text(errors="replace").splitlines()[-a.tail:]))
@@ -607,7 +495,7 @@ def cmd_logs(a):
 def cmd_list(a):
     for sid in sessions():
         s = Sess(sid)
-        print(f"{sid}  server pid={s.server_pid()}  dir={s.dir}")
+        print(f"{sid}  dir={s.dir}")
 
 
 def stop(s, keep=False):
@@ -657,8 +545,8 @@ def main():
     p.add_argument("--yolo", action="store_true")
     p.add_argument("--first-run", action="store_true", help="no model configured and no replay cell")
     p.add_argument("--model", default="replay/alpha")
-    p.add_argument("--bin-dir", default=str(BIN), help="dir with plasma and plasma-tui (default: target/debug)")
-    p.add_argument("--env", action="append", default=[], help="K=V for plasma and the TUI, e.g. NO_COLOR=1")
+    p.add_argument("--bin-dir", default=str(BIN), help="dir with plasma (default: target/debug)")
+    p.add_argument("--env", action="append", default=[], help="K=V for plasma, e.g. NO_COLOR=1")
     p.add_argument("--config", help="extra TOML appended to ~/.plasma/config.toml")
     p.add_argument("--file", action="append", default=[], help="PATH=CONTENT created in the work dir")
     p.add_argument("--git", action="store_true", help="git init and commit the work dir")
@@ -685,9 +573,6 @@ def main():
     p.add_argument("--history", action="store_true", help="search scrollback too")
     p.add_argument("-i", action="store_true", help="case-insensitive")
     p.add_argument("--show", action="store_true", help="print the screen on success")
-    p = add("wait-idle", cmd_wait_idle, "wait until the server reports no active turn")
-    p.add_argument("--timeout", type=float, default=60)
-    p.add_argument("--show", action="store_true")
     add("resize", cmd_resize, "resize the terminal (SIGWINCH)").add_argument("size")
     p = add("mouse", cmd_mouse, "send SGR mouse events (fullscreen)")
     p.add_argument("action", choices=["click", "drag", "wheel-up", "wheel-down"])
@@ -707,8 +592,6 @@ def main():
     p.add_argument("--tail", type=int, default=0)
     p.add_argument("--all", action="store_true", help="include catalog GETs and unexpected routes")
 
-    p = add("server", cmd_server, "the session's own server: stop | start | restart | kill (SIGKILL)")
-    p.add_argument("action", choices=["stop", "start", "restart", "kill"])
     p = add("tui", cmd_tui, "TUI process: kill | close-terminal | relaunch")
     p.add_argument("action", choices=["kill", "close-terminal", "relaunch"])
     p.add_argument("--signal", default="KILL", choices=["TERM", "KILL", "HUP", "INT"])
@@ -719,16 +602,10 @@ def main():
     p = add("plasma", cmd_plasma, "run `plasma ARGS` in the isolated env (doctor, sessions, trace last)")
     p.add_argument("args", nargs=argparse.REMAINDER)
     p.add_argument("--timeout", type=float, default=30)
-    p = add("api", cmd_api, "call the session server's HTTP API, e.g. api /api/session")
-    p.add_argument("path")
-    p.add_argument("--method", default="GET")
-    p.add_argument("--body")
-    p.add_argument("--max", type=int, default=6000)
     p = add("events", cmd_events, "durable event log (kernel.db)")
     p.add_argument("--type", help="regex on event type")
     p.add_argument("--tail", type=int, default=40)
-    p = add("logs", cmd_logs, "tui.log or server.log of the session")
-    p.add_argument("which", choices=["tui", "server"])
+    p = add("logs", cmd_logs, "tui.log of the session")
     p.add_argument("--tail", type=int, default=40)
     add("list", cmd_list, "list sessions")
     p = add("stop", cmd_stop, "kill everything the session started and delete its dir")

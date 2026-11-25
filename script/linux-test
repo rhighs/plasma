@@ -19,6 +19,8 @@ if [ -f .git ]; then
   mounts="-v $common:$common:ro"
 fi
 
+# The optional Docker mount supplies two arguments.
+# shellcheck disable=SC2086
 exec docker run --rm --platform "$arch" $mounts \
   -v "$PWD":/src \
   -v plasma-linux-cargo:/usr/local/cargo/registry \
@@ -29,7 +31,13 @@ exec docker run --rm --platform "$arch" $mounts \
   -e CARGO_TERM_COLOR=never \
   "$img" sh -c '
 set -eu
-cargo build --locked -p plasma-cli -p plasma-tui
+cargo build --locked -p plasma-cli --bin plasma
+test_home=$(mktemp -d)
+cleanup() { rm -rf "$test_home"; }
+trap cleanup EXIT
+export HOME="$test_home"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
 if [ $# -eq 0 ]; then set -- --workspace; fi
 cargo test --locked --no-fail-fast "$@" -- --test-threads=2
 ' sh "$@"

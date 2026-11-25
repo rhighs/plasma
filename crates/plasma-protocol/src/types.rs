@@ -1613,7 +1613,7 @@ pub struct ToolsInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ToolInfo {
     pub name: String,
-    /// `builtin`, `session`, `stems` or `mcp`.
+    /// `builtin`, `session` or `mcp`.
     pub source: String,
     /// `allow`, `ask` or `deny`; what a call takes when no rule overrides it.
     pub permission: String,
@@ -1680,68 +1680,4 @@ pub struct MermaidRequest<'a> {
     pub width: u16,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ascii: bool,
-}
-
-/// One run of a stem: a session, or a firing a `check` skipped.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StemRun {
-    #[serde(rename = "sessionID", default)]
-    pub session_id: Option<String>,
-    pub started: i64,
-    pub trigger: String,
-    pub status: String,
-    #[serde(default)]
-    pub running: bool,
-    #[serde(default)]
-    pub reason: Option<String>,
-}
-
-/// One stem from `stem.list`; `error` is set when its file does not parse.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StemInfo {
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub schedule: Option<String>,
-    #[serde(default)]
-    pub next: Option<i64>,
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
-    pub dir: String,
-    #[serde(default)]
-    pub file: String,
-    #[serde(default)]
-    pub error: Option<String>,
-    #[serde(default)]
-    pub triggers: Vec<String>,
-    #[serde(default)]
-    pub last: Option<StemRun>,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub check: Option<String>,
-    #[serde(default)]
-    pub instructions: String,
-    #[serde(default)]
-    pub memory: Option<String>,
-}
-
-/// The session `stem.run` started.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct StemStarted {
-    #[serde(rename = "sessionID")]
-    pub session_id: String,
-}
-
-/// What `stem.set` changes.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct StemPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
 }

@@ -4,12 +4,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use plasma_protocol::{
-    Client, Endpoint, Event, EventClient, EventSource, LocationRef, ModelRef, Order,
-    PermissionReply, PromptRequest, SessionCreateRequest, SessionListQuery, SessionOutcome,
-    SessionUpdate, TaskStatus,
+    Client, Event, EventClient, LocationRef, ModelRef, Order, PermissionReply, PromptRequest,
+    SessionCreateRequest, SessionListQuery, SessionOutcome, SessionUpdate, TaskStatus,
 };
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 use crate::paint::Paint;
 
@@ -195,34 +194,17 @@ async fn interrupted() -> u8 {
     }
 }
 
-fn spawn_events(ep: Endpoint) -> Result<(mpsc::Receiver<Event>, oneshot::Receiver<()>), String> {
-    let mut events = EventClient::new(EventSource::Endpoint(ep)).map_err(err)?;
+async fn spawn_events(mut events: EventClient) -> Result<mpsc::Receiver<Event>, String> {
+    events.subscribe().await.map_err(err)?;
     let (tx, rx) = mpsc::channel(256);
-    let (ready_tx, ready_rx) = oneshot::channel();
     tokio::spawn(async move {
-        let mut ready = Some(ready_tx);
-        let mut fails = 0u32;
-        loop {
-            if events.subscribe().await.is_err() {
-                fails += 1;
-                if fails > 20 {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                continue;
-            }
-            fails = 0;
-            if let Some(r) = ready.take() {
-                let _ = r.send(());
-            }
-            while let Ok(e) = events.next().await {
-                if tx.send(e).await.is_err() {
-                    return;
-                }
+        while let Ok(event) = events.next().await {
+            if tx.send(event).await.is_err() {
+                return;
             }
         }
     });
-    Ok((rx, ready_rx))
+    Ok(rx)
 }
 
 struct Run {
@@ -484,8 +466,7 @@ async fn latest(client: &Client, dir: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no session to continue in {dir}"))
 }
 
-async fn open(o: &Opts, quiet: bool) -> Result<(Run, mpsc::Receiver<Event>), String> {
-    let model = o.model.as_deref().map(model_ref).transpose()?;
+fn runtime(o: &Opts) -> Result<crate::Running, String> {
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
     let mut dir = match &o.dir {
@@ -498,12 +479,20 @@ async fn open(o: &Opts, quiet: bool) -> Result<(Run, mpsc::Receiver<Event>), Str
         eprintln!("plasma: worktree {}", dir.display());
     }
     std::env::set_current_dir(&dir).map_err(|e| format!("cannot enter {}: {e}", dir.display()))?;
-    let dir_str = dir.to_str().ok_or("the directory is not UTF-8")?.to_owned();
     let l = crate::load()?;
-    let approve = o.yolo || l.yolo;
-    let (url, password) = crate::daemon::ensure(&l, l.yolo).await?;
-    let ep = Endpoint::parse(&url).map_err(err)?.with_password(password);
-    let client = Client::new(ep.clone()).map_err(err)?;
+    crate::start(&l, o.yolo || l.yolo)
+}
+
+async fn open(
+    runtime: &crate::Running,
+    o: &Opts,
+    quiet: bool,
+) -> Result<(Run, mpsc::Receiver<Event>), String> {
+    let model = o.model.as_deref().map(model_ref).transpose()?;
+    let dir = std::env::current_dir().map_err(|e| e.to_string())?;
+    let dir_str = dir.to_str().ok_or("the directory is not UTF-8")?.to_owned();
+    let approve = runtime.yolo;
+    let client = runtime.local.client();
 
     let sid = if let Some(id) = &o.session {
         client.session(id).await.map_err(err)?.id
@@ -536,10 +525,7 @@ async fn open(o: &Opts, quiet: bool) -> Result<(Run, mpsc::Receiver<Event>), Str
         archive(&client, &sid).await?;
     }
 
-    let (rx, ready) = spawn_events(ep)?;
-    ready
-        .await
-        .map_err(|_| "cannot open the event stream".to_owned())?;
+    let rx = spawn_events(runtime.local.events()).await?;
     let st = Run {
         client,
         sid,
@@ -618,7 +604,14 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
         return Err("--max-chars and --json-schema belong to plasma ask".into());
     }
     let text = prompt_text(&o.prompt)?;
-    let (mut st, mut rx) = open(&o, false).await?;
+    let runtime = runtime(&o)?;
+    let result = exec_local(&runtime, &o, text).await;
+    runtime.stop().await;
+    result
+}
+
+async fn exec_local(runtime: &crate::Running, o: &Opts, text: String) -> Result<u8, String> {
+    let (mut st, mut rx) = open(runtime, o, false).await?;
     let sid = st.sid.clone();
     let res = drive(&mut st, &mut rx, text).await;
     eprintln!("plasma -s {sid}");
@@ -656,7 +649,19 @@ pub async fn ask(args: &[String]) -> Result<u8, String> {
     o.archived = true;
     let schema = o.schema.as_deref().map(load_schema).transpose()?;
     let text = ask_prompt(&prompt_text(&o.prompt)?, o.max_chars, schema.as_ref());
-    let (mut st, mut rx) = open(&o, true).await?;
+    let runtime = runtime(&o)?;
+    let result = ask_local(&runtime, &o, text, schema.as_ref()).await;
+    runtime.stop().await;
+    result
+}
+
+async fn ask_local(
+    runtime: &crate::Running,
+    o: &Opts,
+    text: String,
+    schema: Option<&Value>,
+) -> Result<u8, String> {
+    let (mut st, mut rx) = open(runtime, o, true).await?;
     let mut text = text;
     for n in 0..=CORRECTIONS {
         if let Some(code) = drive(&mut st, &mut rx, text).await? {
@@ -666,7 +671,7 @@ pub async fn ask(args: &[String]) -> Result<u8, String> {
         if outcome == Some(SessionOutcome::Failed) {
             return Err(format!("the turn failed; see plasma -s {}", st.sid));
         }
-        let problem = match check(st.reply.trim(), o.max_chars, schema.as_ref()) {
+        let problem = match check(st.reply.trim(), o.max_chars, schema) {
             Ok(out) => {
                 println!("{out}");
                 return Ok(0);

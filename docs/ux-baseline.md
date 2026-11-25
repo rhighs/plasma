@@ -1,10 +1,10 @@
 # UX baseline and handoff
 
-2026-11-15 · END-2597 · MIS-187 · DOC-267@v1. Planning contract, not a feature-completion report. User has now authorized execution after existing work lands; follow actual blockers, not the plan's earlier authorization hold.
+2026-11-15 · END-2597 · MIS-187 · DOC-267@v1. Planning contract, not a feature-completion report. Transport details describe the old architecture, not the current interface. User has now authorized execution after existing work lands; follow actual blockers, not the plan's earlier authorization hold.
 
 ## Evidence boundary
 
-Read AGENTS.md, architecture.md, upstream.md, tui-interfaces.md, v1-surface.md and DOC-267 (including `endurance doc context --ref DOC-267`). Reference `ff88fb17ff` has advanced to `689e846a1b1a69c050578cdcc0084248a6918ec8` during inspection. Queue fixes/tests landed in `bf22a69280`. Existing source changes, agent layout/tests, `context.rs`, `inspect.rs` and proposed memory-graph documentation remain owned by their authors. This task writes only this new document; no commit, push, install or live-server interruption.
+Read AGENTS.md, architecture.md, upstream.md, tui-interfaces.md and DOC-267 (including `endurance doc context --ref DOC-267`). Reference `ff88fb17ff` has advanced to `689e846a1b1a69c050578cdcc0084248a6918ec8` during inspection. Queue fixes/tests landed in `bf22a69280`. Existing source changes, agent layout/tests, `context.rs`, `inspect.rs` and proposed memory-graph documentation remain owned by their authors. This task writes only this new document; no commit, push, install or live-server interruption.
 
 This is a moving shared worktree: `crates/plasma-kernel/src/turn.rs` is modified and `crates/plasma-tui/tests/history_resume.rs` appeared untracked during the review. Neither is this task's work. Re-run integration checks after their owners finish. Inspected source/tests establish the baseline below; planned gaps are not claimed shipped.
 
@@ -59,7 +59,7 @@ Use the existing operation table/routes/DTOs, not a new scheduler. Freeze the fo
 - END-2580/2610: extend existing form list/reply/cancel and DTOs with origin, blocking flag, revision and durable dispositions. Reply carries question revision, answer ID and schema-valid answers; same ID replays the recorded outcome. Already answered/cancelled/superseded/ended origin returns typed stale/conflict; only an explicit supported follow-up creates a new input with its own request ID. An acknowledgment is not a human answer. Do not deliver to the currently selected session.
 - END-2607: add `session.refine`, POST `/api/session/{sessionID}/refine`, for a bounded configured-provider call without tools or coding-session history. Do not depend on the unsupported `session.generate` route. Request captures text, model and local draft revision; response carries proposed text, completion state and usage, not a submitted coding message. No new service; cancellation must stop or disregard the isolated rewrite without changing the coding turn.
 
-Any exact schema adjustment belongs in the owning ticket and mission-plan comment before dependent code changes. Additive fields must preserve old events as unknown. Operations, server routes, OpenAPI and v1-surface documentation change together; contract tests alone do not prove runtime validation or replay correctness.
+Any exact schema adjustment belongs in the owning ticket and mission-plan comment before dependent code changes. Additive fields must preserve old events as unknown. Update internal types, user docs and tests together; contract tests alone do not prove runtime validation or replay correctness.
 
 ### Refinement and question conflicts
 

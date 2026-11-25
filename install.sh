@@ -2,7 +2,7 @@
 set -e
 cd "$(dirname "$0")"
 command -v cargo >/dev/null || { echo "cargo is required: https://rustup.rs" >&2; exit 1; }
-cargo build --release --locked -p plasma-cli -p plasma-tui
+cargo build --release --locked -p plasma-cli --bin plasma
 dst=${PLASMA_INSTALL_DIR:-$HOME/.local/share/plasma/bin}
 bin=${PLASMA_BIN_DIR:-$HOME/.local/bin}
 mkdir -p "$dst" "$bin"
@@ -15,22 +15,22 @@ pick_id() {
   fi
 }
 sign_bin() {
-  codesign --force --sign "$id" --identifier "dev.plasma.$1" "$2"
-  codesign --verify "$2"
+  codesign --force --sign "$id" --identifier dev.plasma.plasma "$1"
+  codesign --verify "$1"
 }
 
 # Copy beside the target, then rename over it: a running binary is never
 # written in place (ETXTBSY, and a corrupted code signature on macOS).
-if [ "$(uname)" = Darwin ]; then pick_id; fi
-for f in plasma plasma-tui; do
-  cp "target/release/$f" "$dst/.$f.new"
-  if [ "$(uname)" = Darwin ]; then sign_bin "$f" "$dst/.$f.new"; fi
-  mv -f "$dst/.$f.new" "$dst/$f"
-done
+cp "target/release/plasma" "$dst/.plasma.new"
+if [ "$(uname)" = Darwin ]; then
+  pick_id
+  sign_bin "$dst/.plasma.new"
+fi
+mv -f "$dst/.plasma.new" "$dst/plasma"
 ln -sf "$dst/plasma" "$bin/plasma"
-echo "Installed plasma and plasma-tui in $dst and linked $bin/plasma"
+echo "Installed plasma in $dst and linked $bin/plasma"
 case ":$PATH:" in
   *":$bin:"*) ;;
   *) echo "Add $bin to PATH: export PATH=\"$bin:\$PATH\"" ;;
 esac
-echo "Uninstall with: rm -rf \"$dst\" \"$bin/plasma\""
+echo "Uninstall with: rm -f \"$dst/plasma\" \"$bin/plasma\""

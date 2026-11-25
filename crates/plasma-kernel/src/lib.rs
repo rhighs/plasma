@@ -26,8 +26,6 @@ mod session_inspect;
 mod session_resume;
 pub mod skill;
 pub mod skills;
-pub mod stem;
-mod stems;
 mod suggestion;
 mod task;
 mod turn;
@@ -93,7 +91,6 @@ pub fn open_url(url: &str) {
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
 pub use questions::{Asked, Question, Status as QuestionStatus, validate as validate_answer};
-pub use stems::{Info as StemInfo, Run as StemRun};
 pub use task::{AgentResult, AgentSpec, Task, attached as attached_tasks};
 
 pub mod kind {
@@ -216,12 +213,6 @@ pub struct Config {
     pub cache: cache::Cache,
     /// Context kept free before a step compacts.
     pub buffer: Buffer,
-    /// Where stems live; `None` turns them off.
-    pub stems: Option<PathBuf>,
-    /// Project roots whose `.plasma/stems` apply; the trusted projects when `None`.
-    pub stem_projects: Option<Vec<PathBuf>>,
-    /// Seconds east of UTC for stem schedules; the system's when `None`.
-    pub utc_offset: Option<i64>,
     pub skills: skills::Settings,
     /// Where skills come from; `skills::discover` outside tests.
     pub skill_load: skills::Load,
@@ -260,9 +251,6 @@ impl Config {
             discover: false,
             cache: cache::Cache::default(),
             buffer: Buffer::default(),
-            stems: None,
-            stem_projects: None,
-            utc_offset: None,
             skills: skills::Settings::default(),
             skill_load: skills::discover,
             max_agents: None,
@@ -353,7 +341,6 @@ struct Inner {
     notes: Mutex<HashMap<String, notify::Notes>>,
     resources: Mutex<resources::State>,
     resource_low: AtomicBool,
-    stem_seen: Mutex<HashMap<String, stems::Seen>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
     /// The skill index per session directory, rebuilt when a file it read
@@ -582,7 +569,6 @@ impl Kernel {
                 notes: Mutex::new(HashMap::new()),
                 resources: Mutex::default(),
                 resource_low: AtomicBool::new(false),
-                stem_seen: Mutex::new(HashMap::new()),
             }),
         };
         for (sid, job) in queued {
@@ -1152,11 +1138,6 @@ impl Kernel {
 
     pub async fn user_shell(&self, sid: &str, command: &str, background: bool) -> Result<()> {
         self.session(sid)?;
-        if background && !self.can_detach(sid) {
-            return Err(Error::Invalid(
-                "This session cannot detach a shell command".into(),
-            ));
-        }
         if self
             .runs()
             .get(sid)
@@ -1593,9 +1574,6 @@ impl Kernel {
             for r in &run.grants {
                 rules.push(r.clone());
             }
-        }
-        if self.in_stem_run(&s) {
-            rules.set_yolo(true);
         }
         Ok(rules)
     }

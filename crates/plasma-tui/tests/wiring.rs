@@ -1,83 +1,27 @@
-//! The I/O edge against a real socket: the first prompt creates a session in
+//! The I/O edge against the local backend: the first prompt creates a session in
 //! the requested directory, and admission sends a branded, stable prompt id.
 
-use plasma_protocol::client::Client;
-use plasma_protocol::{Endpoint, LocationQuery};
+use plasma_protocol::{Client, LocationQuery};
 use plasma_tui::wiring::{execute, prompt_id};
 use plasma_tui_core::{Effect, Msg};
 use serde_json::{Value, json};
 use std::error::Error;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
-use std::thread::JoinHandle;
+
+#[path = "support/local_backend.rs"]
+mod local_backend;
+use local_backend::RecordingBackend;
 
 type Test = Result<(), Box<dyn Error>>;
 
-struct Recorded {
-    line: String,
-    body: Value,
+fn backend(bodies: Vec<Value>) -> (Client, RecordingBackend) {
+    RecordingBackend::new(bodies.into_iter().map(Ok))
 }
 
-type Served = (String, JoinHandle<Vec<Recorded>>);
-
-/// Serve one canned JSON body per connection and record each request.
-/// `Value::Null` answers with an empty `204`.
-fn serve(bodies: Vec<Value>) -> Result<Served, Box<dyn Error>> {
-    serve_responses(bodies.into_iter().map(|body| ("200 OK", body)).collect())
-}
-
-fn serve_responses(responses: Vec<(&'static str, Value)>) -> Result<Served, Box<dyn Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let url = format!("http://{}", listener.local_addr()?);
-    let handle = std::thread::spawn(move || {
-        responses
-            .into_iter()
-            .filter_map(|(status, body)| {
-                let (stream, _) = listener.accept().ok()?;
-                let mut reader = BufReader::new(stream.try_clone().ok()?);
-                let mut line = String::new();
-                reader.read_line(&mut line).ok()?;
-                let mut length = 0usize;
-                loop {
-                    let mut header = String::new();
-                    reader.read_line(&mut header).ok()?;
-                    if header.trim().is_empty() {
-                        break;
-                    }
-                    if let Some((name, value)) = header.split_once(':')
-                        && name.eq_ignore_ascii_case("content-length")
-                    {
-                        length = value.trim().parse().ok()?;
-                    }
-                }
-                let mut raw = vec![0; length];
-                reader.read_exact(&mut raw).ok()?;
-                let mut stream = stream;
-                // A null body answers `204 No Content`, as the empty routes do.
-                if body.is_null() {
-                    write!(
-                        stream,
-                        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
-                    )
-                    .ok()?;
-                } else {
-                    let text = body.to_string();
-                    write!(
-                        stream,
-                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
-                        text.len()
-                    )
-                    .ok()?;
-                }
-                stream.flush().ok()?;
-                Some(Recorded {
-                    line: line.trim().to_string(),
-                    body: serde_json::from_slice(&raw).unwrap_or(Value::Null),
-                })
-            })
-            .collect()
-    });
-    Ok((url, handle))
+fn rejected(message: &str) -> plasma_protocol::Error {
+    plasma_protocol::Error::Rejected {
+        status: 400,
+        message: message.into(),
+    }
 }
 
 fn session(directory: &str) -> Value {
@@ -106,15 +50,10 @@ fn admitted(id: &str) -> Value {
     })
 }
 
-fn recorded(handle: JoinHandle<Vec<Recorded>>) -> Result<Vec<Recorded>, Box<dyn Error>> {
-    handle.join().map_err(|_| "the test server panicked".into())
-}
-
 #[tokio::test]
 async fn create_session_posts_the_directory_agent_and_model_and_omits_an_unknown_directory() -> Test
 {
-    let (url, handle) = serve(vec![session("/work/app"), session("/srv"), session("/srv")])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    let (client, recording) = backend(vec![session("/work/app"), session("/srv"), session("/srv")]);
     let create = |agent: Option<&str>| Effect::CreateSession {
         text: "hello".to_string(),
         agent: agent.map(str::to_string),
@@ -137,8 +76,9 @@ async fn create_session_posts_the_directory_agent_and_model_and_omits_an_unknown
     for location in [None, Some(LocationQuery::new())] {
         execute(&client, location.as_ref(), create(None)).await;
     }
-    let requests = recorded(handle)?;
-    assert!(requests[0].line.starts_with("POST /api/session "));
+    let requests = recording.finish();
+    assert_eq!(requests[0].operation, "session.create");
+    assert!(requests[0].params.is_empty());
     assert_eq!(
         requests[0].body,
         json!({
@@ -162,8 +102,7 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
     assert!(id.starts_with("msg_"), "the server requires ^msg_: {id}");
     assert_ne!(id, "msg_local-1", "ids must not repeat across processes");
     assert_ne!(prompt_id("local-2"), id);
-    let (url, handle) = serve(vec![admitted(&id), admitted(&id)])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    let (client, recording) = backend(vec![admitted(&id), admitted(&id)]);
     let files = vec![plasma_tui_core::AttachedFile {
         path: "src/main.rs".to_string(),
         absolute: "/work/my proj/src/main.rs".to_string(),
@@ -192,13 +131,10 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
             "{msg:?}"
         );
     }
-    let requests = recorded(handle)?;
+    let requests = recording.finish();
     for request in &requests {
-        assert!(
-            request
-                .line
-                .starts_with("POST /api/session/ses_new/prompt ")
-        );
+        assert_eq!(request.operation, "session.prompt");
+        assert_eq!(request.params, ["ses_new"]);
         assert_eq!(request.body["id"], Value::String(id.clone()));
         assert!(request.body.get("resume").is_none());
     }
@@ -223,8 +159,7 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
 async fn mismatched_admission_keeps_the_original_submission_uncertain() -> Test {
     let mut wrong_session = admitted("msg_original");
     wrong_session["data"]["sessionID"] = json!("ses_other");
-    let (url, handle) = serve(vec![wrong_session, admitted("msg_other")])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    let (client, recording) = backend(vec![wrong_session, admitted("msg_other")]);
     for _ in 0..2 {
         let msg = execute(
             &client,
@@ -244,7 +179,7 @@ async fn mismatched_admission_keeps_the_original_submission_uncertain() -> Test 
             "{msg:?}"
         );
     }
-    recorded(handle)?;
+    recording.finish();
     Ok(())
 }
 
@@ -256,13 +191,12 @@ async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Tes
     });
     let mut wrong = receipt.clone();
     wrong["sessionID"] = json!("wrong");
-    let (url, handle) = serve(vec![
+    let (client, recording) = backend(vec![
         json!({"data": receipt}),
         json!({"data": wrong}),
         json!({"data": null}),
         json!({}),
-    ])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    ]);
     let fetch = || Effect::FetchInput {
         token: 42,
         session_id: "ses_1".into(),
@@ -299,27 +233,19 @@ async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Tes
         .await,
         Msg::PromptChecking { .. }
     ));
-    let requests = recorded(handle)?;
-    assert!(
-        requests[0]
-            .line
-            .starts_with("GET /api/session/ses_1/input/msg_1 ")
-    );
-    assert!(
-        requests[3]
-            .line
-            .starts_with("POST /api/session/ses_1/prompt ")
-    );
+    let requests = recording.finish();
+    assert_eq!(requests[0].operation, "session.input.get");
+    assert_eq!(requests[0].params, ["ses_1", "msg_1"]);
+    assert_eq!(requests[3].operation, "session.prompt");
+    assert_eq!(requests[3].params, ["ses_1"]);
     Ok(())
 }
 
 #[tokio::test]
-async fn unknown_session_receipt_lookup_is_an_http_failure() -> Test {
-    let (url, handle) = serve_responses(vec![(
-        "404 Not Found",
-        json!({"message": "unknown session"}),
-    )])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+async fn unknown_session_receipt_lookup_is_not_an_absent_receipt() -> Test {
+    let (client, recording) = RecordingBackend::new([Err(plasma_protocol::Error::NotFound(
+        "unknown session".into(),
+    ))]);
     let msg = execute(
         &client,
         None,
@@ -339,13 +265,10 @@ async fn unknown_session_receipt_lookup_is_an_http_failure() -> Test {
             error: plasma_protocol::Error::NotFound(_),
         } if session_id == "ses_missing" && input_id == "msg_1"
     ));
-    let requests = recorded(handle)?;
+    let requests = recording.finish();
     assert_eq!(requests.len(), 1);
-    assert!(
-        requests[0]
-            .line
-            .starts_with("GET /api/session/ses_missing/input/msg_1 ")
-    );
+    assert_eq!(requests[0].operation, "session.input.get");
+    assert_eq!(requests[0].params, ["ses_missing", "msg_1"]);
     Ok(())
 }
 
@@ -367,15 +290,13 @@ async fn a_failed_reply_names_the_session_that_asked() -> Test {
             form_id: "frm_1".into(),
         },
     ] {
-        let (url, handle) =
-            serve_responses(vec![("400 Bad Request", json!({"message": "rejected"}))])?;
-        let client = Client::new(Endpoint::parse(&url)?)?;
+        let (client, recording) = RecordingBackend::new([Err(rejected("rejected"))]);
         let msg = execute(&client, None, effect).await;
         assert!(
             matches!(&msg, Msg::ActionFailed { session_id: Some(id), .. } if id == "ses_child"),
             "{msg:?}"
         );
-        recorded(handle)?;
+        recording.finish();
     }
     Ok(())
 }
@@ -426,11 +347,10 @@ fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
 
 #[tokio::test]
 async fn find_files_reads_ranked_entries_for_the_location() -> Test {
-    let (url, handle) = serve(vec![json!({
+    let (client, recording) = backend(vec![json!({
         "location": { "directory": "/work/proj" },
         "data": [{ "path": "src/main.rs", "type": "file" }]
-    })])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    })]);
     let msg = execute(
         &client,
         Some(&LocationQuery::directory("/work/proj".to_string())),
@@ -450,77 +370,16 @@ async fn find_files_reads_ranked_entries_for_the_location() -> Test {
     assert_eq!(query, "src/ma");
     assert_eq!(directory, "/work/proj");
     assert_eq!(entries.len(), 1);
-    let requests = recorded(handle)?;
-    let line = &requests.first().ok_or("no request")?.line;
-    assert!(line.starts_with("GET /api/fs/find?"), "{line}");
-    assert!(
-        (line.contains("query=src%20ma&") || line.contains("query=src+ma&"))
-            && line.contains("limit=1000"),
-        "the server is asked for the paths every token matches, which the client ranks: {line}"
-    );
-    assert!(
-        line.contains("location[directory]=%2Fwork%2Fproj")
-            || line.contains("location%5Bdirectory%5D"),
-        "{line}"
-    );
-    Ok(())
-}
-
-#[test]
-fn the_reload_states_match_what_the_cli_schema_decodes() -> Test {
-    use plasma_tui::wiring::{ReloadIntent, ReloadState};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/reload-states.json");
-    let states: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let requests = recording.finish();
+    let call = requests.first().ok_or("no call")?;
+    assert_eq!(call.operation, "fs.find");
     assert_eq!(
-        serde_json::to_value(ReloadState::session("ses_active"))?,
-        states["session"]
-    );
-    assert_eq!(
-        serde_json::to_value(ReloadState::home("/work/proj"))?,
-        states["home"]
-    );
-    let launch: ReloadState = serde_json::from_value(states["launch"].clone())?;
-    assert_eq!(launch.startup.prompt_id.as_deref(), Some("msg_1"));
-    assert!(!launch.startup.route_consumed);
-    let ReloadIntent::Home { location } = &launch.intent else {
-        return Err(format!("expected a home intent, got {launch:?}").into());
-    };
-    assert_eq!(location.workspace_id.as_deref(), Some("wrk_1"));
-    assert_eq!(serde_json::to_value(&launch)?, states["launch"]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_relaunch_reopens_the_session_the_previous_client_recorded() -> Test {
-    use plasma_tui::wiring::{Handshake, ReloadState, initial_session, write_reload_state};
-    let directory = std::env::temp_dir().join(format!("plasma-reload-{}", std::process::id()));
-    std::fs::create_dir_all(&directory)?;
-    let file = directory.join("reload");
-    write_reload_state(&file, Some(&ReloadState::session("ses_active")))?;
-    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
-    std::fs::remove_dir_all(&directory)?;
-    // The relaunched CLI clears the route and hands the state back.
-    let handshake: Handshake = serde_json::from_value(json!({
-        "version": 1,
-        "clientVersion": "0.1.0",
-        "endpoint": { "url": "http://127.0.0.1:9" },
-        "args": { "continue": false },
-        "initialState": written
-    }))?;
-    assert_eq!(
-        handshake.initial_state,
-        Some(ReloadState::session("ses_active"))
-    );
-    // Nothing listens on the endpoint: the session comes from the state alone.
-    let client = Client::new(Endpoint::parse("http://127.0.0.1:9")?)?;
-    assert_eq!(
-        initial_session(&client, &handshake.args, handshake.initial_state.as_ref()).await?,
-        Some("ses_active".to_string())
-    );
-    assert_eq!(
-        initial_session(&client, &handshake.args, None).await?,
-        None,
-        "without the state a plain launch opens a fresh prompt"
+        call.query,
+        [
+            ("location[directory]".into(), "/work/proj".into()),
+            ("query".into(), "src ma".into()),
+            ("limit".into(), "1000".into()),
+        ]
     );
     Ok(())
 }
@@ -651,12 +510,12 @@ async fn a_picked_question_answer_posts_a_form_reply_the_schema_accepts() -> Tes
     );
     let [effect] = <[Effect; 1]>::try_from(effects).map_err(|_| "one reply effect")?;
 
-    let (url, handle) = serve(vec![Value::Null])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    let (client, recording) = backend(vec![Value::Null]);
     let msg = execute(&client, None, effect).await;
     assert!(matches!(msg, Msg::ActionCompleted), "{msg:?}");
-    let requests = recorded(handle)?;
-    assert_eq!(requests[0].line, "POST /api/question/frm_q/reply HTTP/1.1");
+    let requests = recording.finish();
+    assert_eq!(requests[0].operation, "question.reply");
+    assert_eq!(requests[0].params, ["frm_q"]);
     assert_eq!(
         requests[0].body,
         json!({ "answer": { "q0": "Large", "q1": ["tui"] } })
@@ -680,7 +539,7 @@ async fn a_picked_question_answer_posts_a_form_reply_the_schema_accepts() -> Tes
 
 #[tokio::test]
 async fn session_effects_reach_their_routes_and_answer() -> Test {
-    let (url, handle) = serve(vec![
+    let (client, recording) = backend(vec![
         Value::Null,
         Value::Null,
         json!({ "data": { "text": "cargo test", "agent": "build", "model": { "id": "m", "providerID": "p" } } }),
@@ -712,8 +571,7 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
                   "model": { "id": "m", "providerID": "p" }, "content": [{ "type": "text", "text": "shipped" }] }
             ]
         } }),
-    ])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    ]);
     let ses = || "ses_1".to_string();
     let undo = |message_id: &str, queued: bool| Effect::Undo {
         session_id: ses(),
@@ -775,23 +633,29 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
     std::fs::remove_file(path)?;
     assert!(written.starts_with("# Release prep\n"), "{written}");
     assert!(written.contains("## Assistant\n\nshipped"), "{written}");
-    let requests = recorded(handle)?;
-    let lines: Vec<&str> = requests.iter().map(|r| r.line.as_str()).collect();
+    let requests = recording.finish();
+    let operations: Vec<_> = requests.iter().map(|call| call.operation).collect();
     assert_eq!(
-        lines,
+        operations,
         [
-            "POST /api/session/ses_1/background HTTP/1.1",
-            "PATCH /api/session/ses_1 HTTP/1.1",
-            "POST /api/session/ses_1/generate HTTP/1.1",
-            "POST /api/session/ses_1/interrupt HTTP/1.1",
-            "POST /api/experimental/session/ses_1/wait HTTP/1.1",
-            "POST /api/session/ses_1/revert/stage HTTP/1.1",
-            "DELETE /api/session/ses_1/inbox/msg_9 HTTP/1.1",
-            "GET /api/session/ses_1/context/breakdown HTTP/1.1",
-            "GET /api/session/ses_1/diff HTTP/1.1",
-            "GET /api/experimental/session/ses_1/export HTTP/1.1",
+            "session.background",
+            "session.update",
+            "session.generate",
+            "session.interrupt",
+            "experimental.session.wait",
+            "session.revert.stage",
+            "session.inbox.cancel",
+            "session.contextBreakdown",
+            "session.diff",
+            "experimental.session.export",
         ]
     );
+    assert!(
+        requests
+            .iter()
+            .all(|call| call.params.first().is_some_and(|id| id == "ses_1"))
+    );
+    assert_eq!(requests[6].params, ["ses_1", "msg_9"]);
     assert_eq!(
         requests[1].body,
         json!({ "metadata": { "goal": { "text": "ship", "status": "active" } } }),
@@ -809,8 +673,7 @@ async fn an_oauth_attempt_polls_until_complete() -> Test {
             "data": { "status": status, "time": { "created": 1.0, "expires": 2.0 } }
         })
     };
-    let (url, handle) = serve(vec![poll("pending"), poll("complete")])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    let (client, recording) = backend(vec![poll("pending"), poll("complete")]);
     let done = execute(
         &client,
         None,
@@ -824,23 +687,21 @@ async fn an_oauth_attempt_polls_until_complete() -> Test {
         matches!(&done, Msg::IntegrationConnected { integration } if integration == "copilot"),
         "{done:?}"
     );
-    assert_eq!(
-        recorded(handle)?[1].line,
-        "GET /api/integration/copilot/connect/oauth/att_1 HTTP/1.1"
-    );
+    let requests = recording.finish();
+    assert_eq!(requests[1].operation, "integration.oauth.status");
+    assert_eq!(requests[1].params, ["copilot", "att_1"]);
     Ok(())
 }
 
 #[tokio::test]
 async fn cd_reaches_the_move_and_location_routes() -> Test {
-    let (url, handle) = serve(vec![
+    let (client, recording) = backend(vec![
         Value::Null,
         json!({
             "directory": "/work/other",
             "project": { "id": "prj_1", "directory": "/work", "canonical": "/work" }
         }),
-    ])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    ]);
     let location = LocationQuery::directory("/work/proj".to_string());
     let mut msgs = Vec::new();
     for effect in [
@@ -859,14 +720,14 @@ async fn cd_reaches_the_move_and_location_routes() -> Test {
         matches!(&msgs[1], Msg::LocationLoaded(info) if info.directory == "/work/other"),
         "{msgs:?}"
     );
-    let requests = recorded(handle)?;
-    assert_eq!(requests[0].line, "POST /api/session/ses_1/move HTTP/1.1");
+    let requests = recording.finish();
+    assert_eq!(requests[0].operation, "session.move");
+    assert_eq!(requests[0].params, ["ses_1"]);
     assert_eq!(requests[0].body, json!({ "directory": "../other" }));
-    assert!(
-        requests[1].line.starts_with("GET /api/location?")
-            && requests[1].line.contains("%2Fwork%2Fother"),
-        "the new directory, not the current one: {}",
-        requests[1].line
+    assert_eq!(requests[1].operation, "location.get");
+    assert_eq!(
+        requests[1].query,
+        [("location[directory]".into(), "/work/other".into())]
     );
     Ok(())
 }
@@ -911,8 +772,7 @@ async fn inspect_context_returns_typed_items_instead_of_a_notice() -> Test {
             "items": [{ "label": "AGENTS.md", "tokens": 2_000 }]
         }]
     });
-    let (url, handle) = serve(vec![json!({ "data": data })])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    let (client, recording) = backend(vec![json!({ "data": data })]);
     let msg = execute(
         &client,
         None,
@@ -936,19 +796,16 @@ async fn inspect_context_returns_typed_items_instead_of_a_notice() -> Test {
         }
         msg => return Err(format!("expected typed inspect context, got {msg:?}").into()),
     }
-    let requests = recorded(handle)?;
+    let requests = recording.finish();
     assert_eq!(requests.len(), 1);
-    assert_eq!(
-        requests[0].line,
-        "GET /api/session/ses_1/context/breakdown HTTP/1.1"
-    );
+    assert_eq!(requests[0].operation, "session.contextBreakdown");
+    assert_eq!(requests[0].params, ["ses_1"]);
     Ok(())
 }
 
 #[tokio::test]
 async fn inspect_context_decode_failure_is_scoped_to_the_session() -> Test {
-    let (url, handle) = serve(vec![json!({ "data": { "total": "invalid" } })])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    let (client, recording) = backend(vec![json!({ "data": { "total": "invalid" } })]);
     let msg = execute(
         &client,
         None,
@@ -962,7 +819,7 @@ async fn inspect_context_decode_failure_is_scoped_to_the_session() -> Test {
         if session_id == "ses_1" && !error.is_empty()),
         "{msg:?}"
     );
-    assert_eq!(recorded(handle)?.len(), 1);
+    assert_eq!(recording.finish().len(), 1);
     Ok(())
 }
 
@@ -1044,41 +901,27 @@ fn rereads(retryable: bool) -> Vec<(Effect, Want)> {
 }
 
 #[tokio::test]
-async fn transport_failures_of_background_reads_ask_for_a_reread() -> Test {
-    let url = {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        format!("http://{}", listener.local_addr()?)
-    };
-    let client = Client::new(Endpoint::parse(&url)?)?;
+async fn retryable_background_reads_ask_for_a_reread() -> Test {
     let mut reads = rereads(true);
     reads.extend([
         (Effect::FetchLocation, Want::Quiet),
         (Effect::FetchConfig, Want::Quiet),
         (Effect::FetchSkillSettings, Want::Quiet),
     ]);
-    settles(&client, reads).await
-}
-
-#[tokio::test]
-async fn server_errors_of_background_reads_ask_for_a_reread() -> Test {
-    let (url, handle) = serve_responses(vec![
-        (
-            "503 Service Unavailable",
-            json!({ "message": "restarting" })
-        );
-        6
-    ])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    settles(&client, rereads(true)).await?;
-    assert_eq!(recorded(handle)?.len(), 6);
+    let (client, recording) = RecordingBackend::new(
+        reads
+            .iter()
+            .map(|_| Err(plasma_protocol::Error::Retryable("temporarily busy".into()))),
+    );
+    settles(&client, reads).await?;
+    assert_eq!(recording.finish().len(), 9);
     Ok(())
 }
 
 #[tokio::test]
 async fn rejected_background_reads_are_not_reread() -> Test {
-    let (url, handle) = serve_responses(vec![("400 Bad Request", json!({ "message": "no" })); 6])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
+    let (client, recording) = RecordingBackend::new((0..6).map(|_| Err(rejected("no"))));
     settles(&client, rereads(false)).await?;
-    assert_eq!(recorded(handle)?.len(), 6);
+    assert_eq!(recording.finish().len(), 6);
     Ok(())
 }

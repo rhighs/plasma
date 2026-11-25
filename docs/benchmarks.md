@@ -20,12 +20,11 @@ Repeatable measurements. Run them again before and after a change to a measured 
 | Live blocks during the stream | 1 (only the open turn) | 1 |
 | Retained blocks | ≤ 204 (`MESSAGE_WINDOW` 200 + 4) | 201 |
 | Idle repaints | 0 | 0: `an_idle_connected_client_schedules_no_render` checks that an idle client schedules no repaint on a timer tick, that a running turn does, and that it stops again after `session.idle` |
-| Cold start to interactive after the server is ready | < 300 ms | 2–13 ms from the handshake to the first frame (`tui.log` `interactive Nms after handshake`, measured with the former TypeScript-driven smoke). The whole launch, CLI and server startup included, took 724–933 ms to the first prompt (first 3 runs). Measured on 2026-10-25 over 9 smoke runs of the release binary. |
+| Cold start to first prompt (historical two-process build, 2026-10-25) | — | 724–933 ms (first 3 release smoke runs). Not a measurement of the foreground build. |
 
 All recorded budgets pass. Limits of these numbers:
 
 - The frame time covers the reducer, the plan and the ratatui draw into a memory buffer. It does not include the terminal's own write and paint of the bytes.
-- The RSS is the bench process with the transcript in memory. A running `plasma-tui` connected to a server sat at 15 MiB while idle in the PTY smoke (`an idle client renders nothing and stays small`, budget 80 MiB), with a short transcript.
 
 ### Before and after the `rust-tui` branch
 
@@ -76,7 +75,7 @@ Median per `SessionHistory.load`, alternating user and assistant (tool) messages
 | Parse one 15 MiB SSE event in 1 KiB chunks | 28.6 s | 24 ms |
 | SSE event over 16 MiB | Stream fails, reconnect after backoff | Event skipped, stream replaced at once |
 
-These rows measured the deleted TypeScript client (`packages/client`). The Rust client's SSE parser is `crates/plasma-protocol/src/sse.rs`, which this table does not cover.
+These rows measured the deleted TypeScript client (`packages/client`). The foreground build does not use this transport.
 
 ## First-request prefix
 

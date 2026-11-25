@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run with matching plasma and plasma-tui binaries (optional bin-dir argument).
+# Run with the plasma binary (optional bin-dir argument).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 id=agent-enter-$$

@@ -1,6 +1,4 @@
-//! The local HTTP + SSE server over the kernel. Requests are routed through
-//! `plasma_protocol::OPERATIONS`, so the paths and status codes the server
-//! answers are the ones the client was built against.
+//! Local adapter from Plasma operations and events to a foreground kernel.
 
 mod aclp;
 mod events;
@@ -8,67 +6,41 @@ mod login;
 mod mcp;
 mod mermaid;
 mod skills;
-mod stem;
 mod view;
 
 use std::collections::{HashMap, HashSet};
-use std::convert::Infallible;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use bytes::Bytes;
-use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full, StreamBody};
-use hyper::body::{Frame, Incoming};
-use hyper::{Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
-use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
-use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
+use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply};
+use plasma_protocol::{Client, EventClient, client::Backend};
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, broadcast, mpsc, watch};
-use tokio_util::sync::CancellationToken;
+use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
 
-pub use events::Translator;
-
-const HEARTBEAT: Duration = Duration::from_secs(15);
-const MAX_BODY: usize = 16 * 1024 * 1024;
-const BACKLOG_PAGE: usize = 512;
 const ATTACHMENT_CAP: u64 = 256 * 1024;
-
-/// Protocol operations this build answers with 404. Every other operation
-/// has a handler; a unit test keeps the two sets covering `OPERATIONS`.
-const UNSUPPORTED: &[&str] = &[
-    "session.fork",
-    "session.generate",
-    "session.revert.stage",
-    "session.revert.clear",
-    "experimental.session.export",
-    "integration.command.connect",
-    "integration.command.status",
-];
 
 #[derive(Debug, Clone)]
 pub struct Opts {
     /// The location used when a request names none.
     pub dir: String,
-    pub password: String,
     pub version: String,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
     /// Directory for custom provider configurations.
     pub providers: PathBuf,
     pub oauth: plasma_provider::OAuth,
-    /// The number of open event streams, for a caller that keeps serving
-    /// while any client is attached.
-    pub clients: watch::Sender<usize>,
 }
 
-type Body = BoxBody<Bytes, Infallible>;
+/// Shared local operations and event subscriptions for one kernel.
+#[derive(Clone)]
+pub struct Local(Arc<App>);
 
 struct App {
     k: Kernel,
@@ -79,8 +51,7 @@ struct App {
     /// goes with its read onto the blocking pool, so it outlives a request
     /// that was dropped.
     slots: Arc<Semaphore>,
-    url: String,
-    auth: String,
+    resources: Option<JoinHandle<()>>,
     login: Mutex<Option<login::Attempt>>,
 }
 
@@ -89,255 +60,75 @@ const IDLE_READERS: usize = 4;
 /// Readers the blocking reads hold at once; each holds a few file descriptors.
 const READERS: usize = 8;
 
-/// Accept errors, such as running out of file descriptors, are retried after
-/// 10 ms, doubling to 1 s, so a burst neither spins nor floods the log.
-const ACCEPT_WAIT: Duration = Duration::from_millis(10);
-const ACCEPT_WAIT_MAX: Duration = Duration::from_secs(1);
-
-fn accept_wait(prev: Option<Duration>) -> Duration {
-    prev.map_or(ACCEPT_WAIT, |w| (w * 2).min(ACCEPT_WAIT_MAX))
-}
-
-/// Counts an open event stream until the stream is dropped.
-struct Subscriber(watch::Sender<usize>);
-
-impl Subscriber {
-    fn new(tx: &watch::Sender<usize>) -> Self {
-        tx.send_modify(|n| *n += 1);
-        Self(tx.clone())
-    }
-}
-
-impl Drop for Subscriber {
-    fn drop(&mut self) {
-        self.0.send_modify(|n| *n = n.saturating_sub(1));
-    }
-}
-
-/// Serves until `stop` fires. The kernel stays owned by the caller.
-const STEM_TICK: Duration = Duration::from_secs(15);
-
-pub async fn serve(
-    k: Kernel,
-    listener: TcpListener,
-    opts: Opts,
-    stop: CancellationToken,
-) -> Result<(), plasma_kernel::Error> {
-    log::info!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.start"}));
-    let url = listener
-        .local_addr()
-        .map(|a| format!("http://{a}/"))
-        .map_err(|e| plasma_kernel::Error::Store(e.into()))?;
-    let app = Arc::new(App {
-        auth: plasma_protocol::basic_authorization(USERNAME, &opts.password),
-        k,
-        opts,
-        readers: Mutex::new(Vec::new()),
-        slots: Arc::new(Semaphore::new(READERS)),
-        url,
-        login: Mutex::new(None),
-    });
-    let (k, d) = (app.k.clone(), app.opts.dir.clone());
-    tokio::task::spawn_blocking(move || k.skills(Path::new(&d)));
-    let (k, halt) = (app.k.clone(), stop.clone());
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                () = halt.cancelled() => return,
-                () = tokio::time::sleep(STEM_TICK) => {}
-            }
-            let ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
-            k.stem_tick(ms).await;
-        }
-    });
-    if let Some(every) = app.k.resources_interval() {
-        let (k, halt) = (app.k.clone(), stop.clone());
-        tokio::spawn(async move {
-            loop {
-                k.resources_tick().await;
-                tokio::select! {
-                    () = halt.cancelled() => return,
-                    () = tokio::time::sleep(every) => {}
+impl Local {
+    pub fn new(kernel: Kernel, opts: Opts) -> Self {
+        let (k, dir) = (kernel.clone(), opts.dir.clone());
+        tokio::task::spawn_blocking(move || k.skills(Path::new(&dir)));
+        let resources = kernel.resources_interval().map(|every| {
+            let k = kernel.clone();
+            tokio::spawn(async move {
+                loop {
+                    k.resources_tick().await;
+                    tokio::time::sleep(every).await;
                 }
-            }
-        });
-    }
-    let mut wait: Option<Duration> = None;
-    let mut failures = 0u32;
-    loop {
-        let sock = tokio::select! {
-            () = stop.cancelled() => {
-                log::info!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.stop"}));
-                return Ok(());
-            },
-            r = listener.accept() => match r {
-                Ok((sock, _)) => {
-                    if failures > 0 {
-                        log::info!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.accept_recovered", "failures": failures}));
-                        (wait, failures) = (None, 0);
-                    }
-                    sock
-                }
-                Err(e) => {
-                    if failures == 0 {
-                        log::warn!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.accept_failed", "error": e.to_string()}));
-                    }
-                    failures += 1;
-                    let next = accept_wait(wait);
-                    wait = Some(next);
-                    tokio::select! {
-                        () = stop.cancelled() => {}
-                        () = tokio::time::sleep(next) => {}
-                    }
-                    continue;
-                },
-            },
-        };
-        let app = Arc::clone(&app);
-        let stop = stop.clone();
-        tokio::spawn(async move {
-            let kill = CancellationToken::new();
-            let svc = hyper::service::service_fn({
-                let kill = kill.clone();
-                move |req| {
-                    let app = Arc::clone(&app);
-                    let kill = kill.clone();
-                    async move { Ok::<_, Infallible>(dispatch(app, req, kill).await) }
-                }
-            });
-            let conn = hyper::server::conn::http1::Builder::new()
-                .serve_connection(TokioIo::new(sock), svc);
-            tokio::select! {
-                _ = conn => {}
-                () = stop.cancelled() => {}
-                () = kill.cancelled() => {}
-            }
-        });
-    }
-}
-
-async fn dispatch(
-    app: Arc<App>,
-    req: Request<Incoming>,
-    kill: CancellationToken,
-) -> Response<Body> {
-    let started = std::time::Instant::now();
-    let mut operation = None;
-    let response = dispatch_request(app, req, &mut operation, kill).await;
-    log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.finish", "operation": operation, "status": response.status().as_u16(), "elapsed_ms": started.elapsed().as_millis()}));
-    response
-}
-
-async fn dispatch_request(
-    app: Arc<App>,
-    req: Request<Incoming>,
-    operation: &mut Option<&'static str>,
-    kill: CancellationToken,
-) -> Response<Body> {
-    let given = req
-        .headers()
-        .get(hyper::header::AUTHORIZATION)
-        .map_or(&b""[..], |v| v.as_bytes());
-    if !same(given, app.auth.as_bytes()) {
-        log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.unauthorized"}));
-        return error(401, "missing or wrong credentials");
-    }
-    let path = req.uri().path().to_owned();
-    let q = Query::parse(req.uri().query().unwrap_or(""));
-    let Some((op, params)) = route(req.method(), &path) else {
-        return error(404, &format!("no route for {} {path}", req.method()));
-    };
-    *operation = Some(op.id);
-    log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.start", "operation": op.id}));
-    if op.response == ResponseKind::Sse {
-        let after = q
-            .get("after")
-            .or_else(|| {
-                req.headers()
-                    .get("last-event-id")
-                    .and_then(|v| v.to_str().ok())
             })
-            .map(str::parse::<i64>);
-        return match after {
-            Some(Err(_)) => error(400, "after must be an integer cursor"),
-            Some(Ok(a)) => events(app, Some(a), kill).await,
-            None => events(app, None, kill).await,
-        };
+        });
+        Self(Arc::new(App {
+            k: kernel,
+            opts,
+            readers: Mutex::new(Vec::new()),
+            slots: Arc::new(Semaphore::new(READERS)),
+            resources,
+            login: Mutex::new(None),
+        }))
     }
-    let declared = req
-        .headers()
-        .get(hyper::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-    if declared.is_some_and(|n| n > MAX_BODY as u64) {
-        return error(413, "request body too large");
+
+    pub fn client(&self) -> Client {
+        Client::new(self.clone())
     }
-    let body = match http_body_util::Limited::new(req.into_body(), MAX_BODY)
-        .collect()
-        .await
-    {
-        Ok(b) => b.to_bytes(),
-        Err(e) if e.is::<http_body_util::LengthLimitError>() => {
-            return error(413, "request body too large");
-        }
-        Err(_) => return error(400, "could not read the request body"),
-    };
-    let body: Value = if body.is_empty() {
-        Value::Null
-    } else {
-        match serde_json::from_slice(&body) {
-            Ok(v) => v,
-            Err(e) => return error(400, &format!("invalid JSON body: {e}")),
-        }
-    };
-    match handle(&app, op.id, &params, &q, &body).await {
-        Ok(_) if op.response == ResponseKind::Empty => respond(204, None),
-        Ok(v) => respond(op.success, Some(&v)),
-        Err(e) => error(e.0, &e.1),
+
+    pub fn events(&self) -> EventClient {
+        let app = Arc::clone(&self.0);
+        EventClient::new(move |after| events::subscribe(Arc::clone(&app), after))
     }
 }
 
-/// Compares without an early exit on the first differing byte, so the time
-/// taken does not reveal how much of the password matched.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-fn route(m: &hyper::Method, path: &str) -> Option<(&'static OperationSpec, Vec<String>)> {
-    let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
-    OPERATIONS
-        .iter()
-        .copied()
-        .filter(|op| method(op.method) == *m)
-        .filter_map(|op| {
-            let tpl: Vec<&str> = op.path.trim_matches('/').split('/').collect();
-            if tpl.len() != segs.len() {
-                return None;
-            }
-            let mut params = Vec::new();
-            for (t, s) in tpl.iter().zip(&segs) {
-                if t.starts_with('{') {
-                    params.push(decode(s));
-                } else if t != s {
-                    return None;
-                }
-            }
-            Some((op, params))
+impl Backend for Local {
+    fn call<'a>(
+        &'a self,
+        operation: &'static str,
+        params: &'a [&str],
+        query: &'a [(&str, String)],
+        body: Value,
+    ) -> Pin<Box<dyn Future<Output = plasma_protocol::Result<Value>> + Send + 'a>> {
+        Box::pin(async move {
+            handle(&self.0, operation, params, &Query(query), &body)
+                .await
+                .map_err(Into::into)
         })
-        .min_by_key(|(_, p)| p.len())
+    }
 }
 
-fn method(m: Method) -> hyper::Method {
-    match m {
-        Method::Get => hyper::Method::GET,
-        Method::Post => hyper::Method::POST,
-        Method::Patch => hyper::Method::PATCH,
-        Method::Delete => hyper::Method::DELETE,
+impl Drop for App {
+    fn drop(&mut self) {
+        if let Some(resources) = &self.resources {
+            resources.abort();
+        }
     }
 }
 
 struct ApiErr(u16, String);
+
+impl From<ApiErr> for plasma_protocol::Error {
+    fn from(ApiErr(status, message): ApiErr) -> Self {
+        match status {
+            404 => Self::NotFound(message),
+            409 => Self::Conflict(message),
+            500..=599 => Self::Retryable(message),
+            _ => Self::Rejected { status, message },
+        }
+    }
+}
 
 impl From<plasma_kernel::Error> for ApiErr {
     fn from(e: plasma_kernel::Error) -> Self {
@@ -369,19 +160,19 @@ fn missing(msg: &str) -> ApiErr {
 
 type Res = Result<Value, ApiErr>;
 
-async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> Res {
+async fn handle(app: &App, op: &str, p: &[&str], q: &Query<'_>, body: &Value) -> Res {
     let dir = || {
         q.get("location[directory]")
             .unwrap_or(&app.opts.dir)
             .to_owned()
     };
-    let sid = || p.first().map_or("", String::as_str);
+    let sid = || p.first().copied().unwrap_or("");
     match op {
         "mermaid.render" => mermaid::render(body).await,
         "server.info" => Ok(json!({
             "version": app.opts.version,
             "pid": std::process::id(),
-            "urls": [app.url],
+            "urls": [],
             "paths": { "tmp": std::env::temp_dir() },
         })),
         "model.selection.get" => {
@@ -497,7 +288,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             app.task(t).await
         }
         "task.restart" => app.task(app.k.restart_task(sid()).await?).await,
-        o if UNSUPPORTED.contains(&o) => {
+        o if !plasma_protocol::supported(o) => {
             Err(missing(&format!("{o} is not available in this build")))
         }
         o if o.starts_with("aclp.") => aclp::handle(app, o, p, &dir(), body).await,
@@ -511,7 +302,6 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         | "mcp.import.run"
         | "experimental.mcp.connect"
         | "experimental.mcp.disconnect") => mcp::handle(app, o, p, &dir(), body).await,
-        o if o.starts_with("stem.") => stem::handle(app, o, p, body).await,
         o @ ("command.list" | "skill.list" | "session.command" | "skill.settings.get"
         | "skill.settings.set") => skills::handle(app, o, p, &dir(), body).await,
         o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
@@ -614,7 +404,10 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         "session.tools" => Ok(json!({ "data": app.k.inspect_tools(sid()).await? })),
         "session.input.get" => {
             let session = sid().to_owned();
-            let request = p[1].to_owned();
+            let request = p
+                .get(1)
+                .ok_or_else(|| bad("request id is required"))?
+                .to_string();
             app.blocking(move |r| {
                 need(r, &session)?;
                 Ok(json!({ "data": r.input(&session, &request)?.val }))
@@ -772,7 +565,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(json!({ "location": { "directory": dir() }, "data": data }))
         }
         "session.permission.reply" => {
-            let rid = p.get(1).map_or("", String::as_str);
+            let rid = p.get(1).copied().unwrap_or("");
             let decision = body.get("decision").and_then(Value::as_str);
             if !matches!(decision, Some("always" | "once" | "reject")) {
                 return Err(bad("decision must be once, always or reject"));
@@ -795,7 +588,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             reply_or_missing(app.k.reply(rid, reply), rid)
         }
         "session.form.reply" => {
-            let rid = p.get(1).map_or("", String::as_str);
+            let rid = p.get(1).copied().unwrap_or("");
             let asked = app.k.question(rid).await?;
             if asked.question.session_id != sid() {
                 return Err(missing(&format!("no open form {rid}")));
@@ -816,7 +609,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(json!({ "data": data }))
         }
         "question.reply" => {
-            let rid = p.first().map_or("", String::as_str);
+            let rid = p.first().copied().unwrap_or("");
             app.k
                 .answer_question(rid, body.get("answer").unwrap_or(&Value::Null))
                 .await?;
@@ -824,7 +617,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         "question.cancel" => {
             app.k
-                .dismiss_question(p.first().map_or("", String::as_str))
+                .dismiss_question(p.first().copied().unwrap_or(""))
                 .await?;
             Ok(Value::Null)
         }
@@ -854,14 +647,14 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(Value::Null)
         }
         "session.inbox.cancel" => {
-            let rid = p.get(1).map_or("", String::as_str);
+            let rid = p.get(1).copied().unwrap_or("");
             if app.k.cancel_queued(sid(), rid).await? {
                 return Ok(Value::Null);
             }
             Err(missing(&format!("prompt {rid} is not queued")))
         }
         "session.form.cancel" => {
-            let rid = p.get(1).map_or("", String::as_str);
+            let rid = p.get(1).copied().unwrap_or("");
             let asked = app.k.question(rid).await?;
             if asked.question.session_id != sid() {
                 return Err(missing(&format!("no open form {rid}")));
@@ -1009,7 +802,7 @@ fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
 
 const MAX_PAGE: usize = 1000;
 
-fn limit(q: &Query) -> Result<Option<usize>, ApiErr> {
+fn limit(q: &Query<'_>) -> Result<Option<usize>, ApiErr> {
     q.get("limit")
         .map(|l| {
             l.parse()
@@ -1026,288 +819,12 @@ fn is_archived(s: &plasma_store::Session) -> bool {
         == Some(true)
 }
 
-fn asc(q: &Query) -> Result<bool, ApiErr> {
+fn asc(q: &Query<'_>) -> Result<bool, ApiErr> {
     match q.get("order") {
         None | Some("desc") => Ok(false),
         Some("asc") => Ok(true),
         Some(o) => Err(bad(&format!("order must be asc or desc, not {o}"))),
     }
-}
-
-/// One stream per connection. It subscribes and reads the head before
-/// `server.connected`, so nothing commits unseen between the two, and skips
-/// durable events at or below the newest cursor it already sent. Anything it
-/// cannot deliver (a lagging subscriber, a failed read) becomes `stream.reset`
-/// and the client refetches.
-async fn events(app: Arc<App>, after: Option<i64>, kill: CancellationToken) -> Response<Body> {
-    let mut rx = app.k.subscribe();
-    let last = match after {
-        Some(a) => a,
-        None => match app.blocking(|r| Ok(r.head()?)).await {
-            Ok(h) => h,
-            Err(e) => return error(503, &e.1),
-        },
-    };
-    let (tx, out) = mpsc::channel::<Bytes>(256);
-    let sink = Sink { tx, kill };
-    let guard = Subscriber::new(&app.opts.clients);
-    tokio::spawn(async move {
-        let mut st = Stream {
-            last,
-            ..Stream::default()
-        };
-        let connected = events::envelope("connected", "server.connected", 0, json!({}), None);
-        if !sink.send(line(None, &connected)).await {
-            return;
-        }
-        let low = app.k.resources_low();
-        if low["low"].as_array().is_some_and(|l| !l.is_empty()) {
-            let frame = events::envelope(
-                &events::unique("live"),
-                "server.resources",
-                events::now(),
-                low,
-                None,
-            );
-            if !sink.send(line(None, &frame)).await {
-                return;
-            }
-        }
-        if after.is_some() && !st.catch_up(&app, &sink).await {
-            return;
-        }
-        loop {
-            let due = st.tr.next_flush();
-            let sig = tokio::select! {
-                r = rx.recv() => r,
-                () = tokio::time::sleep(HEARTBEAT) => {
-                    if !sink.send(Bytes::from_static(b": ping\n\n")).await {
-                        return;
-                    }
-                    continue;
-                }
-                () = async {
-                    match due {
-                        Some(at) => tokio::time::sleep_until(at.into()).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    for o in st.tr.flush(std::time::Instant::now()) {
-                        if !sink.send(line(o.seq, &o.json)).await {
-                            return;
-                        }
-                    }
-                    continue;
-                }
-            };
-            let sig = match sig {
-                Ok(s) => s,
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let head = st.last;
-                    if !st.catch_up(&app, &sink).await
-                        || !sink.send(reset_frame(head, st.last)).await
-                    {
-                        return;
-                    }
-                    continue;
-                }
-                Err(broadcast::error::RecvError::Closed) => return,
-            };
-            let frames = match sig {
-                Signal::Durable(e) => {
-                    if e.stream_seq <= st.last {
-                        continue;
-                    }
-                    st.last = e.stream_seq;
-                    match st.read(&app, move |st, r| st.durable(r, &e)).await {
-                        Some(Some(frames)) => frames,
-                        Some(None) => {
-                            sink.send(reset_frame(st.last, st.last)).await;
-                            return;
-                        }
-                        None => return,
-                    }
-                }
-                live => st
-                    .tr
-                    .signal(&live)
-                    .iter()
-                    .map(|o| line(o.seq, &o.json))
-                    .collect(),
-            };
-            for b in frames {
-                if !sink.send(b).await {
-                    return;
-                }
-            }
-        }
-    });
-    let stream = futures_util::stream::unfold((out, guard), |(mut rx, g)| async move {
-        rx.recv()
-            .await
-            .map(|b| (Ok::<_, Infallible>(Frame::data(b)), (rx, g)))
-    });
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(hyper::header::CONTENT_TYPE, "text/event-stream")
-        .header(hyper::header::CACHE_CONTROL, "no-store")
-        .body(BodyExt::boxed(StreamBody::new(stream)))
-        .unwrap_or_else(|_| error(500, "could not build the event stream"))
-}
-
-fn reset_frame(floor: i64, head: i64) -> Bytes {
-    let v = events::envelope(
-        &events::unique("reset"),
-        "stream.reset",
-        events::now(),
-        json!({ "floor": floor, "head": head }),
-        None,
-    );
-    line(None, &v)
-}
-
-/// How long an event stream waits on a client that has stopped reading
-/// before it closes the connection and frees what the stream holds.
-#[cfg(not(test))]
-const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
-#[cfg(test)]
-const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
-
-/// The write side of one event stream.
-struct Sink {
-    tx: mpsc::Sender<Bytes>,
-    kill: CancellationToken,
-}
-
-impl Sink {
-    /// False when the stream should end: the client is gone, or it did not
-    /// read for [`WRITE_TIMEOUT`] and its connection is now closed.
-    async fn send(&self, b: Bytes) -> bool {
-        match tokio::time::timeout(WRITE_TIMEOUT, self.tx.send(b)).await {
-            Ok(sent) => sent.is_ok(),
-            Err(_) => {
-                self.kill.cancel();
-                false
-            }
-        }
-    }
-}
-
-/// The event translator and the newest cursor the stream sent.
-#[derive(Default)]
-struct Stream {
-    tr: Translator,
-    last: i64,
-}
-
-impl Stream {
-    /// Runs a store read on the blocking pool with the stream's state. `None`
-    /// when the pool failed, which leaves the state empty: end the stream.
-    async fn read<T: Send + 'static>(
-        &mut self,
-        app: &App,
-        f: impl FnOnce(&mut Stream, &Reader) -> T + Send + 'static,
-    ) -> Option<T> {
-        let mut st = std::mem::take(self);
-        let (st, out) = app
-            .blocking(move |r| {
-                let out = f(&mut st, r);
-                Ok((st, out))
-            })
-            .await
-            .ok()?;
-        *self = st;
-        Some(out)
-    }
-
-    /// Sends every durable event after `last`; a cursor the store no longer
-    /// holds, or a failed read, becomes an explicit `stream.reset`. False when
-    /// the stream should end.
-    async fn catch_up(&mut self, app: &App, sink: &Sink) -> bool {
-        loop {
-            let Some((frames, more)) = self.read(app, |st, r| st.pull(r)).await else {
-                return false;
-            };
-            for b in frames {
-                if !sink.send(b).await {
-                    return false;
-                }
-            }
-            if !more {
-                return true;
-            }
-        }
-    }
-
-    /// The frames of the next page of durable events, and whether a page
-    /// after it may hold more.
-    fn pull(&mut self, r: &Reader) -> (Vec<Bytes>, bool) {
-        let evs = match r.events_after(self.last, BACKLOG_PAGE) {
-            Ok(Tail::Events(evs)) => evs,
-            Ok(Tail::Reset { floor, head }) => {
-                self.last = head;
-                return (vec![reset_frame(floor, head)], false);
-            }
-            Err(_) => {
-                let head = r.head().unwrap_or(self.last);
-                let floor = self.last;
-                self.last = head.max(self.last);
-                return (vec![reset_frame(floor, head)], false);
-            }
-        };
-        let mut frames = Vec::new();
-        for e in &evs {
-            self.last = e.stream_seq;
-            match self.durable(r, e) {
-                Some(f) => frames.extend(f),
-                None => {
-                    frames.push(reset_frame(self.last, self.last));
-                    return (frames, false);
-                }
-            }
-        }
-        (frames, !evs.is_empty())
-    }
-
-    /// The frames of one durable event; `None` when a read it needed failed.
-    fn durable(&mut self, r: &Reader, e: &plasma_store::Event) -> Option<Vec<Bytes>> {
-        Some(
-            self.tr
-                .with_input(r, e)
-                .ok()?
-                .into_iter()
-                .map(|o| line(o.seq, &o.json))
-                .collect(),
-        )
-    }
-}
-
-fn line(seq: Option<i64>, v: &Value) -> Bytes {
-    let mut s = String::new();
-    if let Some(seq) = seq {
-        s.push_str(&format!("id: {seq}\n"));
-    }
-    s.push_str("data: ");
-    s.push_str(&v.to_string());
-    s.push_str("\n\n");
-    Bytes::from(s)
-}
-
-fn respond(status: u16, v: Option<&Value>) -> Response<Body> {
-    let mut b = Response::builder().status(status);
-    let body = match v {
-        Some(v) => {
-            b = b.header(hyper::header::CONTENT_TYPE, "application/json");
-            Bytes::from(v.to_string())
-        }
-        None => Bytes::new(),
-    };
-    b.body(BodyExt::boxed(Full::new(body)))
-        .unwrap_or_else(|_| Response::new(BodyExt::boxed(Full::new(Bytes::new()))))
-}
-
-fn error(status: u16, msg: &str) -> Response<Body> {
-    respond(status, Some(&json!({ "message": msg })))
 }
 
 /// Prompt `files` (`file://` URIs) read as text, each capped. A file that
@@ -1551,23 +1068,14 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
         .collect()
 }
 
-struct Query(Vec<(String, String)>);
+struct Query<'a>(&'a [(&'a str, String)]);
 
-impl Query {
-    fn parse(s: &str) -> Self {
-        Self(
-            s.split('&')
-                .filter(|kv| !kv.is_empty())
-                .map(|kv| {
-                    let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-                    (decode(&k.replace('+', " ")), decode(&v.replace('+', " ")))
-                })
-                .collect(),
-        )
-    }
-
+impl Query<'_> {
     fn get(&self, k: &str) -> Option<&str> {
-        self.0.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str())
+        self.0
+            .iter()
+            .find(|(x, _)| *x == k)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -1612,9 +1120,9 @@ mod tests {
 
     use tokio::sync::Semaphore;
 
-    use super::{
-        App, OPERATIONS, Opts, ResponseKind, UNSUPPORTED, accept_wait, find, method, route,
-    };
+    use plasma_protocol::{OPERATIONS, ResponseKind, UNSUPPORTED};
+
+    use super::{App, Opts, find};
 
     #[tokio::test]
     async fn find_skips_library_from_home_but_not_inside_it() {
@@ -1646,23 +1154,19 @@ mod tests {
             plasma_kernel::Config::new(Vec::new(), data.join("cred")),
         )
         .unwrap();
-        let (clients, _) = tokio::sync::watch::channel(0);
         let app = Arc::new(App {
-            auth: String::new(),
             k: k.clone(),
             opts: Opts {
                 dir: String::new(),
-                password: String::new(),
                 version: String::new(),
                 model: None,
                 config: None,
                 providers: tmp.path().join("cells"),
                 oauth: plasma_provider::OAuth::default(),
-                clients,
             },
             readers: Mutex::new(Vec::new()),
             slots: Arc::new(Semaphore::new(1)),
-            url: String::new(),
+            resources: None,
             login: Mutex::new(None),
         });
         let (started_tx, started) = tokio::sync::oneshot::channel();
@@ -1691,108 +1195,6 @@ mod tests {
         k.shutdown().await;
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_client_that_stops_reading_is_disconnected() {
-        use std::io::{Read, Write};
-
-        let tmp = tempfile::tempdir().unwrap();
-        let data = tmp.path().join("data");
-        let mut store = plasma_store::Store::open(&data).unwrap();
-        let ev = |id: String, kind: &str, data: serde_json::Value| plasma_store::NewEvent {
-            id,
-            aggregate_id: "s".into(),
-            kind: kind.into(),
-            version: 1,
-            data,
-        };
-        let mut evs = vec![
-            ev(
-                "created".into(),
-                plasma_store::kind::SESSION_CREATED,
-                serde_json::json!({"title": "t", "directory": "/tmp"}),
-            ),
-            ev(
-                "m".into(),
-                plasma_store::kind::MESSAGE_CREATED,
-                serde_json::json!({"id": "m", "role": "assistant"}),
-            ),
-        ];
-        for i in 0..300 {
-            evs.push(ev(
-                format!("p{i}"),
-                plasma_store::kind::MESSAGE_PART_UPDATED,
-                serde_json::json!({
-                    "message_id": "m", "id": format!("t{i}"), "kind": "text",
-                    "data": {"text": "x".repeat(128 * 1024)},
-                }),
-            ));
-        }
-        store.append(evs).unwrap();
-        drop(store);
-        let k = plasma_kernel::Kernel::open(
-            &data,
-            plasma_kernel::Config::new(Vec::new(), data.join("cred")),
-        )
-        .unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let stop = tokio_util::sync::CancellationToken::new();
-        let (clients, mut watching) = tokio::sync::watch::channel(0);
-        tokio::spawn(super::serve(
-            k.clone(),
-            listener,
-            Opts {
-                dir: String::new(),
-                password: "pw".into(),
-                version: String::new(),
-                model: None,
-                config: None,
-                providers: tmp.path().join("cells"),
-                oauth: plasma_provider::OAuth::default(),
-                clients,
-            },
-            stop.clone(),
-        ));
-        let mut sock = std::net::TcpStream::connect(addr).unwrap();
-        write!(
-            sock,
-            "GET /api/event?after=0 HTTP/1.1\r\nHost: x\r\nAuthorization: Basic cGxhc21hOnB3\r\n\r\n"
-        )
-        .unwrap();
-        let wait = Duration::from_secs(10);
-        tokio::time::timeout(wait, watching.wait_for(|n| *n == 1))
-            .await
-            .unwrap()
-            .unwrap();
-        let closed = tokio::time::timeout(wait, watching.wait_for(|n| *n == 0)).await;
-        assert!(closed.is_ok(), "the stalled stream was never closed");
-        sock.set_read_timeout(Some(wait)).unwrap();
-        let mut buf = vec![0; 1 << 16];
-        let ended = loop {
-            match sock.read(&mut buf) {
-                Ok(0) => break true,
-                Ok(_) => {}
-                Err(e) => break e.kind() == std::io::ErrorKind::ConnectionReset,
-            }
-        };
-        assert!(ended, "the connection stayed open");
-        stop.cancel();
-        k.shutdown().await;
-    }
-
-    #[test]
-    fn accept_errors_back_off_from_10ms_to_1s() {
-        let mut wait = None;
-        let mut seen = Vec::new();
-        for _ in 0..9 {
-            let next = accept_wait(wait);
-            seen.push(next.as_millis());
-            wait = Some(next);
-        }
-        assert_eq!(seen, [10, 20, 40, 80, 160, 320, 640, 1000, 1000]);
-        assert_eq!(accept_wait(None), Duration::from_millis(10));
-    }
-
     #[test]
     fn every_operation_is_handled_or_listed_unsupported() {
         let src = [
@@ -1801,7 +1203,6 @@ mod tests {
             include_str!("login.rs"),
             include_str!("mcp.rs"),
             include_str!("skills.rs"),
-            include_str!("stem.rs"),
         ]
         .concat();
         let arm = |id: &str| {
@@ -1824,19 +1225,5 @@ mod tests {
             .filter(|id| !OPERATIONS.iter().any(|op| op.id == **id))
             .collect();
         assert!(unknown.is_empty(), "not protocol operations: {unknown:?}");
-    }
-
-    #[test]
-    fn every_operation_path_routes_to_itself() {
-        for op in OPERATIONS {
-            let path = op
-                .path
-                .split('/')
-                .map(|s| if s.starts_with('{') { "x" } else { s })
-                .collect::<Vec<_>>()
-                .join("/");
-            let hit = route(&method(op.method), &path).map(|(o, _)| o.id);
-            assert_eq!(hit, Some(op.id), "{path}");
-        }
     }
 }

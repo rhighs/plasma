@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
-    Client, Endpoint, EventClient, EventSource, MessageListQuery, Order, PromptRequest,
-    SessionCreateRequest, SessionListQuery, SessionMessage,
+    Client, EventClient, MessageListQuery, Order, PromptRequest, SessionCreateRequest,
+    SessionListQuery, SessionMessage,
 };
 use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use plasma_store::{NewEvent, Store, kind};
@@ -16,8 +16,6 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
-use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -263,47 +261,19 @@ async fn read_request(sock: &mut TcpStream) -> Option<()> {
 }
 
 async fn serve(kernel: &Kernel, dir: &Path, open: Duration) -> Result<Sample> {
-    let password = crate::password().map_err(|_| "profile: could not generate a local password")?;
     let start = Instant::now();
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .await
-        .map_err(|_| "profile: could not bind the loopback listener")?;
-    let addr = listener
-        .local_addr()
-        .map_err(|_| "profile: could not read the loopback address")?;
-    let endpoint = Endpoint::parse(&format!("http://{addr}/"))
-        .map_err(|_| "profile: invalid loopback endpoint")?
-        .with_password(&password);
-    let events = EventClient::new(EventSource::Endpoint(endpoint.clone()))
-        .map_err(|_| "profile: could not create the event client")?;
-    let client = Client::new(endpoint)
-        .map_err(|_| "profile: could not create the API client")?
-        .with_timeout(WAIT);
-    let opts = plasma_server::Opts {
-        dir: dir.to_string_lossy().into_owned(),
-        password,
-        version: crate::VERSION.into(),
-        model: Some(MODEL.into()),
-        config: None,
-        providers: dir.join("cells"),
-        oauth: Default::default(),
-        clients: watch::channel(0).0,
-    };
-    let stop = CancellationToken::new();
-    let server = tokio::spawn(plasma_server::serve(
+    let local = plasma_server::Local::new(
         kernel.clone(),
-        listener,
-        opts,
-        stop.clone(),
-    ));
-    let result = measure(&client, events, open, start).await;
-    drop(client);
-    stop.cancel();
-    server
-        .await
-        .map_err(|_| "profile: isolated server task failed")?
-        .map_err(|_| "profile: isolated server failed")?;
-    result
+        plasma_server::Opts {
+            dir: dir.to_string_lossy().into_owned(),
+            version: crate::VERSION.into(),
+            model: Some(MODEL.into()),
+            config: None,
+            providers: dir.join("cells"),
+            oauth: Default::default(),
+        },
+    );
+    measure(&local.client(), local.events(), open, start).await
 }
 
 async fn measure(

@@ -1,12 +1,7 @@
-//! HTTP transport, endpoint policy, credentials and the committed operation
-//! table.
-//!
-//! The table is the contract surface: every request the client makes names one
-//! entry here, and `tests/contract.rs` checks each entry against
-//! `crates/plasma-protocol/openapi.json`.
+//! Typed operations for the in-process Plasma client.
 
 use crate::error::{Error, Result};
-use crate::location::{LocationQuery, encode_component};
+use crate::location::{DIRECTORY_KEY, LocationQuery};
 use crate::types::{
     AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
     CompactionSettings, ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry,
@@ -15,27 +10,15 @@ use crate::types::{
     McpServer, MermaidDiagram, MermaidRequest, MessagePage, ModelInfo, ModelRef, ModelSelection,
     ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest, ReferenceInfo,
     RetryResponse, ServerInfo, SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, ToolsInfo,
-    VcsFileStatus, VcsInfo, VcsResponse,
+    SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo, VcsResponse,
 };
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::fmt;
-use std::path::{Path, PathBuf};
-use std::sync::RwLock;
-use std::time::Duration;
-use url::{Host, Url};
-
-/// The deadline for one non-streaming request, from connect to the end of the
-/// body. A half-open connection then fails instead of hanging an effect.
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// The literal Basic-auth username. The server compares it byte for byte.
-pub const USERNAME: &str = "plasma";
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use url::Url;
 
 /// How an operation is invoked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -968,66 +951,6 @@ operation!(
     &["ids"]
 );
 operation!(
-    STEM_LIST,
-    "stem.list",
-    Get,
-    "/api/stem",
-    Envelope,
-    200,
-    SchemaCheck::None,
-    &[],
-    QUERY_LOCATION,
-    &[]
-);
-operation!(
-    STEM_SET,
-    "stem.set",
-    Post,
-    "/api/stem/{name}",
-    Envelope,
-    200,
-    SchemaCheck::None,
-    &[],
-    QUERY_LOCATION,
-    &[]
-);
-operation!(
-    STEM_REMOVE,
-    "stem.remove",
-    Delete,
-    "/api/stem/{name}",
-    Empty,
-    204,
-    SchemaCheck::None,
-    &[],
-    QUERY_LOCATION,
-    &[]
-);
-operation!(
-    STEM_RUN,
-    "stem.run",
-    Post,
-    "/api/stem/{name}/run",
-    Envelope,
-    200,
-    SchemaCheck::None,
-    &[],
-    QUERY_LOCATION,
-    &[]
-);
-operation!(
-    STEM_RUN_LIST,
-    "stem.run.list",
-    Get,
-    "/api/stem/{name}/run",
-    Envelope,
-    200,
-    SchemaCheck::None,
-    &[],
-    QUERY_LOCATION,
-    &[]
-);
-operation!(
     MCP_CONNECT,
     "experimental.mcp.connect",
     Post,
@@ -1267,11 +1190,6 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &MCP_SERVER_LOGOUT,
     &MCP_IMPORT_LIST,
     &MCP_IMPORT_RUN,
-    &STEM_LIST,
-    &STEM_SET,
-    &STEM_REMOVE,
-    &STEM_RUN,
-    &STEM_RUN_LIST,
     &MCP_CONNECT,
     &MCP_DISCONNECT,
     &INTEGRATION_LIST,
@@ -1288,9 +1206,8 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &EVENT_SUBSCRIBE,
 ];
 
-/// The operations plasma-server answers with 404. The TUI hides or refuses
-/// what only calls these; `tests/unsupported.rs` keeps the list equal to the
-/// server's.
+/// Operations this build does not implement. The TUI hides actions that
+/// depend on them.
 pub const UNSUPPORTED: &[&str] = &[
     "session.fork",
     "session.generate",
@@ -1306,283 +1223,93 @@ pub fn supported(id: &str) -> bool {
     !UNSUPPORTED.contains(&id)
 }
 
-/// The contents of the local registration file.
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct Registration {
-    #[serde(default)]
-    pub id: Option<String>,
-    #[serde(default)]
-    pub version: Option<String>,
-    pub url: String,
-    pub pid: u32,
-    #[serde(default)]
-    pub password: Option<String>,
+fn parameter(key: &'static str, value: Option<&str>) -> Option<(&'static str, String)> {
+    value.map(|value| (key, value.to_owned()))
 }
 
-impl Registration {
-    /// Read and decode one registration file.
-    pub fn read(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| Error::Registration(format!("{}: {error}", path.display())))?;
-        toml::from_str(&text)
-            .map_err(|error| Error::Registration(format!("{}: {error}", path.display())))
-    }
-
-    /// Build an endpoint from the registration, validating its transport policy.
-    pub fn endpoint(&self, allow_plaintext: bool) -> Result<Endpoint> {
-        let mut endpoint = Endpoint::parse_with(&self.url, allow_plaintext)?;
-        if let Some(password) = &self.password {
-            endpoint = endpoint.with_password(password.clone());
-        }
-        Ok(endpoint)
-    }
+fn build_query<const N: usize>(parts: [Option<(&'static str, String)>; N]) -> Query {
+    parts.into_iter().flatten().collect()
 }
 
-/// A server endpoint plus its in-memory credential.
+type Query = Vec<(&'static str, String)>;
+
+/// The local implementation of a protocol operation. Arguments are passed as
+/// values, not encoded as a URL or written to a socket.
+pub trait Backend: Send + Sync {
+    fn call<'a>(
+        &'a self,
+        operation: &'static str,
+        params: &'a [&str],
+        query: &'a [(&str, String)],
+        body: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
+}
+
+/// Typed operations against one in-process backend.
 #[derive(Clone)]
-pub struct Endpoint {
-    url: Url,
-    password: Option<String>,
-    allow_plaintext: bool,
-}
-
-impl fmt::Debug for Endpoint {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Endpoint")
-            .field("url", &self.url.as_str())
-            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
-            .field("allow_plaintext", &self.allow_plaintext)
-            .finish()
-    }
-}
-
-impl Endpoint {
-    /// Parse a URL and enforce the transport policy.
-    pub fn parse(input: &str) -> Result<Self> {
-        Self::parse_with(input, false)
-    }
-
-    /// Parse a URL, optionally allowing plaintext outside loopback.
-    pub fn parse_with(input: &str, allow_plaintext: bool) -> Result<Self> {
-        let url =
-            Url::parse(input).map_err(|error| Error::Endpoint(format!("{input}: {error}")))?;
-        validate_transport(&url, allow_plaintext)?;
-        Ok(Self {
-            url: normalize_base(url),
-            password: None,
-            allow_plaintext,
-        })
-    }
-
-    /// Attach the password received over the stdin handshake.
-    pub fn with_password(mut self, password: impl Into<String>) -> Self {
-        self.password = Some(password.into());
-        self
-    }
-
-    /// The endpoint URL, always with a trailing slash on the base path.
-    pub fn url(&self) -> &Url {
-        &self.url
-    }
-
-    /// The `Authorization` header value, or `None` when the server has no password.
-    pub fn authorization(&self) -> Option<String> {
-        self.password
-            .as_ref()
-            .map(|password| basic_authorization(USERNAME, password))
-    }
-}
-
-/// Encode Basic credentials for the `Authorization` header.
-pub fn basic_authorization(username: &str, password: &str) -> String {
-    format!(
-        "Basic {}",
-        STANDARD.encode(format!("{username}:{password}"))
-    )
-}
-
-fn validate_transport(url: &Url, allow_plaintext: bool) -> Result<()> {
-    match url.scheme() {
-        "https" => Ok(()),
-        "http" if allow_plaintext || is_loopback(url) => Ok(()),
-        "http" => Err(Error::Endpoint(format!(
-            "{} is plaintext outside loopback; use https or --allow-plaintext",
-            url.as_str()
-        ))),
-        scheme => Err(Error::Endpoint(format!(
-            "{} uses unsupported scheme {scheme}",
-            url.as_str()
-        ))),
-    }
-}
-
-fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(Host::Ipv4(address)) => address.is_loopback(),
-        Some(Host::Ipv6(address)) => address.is_loopback(),
-        Some(Host::Domain(name)) => {
-            let name = name.trim_end_matches('.');
-            name.eq_ignore_ascii_case("localhost")
-                || name.to_ascii_lowercase().ends_with(".localhost")
-        }
-        None => false,
-    }
-}
-
-fn normalize_base(mut url: Url) -> Url {
-    if !url.path().ends_with('/') {
-        let mut path = url.path().to_string();
-        path.push('/');
-        url.set_path(&path);
-    }
-    url
-}
-
-/// Join an operation path onto an endpoint, keeping any base path prefix.
-pub(crate) fn join(base: &Url, path: &str) -> Result<Url> {
-    base.join(path.trim_start_matches('/'))
-        .map_err(|error| Error::Endpoint(format!("{}: {error}", base.as_str())))
-}
-
-/// Percent-encode one path segment.
-fn encode_segment(value: &str) -> String {
-    encode_component(value)
-}
-
-/// Fill `{parameter}` placeholders in order.
-pub(crate) fn render_path(template: &str, values: &[&str]) -> String {
-    values.iter().fold(template.to_string(), |path, value| {
-        let Some(start) = path.find('{') else {
-            return path;
-        };
-        let Some(offset) = path[start..].find('}') else {
-            return path;
-        };
-        format!(
-            "{}{}{}",
-            &path[..start],
-            encode_segment(value),
-            &path[start + offset + 1..]
-        )
-    })
-}
-
-fn build_query(parts: impl IntoIterator<Item = Option<String>>) -> Option<String> {
-    let encoded: Vec<String> = parts.into_iter().flatten().collect();
-    if encoded.is_empty() {
-        return None;
-    }
-    Some(encoded.join("&"))
-}
-
-fn parameter(key: &str, value: Option<&str>) -> Option<String> {
-    value.map(|value| format!("{key}={}", encode_component(value)))
-}
-
-/// The TUI's HTTP client for one server endpoint.
 pub struct Client {
-    http: reqwest::Client,
-    endpoint: RwLock<Endpoint>,
-    registration: Option<(PathBuf, bool)>,
-    timeout: Duration,
+    backend: Arc<dyn Backend>,
 }
 
 impl Client {
-    /// Build a client. Transport policy is validated before the HTTP stack is
-    /// constructed, so a bad endpoint fails without opening a connection.
-    pub fn new(endpoint: Endpoint) -> Result<Self> {
-        Ok(Self {
-            http: http_client()?,
-            endpoint: RwLock::new(endpoint),
-            registration: None,
-            timeout: REQUEST_TIMEOUT,
-        })
-    }
-
-    /// Follow the background server's registration file, as the event client
-    /// does. A request that cannot reach the server or is refused its
-    /// credential re-reads the file and is sent once more when the server moved.
-    pub fn with_registration(mut self, path: impl Into<PathBuf>, allow_plaintext: bool) -> Self {
-        self.registration = Some((path.into(), allow_plaintext));
-        self
-    }
-
-    /// Override the per-request deadline, for tests.
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
-    /// The endpoint this client currently talks to.
-    pub fn endpoint(&self) -> Endpoint {
-        match self.endpoint.read() {
-            Ok(endpoint) => endpoint.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
+    pub fn new(backend: impl Backend + 'static) -> Self {
+        Self {
+            backend: Arc::new(backend),
         }
     }
 
     /// `GET /api/info`.
     pub async fn server_info(&self) -> Result<ServerInfo> {
-        self.get(&SERVER_INFO, SERVER_INFO.path, None).await
+        self.get(&SERVER_INFO, &[], vec![]).await
     }
 
     /// `GET /api/config`.
     pub async fn model_selection(&self) -> Result<ModelSelection> {
-        self.get(&MODEL_SELECTION_GET, MODEL_SELECTION_GET.path, None)
-            .await
+        self.get(&MODEL_SELECTION_GET, &[], vec![]).await
     }
 
     pub async fn select_model(&self, update: &ModelSelectionUpdate) -> Result<ModelSelection> {
-        self.post(&MODEL_SELECTION_SET, MODEL_SELECTION_SET.path, update)
-            .await
+        self.post(&MODEL_SELECTION_SET, &[], update).await
     }
 
     pub async fn config(&self, location: Option<&LocationQuery>) -> Result<Vec<ConfigEntry>> {
-        self.get(&CONFIG_GET, CONFIG_GET.path, location_query(location))
-            .await
+        self.get(&CONFIG_GET, &[], location_query(location)).await
     }
 
     /// `GET /api/location`.
     pub async fn location(&self, location: Option<&LocationQuery>) -> Result<LocationInfo> {
-        self.get(&LOCATION_GET, LOCATION_GET.path, location_query(location))
-            .await
+        self.get(&LOCATION_GET, &[], location_query(location)).await
     }
 
     /// `GET /api/vcs`: the location's branch.
     pub async fn vcs(&self, location: Option<&LocationQuery>) -> Result<VcsInfo> {
-        self.get::<VcsResponse>(&VCS_GET, VCS_GET.path, location_query(location))
+        self.get::<VcsResponse>(&VCS_GET, &[], location_query(location))
             .await
             .map(|response| response.data)
     }
 
     /// `POST /api/location/reload`.
     pub async fn reload_location(&self) -> Result<()> {
-        self.post_no_body_empty(&LOCATION_RELOAD, LOCATION_RELOAD.path)
-            .await
+        self.post_no_body_empty(&LOCATION_RELOAD, &[]).await
     }
 
     /// `GET /api/session`.
     pub async fn sessions(&self, query: &SessionListQuery) -> Result<SessionPage> {
         let limit = query.limit.map(|limit| limit.to_string());
-        let encoded = build_query([
+        let query = build_query([
             parameter("limit", limit.as_deref()),
             parameter("order", query.order.map(Order::as_str)),
             parameter("archived", query.archived.then_some("true")),
             parameter("tree", query.tree.then_some("true")),
         ]);
-        self.get(&SESSION_LIST, SESSION_LIST.path, encoded).await
+        self.get(&SESSION_LIST, &[], query).await
     }
 
     /// `POST /api/session`.
     pub async fn create_session(&self, request: &SessionCreateRequest) -> Result<SessionInfo> {
-        self.post::<SessionCreateRequest, DataEnvelope<SessionInfo>>(
-            &SESSION_CREATE,
-            SESSION_CREATE.path,
-            request,
-        )
-        .await
-        .map(|envelope| envelope.data)
+        self.post::<SessionCreateRequest, DataEnvelope<SessionInfo>>(&SESSION_CREATE, &[], request)
+            .await
+            .map(|envelope| envelope.data)
     }
 
     /// `GET /api/session/active`: the sessions with execution in flight on
@@ -1590,8 +1317,8 @@ impl Client {
     pub async fn active_sessions(&self) -> Result<Vec<String>> {
         self.get::<DataEnvelope<std::collections::BTreeMap<String, Value>>>(
             &SESSION_ACTIVE,
-            SESSION_ACTIVE.path,
-            None,
+            &[],
+            vec![],
         )
         .await
         .map(|envelope| envelope.data.into_keys().collect())
@@ -1599,8 +1326,8 @@ impl Client {
 
     /// `GET /api/session/:sessionID`.
     pub async fn session(&self, session_id: &str) -> Result<SessionInfo> {
-        let path = render_path(SESSION_GET.path, &[session_id]);
-        self.get::<DataEnvelope<SessionInfo>>(&SESSION_GET, &path, None)
+        let params = [session_id];
+        self.get::<DataEnvelope<SessionInfo>>(&SESSION_GET, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
@@ -1611,28 +1338,28 @@ impl Client {
         session_id: &str,
         query: &MessageListQuery,
     ) -> Result<MessagePage> {
-        let path = render_path(SESSION_MESSAGES.path, &[session_id]);
+        let params = [session_id];
         let limit = query.limit.map(|limit| limit.to_string());
-        let encoded = build_query([
+        let query = build_query([
             parameter("limit", limit.as_deref()),
             parameter("order", query.order.map(Order::as_str)),
             parameter("cursor", query.cursor.as_deref()),
         ]);
-        self.get(&SESSION_MESSAGES, &path, encoded).await
+        self.get(&SESSION_MESSAGES, &params, query).await
     }
 
     /// `POST /api/session/:sessionID/prompt`.
     pub async fn prompt(&self, session_id: &str, request: &PromptRequest) -> Result<InboxUser> {
-        let path = render_path(SESSION_PROMPT.path, &[session_id]);
-        self.post::<PromptRequest, DataEnvelope<InboxUser>>(&SESSION_PROMPT, &path, request)
+        let params = [session_id];
+        self.post::<PromptRequest, DataEnvelope<InboxUser>>(&SESSION_PROMPT, &params, request)
             .await
             .map(|envelope| envelope.data)
     }
 
     /// `POST /api/session/:sessionID/command`.
     pub async fn command(&self, session_id: &str, request: &CommandRequest) -> Result<()> {
-        let path = render_path(SESSION_COMMAND.path, &[session_id]);
-        self.post_empty(&SESSION_COMMAND, &path, request).await
+        let params = [session_id];
+        self.post_empty(&SESSION_COMMAND, &params, request).await
     }
 
     /// `POST /api/session/:sessionID/shell`.
@@ -1648,29 +1375,21 @@ impl Client {
         command: &str,
         background: bool,
     ) -> Result<()> {
-        let path = render_path(SESSION_SHELL.path, &[session_id]);
-        let response = self
-            .send_within(
-                &SESSION_SHELL,
-                &path,
-                None,
-                Some(&if background {
-                    ShellRequest::Background {
-                        background_command: command,
-                    }
-                } else {
-                    ShellRequest::Foreground { command }
-                }),
-                None,
-            )
-            .await?;
-        decode_empty(response).await
+        let params = [session_id];
+        let request = if background {
+            ShellRequest::Background {
+                background_command: command,
+            }
+        } else {
+            ShellRequest::Foreground { command }
+        };
+        self.post_empty(&SESSION_SHELL, &params, &request).await
     }
 
     /// `POST /api/session/:sessionID/model`.
     pub async fn switch_model(&self, session_id: &str, model: &ModelRef) -> Result<()> {
-        let path = render_path(SESSION_MODEL.path, &[session_id]);
-        self.post_empty(&SESSION_MODEL, &path, &ModelBody { model })
+        let params = [session_id];
+        self.post_empty(&SESSION_MODEL, &params, &ModelBody { model })
             .await
     }
 
@@ -1688,7 +1407,7 @@ impl Client {
     ) -> Result<Option<MermaidDiagram>> {
         self.post::<MermaidRequest<'_>, DataEnvelope<Option<MermaidDiagram>>>(
             &MERMAID_RENDER,
-            MERMAID_RENDER.path,
+            &[],
             &MermaidRequest {
                 source,
                 width,
@@ -1704,29 +1423,29 @@ impl Client {
         session_id: &str,
         request_id: &str,
     ) -> Result<Option<crate::InputReceipt>> {
-        let path = render_path(SESSION_INPUT.path, &[session_id, request_id]);
-        self.get::<DataEnvelope<Option<crate::InputReceipt>>>(&SESSION_INPUT, &path, None)
+        let params = [session_id, request_id];
+        self.get::<DataEnvelope<Option<crate::InputReceipt>>>(&SESSION_INPUT, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
 
     /// `POST /api/session/:sessionID/interrupt`.
     pub async fn interrupt(&self, session_id: &str) -> Result<InterruptResponse> {
-        let path = render_path(SESSION_INTERRUPT.path, &[session_id]);
-        self.post_no_body(&SESSION_INTERRUPT, &path).await
+        let params = [session_id];
+        self.post_no_body(&SESSION_INTERRUPT, &params).await
     }
 
     /// `POST /api/session/:sessionID/background`: move the session's running
     /// foreground tools into background observation. Idle is a no-op.
     pub async fn background(&self, session_id: &str) -> Result<()> {
-        let path = render_path(SESSION_BACKGROUND.path, &[session_id]);
-        self.post_no_body_empty(&SESSION_BACKGROUND, &path).await
+        let params = [session_id];
+        self.post_no_body_empty(&SESSION_BACKGROUND, &params).await
     }
 
     /// `GET /api/session/:sessionID/permission`.
     pub async fn permissions(&self, session_id: &str) -> Result<Vec<PermissionRequest>> {
-        let path = render_path(SESSION_PERMISSIONS.path, &[session_id]);
-        self.get::<DataEnvelope<Vec<PermissionRequest>>>(&SESSION_PERMISSIONS, &path, None)
+        let params = [session_id];
+        self.get::<DataEnvelope<Vec<PermissionRequest>>>(&SESSION_PERMISSIONS, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
@@ -1739,19 +1458,19 @@ impl Client {
         reply: PermissionReply,
         message: Option<&str>,
     ) -> Result<()> {
-        let path = render_path(SESSION_PERMISSION_REPLY.path, &[session_id, request_id]);
+        let params = [session_id, request_id];
         let body = PermissionReplyBody {
             decision: reply,
             message,
         };
-        self.post_empty(&SESSION_PERMISSION_REPLY, &path, &body)
+        self.post_empty(&SESSION_PERMISSION_REPLY, &params, &body)
             .await
     }
 
     /// `GET /api/session/:sessionID/form`.
     pub async fn forms(&self, session_id: &str) -> Result<Vec<FormInfo>> {
-        let path = render_path(SESSION_FORMS.path, &[session_id]);
-        self.get::<DataEnvelope<Vec<FormInfo>>>(&SESSION_FORMS, &path, None)
+        let params = [session_id];
+        self.get::<DataEnvelope<Vec<FormInfo>>>(&SESSION_FORMS, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
@@ -1763,72 +1482,60 @@ impl Client {
         form_id: &str,
         answer: FormAnswer,
     ) -> Result<()> {
-        let path = render_path(SESSION_FORM_REPLY.path, &[session_id, form_id]);
-        self.post_empty(&SESSION_FORM_REPLY, &path, &FormAnswerBody { answer })
+        let params = [session_id, form_id];
+        self.post_empty(&SESSION_FORM_REPLY, &params, &FormAnswerBody { answer })
             .await
     }
 
     /// `DELETE /api/session/:sessionID/form/:formID`.
     pub async fn cancel_form(&self, session_id: &str, form_id: &str) -> Result<()> {
-        let path = render_path(SESSION_FORM_CANCEL.path, &[session_id, form_id]);
-        self.delete_empty(&SESSION_FORM_CANCEL, &path).await
+        let params = [session_id, form_id];
+        self.delete_empty(&SESSION_FORM_CANCEL, &params).await
     }
 
     pub async fn questions(&self) -> Result<Vec<FormInfo>> {
-        self.get::<DataEnvelope<Vec<FormInfo>>>(&QUESTION_LIST, QUESTION_LIST.path, None)
+        self.get::<DataEnvelope<Vec<FormInfo>>>(&QUESTION_LIST, &[], vec![])
             .await
             .map(|envelope| envelope.data)
     }
 
     pub async fn reply_question(&self, question_id: &str, answer: FormAnswer) -> Result<()> {
-        let path = render_path(QUESTION_REPLY.path, &[question_id]);
-        self.post_empty(&QUESTION_REPLY, &path, &FormAnswerBody { answer })
+        let params = [question_id];
+        self.post_empty(&QUESTION_REPLY, &params, &FormAnswerBody { answer })
             .await
     }
 
     pub async fn cancel_question(&self, question_id: &str) -> Result<()> {
-        let path = render_path(QUESTION_CANCEL.path, &[question_id]);
-        self.delete_empty(&QUESTION_CANCEL, &path).await
+        let params = [question_id];
+        self.delete_empty(&QUESTION_CANCEL, &params).await
     }
 
     /// `GET /api/command`.
     pub async fn commands(&self, location: Option<&LocationQuery>) -> Result<Vec<CommandInfo>> {
-        self.get::<LocationList<CommandInfo>>(
-            &COMMAND_LIST,
-            COMMAND_LIST.path,
-            location_query(location),
-        )
-        .await
-        .map(|list| list.data)
+        self.get::<LocationList<CommandInfo>>(&COMMAND_LIST, &[], location_query(location))
+            .await
+            .map(|list| list.data)
     }
 
     /// `GET /api/reference`.
     pub async fn references(&self, location: Option<&LocationQuery>) -> Result<Vec<ReferenceInfo>> {
-        self.get::<LocationList<ReferenceInfo>>(
-            &REFERENCE_LIST,
-            REFERENCE_LIST.path,
-            location_query(location),
-        )
-        .await
-        .map(|list| list.data)
+        self.get::<LocationList<ReferenceInfo>>(&REFERENCE_LIST, &[], location_query(location))
+            .await
+            .map(|list| list.data)
     }
 
     /// `GET /api/model`.
     pub async fn models(&self, location: Option<&LocationQuery>) -> Result<Vec<ModelInfo>> {
-        self.get::<LocationList<ModelInfo>>(&MODEL_LIST, MODEL_LIST.path, location_query(location))
+        self.get::<LocationList<ModelInfo>>(&MODEL_LIST, &[], location_query(location))
             .await
             .map(|list| list.data)
     }
 
     /// `GET /api/aclp/server`.
     pub async fn aclp(&self, location: Option<&LocationQuery>) -> Result<Vec<AclpInfo>> {
-        self.get::<DataEnvelope<Vec<AclpInfo>>>(
-            &ACLP_LIST,
-            ACLP_LIST.path,
-            location_query(location),
-        )
-        .await
-        .map(|e| e.data)
+        self.get::<DataEnvelope<Vec<AclpInfo>>>(&ACLP_LIST, &[], location_query(location))
+            .await
+            .map(|e| e.data)
     }
 
     /// `PATCH /api/aclp/server/:name`: enable or disable one server.
@@ -1838,19 +1545,17 @@ impl Client {
         enabled: bool,
         location: Option<&LocationQuery>,
     ) -> Result<AclpInfo> {
-        let path = render_path(ACLP_SET.path, &[name]);
+        let params = [name];
         let query = location_query(location);
         let response = self
             .send(
                 &ACLP_SET,
-                &path,
+                &params,
                 query,
                 Some(&serde_json::json!({ "enabled": enabled })),
             )
             .await?;
-        decode_json::<DataEnvelope<AclpInfo>>(response)
-            .await
-            .map(|e| e.data)
+        decode_json::<DataEnvelope<AclpInfo>>(response).map(|e| e.data)
     }
 
     /// `POST /api/aclp/server/:name/test`.
@@ -1859,13 +1564,11 @@ impl Client {
         name: &str,
         location: Option<&LocationQuery>,
     ) -> Result<AclpProbe> {
-        let path = render_path(ACLP_TEST.path, &[name]);
+        let params = [name];
         let response = self
-            .send::<Value>(&ACLP_TEST, &path, location_query(location), None)
+            .send::<Value>(&ACLP_TEST, &params, location_query(location), None)
             .await?;
-        decode_json::<DataEnvelope<AclpProbe>>(response)
-            .await
-            .map(|e| e.data)
+        decode_json::<DataEnvelope<AclpProbe>>(response).map(|e| e.data)
     }
 
     /// `POST /api/aclp/server`: add a server and run it now.
@@ -1875,25 +1578,19 @@ impl Client {
         location: Option<&LocationQuery>,
     ) -> Result<AclpInfo> {
         let response = self
-            .send(
-                &ACLP_ADD,
-                ACLP_ADD.path,
-                location_query(location),
-                Some(draft),
-            )
+            .send(&ACLP_ADD, &[], location_query(location), Some(draft))
             .await?;
-        decode_json::<DataEnvelope<AclpInfo>>(response)
-            .await
-            .map(|e| e.data)
+        decode_json::<DataEnvelope<AclpInfo>>(response).map(|e| e.data)
     }
 
     /// `DELETE /api/aclp/server/:name`.
     pub async fn aclp_remove(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
-        let path = render_path(ACLP_REMOVE.path, &[name]);
+        let params = [name];
         let response = self
-            .send::<Value>(&ACLP_REMOVE, &path, location_query(location), None)
+            .send::<Value>(&ACLP_REMOVE, &params, location_query(location), None)
             .await?;
-        decode_empty(response).await
+        drop(response);
+        Ok(())
     }
 
     /// `GET /api/mcp/server/:name`: how a server is configured, secrets as references.
@@ -1902,8 +1599,8 @@ impl Client {
         name: &str,
         location: Option<&LocationQuery>,
     ) -> Result<McpConfig> {
-        let path = render_path(MCP_SERVER_GET.path, &[name]);
-        self.get::<DataEnvelope<McpConfig>>(&MCP_SERVER_GET, &path, location_query(location))
+        let params = [name];
+        self.get::<DataEnvelope<McpConfig>>(&MCP_SERVER_GET, &params, location_query(location))
             .await
             .map(|e| e.data)
     }
@@ -1915,27 +1612,26 @@ impl Client {
         draft: &McpDraft,
         location: Option<&LocationQuery>,
     ) -> Result<McpSaved> {
-        let path = render_path(MCP_SERVER_SET.path, &[name]);
+        let params = [name];
         let response = self
             .send(
                 &MCP_SERVER_SET,
-                &path,
+                &params,
                 location_query(location),
                 Some(draft),
             )
             .await?;
-        decode_json::<DataEnvelope<McpSaved>>(response)
-            .await
-            .map(|e| e.data)
+        decode_json::<DataEnvelope<McpSaved>>(response).map(|e| e.data)
     }
 
     /// `DELETE /api/mcp/server/:name`.
     pub async fn mcp_remove(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
-        let path = render_path(MCP_SERVER_REMOVE.path, &[name]);
+        let params = [name];
         let response = self
-            .send::<Value>(&MCP_SERVER_REMOVE, &path, location_query(location), None)
+            .send::<Value>(&MCP_SERVER_REMOVE, &params, location_query(location), None)
             .await?;
-        decode_empty(response).await
+        drop(response);
+        Ok(())
     }
 
     /// `POST /api/mcp/server/:name/login`: the URL to open to log in.
@@ -1944,85 +1640,21 @@ impl Client {
         name: &str,
         location: Option<&LocationQuery>,
     ) -> Result<McpLogin> {
-        let path = render_path(MCP_SERVER_LOGIN.path, &[name]);
+        let params = [name];
         let response = self
-            .send::<Value>(&MCP_SERVER_LOGIN, &path, location_query(location), None)
+            .send::<Value>(&MCP_SERVER_LOGIN, &params, location_query(location), None)
             .await?;
-        decode_json::<DataEnvelope<McpLogin>>(response)
-            .await
-            .map(|e| e.data)
+        decode_json::<DataEnvelope<McpLogin>>(response).map(|e| e.data)
     }
 
     /// `POST /api/mcp/server/:name/logout`.
     pub async fn mcp_logout(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
-        let path = render_path(MCP_SERVER_LOGOUT.path, &[name]);
+        let params = [name];
         let response = self
-            .send::<Value>(&MCP_SERVER_LOGOUT, &path, location_query(location), None)
+            .send::<Value>(&MCP_SERVER_LOGOUT, &params, location_query(location), None)
             .await?;
-        decode_empty(response).await
-    }
-
-    /// `GET /api/stem`.
-    pub async fn stems(&self, location: Option<&LocationQuery>) -> Result<Vec<StemInfo>> {
-        self.get::<DataEnvelope<Vec<StemInfo>>>(
-            &STEM_LIST,
-            STEM_LIST.path,
-            location_query(location),
-        )
-        .await
-        .map(|e| e.data)
-    }
-
-    /// `POST /api/stem/:name`: pause or resume by writing `enabled` to its file.
-    pub async fn stem_set(
-        &self,
-        name: &str,
-        patch: &StemPatch,
-        location: Option<&LocationQuery>,
-    ) -> Result<StemInfo> {
-        let path = render_path(STEM_SET.path, &[name]);
-        let response = self
-            .send(&STEM_SET, &path, location_query(location), Some(patch))
-            .await?;
-        decode_json::<DataEnvelope<StemInfo>>(response)
-            .await
-            .map(|e| e.data)
-    }
-
-    /// `DELETE /api/stem/:name`: removes its file and memory.
-    pub async fn stem_remove(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
-        let path = render_path(STEM_REMOVE.path, &[name]);
-        let response = self
-            .send::<Value>(&STEM_REMOVE, &path, location_query(location), None)
-            .await?;
-        decode_empty(response).await
-    }
-
-    /// `POST /api/stem/:name/run`: one manual run, as a session.
-    pub async fn stem_run(
-        &self,
-        name: &str,
-        location: Option<&LocationQuery>,
-    ) -> Result<StemStarted> {
-        let path = render_path(STEM_RUN.path, &[name]);
-        let response = self
-            .send::<Value>(&STEM_RUN, &path, location_query(location), None)
-            .await?;
-        decode_json::<DataEnvelope<StemStarted>>(response)
-            .await
-            .map(|e| e.data)
-    }
-
-    /// `GET /api/stem/:name/run`: its latest runs, newest first.
-    pub async fn stem_runs(
-        &self,
-        name: &str,
-        location: Option<&LocationQuery>,
-    ) -> Result<Vec<StemRun>> {
-        let path = render_path(STEM_RUN_LIST.path, &[name]);
-        self.get::<DataEnvelope<Vec<StemRun>>>(&STEM_RUN_LIST, &path, location_query(location))
-            .await
-            .map(|e| e.data)
+        drop(response);
+        Ok(())
     }
 
     /// `GET /api/mcp/import`: servers other harnesses configure.
@@ -2030,13 +1662,9 @@ impl Client {
         &self,
         location: Option<&LocationQuery>,
     ) -> Result<Vec<McpCandidate>> {
-        self.get::<DataEnvelope<Vec<McpCandidate>>>(
-            &MCP_IMPORT_LIST,
-            MCP_IMPORT_LIST.path,
-            location_query(location),
-        )
-        .await
-        .map(|e| e.data)
+        self.get::<DataEnvelope<Vec<McpCandidate>>>(&MCP_IMPORT_LIST, &[], location_query(location))
+            .await
+            .map(|e| e.data)
     }
 
     /// `POST /api/mcp/import`: import the named candidates.
@@ -2047,49 +1675,42 @@ impl Client {
     ) -> Result<Vec<McpImported>> {
         let body = serde_json::json!({ "ids": ids });
         let response = self
-            .send(
-                &MCP_IMPORT_RUN,
-                MCP_IMPORT_RUN.path,
-                location_query(location),
-                Some(&body),
-            )
+            .send(&MCP_IMPORT_RUN, &[], location_query(location), Some(&body))
             .await?;
-        decode_json::<DataEnvelope<Vec<McpImported>>>(response)
-            .await
-            .map(|e| e.data)
+        decode_json::<DataEnvelope<Vec<McpImported>>>(response).map(|e| e.data)
     }
 
     /// `GET /api/agent`.
     pub async fn agents(&self, location: Option<&LocationQuery>) -> Result<Vec<AgentInfo>> {
-        self.get::<LocationList<AgentInfo>>(&AGENT_LIST, AGENT_LIST.path, location_query(location))
+        self.get::<LocationList<AgentInfo>>(&AGENT_LIST, &[], location_query(location))
             .await
             .map(|list| list.data)
     }
 
     /// `GET /api/session/:sessionID/task`.
     pub async fn tasks(&self, session_id: &str) -> Result<Vec<TaskInfo>> {
-        let path = render_path(TASK_LIST.path, &[session_id]);
-        self.get::<DataEnvelope<Vec<TaskInfo>>>(&TASK_LIST, &path, None)
+        let params = [session_id];
+        self.get::<DataEnvelope<Vec<TaskInfo>>>(&TASK_LIST, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
 
     /// `GET /api/task/:taskID`.
     pub async fn task(&self, task_id: &str) -> Result<TaskInfo> {
-        let path = render_path(TASK_GET.path, &[task_id]);
-        self.get(&TASK_GET, &path, None).await
+        let params = [task_id];
+        self.get(&TASK_GET, &params, vec![]).await
     }
 
     /// `POST /api/task/:taskID/cancel`.
     pub async fn cancel_task(&self, task_id: &str) -> Result<TaskInfo> {
-        let path = render_path(TASK_CANCEL.path, &[task_id]);
-        self.post_no_body(&TASK_CANCEL, &path).await
+        let params = [task_id];
+        self.post_no_body(&TASK_CANCEL, &params).await
     }
 
     /// `POST /api/task/:taskID/restart`.
     pub async fn restart_task(&self, task_id: &str) -> Result<TaskInfo> {
-        let path = render_path(TASK_RESTART.path, &[task_id]);
-        self.post_no_body(&TASK_RESTART, &path).await
+        let params = [task_id];
+        self.post_no_body(&TASK_RESTART, &params).await
     }
 
     /// `GET /api/fs/find`: ranked paths under the location matching `query`,
@@ -2101,47 +1722,44 @@ impl Client {
         location: Option<&LocationQuery>,
     ) -> Result<LocationList<FileEntry>> {
         let limit = limit.to_string();
-        let encoded = build_query([
-            location_query(location),
+        let query = build_query([
+            location_parameter(location),
             parameter("query", Some(query)),
             parameter("limit", Some(&limit)),
         ]);
-        self.get(&FS_FIND, FS_FIND.path, encoded).await
+        self.get(&FS_FIND, &[], query).await
     }
 
     /// `GET /api/vcs/status`.
     pub async fn vcs_status(&self, location: Option<&LocationQuery>) -> Result<Vec<VcsFileStatus>> {
-        self.get::<LocationList<VcsFileStatus>>(
-            &VCS_STATUS,
-            VCS_STATUS.path,
-            location_query(location),
-        )
-        .await
-        .map(|list| list.data)
+        self.get::<LocationList<VcsFileStatus>>(&VCS_STATUS, &[], location_query(location))
+            .await
+            .map(|list| list.data)
     }
 
     /// `PATCH /api/session/:sessionID`: set the title, the metadata, or both.
     /// An empty title asks the server to generate one.
     pub async fn update_session(&self, session_id: &str, update: &SessionUpdate) -> Result<()> {
-        let path = render_path(SESSION_UPDATE.path, &[session_id]);
+        let params = [session_id];
         let response = self
-            .send(&SESSION_UPDATE, &path, None, Some(update))
+            .send(&SESSION_UPDATE, &params, vec![], Some(update))
             .await?;
-        decode_empty(response).await
+        drop(response);
+        Ok(())
     }
 
     /// `POST /api/session/:sessionID/move`: move the session to `directory`,
     /// which the server resolves against the session's directory.
     pub async fn move_session(&self, session_id: &str, directory: &str) -> Result<()> {
-        let path = render_path(SESSION_MOVE.path, &[session_id]);
-        self.post_empty(&SESSION_MOVE, &path, &MoveBody { directory })
+        let params = [session_id];
+        self.post_empty(&SESSION_MOVE, &params, &MoveBody { directory })
             .await
     }
 
     /// `POST /api/session/:sessionID/synthetic`: admit a synthetic message.
     pub async fn synthetic(&self, session_id: &str, request: &SyntheticRequest) -> Result<()> {
-        let path = render_path(SESSION_SYNTHETIC.path, &[session_id]);
-        self.post::<SyntheticRequest, Value>(&SESSION_SYNTHETIC, &path, request)
+        let params = [session_id];
+        self.post::<SyntheticRequest, Value>(&SESSION_SYNTHETIC, &params, request)
             .await
             .map(|_| ())
     }
@@ -2149,16 +1767,20 @@ impl Client {
     /// `POST /api/session/:sessionID/fork`: copy the whole history into a new
     /// session.
     pub async fn fork_session(&self, session_id: &str) -> Result<SessionInfo> {
-        let path = render_path(SESSION_FORK.path, &[session_id]);
-        self.post::<Value, DataEnvelope<SessionInfo>>(&SESSION_FORK, &path, &serde_json::json!({}))
-            .await
-            .map(|envelope| envelope.data)
+        let params = [session_id];
+        self.post::<Value, DataEnvelope<SessionInfo>>(
+            &SESSION_FORK,
+            &params,
+            &serde_json::json!({}),
+        )
+        .await
+        .map(|envelope| envelope.data)
     }
 
     /// `POST /api/session/:sessionID/compact`.
     pub async fn compact(&self, session_id: &str) -> Result<()> {
-        let path = render_path(SESSION_COMPACT.path, &[session_id]);
-        self.post::<Value, Value>(&SESSION_COMPACT, &path, &serde_json::json!({}))
+        let params = [session_id];
+        self.post::<Value, Value>(&SESSION_COMPACT, &params, &serde_json::json!({}))
             .await
             .map(|_| ())
     }
@@ -2166,10 +1788,10 @@ impl Client {
     /// `POST /api/session/:sessionID/generate`: answer from the session's
     /// context without adding to it.
     pub async fn generate(&self, session_id: &str, prompt: &str) -> Result<GenerateAnswer> {
-        let path = render_path(SESSION_GENERATE.path, &[session_id]);
+        let params = [session_id];
         self.post::<GenerateBody<'_>, DataEnvelope<GenerateAnswer>>(
             &SESSION_GENERATE,
-            &path,
+            &params,
             &GenerateBody { prompt },
         )
         .await
@@ -2178,55 +1800,59 @@ impl Client {
 
     /// `POST /api/session/:sessionID/retry`.
     pub async fn retry(&self, session_id: &str) -> Result<RetryResponse> {
-        let path = render_path(SESSION_RETRY.path, &[session_id]);
-        self.post_no_body(&SESSION_RETRY, &path).await
+        let params = [session_id];
+        self.post_no_body(&SESSION_RETRY, &params).await
     }
 
     /// `POST /api/session/:sessionID/revert/stage`.
     pub async fn revert_stage(&self, session_id: &str, message_id: &str) -> Result<()> {
-        let path = render_path(SESSION_REVERT_STAGE.path, &[session_id]);
-        self.post::<RevertBody<'_>, Value>(&SESSION_REVERT_STAGE, &path, &RevertBody { message_id })
-            .await
-            .map(|_| ())
+        let params = [session_id];
+        self.post::<RevertBody<'_>, Value>(
+            &SESSION_REVERT_STAGE,
+            &params,
+            &RevertBody { message_id },
+        )
+        .await
+        .map(|_| ())
     }
 
     /// `DELETE /api/session/:sessionID/revert`.
     pub async fn revert_clear(&self, session_id: &str) -> Result<()> {
-        let path = render_path(SESSION_REVERT_CLEAR.path, &[session_id]);
-        self.delete_empty(&SESSION_REVERT_CLEAR, &path).await
+        let params = [session_id];
+        self.delete_empty(&SESSION_REVERT_CLEAR, &params).await
     }
 
     /// `DELETE /api/session/:sessionID/inbox/:inboxID`.
     pub async fn cancel_inbox(&self, session_id: &str, inbox_id: &str) -> Result<()> {
-        let path = render_path(SESSION_INBOX_CANCEL.path, &[session_id, inbox_id]);
-        self.delete_empty(&SESSION_INBOX_CANCEL, &path).await
+        let params = [session_id, inbox_id];
+        self.delete_empty(&SESSION_INBOX_CANCEL, &params).await
     }
 
     /// `POST /api/experimental/session/:sessionID/wait`: return once the
     /// session is idle.
     pub async fn wait_idle(&self, session_id: &str) -> Result<()> {
-        let path = render_path(SESSION_WAIT.path, &[session_id]);
-        self.post_no_body_empty(&SESSION_WAIT, &path).await
+        let params = [session_id];
+        self.post_no_body_empty(&SESSION_WAIT, &params).await
     }
 
     /// `GET /api/experimental/session/:sessionID/export`.
     pub async fn export_session(&self, session_id: &str) -> Result<SessionExport> {
-        let path = render_path(SESSION_EXPORT.path, &[session_id]);
-        self.get::<DataEnvelope<SessionExport>>(&SESSION_EXPORT, &path, None)
+        let params = [session_id];
+        self.get::<DataEnvelope<SessionExport>>(&SESSION_EXPORT, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
 
     /// `GET /api/skill`.
     pub async fn skills(&self, location: Option<&LocationQuery>) -> Result<Vec<SkillInfo>> {
-        self.get::<LocationList<SkillInfo>>(&SKILL_LIST, SKILL_LIST.path, location_query(location))
+        self.get::<LocationList<SkillInfo>>(&SKILL_LIST, &[], location_query(location))
             .await
             .map(|list| list.data)
     }
 
     /// `GET /api/skill/settings`.
     pub async fn skill_settings(&self) -> Result<SkillSettings> {
-        self.get::<DataEnvelope<SkillSettings>>(&SKILL_SETTINGS_GET, SKILL_SETTINGS_GET.path, None)
+        self.get::<DataEnvelope<SkillSettings>>(&SKILL_SETTINGS_GET, &[], vec![])
             .await
             .map(|e| e.data)
     }
@@ -2235,16 +1861,9 @@ impl Client {
     /// applied at once.
     pub async fn set_skill_settings(&self, patch: &SkillSettingsPatch) -> Result<SkillSettings> {
         let response = self
-            .send(
-                &SKILL_SETTINGS_SET,
-                SKILL_SETTINGS_SET.path,
-                None,
-                Some(patch),
-            )
+            .send(&SKILL_SETTINGS_SET, &[], vec![], Some(patch))
             .await?;
-        decode_json::<DataEnvelope<SkillSettings>>(response)
-            .await
-            .map(|e| e.data)
+        decode_json::<DataEnvelope<SkillSettings>>(response).map(|e| e.data)
     }
 
     /// `POST /api/compaction/settings`: `[compaction] at` is written to
@@ -2253,19 +1872,17 @@ impl Client {
         let response = self
             .send(
                 &COMPACTION_SETTINGS_SET,
-                COMPACTION_SETTINGS_SET.path,
-                None,
+                &[],
+                vec![],
                 Some(&serde_json::json!({ "at": at })),
             )
             .await?;
-        decode_json::<DataEnvelope<CompactionSettings>>(response)
-            .await
-            .map(|e| e.data)
+        decode_json::<DataEnvelope<CompactionSettings>>(response).map(|e| e.data)
     }
 
     /// `GET /api/mcp`.
     pub async fn mcp_servers(&self, location: Option<&LocationQuery>) -> Result<Vec<McpServer>> {
-        self.get::<LocationList<McpServer>>(&MCP_LIST, MCP_LIST.path, location_query(location))
+        self.get::<LocationList<McpServer>>(&MCP_LIST, &[], location_query(location))
             .await
             .map(|list| list.data)
     }
@@ -2282,11 +1899,12 @@ impl Client {
         } else {
             &MCP_DISCONNECT
         };
-        let path = render_path(spec.path, &[server]);
+        let params = [server];
         let response = self
-            .send::<Value>(spec, &path, location_query(location), None)
+            .send::<Value>(spec, &params, location_query(location), None)
             .await?;
-        decode_empty(response).await
+        drop(response);
+        Ok(())
     }
 
     /// `GET /api/integration`.
@@ -2294,13 +1912,9 @@ impl Client {
         &self,
         location: Option<&LocationQuery>,
     ) -> Result<Vec<IntegrationInfo>> {
-        self.get::<LocationList<IntegrationInfo>>(
-            &INTEGRATION_LIST,
-            INTEGRATION_LIST.path,
-            location_query(location),
-        )
-        .await
-        .map(|list| list.data)
+        self.get::<LocationList<IntegrationInfo>>(&INTEGRATION_LIST, &[], location_query(location))
+            .await
+            .map(|list| list.data)
     }
 
     /// `POST /api/integration/:integrationID/connect/key`.
@@ -2310,16 +1924,17 @@ impl Client {
         integration: &str,
         key: &str,
     ) -> Result<()> {
-        let path = render_path(INTEGRATION_KEY.path, &[integration]);
+        let params = [integration];
         let response = self
             .send(
                 &INTEGRATION_KEY,
-                &path,
+                &params,
                 location_query(location),
                 Some(&KeyBody { key }),
             )
             .await?;
-        decode_empty(response).await
+        drop(response);
+        Ok(())
     }
 
     /// `POST /api/integration/:integrationID/connect/custom`: install an
@@ -2331,16 +1946,17 @@ impl Client {
         base_url: &str,
         key: Option<&str>,
     ) -> Result<()> {
-        let path = render_path(INTEGRATION_CUSTOM.path, &[integration]);
+        let params = [integration];
         let response = self
             .send(
                 &INTEGRATION_CUSTOM,
-                &path,
+                &params,
                 location_query(location),
                 Some(&CustomBody { base_url, key }),
             )
             .await?;
-        decode_empty(response).await
+        drop(response);
+        Ok(())
     }
 
     /// `POST /api/integration/:integrationID/connect/oauth`.
@@ -2350,18 +1966,16 @@ impl Client {
         integration: &str,
         method: &str,
     ) -> Result<OAuthAttempt> {
-        let path = render_path(INTEGRATION_OAUTH.path, &[integration]);
+        let params = [integration];
         let response = self
             .send(
                 &INTEGRATION_OAUTH,
-                &path,
+                &params,
                 location_query(location),
                 Some(&MethodBody { method_id: method }),
             )
             .await?;
-        decode_json::<DataEnvelope<OAuthAttempt>>(response)
-            .await
-            .map(|envelope| envelope.data)
+        decode_json::<DataEnvelope<OAuthAttempt>>(response).map(|envelope| envelope.data)
     }
 
     /// `GET /api/integration/:integrationID/connect/oauth/:attemptID`.
@@ -2371,10 +1985,10 @@ impl Client {
         integration: &str,
         attempt: &str,
     ) -> Result<AttemptStatus> {
-        let path = render_path(INTEGRATION_OAUTH_STATUS.path, &[integration, attempt]);
+        let params = [integration, attempt];
         self.get::<DataEnvelope<AttemptStatus>>(
             &INTEGRATION_OAUTH_STATUS,
-            &path,
+            &params,
             location_query(location),
         )
         .await
@@ -2389,16 +2003,17 @@ impl Client {
         attempt: &str,
         code: Option<&str>,
     ) -> Result<()> {
-        let path = render_path(INTEGRATION_OAUTH_COMPLETE.path, &[integration, attempt]);
+        let params = [integration, attempt];
         let response = self
             .send(
                 &INTEGRATION_OAUTH_COMPLETE,
-                &path,
+                &params,
                 location_query(location),
                 Some(&CodeBody { code }),
             )
             .await?;
-        decode_empty(response).await
+        drop(response);
+        Ok(())
     }
 
     /// `POST /api/integration/:integrationID/connect/command`.
@@ -2408,18 +2023,16 @@ impl Client {
         integration: &str,
         method: &str,
     ) -> Result<CommandAttempt> {
-        let path = render_path(INTEGRATION_COMMAND.path, &[integration]);
+        let params = [integration];
         let response = self
             .send(
                 &INTEGRATION_COMMAND,
-                &path,
+                &params,
                 location_query(location),
                 Some(&MethodBody { method_id: method }),
             )
             .await?;
-        decode_json::<DataEnvelope<CommandAttempt>>(response)
-            .await
-            .map(|envelope| envelope.data)
+        decode_json::<DataEnvelope<CommandAttempt>>(response).map(|envelope| envelope.data)
     }
 
     /// `GET /api/integration/:integrationID/connect/command/:attemptID`.
@@ -2429,10 +2042,10 @@ impl Client {
         integration: &str,
         attempt: &str,
     ) -> Result<AttemptStatus> {
-        let path = render_path(INTEGRATION_COMMAND_STATUS.path, &[integration, attempt]);
+        let params = [integration, attempt];
         self.get::<DataEnvelope<AttemptStatus>>(
             &INTEGRATION_COMMAND_STATUS,
-            &path,
+            &params,
             location_query(location),
         )
         .await
@@ -2441,24 +2054,24 @@ impl Client {
 
     /// `GET /api/session/:sessionID/context/breakdown`.
     pub async fn context_breakdown(&self, session_id: &str) -> Result<ContextBreakdown> {
-        let path = render_path(SESSION_CONTEXT.path, &[session_id]);
-        self.get::<DataEnvelope<ContextBreakdown>>(&SESSION_CONTEXT, &path, None)
+        let params = [session_id];
+        self.get::<DataEnvelope<ContextBreakdown>>(&SESSION_CONTEXT, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
 
     /// `GET /api/session/:sessionID/tools`.
     pub async fn session_tools(&self, session_id: &str) -> Result<ToolsInfo> {
-        let path = render_path(SESSION_TOOLS.path, &[session_id]);
-        self.get::<DataEnvelope<ToolsInfo>>(&SESSION_TOOLS, &path, None)
+        let params = [session_id];
+        self.get::<DataEnvelope<ToolsInfo>>(&SESSION_TOOLS, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
 
     /// `GET /api/session/:sessionID/diff`.
     pub async fn session_diff(&self, session_id: &str) -> Result<Vec<FileDiff>> {
-        let path = render_path(SESSION_DIFF.path, &[session_id]);
-        self.get::<DataEnvelope<Vec<FileDiff>>>(&SESSION_DIFF, &path, None)
+        let params = [session_id];
+        self.get::<DataEnvelope<Vec<FileDiff>>>(&SESSION_DIFF, &params, vec![])
             .await
             .map(|envelope| envelope.data)
     }
@@ -2466,150 +2079,59 @@ impl Client {
     async fn get<T: DeserializeOwned>(
         &self,
         spec: &OperationSpec,
-        path: &str,
-        query: Option<String>,
+        params: &[&str],
+        query: Query,
     ) -> Result<T> {
-        let response = self.send::<Value>(spec, path, query, None).await?;
-        decode_json(response).await
+        decode_json(self.send::<Value>(spec, params, query, None).await?)
     }
 
     async fn post<B: Serialize, T: DeserializeOwned>(
         &self,
         spec: &OperationSpec,
-        path: &str,
+        params: &[&str],
         body: &B,
     ) -> Result<T> {
-        let response = self.send(spec, path, None, Some(body)).await?;
-        decode_json(response).await
+        decode_json(self.send(spec, params, vec![], Some(body)).await?)
     }
 
     async fn post_empty<B: Serialize>(
         &self,
         spec: &OperationSpec,
-        path: &str,
+        params: &[&str],
         body: &B,
     ) -> Result<()> {
-        let response = self.send(spec, path, None, Some(body)).await?;
-        decode_empty(response).await
+        self.send(spec, params, vec![], Some(body)).await.map(drop)
     }
 
     async fn post_no_body<T: DeserializeOwned>(
         &self,
         spec: &OperationSpec,
-        path: &str,
+        params: &[&str],
     ) -> Result<T> {
-        let response = self.send::<Value>(spec, path, None, None).await?;
-        decode_json(response).await
+        self.get(spec, params, vec![]).await
     }
 
-    async fn post_no_body_empty(&self, spec: &OperationSpec, path: &str) -> Result<()> {
-        let response = self.send::<Value>(spec, path, None, None).await?;
-        decode_empty(response).await
+    async fn post_no_body_empty(&self, spec: &OperationSpec, params: &[&str]) -> Result<()> {
+        self.send::<Value>(spec, params, vec![], None)
+            .await
+            .map(drop)
     }
 
-    async fn delete_empty(&self, spec: &OperationSpec, path: &str) -> Result<()> {
-        let response = self.send::<Value>(spec, path, None, None).await?;
-        decode_empty(response).await
+    async fn delete_empty(&self, spec: &OperationSpec, params: &[&str]) -> Result<()> {
+        self.post_no_body_empty(spec, params).await
     }
 
     async fn send<B: Serialize>(
         &self,
         spec: &OperationSpec,
-        path: &str,
-        query: Option<String>,
+        params: &[&str],
+        query: Query,
         body: Option<&B>,
-    ) -> Result<reqwest::Response> {
-        self.send_within(spec, path, query, body, Some(self.timeout))
-            .await
-    }
-
-    async fn send_within<B: Serialize>(
-        &self,
-        spec: &OperationSpec,
-        path: &str,
-        query: Option<String>,
-        body: Option<&B>,
-        timeout: Option<Duration>,
-    ) -> Result<reqwest::Response> {
-        let endpoint = self.endpoint();
-        let result = self
-            .send_to(&endpoint, spec, path, query.clone(), body, timeout)
-            .await;
-        let Err(Error::Retryable(_) | Error::Unauthorized(_)) = &result else {
-            return result;
-        };
-        let Some(moved) = self.moved(&endpoint) else {
-            return result;
-        };
-        self.send_to(&moved, spec, path, query, body, timeout).await
-    }
-
-    /// The registered endpoint when it differs from `current`, stored for
-    /// every later request.
-    fn moved(&self, current: &Endpoint) -> Option<Endpoint> {
-        let (path, allow_plaintext) = self.registration.as_ref()?;
-        let next = Registration::read(path)
-            .ok()?
-            .endpoint(*allow_plaintext)
-            .ok()?;
-        if next.url == current.url && next.password == current.password {
-            return None;
-        }
-        match self.endpoint.write() {
-            Ok(mut endpoint) => *endpoint = next.clone(),
-            Err(poisoned) => *poisoned.into_inner() = next.clone(),
-        }
-        Some(next)
-    }
-
-    async fn send_to<B: Serialize>(
-        &self,
-        endpoint: &Endpoint,
-        spec: &OperationSpec,
-        path: &str,
-        query: Option<String>,
-        body: Option<&B>,
-        timeout: Option<Duration>,
-    ) -> Result<reqwest::Response> {
-        let mut url = join(endpoint.url(), path)?;
-        if query.is_some() {
-            url.set_query(query.as_deref());
-        }
-        let mut request = match spec.method {
-            Method::Get => self.http.get(url),
-            Method::Post => self.http.post(url),
-            Method::Patch => self.http.patch(url),
-            Method::Delete => self.http.delete(url),
-        };
-        if let Some(timeout) = timeout {
-            request = request.timeout(timeout);
-        }
-        if let Some(authorization) = endpoint.authorization() {
-            request = request.header(AUTHORIZATION, authorization);
-        }
-        if let Some(body) = body {
-            request = request.header(CONTENT_TYPE, "application/json").json(body);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| Error::Retryable(format!("{}: {}", spec.id, unreachable(&error))))?;
-        let status = response.status().as_u16();
-        if status == spec.success {
-            return Ok(response);
-        }
-        Err(response_error(response).await)
-    }
-}
-
-/// Why a request got no response, without the URL and its credentials.
-fn unreachable(error: &reqwest::Error) -> &'static str {
-    if error.is_timeout() {
-        "the server did not answer in time"
-    } else if error.is_connect() {
-        "the server is not reachable"
-    } else {
-        "the connection to the server failed"
+    ) -> Result<Value> {
+        let body = body
+            .map_or(Ok(Value::Null), serde_json::to_value)
+            .map_err(|error| Error::Malformed(format!("{} request: {error}", spec.id)))?;
+        self.backend.call(spec.id, params, &query, body).await
     }
 }
 
@@ -2796,88 +2318,15 @@ struct FormAnswerBody {
     answer: FormAnswer,
 }
 
-fn location_query(location: Option<&LocationQuery>) -> Option<String> {
-    location.and_then(LocationQuery::encode)
+fn location_query(location: Option<&LocationQuery>) -> Query {
+    build_query([location_parameter(location)])
 }
 
-/// One HTTP client with the rustls provider installed exactly once.
-///
-/// Environment proxies are never used. The server is local or explicitly
-/// configured, and plaintext is allowed only because a loopback hop never
-/// leaves the machine: an `HTTP_PROXY` would carry the Basic credential to the
-/// proxy in the clear.
-pub(crate) fn http_client() -> Result<reqwest::Client> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
-        .no_proxy()
-        .user_agent(concat!("plasma-protocol/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| Error::Retryable(format!("could not build the HTTP client: {error}")))
+fn location_parameter(location: Option<&LocationQuery>) -> Option<(&'static str, String)> {
+    parameter(DIRECTORY_KEY, location.and_then(LocationQuery::get))
 }
 
-async fn decode_json<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
-    let content_type = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .to_string();
-    if !is_json(&content_type) {
-        return Err(Error::Malformed(format!(
-            "expected a JSON response, received {content_type:?}"
-        )));
-    }
-    let text = response
-        .text()
-        .await
-        .map_err(|error| Error::Retryable(format!("could not read the response body: {error}")))?;
-    serde_json::from_str(&text)
-        .map_err(|error| Error::Malformed(format!("invalid JSON body: {error}")))
-}
-
-async fn decode_empty(response: reqwest::Response) -> Result<()> {
-    let _ = response.bytes().await;
-    Ok(())
-}
-
-/// Map a non-success response to a typed error.
-pub(crate) async fn response_error(response: reqwest::Response) -> Error {
-    let status = response.status().as_u16();
-    let body = response.text().await.unwrap_or_default();
-    let message = error_message(&body).unwrap_or_else(|| format!("HTTP {status}"));
-    match status {
-        401 => Error::Unauthorized(message),
-        404 => Error::NotFound(message),
-        409 => Error::Conflict(message),
-        500..=599 => Error::Retryable(message),
-        status => Error::Rejected { status, message },
-    }
-}
-
-fn error_message(body: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(body).ok()?;
-    value
-        .get("message")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            value
-                .get("data")
-                .and_then(|data| data.get("message"))
-                .and_then(Value::as_str)
-        })
-        .map(ToString::to_string)
-}
-
-pub(crate) fn is_json(content_type: &str) -> bool {
-    let media = content_type.split(';').next().unwrap_or_default().trim();
-    media.eq_ignore_ascii_case("application/json") || media.to_ascii_lowercase().ends_with("+json")
-}
-
-pub(crate) fn is_event_stream(content_type: &str) -> bool {
-    content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .eq_ignore_ascii_case("text/event-stream")
+fn decode_json<T: DeserializeOwned>(response: Value) -> Result<T> {
+    serde_json::from_value(response)
+        .map_err(|error| Error::Malformed(format!("invalid operation result: {error}")))
 }

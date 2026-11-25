@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{ApiErr, App, Res, bad, id};
 
-pub(crate) async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) -> Res {
+pub(crate) async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) -> Res {
     let located = |data: Value| json!({ "location": { "directory": dir }, "data": data });
     match op {
         "command.list" => {
@@ -69,7 +69,7 @@ pub(crate) async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &
                 .filter(|n| !n.is_empty())
                 .ok_or_else(|| bad("name is required"))?;
             let text = body.get("text").and_then(Value::as_str).unwrap_or("");
-            let sid = p.first().map_or("", String::as_str);
+            let sid = p.first().copied().unwrap_or("");
             app.k.command(sid, &id("inbox"), name, text).await?;
             Ok(Value::Null)
         }

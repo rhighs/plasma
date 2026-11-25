@@ -70,4 +70,11 @@ for c in $set_; do args="$args -p $c"; done
 if [ "$mode" = clippy ]; then
   exec cargo clippy $args --all-targets "$@" -- -D warnings
 fi
-exec cargo test $args "$@"
+test_home=$(mktemp -d)
+trap 'rm -rf "$test_home"' EXIT
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+export HOME="$test_home"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
+cargo test $args "$@"

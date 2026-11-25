@@ -12,13 +12,10 @@ pub(crate) fn spec() -> Tool {
     }
 }
 
-/// Classifies a tool name the way `prefix()` assembles them: session tools,
-/// stems, then MCP tools by prefix; everything else is a builtin.
+/// Classifies tool names as session, MCP, or builtin.
 pub(crate) fn classify(name: &str) -> &'static str {
     if name.starts_with(plasma_mcp::PREFIX) {
         "mcp"
-    } else if name.starts_with("stem_") {
-        "stems"
     } else if matches!(
         name,
         super::session_errors::NAME | super::session_resume::NAME | NAME

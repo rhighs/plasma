@@ -1,9 +1,8 @@
-//! Terminal lifecycle and the version handshake: capabilities, the OSC 52
+//! Terminal lifecycle: capabilities, the OSC 52
 //! clipboard and the refusal paths that must work without a terminal.
 
 use plasma_tui::keys::{Action, KeyMap, KeyState};
 use plasma_tui::terminal::{self, ClipboardWrite, FrameBackend};
-use plasma_tui::wiring::{CLIENT_VERSION, HANDSHAKE_VERSION, version_line};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
@@ -11,10 +10,6 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::process::{Command, Stdio};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
-
-fn binary() -> &'static str {
-    env!("CARGO_BIN_EXE_plasma-tui")
-}
 
 #[test]
 fn the_clipboard_sequence_is_osc52_and_only_claims_what_it_knows() {
@@ -34,73 +29,11 @@ fn the_clipboard_sequence_is_osc52_and_only_claims_what_it_knows() {
 }
 
 #[test]
-fn the_version_line_is_probed_without_a_terminal() -> Test {
-    let output = Command::new(binary())
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()?;
-    assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim(),
-        version_line()
-    );
-    assert_eq!(version_line(), format!("plasma-tui {CLIENT_VERSION}"));
-    Ok(())
-}
-
-#[test]
-fn a_dumb_terminal_exits_non_zero_with_a_plain_message() -> Test {
-    let output = Command::new(binary())
-        .env("TERM", "dumb")
-        .env_remove("COLORTERM")
-        .env_remove("PLASMA_CLI_CONFIG_CONTENT")
-        .stdin(Stdio::null())
-        .output()?;
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("TERM=dumb"), "{stderr}");
-    assert!(!stderr.contains('\u{1b}'), "{stderr:?}");
-    Ok(())
-}
-
-#[test]
-fn a_mismatched_handshake_exits_non_zero_and_names_both_versions() -> Test {
-    use std::io::Write;
-    let dir = std::env::temp_dir().join(format!("plasma-tui-handshake-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    let mut child = Command::new(binary())
-        .env("TERM", "xterm-256color")
-        .env("HOME", &dir)
-        .env("XDG_CONFIG_HOME", &dir)
-        .env("XDG_DATA_HOME", &dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let handshake = format!(
-        r#"{{"version":{HANDSHAKE_VERSION},"clientVersion":"9.9.9","endpoint":{{"url":"http://127.0.0.1:4096"}},"args":{{}}}}"#
-    );
-    if let Some(stdin) = child.stdin.as_mut() {
-        stdin.write_all(handshake.as_bytes())?;
-        stdin.write_all(b"\n")?;
-    }
-    let output = child.wait_with_output()?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("9.9.9") && stderr.contains(CLIENT_VERSION),
-        "{stderr}"
-    );
-    let _ = std::fs::remove_dir_all(dir);
-    Ok(())
-}
-
-#[test]
-fn the_cli_sends_this_handshake_version() -> Test {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plasma-cli/src/main.rs"),
-    )?;
-    assert!(src.contains(&format!("\"version\": {HANDSHAKE_VERSION},")));
+fn a_dumb_terminal_is_refused_with_a_plain_message() -> Test {
+    let refusal = terminal::require_capable(&|key| (key == "TERM").then(|| "dumb".to_owned()));
+    let error = refusal.err().ok_or("accepted TERM=dumb")?;
+    assert!(error.contains("TERM=dumb"), "{error}");
+    assert!(!error.contains('\u{1b}'), "{error:?}");
     Ok(())
 }
 
@@ -373,13 +306,75 @@ fn marked_cells_are_written_inside_an_osc_8_hyperlink() -> Test {
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn foreground_tui_child() -> Test {
+    use plasma_protocol::client::Backend;
+    use plasma_protocol::{Client, Error, Event, EventClient};
+    use plasma_tui::wiring::LaunchArgs;
+    use serde_json::Value;
+    use std::future::Future;
+    use std::path::PathBuf;
+    use std::pin::Pin;
+
+    let Some(record) = std::env::var_os("PLASMA_TEST_PROMPT_RECORD") else {
+        return Ok(());
+    };
+    struct LocalBackend(PathBuf);
+    impl Backend for LocalBackend {
+        fn call<'a>(
+            &'a self,
+            operation: &'static str,
+            _: &'a [&str],
+            _: &'a [(&str, String)],
+            _: Value,
+        ) -> Pin<Box<dyn Future<Output = plasma_protocol::Result<Value>> + Send + 'a>> {
+            Box::pin(async move {
+                if matches!(operation, "session.create" | "session.prompt") {
+                    std::fs::write(&self.0, operation)
+                        .map_err(|error| Error::Retryable(error.to_string()))?;
+                }
+                Err(Error::NotFound(operation.into()))
+            })
+        }
+    }
+    let client = Client::new(LocalBackend(record.into()));
+    let events = EventClient::new(|_| async {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let connected = Event {
+            id: "connected".into(),
+            event_type: "server.connected".into(),
+            created: 0.0,
+            data: Value::Null,
+            durable: None,
+            metadata: None,
+            location: None,
+        };
+        tx.send((connected, None))
+            .await
+            .map_err(|error| Error::Retryable(error.to_string()))?;
+        tokio::spawn(async move { tx.closed().await });
+        Ok(rx)
+    });
+    plasma_tui::run(
+        client,
+        events,
+        LaunchArgs {
+            session_id: Some("ses_draft".into()),
+            screen: Some("inline".into()),
+            ..LaunchArgs::default()
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+#[cfg(unix)]
 #[test]
 fn killed_client_restores_a_checkpoint_without_sending_or_clearing_scrollback() -> Test {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{Winsize, tcsetwinsize};
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read, Write};
-    use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;
     use std::process::Child;
     use std::time::{Duration, Instant};
@@ -410,28 +405,9 @@ fn killed_client_restores_a_checkpoint_without_sending_or_clearing_scrollback() 
             }
         }
     }
-    let state = std::env::temp_dir().join(format!("plasma-tui-draft-{}", std::process::id()));
-    fs::create_dir(&state)?;
-    // Give the real HTTP client an isolated endpoint and record its requests.
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let endpoint = listener.local_addr()?;
-    let (requests, received) = std::sync::mpsc::channel::<String>();
-    let server = std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { break };
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-            let mut line = String::new();
-            if std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut line)
-                .is_err()
-                || requests.send(line).is_err()
-            {
-                break;
-            }
-            let _ = stream.write_all(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
-        }
-    });
+    let temporary = tempfile::tempdir()?;
+    let state = temporary.path();
+    let prompt_record = state.join("prompt-record");
     let launch = || -> Result<Client, Box<dyn std::error::Error>> {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
         grantpt(&master)?;
@@ -451,32 +427,22 @@ fn killed_client_restores_a_checkpoint_without_sending_or_clearing_scrollback() 
             },
         )?;
         rustix::fs::fcntl_setfl(&master, rustix::fs::OFlags::NONBLOCK)?;
-        let child = Command::new(binary())
+        let child = Command::new(std::env::current_exe()?)
+            .args(["--exact", "foreground_tui_child", "--nocapture"])
+            .env("PLASMA_TEST_PROMPT_RECORD", &prompt_record)
             .env("TERM", "xterm-256color")
-            .env("HOME", &state)
-            .env("XDG_STATE_HOME", &state)
-            .env("XDG_CONFIG_HOME", &state)
-            .env("XDG_DATA_HOME", &state)
+            .env("HOME", state)
+            .env("XDG_STATE_HOME", state)
+            .env("XDG_CONFIG_HOME", state)
+            .env("XDG_DATA_HOME", state)
             .env_remove("TMUX_PANE")
             .env_remove("PLASMA_CLI_CONFIG_CONTENT")
-            .stdin(Stdio::piped())
+            .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave))
             .spawn()?;
-        let mut client = Client(child, File::from(master));
-        writeln!(
-            client.0.stdin.take().ok_or("missing handshake pipe")?,
-            r#"{{"version":{HANDSHAKE_VERSION},"endpoint":{{"url":"http://{endpoint}"}},"args":{{"sessionID":"ses_draft","screen":"inline"}}}}"#
-        )?;
-        Ok(client)
+        Ok(Client(child, File::from(master)))
     };
-    struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let _cleanup = Cleanup(state.clone());
     let mut first = launch()?;
     let dir = state.join("plasma/drafts");
     let record = dir.join("ses_draft.json");
@@ -516,13 +482,6 @@ fn killed_client_restores_a_checkpoint_without_sending_or_clearing_scrollback() 
     });
     assert!(!String::from_utf8_lossy(&restored).contains(terminal::CLEAR_SCROLLBACK));
     drop(second);
-    let seen: Vec<_> = received.try_iter().collect();
-    assert!(
-        !seen.iter().any(|line| line.starts_with("POST ")),
-        "{seen:?}"
-    );
-    drop(received);
-    let _ = std::net::TcpStream::connect(endpoint);
-    let _ = server.join();
+    assert!(!prompt_record.exists(), "restoring the draft sent a prompt");
     Ok(())
 }

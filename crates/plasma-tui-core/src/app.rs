@@ -14,7 +14,7 @@ use crate::transcript::{Block, Emission, Shape, Transcript};
 use plasma_protocol::{
     AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
     FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply,
-    PermissionRequest, ReferenceInfo, SkillInfo, StemInfo,
+    PermissionRequest, ReferenceInfo, SkillInfo,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -1214,7 +1214,6 @@ pub enum CatalogPart {
     Skills,
     Mcp,
     Aclp,
-    Stems,
     Integrations,
 }
 
@@ -1227,7 +1226,6 @@ impl CatalogPart {
             Self::Skills => crate::overlay::Overlay::Skills,
             Self::Mcp => crate::overlay::Overlay::Mcp,
             Self::Aclp => crate::overlay::Overlay::Aclp,
-            Self::Stems => crate::overlay::Overlay::Stems,
             Self::Integrations => crate::overlay::Overlay::Connect,
             Self::Commands | Self::Agents | Self::References => crate::overlay::Overlay::Palette,
         }
@@ -1244,7 +1242,6 @@ pub struct Catalog {
     pub skills: Loaded<SkillInfo>,
     pub mcp: Loaded<McpServer>,
     pub aclp: Loaded<AclpInfo>,
-    pub stems: Loaded<StemInfo>,
     pub integrations: Loaded<IntegrationInfo>,
     pub files: FileMatches,
 }
@@ -1310,8 +1307,6 @@ pub struct AppState {
     pub inspect_tools: Option<(String, Result<plasma_protocol::ToolsInfo, String>)>,
     /// `[skills]` as the server runs it, once `/settings` has read it.
     pub skill_settings: Option<plasma_protocol::SkillSettings>,
-    /// When the open `/stem` list was last reread, in the clock's milliseconds.
-    pub stem_polled: f64,
     pub overlays: Overlays,
     pub requests: Requests,
     pub tasks: TaskState,
@@ -1375,8 +1370,6 @@ pub struct AppState {
     pub model_selection: Option<plasma_protocol::ModelSelection>,
     /// The rejected prompt to resend once a model is picked.
     pub model_retry: Option<String>,
-    /// The stem the model list opened from `/stem` sets.
-    pub stem_model: Option<String>,
     /// An OAuth attempt waiting for the code the provider showed;
     /// `/connect <integration> <code>` finishes it until it expires.
     pub oauth: Option<OAuthCode>,

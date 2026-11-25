@@ -1,8 +1,8 @@
 //! The home drawn above the composer while no session is open: a header, the
-//! Now panel beside Recent and Stems, and one line of key hints.
+//! Now panel beside Recent, and one line of key hints.
 //!
 //! Two columns from [`TWO_COLUMNS`] cells, one stack below it, by priority:
-//! Now, Recent, Stems. A short view trims panel rows first, lowest priority
+//! Now, then Recent. A short view trims panel rows first, lowest priority
 //! first, and says `+N more`; the header and the hint stay.
 
 use crate::layout::{clip_line, free_text, grapheme_width, measure, measured};
@@ -54,18 +54,11 @@ pub fn lines(
 
     let mut body = if two {
         let left = stack(&[now_block(&all)], budget, col, sel, &all, theme);
-        let right = stack(
-            &[recent_block(&all), stems_block(&all)],
-            budget,
-            col,
-            sel,
-            &all,
-            theme,
-        );
+        let right = stack(&[recent_block(&all)], budget, col, sel, &all, theme);
         side_by_side(left, right, col, theme)
     } else {
         stack(
-            &[now_block(&all), recent_block(&all), stems_block(&all)],
+            &[now_block(&all), recent_block(&all)],
             budget,
             col,
             sel,
@@ -110,15 +103,6 @@ fn recent_block(all: &Home) -> Block<'_> {
         title: "recent",
         empty: "no sessions yet",
         panel: &all.recent,
-    }
-}
-
-fn stems_block(all: &Home) -> Block<'_> {
-    Block {
-        id: PanelId::Stems,
-        title: "stems",
-        empty: "no stems",
-        panel: &all.stems,
     }
 }
 
@@ -302,7 +286,6 @@ fn render(
     let sep = format!(" {} ", theme.separator());
     let tag = |item: &Item| match item.kind {
         Kind::Task if block.id == PanelId::Now => "task ",
-        Kind::Stem if block.id == PanelId::Now => "stem ",
         _ => "",
     };
     let whens: Vec<String> = rows.iter().map(|i| i.when.join(&sep)).collect();

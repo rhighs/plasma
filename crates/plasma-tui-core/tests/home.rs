@@ -5,7 +5,7 @@ mod common;
 use common::{Test, send_json};
 use plasma_protocol::{SessionInfo, TaskInfo};
 use plasma_tui_core::home::{self, Kind, PanelId, Target};
-use plasma_tui_core::{AppState, ConnectionStatus, Effect, Msg, Overlay, update};
+use plasma_tui_core::{AppState, ConnectionStatus, Effect, Msg, update};
 use serde_json::json;
 
 fn session_in(
@@ -89,15 +89,6 @@ fn start() -> Result<AppState, Box<dyn std::error::Error>> {
             )?],
         },
     );
-    update(
-        &mut state,
-        Msg::StemsLoaded(serde_json::from_value(json!([
-            { "name": "tidy", "enabled": true, "schedule": "0 3 * * *", "next": 4_000_000, "dir": "/w", "file": "/h/t.md",
-              "last": { "sessionID": "s", "started": 5_000, "trigger": "schedule", "status": "stop" } },
-            { "name": "nightly", "enabled": true, "dir": "/w", "file": "/h/n.md",
-              "last": { "sessionID": "t", "started": 9_000, "trigger": "schedule", "status": "running", "running": true } }
-        ]))?),
-    );
     Ok(state)
 }
 
@@ -133,12 +124,12 @@ fn an_empty_client_shows_the_home_with_nothing_selected() {
     };
     let all = home::home(&state);
     assert!(state.home_visible());
-    assert!(all.now.rows.is_empty() && all.recent.rows.is_empty() && all.stems.rows.is_empty());
+    assert!(all.now.rows.is_empty() && all.recent.rows.is_empty());
     assert!(!state.home_navigates());
 }
 
 #[test]
-fn the_panels_hold_what_runs_what_ran_and_the_stems() -> Test {
+fn the_panels_hold_what_runs_and_what_ran() -> Test {
     let state = start()?;
     let all = home::home(&state);
     let now: Vec<(Kind, &str, &str)> = all
@@ -152,24 +143,15 @@ fn the_panels_hold_what_runs_what_ran_and_the_stems() -> Test {
         vec![
             (Kind::Session, "fix the build", "working"),
             (Kind::Task, "explore the tests", "working"),
-            (Kind::Stem, "nightly", "running"),
         ]
     );
-    assert_eq!(all.now.total, 3);
+    assert_eq!(all.now.total, 2);
     let recent: Vec<&str> = all.recent.rows.iter().map(|i| i.name.as_str()).collect();
     assert_eq!(
         recent,
         vec!["tidy docs", "other repo"],
         "this directory first, a running session not repeated"
     );
-    let stems: Vec<(&str, &str)> = all
-        .stems
-        .rows
-        .iter()
-        .map(|i| (i.name.as_str(), i.label.as_str()))
-        .collect();
-    assert_eq!(stems, vec![("tidy", "ok"), ("nightly", "running")]);
-    assert_eq!(all.stems.rows[0].when, vec!["next in 1h".to_string()]);
     Ok(())
 }
 
@@ -215,7 +197,7 @@ fn tab_and_the_arrows_walk_every_row_in_reading_order_and_wrap() -> Test {
         Some((PanelId::Now, Target::Session("ses_run".into())))
     );
     let mut seen = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..4 {
         step(&mut state, 1);
         seen.push(selected(&state));
     }
@@ -223,18 +205,15 @@ fn tab_and_the_arrows_walk_every_row_in_reading_order_and_wrap() -> Test {
         seen,
         vec![
             Some((PanelId::Now, Target::Session("ses_kid".into()))),
-            Some((PanelId::Now, Target::Stem("nightly".into()))),
             Some((PanelId::Recent, Target::Session("ses_here".into()))),
             Some((PanelId::Recent, Target::Session("ses_far".into()))),
-            Some((PanelId::Stems, Target::Stem("tidy".into()))),
-            Some((PanelId::Stems, Target::Stem("nightly".into()))),
             Some((PanelId::Now, Target::Session("ses_run".into()))),
         ]
     );
     step(&mut state, -1);
     assert_eq!(
         selected(&state),
-        Some((PanelId::Stems, Target::Stem("nightly".into())))
+        Some((PanelId::Recent, Target::Session("ses_far".into())))
     );
     Ok(())
 }
@@ -245,7 +224,7 @@ fn the_first_backward_move_lands_on_the_last_row_and_escape_drops_the_selection(
     step(&mut state, -1);
     assert_eq!(
         selected(&state),
-        Some((PanelId::Stems, Target::Stem("nightly".into())))
+        Some((PanelId::Recent, Target::Session("ses_far".into())))
     );
     update(&mut state, Msg::HomeClear);
     assert_eq!(selected(&state), None);
@@ -275,7 +254,7 @@ fn typing_a_character_goes_to_the_composer_and_hides_the_selection() -> Test {
 #[test]
 fn enter_on_a_session_row_opens_it_and_the_home_gives_way() -> Test {
     let mut state = start()?;
-    walk(&mut state, 4);
+    walk(&mut state, 3);
     assert_eq!(
         selected(&state),
         Some((PanelId::Recent, Target::Session("ses_here".into())))
@@ -298,20 +277,6 @@ fn enter_on_a_task_row_opens_its_session() -> Test {
     walk(&mut state, 2);
     update(&mut state, Msg::HomeOpen);
     assert_eq!(state.active_session(), Some("ses_kid"));
-    Ok(())
-}
-
-#[test]
-fn enter_on_a_stem_row_opens_the_stem_overlay_on_that_stem() -> Test {
-    let mut state = start()?;
-    step(&mut state, -1);
-    let effects = update(&mut state, Msg::HomeOpen);
-    assert_eq!(state.overlays.top(), Some(Overlay::Stems));
-    assert_eq!(
-        state.overlays.surface(Overlay::Stems).map(|s| s.selected()),
-        Some(1)
-    );
-    assert!(effects.contains(&Effect::FetchStems));
     Ok(())
 }
 
@@ -344,7 +309,6 @@ fn slash_home_leaves_the_session_and_reads_the_home_once() -> Test {
             .iter()
             .any(|e| matches!(e, Effect::FetchActive { .. }))
     );
-    assert!(effects.contains(&Effect::FetchStems));
     assert!(
         !effects
             .iter()

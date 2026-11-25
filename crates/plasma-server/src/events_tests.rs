@@ -21,8 +21,8 @@ fn tool_progress_is_coalesced_and_the_tail_is_flushed() -> Result<(), &'static s
     let mut frames = 0;
     for _ in 0..1024 {
         for o in tr.signal(&chunk("c1", &text)) {
-            assert_eq!(o.json["type"], "session.tool.progress");
-            sent += o.json.to_string().len();
+            assert_eq!(o.event.event_type, "session.tool.progress");
+            sent += o.event.data.to_string().len();
             frames += 1;
         }
     }
@@ -35,10 +35,10 @@ fn tool_progress_is_coalesced_and_the_tail_is_flushed() -> Result<(), &'static s
     assert!(tr.flush(due - PROGRESS_EVERY / 2).is_empty());
     let tail = tr.flush(due);
     assert_eq!(tail.len(), 1);
-    assert_eq!(tail[0].json["data"]["id"], "c1");
-    assert_eq!(tail[0].json["data"]["assistantMessageID"], "m");
+    assert_eq!(tail[0].event.data["id"], "c1");
+    assert_eq!(tail[0].event.data["assistantMessageID"], "m");
     assert_eq!(
-        tail[0].json["data"]["metadata"]["output"],
+        tail[0].event.data["metadata"]["output"],
         json!("x".repeat(64 * 1024))
     );
     assert!(tr.next_flush().is_none());
@@ -69,16 +69,16 @@ fn failed_step_and_execution_keep_sanitized_cause_and_retryability() {
             assert_eq!(
                 frames
                     .iter()
-                    .filter(|frame| frame.json["type"] == expected)
+                    .filter(|frame| frame.event.event_type == expected)
                     .count(),
                 1
             );
-            assert_eq!(frames[0].json["type"], expected);
-            assert_eq!(frames[0].json["data"]["cause"], cause);
+            assert_eq!(frames[0].event.event_type, expected);
+            assert_eq!(frames[0].event.data["cause"], cause);
             if kind == kind::TURN_FINISHED {
-                assert_eq!(frames[0].json["data"]["recoverable"], retryable);
+                assert_eq!(frames[0].event.data["recoverable"], retryable);
             }
-            let error = &frames[0].json["data"]["error"];
+            let error = &frames[0].event.data["error"];
             let message = if kind == kind::STEP_FAILED {
                 &error["message"]
             } else {
@@ -111,9 +111,12 @@ fn step_frames_carry_their_log_position_and_only_reported_usage() {
             created: 1,
             data: json!({"message_id":"message","aborted":true,"usage":usage}),
         });
-        assert_eq!(frames[0].json["durable"]["aggregateID"], "child");
-        assert_eq!(frames[0].json["durable"]["seq"], seq);
-        assert_eq!(frames[0].json["data"]["tokens"], tokens);
+        let Some(durable) = &frames[0].event.durable else {
+            unreachable!("missing durable cursor")
+        };
+        assert_eq!(durable.aggregate_id, "child");
+        assert_eq!(durable.seq, seq as u64);
+        assert_eq!(frames[0].event.data["tokens"], tokens);
     }
 }
 
@@ -203,10 +206,10 @@ fn legacy_reasoning_replay_skips_redacted_part() -> plasma_store::Result<()> {
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(frame.seq, Some(event.stream_seq));
-        assert_eq!(frame.json["type"], "session.reasoning.ended");
-        assert_eq!(frame.json["data"]["ordinal"], ordinal);
-        assert_eq!(frame.json["data"]["text"], text);
-        let raw = frame.json.to_string();
+        assert_eq!(frame.event.event_type, "session.reasoning.ended");
+        assert_eq!(frame.event.data["ordinal"], ordinal);
+        assert_eq!(frame.event.data["text"], text);
+        let raw = frame.event.data.to_string();
         for private in [
             "\"signature\"",
             "\"redacted\"",
@@ -350,8 +353,8 @@ fn a_failed_tool_event_carries_its_typed_facts_like_a_successful_one() {
     let frames = translator.durable(&event);
     let failed = frames
         .iter()
-        .find(|frame| frame.json["type"] == "session.tool.failed")
-        .map(|frame| &frame.json["data"]);
+        .find(|frame| frame.event.event_type == "session.tool.failed")
+        .map(|frame| &frame.event.data);
     assert_eq!(
         failed.map(|data| &data["metadata"]["timed_out"]),
         Some(&json!(true))

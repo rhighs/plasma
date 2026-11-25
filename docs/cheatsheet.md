@@ -79,7 +79,7 @@ While subagents run, a panel under the prompt lists the session's agents as a tr
 | `X` | Ask to stop every subagent of the session that has not finished, queued ones too. |
 | `y` | Confirm the question; any other key keeps the agents running. |
 
-A stop cancels the task on the server. The row reads from the task's own state: `queued` while it waits for a place under `[agents] max_concurrent` or for the session's current work, `blocked`, `needs you` (with `· enter` on the selected row) while it waits for your answer in its own session, and `stopped` for a cancelled agent still shown because you are inside its session. A finished agent leaves the panel. An attached (`resumed`) session is not stopped from here.
+Stopping a subagent cancels its task. The row reads from the task's own state: `queued` while it waits for a place under `[agents] max_concurrent` or for the session's current work, `blocked`, `needs you` (with `· enter` on the selected row) while it waits for your answer in its own session, and `stopped` for a cancelled agent still shown because you are inside its session. A finished agent leaves the panel. An attached (`resumed`) session is not stopped from here.
 
 ## Home
 
@@ -87,9 +87,9 @@ A stop cancels the task on the server. The row reads from the task's own state: 
 
 | Key | Action |
 |---|---|
-| `tab`, `↓` | Select the next row of the panels: Now, then Recent, then Stems. The first press selects the first row. |
+| `tab`, `↓` | Select the next row of the panels: Now, then Recent. The first press selects the first row. |
 | `shift+tab`, `↑` | Select the previous row. The first press selects the last row. |
-| `enter` | Open the selected row: a session (a task row opens its agent's session) or the stem list on that stem. |
+| `enter` | Open the selected session. A task row opens its agent's session. |
 | `esc` | Return to the conversation. |
 | any character | Type into the composer and return to the conversation. |
 
@@ -97,13 +97,13 @@ With a draft, these keys edit it as usual. See [the home](tui-interfaces.md#home
 
 ## Prompt delivery
 
-Prompts steer by default and the composer border shows nothing for it. After `/delivery queue`, the border shows the queue mode and, when space permits, the command to switch back. `/delivery queue` queues future prompts for a later turn; `/delivery steer` restores the default, which steers the next model step while work is running. Changing the mode does not change prompts already accepted by the server. Both commands are available through the command palette.
+Prompts steer by default and the composer border shows nothing for it. After `/delivery queue`, the border shows the queue mode and, when space permits, the command to switch back. `/delivery queue` queues future prompts for a later turn; `/delivery steer` restores the default, which steers the next model step while work is running. Changing the mode does not affect prompts already accepted. Both commands are available through the command palette.
 
 Pending prompts appear above the input: up to two previews, then a count of additional prompts. `/pending` opens their full text and attachment details. Compact terminals collapse the stack while retaining the working indicator, input, status and a transcript row. Submitting and preparing prompts have a small animated marker; `NO_COLOR` keeps it static. Prompt text itself never animates.
 
 `Submitting` means no acknowledgment yet; `Checking delivery` means the outcome needs reconciliation, not a safe automatic resend. `Steer next step`, `Queued next turn` and `Preparing` mean accepted but not yet included in a model step. Included prompts leave the stack rather than gaining a duplicate transcript entry, labeled `You`.
 
-Editing, withdrawing or changing the delivery of an already accepted prompt is not available: the server does not expose those operations. Use a new correction prompt instead. On reconnect, receipt checks recover known pending prompts and persisted user messages; a remote queued prompt with neither a retained event nor a persisted message cannot be discovered because the server has no inbox-list operation.
+Use a new correction prompt to clarify a prompt that has already started.
 
 ## Mouse
 
@@ -119,7 +119,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 
 ## Popups
 
-`/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. Names match by letters in order (`/mdl` finds `/models`) and tolerate a typo, one edit up to four characters and two beyond (`/sesions` finds `/sessions`), ranked after the in-order matches. After `/<command> ` the same popup completes that command's argument from state the client already holds, capped at 50: provider/model ids for `/models`, the model's levels for `/effort`, session titles for `/sessions`, skill names for `/skills`, and the fixed values of `/theme`, `/delivery`, `/stem`, `/mode`, `/export`, `/quiet`, `/fast`, `/review`, `/goal`, `/mcp` and `/aclp`. `@` at the start of a word opens the mention popup: agents, configured references and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
+`/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. Names match by letters in order (`/mdl` finds `/models`) and tolerate a typo, one edit up to four characters and two beyond (`/sesions` finds `/sessions`), ranked after the in-order matches. After `/<command> ` the same popup completes that command's argument from state the client already holds, capped at 50: provider/model ids for `/models`, the model's levels for `/effort`, session titles for `/sessions`, skill names for `/skills`, and the fixed values of `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/fast`, `/review`, `/goal`, `/mcp` and `/aclp`. `@` at the start of a word opens the mention popup: agents, configured references and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
 
 | Key | Action |
 |---|---|
@@ -164,7 +164,7 @@ The `/inspect` overlay uses `left` / `right` or `tab` / `shift+tab` to cycle tab
 
 ## Slash commands
 
-Only a draft that starts with a known `/name` runs a command; `new` typed as a word is a prompt. `/` at the start of a word opens fuzzy completion over every name below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. Each action is listed once: `/theme` and `/mode` still run when typed, but only `/settings`, which holds both, is listed, and the server's `login` is left out because `/connect` replaces it. A command that switches a mode shows its current state in its completion row (`/fast on`, `/effort high`, `/models provider/model`, `/goal` with its text), read from the same session state as the footer. An unknown `/name` submits as a prompt, so absolute paths work too. Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
+Only a draft that starts with a known `/name` runs a command. `/` opens fuzzy completion for commands and skills. `/help` (or `f1`, `ctrl+g`, or `?` on an empty draft) lists commands and their current keys. An unknown `/name` submits as a prompt, so absolute paths work too.
 
 The tables below are generated from the command manifest in `crates/plasma-tui-core/src/commands.rs`, one row for every command discovery offers. Regenerate them with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands`; the same test fails when they drift.
 
@@ -186,7 +186,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/search` |  | client | Search retained history in a read-only view; enter jumps to the match in fullscreen. |
 | `/return` |  | client | Scroll back to where the last search jump started. |
 | `/new` |  | client | Start a new session with the next prompt. |
-| `/home` |  | client | Show the home: what runs, what ran lately and the stems; the next prompt starts a new session. |
+| `/home` |  | client | Show the home: what runs and what ran lately; the next prompt starts a new session. |
 | `/sessions` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
 | `/rename [title]` |  | client | Rename the session; without a title the server writes one. |
 | `/fork` |  | client | Copy the session into a new one and switch to it. |
@@ -230,7 +230,6 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/skills` |  | client | Browse skills; enter starts its /name in the draft. |
 | `/inspect` |  | client | Inspect session usage, context and integrations. |
 | `/mcp [add\|import\|remove\|login\|logout <name>]` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out. |
-| `/stem [new]` |  | client | Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, m sets the model, d deletes. |
 | `/aclp [add\|remove <name>\|enable\|disable\|test <name>\|recent]` |  | client | ACLP servers: a adds, d deletes, t tests, e toggles, enter shows what one did this session. |
 | `/connect [provider [key\|code]]` |  | client | Log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL. |
 
@@ -238,35 +237,18 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 Notes:
 
-- `/new` leaves the session; the next prompt creates one with the previous agent and the shared model selection (or `model` in `config.toml`). Server data is never deleted.
+- `/new` leaves the session; the next prompt creates one with the previous agent and the shared model selection (or `model` in `config.toml`). The saved session remains available.
 - `/settings` and `/theme` write the `settings` object under `preferences` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`); `config.toml` stays read-only. A `--screen` flag still wins over the stored screen.
 - `/sessions` lists every session of every directory, newest first, with its directory (`~` for home, cut in the middle when long); `tab` limits the list to the current directory and back, and the filter matches directory text too. Picking a session from another directory moves the client to that directory (the footer, file mentions and tool calls follow the session); a session whose directory no longer exists is dimmed with `(missing)` and refuses with a notice.
-- `/cd <directory>` works at any time, mid-session too: the session moves, and the client's location follows it once the server reports the new directory. The model can run one command elsewhere with the `shell` tool's optional `cwd`; a `cwd` outside the project root asks even where `shell` is allowed.
-- A prompt rejected with "no model selected" opens the `/models` picker with the prompt kept, and sends it after the pick; with no connected provider it names `/connect chatgpt` and `/connect <cell> <key>`. The daemon remembers the latest model and effort choices for new sessions.
+- `/cd <directory>` works at any time, mid-session too: the session moves, and the client's location follows it after the change. The model can run one command elsewhere with the `shell` tool's optional `cwd`; a `cwd` outside the project root asks even where `shell` is allowed.
+- A prompt rejected with "no model selected" opens the `/models` picker with the prompt kept, and sends it after the pick; with no connected provider it names `/connect chatgpt` and `/connect <cell> <key>`. Plasma remembers the latest model and effort choices for new sessions.
 - `/goal <text>` sets an active goal under the session metadata `goal`; `/goal pause` and `/goal resume` change its status; `/goal clear` removes it; `/goal` or `/goal status` opens details with the goal text, continuations used and, when paused, why. The far-right status badge reads `goal active` (also when paused) or `goal achieved`; clicking it in fullscreen opens the same details. Inline mode uses the keyboard command and never captures the mouse. A child session refuses `/goal`.
 - The kernel runs the goal, so any client gets the same loop. When a goal becomes active it admits a synthetic message that carries the goal text and its acceptance criteria and asks the model to end its reply with a line containing only `GOAL COMPLETE` once the goal is achieved and verified. When a turn ends normally with an active goal and no such line, the kernel admits one more synthetic continuation, shown as `Goal: continuing (n)`. A line `GOAL COMPLETE` sets the status to `completed`. The goal pauses, with the reason kept on the goal, after two continuations that called no tools, or when a turn is interrupted, fails or is denied; `/goal resume` starts it again. A prompt you queue runs before the next continuation.
 - `/undo` cancels the newest prompt while it is still queued; otherwise it interrupts a running turn, waits for idle and stages a revert at that prompt. The prompt text returns to the draft. `/redo` drops the staged revert; the next prompt commits it.
 - `/connect <integration> <key>` never records the line in the prompt history. `/connect <integration>` or enter in the `/connect` list starts the integration's OAuth method, or else its login command, and waits for it. An OAuth start opens the URL in the browser; in `code` mode it also takes `/connect <integration> <code>`. The `chatgpt` cell logs in this way: the browser returns to the loopback callback, or you paste the redirect URL. Every cell with an `[auth]` key (`anthropic`, `openai`, `opencode-go`, `openrouter`, …) takes `/connect <cell> <key>`, stored in `credentials/<cell>`. `/connect custom <name> <base-url> [key]` installs an OpenAI-compatible cell at `cells/<name>/cell.toml` without a restart. When a cell names no models, `/models` lists the chat models its provider's documented list API returns (Anthropic, OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, OpenCode Go, Ollama, LM Studio, the ChatGPT backend, or `GET <base_url>/models` for any other server), with the context and output limits the provider reports.
 - `/inspect` shows context; `/diff` shows changed files. `/effort` opens the selected model's effort picker. `/effort <level>` changes effort in this session and remembers it for new sessions. `/models` refreshes the provider catalog and opens model selection without changing other open sessions. `/models varco/gpt-6.2-sol` selects a fully qualified model directly, even when it is absent from the cached catalog.
 - `/export` writes `plasma-<session>.md` or `.json` to the temporary directory and names the path in a notice.
-- `/cd <directory>` moves the open session (`POST /api/session/{id}/move`), which the server resolves against the session's directory and applies at the next step boundary. Before a session exists it switches the location the next session starts in; a relative directory is resolved against the current one. A leading `~` and `$NAME` or `${NAME}` expand from the client's environment, as in a shell (`/cd ~/repos/plasma`, `/cd $HOME/work`); an unset name is an error.
-
-## Commands of the old TUI this client does not have
-
-The TypeScript TUI removed in `5dca86a99f` had these commands. Each is left out on purpose:
-
-| Command | Why it is not here |
-|---|---|
-| `/timeline` | Jumping to a message needs a scroll anchor for a block in the fullscreen view; inline mode leaves scrollback to the terminal. Client work, not server work. |
-| `/worktrees` | Managing workspaces (`/api/worktree`) is planned with explicit workspace placement, which the server reserves but does not implement. |
-| `/open`, `/projects`, `/project` | Opening another project (`/api/project`) restarts the location; the CLI's `plasma <dir>` does this. |
-| `/plugins` | Plugin management (`/api/plugin`) belongs to the CLI. |
-| `/codex` | Harness sessions (`/api/harness`) need a harness transcript surface this client does not draw. |
-| `/watch`, `/channel`, `/conversations` | Watches, channels and the mailbox (`/api/watch`, `/api/session/{id}/channel`, `/api/session/{id}/mailbox`) need their own panels; out of scope for v1. |
-| `/share`, `/editor` | Sharing is a removed hosted service; an external editor needs a suspend-and-resume terminal path. |
-| `/restart` | The CLI supervises the server process; this client talks only to the endpoint in its handshake and follows a restarted server through the registration file. |
-| `/debug` | `/api/debug/location` is a diagnostic dump; `/mcp` shows MCP state; `plasma doctor` and `plasma debug` show server diagnostics. |
-| `/terminal` | `/api/experimental/session/{id}/terminal` is an experimental persistent PTY that needs an embedded terminal pane; `!` runs one shell command in the session. |
+- `/cd <directory>` moves the open session, which Plasma resolves against the session's directory and applies at the next step boundary. Before a session exists it switches the location the next session starts in; a relative directory is resolved against the current one. A leading `~` and `$NAME` or `${NAME}` expand from the client's environment, as in a shell (`/cd ~/repos/plasma`, `/cd $HOME/work`); an unset name is an error.
 
 ## Ids this client does not bind
 

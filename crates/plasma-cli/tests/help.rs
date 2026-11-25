@@ -3,20 +3,18 @@ use std::process::{Command, Output};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const SECTIONS: [&str; 7] = [
+const SECTIONS: [&str; 6] = [
     "Start:",
     "Run:",
-    "Server:",
     "Inspect:",
     "Configure:",
     "Maintain:",
     "Options:",
 ];
 
-const COMMANDS: [&str; 20] = [
-    "run", "ask", "serve", "stop", "service", "doctor", "sessions", "trace", "insights",
-    "incident", "profile", "init", "trust", "config", "login", "logout", "mcp", "aclp", "stem",
-    "update",
+const COMMANDS: &[&str] = &[
+    "run", "ask", "doctor", "sessions", "trace", "insights", "incident", "profile", "init",
+    "trust", "config", "login", "logout", "mcp", "aclp", "update",
 ];
 
 fn home() -> R<PathBuf> {
@@ -63,7 +61,7 @@ fn top_level_has_every_section() -> R {
 #[test]
 fn top_level_lists_every_command() -> R {
     let out = text(&["--help"])?;
-    for c in COMMANDS {
+    for &c in COMMANDS {
         assert!(
             out.lines().any(|l| l.trim_start().starts_with(c)),
             "missing {c}"
@@ -80,7 +78,7 @@ fn docs_line_is_gone() -> R {
 
 #[test]
 fn every_command_answers_help() -> R {
-    for c in COMMANDS {
+    for &c in COMMANDS {
         for flag in ["--help", "-h"] {
             let out = text(&[c, flag])?;
             assert!(out.lines().any(|l| l == "Usage:"), "{c} {flag}");
@@ -93,7 +91,7 @@ fn every_command_answers_help() -> R {
 
 #[test]
 fn help_touches_no_state() -> R {
-    for c in COMMANDS {
+    for &c in COMMANDS {
         text(&[c, "--help"])?;
     }
     let home = home()?;
@@ -104,7 +102,7 @@ fn help_touches_no_state() -> R {
 #[test]
 fn no_line_exceeds_80_columns() -> R {
     let mut all = vec![text(&["--help"])?];
-    for c in COMMANDS {
+    for &c in COMMANDS {
         all.push(text(&[c, "--help"])?);
     }
     for out in all {
@@ -122,7 +120,7 @@ fn no_line_exceeds_80_columns() -> R {
 #[test]
 fn no_ansi_when_piped() -> R {
     let mut all = vec![text(&["--help"])?];
-    for c in COMMANDS {
+    for &c in COMMANDS {
         all.push(text(&[c, "--help"])?);
     }
     for out in all {

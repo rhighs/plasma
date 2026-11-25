@@ -52,8 +52,8 @@ pub fn reload(app: &App, dir: &str) -> Result<(), ApiErr> {
     Ok(app.k.set_aclp(run)?)
 }
 
-pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) -> Res {
-    let name = p.first().map_or("", String::as_str);
+pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) -> Res {
+    let name = p.first().copied().unwrap_or("");
     match op {
         "aclp.server.list" => {
             let all = found(dir)?;

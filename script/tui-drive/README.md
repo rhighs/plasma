@@ -1,16 +1,18 @@
 # tui-drive
 
-Drive the real `plasma` and `plasma-tui` the way a person does, one command at a time: type, press keys, read the screen, wait for a state. Each session is a fully isolated Plasma (temporary HOME and XDG dirs, its own `plasma serve`, a loopback replay provider standing in for the model, the TUI in a tmux pane on a private socket). Stdlib-only Python.
+Drive the foreground `plasma` binary in a private tmux pane, with temporary HOME and XDG directories and a loopback replay provider instead of a live model. The driver uses only the Python standard library.
 
-Prerequisites: `tmux`, Python 3.11+, and debug binaries from this worktree, `cargo build -p plasma-cli -p plasma-tui`. They are read from `target/debug`; override with `start --bin-dir DIR` or `PLASMA_BIN_DIR`. Sessions live under `$DRIVE_DIR` (default `$TMPDIR/plasma-tui-drive`). Verified on macOS; `stop` finds a session's processes with `ps -E` there and `ps e` elsewhere.
+Prerequisites: tmux, Python 3.11+, and `cargo build -p plasma-cli --bin plasma`. The driver reads `target/debug/plasma` by default; use `start --bin-dir DIR` or `PLASMA_BIN_DIR` to override. Test sessions live under `$DRIVE_DIR` (default: `$TMPDIR/plasma-drive`).
 
 ```sh
-d="script/tui-drive/drive.py -S a1"
-script/tui-drive/drive.py start --name a1 && $d submit "::write notes.txt hi" && $d wait-for "allow once" && $d keys 1 && $d wait-idle
-$d submit "::spawn 3" && $d wait-idle && $d screen
-$d server restart && $d wait-for "· reconnecting" --gone && $d provider-log
-$d events --type turn --tail 4
-$d stop
+export DRIVE_SESSION=a1
+script/tui-drive/drive.py start --name "$DRIVE_SESSION"
+script/tui-drive/drive.py submit "::say reopen-this-session"
+script/tui-drive/drive.py wait-for "^ *reopen-this-session *$"
+script/tui-drive/drive.py tui close-terminal
+script/tui-drive/drive.py tui relaunch --continue
+script/tui-drive/drive.py wait-for "^ *reopen-this-session *$"
+script/tui-drive/drive.py stop
 ```
 
 Pass `-S ID` to every command (or `export DRIVE_SESSION=ID`; the Bash tool of an agent does not keep exports between calls). With exactly one session, `-S` may be left out; `stop` always needs it. Several sessions can run in parallel. Every screen-printing command ends the same way: a header line (size, `alt` for the fullscreen alternate screen or `inline`, cursor, `PANE-EXITED(status)` when the TUI died), then the rows with blank runs collapsed (`--full` keeps them, `-n` numbers them). `-q` suppresses the screen.
@@ -24,13 +26,11 @@ Pass `-S ID` to every command (or `export DRIVE_SESSION=ID`; the Bash tool of an
 | `type TEXT`, `submit TEXT`, `paste TEXT\|--file F` | Literal text, text and Enter, bracketed paste (`\n` is a newline). |
 | `screen [--scrollback] [--ansi] [-n] [--full]` | The pane. `--scrollback` includes history (inline mode prints there), `--ansi` shows colours and reverse video. |
 | `wait-for REGEX [--timeout S] [--gone] [--history] [-i] [--show]` | Poll the screen; exit 2 and dump it on timeout. |
-| `wait-idle [--timeout S]` | The server reports no active turn. |
 | `resize WxH`, `mouse click\|drag\|wheel-up\|wheel-down COL ROW [--to-col C --to-row R] [-N n]` | SIGWINCH, SGR mouse events (0-based, fullscreen only). |
 | `provider-log [--tail N] [--all]` | Every model request the TUI caused (message count, tools, size, directive, outcome; `client_closed` means the TUI aborted the stream) and any blocked egress. |
 | `provider release [gate] [--sticky]`, `hold [gate]`, `fail-next STATUS[:N] [--retry-after S]`, `models a,b [--delay-ms N]`, `body N`, `state`, `reload` | Live control of the replay provider and the request bodies it saw. |
-| `server stop\|start\|restart\|kill` | The session's own server only (`plasma stop`, `plasma serve`, SIGKILL). |
 | `tui kill [--signal KILL]`, `tui close-terminal`, `tui relaunch [--continue] [--resume ID] [--inline\|--no-inline]` | Kill the TUI process, SIGHUP the pane like closing the window, start it again. |
-| `plasma ARGS...`, `api PATH [--method M --body JSON]`, `events [--type RE] [--tail N]`, `logs tui\|server` | The CLI in the isolated env (`plasma doctor`, `plasma sessions`), the session server's HTTP API, durable events from `kernel.db`, logs. |
+| `plasma ARGS...`, `events [--type RE] [--tail N]`, `logs` | Run the CLI in the isolated environment, inspect durable events in `kernel.db`, or read `tui.log`. Close the pane process before running a second command that needs the store lock. |
 | `list`, `stop [--keep] [--all]` | Sessions; kill everything the session started and delete it (`--keep` leaves logs, db and `provider/provider.jsonl`, `provider/bodies/` for a post-mortem). |
 
 ## Replay provider
@@ -56,13 +56,11 @@ For anything else, `start --scenario my.py` loads a file defining `plan(req)`, w
 
 - The environment of every process is built from scratch: `HOME`, `XDG_*` and `TMPDIR` are inside the session dir, no API keys or `PLASMA_*` variables are inherited, and `--env` cannot set `HOME` or `XDG_*`.
 - It refuses to run when the sessions dir is, contains or lies inside your real home or your real plasma config, data and state dirs. Session ids are `[A-Za-z0-9_-]`.
-- tmux uses its own `-L plasma-drive-ID` socket and no config file. `server kill` signals only the pid in the session's own `server.toml`, and only when its `exe` is the chosen `plasma`.
+- tmux uses its own `-L plasma-drive-ID` socket and no config file. `tui kill` and `tui close-terminal` signal only the marked process in that test pane.
 - No external calls: the only model cell is the loopback replay provider, and `[web.search] provider = "none"` is written to the config. `HTTP(S)_PROXY` points at the replay server, which refuses and logs everything else (`provider-log` prints `EGRESS ATTEMPTS`). `web_fetch` and `web_search` ignore proxies, so do not script `::tool web_fetch` at a real host.
-- `stop` closes tmux, then terminates (SIGTERM, SIGKILL after 8 s) every process that carries the session's marker in its environment (`PLASMA_DRIVE_DIR`): server, TUI, provider and any background shell a prompt started. It removes the tmux socket and the dir, and exits 1 if a process survived.
+- `stop` closes tmux, then terminates (SIGTERM, SIGKILL after 8 s) every process that carries the session's marker in its environment (`PLASMA_DRIVE_DIR`): Plasma, replay provider and any background shell a prompt started. It removes the tmux socket and the dir, and exits 1 if a process survived.
 
 ## Tips
 
-- After `submit`, run `wait-idle` (or `wait-for` on the final text) before asserting; `keys` and `submit` return on a quiet screen, so a streaming answer is only a snapshot.
-- While the server is down the TUI reconnects with a backoff of a few seconds and delivers a prompt typed meanwhile afterwards, so `wait-idle` can pass before the turn exists; `wait-for "· reconnecting" --gone` (the status bar; the transcript keeps its own `connection lost` line) first.
-- With a TUI open, its `plasma` launcher revives a stopped or killed server within about 2 s (`server restart` waits up to 3 s for it). To keep it down, `tui close-terminal` first.
+- After `submit`, use `wait-for` on the final text before asserting; `keys` and `submit` return on a quiet screen, so a streaming answer is only a snapshot.
 - `--config` TOML is appended to the session's `config.toml`; do not redeclare `[web.search]`.

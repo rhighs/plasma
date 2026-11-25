@@ -4,17 +4,16 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 
 ## Architecture
 
-- The TUI uses `plasma-protocol` → `plasma-tui-core` → `plasma-tui` and has no server-crate dependencies. Core is a pure reducer without I/O.
-- `plasma` is a client of a persistent detached `plasma serve` (registered in `server.toml`); exiting the TUI must never stop the server. Config applies at server start. `crates/plasma-cli/tests/serve.rs` covers it against the real binary.
-- Change protocol operations, server routes and `crates/plasma-protocol/openapi.json` together; run `cargo test -p plasma-protocol --test contract`. Keep `docs/v1-surface.md` aligned with operations, events and commands.
+- Ship one `plasma` binary. It runs the TUI or `plasma run` / `plasma ask` in the foreground with the kernel in the same process. Exiting ends active work; saved sessions can reopen later.
+- Keep the TUI reducer pure. Use in-process calls and events for its runtime integration. Do not add a listener, detached runtime or scheduled jobs.
 - Keep tool descriptions short; `crates/plasma-kernel/tests/prompt.rs` checks the prompt budget.
 - Do not call Anomaly/OpenCode-operated services at runtime. Provider integrations require user configuration, except the one default hosted call: `web_search` to Exa (`mcp.exa.ai`), disabled with `[web.search] provider = "none"`. Retain upstream spelling for external identifiers.
 - Persist irreducible facts and derive projections from events. A step is one logical model call; a turn lasts from prompt promotion until the session is idle.
 
 ## Development
 
-- For development and verification, do not build with `--release` or run `./install.sh`. When checks need the binaries, build with `cargo build -p plasma-cli -p plasma-tui` in the worktree's target directory.
-- Do not connect to, stop, restart, or signal the user's live `plasma serve` or other live services. Use only isolated test instances with temporary homes.
+- For development and verification, do not build with `--release` or run `./install.sh`. When checks need the binary, build with `cargo build -p plasma-cli --bin plasma` in the worktree's target directory.
+- Do not connect to or signal the user's running Plasma or use their credentials or session data. Run tests with temporary HOME and XDG directories.
 - To reproduce or verify TUI behaviour end to end, drive the real TUI in an isolated session with `script/tui-drive/drive.py` (see its README).
 - See `docs/settings.md` for configuration and state locations.
 - Use semantic `TextRole` styles and `Theme` glyph helpers, not literal colors or glyphs in TUI components. State colors represent state, not agent identity. Add a role when needed rather than repurposing one.

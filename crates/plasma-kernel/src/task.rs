@@ -140,13 +140,6 @@ pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
 }
 
 impl Kernel {
-    pub(crate) fn can_detach(&self, sid: &str) -> bool {
-        let Ok(session) = self.session(sid) else {
-            return false;
-        };
-        !self.in_stem_run(&session)
-    }
-
     pub async fn tasks(&self, parent: &str) -> Result<Vec<Task>> {
         let parent = parent.to_owned();
         self.query(move |r| Ok(fold(&r.aggregate_of(&parent, &[kind::TASK_UPDATED])?)))
@@ -273,7 +266,7 @@ impl Kernel {
         };
         if bg {
             let (t, token) = self
-                .start_task(parent, spec, None, true, None)
+                .start_task(parent, spec, None, true)
                 .await
                 .map_err(fail)?;
             let text = format!(
@@ -283,38 +276,33 @@ impl Kernel {
             self.background(t, token);
             return Ok(output(text));
         }
-        let detach = self.can_detach(parent);
         let (t, token) = self
-            .start_task(parent, spec, None, false, (!detach).then_some(cancel))
+            .start_task(parent, spec, None, false)
             .await
             .map_err(fail)?;
-        let r = if detach {
-            let k = self.clone();
-            let child = t.clone();
-            let child_token = token.clone();
-            let mut run = Box::pin(async move { k.finish_task(child, child_token).await });
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => {
-                    token.cancel();
-                    run.await
-                }
-                r = &mut run => r,
-                () = tokio::time::sleep(FOREGROUND_GRACE) => {
-                    if let Some((t, saved)) = self.detach(&t.id).await {
-                        let text = t.background_note();
-                        if saved.is_err() {
-                            token.cancel();
-                        }
-                        self.finish_background(t, run);
-                        saved.map_err(fail)?;
-                        return Ok(output(text));
-                    }
-                    run.await
-                }
+        let k = self.clone();
+        let child = t.clone();
+        let child_token = token.clone();
+        let mut run = Box::pin(async move { k.finish_task(child, child_token).await });
+        let r = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                token.cancel();
+                run.await
             }
-        } else {
-            self.finish_task(t, token).await
+            r = &mut run => r,
+            () = tokio::time::sleep(FOREGROUND_GRACE) => {
+                if let Some((t, saved)) = self.detach(&t.id).await {
+                    let text = t.background_note();
+                    if saved.is_err() {
+                        token.cancel();
+                    }
+                    self.finish_background(t, run);
+                    saved.map_err(fail)?;
+                    return Ok(output(text));
+                }
+                run.await
+            }
         }
         .map_err(fail)?;
         match r.status.as_str() {
@@ -386,7 +374,6 @@ impl Kernel {
         spec: AgentSpec,
         effort: Option<&str>,
         background: bool,
-        scope: Option<&CancellationToken>,
     ) -> Result<(Task, CancellationToken)> {
         let p = self.session(parent)?;
         let defs = self.agent_defs(Path::new(&p.directory));
@@ -466,7 +453,7 @@ impl Kernel {
             started: (!queued).then_some(now),
             completed: None,
         };
-        let token = scope.map_or_else(CancellationToken::new, CancellationToken::child_token);
+        let token = CancellationToken::new();
         self.save(&t).await?;
         self.track(&t, &token);
         Ok((t, token))
@@ -1003,7 +990,7 @@ mod tests {
             call_id: None,
             dir: None,
         };
-        assert!(k.start_task(&sid, spec, None, true, None).await.is_err());
+        assert!(k.start_task(&sid, spec, None, true).await.is_err());
         assert!(k.live_tasks().is_empty());
         k.shutdown().await;
         Ok(())

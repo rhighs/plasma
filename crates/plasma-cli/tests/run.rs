@@ -1,4 +1,4 @@
-//! `plasma run`: one prompt against the persistent server, no TUI. A scripted
+//! `plasma run`: one prompt in the foreground, no TUI. A scripted
 //! OpenAI-compatible server stands in for the provider.
 
 use std::io::{Read, Write};
@@ -13,8 +13,6 @@ use serde_json::{Value, json};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-const FAKE_TUI: &str = "#!/bin/sh\n[ \"$1\" = --version ] && { echo fake-tui; exit 0; }\nexit 0\n";
-
 struct Proc(Child);
 
 impl Drop for Proc {
@@ -27,17 +25,6 @@ impl Drop for Proc {
 struct Env {
     _tmp: tempfile::TempDir,
     root: PathBuf,
-}
-
-impl Drop for Env {
-    fn drop(&mut self) {
-        if let Ok((_, _, pid)) = self.reg() {
-            let _ = Command::new("kill")
-                .args(["-KILL", &pid.to_string()])
-                .stderr(Stdio::null())
-                .status();
-        }
-    }
 }
 
 enum Step {
@@ -55,13 +42,6 @@ impl Env {
     fn new(provider: &Provider) -> R<Self> {
         let tmp = tempfile::tempdir()?;
         let root = std::fs::canonicalize(tmp.path())?;
-        let tui = root.join("fake-tui");
-        std::fs::write(&tui, FAKE_TUI)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tui, std::fs::Permissions::from_mode(0o755))?;
-        }
         let provider_dir = root.join("home/.config/plasma/cells/fake");
         std::fs::create_dir_all(&provider_dir)?;
         std::fs::write(
@@ -80,16 +60,6 @@ impl Env {
         Ok(Self { _tmp: tmp, root })
     }
 
-    fn reg(&self) -> R<(String, String, u32)> {
-        let p = self.root.join("home/.local/share/plasma/server.toml");
-        let v: Value = toml::from_str(&std::fs::read_to_string(p)?)?;
-        Ok((
-            v["url"].as_str().ok_or("no url")?.to_owned(),
-            v["password"].as_str().ok_or("no password")?.to_owned(),
-            u32::try_from(v["pid"].as_u64().ok_or("no pid")?)?,
-        ))
-    }
-
     fn cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_plasma"));
         c.arg("run")
@@ -99,7 +69,6 @@ impl Env {
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("PLASMA_MODEL")
-            .env("PLASMA_TUI_BIN", self.root.join("fake-tui"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -260,6 +229,11 @@ fn a_prompt_streams_the_answer_and_exits_zero() -> R {
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     assert_eq!(out(&o).trim(), "hello from the model");
     assert!(err(&o).contains("plasma -s "), "{}", err(&o));
+    assert!(
+        !env.root
+            .join("home/.local/share/plasma/server.toml")
+            .exists()
+    );
     let o = env.run(&["--json", "go"])?;
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     let lines: Vec<Value> = out(&o)

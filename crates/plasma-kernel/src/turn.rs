@@ -819,11 +819,9 @@ impl Kernel {
         let defs = self.agent_defs(Path::new(&s0.directory));
         let def = self.session_agent(&defs, s0)?;
         let allows = |n: &str| def.is_none_or(|d| d.allows(n));
-        let unattended = self.in_stem_run(s0);
         let mut tools: Vec<Tool> = plasma_tools::all_with(&self.inner.cfg.web)
             .into_iter()
             .filter(|t| allows(t.name))
-            .filter(|t| !(unattended && t.name == "question"))
             .map(|t| Tool {
                 name: t.name.to_owned(),
                 description: t.description.to_owned(),
@@ -859,7 +857,6 @@ impl Kernel {
         if allows(session_inspect::NAME) {
             tools.push(session_inspect::spec());
         }
-        tools.extend(self.stem_tools(s0));
         let models = self.skill_settings().model;
         if models && allows(skills::TOOL) {
             let idx = self.skills(Path::new(&s0.directory));
@@ -873,7 +870,7 @@ impl Kernel {
                 });
             }
         }
-        let mut system = match &self.inner.cfg.system {
+        let system = match &self.inner.cfg.system {
             Some(s) => s.clone(),
             None => {
                 let env = prompt::Env::detect(Path::new(&s0.directory)).map_err(Error::Config)?;
@@ -885,10 +882,6 @@ impl Kernel {
                 p
             }
         };
-        if let Some(extra) = self.stem_system(s0) {
-            system.push_str("\n\n");
-            system.push_str(&extra);
-        }
         if let Some(d) = def {
             tools.retain(|t| !d.denies(&t.name));
         }
@@ -1402,16 +1395,11 @@ impl Kernel {
             if let Some(e) = self.shell_guard(sid, &input) {
                 return Err(e);
             }
-            if self.can_detach(sid) {
-                let grace = match operator {
-                    Some(_) => crate::task::FOREGROUND_GRACE,
-                    None => self.inner.cfg.shell_grace,
-                };
-                return self.shell_interactive(sid, input, ctx, grace).await;
-            }
-        }
-        if name.starts_with("stem_") {
-            return self.stem_tool(sid, name, &input).await;
+            let grace = match operator {
+                Some(_) => crate::task::FOREGROUND_GRACE,
+                None => self.inner.cfg.shell_grace,
+            };
+            return self.shell_interactive(sid, input, ctx, grace).await;
         }
         if name == skills::TOOL {
             return self.skill_tool(sid, turn_id, &input, ctx).await;

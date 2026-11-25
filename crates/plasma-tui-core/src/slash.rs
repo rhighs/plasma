@@ -233,7 +233,6 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "copy" => copy(state),
         "copy-command" => copy_command(state),
         "mcp" => mcp(state, arguments),
-        "stem" => stem(state, arguments),
         "aclp" => aclp(state, arguments),
         "connect" => connect(state, arguments),
         "diff" => session(state, "diff")
@@ -321,34 +320,6 @@ fn theme(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         return Vec::new();
     }
     set_theme(state, arguments)
-}
-
-/// Leave the session for a fresh one created by the next prompt, carrying its
-/// agent.
-fn stem(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    match arguments.trim() {
-        "" => push_overlay(state, Overlay::Stems),
-        "new" => germinate(state),
-        _ => {
-            warn(state, "usage: /stem [new]");
-            Vec::new()
-        }
-    }
-}
-
-/// A new session whose agent interviews the user and writes a stem.
-pub(crate) fn germinate(state: &mut AppState) -> Vec<Effect> {
-    if state.creating.is_some() {
-        return Vec::new();
-    }
-    new_session(state);
-    let text = "I want to create a stem.".to_string();
-    state.creating = Some(text.clone());
-    vec![Effect::CreateSession {
-        text,
-        agent: Some("stem".to_string()),
-        model: None,
-    }]
 }
 
 fn delivery(state: &mut AppState, arguments: &str) -> Vec<Effect> {
@@ -650,7 +621,6 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
             ("steer", "steer the next step when running"),
             ("queue", "queue for the next turn"),
         ]),
-        "stem" => fixed(&[("new", "germinate a stem")]),
         "quiet" | "fast" => fixed(&[("on", ""), ("off", "")]),
         "mode" => fixed(&[("fullscreen", ""), ("inline", "")]),
         "export" => fixed(&[("md", "markdown"), ("json", "")]),

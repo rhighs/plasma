@@ -32,14 +32,6 @@ impl AppState {
             .unwrap_or(false)
     }
 
-    /// The shown session is a stem's run, which only the stem writes to.
-    pub fn stem_run(&self) -> bool {
-        self.active_session()
-            .and_then(|id| self.sessions.get(id))
-            .and_then(|summary| summary.metadata.as_ref())
-            .is_some_and(|m| m.get("stem").is_some())
-    }
-
     pub fn reasoning_shown(&self) -> bool {
         match self.active_session() {
             Some(id) => self.overlays.reasoning_visible(id),

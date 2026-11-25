@@ -26,7 +26,7 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | `OverlayBorder` | `#8b909c` | gray | The frame of a summoned overlay |
 | `Info` | `#a6adbb` | gray | An informational status-line notice, such as the model the next session starts on |
 | `SystemStats` | `#8b909c` | gray | Host CPU, RAM and free workspace disk space in the status bar; dim in mono |
-| `FeedbackWarning` | `#e5c07b` | light yellow | A warning, such as a reconnecting stream |
+| `FeedbackWarning` | `#e5c07b` | light yellow | A warning, such as a retrying provider request |
 | `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
 | `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |
 | `Match` | terminal foreground | terminal foreground | A search hit in the `/search` view; reversed in every tier, with no state hue |

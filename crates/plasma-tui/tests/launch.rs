@@ -1,55 +1,49 @@
-//! The launch directory from the handshake scopes requests made before the
-//! first location read, so a client attached to another directory's server
-//! still works where it was started. Its own binary: the directory is
-//! process-wide.
+//! Launch arguments and location-scoped startup reads.
 
-use plasma_tui::wiring::{Handshake, connect, execute};
+use plasma_protocol::LocationQuery;
+use plasma_tui::wiring::{LaunchArgs, execute, initial_session};
 use plasma_tui_core::{Effect, Msg};
 use serde_json::json;
-use std::error::Error;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+
+#[path = "support/local_backend.rs"]
+mod local_backend;
+use local_backend::RecordingBackend;
+
+type Test = Result<(), String>;
 
 #[tokio::test]
-async fn the_first_location_read_asks_for_the_launch_directory() -> Result<(), Box<dyn Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let url = format!("http://{}", listener.local_addr()?);
-    let served = std::thread::spawn(move || -> std::io::Result<String> {
-        let (stream, _) = listener.accept()?;
-        let mut reader = BufReader::new(stream.try_clone()?);
-        let mut line = String::new();
-        reader.read_line(&mut line)?;
-        let mut header = String::from("x");
-        while !header.trim().is_empty() {
-            header.clear();
-            reader.read_line(&mut header)?;
-        }
-        let body = json!({
-            "directory": "/work/launch",
-            "project": { "id": "prj_1", "directory": "/work/launch", "canonical": "/work/launch" }
-        })
-        .to_string();
-        let mut stream = stream;
-        write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )?;
-        Ok(line)
-    });
-    let handshake: Handshake = serde_json::from_value(json!({
-        "version": 1,
-        "endpoint": { "url": url },
-        "args": { "directory": "/work/launch" }
-    }))?;
-    let session = connect(&handshake)?;
-    let msg = execute(&session.client, None, Effect::FetchLocation).await;
+async fn the_first_location_read_asks_for_the_launch_directory() -> Test {
+    let (client, recording) = RecordingBackend::new([Ok(json!({
+        "directory": "/work/launch",
+        "project": { "id": "prj_1", "directory": "/work/launch", "canonical": "/work/launch" }
+    }))]);
+    let location = LocationQuery::directory("/work/launch");
+    let msg = execute(&client, Some(&location), Effect::FetchLocation).await;
     assert!(matches!(msg, Msg::LocationLoaded(_)), "{msg:?}");
-    let line = served.join().map_err(|_| "the server panicked")??;
-    assert!(
-        line.contains("location[directory]=%2Fwork%2Flaunch")
-            || line.contains("location%5Bdirectory%5D=%2Fwork%2Flaunch"),
-        "{line}"
+    let calls = recording.finish();
+    assert_eq!(calls[0].operation, "location.get");
+    assert!(calls[0].params.is_empty() && calls[0].body.is_null());
+    assert_eq!(
+        calls[0].query,
+        [("location[directory]".into(), "/work/launch".into())]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plain_launch_opens_a_fresh_prompt_and_an_explicit_session_wins() -> Test {
+    let (client, recording) = RecordingBackend::new([]);
+    let args = LaunchArgs::default();
+    assert_eq!(initial_session(&client, &args).await?, None);
+    let args = LaunchArgs {
+        session_id: Some("ses_explicit".to_owned()),
+        continue_session: true,
+        ..args
+    };
+    assert_eq!(
+        initial_session(&client, &args).await?.as_deref(),
+        Some("ses_explicit")
+    );
+    assert!(recording.finish().is_empty());
     Ok(())
 }

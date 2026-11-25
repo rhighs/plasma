@@ -5,11 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The Plasma terminal UI (`plasma-tui`), a client of `plasma serve`."
-
-[[bin]]
-name = "plasma-tui"
-path = "src/main.rs"
+description = "The foreground Plasma terminal UI."
 
 [lib]
 name = "plasma_tui"
@@ -48,6 +44,12 @@ rustix = { version = "1", default-features = false, features = ["std", "pty", "t
 
 [target.'cfg(windows)'.dependencies]
 fs4 = { version = "1", default-features = false, features = ["sync"] }
+
+[dev-dependencies]
+plasma-kernel = { path = "../plasma-kernel", version = "=0.2.0" }
+plasma-provider = { path = "../plasma-provider", version = "=0.2.0" }
+plasma-server = { path = "../plasma-server", version = "=0.2.0" }
+tempfile = "3"
 
 [build-dependencies]
 plasma-version = { path = "../plasma-version", version = "=0.2.0" }

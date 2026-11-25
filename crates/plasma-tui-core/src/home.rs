@@ -6,35 +6,30 @@
 
 use crate::app::AppState;
 use crate::msg::Effect;
-use crate::overlay::{Overlay, RowState, format_age, format_in, stem_state};
-use crate::update::{fetch_active, push_overlay, select_session};
+use crate::overlay::{RowState, format_age};
+use crate::update::{fetch_active, select_session};
 use plasma_protocol::TaskStatus;
 
 const NOW_SESSIONS: usize = 5;
 const NOW_TASKS: usize = 3;
-const NOW_STEMS: usize = 3;
 const RECENT: usize = 8;
-const STEMS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelId {
     Now,
     Recent,
-    Stems,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Session,
     Task,
-    Stem,
 }
 
 /// What Enter opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Session(String),
-    Stem(String),
 }
 
 /// One row, `{name} · {state} · {when}`.
@@ -62,7 +57,6 @@ pub struct Panel {
 pub struct Home {
     pub now: Panel,
     pub recent: Panel,
-    pub stems: Panel,
 }
 
 /// The row Enter would open.
@@ -75,15 +69,11 @@ pub struct Selected {
 impl Home {
     /// The rows a selection can land on, in reading order.
     pub fn selectable(&self) -> Vec<(PanelId, &Item)> {
-        [
-            (PanelId::Now, &self.now),
-            (PanelId::Recent, &self.recent),
-            (PanelId::Stems, &self.stems),
-        ]
-        .into_iter()
-        .flat_map(|(id, panel)| panel.rows.iter().map(move |item| (id, item)))
-        .filter(|(_, item)| item.target.is_some())
-        .collect()
+        [(PanelId::Now, &self.now), (PanelId::Recent, &self.recent)]
+            .into_iter()
+            .flat_map(|(id, panel)| panel.rows.iter().map(move |item| (id, item)))
+            .filter(|(_, item)| item.target.is_some())
+            .collect()
     }
 
     pub fn is_selected(&self, panel: PanelId, item: &Item, sel: Option<&Selected>) -> bool {
@@ -125,15 +115,12 @@ pub fn home(state: &AppState) -> Home {
     let here = state.location.directory();
     let (sessions, running_ids) = running_sessions(state, now);
     let tasks = running_tasks(state, now);
-    let stem_runs = running_stems(state, now);
-    let total = sessions.1 + tasks.1 + stem_runs.1;
+    let total = sessions.1 + tasks.1;
     let mut rows = sessions.0;
     rows.extend(tasks.0);
-    rows.extend(stem_runs.0);
     Home {
         now: Panel { rows, total },
         recent: recent(state, now, here, &running_ids),
-        stems: stems(state, now),
     }
 }
 
@@ -235,31 +222,6 @@ fn running_tasks(state: &AppState, now: f64) -> (Vec<Item>, usize) {
     (rows, total)
 }
 
-fn running_stems(state: &AppState, now: f64) -> (Vec<Item>, usize) {
-    let live: Vec<_> = state
-        .catalog
-        .stems
-        .items
-        .iter()
-        .filter_map(|s| s.last.as_ref().filter(|r| r.running).map(|r| (s, r)))
-        .collect();
-    let total = live.len();
-    let rows = live
-        .into_iter()
-        .take(NOW_STEMS)
-        .map(|(s, r)| Item {
-            kind: Kind::Stem,
-            target: Some(Target::Stem(s.name.clone())),
-            name: s.name.clone(),
-            state: RowState::Running,
-            label: "running".to_string(),
-            warn: false,
-            when: vec![elapsed_text(now - r.started as f64)],
-        })
-        .collect();
-    (rows, total)
-}
-
 fn recent(state: &AppState, now: f64, here: Option<&str>, running: &[String]) -> Panel {
     let mut found: Vec<_> = state
         .sessions
@@ -304,47 +266,6 @@ fn recent(state: &AppState, now: f64, here: Option<&str>, running: &[String]) ->
     Panel { rows, total }
 }
 
-fn stems(state: &AppState, now: f64) -> Panel {
-    let mut found: Vec<_> = state.catalog.stems.items.iter().collect();
-    found.sort_by(|a, b| {
-        let a_next = a.next.filter(|_| a.enabled && a.error.is_none());
-        let b_next = b.next.filter(|_| b.enabled && b.error.is_none());
-        match (a_next, b_next) {
-            (Some(x), Some(y)) => x.cmp(&y),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        }
-        .then_with(|| a.name.cmp(&b.name))
-    });
-    let total = found.len();
-    let rows = found
-        .into_iter()
-        .take(STEMS)
-        .map(|s| {
-            let (row_state, label) = stem_state(s);
-            let when = match (s.next, s.enabled && s.error.is_none(), s.last.as_ref()) {
-                (Some(next), true, _) => Some(format!("next {}", format_in(now, next as f64))),
-                (_, _, Some(last)) => {
-                    Some(format!("last {}", format_age(now, last.started as f64)))
-                }
-                _ if s.schedule.is_none() && s.triggers.is_empty() => Some("manual".to_string()),
-                _ => None,
-            };
-            Item {
-                kind: Kind::Stem,
-                target: Some(Target::Stem(s.name.clone())),
-                name: s.name.clone(),
-                state: row_state,
-                label: label.to_string(),
-                warn: false,
-                when: when.into_iter().collect(),
-            }
-        })
-        .collect();
-    Panel { rows, total }
-}
-
 fn title(text: Option<&str>) -> String {
     text.map(str::trim)
         .filter(|t| !t.is_empty())
@@ -352,13 +273,12 @@ fn title(text: Option<&str>) -> String {
         .to_string()
 }
 
-/// Read active sessions and stems when the home opens. Events keep them current.
+/// Read active sessions when the home opens. Events keep them current.
 pub fn effects(state: &mut AppState) -> Vec<Effect> {
     if !state.connection.is_connected() {
         return Vec::new();
     }
-    state.catalog.stems.begin();
-    vec![fetch_active(state), Effect::FetchStems]
+    vec![fetch_active(state)]
 }
 
 /// `/home`: leave the session and show the home.
@@ -401,36 +321,18 @@ pub(crate) fn step(state: &mut AppState, delta: isize) {
 
 /// Enter on the selected row, through the action that already opens it.
 pub(crate) fn open(state: &mut AppState) -> Vec<Effect> {
-    let Some(sel) = state.home_selected().cloned() else {
+    let Some(Target::Session(id)) = state.home_selected().map(|sel| sel.target.clone()) else {
         return Vec::new();
     };
-    match sel.target {
-        Target::Session(id) => {
-            state.home_sel = None;
-            if state.sessions.get(&id).is_some_and(|s| s.missing) {
-                crate::slash::warn(
-                    state,
-                    "that session's directory no longer exists; /cd to another directory first",
-                );
-                return Vec::new();
-            }
-            select_session(state, &id)
-        }
-        Target::Stem(name) => {
-            let effects = push_overlay(state, Overlay::Stems);
-            let at = state
-                .catalog
-                .stems
-                .items
-                .iter()
-                .position(|s| s.name == name);
-            let len = state.catalog.stems.items.len();
-            if let (Some(at), Some(surface)) = (at, state.overlays.surface_mut(Overlay::Stems)) {
-                surface.move_selection(at as isize, len);
-            }
-            effects
-        }
+    state.home_sel = None;
+    if state.sessions.get(&id).is_some_and(|s| s.missing) {
+        crate::slash::warn(
+            state,
+            "that session's directory no longer exists; /cd to another directory first",
+        );
+        return Vec::new();
     }
+    select_session(state, &id)
 }
 
 /// A compact elapsed time: `51s`, `3m43s`, `2h05m`, `1d03h`.

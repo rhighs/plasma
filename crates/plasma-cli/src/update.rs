@@ -2,8 +2,7 @@
 //!
 //! Development builds ship from the repository itself: the command keeps a
 //! checkout under the data dir, syncs it to `origin/main`, runs the repo's
-//! `install.sh` (which builds and swaps the binaries in place), and stops a
-//! managed server so its service restarts it on the new build. Releases are
+//! `install.sh` to replace the binary. Releases are
 //! the same flow with a tagged commit; nothing about the install differs.
 
 use std::path::Path;
@@ -26,7 +25,7 @@ pub async fn main(args: &[String]) -> Result<u8, String> {
         dir.display()
     );
     build_and_install(&dir)?;
-    restart().await?;
+    println!("plasma: the next launch uses the new build");
     Ok(0)
 }
 
@@ -80,21 +79,6 @@ fn build_and_install(dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", script.display()))?;
     if !status.success() {
         return Err(format!("{} failed", script.display()));
-    }
-    Ok(())
-}
-
-/// A managed server keeps running the old binary until it restarts; stop it
-/// so its service brings it back on the new build. Without a service, the
-/// next `plasma` start picks the new build up anyway.
-async fn restart() -> Result<(), String> {
-    let managed = crate::service::active_for_store().is_some();
-    let l = crate::load()?;
-    crate::daemon::stop(&l, crate::daemon::Stop::Graceful).await?;
-    if managed {
-        println!("plasma: the service is restarting the server on the new build");
-    } else {
-        println!("plasma: the next `plasma` starts a server on the new build");
     }
     Ok(())
 }

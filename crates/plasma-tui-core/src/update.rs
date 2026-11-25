@@ -151,7 +151,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             {
                 state.system_stats = None;
             }
-            let mut effects = stem_poll(state, now);
+            let mut effects = Vec::new();
             if state.connection.take_resync() {
                 effects.extend(resync(state));
             } else {
@@ -658,7 +658,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 CatalogPart::References => state.catalog.references.fail(error.clone()),
                 CatalogPart::Skills => state.catalog.skills.fail(error.clone()),
                 CatalogPart::Mcp => state.catalog.mcp.fail(error.clone()),
-                CatalogPart::Stems => state.catalog.stems.fail(error.clone()),
                 CatalogPart::Aclp => state.catalog.aclp.fail(error.clone()),
                 CatalogPart::Integrations => state.catalog.integrations.fail(error.clone()),
             }
@@ -1044,18 +1043,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             settle(state, Overlay::Mcp);
             Vec::new()
         }
-        Msg::StemsLoaded(stems) => {
-            state.catalog.stems.succeed(stems);
-            settle(state, Overlay::Stems);
-            Vec::new()
-        }
-        Msg::StemsChanged => {
-            if let Some(surface) = state.overlays.surface_mut(Overlay::Stems) {
-                surface.begin();
-            }
-            state.catalog.stems.begin();
-            vec![Effect::FetchStems]
-        }
         Msg::IntegrationsLoaded(integrations) => {
             state.catalog.integrations.succeed(integrations);
             settle(state, Overlay::Connect);
@@ -1433,16 +1420,6 @@ fn follow_directory(state: &mut AppState, info: &SessionInfo) -> Vec<Effect> {
     }]
 }
 
-/// Rereads the stems every 30 s while `/stem` is open, so run states stay live.
-fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
-    let live = state.connection.is_connected() && state.overlays.surface(Overlay::Stems).is_some();
-    if !live || now - state.stem_polled < 30_000.0 {
-        return Vec::new();
-    }
-    state.stem_polled = now;
-    vec![Effect::FetchStems]
-}
-
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
         state.input_notice = None;
@@ -1569,13 +1546,6 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             effects.push(Effect::FetchMcp);
             effects.push(Effect::FetchMcpCandidates);
         }
-        Overlay::Stems => {
-            state.catalog.stems.begin();
-            if let Some(surface) = state.overlays.surface_mut(overlay) {
-                surface.begin();
-            }
-            effects.push(Effect::FetchStems);
-        }
         Overlay::Aclp => {
             state.catalog.aclp.begin();
             if let Some(surface) = state.overlays.surface_mut(overlay) {
@@ -1686,16 +1656,6 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
                 return Vec::new();
             };
             state.overlays.pop();
-            let stem = state.stem_model.take();
-            if let Some(name) = stem.filter(|_| state.overlays.surface(Overlay::Stems).is_some()) {
-                let model = format!("{}/{}", model.provider_id, model.model_id);
-                tell(state, &format!("{name} now runs on {model}"));
-                return vec![Effect::SetStem {
-                    name,
-                    enabled: None,
-                    model: Some(model),
-                }];
-            }
             switch_model(state, &model.provider_id, &model.model_id, None)
         }
         Overlay::Palette | Overlay::Help if row.id == "latest" => {
@@ -1733,30 +1693,6 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
                 }]
             }
         },
-        Overlay::Stems if row.id.starts_with('@') => {
-            state.overlays.close(Overlay::Stems);
-            slash::germinate(state)
-        }
-        Overlay::Stems => {
-            let id = state
-                .catalog
-                .stems
-                .items
-                .iter()
-                .find(|stem| stem.name == row.id)
-                .and_then(|stem| stem.last.as_ref())
-                .and_then(|run| run.session_id.clone());
-            match id {
-                Some(id) => {
-                    state.overlays.close(Overlay::Stems);
-                    select_session(state, &id)
-                }
-                None => {
-                    tell(state, "no run to open yet; r runs it");
-                    Vec::new()
-                }
-            }
-        }
         Overlay::Aclp if row.id == "@endurance" => {
             tell(state, "connecting Endurance");
             vec![Effect::AddAclp {
@@ -2314,10 +2250,6 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         && let Some(effects) = slash::dispatch(state)
     {
         return effects;
-    }
-    if state.stem_run() {
-        state.set_notice(Notice::info("read-only run".to_string()));
-        return Vec::new();
     }
     let Some(session_id) = state.active_session.clone() else {
         // A fresh workspace has no session yet. Create one and admit the first

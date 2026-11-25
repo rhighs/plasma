@@ -46,10 +46,6 @@ fn session(
     }))?)
 }
 
-fn ms(at: f64) -> i64 {
-    at as i64
-}
-
 fn connected() -> Result<AppState, Box<dyn Error>> {
     let mut state = AppState {
         home_on: true,
@@ -134,19 +130,6 @@ fn busy() -> Result<AppState, Box<dyn Error>> {
             tasks,
         },
     );
-    update(
-        &mut state,
-        Msg::StemsLoaded(serde_json::from_value(json!([
-            { "name": "nightly", "enabled": true, "dir": "/w", "file": "/h/n.md",
-              "last": { "sessionID": "t", "started": ms(now - 40_000.0), "trigger": "schedule", "status": "running", "running": true } },
-            { "name": "tidy", "enabled": true, "schedule": "0 3 * * *", "next": ms(now + 4_000_000.0), "dir": "/w", "file": "/h/t.md",
-              "last": { "sessionID": "s", "started": ms(now - 80_000_000.0), "trigger": "schedule", "status": "stop" } },
-            { "name": "audit", "enabled": true, "schedule": "0 9 * * 1", "next": ms(now + 90_000_000.0), "dir": "/w", "file": "/h/a.md",
-              "last": { "sessionID": "u", "started": ms(now - 90_000_000.0), "trigger": "schedule", "status": "error" } },
-            { "name": "weekly", "enabled": false, "dir": "/w", "file": "/h/w.md" },
-            { "name": "sweep", "enabled": true, "dir": "/w", "file": "/h/s.md" }
-        ]))?),
-    );
     state
         .requests
         .queue_permission(plasma_protocol::PermissionRequest {
@@ -208,10 +191,9 @@ fn the_empty_home_says_so_in_every_panel_at_every_size() -> Test {
             "RAM 61%",
             "nothing running",
             "no sessions yet",
-            "no stems",
             "enter start a session",
         ] {
-            if (w, h) == (60, 16) && matches!(fact, "no stems" | "RAM 61%") {
+            if (w, h) == (60, 16) && fact == "RAM 61%" {
                 continue;
             }
             assert!(all.contains(fact), "{w}x{h}: {fact}\n{all}");
@@ -237,12 +219,7 @@ fn a_fresh_launch_shows_no_home_panels() -> Test {
     state.home_on = false;
     assert!(!state.home_visible());
     let all = draw(&state, 120, 30, plain())?.join("\n");
-    for fact in [
-        "nothing running",
-        "no sessions yet",
-        "no stems",
-        "disk 120G free",
-    ] {
+    for fact in ["nothing running", "no sessions yet", "disk 120G free"] {
         assert!(!all.contains(fact), "{fact}\n{all}");
     }
     assert!(!text(&prompt_lines(&state, 76, plain())[0]).contains("start a new session"));
@@ -274,16 +251,11 @@ fn the_busy_home_lists_every_panel_in_one_row_format() -> Test {
         format!("running session number 1 {sep} needs you"),
         "running session number 0".to_string(),
         "task subagent".to_string(),
-        "stem nightly".to_string(),
         "older session 1".to_string(),
-        "tidy".to_string(),
     ] {
         assert!(all.contains(&fact), "{fact}\n{all}");
     }
-    assert!(
-        all.contains("+1 more"),
-        "the fifth session is capped: {all}"
-    );
+    assert!(all.contains("+3 more"), "overflow rows are capped: {all}");
     let title = rows
         .iter()
         .position(|r| r.contains("now"))
@@ -300,13 +272,9 @@ fn below_a_hundred_columns_the_panels_stack_by_priority() -> Test {
     let state = busy()?;
     let rows = draw(&state, 80, 40, plain())?;
     let at = |name: &str| rows.iter().position(|r| r.trim_start().starts_with(name));
-    let (now, recent, stems) = (at("now"), at("recent"), at("stems"));
-    assert!(
-        now.is_some() && recent.is_some() && stems.is_some(),
-        "{}",
-        rows.join("\n")
-    );
-    assert!(now < recent && recent < stems);
+    let (now, recent) = (at("now"), at("recent"));
+    assert!(now.is_some() && recent.is_some(), "{}", rows.join("\n"));
+    assert!(now < recent);
     Ok(())
 }
 

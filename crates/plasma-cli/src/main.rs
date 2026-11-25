@@ -1,65 +1,34 @@
-//! `plasma`: attaches to the persistent local server, starting it detached
-//! when none runs, and hands the terminal to the `plasma-tui` client next to
-//! this binary.
+//! The foreground Plasma command.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use plasma_kernel::cache::{Cache, Interval};
 use plasma_kernel::permission::Entry as RuleCfg;
 use plasma_kernel::{Buffer, Kernel, Provider as SearchProvider, Rules, Search, Web};
 use plasma_provider::{Effort, Provider};
 use plasma_server::Opts;
 use serde::Deserialize;
-use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpListener;
-use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 mod aclp;
-mod daemon;
 mod diagnostics;
 mod help;
 mod incident;
 mod insights;
 mod keys;
-mod lifecycle;
 mod mcp;
 mod otlp;
 mod paint;
 mod profile;
 mod run;
 mod secret;
-mod service;
-mod stem;
 mod update;
 
 const VERSION: &str = env!("PLASMA_VERSION");
 
-/// The version the server reports. Debug builds read it from the file named
-/// by `PLASMA_TEST_VERSION_FILE`, so a test can restart a server as another
-/// build.
-#[cfg(debug_assertions)]
-fn served_version() -> Result<String, String> {
-    let Some(f) = std::env::var_os("PLASMA_TEST_VERSION_FILE") else {
-        return Ok(VERSION.to_owned());
-    };
-    let v = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.to_string_lossy()))?;
-    match v.trim() {
-        "" => Err(format!("{}: empty version", f.to_string_lossy())),
-        v => Ok(v.to_owned()),
-    }
-}
-
-#[cfg(not(debug_assertions))]
-fn served_version() -> Result<String, String> {
-    Ok(VERSION.to_owned())
-}
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(text) = help::request(&args, VERSION) {
@@ -88,8 +57,6 @@ fn main() -> ExitCode {
             }
             Some("run") => run::exec(&args[1..]).await,
             Some("ask") => run::ask(&args[1..]).await,
-            Some("serve") => serve(&args[1..]).await,
-            Some("stop") => stop(&args[1..]).await,
             Some("login") => login(args.get(1).map(String::as_str)).await,
             Some("logout") => logout(args.get(1).map(String::as_str)),
             Some("doctor") => doctor().await,
@@ -106,9 +73,7 @@ fn main() -> ExitCode {
             Some("trust") => trust(args.get(1).map(String::as_str)),
             Some("aclp") => aclp::run(&args[1..]).await,
             Some("mcp") => mcp::run(&args[1..]).await,
-            Some("service") => service::main(&args[1..]).await,
             Some("update") => update::main(&args[1..]).await,
-            Some("stem") => stem::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
             Some("incident") => incident::run(&Paths::get()?.data, &args[1..]),
@@ -276,10 +241,6 @@ impl Paths {
 
     fn creds(&self) -> PathBuf {
         self.data.join("credentials")
-    }
-
-    fn registration(&self) -> PathBuf {
-        self.data.join("server.toml")
     }
 }
 
@@ -748,53 +709,29 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
 }
 
 struct Running {
-    exporter: Option<otlp::Worker>,
     kernel: Kernel,
-    stop: CancellationToken,
-    server: tokio::task::JoinHandle<Result<(), plasma_kernel::Error>>,
-    url: String,
-    #[allow(dead_code)]
-    password: String,
-    registration: PathBuf,
+    local: plasma_server::Local,
+    exporter: Option<otlp::Worker>,
+    yolo: bool,
 }
 
 impl Running {
-    /// The registration stays until the store is released, so a stop that
-    /// hangs leaves a server that `plasma stop` and the TUI can still find.
-    /// Only a file that still names this process is removed: a server that
-    /// started after the release has written its own.
     async fn stop(self) {
-        lifecycle::exit_after_stop_wait();
-        self.stop.cancel();
-        let _ = self.server.await;
-        self.kernel.shutdown().await;
-        let ours = std::fs::read_to_string(&self.registration)
-            .ok()
-            .and_then(|t| toml::from_str::<serde_json::Value>(&t).ok())
-            .is_some_and(|v| v["pid"].as_u64() == Some(u64::from(std::process::id())));
-        if ours {
-            let _ = std::fs::remove_file(&self.registration);
-        }
-        if let Some(exporter) = self.exporter {
+        let Self {
+            kernel,
+            local,
+            exporter,
+            ..
+        } = self;
+        drop(local);
+        kernel.shutdown().await;
+        if let Some(exporter) = exporter {
             exporter.finish().await;
         }
     }
 }
 
-#[derive(serde::Serialize)]
-struct RegFile<'a> {
-    version: &'a str,
-    url: &'a str,
-    pid: u32,
-    password: &'a str,
-    yolo: bool,
-    exe: Option<String>,
-    started: u64,
-}
-
-/// Opens the store and serves it. `None` when another process holds the
-/// store; its registration names the server to use instead.
-async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, String> {
+fn start(l: &Loaded, yolo: bool) -> Result<Running, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.providers.clone(), l.paths.creds());
     cfg.model = l.model.clone();
@@ -818,7 +755,6 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
         }
     }
     cfg.skills = l.skills;
-    cfg.stems = plasma_kernel::prompt::global().map(|g| g.join("stems"));
     cfg.rules = l.rules.clone();
     cfg.discover = true;
     cfg.web = Arc::clone(&l.web);
@@ -826,356 +762,48 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     cfg.mcp_off = l.mcp_off.clone();
     cfg.aclp = plasma_kernel::bindings::resolve(&l.aclp, |v| std::env::var(v).ok())?;
     cfg.rules.set_yolo(yolo);
-    let kernel = match Kernel::open(&l.paths.data, cfg) {
-        Ok(k) => k,
-        Err(plasma_kernel::Error::Store(plasma_store::Error::Locked(_))) => return Ok(None),
-        Err(e) => return Err(e.to_string()),
-    };
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .await
-        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
-    let url = format!(
-        "http://{}/",
-        listener.local_addr().map_err(|e| e.to_string())?
-    );
-    let password = password()?;
-    let registration = l.paths.registration();
-    write_private(
-        &registration,
-        &toml::to_string(&RegFile {
-            version: &served_version()?,
-            url: &url,
-            pid: std::process::id(),
-            password: &password,
-            yolo,
-            exe: std::env::current_exe()
-                .ok()
-                .map(|p| p.display().to_string()),
-            started: now_ms(),
-        })
-        .map_err(|e| e.to_string())?,
-    )?;
     let exporter = diagnostics::init();
-    let stop = CancellationToken::new();
-    let (clients, _) = watch::channel(0);
-    let opts = Opts {
-        dir: l.dir.clone(),
-        password: password.clone(),
-        version: served_version()?,
-        model: l.model.clone(),
-        config: Some(l.paths.file()),
-        providers: l.paths.providers(),
-        oauth: plasma_provider::OAuth::default(),
-        clients,
-    };
-    let server = tokio::spawn(plasma_server::serve(
+    let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
+    let local = plasma_server::Local::new(
         kernel.clone(),
-        listener,
-        opts,
-        stop.clone(),
-    ));
-    Ok(Some(Running {
-        exporter,
+        Opts {
+            dir: l.dir.clone(),
+            version: VERSION.to_owned(),
+            model: l.model.clone(),
+            config: Some(l.paths.file()),
+            providers: l.paths.providers(),
+            oauth: plasma_provider::OAuth::default(),
+        },
+    );
+    Ok(Running {
         kernel,
-        stop,
-        server,
-        url,
-        password,
-        registration,
-    }))
+        local,
+        exporter,
+        yolo,
+    })
 }
 
 async fn run(args: &[String]) -> Result<u8, String> {
-    let mut launch = json!({});
+    let mut launch = plasma_tui::wiring::LaunchArgs::default();
     let mut yolo = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-c" | "--continue" => launch["continue"] = json!(true),
+            "-c" | "--continue" => launch.continue_session = true,
             "-s" | "--session" => {
-                launch["sessionID"] = json!(it.next().ok_or("--session needs an id")?);
+                launch.session_id = Some(it.next().ok_or("--session needs an id")?.clone());
             }
-            "--inline" => launch["screen"] = json!("inline"),
+            "--inline" => launch.screen = Some("inline".into()),
             "--yolo" => yolo = true,
             other => return Err(format!("unknown argument `{other}`; see plasma --help")),
         }
     }
     let l = load()?;
-    yolo |= l.yolo;
-    let tui = tui_bin()?;
-    let (url, password) = daemon::ensure(&l, yolo).await?;
-    tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
-    launch["directory"] = json!(l.dir);
-    let handshake = json!({
-        "version": 1,
-        "endpoint": { "url": url, "auth": { "username": "plasma", "password": password } },
-        "clientVersion": VERSION,
-        "tuiBin": tui,
-        "registrationFile": l.paths.registration(),
-        "args": launch,
-    });
-    let stop = terminated(true);
-    tokio::pin!(stop);
-    let handshake = handshake.to_string();
-    let (code, _) = {
-        let tui = launch_tui(&tui, &handshake, &mut stop);
-        tokio::pin!(tui);
-        let mut poll = tokio::time::interval(POLL);
-        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut failed = String::new();
-        loop {
-            tokio::select! {
-                biased;
-                r = &mut tui => break r,
-                _ = poll.tick() => {
-                    match revive_server(&l, yolo).await {
-                        Ok(()) => failed.clear(),
-                        Err(e) if failed != e => {
-                            eprintln!("plasma: {e}");
-                            failed = e;
-                        }
-                        Err(_) => {}
-                    }
-                }
-            }
-        }
-    };
-    code
-}
-
-const POLL: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// While the TUI runs, a gone registration with no service that owns the
-/// store gets a fresh detached server, the same rules a launch follows, so
-/// the TUI follows the new registration instead of staying on `reconnecting`.
-/// Returns the failure to report, so a repeated one prints once.
-async fn revive_server(l: &Loaded, yolo: bool) -> Result<(), String> {
-    daemon::revive(l, yolo).await
-}
-
-/// SIGTERM, and SIGHUP when `hup`; otherwise SIGHUP is swallowed. On Windows,
-/// ctrl-break and a closed console. Ctrl-C is not here: in the terminal it
-/// belongs to the TUI. Returns the signal's name.
-async fn terminated(hup: bool) -> &'static str {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let (Ok(mut term), Ok(mut hup_sig)) = (
-            signal(SignalKind::terminate()),
-            signal(SignalKind::hangup()),
-        ) else {
-            return std::future::pending().await;
-        };
-        loop {
-            tokio::select! {
-                _ = term.recv() => return "SIGTERM",
-                _ = hup_sig.recv() => if hup { return "SIGHUP" },
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        use tokio::signal::windows::{ctrl_break, ctrl_close};
-        let _ = hup;
-        let (Ok(mut brk), Ok(mut close)) = (ctrl_break(), ctrl_close()) else {
-            return std::future::pending().await;
-        };
-        tokio::select! {
-            _ = brk.recv() => "CTRL_BREAK",
-            _ = close.recv() => "CTRL_CLOSE",
-        }
-    }
-}
-
-/// Runs the TUI to its exit. A stop signal is passed on as SIGTERM, so the
-/// TUI restores the terminal; the flag says whether one arrived.
-async fn launch_tui(
-    bin: &Path,
-    handshake: &str,
-    stop: &mut std::pin::Pin<&mut impl std::future::Future<Output = &'static str>>,
-) -> (Result<u8, String>, bool) {
-    let mut child = match tokio::process::Command::new(bin)
-        .stdin(std::process::Stdio::piped())
-        .env_remove("PLASMA_PASSWORD")
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => return (Err(format!("cannot start {}: {e}", bin.display())), false),
-    };
-    if let Some(mut stdin) = child.stdin.take()
-        && let Err(e) = stdin.write_all(format!("{handshake}\n").as_bytes()).await
-    {
-        let _ = child.kill().await;
-        return (Err(format!("cannot write the handshake: {e}")), false);
-    }
-    let (status, signalled) = tokio::select! {
-        s = child.wait() => (s, false),
-        _ = stop.as_mut() => {
-            #[cfg(unix)]
-            if let Some(pid) = child.id() {
-                let _ = tokio::process::Command::new("kill")
-                    .arg("-TERM")
-                    .arg(pid.to_string())
-                    .status()
-                    .await;
-            }
-            #[cfg(not(unix))]
-            let _ = child.start_kill();
-            (child.wait().await, true)
-        }
-    };
-    if status.as_ref().is_ok_and(|s| s.code().is_none()) {
-        reset_terminal();
-    }
-    let code = status
-        .map_err(|e| e.to_string())
-        .map(|s| s.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1));
-    (code, signalled)
-}
-
-/// What the TUI turns on, off again, for a TUI that was killed before it could
-/// restore the terminal: mouse, focus, paste, keyboard protocol, cursor, alt screen.
-const TERMINAL_RESET: &str =
-    "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1004l\x1b[?2004l\x1b[<u\x1b[?25h\x1b[?1049l";
-
-fn reset_terminal() {
-    use std::io::{IsTerminal, Write};
-    let mut out = std::io::stdout();
-    if out.is_terminal() {
-        let _ = out.write_all(TERMINAL_RESET.as_bytes());
-        let _ = out.flush();
-    }
-}
-
-fn tui_bin() -> Result<PathBuf, String> {
-    if let Some(p) = std::env::var_os("PLASMA_TUI_BIN").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(p));
-    }
-    let exe = std::env::current_exe()
-        .and_then(std::fs::canonicalize)
-        .map_err(|e| e.to_string())?;
-    let p = exe.with_file_name(format!("plasma-tui{}", std::env::consts::EXE_SUFFIX));
-    if p.is_file() {
-        return Ok(p);
-    }
-    Err(missing_tui(&exe, plasma_store::home_dir().as_deref()))
-}
-
-/// `install.sh` puts the pair in `~/.local/share/plasma/bin`; a copy of
-/// `plasma` somewhere else is told where its TUI is.
-fn missing_tui(exe: &Path, home: Option<&Path>) -> String {
-    let mut msg = format!(
-        "plasma-tui not found next to {}; install it with `cargo install plasma-tui`, build it with `cargo build -p plasma-tui`, or set PLASMA_TUI_BIN",
-        exe.display()
-    );
-    let bin = format!("plasma-tui{}", std::env::consts::EXE_SUFFIX);
-    let installed = if cfg!(windows) {
-        plasma_store::default_dir().map(|d| d.join("bin").join(&bin))
-    } else {
-        home.map(|h| h.join(".local/share/plasma/bin").join(&bin))
-    };
-    if let Some(p) = installed.filter(|p| p.is_file()) {
-        msg.push_str(&format!("; an installed one is at {}", p.display()));
-    }
-    msg
-}
-
-async fn probe(url: &str, password: &str) -> Result<(), String> {
-    let endpoint = plasma_protocol::Endpoint::parse(url)
-        .map_err(|e| e.to_string())?
-        .with_password(password);
-    let client = plasma_protocol::Client::new(endpoint)
-        .map_err(|e| e.to_string())?
-        .with_timeout(Duration::from_secs(1));
-    client
-        .server_info()
-        .await
-        .map(|_| ())
-        .map_err(|e| format!("did not answer: {e}"))
-}
-
-async fn serve(args: &[String]) -> Result<u8, String> {
-    let mut port = 0;
-    let mut yolo = false;
-    let mut detached = false;
-    let mut managed = false;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        match arg.as_str() {
-            "--yolo" => yolo = true,
-            "--detached" => detached = true,
-            "--managed" => managed = true,
-            "--port" => {
-                let n = it.next().ok_or("--port needs a number")?;
-                port = n.parse().map_err(|_| format!("bad port `{n}`"))?;
-            }
-            _ => return Err("usage: plasma serve [--port <n>] [--yolo]".into()),
-        }
-    }
-    if detached {
-        daemon::detach();
-    }
-    daemon::raise_nofile();
-    lifecycle::log_panics();
-    let l = load()?;
-    yolo |= l.yolo;
-    let mut waiting = false;
-    let r = loop {
-        match start(&l, port, yolo).await? {
-            Some(r) => break r,
-            None if managed => {
-                if !std::mem::replace(&mut waiting, true) {
-                    eprintln!(
-                        "plasma: {} server pid {} waiting for the store held by pid {}",
-                        now_ms() / 1000,
-                        std::process::id(),
-                        plasma_store::lock_holder(&l.paths.data)
-                            .map_or_else(|| "?".to_owned(), |p| p.to_string())
-                    );
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-            None if detached => return Ok(0),
-            None => return Err("another plasma already serves this store".into()),
-        }
-    };
-    if yolo {
-        eprintln!(
-            "plasma: YOLO mode: permission prompts bypassed, including outside the project; deny rules and safety checks still apply"
-        );
-    }
-    if !detached {
-        println!(
-            "{}",
-            json!({ "url": r.url, "registration": r.registration })
-        );
-    }
-    let pid = std::process::id();
-    eprintln!(
-        "plasma: {} server pid {pid} serving {}",
-        now_ms() / 1000,
-        r.url
-    );
-    let signal = tokio::select! {
-        _ = tokio::signal::ctrl_c() => "SIGINT",
-        signal = terminated(!detached) => signal,
-    };
-    eprintln!(
-        "plasma: {} server pid {pid} stopping on {signal}",
-        now_ms() / 1000
-    );
-    r.stop().await;
-    eprintln!("plasma: {} server pid {pid} stopped", now_ms() / 1000);
-    Ok(0)
-}
-
-async fn stop(args: &[String]) -> Result<u8, String> {
-    let mode = match args {
-        [] => daemon::Stop::Graceful,
-        [f] if f == "--force" => daemon::Stop::Force,
-        _ => return Err("usage: plasma stop [--force]".into()),
-    };
-    daemon::stop(&load()?, mode).await
+    launch.directory = Some(l.dir.clone());
+    let runtime = start(&l, yolo || l.yolo)?;
+    let result = plasma_tui::run(runtime.local.client(), runtime.local.events(), launch).await;
+    runtime.stop().await;
+    result.map(|()| 0)
 }
 
 fn now_ms() -> u64 {
@@ -1227,15 +855,14 @@ async fn login_key(provider: &str) -> Result<u8, String> {
         return Err("no key given".into());
     }
     let l = load()?;
-    let (url, password) = daemon::ensure(&l, l.yolo).await?;
-    let ep = plasma_protocol::Endpoint::parse(&url)
-        .map_err(|e| e.to_string())?
-        .with_password(password);
-    plasma_protocol::Client::new(ep)
-        .map_err(|e| e.to_string())?
+    let runtime = start(&l, l.yolo)?;
+    let result = runtime
+        .local
+        .client()
         .connect_key(None, provider, &key)
-        .await
-        .map_err(|e| e.to_string())?;
+        .await;
+    runtime.stop().await;
+    result.map_err(|e| e.to_string())?;
     println!("logged in to {provider}");
     Ok(0)
 }
@@ -1265,29 +892,9 @@ fn logout(sub: Option<&str>) -> Result<u8, String> {
 
 async fn doctor() -> Result<u8, String> {
     let l = load()?;
-    let tui = tui_bin();
-    let tui_version = match &tui {
-        Ok(p) => match tokio::time::timeout(
-            Duration::from_secs(5),
-            tokio::process::Command::new(p)
-                .arg("--version")
-                .stdin(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        {
-            Ok(Ok(o)) => String::from_utf8_lossy(&o.stdout).trim().to_owned(),
-            Ok(Err(e)) => format!("cannot run: {e}"),
-            Err(_) => "did not answer --version".into(),
-        },
-        Err(e) => e.clone(),
-    };
     let p = paint::Paint::stdout();
     let row = |label: &str, val: String| println!("{} {val}", p.bold(&format!("{label:<10}")));
     row("plasma", VERSION.to_owned());
-    row("tui", tui_version);
-    row("server", daemon::status(&l).await);
     row("data", l.paths.data.display().to_string());
     row("config", l.paths.file().display().to_string());
     row("providers dir", l.paths.providers().display().to_string());
@@ -1456,34 +1063,6 @@ async fn mcp_status(l: &Loaded) -> Result<bool, String> {
     );
     servers.shutdown().await;
     Ok(ok)
-}
-
-fn password() -> Result<String, String> {
-    let mut b = [0u8; 24];
-    getrandom::fill(&mut b).map_err(|e| e.to_string())?;
-    Ok(URL_SAFE_NO_PAD.encode(b))
-}
-
-#[cfg(unix)]
-fn write_private(p: &Path, text: &str) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let tmp = p.with_extension("tmp");
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
-    f.write_all(text.as_bytes())
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, p).map_err(|e| format!("{}: {e}", p.display()))
-}
-
-#[cfg(not(unix))]
-fn write_private(p: &Path, text: &str) -> Result<(), String> {
-    std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 #[cfg(test)]

@@ -131,8 +131,8 @@ fn creds() -> Result<std::path::PathBuf, ApiErr> {
     mcpcfg::creds_dir().ok_or_else(|| bad("set HOME or XDG_DATA_HOME"))
 }
 
-pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) -> Res {
-    let name = p.first().map_or("", String::as_str);
+pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) -> Res {
+    let name = p.first().copied().unwrap_or("");
     let (cwd, trusted) = (Path::new(dir), prompt::trusted());
     match op {
         "mcp.server.get" => {
