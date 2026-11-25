@@ -359,7 +359,7 @@ fn overlay_accept_switches_sessions_fills_the_palette_and_picks_a_model() -> Tes
 }
 
 #[test]
-fn picking_the_second_cell_of_a_shared_model_id_selects_that_cell() -> Test {
+fn picking_the_second_provider_of_a_shared_model_id_selects_that_provider() -> Test {
     let mut state = ready();
     update(
         &mut state,

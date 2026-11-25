@@ -1,11 +1,11 @@
-//! Two cells that serve the same model id stay distinct: the cell a session
+//! Two providers that serve the same model id stay distinct: the provider a session
 //! was given is the one that gets its requests, across restarts and children.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Cell, Discovery, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Discovery, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -53,9 +53,12 @@ async fn serve(delegate: bool) -> std::io::Result<(std::net::SocketAddr, Routes)
             let Ok((route, body)) = request(&mut socket).await else {
                 continue;
             };
-            let cell = route.split('/').nth(1).unwrap_or_default().to_owned();
+            let provider = route.split('/').nth(1).unwrap_or_default().to_owned();
             if let Ok(mut r) = seen.lock() {
-                r.push(format!("{cell} {}", body["model"].as_str().unwrap_or("?")));
+                r.push(format!(
+                    "{provider} {}",
+                    body["model"].as_str().unwrap_or("?")
+                ));
             }
             let last = body["messages"]
                 .as_array()
@@ -86,8 +89,8 @@ async fn serve(delegate: bool) -> std::io::Result<(std::net::SocketAddr, Routes)
     Ok((addr, routes))
 }
 
-fn cell(name: &str, addr: std::net::SocketAddr) -> Cell {
-    Cell {
+fn provider(name: &str, addr: std::net::SocketAddr) -> Provider {
+    Provider {
         name: name.into(),
         wire: Wire::OpenaiChat,
         base_url: format!("http://{addr}/{name}/v1"),
@@ -107,7 +110,7 @@ fn cell(name: &str, addr: std::net::SocketAddr) -> Cell {
 
 fn config(tmp: &std::path::Path, addr: std::net::SocketAddr) -> Config {
     let mut cfg = Config::new(
-        vec![cell("chatgpt", addr), cell("varco", addr)],
+        vec![provider("chatgpt", addr), provider("varco", addr)],
         tmp.join("cred"),
     );
     cfg.model = Some("chatgpt/gpt-5.5".into());
@@ -145,7 +148,7 @@ fn seen(routes: &Routes) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_picked_cell_gets_the_requests_and_keeps_them_across_a_restart() -> Test {
+async fn the_picked_provider_gets_the_requests_and_keeps_them_across_a_restart() -> Test {
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
     std::fs::create_dir_all(&work)?;
@@ -190,7 +193,7 @@ async fn the_picked_cell_gets_the_requests_and_keeps_them_across_a_restart() -> 
 }
 
 #[tokio::test]
-async fn a_child_runs_on_its_parents_cell() -> Test {
+async fn a_child_runs_on_its_parents_provider() -> Test {
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
     std::fs::create_dir_all(&work)?;

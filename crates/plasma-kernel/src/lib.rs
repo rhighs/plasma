@@ -51,7 +51,7 @@ use aclp::events::{
 };
 pub use compact::Buffer;
 pub use context::{ContextBreakdown, ContextCategory, ContextItem, ContextLimit};
-use plasma_provider::{Cell, Effort, Key};
+use plasma_provider::{Effort, Key};
 use plasma_store::{Event, NewEvent, Reader, Store};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, broadcast, mpsc as queue, oneshot};
@@ -184,14 +184,14 @@ impl From<plasma_store::Error> for Error {
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    pub cells: Vec<Cell>,
+    pub providers: Vec<plasma_provider::Provider>,
     pub cred_dir: PathBuf,
-    /// Default `<cell>/<model>` for sessions without their own.
+    /// Default `<provider>/<model>` for sessions without their own.
     pub model: Option<String>,
     pub system: Option<String>,
     pub rules: Rules,
     /// Reasoning effort, clamped to what each model takes; a session model
-    /// written `<cell>/<model>#<effort>` overrides it.
+    /// written `<provider>/<model>#<effort>` overrides it.
     pub effort: Effort,
     /// New sessions start with the GPT priority tier on; `fast` session metadata overrides it.
     pub fast: bool,
@@ -213,7 +213,7 @@ pub struct Config {
     /// Bounded notification queue per hook; overflow is counted and dropped.
     pub hook_queue: usize,
     pub web: Arc<plasma_tools::Web>,
-    /// Learn each ready cell's reasoning levels in the background when the
+    /// Learn each ready provider's reasoning levels in the background when the
     /// kernel opens, unless a day-old result is saved.
     pub discover: bool,
     pub cache: cache::Cache,
@@ -240,9 +240,9 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn new(cells: Vec<Cell>, cred_dir: PathBuf) -> Self {
+    pub fn new(providers: Vec<plasma_provider::Provider>, cred_dir: PathBuf) -> Self {
         Self {
-            cells,
+            providers,
             cred_dir,
             model: None,
             system: None,
@@ -323,8 +323,8 @@ const DISCOVERY: &str = "discovery";
 
 struct Inner {
     cfg: Config,
-    /// `cfg.cells` plus cells installed while the kernel runs.
-    cells: std::sync::RwLock<Vec<Cell>>,
+    /// `cfg.providers` plus providers installed while the kernel runs.
+    providers: std::sync::RwLock<Vec<plasma_provider::Provider>>,
     dir: PathBuf,
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
@@ -488,15 +488,15 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner) = b;
     }
 
-    pub fn cells(&self) -> Vec<Cell> {
+    pub fn providers(&self) -> Vec<plasma_provider::Provider> {
         self.inner
-            .cells
+            .providers
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    /// Where each cell's discovered reasoning levels are kept.
+    /// Where each provider's discovered reasoning levels are kept.
     pub fn discovery_dir(&self) -> PathBuf {
         self.inner.dir.join(DISCOVERY)
     }
@@ -505,15 +505,15 @@ impl Kernel {
         &self.inner.cfg.cred_dir
     }
 
-    /// Adds a cell, replacing one of the same name, for the next request.
-    pub fn put_cell(&self, cell: Cell) {
-        let mut cells = self
+    /// Adds a provider, replacing one of the same name, for the next request.
+    pub fn put_provider(&self, provider: plasma_provider::Provider) {
+        let mut providers = self
             .inner
-            .cells
+            .providers
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        cells.retain(|c| c.name != cell.name);
-        cells.push(cell);
+        providers.retain(|c| c.name != provider.name);
+        providers.push(provider);
     }
 
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
@@ -544,8 +544,8 @@ impl Kernel {
                 .map_err(|e| Error::Store(e.into()))?
         };
         let http = plasma_provider::http_client().map_err(Error::Provider)?;
-        let stale: Vec<Cell> = cfg
-            .cells
+        let stale: Vec<plasma_provider::Provider> = cfg
+            .providers
             .iter()
             .filter(|c| !plasma_provider::saved(&dir.join(DISCOVERY), c))
             .cloned()
@@ -562,7 +562,7 @@ impl Kernel {
                 mcp,
                 mcp_off: std::sync::RwLock::new(cfg.mcp_off.clone()),
                 mcp_seen: Mutex::default(),
-                cells: std::sync::RwLock::new(cfg.cells.clone()),
+                providers: std::sync::RwLock::new(cfg.providers.clone()),
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
                 buffer: std::sync::RwLock::new(cfg.buffer),
                 skill_index: Mutex::default(),
@@ -607,19 +607,19 @@ impl Kernel {
         if k.inner.cfg.discover
             && let Ok(rt) = tokio::runtime::Handle::try_current()
         {
-            for cell in stale {
+            for provider in stale {
                 let (http, cred, dir) = (
                     k.inner.http.clone(),
                     k.inner.cfg.cred_dir.clone(),
                     k.discovery_dir(),
                 );
                 rt.spawn(async move {
-                    let Ok(key) = plasma_provider::key(&http, &cell, &cred).await else {
+                    let Ok(key) = plasma_provider::key(&http, &provider, &cred).await else {
                         return;
                     };
                     let _ = tokio::time::timeout(
                         Duration::from_secs(10),
-                        plasma_provider::discover(&http, &cell, key.as_ref(), Some(&dir)),
+                        plasma_provider::discover(&http, &provider, key.as_ref(), Some(&dir)),
                     )
                     .await;
                 });
@@ -1672,7 +1672,7 @@ impl Kernel {
             .map(str::parse::<Effort>)
             .transpose()
             .map_err(Error::NoModel)?;
-        let levels = chosen.cell.levels(&chosen.id);
+        let levels = chosen.provider.levels(&chosen.id);
         let effective = levels.resolve(want.as_ref().unwrap_or(&chosen.effort));
         Ok(match effective {
             Some(effort) => format!("{}#{effort}", chosen.full),
@@ -1727,7 +1727,7 @@ impl Kernel {
             .transpose()
             .map_err(Error::NoModel)?;
         if let Some(effort) = &explicit
-            && !chosen.cell.levels(&chosen.id).efforts.contains(effort)
+            && !chosen.provider.levels(&chosen.id).efforts.contains(effort)
         {
             return Err(Error::NoModel(format!("{active} has no effort `{effort}`")));
         }
@@ -1785,9 +1785,10 @@ impl Kernel {
 
     async fn resolve(&self, model: &str) -> Result<Resolved> {
         let mut model = self.describe_model(model)?;
-        model.key = plasma_provider::key(&self.inner.http, &model.cell, &self.inner.cfg.cred_dir)
-            .await
-            .map_err(Error::Provider)?;
+        model.key =
+            plasma_provider::key(&self.inner.http, &model.provider, &self.inner.cfg.cred_dir)
+                .await
+                .map_err(Error::Provider)?;
         Ok(model)
     }
 
@@ -1799,8 +1800,8 @@ impl Kernel {
         let (name, id) = model.split_once('/').ok_or_else(|| {
             Error::NoModel(format!("model `{model}` must be written `<cell>/<model>`"))
         })?;
-        let cell = self
-            .cells()
+        let provider = self
+            .providers()
             .into_iter()
             .find(|c| c.name == name)
             .ok_or_else(|| {
@@ -1809,7 +1810,7 @@ impl Kernel {
                 ))
             })?;
         if let Some(e) = &effort {
-            let levels = cell.levels(id);
+            let levels = provider.levels(id);
             let legacy = [Effort::LOW, Effort::MEDIUM, Effort::HIGH, Effort::MAX].contains(e);
             if !levels.efforts.is_empty() && !levels.efforts.contains(e) && !legacy {
                 let offered: Vec<&str> = levels.efforts.iter().map(Effort::as_str).collect();
@@ -1822,7 +1823,7 @@ impl Kernel {
         Ok(Resolved {
             full: model.to_owned(),
             id: id.to_owned(),
-            cell,
+            provider,
             key: None,
             effort: effort.unwrap_or_else(|| self.inner.cfg.effort.clone()),
         })
@@ -1831,10 +1832,10 @@ impl Kernel {
 
 #[derive(Clone)]
 struct Resolved {
-    /// `<cell>/<model>`, without the effort.
+    /// `<provider>/<model>`, without the effort.
     full: String,
     id: String,
-    cell: Cell,
+    provider: plasma_provider::Provider,
     key: Option<Key>,
     effort: Effort,
 }

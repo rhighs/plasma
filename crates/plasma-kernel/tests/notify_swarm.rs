@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -140,7 +140,7 @@ async fn serve(h: Handler) -> std::io::Result<(String, Seen)> {
 }
 
 fn cfg(dir: &Path, url: &str) -> Config {
-    let cell = Cell {
+    let provider = Provider {
         name: "fake".into(),
         wire: Wire::OpenaiChat,
         base_url: url.into(),
@@ -152,7 +152,7 @@ fn cfg(dir: &Path, url: &str) -> Config {
         }],
         reasoning: Reasoning::default(),
     };
-    let mut c = Config::new(vec![cell], dir.join("cred"));
+    let mut c = Config::new(vec![provider], dir.join("cred"));
     c.model = Some("fake/m1".into());
     c
 }

@@ -440,32 +440,32 @@ async fn recovered_successor_survives_kill_before_promotion() -> R {
     let db = home.join(".local/share/plasma");
     let global = home.join(".plasma");
     let config = global.join("config.toml");
-    let cells = home.join(".config/plasma/cells");
-    for dir in [&repo, &global, &cells] {
+    let providers = home.join(".config/plasma/cells");
+    for dir in [&repo, &global, &providers] {
         std::fs::create_dir_all(dir)?;
     }
 
     let first_listener = TcpListener::bind("127.0.0.1:0").await?;
     let second_listener = TcpListener::bind("127.0.0.1:0").await?;
     // Startup discovers models across the whole catalog, not just fake/m.
-    let configure_cells = |listener: &TcpListener| -> R {
-        let cell_config = format!(
+    let configure_providers = |listener: &TcpListener| -> R {
+        let provider_config = format!(
             "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://{}/v1\"\n\
              discovery = \"none\"\n\n[[models]]\nid = \"m\"\n",
             listener.local_addr()?,
         );
         for name in plasma_provider::builtins()
             .into_iter()
-            .map(|cell| cell.name)
+            .map(|provider| provider.name)
             .chain(std::iter::once("fake".into()))
         {
-            let dir = cells.join(name);
+            let dir = providers.join(name);
             std::fs::create_dir_all(&dir)?;
-            std::fs::write(dir.join("cell.toml"), &cell_config)?;
+            std::fs::write(dir.join("cell.toml"), &provider_config)?;
         }
         Ok(())
     };
-    configure_cells(&first_listener)?;
+    configure_providers(&first_listener)?;
     let first_requests = Arc::new(Mutex::new(Vec::new()));
     let second_requests = Arc::new(Mutex::new(Vec::new()));
 
@@ -656,7 +656,7 @@ async fn recovered_successor_survives_kill_before_promotion() -> R {
         }
 
         std::fs::write(&config, MODEL)?;
-        configure_cells(&second_listener)?;
+        configure_providers(&second_listener)?;
         second_provider = Some(recovery_provider(
             second_listener,
             Arc::clone(&second_requests),

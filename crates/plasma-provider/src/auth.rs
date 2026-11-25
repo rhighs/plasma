@@ -11,8 +11,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
-use crate::cell::{Auth, Cell, Key};
 use crate::error::Error;
+use crate::provider::{Auth, Key, Provider};
 
 const CLIENT: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const REFRESH_MARGIN_MS: u64 = 60_000;
@@ -194,11 +194,11 @@ pub async fn complete_login(
     Ok(cred)
 }
 
-/// Stores a cell's API key in `<cred_dir>/<cell>`, readable only by the user.
-pub fn save_key(cred_dir: &Path, cell: &str, key: &str) -> Result<(), Error> {
+/// Stores a provider's API key in `<cred_dir>/<provider>`, readable only by the user.
+pub fn save_key(cred_dir: &Path, provider: &str, key: &str) -> Result<(), Error> {
     std::fs::create_dir_all(cred_dir).map_err(|e| io(cred_dir, e))?;
-    let p = cred_dir.join(cell);
-    let tmp = cred_dir.join(format!(".{cell}.tmp"));
+    let p = cred_dir.join(provider);
+    let tmp = cred_dir.join(format!(".{provider}.tmp"));
     write_private(&tmp, key.trim().as_bytes()).map_err(|e| io(&tmp, e))?;
     std::fs::rename(&tmp, &p).map_err(|e| io(&p, e))
 }
@@ -249,16 +249,16 @@ fn stored(p: &Path) -> Result<Credential, Error> {
     toml::from_str(&text).map_err(|_| io(p, "invalid credential TOML"))
 }
 
-/// Resolves the credential a cell sends: none, an API key, or the ChatGPT
+/// Resolves the credential a provider sends: none, an API key, or the ChatGPT
 /// subscription token refreshed on demand.
 pub async fn key(
     http: &reqwest::Client,
-    cell: &Cell,
+    provider: &Provider,
     cred_dir: &Path,
 ) -> Result<Option<Key>, Error> {
-    match &cell.auth {
+    match &provider.auth {
         Auth::ChatGpt => access(http, &OAuth::default(), cred_dir).await.map(Some),
-        _ => cell.api_key(cred_dir),
+        _ => provider.api_key(cred_dir),
     }
 }
 

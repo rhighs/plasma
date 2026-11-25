@@ -89,7 +89,7 @@ const PROMPT: &str = "Summarize this session so far so the work can continue fro
 /// keeps signed thinking valid; every other model gets them cleared in
 /// `history::request`.
 pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
-    (m.cell.wire == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
+    (m.provider.wire == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
         keep: KEEP as u32,
         batch: BATCH as u32,
         exclude: KEPT_TOOLS.map(str::to_owned).to_vec(),
@@ -136,7 +136,7 @@ impl Kernel {
             .saturating_add(u.cache_read)
             .saturating_add(u.cache_write)
             .saturating_add(growth);
-        let window = m.cell.spec(&m.id).context.map_or(200_000, u64::from);
+        let window = m.provider.spec(&m.id).context.map_or(200_000, u64::from);
         if used.saturating_add(self.compaction_buffer().tokens(window)) <= window {
             return Ok(());
         }
@@ -181,7 +181,7 @@ impl Kernel {
                         budget: None,
                         clear: clear(&m),
                     };
-                    m.cell.tune(&mut req, &m.effort);
+                    m.provider.tune(&mut req, &m.effort);
                     self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)
                         .await
                 }
@@ -243,7 +243,7 @@ impl Kernel {
         let call = async {
             let mut s = plasma_provider::stream(
                 &self.inner.http,
-                &m.cell,
+                &m.provider,
                 m.key.as_ref(),
                 &req,
                 self.inner.cfg.idle,
@@ -268,7 +268,8 @@ impl Kernel {
         let summary = text.trim();
         let evs = match res {
             Ok(()) if finish == Some(Finish::Stop) && !summary.is_empty() => {
-                data["cost"] = json!(usage.and_then(|u| m.cell.price(&m.id).map(|p| u.cost(&p))));
+                data["cost"] =
+                    json!(usage.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p))));
                 data["finish"] = json!("stop");
                 vec![
                     ev(

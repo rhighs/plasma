@@ -257,21 +257,21 @@ impl Kernel {
                     } else {
                         requested.as_str()
                     };
-                    let Some((cell, _)) = base
+                    let Some((provider, _)) = base
                         .split_once('/')
-                        .filter(|(cell, model)| !cell.is_empty() && !model.is_empty())
+                        .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
                     else {
                         return Err(plasma_tools::Error::Args(format!(
                             "unsupported model or tier `{requested}`: use `<cell>/<model>` or omit model to inherit the parent"
                         )));
                     };
-                    // Only model-issued overrides may fall back for an unknown cell.
+                    // Only model-issued overrides may fall back for an unknown provider.
                     self.inner
-                        .cells
+                        .providers
                         .read()
                         .unwrap_or_else(PoisonError::into_inner)
                         .iter()
-                        .any(|configured| configured.name == cell)
+                        .any(|configured| configured.name == provider)
                         .then(|| requested.clone())
                 }
                 Some(_) => return Err(plasma_tools::Error::Args("model must be a string".into())),
@@ -459,7 +459,7 @@ impl Kernel {
             && let Some(model) = &model
         {
             let selected = self.describe_model(model)?;
-            let levels = selected.cell.levels(&selected.id);
+            let levels = selected.provider.levels(&selected.id);
             if !levels.efforts.contains(&selected.effort) {
                 return Err(Error::NoModel(format!(
                     "{} does not support effort `{}`",

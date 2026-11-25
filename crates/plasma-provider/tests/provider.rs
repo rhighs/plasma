@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::{
-    Auth, Cell, Error, Key, Wire, builtins, catalog, http_client, install, key, models, save_key,
+    Auth, Error, Key, Provider, Wire, builtins, catalog, http_client, install, key, models,
+    save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -13,7 +14,7 @@ fn tmp(name: &str) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn write_cell(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
+fn write_provider(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
     let p = dir.join(name).join("cell.toml");
     std::fs::create_dir_all(dir.join(name))?;
     std::fs::write(&p, body)?;
@@ -21,14 +22,14 @@ fn write_cell(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
 }
 
 #[test]
-fn installed_cell_overrides_builtin() -> Test {
+fn installed_provider_overrides_builtin() -> Test {
     let dir = tmp("override")?;
-    write_cell(
+    write_provider(
         &dir,
         "openai-compatible",
         "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://gpu:9000/v1/\"\n",
     )?;
-    write_cell(
+    write_provider(
         &dir,
         "together",
         r#"
@@ -42,14 +43,14 @@ id = "llama"
 price = { input = 0.2, output = 0.6 }
 "#,
     )?;
-    let cells = catalog(&dir)?;
-    assert_eq!(cells.len(), builtins().len() + 1);
-    let compat = cells.iter().find(|c| c.name == "openai-compatible");
+    let providers = catalog(&dir)?;
+    assert_eq!(providers.len(), builtins().len() + 1);
+    let compat = providers.iter().find(|c| c.name == "openai-compatible");
     assert_eq!(
         compat.map(|c| c.base_url.as_str()),
         Some("http://gpu:9000/v1")
     );
-    let together = cells
+    let together = providers
         .iter()
         .find(|c| c.name == "together")
         .ok_or("together missing")?;
@@ -60,7 +61,7 @@ price = { input = 0.2, output = 0.6 }
 
 #[test]
 fn openai_context_windows_follow_the_models_guide() -> Test {
-    let cell = builtins()
+    let provider = builtins()
         .into_iter()
         .find(|c| c.name == "openai")
         .ok_or("openai")?;
@@ -73,7 +74,7 @@ fn openai_context_windows_follow_the_models_guide() -> Test {
         ("gpt-5.6-sol", 1_050_000),
         ("gpt-6.2-astra", 1_050_000),
     ] {
-        assert_eq!(cell.spec(model).context, Some(context), "{model}");
+        assert_eq!(provider.spec(model).context, Some(context), "{model}");
     }
     Ok(())
 }
@@ -82,26 +83,29 @@ fn openai_context_windows_follow_the_models_guide() -> Test {
 async fn key_resolution() -> Test {
     let http = http_client()?;
     let dir = tmp("keys")?;
-    let mut cell = builtins()
+    let mut provider = builtins()
         .into_iter()
         .find(|c| c.name == "groq")
         .ok_or("groq")?;
-    cell.auth = Auth::Key {
+    provider.auth = Auth::Key {
         env: "PLASMA_TEST_UNSET_GROQ".into(),
         header: None,
     };
     assert!(
-        matches!(key(&http, &cell, &dir).await, Err(Error::MissingKey { env, .. }) if env == "PLASMA_TEST_UNSET_GROQ")
+        matches!(key(&http, &provider, &dir).await, Err(Error::MissingKey { env, .. }) if env == "PLASMA_TEST_UNSET_GROQ")
     );
     std::fs::write(dir.join("groq"), "gsk-secret\n")?;
-    assert_eq!(key(&http, &cell, &dir).await?, Some(Key::new("gsk-secret")));
-    assert_eq!(format!("{:?}", Key::new("gsk-secret")), "Key(<redacted>)");
-    cell.auth = Auth::ChatGpt;
-    assert!(
-        matches!(key(&http, &cell, &dir).await, Err(Error::Auth(m)) if m.contains("not logged in"))
+    assert_eq!(
+        key(&http, &provider, &dir).await?,
+        Some(Key::new("gsk-secret"))
     );
-    cell.auth = Auth::None;
-    assert_eq!(key(&http, &cell, &dir).await?, None);
+    assert_eq!(format!("{:?}", Key::new("gsk-secret")), "Key(<redacted>)");
+    provider.auth = Auth::ChatGpt;
+    assert!(
+        matches!(key(&http, &provider, &dir).await, Err(Error::Auth(m)) if m.contains("not logged in"))
+    );
+    provider.auth = Auth::None;
+    assert_eq!(key(&http, &provider, &dir).await?, None);
     Ok(())
 }
 
@@ -125,23 +129,23 @@ async fn an_empty_env_var_leaves_the_saved_key_in_use() -> Test {
     }
     let dir = tmp("empty-env")?;
     std::fs::write(dir.join("openai"), "sk-saved\n")?;
-    let mut cell = builtins()
+    let mut provider = builtins()
         .into_iter()
         .find(|c| c.name == "openai")
         .ok_or("openai")?;
-    cell.auth = Auth::Key {
+    provider.auth = Auth::Key {
         env: VAR.into(),
         header: None,
     };
     assert_eq!(
-        key(&http_client()?, &cell, &dir).await?,
+        key(&http_client()?, &provider, &dir).await?,
         Some(Key::new("sk-saved"))
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn a_custom_cell_reads_its_saved_key_and_lists_models() -> Test {
+async fn a_custom_provider_reads_its_saved_key_and_lists_models() -> Test {
     let dir = tmp("custom")?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1/", listener.local_addr()?);
@@ -164,10 +168,10 @@ async fn a_custom_cell_reads_its_saved_key_and_lists_models() -> Test {
 
     assert!(install(&dir.join("cells"), "Bad Name", &base, true).is_err());
     assert!(install(&dir.join("cells"), "box", "ftp://x", true).is_err());
-    let cell = install(&dir.join("cells"), "my-box", &base, true)?;
-    assert_eq!(cell.wire, Wire::OpenaiChat);
-    assert_eq!(cell.base_url, base.trim_end_matches('/'));
-    assert!(matches!(&cell.auth, Auth::Key { env, .. } if env == "MY_BOX_API_KEY"));
+    let provider = install(&dir.join("cells"), "my-box", &base, true)?;
+    assert_eq!(provider.wire, Wire::OpenaiChat);
+    assert_eq!(provider.base_url, base.trim_end_matches('/'));
+    assert!(matches!(&provider.auth, Auth::Key { env, .. } if env == "MY_BOX_API_KEY"));
     assert!(
         catalog(&dir.join("cells"))?
             .iter()
@@ -177,9 +181,9 @@ async fn a_custom_cell_reads_its_saved_key_and_lists_models() -> Test {
     let creds = dir.join("creds");
     save_key(&creds, "my-box", " sk-local\n")?;
     let http = http_client()?;
-    let k = key(&http, &cell, &creds).await?;
+    let k = key(&http, &provider, &creds).await?;
     assert_eq!(k, Some(Key::new("sk-local")));
-    let ids: Vec<String> = models(&http, &cell, k.as_ref())
+    let ids: Vec<String> = models(&http, &provider, k.as_ref())
         .await?
         .into_iter()
         .map(|m| m.id)
@@ -196,9 +200,9 @@ async fn a_custom_cell_reads_its_saved_key_and_lists_models() -> Test {
 }
 
 #[test]
-fn a_cell_declares_each_models_reasoning_levels() -> Test {
+fn a_provider_declares_each_models_reasoning_levels() -> Test {
     let dir = tmp("efforts")?;
-    write_cell(
+    write_provider(
         &dir,
         "varco",
         r#"
@@ -214,8 +218,8 @@ efforts = ["none", "low", "xhigh", "ultra"]
 default = "low"
 "#,
     )?;
-    let cells = catalog(&dir)?;
-    let c = cells
+    let providers = catalog(&dir)?;
+    let c = providers
         .iter()
         .find(|c| c.name == "varco")
         .ok_or("varco missing")?;
@@ -225,7 +229,12 @@ default = "low"
     let names: Vec<&str> = l.efforts.iter().map(|e| e.as_str()).collect();
     assert_eq!(names, ["none", "low", "xhigh", "ultra"]);
     assert_eq!(l.default.as_ref().map(|e| e.as_str()), Some("low"));
-    assert_eq!(l.source, plasma_provider::Source::Cell);
+    assert_eq!(l.source, plasma_provider::Source::Config);
+    assert_eq!(serde_json::to_value(l.source)?, "cell");
+    assert_eq!(
+        serde_json::from_str::<plasma_provider::Source>(r#""cell""#)?,
+        l.source
+    );
     Ok(())
 }
 
@@ -234,8 +243,8 @@ fn openai_reasoning_levels_follow_the_models_guide() -> Test {
     let builtin = |name: &str| builtins().into_iter().find(|c| c.name == name);
     let openai = builtin("openai").ok_or("openai")?;
     let gateway = builtin("openai-compatible").ok_or("openai-compatible")?;
-    let check = |cell: &Cell, model: &str, want: &[&str], default: &str| {
-        let l = cell.levels(model);
+    let check = |provider: &Provider, model: &str, want: &[&str], default: &str| {
+        let l = provider.levels(model);
         let got: Vec<&str> = l.efforts.iter().map(|e| e.as_str()).collect();
         assert_eq!(got, want, "{model}");
         assert_eq!(
@@ -280,7 +289,7 @@ fn openai_reasoning_levels_follow_the_models_guide() -> Test {
 }
 
 #[test]
-fn a_bad_cell_names_the_file_and_the_problem() -> Test {
+fn a_bad_provider_names_the_file_and_the_problem() -> Test {
     let model = "wire = \"openai-chat\"\nbase_url = \"x\"\n[[models]]\nid = \"m\"\n";
     for (name, body, want) in [
         (
@@ -320,28 +329,31 @@ fn a_bad_cell_names_the_file_and_the_problem() -> Test {
         } else {
             format!("kind = \"provider\"\n{body}")
         };
-        let p = write_cell(&dir, "c", &body)?;
+        let p = write_provider(&dir, "c", &body)?;
         match catalog(&dir) {
-            Err(Error::Cell { path, msg }) => {
+            Err(Error::Config { path, msg }) => {
                 assert_eq!(path, p);
                 assert!(msg.contains(want), "{name}: {msg}");
             }
-            other => return Err(format!("expected a cell error, got {other:?}").into()),
+            other => return Err(format!("expected a config error, got {other:?}").into()),
         }
     }
     Ok(())
 }
 
 #[test]
-fn a_models_wire_comes_from_its_cell_entry() -> Test {
+fn a_models_wire_comes_from_its_provider_entry() -> Test {
     let dir = tmp("model-wire")?;
-    write_cell(
+    write_provider(
         &dir,
         "gw",
         "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[models]]\nid = \"gpt-6\"\nwire = \"openai-responses\"\n",
     )?;
-    let cells = catalog(&dir)?;
-    let gw = cells.iter().find(|c| c.name == "gw").ok_or("gw missing")?;
+    let providers = catalog(&dir)?;
+    let gw = providers
+        .iter()
+        .find(|c| c.name == "gw")
+        .ok_or("gw missing")?;
     assert_eq!(gw.wire_of("gpt-6"), Wire::OpenaiResponses);
     assert_eq!(gw.wire_of("other"), Wire::OpenaiChat);
     assert!(gw.takes_fast("gpt-6"));

@@ -42,7 +42,7 @@ pub struct Def {
     pub tools: Option<Vec<String>>,
     /// Tools taken away from `tools`, or from every tool when that is `None`.
     pub deny: Vec<String>,
-    /// `<cell>/<model>`; anything else inherits the parent's model.
+    /// `<provider>/<model>`; anything else inherits the parent's model.
     pub model: Option<String>,
     pub prompt: String,
 }

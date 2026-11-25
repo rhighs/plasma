@@ -36,7 +36,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
         "integration.list" => {
             let http = plasma_provider::http_client().map_err(|e| ApiErr(500, e.to_string()))?;
             let mut data = Vec::new();
-            for c in app.k.cells() {
+            for c in app.k.providers() {
                 let method = match c.auth {
                     Auth::None => continue,
                     Auth::ChatGpt => {
@@ -74,7 +74,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
                 .ok_or_else(|| bad("key is required"))?;
             if !app
                 .k
-                .cells()
+                .providers()
                 .iter()
                 .any(|c| c.name == integration && matches!(c.auth, Auth::Key { .. }))
             {
@@ -99,14 +99,14 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|k| !k.is_empty());
-            let cell =
-                plasma_provider::install(&app.opts.cells, integration, base_url, key.is_some())
+            let provider =
+                plasma_provider::install(&app.opts.providers, integration, base_url, key.is_some())
                     .map_err(|e| bad(&e.to_string()))?;
             if let Some(key) = key {
                 plasma_provider::save_key(app.k.cred_dir(), integration, key)
                     .map_err(|e| ApiErr(500, e.to_string()))?;
             }
-            app.k.put_cell(cell);
+            app.k.put_provider(provider);
             Ok(Value::Null)
         }
         "integration.oauth.connect" => connect(app, integration, body),
@@ -131,7 +131,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
 fn connect(app: &App, integration: &str, body: &Value) -> Res {
     if !app
         .k
-        .cells()
+        .providers()
         .iter()
         .any(|c| c.name == integration && c.auth == Auth::ChatGpt)
     {

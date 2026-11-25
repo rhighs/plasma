@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use plasma_provider::{
-    Auth, Cell, Clear, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Reasoning,
-    Role, Style, Tool, Usage, Wire, http_client, parse_cell, stream,
+    Auth, Clear, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Provider,
+    Reasoning, Role, Style, Tool, Usage, Wire, http_client, parse_provider, stream,
 };
 use serde_json::{Value, json};
 mod common;
@@ -24,8 +24,8 @@ fn fixture(name: &str) -> std::io::Result<Vec<Vec<u8>>> {
     Ok(bytes.chunks(13).map(<[u8]>::to_vec).collect())
 }
 
-fn cell(wire: Wire, base_url: &str) -> Cell {
-    Cell {
+fn provider(wire: Wire, base_url: &str) -> Provider {
+    Provider {
         name: "test".into(),
         wire,
         base_url: base_url.into(),
@@ -113,9 +113,9 @@ async fn replay_styled(
 ) -> Result<Sent, Box<dyn std::error::Error>> {
     let (url, server) = serve(SSE_HEAD, chunks, Duration::ZERO).await?;
     let key = Key::new("sk-test");
-    let mut cell = cell(wire, &format!("{url}/v1"));
-    cell.reasoning.style = style;
-    let s = stream(&http_client()?, &cell, Some(&key), req, IDLE).await?;
+    let mut provider = provider(wire, &format!("{url}/v1"));
+    provider.reasoning.style = style;
+    let s = stream(&http_client()?, &provider, Some(&key), req, IDLE).await?;
     let out = s.collect().await;
     Ok((out, server.await??))
 }
@@ -132,7 +132,7 @@ async fn sent(wire: Wire, req: &ModelRequest) -> Result<Value, Box<dyn std::erro
 }
 
 #[tokio::test]
-async fn chat_output_cap_field_follows_the_cell_style() -> Test {
+async fn chat_output_cap_field_follows_the_provider_style() -> Test {
     let path = std::env::temp_dir().join(format!("plasma-chat-cap-{}.toml", std::process::id()));
     for (name, base, style, cap, absent) in [
         (
@@ -187,17 +187,17 @@ async fn chat_output_cap_field_follows_the_cell_style() -> Test {
                 "kind = \"provider\"\nname = \"{name}\"\nwire = \"openai-chat\"\nbase_url = \"{base}\"\n{style}\n[[models]]\nid = \"gpt-5\"\nwire = \"openai-chat\"\nmax_output = 1000\nefforts = [\"low\"]\n"
             ),
         )?;
-        let cell = parse_cell(&path);
+        let provider = parse_provider(&path);
         std::fs::remove_file(&path)?;
-        let mut cell = cell?;
+        let mut provider = provider?;
         let mut req = ModelRequest {
             model: "gpt-5".into(),
             max_tokens: None,
             ..request()
         };
-        cell.tune(&mut req, &Effort::LOW);
-        cell.base_url = local;
-        let out = stream(&http_client()?, &cell, None, &req, IDLE).await?;
+        provider.tune(&mut req, &Effort::LOW);
+        provider.base_url = local;
+        let out = stream(&http_client()?, &provider, None, &req, IDLE).await?;
         ok(out.collect().await)?;
         let raw = server.await??;
         let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
@@ -210,8 +210,8 @@ async fn chat_output_cap_field_follows_the_cell_style() -> Test {
 
 async fn refused(head: &str) -> Result<Error, Box<dyn std::error::Error>> {
     let (url, _server) = serve(head, Vec::new(), Duration::ZERO).await?;
-    let cell = cell(Wire::OpenaiChat, &format!("{url}/v1"));
-    match stream(&http_client()?, &cell, None, &request(), IDLE).await {
+    let provider = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    match stream(&http_client()?, &provider, None, &request(), IDLE).await {
         Err(e) => Ok(e),
         Ok(_) => Err("expected an HTTP error".into()),
     }
@@ -383,8 +383,8 @@ async fn idle_stream_times_out() -> Test {
     )
     .await?;
     let idle = Duration::from_millis(200);
-    let cell = cell(Wire::Anthropic, &format!("{url}/v1"));
-    let out: Vec<_> = stream(&http_client()?, &cell, None, &request(), idle)
+    let provider = provider(Wire::Anthropic, &format!("{url}/v1"));
+    let out: Vec<_> = stream(&http_client()?, &provider, None, &request(), idle)
         .await?
         .collect()
         .await;
@@ -462,7 +462,7 @@ async fn a_request_that_cannot_be_built_is_not_retried() -> Test {
     for wire in [Wire::Anthropic, Wire::OpenaiChat, Wire::OpenaiResponses] {
         let res = stream(
             &http_client()?,
-            &cell(wire, &url),
+            &provider(wire, &url),
             Some(&Key::new("bad\nkey")),
             &request(),
             IDLE,
@@ -636,7 +636,7 @@ async fn stalled_http_error_bodies_preserve_status_and_retry_after() -> Test {
                 Duration::from_secs(2),
                 stream(
                     &http_client()?,
-                    &cell(wire, &url),
+                    &provider(wire, &url),
                     None,
                     &request(),
                     Duration::from_millis(100),
@@ -679,7 +679,7 @@ async fn oversized_http_error_body_stops_before_eof() -> Test {
             Duration::from_secs(2),
             stream(
                 &http_client()?,
-                &cell(Wire::OpenaiChat, &url),
+                &provider(Wire::OpenaiChat, &url),
                 None,
                 &request(),
                 IDLE,
@@ -717,7 +717,7 @@ async fn truncated_http_error_body_keeps_partial_diagnostic() -> Test {
     .await?;
     let result = stream(
         &http_client()?,
-        &cell(Wire::OpenaiChat, &url),
+        &provider(Wire::OpenaiChat, &url),
         None,
         &request(),
         IDLE,
@@ -761,7 +761,7 @@ async fn responses_emit_reasoning_before_a_completion_arrives() -> Test {
     let (url, server) = serve(SSE_HEAD, vec![frame], Duration::ZERO).await?;
     let mut deltas = stream(
         &http_client()?,
-        &cell(Wire::OpenaiResponses, &url),
+        &provider(Wire::OpenaiResponses, &url),
         None,
         &request(),
         IDLE,
@@ -786,8 +786,8 @@ async fn chat_think_tags_and_reasoning_details_become_reasoning() -> Test {
 
 #[test]
 fn a_chat_gateway_takes_the_built_in_levels_of_known_families_capped_at_high() {
-    let gateway = cell(Wire::OpenaiChat, "http://localhost:1");
-    let tuned = |c: &Cell, model: &str, want: Effort| -> Option<Effort> {
+    let gateway = provider(Wire::OpenaiChat, "http://localhost:1");
+    let tuned = |c: &Provider, model: &str, want: Effort| -> Option<Effort> {
         let mut req = ModelRequest {
             model: model.into(),
             ..request()
@@ -812,7 +812,7 @@ fn a_chat_gateway_takes_the_built_in_levels_of_known_families_capped_at_high() {
 
 #[tokio::test]
 async fn claude_chat_gateways_send_an_output_limit_above_the_thinking_budget() -> Test {
-    let mut gateway = cell(Wire::OpenaiChat, "http://localhost:1");
+    let mut gateway = provider(Wire::OpenaiChat, "http://localhost:1");
     for (model, output) in [
         ("claude-haiku-4-5", 64_000),
         ("anthropic/claude-haiku-4-5", 64_000),
@@ -855,7 +855,7 @@ async fn claude_chat_gateways_send_an_output_limit_above_the_thinking_budget() -
 
 #[tokio::test]
 async fn openai_chat_latest_models_send_their_smaller_output_limit() -> Test {
-    let openai = cell(Wire::OpenaiResponses, "http://localhost:1");
+    let openai = provider(Wire::OpenaiResponses, "http://localhost:1");
     for (model, output, context) in [
         ("gpt-5-chat-latest", 16_384, 128_000),
         ("gpt-5.1-chat-latest", 16_384, 128_000),
@@ -878,7 +878,7 @@ async fn openai_chat_latest_models_send_their_smaller_output_limit() -> Test {
 
 #[test]
 fn gpt_oss_on_a_chat_wire_never_takes_the_priority_tier() {
-    let chat = cell(Wire::OpenaiChat, "http://localhost:1");
+    let chat = provider(Wire::OpenaiChat, "http://localhost:1");
     for model in ["gpt-oss-120b", "openai/gpt-oss-20b"] {
         assert!(!chat.takes_fast(model), "{model}");
     }
@@ -1325,7 +1325,7 @@ async fn anthropic_context_window_stop_is_truncation() -> Test {
 }
 
 #[tokio::test]
-async fn a_model_can_take_the_other_openai_wire_than_its_cell() -> Test {
+async fn a_model_can_take_the_other_openai_wire_than_its_provider() -> Test {
     let model = |id: &str, wire| plasma_provider::Model {
         id: id.into(),
         wire,
@@ -1337,20 +1337,20 @@ async fn a_model_can_take_the_other_openai_wire_than_its_cell() -> Test {
         Duration::ZERO,
     )
     .await?;
-    let mut cell = cell(Wire::OpenaiChat, &format!("{url}/v1"));
-    cell.models = vec![
+    let mut provider = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    provider.models = vec![
         model("gpt-6", Some(Wire::OpenaiResponses)),
         model("glm", None),
     ];
-    assert_eq!(cell.wire_of("gpt-6"), Wire::OpenaiResponses);
-    assert_eq!(cell.wire_of("glm"), Wire::OpenaiChat);
+    assert_eq!(provider.wire_of("gpt-6"), Wire::OpenaiResponses);
+    assert_eq!(provider.wire_of("glm"), Wire::OpenaiChat);
     let req = ModelRequest {
         model: "gpt-6".into(),
         effort: Some(Effort::HIGH),
         ..request()
     };
     let key = Key::new("sk-test");
-    let out: Vec<_> = stream(&http_client()?, &cell, Some(&key), &req, IDLE)
+    let out: Vec<_> = stream(&http_client()?, &provider, Some(&key), &req, IDLE)
         .await?
         .collect()
         .await;
@@ -1455,27 +1455,27 @@ fn paths(seen: &Seen) -> Vec<String> {
         .unwrap_or_default()
 }
 
-async fn ask(cell: &Cell, model: &str) -> Result<Vec<Result<Delta, Error>>, Error> {
+async fn ask(provider: &Provider, model: &str) -> Result<Vec<Result<Delta, Error>>, Error> {
     let req = ModelRequest {
         model: model.into(),
         effort: Some(Effort::HIGH),
         ..request()
     };
     let key = Key::new("sk-test");
-    Ok(stream(&http_client()?, cell, Some(&key), &req, IDLE)
+    Ok(stream(&http_client()?, provider, Some(&key), &req, IDLE)
         .await?
         .collect()
         .await)
 }
 
 #[tokio::test]
-async fn a_gpt_model_on_a_chat_cell_takes_responses_and_others_stay_on_chat() -> Test {
+async fn a_gpt_model_on_a_chat_provider_takes_responses_and_others_stay_on_chat() -> Test {
     let (url, seen) = gateway(
         sse("openai_responses_reasoning.sse")?,
         sse("openai_chat.sse")?,
     )
     .await?;
-    let mut c = cell(Wire::OpenaiChat, &url);
+    let mut c = provider(Wire::OpenaiChat, &url);
     c.name = "wire-default".into();
     for model in ["gpt-6", "openai/gpt-5.4", "o3-mini"] {
         assert_eq!(c.wire_of(model), Wire::OpenaiResponses, "{model}");
@@ -1508,7 +1508,7 @@ async fn a_missing_responses_endpoint_falls_back_to_chat_and_is_remembered() -> 
         ),
     ] {
         let (url, seen) = gateway(status(code, body), sse("openai_chat.sse")?).await?;
-        let mut c = cell(Wire::OpenaiChat, &url);
+        let mut c = provider(Wire::OpenaiChat, &url);
         c.name = name.into();
         ok(ask(&c, "gpt-6").await?)?;
         assert_eq!(c.wire_of("gpt-6"), Wire::OpenaiChat, "{name}");
@@ -1540,7 +1540,7 @@ async fn other_responses_errors_do_not_fall_back() -> Test {
         ),
     ] {
         let (url, seen) = gateway(status(code, body), sse("openai_chat.sse")?).await?;
-        let mut c = cell(Wire::OpenaiChat, &url);
+        let mut c = provider(Wire::OpenaiChat, &url);
         c.name = name.into();
         let Err(Error::Http { status, .. }) = ask(&c, "gpt-6").await else {
             return Err(format!("{name}: expected an HTTP error").into());
@@ -1559,7 +1559,7 @@ async fn an_explicit_model_wire_keeps_gpt_on_chat() -> Test {
         sse("openai_chat.sse")?,
     )
     .await?;
-    let mut c = cell(Wire::OpenaiChat, &url);
+    let mut c = provider(Wire::OpenaiChat, &url);
     c.name = "wire-pinned".into();
     c.models = vec![plasma_provider::Model {
         id: "gpt-6".into(),
@@ -1573,25 +1573,25 @@ async fn an_explicit_model_wire_keeps_gpt_on_chat() -> Test {
 }
 
 #[tokio::test]
-async fn cells_that_are_not_plain_openai_chat_are_untouched() -> Test {
+async fn providers_that_are_not_plain_openai_chat_are_untouched() -> Test {
     for style in [Style::Openrouter, Style::Deepseek] {
-        let mut c = cell(Wire::OpenaiChat, "http://x/v1");
+        let mut c = provider(Wire::OpenaiChat, "http://x/v1");
         c.reasoning.style = style;
         assert_eq!(c.wire_of("openai/gpt-5.4"), Wire::OpenaiChat);
     }
-    let c = cell(Wire::Anthropic, "http://x/v1");
+    let c = provider(Wire::Anthropic, "http://x/v1");
     assert_eq!(c.wire_of("gpt-6"), Wire::Anthropic);
     Ok(())
 }
 
 #[tokio::test]
-async fn a_cell_is_not_marked_when_chat_fails_too() -> Test {
+async fn a_provider_is_not_marked_when_chat_fails_too() -> Test {
     let (url, seen) = gateway(
         status("404 Not Found", "no such model"),
         status("404 Not Found", "no such model"),
     )
     .await?;
-    let mut c = cell(Wire::OpenaiChat, &url);
+    let mut c = provider(Wire::OpenaiChat, &url);
     c.name = "wire-both-404".into();
     for _ in 0..2 {
         let Err(Error::Http { status, .. }) = ask(&c, "gpt-6").await else {

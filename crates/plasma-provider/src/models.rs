@@ -6,9 +6,9 @@ use std::path::Path;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 
-use crate::cell::{Auth, Cell, Key, Wire};
 use crate::effort::{self, Levels};
 use crate::error::Error;
+use crate::provider::{Auth, Key, Provider, Wire};
 use crate::stream::{anthropic_version, authorize};
 
 /// A model a provider lists, with the limits it reports.
@@ -23,68 +23,68 @@ pub struct Listed {
 
 /// `models`, and what its answers say about each model's reasoning levels, plus
 /// a LiteLLM gateway's `/model/info`. The levels are kept for the life of the
-/// process (`Cell::levels` reads them) and, with `dir`, on disk for a day.
+/// process (`Provider::levels` reads them) and, with `dir`, on disk for a day.
 pub async fn discover(
     http: &reqwest::Client,
-    cell: &Cell,
+    provider: &Provider,
     key: Option<&Key>,
     dir: Option<&Path>,
 ) -> Result<Vec<Listed>, Error> {
-    let listed = models(http, cell, key).await?;
-    effort::learn(http, cell, key, &listed).await;
+    let listed = models(http, provider, key).await?;
+    effort::learn(http, provider, key, &listed).await;
     if let Some(dir) = dir {
-        effort::save(dir, cell);
+        effort::save(dir, provider);
     }
     Ok(listed)
 }
 
 /// Loads the levels saved under `dir`; false when they are missing or older
 /// than a day, so the caller should discover again.
-pub fn saved(dir: &Path, cell: &Cell) -> bool {
-    effort::load(dir, cell)
+pub fn saved(dir: &Path, provider: &Provider) -> bool {
+    effort::load(dir, provider)
 }
 
-/// Drops what is known about `cell`'s levels, in memory and under `dir`.
-pub fn forget(dir: &Path, cell: &Cell) {
-    effort::forget(cell);
-    effort::drop_saved(dir, cell);
+/// Drops what is known about `provider`'s levels, in memory and under `dir`.
+pub fn forget(dir: &Path, provider: &Provider) {
+    effort::forget(provider);
+    effort::drop_saved(dir, provider);
 }
 
 /// The provider's chat models, in the order it lists them.
 pub async fn models(
     http: &reqwest::Client,
-    cell: &Cell,
+    provider: &Provider,
     key: Option<&Key>,
 ) -> Result<Vec<Listed>, Error> {
-    let host = cell
+    let host = provider
         .base_url
         .split("://")
         .nth(1)
         .and_then(|rest| rest.split('/').next())
         .unwrap_or("");
-    fetch(http, cell, key, host).await
+    fetch(http, provider, key, host).await
 }
 
 /// `host` picks the provider's API; tests point it at a local server.
 async fn fetch(
     http: &reqwest::Client,
-    cell: &Cell,
+    provider: &Provider,
     key: Option<&Key>,
     host: &str,
 ) -> Result<Vec<Listed>, Error> {
-    let base = cell.base_url.trim_end_matches('/');
+    let base = provider.base_url.trim_end_matches('/');
     let get = |url: String| async move {
         let rb = http.get(url);
         let rb = match (host, key) {
             ("generativelanguage.googleapis.com", Some(k)) => {
                 rb.header("x-goog-api-key", k.secret.as_str())
             }
-            _ if cell.wire == Wire::Anthropic => authorize(
+            _ if provider.wire == Wire::Anthropic => authorize(
                 rb.header("anthropic-version", anthropic_version(host)),
-                cell,
+                provider,
                 key,
             ),
-            _ => authorize(rb, cell, key),
+            _ => authorize(rb, provider, key),
         };
         let res = rb.send().await?;
         if !res.status().is_success() {
@@ -103,7 +103,7 @@ async fn fetch(
         Ok::<Value, Error>(res.json().await?)
     };
     let mut out = match host {
-        _ if cell.auth == Auth::ChatGpt => {
+        _ if provider.auth == Auth::ChatGpt => {
             // codex-rs `codex-api/src/endpoint/models.rs`; the backend has no
             // public docs. The version only has to pass a minimum check.
             let v = get(format!("{base}/models?client_version=99.0.0")).await?;
@@ -215,13 +215,13 @@ async fn fetch(
         }
         "opencode.ai" => {
             // Each model names the protocols it serves; an `openai-chat`
-            // cell takes the chat-completions ones.
+            // provider takes the chat-completions ones.
             let root = base.trim_end_matches("/v1").trim_end_matches("/openai");
             list(&get(format!("{root}/v1/models")).await?, "data")
                 .filter(|m| {
                     m["type"].as_str().is_none_or(|t| t == "chat")
                         && m["capabilities"]["tools"]["supported"].as_bool() != Some(false)
-                        && match cell.wire {
+                        && match provider.wire {
                             Wire::OpenaiChat => !m["api"]["chat-completions"].is_null(),
                             Wire::OpenaiResponses => !m["api"]["responses"].is_null(),
                             Wire::Anthropic => !m["api"]["messages"].is_null(),
@@ -238,7 +238,7 @@ async fn fetch(
                 .filter_map(|m| m["name"].as_str().map(str::to_owned))
                 .collect();
             let shown = join_all(names.iter().map(|name| async move {
-                let res = authorize(http.post(format!("{root}/api/show")), cell, key)
+                let res = authorize(http.post(format!("{root}/api/show")), provider, key)
                     .json(&json!({ "model": name }))
                     .send()
                     .await
@@ -281,7 +281,7 @@ async fn fetch(
                 })
                 .collect()
         }
-        _ if cell.wire == Wire::Anthropic => {
+        _ if provider.wire == Wire::Anthropic => {
             let mut out = Vec::new();
             let mut after = String::new();
             loop {
@@ -377,8 +377,8 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::fetch;
-    use crate::cell::{Auth, Cell, Key, Wire};
     use crate::effort::Source;
+    use crate::provider::{Auth, Key, Provider, Wire};
 
     /// Answers each request with the body of the first route whose prefix
     /// matches `METHOD path?query`.
@@ -418,7 +418,7 @@ mod tests {
             ] }),
         )])
         .await?;
-        let c = Cell {
+        let c = Provider {
             name: "g".into(),
             wire: Wire::OpenaiChat,
             base_url: format!("{url}/v1"),
@@ -458,7 +458,7 @@ mod tests {
             ),
         ])
         .await?;
-        let c = Cell {
+        let c = Provider {
             name: "c".into(),
             wire: Wire::Anthropic,
             base_url: format!("{url}/v1"),
@@ -478,8 +478,8 @@ mod tests {
         Ok(())
     }
 
-    fn cell(wire: Wire, url: &str) -> Cell {
-        Cell {
+    fn provider(wire: Wire, url: &str) -> Provider {
+        Provider {
             name: "c".into(),
             wire,
             base_url: format!("{url}/v1"),
@@ -505,7 +505,7 @@ mod tests {
         let http = crate::http_client()?;
         let got = fetch(
             &http,
-            &cell(Wire::OpenaiChat, &url),
+            &provider(Wire::OpenaiChat, &url),
             None,
             "api.deepseek.com",
         )
@@ -542,7 +542,7 @@ mod tests {
         ])
         .await?;
         let http = crate::http_client()?;
-        let got = fetch(&http, &cell(Wire::OpenaiChat, &url), None, "api.x.ai").await?;
+        let got = fetch(&http, &provider(Wire::OpenaiChat, &url), None, "api.x.ai").await?;
         assert_eq!(got[0].context, Some(256_000));
         let l = got[0].levels.as_ref().ok_or("no levels")?;
         assert_eq!(l.source, Source::Api);

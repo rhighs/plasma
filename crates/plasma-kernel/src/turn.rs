@@ -220,7 +220,7 @@ impl From<&ProviderError> for FailureCause {
             ProviderError::Transport(_) => ("provider transport failed".into(), None),
             ProviderError::Request(_) => ("provider request is invalid".into(), None),
             ProviderError::Auth(_) => ("provider login failed".into(), None),
-            ProviderError::Cell { .. } => ("invalid provider configuration".into(), None),
+            ProviderError::Config { .. } => ("invalid provider configuration".into(), None),
             ProviderError::Decode(_) => ("malformed provider stream".into(), None),
             ProviderError::Provider(_) => ("provider rejected the request".into(), None),
             ProviderError::Overloaded(_) => ("provider is overloaded".into(), None),
@@ -831,7 +831,7 @@ impl Kernel {
             .model
             .as_deref()
             .and_then(|m| self.describe_model(m).ok())
-            .and_then(|m| m.cell.spec(&m.id).context)
+            .and_then(|m| m.provider.spec(&m.id).context)
             .map_or(200_000, u64::from);
         usize::try_from(window / 25).unwrap_or(usize::MAX)
     }
@@ -968,7 +968,7 @@ impl Kernel {
             };
             let (messages, at) = self.history(sid, &m).await?;
             let mut req = ModelRequest {
-                fast: self.fast(&s) && m.cell.takes_fast(&m.id),
+                fast: self.fast(&s) && m.provider.takes_fast(&m.id),
                 model: m.id.clone(),
                 system: Some(system.clone()),
                 messages,
@@ -978,7 +978,7 @@ impl Kernel {
                 budget: None,
                 clear: compact::clear(&m),
             };
-            m.cell.tune(&mut req, &m.effort);
+            m.provider.tune(&mut req, &m.effort);
             let mid = id("msg");
             self.append(vec![
                 ev(
@@ -1300,7 +1300,7 @@ impl Kernel {
                     "message_id": mid,
                     "model": m.full,
                     "usage": u.as_ref().map(usage_json),
-                    "cost": u.and_then(|u| m.cell.price(&m.id).map(|p| u.cost(&p))),
+                    "cost": u.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p))),
                     "finish": finish_str(&finish),
                     "first_token_ms": acc.first.and_then(|t| u64::try_from(t.duration_since(started).as_millis()).ok()),
                 }),
@@ -1989,7 +1989,7 @@ impl Kernel {
     ) -> (Acc, End) {
         let open = plasma_provider::stream(
             &self.inner.http,
-            &m.cell,
+            &m.provider,
             m.key.as_ref(),
             req,
             self.inner.cfg.idle,

@@ -4,12 +4,12 @@ use std::time::Duration;
 
 #[derive(Debug)]
 pub enum Error {
-    Cell {
+    Config {
         path: PathBuf,
         msg: String,
     },
     MissingKey {
-        cell: String,
+        provider: String,
         env: String,
     },
     Auth(String),
@@ -56,11 +56,11 @@ pub(crate) fn retryable_status(status: u16) -> bool {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Cell { path, msg } => write!(f, "invalid cell {}: {msg}", path.display()),
-            Self::MissingKey { cell, env } => {
+            Self::Config { path, msg } => write!(f, "invalid cell {}: {msg}", path.display()),
+            Self::MissingKey { provider, env } => {
                 write!(
                     f,
-                    "no credential for {cell}: set {env} or connect the provider"
+                    "no credential for {provider}: set {env} or connect the provider"
                 )
             }
             Self::Auth(msg) => write!(f, "login failed: {msg}"),

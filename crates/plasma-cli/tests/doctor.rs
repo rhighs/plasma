@@ -27,13 +27,13 @@ const BROKEN: &str = "[mcp.broken]\ncommand = './missing-mcp'\n";
 
 fn doctor(home: &Path, mcp: &str) -> R<Output> {
     let work = home.join("work");
-    let cell = home.join(".config/plasma/cells/fake");
+    let provider = home.join(".config/plasma/cells/fake");
     std::fs::create_dir_all(&work)?;
-    std::fs::create_dir_all(&cell)?;
+    std::fs::create_dir_all(&provider)?;
     std::fs::create_dir_all(home.join(".plasma"))?;
     std::fs::write(work.join("fake-mcp.sh"), MCP)?;
     std::fs::write(
-        cell.join("cell.toml"),
+        provider.join("cell.toml"),
         "kind = 'provider'\nwire = 'openai-chat'\nbase_url = 'http://127.0.0.1:9/v1'\n\
          [auth]\nenv = 'PLASMA_DOCTOR_TEST_KEY'\n[[models]]\nid = 'm'\n",
     )?;
@@ -68,7 +68,7 @@ fn doctor_prints_the_full_report_when_an_mcp_check_fails() -> R {
     assert!(has_row(&text, &["broken", "failed:"]), "{text}");
     assert!(has_row(&text, &["healthy", "1", "tools,"]), "{text}");
     assert!(text.contains("tokens added to the prefix"), "{text}");
-    assert!(text.contains("cells:"), "{text}");
+    assert!(text.contains("providers:"), "{text}");
     assert!(text.contains("effort:"), "{text}");
     Ok(())
 }

@@ -613,7 +613,7 @@ fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
     out
 }
 
-/// `<cell>/<model>`: the row key, since a model id repeats across cells.
+/// `<provider>/<model>`: the row key, since a model id repeats across providers.
 pub(crate) fn model_key(model: &plasma_protocol::ModelInfo) -> String {
     format!("{}/{}", model.provider_id, model.model_id)
 }

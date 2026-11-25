@@ -21,7 +21,7 @@ pub(crate) struct Warm {
 
 impl Warm {
     pub(crate) fn of(req: &ModelRequest, m: &Resolved, turn_id: &str, u: &Usage) -> Option<Self> {
-        (m.cell.wire == Wire::Anthropic && u.cache_read + u.cache_write > 0).then(|| Self {
+        (m.provider.wire == Wire::Anthropic && u.cache_read + u.cache_write > 0).then(|| Self {
             req: req.clone(),
             m: m.clone(),
             turn_id: turn_id.to_owned(),
@@ -38,7 +38,11 @@ impl Kernel {
 
     pub(crate) fn start_warm(&self, sid: &str, w: Warm) {
         let c = self.inner.cfg.cache;
-        let Some(ttl) = w.m.cell.cache_ttl().filter(|t| c.warm && *t < c.duration) else {
+        let Some(ttl) =
+            w.m.provider
+                .cache_ttl()
+                .filter(|t| c.warm && *t < c.duration)
+        else {
             return;
         };
         let every = match c.interval {
@@ -94,7 +98,7 @@ impl Kernel {
         let call = async {
             let mut s = plasma_provider::stream(
                 &self.inner.http,
-                &w.m.cell,
+                &w.m.provider,
                 w.m.key.as_ref(),
                 &w.req,
                 self.inner.cfg.idle,
@@ -117,7 +121,7 @@ impl Kernel {
         let ev = match res {
             Ok(()) => {
                 data["cost"] =
-                    json!(usage.and_then(|u| w.m.cell.price(&w.m.id).map(|p| u.cost(&p))));
+                    json!(usage.and_then(|u| w.m.provider.price(&w.m.id).map(|p| u.cost(&p))));
                 data["finish"] = json!("stop");
                 ev(sid, kind::STEP_FINISHED, data)
             }

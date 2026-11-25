@@ -405,7 +405,7 @@ fn models_refreshes_a_loaded_catalog_and_accepts_an_unlisted_slug() -> Test {
 }
 
 #[test]
-fn models_names_the_cell_when_two_cells_share_a_model_id() -> Test {
+fn models_names_the_provider_when_two_providers_share_a_model_id() -> Test {
     let mut state = ready();
     update(
         &mut state,

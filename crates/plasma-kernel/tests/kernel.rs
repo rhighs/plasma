@@ -10,7 +10,7 @@ use plasma_kernel::{
     Action, Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession,
     OnError, Outcome, Reply, Rule, Rules, Signal, kind, result_schema,
 };
-use plasma_provider::{Auth, Cell, Effort, Model, Price, Reasoning, Wire};
+use plasma_provider::{Auth, Effort, Model, Price, Provider, Reasoning, Wire};
 use plasma_store::Event;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -226,7 +226,7 @@ fn cfg(dir: &Path, url: &str) -> Config {
         output: 2.0,
         ..Price::default()
     };
-    let cell = Cell {
+    let provider = Provider {
         name: "fake".into(),
         wire: Wire::OpenaiChat,
         base_url: url.into(),
@@ -246,7 +246,7 @@ fn cfg(dir: &Path, url: &str) -> Config {
         ],
         reasoning: Reasoning::default(),
     };
-    let mut cfg = Config::new(vec![cell], dir.join("cred"));
+    let mut cfg = Config::new(vec![provider], dir.join("cred"));
     cfg.model = Some("fake/m1".into());
     cfg.skill_load = skill_dir;
     cfg
@@ -498,7 +498,7 @@ async fn fast_sessions_send_the_priority_tier_to_gpt_models_only() -> Test {
     let (url, bodies) = serve(vec![text("a"), text("b"), text("c")]).await?;
     let mut c = cfg(&e.data, &url);
     c.fast = true;
-    c.cells[0].models.push(Model {
+    c.providers[0].models.push(Model {
         id: "gpt-6-fake".into(),
         ..Model::default()
     });
@@ -3122,10 +3122,10 @@ async fn directly_cancelling_a_detached_subagent_leaves_its_sibling_running() ->
     let (held_url, requests) =
         serve(vec![hang(&["child active"]), hang(&["child active"])]).await?;
     let mut config = cfg(&e.data, &url);
-    let mut held = config.cells[0].clone();
+    let mut held = config.providers[0].clone();
     held.name = "held".into();
     held.base_url = held_url;
-    config.cells.push(held);
+    config.providers.push(held);
     let (k, parent, mut rx) = open(&e, config.clone()).await?;
     let mut streams = k.subscribe();
     let end = turn(&k, &mut rx, &parent, "delegate", "delegate to two agents").await?;
@@ -3448,7 +3448,7 @@ async fn a_step_that_fails_mid_stream_records_the_usage_seen_so_far() -> Test {
     )])
     .await?;
     let mut c = cfg(&e.data, &url);
-    c.cells[0].wire = Wire::Anthropic;
+    c.providers[0].wire = Wire::Anthropic;
     c.idle = Duration::from_millis(200);
     let (k, sid, mut rx) = open(&e, c).await?;
     turn(&k, &mut rx, &sid, "r1", "go").await?;
@@ -3494,7 +3494,7 @@ async fn an_interrupted_partial_tool_call_is_sent_with_an_object_input() -> Test
     ])
     .await?;
     let mut c = cfg(&e.data, &url);
-    c.cells[0].wire = Wire::Anthropic;
+    c.providers[0].wire = Wire::Anthropic;
     let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "go").await?;
     until(&mut rx, kind::PART_DELTA).await?;
@@ -3693,8 +3693,8 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
     let e = env()?;
     let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
     let mut c = cfg(&e.data, &url);
-    c.cells[0].models[0].max_output = Some(5000);
-    c.cells[0].models[0].effort = Some(Effort::MAX);
+    c.providers[0].models[0].max_output = Some(5000);
+    c.providers[0].models[0].effort = Some(Effort::MAX);
     let (k, sid, mut rx) = open(&e, c).await?;
     turn(&k, &mut rx, &sid, "r1", "one").await?;
     k.set_model(&sid, "fake/m1#low").await?;
@@ -3716,8 +3716,8 @@ async fn model_and_effort_stay_local_and_seed_new_sessions_after_restart() -> Te
     let (url, bodies) = serve(vec![text("a"), text("b"), text("c"), text("d")]).await?;
     let config = || {
         let mut c = cfg(&e.data, &url);
-        c.cells[0].models[0].efforts = Some(vec![Effort::LOW, Effort::HIGH]);
-        c.cells[0].models[1].efforts = Some(vec![Effort::LOW, Effort::HIGH]);
+        c.providers[0].models[0].efforts = Some(vec![Effort::LOW, Effort::HIGH]);
+        c.providers[0].models[1].efforts = Some(vec![Effort::LOW, Effort::HIGH]);
         c
     };
     let (k, first, mut rx) = open(&e, config()).await?;
@@ -3762,8 +3762,8 @@ async fn native_workflow_children_use_the_selected_model_and_effort() -> Test {
     )?;
     let (url, bodies) = serve((0..7).map(|_| text("done")).collect()).await?;
     let mut c = cfg(&e.data, &url);
-    c.cells[0].models[0].effort = Some(Effort::MAX);
-    c.cells[0].models[1].effort = Some(Effort::HIGH);
+    c.providers[0].models[0].effort = Some(Effort::MAX);
+    c.providers[0].models[1].effort = Some(Effort::HIGH);
     let (k, sid, mut rx) = open(&e, c).await?;
     k.set_model(&sid, "fake/m1#low").await?;
     let def = plasma_workflow::Def {
@@ -3862,7 +3862,7 @@ async fn native_workflow_rejects_unsupported_tiers_and_efforts_before_starting_a
     let e = env()?;
     let (url, bodies) = serve(vec![text("unexpected")]).await?;
     let mut c = cfg(&e.data, &url);
-    c.cells[0].models[0].effort = Some(Effort::HIGH);
+    c.providers[0].models[0].effort = Some(Effort::HIGH);
     let (k, sid, mut rx) = open(&e, c).await?;
     k.set_model(&sid, "fake/m1#low").await?;
     for (opts, error) in [
@@ -4118,7 +4118,7 @@ fn step(thinking: &str, say: &str, call: Option<(&str, &str, Value)>) -> Script 
 
 fn anthropic_cfg(dir: &Path, url: &str) -> Result<Config, Box<dyn std::error::Error>> {
     let mut c = cfg(dir, url);
-    c.cells[0].wire = Wire::Anthropic;
+    c.providers[0].wire = Wire::Anthropic;
     c.rules = plasma_kernel::Rules::new(vec![plasma_kernel::Rule::new(
         "*",
         "*",
@@ -4517,7 +4517,7 @@ async fn claude_on_the_anthropic_wire_clears_server_side() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![step("", "ok", None)]).await?;
     let mut c = anthropic_cfg(&e.data, &url)?;
-    c.cells[0].models[1].id = "claude-test".into();
+    c.providers[0].models[1].id = "claude-test".into();
     c.model = Some("fake/claude-test".into());
     let (k, sid, mut rx) = open(&e, c).await?;
     turn(&k, &mut rx, &sid, "r1", "go").await?;
@@ -4551,7 +4551,7 @@ async fn a_second_full_read_of_an_unchanged_file_points_at_the_first() -> Test {
     ])
     .await?;
     let mut c = anthropic_cfg(&e.data, &url)?;
-    c.cells[0].wire = Wire::OpenaiChat;
+    c.providers[0].wire = Wire::OpenaiChat;
     let (k, sid, mut rx) = open(&e, c).await?;
     turn(&k, &mut rx, &sid, "r1", "go").await?;
     let outs: Vec<String> = k
@@ -4581,7 +4581,7 @@ async fn a_second_full_read_of_an_unchanged_file_points_at_the_first() -> Test {
 
 fn allow_all(dir: &Path, url: &str) -> Result<Config, Box<dyn std::error::Error>> {
     let mut c = anthropic_cfg(dir, url)?;
-    c.cells[0].wire = Wire::OpenaiChat;
+    c.providers[0].wire = Wire::OpenaiChat;
     Ok(c)
 }
 
@@ -5467,7 +5467,7 @@ async fn a_flush_the_parent_s_model_rejects_keeps_the_notification() -> Test {
     )
     .await?;
     let mut c = cfg(&e.data, &url);
-    c.cells[0].auth = Auth::Key {
+    c.providers[0].auth = Auth::Key {
         env: "PLASMA_KERNEL_TEST_MISSING_KEY".into(),
         header: None,
     };
@@ -5687,7 +5687,7 @@ fn cached_reply(text: &str, write: u64, read: u64) -> Script {
 
 fn warm_cfg(dir: &Path, url: &str) -> Config {
     let mut c = cfg(dir, url);
-    c.cells[0].wire = Wire::Anthropic;
+    c.providers[0].wire = Wire::Anthropic;
     c.cache = plasma_kernel::cache::Cache {
         warm: true,
         interval: plasma_kernel::cache::Interval::Every(Duration::from_millis(100)),

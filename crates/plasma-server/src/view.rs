@@ -6,7 +6,7 @@ use plasma_kernel::{Message, Part, Session, Task, kind};
 use plasma_store::Event;
 use serde_json::{Value, json};
 
-/// `<cell>/<model>#<effort>`; the effort is the TUI's variant.
+/// `<provider>/<model>#<effort>`; the effort is the TUI's variant.
 pub fn model_ref(model: &str) -> Value {
     let (model, variant) = model
         .split_once('#')

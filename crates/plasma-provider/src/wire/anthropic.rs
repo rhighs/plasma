@@ -3,8 +3,8 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Value, json};
 
 use super::{emit, json, num, obj, text};
-use crate::cell::DEFAULT_OUTPUT;
 use crate::error::Error;
+use crate::provider::DEFAULT_OUTPUT;
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, Message, ModelRequest, Part, Role, Usage};
 

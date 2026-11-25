@@ -12,7 +12,7 @@ use plasma_protocol::{
     PermissionReply, PromptFile, PromptRequest, SessionCreateRequest, SessionMessage,
     SessionUpdate, SkillSettingsPatch,
 };
-use plasma_provider::{Auth, Cell, Effort, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Effort, Model, Provider, Reasoning, Wire};
 use plasma_server::Opts;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -218,7 +218,7 @@ impl Harness {
         seed: impl FnOnce(&std::path::Path, &std::path::Path) -> Test,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let bodies = Bodies::default();
-        let cell = Cell {
+        let provider = Provider {
             name: "fake".into(),
             wire: Wire::OpenaiChat,
             base_url: provider(scripts, Arc::clone(&bodies)).await?,
@@ -233,7 +233,7 @@ impl Harness {
             reasoning: Reasoning::default(),
         };
         Self::boot_with_store(
-            vec![cell],
+            vec![provider],
             Some("fake/m"),
             Default::default(),
             bodies,
@@ -244,17 +244,17 @@ impl Harness {
     }
 
     async fn boot(
-        cells: Vec<Cell>,
+        providers: Vec<Provider>,
         model: Option<&str>,
         oauth: plasma_provider::OAuth,
         bodies: Bodies,
         tune: impl FnOnce(&mut Config),
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::boot_with_store(cells, model, oauth, bodies, tune, |_, _| Ok(())).await
+        Self::boot_with_store(providers, model, oauth, bodies, tune, |_, _| Ok(())).await
     }
 
     async fn boot_with_store(
-        cells: Vec<Cell>,
+        providers: Vec<Provider>,
         model: Option<&str>,
         oauth: plasma_provider::OAuth,
         bodies: Bodies,
@@ -264,7 +264,7 @@ impl Harness {
         let tmp = tempfile::tempdir()?;
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work)?;
-        let mut cfg = Config::new(cells, tmp.path().join("creds"));
+        let mut cfg = Config::new(providers, tmp.path().join("creds"));
         cfg.model = model.map(Into::into);
         cfg.skill_load = skill_dir;
         tune(&mut cfg);
@@ -283,7 +283,7 @@ impl Harness {
                 version: "test".into(),
                 model: model.map(Into::into),
                 config: Some(tmp.path().join("config.toml")),
-                cells: tmp.path().join("cells"),
+                providers: tmp.path().join("cells"),
                 oauth,
                 clients,
             },
@@ -511,7 +511,7 @@ async fn signed_reasoning_stream_matches_retained_history() -> Test {
         hang: false,
     };
     let bodies = Bodies::default();
-    let cell = Cell {
+    let provider = Provider {
         name: "fake".into(),
         wire: Wire::Anthropic,
         base_url: provider(vec![script], Arc::clone(&bodies)).await?,
@@ -524,7 +524,7 @@ async fn signed_reasoning_stream_matches_retained_history() -> Test {
         reasoning: Reasoning::default(),
     };
     let h = Harness::boot(
-        vec![cell],
+        vec![provider],
         Some("fake/m"),
         Default::default(),
         bodies,
@@ -995,14 +995,14 @@ async fn interrupt_during_provider_retry_backoff_finalizes_once() -> Test {
 }
 
 #[tokio::test]
-async fn prompt_preflight_rejects_unknown_session_and_model_cell() -> Test {
+async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
     use plasma_protocol::Error;
 
     const SID: &str = "ses_unavailable_default";
     const MISSING: &str = "ses_missing";
     const DEFAULT_MODEL: &str = "missing-fixture-cell/m";
     const UNKNOWN_SESSION_REQUEST: &str = "unknown-session-prompt";
-    const UNKNOWN_CELL_REQUEST: &str = "unknown-cell-prompt";
+    const UNKNOWN_PROVIDER_REQUEST: &str = "unknown-cell-prompt";
 
     let h = Harness::boot_with_store(
         vec![],
@@ -1046,18 +1046,21 @@ async fn prompt_preflight_rejects_unknown_session_and_model_cell() -> Test {
             if message == &format!("unknown session {MISSING}")),
         "unexpected prompt response: {unknown_session:?}"
     );
-    let unknown_cell = h.client.prompt(SID, &prompt(UNKNOWN_CELL_REQUEST)).await;
+    let unknown_provider = h
+        .client
+        .prompt(SID, &prompt(UNKNOWN_PROVIDER_REQUEST))
+        .await;
     assert!(
-        matches!(&unknown_cell, Err(Error::Rejected { status: 400, message })
+        matches!(&unknown_provider, Err(Error::Rejected { status: 400, message })
             if message == "unknown provider `missing-fixture-cell`: install its cell or pick another model"),
-        "unexpected prompt response: {unknown_cell:?}"
+        "unexpected prompt response: {unknown_provider:?}"
     );
 
     assert!(matches!(
         h.client.input(MISSING, UNKNOWN_SESSION_REQUEST).await,
         Err(Error::NotFound(message)) if message == format!("unknown session {MISSING}")
     ));
-    assert_eq!(h.client.input(SID, UNKNOWN_CELL_REQUEST).await?, None);
+    assert_eq!(h.client.input(SID, UNKNOWN_PROVIDER_REQUEST).await?, None);
 
     // The receipt route's 404 alone cannot rule out orphan durable events.
     let reader = h.kernel.reader().await?;
@@ -1182,7 +1185,7 @@ async fn parallel_tools(interrupt: bool) -> Test {
     )
     .await?;
     let fast = provider(vec![text(&["fast child done"])], Bodies::default()).await?;
-    let cell = |name: &str, base_url| Cell {
+    let provider = |name: &str, base_url| Provider {
         name: name.into(),
         wire: Wire::OpenaiChat,
         base_url,
@@ -1195,7 +1198,7 @@ async fn parallel_tools(interrupt: bool) -> Test {
         reasoning: Reasoning::default(),
     };
     let h = Harness::boot(
-        vec![cell("slow", url), cell("fast", fast)],
+        vec![provider("slow", url), provider("fast", fast)],
         Some("slow/m"),
         Default::default(),
         bodies,
@@ -1730,7 +1733,7 @@ async fn workflow_retry_streams_running_attempt_before_completion() -> Test {
         Ok::<_, std::io::Error>(())
     });
     let bodies = Bodies::default();
-    let cell = Cell {
+    let provider = Provider {
         name: "fake".into(),
         wire: Wire::OpenaiChat,
         base_url: provider(
@@ -1746,13 +1749,13 @@ async fn workflow_retry_streams_running_attempt_before_completion() -> Test {
         }],
         reasoning: Reasoning::default(),
     };
-    let retry_cell = Cell {
+    let retry_provider = Provider {
         name: "retry".into(),
         base_url: retry_url,
-        ..cell.clone()
+        ..provider.clone()
     };
     let h = Harness::boot(
-        vec![cell, retry_cell],
+        vec![provider, retry_provider],
         Some("fake/m"),
         Default::default(),
         bodies,
@@ -1993,7 +1996,7 @@ async fn model_listing_refreshes_when_a_gateway_adds_a_model() -> Test {
             let _ = sock.write_all(reply.as_bytes()).await;
         }
     });
-    let cell = Cell {
+    let provider = Provider {
         name: "varco".into(),
         wire: Wire::OpenaiChat,
         base_url,
@@ -2003,7 +2006,7 @@ async fn model_listing_refreshes_when_a_gateway_adds_a_model() -> Test {
         reasoning: Reasoning::default(),
     };
     let h = Harness::boot(
-        vec![cell],
+        vec![provider],
         None,
         Default::default(),
         Bodies::default(),
@@ -2044,7 +2047,7 @@ async fn model_listing_refreshes_when_a_gateway_adds_a_model() -> Test {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn switching_models_changes_the_next_provider_request() -> Test {
     let h = Harness::start_with(vec![text(&["one"]), text(&["two"])], |cfg| {
-        cfg.cells[0].models.push(Model {
+        cfg.providers[0].models.push(Model {
             id: "gpt-6.2-sol".into(),
             wire: Some(Wire::OpenaiChat),
             ..Model::default()
@@ -2118,9 +2121,9 @@ async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
 #[tokio::test]
 async fn gpt_5_2_pro_catalog_lists_only_supported_effort_variants() -> Test {
     let h = Harness::start_with(vec![], |cfg| {
-        let cell = &mut cfg.cells[0];
-        cell.wire = Wire::OpenaiResponses;
-        cell.models.extend(
+        let provider = &mut cfg.providers[0];
+        provider.wire = Wire::OpenaiResponses;
+        provider.models.extend(
             ["gpt-5.2", "gpt-5.2-pro", "gpt-5.2-pro-2025-12-11"]
                 .into_iter()
                 .map(|id| Model {
@@ -2313,7 +2316,7 @@ async fn chatgpt_logs_in_through_the_browser_callback() -> Test {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     let base = json_server("/v1", json!({ "data": [{ "id": "m1" }] })).await?;
-    let cell = |name: &str, auth: Auth| Cell {
+    let provider = |name: &str, auth: Auth| Provider {
         name: name.into(),
         wire: Wire::OpenaiChat,
         base_url: base.clone(),
@@ -2322,15 +2325,22 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
         models: Vec::new(),
         reasoning: Reasoning::default(),
     };
-    let keyed = cell(
+    let keyed = provider(
         "keyed",
         Auth::Key {
             env: "PLASMA_TEST_UNSET_KEY".into(),
             header: None,
         },
     );
-    let cells = vec![keyed, cell("ollama", Auth::None)];
-    let h = Harness::boot(cells, None, Default::default(), Bodies::default(), |_| {}).await?;
+    let providers = vec![keyed, provider("ollama", Auth::None)];
+    let h = Harness::boot(
+        providers,
+        None,
+        Default::default(),
+        Bodies::default(),
+        |_| {},
+    )
+    .await?;
     let creds = h.tmp.path().join("creds");
     let client = &h.client;
     let slugs = || async {
@@ -3016,7 +3026,7 @@ async fn context_breakdown_matches_retained_request() -> Test {
             cfg.hooks.clear();
             cfg.rules.set_yolo(true);
             cfg.system = Some("Context test instructions".into());
-            cfg.cells[0].models[0].context = Some(100_000);
+            cfg.providers[0].models[0].context = Some(100_000);
         },
     )
     .await?;
@@ -3223,7 +3233,7 @@ async fn prompt_delivery_preserves_steer_and_queue_at_http_boundary() -> Test {
         }
         Ok::<_, std::io::Error>(())
     });
-    let h = Harness::start_with(vec![], |cfg| cfg.cells[0].base_url = base_url).await?;
+    let h = Harness::start_with(vec![], |cfg| cfg.providers[0].base_url = base_url).await?;
     std::fs::write(h.work.join("a.txt"), "hello")?;
     let sid = h.session().await?;
     let mut events = h.events().await?;
@@ -3899,7 +3909,7 @@ async fn model_policy_denial_rejects_input_without_provider_dispatch() -> Test {
 #[tokio::test]
 async fn context_breakdown_does_not_authenticate() -> Test {
     let h = Harness::start_with(Vec::new(), |cfg| {
-        cfg.cells[0].auth = Auth::Key {
+        cfg.providers[0].auth = Auth::Key {
             env: "PLASMA_CONTEXT_TEST_NO_KEY".into(),
             header: None,
         };

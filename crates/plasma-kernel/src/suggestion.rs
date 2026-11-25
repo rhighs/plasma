@@ -87,7 +87,7 @@ impl Kernel {
                 };
                 let mut stream = plasma_provider::stream(
                     &k.inner.http,
-                    &model.cell,
+                    &model.provider,
                     model.key.as_ref(),
                     &req,
                     k.inner.cfg.idle,

@@ -37,7 +37,7 @@ pub struct Skill {
     pub uses: Vec<String>,
     /// `allowed-tools` entries, as written.
     pub allowed: Vec<String>,
-    /// `model`, when it names a `<cell>/<model>`: the model for the turn.
+    /// `model`, when it names a `<provider>/<model>`: the model for the turn.
     pub with_model: Option<String>,
     /// `effort`: the reasoning effort for the turn.
     pub with_effort: Option<String>,

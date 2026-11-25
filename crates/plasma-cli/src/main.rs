@@ -11,8 +11,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use plasma_kernel::cache::{Cache, Interval};
 use plasma_kernel::permission::Entry as RuleCfg;
-use plasma_kernel::{Buffer, Kernel, Provider, Rules, Search, Web};
-use plasma_provider::{Cell, Effort};
+use plasma_kernel::{Buffer, Kernel, Provider as SearchProvider, Rules, Search, Web};
+use plasma_provider::{Effort, Provider};
 use plasma_server::Opts;
 use serde::Deserialize;
 use serde_json::json;
@@ -270,7 +270,7 @@ impl Paths {
             .join("config.toml")
     }
 
-    fn cells(&self) -> PathBuf {
+    fn providers(&self) -> PathBuf {
         self.config.join("cells")
     }
 
@@ -285,7 +285,7 @@ impl Paths {
 
 struct Loaded {
     paths: Paths,
-    cells: Vec<Cell>,
+    providers: Vec<Provider>,
     model: Option<String>,
     effort: Option<Effort>,
     fast: bool,
@@ -450,7 +450,7 @@ fn load() -> Result<Loaded, String> {
         run: mcp,
         off: mcp_off,
     } = plasma_kernel::mcpcfg::resolve(&mcp_all)?;
-    let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
+    let providers = plasma_provider::catalog(&paths.providers()).map_err(|e| e.to_string())?;
     let search = match web.search {
         Some(s) => search(s, &paths.creds())?,
         None => Some(Search::exa(
@@ -467,7 +467,7 @@ fn load() -> Result<Loaded, String> {
         .or(model);
     Ok(Loaded {
         paths,
-        cells,
+        providers,
         model,
         effort,
         fast,
@@ -499,7 +499,9 @@ fn agents_text(l: &Loaded) -> String {
 fn web_text(l: &Loaded) -> String {
     let search = match l.web.search.as_ref() {
         None => "off".to_owned(),
-        Some(s) if s.provider == Provider::Exa && s.key.is_none() => "exa (keyless)".to_owned(),
+        Some(s) if s.provider == SearchProvider::Exa && s.key.is_none() => {
+            "exa (keyless)".to_owned()
+        }
         Some(s) => s.provider.name().to_owned(),
     };
     let private = if l.web.allow_private {
@@ -516,10 +518,10 @@ fn web_text(l: &Loaded) -> String {
 fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
     let provider = match s.provider.as_str() {
         "none" => return Ok(None),
-        "exa" => Provider::Exa,
-        "brave" => Provider::Brave,
-        "tavily" => Provider::Tavily,
-        "searxng" => Provider::Searxng,
+        "exa" => SearchProvider::Exa,
+        "brave" => SearchProvider::Brave,
+        "tavily" => SearchProvider::Tavily,
+        "searxng" => SearchProvider::Searxng,
         p => {
             return Err(format!(
                 "web.search: unknown provider `{p}`; use exa, brave, tavily, searxng or none"
@@ -533,7 +535,7 @@ fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
             "web.search: url `{u}` must start with http:// or https://"
         ));
     }
-    let key = if provider == Provider::Searxng {
+    let key = if provider == SearchProvider::Searxng {
         if s.url.is_none() {
             return Err("web.search: searxng needs `url`".to_owned());
         }
@@ -542,7 +544,7 @@ fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
         let name = s
             .key_env
             .as_deref()
-            .or((provider == Provider::Exa).then_some("EXA_API_KEY"));
+            .or((provider == SearchProvider::Exa).then_some("EXA_API_KEY"));
         let env = name.and_then(|n| std::env::var(n).ok());
         let file = std::fs::read_to_string(creds.join("web-search")).ok();
         let key = [env, file]
@@ -550,7 +552,7 @@ fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
             .flatten()
             .map(|k| k.trim().to_owned())
             .find(|k| !k.is_empty());
-        if key.is_none() && provider != Provider::Exa {
+        if key.is_none() && provider != SearchProvider::Exa {
             return Err(format!(
                 "web.search: {} needs a key in the env var named by `key_env` or in {}",
                 s.provider,
@@ -801,7 +803,7 @@ struct RegFile<'a> {
 /// store; its registration names the server to use instead.
 async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
-    let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
+    let mut cfg = plasma_kernel::Config::new(l.providers.clone(), l.paths.creds());
     cfg.model = l.model.clone();
     if let Some(e) = &l.effort {
         cfg.effort = e.clone();
@@ -869,7 +871,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
         version: served_version()?,
         model: l.model.clone(),
         config: Some(l.paths.file()),
-        cells: l.paths.cells(),
+        providers: l.paths.providers(),
         oauth: plasma_provider::OAuth::default(),
         clients,
     };
@@ -1192,9 +1194,9 @@ fn now_ms() -> u64 {
 }
 
 async fn login(sub: Option<&str>) -> Result<u8, String> {
-    let cell = sub.ok_or("usage: plasma login <provider>")?;
-    if cell != "chatgpt" {
-        return login_key(cell).await;
+    let provider = sub.ok_or("usage: plasma login <provider>")?;
+    if provider != "chatgpt" {
+        return login_key(provider).await;
     }
     let paths = Paths::get()?;
     let oauth = plasma_provider::OAuth::default();
@@ -1226,8 +1228,8 @@ async fn login(sub: Option<&str>) -> Result<u8, String> {
     Ok(0)
 }
 
-async fn login_key(cell: &str) -> Result<u8, String> {
-    let key = secret::read_secret(&format!("{cell} API key: "))?;
+async fn login_key(provider: &str) -> Result<u8, String> {
+    let key = secret::read_secret(&format!("{provider} API key: "))?;
     if key.is_empty() {
         return Err("no key given".into());
     }
@@ -1238,33 +1240,33 @@ async fn login_key(cell: &str) -> Result<u8, String> {
         .with_password(password);
     plasma_protocol::Client::new(ep)
         .map_err(|e| e.to_string())?
-        .connect_key(None, cell, &key)
+        .connect_key(None, provider, &key)
         .await
         .map_err(|e| e.to_string())?;
-    println!("logged in to {cell}");
+    println!("logged in to {provider}");
     Ok(0)
 }
 
 fn logout(sub: Option<&str>) -> Result<u8, String> {
-    let cell = sub.ok_or("usage: plasma logout <provider>")?;
+    let provider = sub.ok_or("usage: plasma logout <provider>")?;
     let creds = Paths::get()?.creds();
-    if cell == "chatgpt" {
+    if provider == "chatgpt" {
         plasma_provider::logout(&creds).map_err(|e| e.to_string())?;
     } else {
-        if !cell
+        if !provider
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         {
-            return Err(format!("no provider named {cell}"));
+            return Err(format!("no provider named {provider}"));
         }
-        match std::fs::remove_file(creds.join(cell)) {
+        match std::fs::remove_file(creds.join(provider)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("cannot remove the {cell} key: {e}"));
+                return Err(format!("cannot remove the {provider} key: {e}"));
             }
             _ => {}
         }
     }
-    println!("logged out of {cell}");
+    println!("logged out of {provider}");
     Ok(0)
 }
 
@@ -1295,7 +1297,7 @@ async fn doctor() -> Result<u8, String> {
     row("server", daemon::status(&l).await);
     row("data", l.paths.data.display().to_string());
     row("config", l.paths.file().display().to_string());
-    row("cells dir", l.paths.cells().display().to_string());
+    row("providers dir", l.paths.providers().display().to_string());
     row(
         "model",
         l.model
@@ -1343,9 +1345,9 @@ async fn doctor() -> Result<u8, String> {
         ),
     );
     let mcp_ok = mcp_status(&l).await?;
-    println!("{}", p.bold("cells:"));
+    println!("{}", p.bold("providers:"));
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
-    for c in &l.cells {
+    for c in &l.providers {
         let auth = match plasma_provider::key(&http, c, &l.paths.creds()).await {
             Ok(Some(_)) => p.green("ready"),
             Ok(None) => p.dim("no credential needed"),
@@ -1379,17 +1381,17 @@ async fn effort_status(l: &Loaded) {
     else {
         return;
     };
-    let Some(cell) = l.cells.iter().find(|c| c.name == name) else {
+    let Some(provider) = l.providers.iter().find(|c| c.name == name) else {
         return;
     };
-    if let Ok(key) = plasma_provider::key(&http, cell, &l.paths.creds()).await {
+    if let Ok(key) = plasma_provider::key(&http, provider, &l.paths.creds()).await {
         let _ = tokio::time::timeout(
             Duration::from_secs(5),
-            plasma_provider::discover(&http, cell, key.as_ref(), None),
+            plasma_provider::discover(&http, provider, key.as_ref(), None),
         )
         .await;
     }
-    let lv = cell.levels(id);
+    let lv = provider.levels(id);
     println!("{}", p.bold("effort:"));
     let text = if lv.efforts.is_empty() {
         p.yellow("none; declare [[models]] efforts in the cell file or set discovery")

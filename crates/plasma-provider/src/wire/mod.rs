@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 
 use serde_json::{Map, Value};
 
-use crate::cell::Wire;
 use crate::error::Error;
+use crate::provider::Wire;
 use crate::sse::Frame;
 use crate::types::{Delta, ModelRequest, Part, Style};
 

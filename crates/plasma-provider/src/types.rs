@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::cell::Price;
+use crate::provider::Price;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelRequest {
@@ -22,7 +22,7 @@ pub struct ModelRequest {
     pub fast: bool,
 }
 
-/// How an OpenAI-compatible chat cell spells its reasoning and output cap.
+/// How an OpenAI-compatible chat provider spells its reasoning and output cap.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {

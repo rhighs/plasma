@@ -9,7 +9,7 @@ use plasma_protocol::{
     Client, Endpoint, EventClient, EventSource, MessageListQuery, Order, PromptRequest,
     SessionCreateRequest, SessionListQuery, SessionMessage,
 };
-use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use plasma_store::{NewEvent, Store, kind};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -181,15 +181,15 @@ async fn sample(dir: &Path) -> Result<Sample> {
     let store = Store::open(dir).map_err(|_| "profile: could not reopen the temporary store")?;
     let store_open = start.elapsed();
     drop(store);
-    let provider = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|_| "profile: could not bind the replay provider")?;
-    let cell = Cell {
+    let provider = Provider {
         name: "replay".into(),
         wire: Wire::OpenaiChat,
         base_url: format!(
             "http://{}/v1",
-            provider
+            listener
                 .local_addr()
                 .map_err(|_| "profile: could not read the replay provider address")?
         ),
@@ -201,8 +201,8 @@ async fn sample(dir: &Path) -> Result<Sample> {
         }],
         reasoning: Reasoning::default(),
     };
-    let provider = tokio::spawn(replay(provider));
-    let mut config = Config::new(vec![cell], dir.join("credentials"));
+    let replay_task = tokio::spawn(replay(listener));
+    let mut config = Config::new(vec![provider], dir.join("credentials"));
     config.model = Some(MODEL.into());
     config.skills.enabled = false;
     let start = Instant::now();
@@ -210,7 +210,7 @@ async fn sample(dir: &Path) -> Result<Sample> {
     let open = start.elapsed();
     let result = serve(&kernel, dir, open).await;
     kernel.shutdown().await;
-    provider.abort();
+    replay_task.abort();
     result.map(|sample| Sample {
         store_open_us: store_open.as_micros(),
         ..sample
@@ -285,7 +285,7 @@ async fn serve(kernel: &Kernel, dir: &Path, open: Duration) -> Result<Sample> {
         version: crate::VERSION.into(),
         model: Some(MODEL.into()),
         config: None,
-        cells: dir.join("cells"),
+        providers: dir.join("cells"),
         oauth: Default::default(),
         clients: watch::channel(0).0,
     };

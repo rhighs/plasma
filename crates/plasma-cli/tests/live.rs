@@ -167,10 +167,10 @@ async fn start_in(prepare: impl FnOnce(&Path, &Path) -> R<PathBuf>) -> R<Srv> {
     let home = root.join("home");
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let url = provider(Arc::clone(&bodies)).await?;
-    let cell = home.join(".config/plasma/cells/fake");
-    std::fs::create_dir_all(&cell)?;
+    let provider = home.join(".config/plasma/cells/fake");
+    std::fs::create_dir_all(&provider)?;
     std::fs::write(
-        cell.join("cell.toml"),
+        provider.join("cell.toml"),
         format!(
             "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{url}\"\n\n[[models]]\nid = \"m\"\n"
         ),

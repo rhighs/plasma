@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{Admission, Buffer, Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -122,7 +122,7 @@ async fn open(
     tmp: &tempfile::TempDir,
     url: &str,
 ) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
-    let cell = Cell {
+    let provider = Provider {
         name: "local".into(),
         wire: Wire::OpenaiChat,
         base_url: url.into(),
@@ -134,7 +134,7 @@ async fn open(
         }],
         reasoning: Reasoning::default(),
     };
-    let mut cfg = Config::new(vec![cell], tmp.path().join("cred"));
+    let mut cfg = Config::new(vec![provider], tmp.path().join("cred"));
     cfg.model = Some("local/m".into());
     let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
     let sid = kernel

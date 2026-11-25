@@ -27,7 +27,7 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
 use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
-use plasma_provider::{Cell, Listed};
+use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -61,8 +61,8 @@ pub struct Opts {
     pub version: String,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
-    /// Where a custom provider's cell is installed.
-    pub cells: PathBuf,
+    /// Directory for custom provider configurations.
+    pub providers: PathBuf,
     pub oauth: plasma_provider::OAuth,
     /// The number of open event streams, for a caller that keeps serving
     /// while any client is attached.
@@ -434,7 +434,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         "location.get" => Ok(view::location(&dir())),
         "location.reload" => {
-            for c in app.k.cells() {
+            for c in app.k.providers() {
                 plasma_provider::forget(&app.k.discovery_dir(), &c);
             }
             aclp::reload(app, &dir())?;
@@ -1396,12 +1396,11 @@ async fn attachments(files: Option<&Value>) -> Result<Vec<Attachment>, ApiErr> {
     Ok(out)
 }
 
-/// Each cell's configured models, else the ones its provider currently lists once it
-/// has a credential, and the default model first. A listed model's limits
-/// fill what the cell and the built-in table leave unknown.
+/// Configured models, or those the provider lists once authenticated, with the
+/// default model first. Listed limits fill gaps in the config and built-in table.
 async fn models(app: &App) -> Vec<Value> {
-    let cells = app.k.cells();
-    let want: Vec<&Cell> = cells.iter().filter(|c| c.models.is_empty()).collect();
+    let providers = app.k.providers();
+    let want: Vec<&Provider> = providers.iter().filter(|c| c.models.is_empty()).collect();
     let http = plasma_provider::http_client().ok();
     let dir = app.k.discovery_dir();
     let found = futures_util::future::join_all(want.into_iter().map(|c| async {
@@ -1418,7 +1417,7 @@ async fn models(app: &App) -> Vec<Value> {
     }))
     .await;
     let mut listed: HashMap<_, _> = found.into_iter().flatten().collect();
-    let mut rows: Vec<(String, Listed)> = cells
+    let mut rows: Vec<(String, Listed)> = providers
         .iter()
         .flat_map(|c| {
             let models = if c.models.is_empty() {
@@ -1457,7 +1456,7 @@ async fn models(app: &App) -> Vec<Value> {
     rows.iter()
         .map(|(provider, m)| {
             let id = m.id.as_str();
-            let spec = cells
+            let spec = providers
                 .iter()
                 .find(|c| &c.name == provider)
                 .map(|c| c.spec(id))
@@ -1710,7 +1709,7 @@ mod tests {
                 version: String::new(),
                 model: None,
                 config: None,
-                cells: tmp.path().join("cells"),
+                providers: tmp.path().join("cells"),
                 oauth: plasma_provider::OAuth::default(),
                 clients,
             },
@@ -1801,7 +1800,7 @@ mod tests {
                 version: String::new(),
                 model: None,
                 config: None,
-                cells: tmp.path().join("cells"),
+                providers: tmp.path().join("cells"),
                 oauth: plasma_provider::OAuth::default(),
                 clients,
             },

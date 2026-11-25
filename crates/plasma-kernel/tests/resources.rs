@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use plasma_kernel::resources::{Min, Settings};
 use plasma_kernel::{Action, Config, Kernel, NewSession, Rule, Rules, Signal, kind};
-use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -141,7 +141,7 @@ fn put(e: &Env, free: u64) -> std::io::Result<()> {
 }
 
 fn cfg(e: &Env, url: &str, enabled: bool) -> Result<Config, Box<dyn std::error::Error>> {
-    let cell = Cell {
+    let provider = Provider {
         name: "fake".into(),
         wire: Wire::OpenaiChat,
         base_url: url.into(),
@@ -153,7 +153,7 @@ fn cfg(e: &Env, url: &str, enabled: bool) -> Result<Config, Box<dyn std::error::
         }],
         reasoning: Reasoning::default(),
     };
-    let mut c = Config::new(vec![cell], e.data.join("cred"));
+    let mut c = Config::new(vec![provider], e.data.join("cred"));
     c.rules = Rules::new(vec![Rule::new("*", "*", Action::Allow)?]);
     c.model = Some("fake/m1".into());
     c.skill_load = |cwd: &Path| plasma_kernel::skills::scan(&cwd.join("home"), cwd);

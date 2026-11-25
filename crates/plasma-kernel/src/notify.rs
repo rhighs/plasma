@@ -410,7 +410,7 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+    use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 
     use super::*;
     use crate::{Config, NewSession, Run};
@@ -433,7 +433,7 @@ mod tests {
     async fn open()
     -> std::result::Result<(tempfile::TempDir, Kernel, String), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
-        let cell = Cell {
+        let provider = Provider {
             name: "fake".into(),
             wire: Wire::OpenaiChat,
             base_url: "http://127.0.0.1:9/v1".into(),
@@ -445,7 +445,7 @@ mod tests {
             }],
             reasoning: Reasoning::default(),
         };
-        let mut cfg = Config::new(vec![cell], dir.path().join("cred"));
+        let mut cfg = Config::new(vec![provider], dir.path().join("cred"));
         cfg.model = Some("fake/m1".into());
         let k = Kernel::open(dir.path(), cfg)?;
         let sid = k

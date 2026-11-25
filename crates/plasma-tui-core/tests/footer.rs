@@ -346,7 +346,7 @@ fn the_server_compaction_buffer_marks_where_the_context_compacts() -> Test {
 }
 
 #[test]
-fn footer_shows_the_cell_picked_among_models_sharing_an_id() -> Test {
+fn footer_shows_the_provider_picked_among_models_sharing_an_id() -> Test {
     let mut state = ready();
     update(
         &mut state,

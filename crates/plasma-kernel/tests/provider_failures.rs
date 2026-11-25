@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use plasma_kernel::{Config, Delivery, Hook, Kernel, Lifecycle, NewSession, Outcome, Signal, kind};
-use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -110,7 +110,7 @@ async fn open_wire_with_rules(
         "local",
         "credential-secret",
     )?;
-    let cell = Cell {
+    let provider = Provider {
         name: "local".into(),
         wire,
         base_url: url.into(),
@@ -125,7 +125,7 @@ async fn open_wire_with_rules(
         }],
         reasoning: Reasoning::default(),
     };
-    let mut cfg = Config::new(vec![cell], tmp.path().join("credentials"));
+    let mut cfg = Config::new(vec![provider], tmp.path().join("credentials"));
     cfg.model = Some("local/m".into());
     cfg.rules = rules;
     let (tx, rx) = mpsc::unbounded_channel();

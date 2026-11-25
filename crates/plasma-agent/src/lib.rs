@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::{Stream, StreamExt};
 use plasma_provider::{
-    Cell, Delta, Error, Finish, Key, Message, ModelRequest, Part, Role, Usage, http_client,
+    Delta, Error, Finish, Key, Message, ModelRequest, Part, Provider, Role, Usage, http_client,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -214,17 +214,17 @@ pub fn retry_wait(error: &Error, tries: u32) -> Option<Duration> {
 /// The model endpoint a loop talks to.
 pub struct Model {
     pub http: reqwest::Client,
-    pub cell: Cell,
+    pub provider: Provider,
     pub key: Option<Key>,
     /// Bounds the wait for the response head and for every body chunk.
     pub idle: Duration,
 }
 
 impl Model {
-    pub fn new(cell: Cell, key: Option<Key>) -> Result<Self, Error> {
+    pub fn new(provider: Provider, key: Option<Key>) -> Result<Self, Error> {
         Ok(Self {
             http: http_client()?,
-            cell,
+            provider,
             key,
             idle: Duration::from_secs(300),
         })
@@ -237,8 +237,13 @@ impl Model {
         cancel: &CancellationToken,
         on_delta: impl FnMut(&Delta),
     ) -> (Step, End) {
-        let open =
-            plasma_provider::stream(&self.http, &self.cell, self.key.as_ref(), req, self.idle);
+        let open = plasma_provider::stream(
+            &self.http,
+            &self.provider,
+            self.key.as_ref(),
+            req,
+            self.idle,
+        );
         let opened = tokio::select! {
             biased;
             () = cancel.cancelled() => return (Step::default(), End::Cancelled),

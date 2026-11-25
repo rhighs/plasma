@@ -14,7 +14,7 @@ use crate::types::{Effort, ModelRequest, Style};
 /// wire requires one.
 pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
 
-/// Cells whose `/responses` answered as missing, by name.
+/// Providers whose `/responses` answered as missing, by name.
 static NO_RESPONSES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// An OpenAI `gpt-*` or `o1`, `o3`, `o4` model, with or without a gateway
@@ -63,7 +63,7 @@ pub struct Price {
 pub struct Model {
     pub id: String,
     pub price: Option<Price>,
-    /// Output token cap; the request field depends on the wire and cell style.
+    /// Output token cap; the request field depends on the wire and provider style.
     pub max_output: Option<u32>,
     /// Context window in tokens.
     pub context: Option<u32>,
@@ -82,13 +82,13 @@ pub struct Model {
     pub reasoning: Option<bool>,
     /// How an Anthropic-wire model thinks: `adaptive`, `budget` or `both`.
     pub thinking: Option<Think>,
-    /// Sends this model over the other OpenAI wire than the cell's, for a
+    /// Sends this model over the other OpenAI wire than the provider's, for a
     /// gateway that serves it better there.
     pub wire: Option<Wire>,
 }
 
 impl Model {
-    /// What the cell file says about this model's reasoning, if anything.
+    /// What the provider file says about this model's reasoning, if anything.
     fn declared(&self) -> Option<Levels> {
         let think = self.thinking.or_else(|| effort::family(&self.id)?.think);
         let efforts = match (&self.efforts, &self.effort, self.reasoning) {
@@ -102,12 +102,12 @@ impl Model {
             efforts,
             mandatory: self.mandatory,
             think,
-            source: Source::Cell,
+            source: Source::Config,
         })
     }
 }
 
-/// `low`, `medium`, `high` and then `top` itself, for a cell that names only
+/// `low`, `medium`, `high` and then `top` itself, for a provider that names only
 /// the highest effort its model takes.
 fn ladder(top: &Effort) -> Vec<Effort> {
     let mut out: Vec<Effort> = [Effort::LOW, Effort::MEDIUM, Effort::HIGH]
@@ -118,7 +118,7 @@ fn ladder(top: &Effort) -> Vec<Effort> {
     out
 }
 
-/// What plasma knows about one model: a cell's `[[models]]` entry, what the
+/// What plasma knows about one model: a provider's `[[models]]` entry, what the
 /// provider reports, else the built-in table.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Spec {
@@ -164,18 +164,17 @@ const OPENAI: &[Known] = &[
     Known("gpt-5", 128_000, 400_000),
 ];
 
-/// Where plasma learns a cell's models' reasoning levels beyond what the cell
-/// file declares.
+/// Where plasma learns reasoning levels not declared in the provider's config.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Discovery {
     /// The provider's own model list, and a LiteLLM gateway's `/model/info`
-    /// for a cell on a host plasma does not know.
+    /// for a provider on a host plasma does not know.
     #[default]
     Auto,
     /// Always read `/model/info` too.
     Litellm,
-    /// Only the cell file and the built-in table.
+    /// Only the provider file and the built-in table.
     None,
 }
 
@@ -189,7 +188,7 @@ impl Discovery {
     }
 }
 
-/// How a cell discovers and sends reasoning options, plus its chat wire style.
+/// How a provider discovers and sends reasoning options, plus its chat wire style.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Reasoning {
     pub style: Style,
@@ -197,7 +196,7 @@ pub struct Reasoning {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Cell {
+pub struct Provider {
     pub name: String,
     pub wire: Wire,
     pub base_url: String,
@@ -229,8 +228,8 @@ impl fmt::Debug for Key {
     }
 }
 
-impl Cell {
-    /// A non-empty env var wins; otherwise `<cred_dir>/<cell name>` holds the
+impl Provider {
+    /// A non-empty env var wins; otherwise `<cred_dir>/<provider name>` holds the
     /// key. The ChatGPT subscription resolves through `crate::key`.
     pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
         let secret = |s: String| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
@@ -246,14 +245,14 @@ impl Cell {
                 })
                 .map(|s| Some(Key::new(s)))
                 .ok_or_else(|| Error::MissingKey {
-                    cell: self.name.clone(),
+                    provider: self.name.clone(),
                     env: env.clone(),
                 }),
         }
     }
 
     /// The wire `model` goes over: its own `wire`, else `/responses` for an
-    /// OpenAI model on a plain chat cell, else the cell's.
+    /// OpenAI model on a plain chat provider, else the provider's.
     pub fn wire_of(&self, model: &str) -> Wire {
         match self
             .models
@@ -268,8 +267,8 @@ impl Cell {
     }
 
     /// Whether `model` takes `/responses` only because it is an OpenAI model
-    /// on a chat cell that has not turned out to lack the endpoint. Not for
-    /// Openrouter or Deepseek cells, nor a model with its own `wire`.
+    /// on a chat provider that has not turned out to lack the endpoint. Not for
+    /// Openrouter or Deepseek providers, nor a model with its own `wire`.
     pub(crate) fn defaults_to_responses(&self, model: &str) -> bool {
         self.wire == Wire::OpenaiChat
             && matches!(self.reasoning.style, Style::Default | Style::Openai)
@@ -284,7 +283,7 @@ impl Cell {
                 .contains(&self.name)
     }
 
-    /// Sends this cell's models to chat for the rest of the process.
+    /// Sends this provider's models to chat for the rest of the process.
     pub(crate) fn lacks_responses(&self) {
         NO_RESPONSES
             .lock()
@@ -311,7 +310,7 @@ impl Cell {
         }
     }
 
-    /// The reasoning levels of `model`: the cell file, else what the provider
+    /// The reasoning levels of `model`: the provider file, else what the provider
     /// reported, else the built-in table; a model in none of them takes none.
     pub fn levels(&self, model: &str) -> Levels {
         self.models
@@ -323,7 +322,7 @@ impl Cell {
             .unwrap_or_else(|| Levels::none(Source::Table))
     }
 
-    /// A chat-wire cell is often a gateway that maps `reasoning_effort` onto
+    /// A chat-wire provider is often a gateway that maps `reasoning_effort` onto
     /// its own scale, so the built-in levels of Claude and GPT models stop at
     /// `high` there until the gateway reports its own, also when a GPT model
     /// goes to its `/responses` by default.
@@ -487,10 +486,10 @@ fn budget(effort: &Effort) -> Option<u32> {
     }
 }
 
-pub fn builtins() -> Vec<Cell> {
+pub fn builtins() -> Vec<Provider> {
     PRESETS
         .iter()
-        .map(|p| Cell {
+        .map(|p| Provider {
             name: p.0.to_owned(),
             wire: p.1,
             base_url: p.2.to_owned(),
@@ -516,15 +515,15 @@ pub fn builtins() -> Vec<Cell> {
         .collect()
 }
 
-/// Built-in cells plus every `<dir>/<name>/cell.toml`, sorted by name. An
-/// installed cell replaces the built-in of the same name.
-pub fn catalog(dir: &Path) -> Result<Vec<Cell>, Error> {
-    let mut cells: BTreeMap<String, Cell> = builtins()
+/// Built-in providers plus every `<dir>/<name>/cell.toml`, sorted by name. An
+/// installed provider replaces the built-in of the same name.
+pub fn catalog(dir: &Path) -> Result<Vec<Provider>, Error> {
+    let mut providers: BTreeMap<String, Provider> = builtins()
         .into_iter()
         .map(|c| (c.name.clone(), c))
         .collect();
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(cells.into_values().collect());
+        return Ok(providers.into_values().collect());
     };
     let mut paths: Vec<PathBuf> = entries
         .flatten()
@@ -533,15 +532,15 @@ pub fn catalog(dir: &Path) -> Result<Vec<Cell>, Error> {
         .collect();
     paths.sort();
     for p in paths {
-        let cell = parse_cell(&p)?;
-        cells.insert(cell.name.clone(), cell);
+        let provider = parse_provider(&p)?;
+        providers.insert(provider.name.clone(), provider);
     }
-    Ok(cells.into_values().collect())
+    Ok(providers.into_values().collect())
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawCell {
+struct RawProvider {
     kind: String,
     name: Option<String>,
     wire: Wire,
@@ -563,10 +562,10 @@ struct RawAuth {
 }
 
 /// Writes `<dir>/<name>/cell.toml` for an OpenAI-compatible provider. With
-/// `key`, the cell reads it from `<NAME>_API_KEY` or the credentials file.
-pub fn install(dir: &Path, name: &str, base_url: &str, key: bool) -> Result<Cell, Error> {
+/// `key`, the provider reads it from `<NAME>_API_KEY` or the credentials file.
+pub fn install(dir: &Path, name: &str, base_url: &str, key: bool) -> Result<Provider, Error> {
     let p = dir.join(name).join("cell.toml");
-    let fail = |msg: String| Error::Cell {
+    let fail = |msg: String| Error::Config {
         path: p.clone(),
         msg,
     };
@@ -596,21 +595,21 @@ pub fn install(dir: &Path, name: &str, base_url: &str, key: bool) -> Result<Cell
     }
     std::fs::create_dir_all(dir.join(name)).map_err(|e| fail(e.to_string()))?;
     std::fs::write(&p, text).map_err(|e| fail(e.to_string()))?;
-    parse_cell(&p)
+    parse_provider(&p)
 }
 
 fn toml_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// The cell's name is `name`, else its directory name.
-pub fn parse_cell(path: &Path) -> Result<Cell, Error> {
-    let fail = |msg: String| Error::Cell {
+/// The provider's name is `name`, else its directory name.
+pub fn parse_provider(path: &Path) -> Result<Provider, Error> {
+    let fail = |msg: String| Error::Config {
         path: path.to_owned(),
         msg,
     };
     let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    let raw: RawCell = toml::from_str(&text).map_err(|e| fail(e.to_string()))?;
+    let raw: RawProvider = toml::from_str(&text).map_err(|e| fail(e.to_string()))?;
     if raw.kind != "provider" {
         return Err(fail(format!("unknown kind `{}`", raw.kind)));
     }
@@ -655,7 +654,7 @@ pub fn parse_cell(path: &Path) -> Result<Cell, Error> {
             Style::Default
         }
     });
-    Ok(Cell {
+    Ok(Provider {
         name,
         wire: raw.wire,
         base_url: base_url.to_owned(),

@@ -62,10 +62,10 @@ impl Env {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&tui, std::fs::Permissions::from_mode(0o755))?;
         }
-        let cell = root.join("home/.config/plasma/cells/fake");
-        std::fs::create_dir_all(&cell)?;
+        let provider_dir = root.join("home/.config/plasma/cells/fake");
+        std::fs::create_dir_all(&provider_dir)?;
         std::fs::write(
-            cell.join("cell.toml"),
+            provider_dir.join("cell.toml"),
             format!(
                 "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[models]]\nid = \"m\"\n",
                 provider.url

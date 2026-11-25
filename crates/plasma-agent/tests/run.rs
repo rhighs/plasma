@@ -1,6 +1,6 @@
 use plasma_agent::{Call, Event, Model, Stop, ToolOutput, Tools, run};
 use plasma_provider::{
-    Auth, Cell, Finish, Key, Message, ModelRequest, Part, Reasoning, Role, Wire,
+    Auth, Finish, Key, Message, ModelRequest, Part, Provider, Reasoning, Role, Wire,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -77,7 +77,7 @@ fn sse(events: &[&str]) -> String {
 
 fn model(url: String, key: &str) -> Result<Model, plasma_provider::Error> {
     Model::new(
-        Cell {
+        Provider {
             name: "test".into(),
             wire: Wire::Anthropic,
             base_url: url,

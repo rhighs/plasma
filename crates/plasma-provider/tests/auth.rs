@@ -278,11 +278,11 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
     let o = oauth(&url);
     complete_login(&http, &o, &login_url(&o)?, "c1", &dir).await?;
     server.await??;
-    let mut cell = builtins()
+    let mut provider = builtins()
         .into_iter()
         .find(|c| c.name == "chatgpt")
         .ok_or("cell")?;
-    let k = key(&http, &cell, &dir).await?.ok_or("no key")?;
+    let k = key(&http, &provider, &dir).await?.ok_or("no key")?;
 
     let sse = std::fs::read(format!(
         "{}/tests/fixtures/openai_responses.sse",
@@ -294,7 +294,7 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
         Duration::ZERO,
     )
     .await?;
-    cell.base_url = url;
+    provider.base_url = url;
     let req = ModelRequest {
         fast: false,
         model: "m".into(),
@@ -309,7 +309,7 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
         budget: None,
         clear: None,
     };
-    let out: Vec<_> = stream(&http, &cell, Some(&k), &req, Duration::from_secs(5))
+    let out: Vec<_> = stream(&http, &provider, Some(&k), &req, Duration::from_secs(5))
         .await?
         .collect()
         .await;

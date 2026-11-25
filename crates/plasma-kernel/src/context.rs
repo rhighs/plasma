@@ -144,8 +144,8 @@ impl Kernel {
                         } else {
                             let output = if *is_error
                                 && model.as_ref().is_some_and(|m| {
-                                    m.cell.wire_of(&m.id) == Wire::OpenaiChat
-                                        && m.cell.reasoning.style != Style::Openrouter
+                                    m.provider.wire_of(&m.id) == Wire::OpenaiChat
+                                        && m.provider.reasoning.style != Style::Openrouter
                                 }) {
                                 format!("ERROR: {output}")
                             } else {
@@ -156,20 +156,22 @@ impl Kernel {
                     }
                     Part::Reasoning { text, signature } => {
                         let retained =
-                            model.as_ref().is_some_and(|m| match m.cell.wire_of(&m.id) {
-                                Wire::Anthropic => signature.is_some(),
-                                Wire::OpenaiResponses => {
-                                    message.role == Role::Assistant
-                                        && i > last_user.unwrap_or(0)
-                                        && signature.is_some()
-                                        && !response_reasoning
-                                }
-                                Wire::OpenaiChat => {
-                                    m.cell.reasoning.style != Style::Openrouter
-                                        && last_assistant == Some(i)
-                                        && last_user.is_none_or(|u| i > u)
-                                }
-                            });
+                            model
+                                .as_ref()
+                                .is_some_and(|m| match m.provider.wire_of(&m.id) {
+                                    Wire::Anthropic => signature.is_some(),
+                                    Wire::OpenaiResponses => {
+                                        message.role == Role::Assistant
+                                            && i > last_user.unwrap_or(0)
+                                            && signature.is_some()
+                                            && !response_reasoning
+                                    }
+                                    Wire::OpenaiChat => {
+                                        m.provider.reasoning.style != Style::Openrouter
+                                            && last_assistant == Some(i)
+                                            && last_user.is_none_or(|u| i > u)
+                                    }
+                                });
                         if retained {
                             reasoning.add(label.clone(), tokens(text));
                             response_reasoning = true;
@@ -178,7 +180,7 @@ impl Kernel {
                     Part::Redacted(data) => {
                         if model
                             .as_ref()
-                            .is_some_and(|m| m.cell.wire == Wire::Anthropic)
+                            .is_some_and(|m| m.provider.wire == Wire::Anthropic)
                         {
                             reasoning.add(label.clone(), tokens(data));
                         }
@@ -198,7 +200,7 @@ impl Kernel {
             limit: ContextLimit {
                 context: model
                     .as_ref()
-                    .and_then(|m| m.cell.spec(&m.id).context)
+                    .and_then(|m| m.provider.spec(&m.id).context)
                     .map_or(0, u64::from),
             },
             total: categories.iter().map(|c| c.tokens).sum(),
@@ -418,14 +420,14 @@ mod tests {
 
     #[tokio::test]
     async fn reasoning_follows_provider_retention_not_signature_size() -> Test {
-        use plasma_provider::{Auth, Cell, Model, Reasoning};
+        use plasma_provider::{Auth, Model, Provider, Reasoning};
 
         for wire in [Wire::Anthropic, Wire::OpenaiResponses, Wire::OpenaiChat] {
             let dir = tempfile::tempdir()?;
             let mut cfg = Config::new(Vec::new(), dir.path().join("creds"));
             cfg.model = Some("test/m".into());
             cfg.hooks.clear();
-            cfg.cells = vec![Cell {
+            cfg.providers = vec![Provider {
                 name: "test".into(),
                 wire,
                 base_url: "http://127.0.0.1:1".into(),

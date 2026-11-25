@@ -10,7 +10,7 @@ use plasma_kernel::{
     Admission, Attachment, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession, Outcome,
     kind,
 };
-use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{
@@ -84,7 +84,7 @@ impl Replay {
     }
 
     fn config(&self, dir: &TempDir) -> Config {
-        let cell = Cell {
+        let provider = Provider {
             name: "local".into(),
             wire: Wire::OpenaiChat,
             base_url: self.url.clone(),
@@ -96,7 +96,7 @@ impl Replay {
             }],
             reasoning: Reasoning::default(),
         };
-        let mut cfg = Config::new(vec![cell], dir.path().join("creds"));
+        let mut cfg = Config::new(vec![provider], dir.path().join("creds"));
         cfg.model = Some("local/test".into());
         cfg.hooks.clear();
         cfg

@@ -1,4 +1,4 @@
-//! Reasoning effort levels per model. A cell declares them, the provider's
+//! Reasoning effort levels per model. A config file declares them, the provider's
 //! model listing reports them, or plasma knows them by model family, in that
 //! order. Labels are opaque: each provider names its own.
 
@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::cell::{Auth, Cell, Discovery, Key, Wire};
 use crate::models::Listed;
+use crate::provider::{Auth, Discovery, Key, Provider, Wire};
 use crate::stream::authorize;
 use crate::types::Effort;
 
@@ -19,7 +19,8 @@ use crate::types::Effort;
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Api,
-    Cell,
+    #[serde(rename = "cell")]
+    Config,
     #[default]
     Table,
 }
@@ -28,7 +29,7 @@ impl Source {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Api => "api",
-            Self::Cell => "cell.toml",
+            Self::Config => "cell.toml",
             Self::Table => "built-in table",
         }
     }
@@ -141,7 +142,7 @@ const DEEPSEEK: &[&str] = &["none", "low", "high", "max"];
 
 /// Prefix-matched, most specific first, on the last path segment of the id so
 /// a gateway's `anthropic/claude-sonnet-5-5` matches. Facts from the
-/// providers' reasoning docs; a model not listed takes none until its cell
+/// providers' reasoning docs; a model not listed takes none until its provider
 /// declares levels.
 const FAMILIES: &[Fam] = &[
     Fam("claude-opus-4-5", LMH, Some("high"), Think::Both),
@@ -365,57 +366,57 @@ fn store() -> &'static RwLock<HashMap<String, Known>> {
     STORE.get_or_init(Default::default)
 }
 
-fn key(cell: &Cell) -> String {
-    format!("{} {}", cell.name, cell.base_url)
+fn key(provider: &Provider) -> String {
+    format!("{} {}", provider.name, provider.base_url)
 }
 
 /// What the provider reported for `model`, kept for the life of the process.
-pub(crate) fn reported(cell: &Cell, model: &str) -> Option<Levels> {
+pub(crate) fn reported(provider: &Provider, model: &str) -> Option<Levels> {
     store()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&key(cell))?
+        .get(&key(provider))?
         .models
         .get(model)
         .cloned()
 }
 
-pub(crate) fn limits(cell: &Cell, model: &str) -> (Option<u32>, Option<u32>) {
+pub(crate) fn limits(provider: &Provider, model: &str) -> (Option<u32>, Option<u32>) {
     store()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&key(cell))
+        .get(&key(provider))
         .and_then(|known| known.limits.get(model))
         .copied()
         .unwrap_or_default()
 }
 
-/// Adds `found` to what is known about `cell`, replacing what is there.
-pub(crate) fn merge(cell: &Cell, found: Table) {
+/// Adds `found` to what is known about `provider`, replacing what is there.
+pub(crate) fn merge(provider: &Provider, found: Table) {
     if found.is_empty() {
         return;
     }
     store()
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entry(key(cell))
+        .entry(key(provider))
         .or_default()
         .models
         .extend(found);
 }
 
-pub(crate) fn forget(cell: &Cell) {
+pub(crate) fn forget(provider: &Provider) {
     store()
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&key(cell));
+        .remove(&key(provider));
 }
 
-fn known(cell: &Cell) -> Known {
+fn known(provider: &Provider) -> Known {
     store()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&key(cell))
+        .get(&key(provider))
         .cloned()
         .unwrap_or_default()
 }
@@ -431,8 +432,8 @@ struct Saved {
     known: Known,
 }
 
-fn file(dir: &Path, cell: &Cell) -> std::path::PathBuf {
-    dir.join(format!("{}.json", cell.name))
+fn file(dir: &Path, provider: &Provider) -> std::path::PathBuf {
+    dir.join(format!("{}.json", provider.name))
 }
 
 fn now() -> u64 {
@@ -442,41 +443,41 @@ fn now() -> u64 {
 }
 
 /// Loads the saved result into the process; true while it is fresh.
-pub(crate) fn load(dir: &Path, cell: &Cell) -> bool {
-    let Some(s) = std::fs::read_to_string(file(dir, cell))
+pub(crate) fn load(dir: &Path, provider: &Provider) -> bool {
+    let Some(s) = std::fs::read_to_string(file(dir, provider))
         .ok()
         .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
-        .filter(|s| s.base_url == cell.base_url)
+        .filter(|s| s.base_url == provider.base_url)
     else {
         return false;
     };
     let mut cache = store()
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let known = cache.entry(key(cell)).or_default();
+    let known = cache.entry(key(provider)).or_default();
     known.models.extend(s.known.models);
     known.limits.extend(s.known.limits);
     now().saturating_sub(s.fetched) < TTL.as_secs()
 }
 
-pub(crate) fn save(dir: &Path, cell: &Cell) {
+pub(crate) fn save(dir: &Path, provider: &Provider) {
     let s = Saved {
-        base_url: cell.base_url.clone(),
+        base_url: provider.base_url.clone(),
         fetched: now(),
-        known: known(cell),
+        known: known(provider),
     };
     if std::fs::create_dir_all(dir).is_ok()
         && let Ok(t) = serde_json::to_string(&s)
     {
-        let _ = std::fs::write(file(dir, cell), t);
+        let _ = std::fs::write(file(dir, provider), t);
     }
 }
 
-pub(crate) fn drop_saved(dir: &Path, cell: &Cell) {
-    let _ = std::fs::remove_file(file(dir, cell));
+pub(crate) fn drop_saved(dir: &Path, provider: &Provider) {
+    let _ = std::fs::remove_file(file(dir, provider));
 }
 
-/// Hosts whose own model list says what reasoning each model takes; a cell on
+/// Hosts whose own model list says what reasoning each model takes; a provider on
 /// any other host may be a LiteLLM gateway.
 const KNOWN: &[&str] = &[
     "api.openai.com",
@@ -491,19 +492,19 @@ const KNOWN: &[&str] = &[
     "opencode.ai",
 ];
 
-fn probes_gateway(cell: &Cell) -> bool {
-    match cell.reasoning.discovery {
+fn probes_gateway(provider: &Provider) -> bool {
+    match provider.reasoning.discovery {
         Discovery::None => false,
         Discovery::Litellm => true,
         Discovery::Auto => {
-            let host = cell
+            let host = provider
                 .base_url
                 .split("://")
                 .nth(1)
                 .and_then(|r| r.split('/').next())
                 .unwrap_or("");
-            cell.wire != Wire::Anthropic
-                && cell.auth != Auth::ChatGpt
+            provider.wire != Wire::Anthropic
+                && provider.auth != Auth::ChatGpt
                 && !KNOWN.contains(&host)
                 && !host.ends_with(":11434")
                 && !host.ends_with(":1234")
@@ -521,15 +522,15 @@ fn bare(mi: &Value) -> bool {
             .all(|l| mi[format!("supports_{l}_reasoning_effort")].is_null())
 }
 
-async fn gateway(http: &reqwest::Client, cell: &Cell, key: Option<&Key>) -> Table {
-    let base = cell.base_url.trim_end_matches('/');
+async fn gateway(http: &reqwest::Client, provider: &Provider, key: Option<&Key>) -> Table {
+    let base = provider.base_url.trim_end_matches('/');
     let root = base.strip_suffix("/v1").unwrap_or(base);
     for url in [
         format!("{root}/model/info"),
         format!("{root}/v1/model/info"),
         format!("{root}/model_group/info"),
     ] {
-        let Ok(res) = authorize(http.get(url).timeout(Duration::from_secs(5)), cell, key)
+        let Ok(res) = authorize(http.get(url).timeout(Duration::from_secs(5)), provider, key)
             .send()
             .await
         else {
@@ -580,7 +581,7 @@ async fn gateway(http: &reqwest::Client, cell: &Cell, key: Option<&Key>) -> Tabl
 /// built-in table decides.
 pub(crate) async fn learn(
     http: &reqwest::Client,
-    cell: &Cell,
+    provider: &Provider,
     auth: Option<&Key>,
     listed: &[Listed],
 ) {
@@ -588,14 +589,14 @@ pub(crate) async fn learn(
         .iter()
         .filter_map(|l| Some((l.id.clone(), l.levels.clone()?)))
         .collect();
-    if probes_gateway(cell) {
-        found.extend(gateway(http, cell, auth).await);
+    if probes_gateway(provider) {
+        found.extend(gateway(http, provider, auth).await);
     }
-    merge(cell, found);
+    merge(provider, found);
     let mut cache = store()
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let known = cache.entry(key(cell)).or_default();
+    let known = cache.entry(key(provider)).or_default();
     for model in listed {
         let limits = known.limits.entry(model.id.clone()).or_default();
         limits.0 = model.context.or(limits.0);
@@ -611,15 +612,15 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::cell::{Auth, Model, Reasoning};
+    use crate::provider::{Auth, Model, Reasoning};
     use crate::types::{ModelRequest, Style};
 
     fn labels(l: &Levels) -> Vec<&str> {
         l.efforts.iter().map(Effort::as_str).collect()
     }
 
-    fn cell(name: &str, base: &str, wire: Wire) -> Cell {
-        Cell {
+    fn provider(name: &str, base: &str, wire: Wire) -> Provider {
+        Provider {
             name: name.into(),
             wire,
             base_url: base.into(),
@@ -630,7 +631,7 @@ mod tests {
         }
     }
 
-    fn body(c: &Cell, model: &str, want: &str) -> Value {
+    fn body(c: &Provider, model: &str, want: &str) -> Value {
         let mut req = ModelRequest {
             fast: false,
             model: model.into(),
@@ -673,7 +674,7 @@ mod tests {
 
     #[test]
     fn gpt_5_versions_offer_only_their_supported_levels() {
-        let c = cell(
+        let c = provider(
             "gpt-versions",
             "http://gpt-versions.test",
             Wire::OpenaiResponses,
@@ -702,7 +703,7 @@ mod tests {
         for model in ["gpt-5", "gpt-5-mini", "gpt-5.10", "gpt-5.20", "gpt-5.3"] {
             assert_eq!(labels(&c.levels(model)), GPT5);
         }
-        let chat = cell("gpt-chat", "http://gpt-chat.test", Wire::OpenaiChat);
+        let chat = provider("gpt-chat", "http://gpt-chat.test", Wire::OpenaiChat);
         for model in ["gpt-5.1", "gpt-5.2"] {
             assert_eq!(
                 labels(&chat.levels(model)),
@@ -718,12 +719,12 @@ mod tests {
 
     #[test]
     fn gpt_5_4_and_later_send_none_and_clamp_levels_they_lack() {
-        let native = cell(
+        let native = provider(
             "gpt-new-native",
             "https://api.openai.com/v1",
             Wire::OpenaiResponses,
         );
-        let chat = cell("gpt-new-chat", "http://gpt-new-chat.test", Wire::OpenaiChat);
+        let chat = provider("gpt-new-chat", "http://gpt-new-chat.test", Wire::OpenaiChat);
         for model in [
             "gpt-5.4",
             "gpt-5.4-mini",
@@ -767,12 +768,12 @@ mod tests {
 
     #[test]
     fn gpt_5_2_pro_efforts_follow_the_wire() {
-        let native = cell(
+        let native = provider(
             "pro-native",
             "https://api.openai.com/v1",
             Wire::OpenaiResponses,
         );
-        let gateway = cell("pro-gateway", "http://pro-gateway.test", Wire::OpenaiChat);
+        let gateway = provider("pro-gateway", "http://pro-gateway.test", Wire::OpenaiChat);
         for model in [
             "gpt-5.2-pro",
             "gpt-5.2-pro-2025-12-11",
@@ -806,7 +807,7 @@ mod tests {
 
     #[test]
     fn gpt_5_2_pro_configured_and_discovered_efforts_override_fallback() {
-        let mut c = cell(
+        let mut c = provider(
             "pro-overrides",
             "http://pro-overrides.test",
             Wire::OpenaiChat,
@@ -829,7 +830,7 @@ mod tests {
             ..Model::default()
         });
         let l = c.levels(model);
-        assert_eq!((labels(&l), l.source), (vec!["low"], Source::Cell));
+        assert_eq!((labels(&l), l.source), (vec!["low"], Source::Config));
         assert_eq!(body(&c, model, "xhigh")["reasoning_effort"], "low");
         forget(&c);
     }
@@ -878,8 +879,8 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_files_levels_beat_the_providers_which_beat_the_table() {
-        let mut c = cell("prec", "http://prec.test", Wire::OpenaiChat);
+    fn configured_levels_beat_reported_levels_which_beat_the_table() {
+        let mut c = provider("prec", "http://prec.test", Wire::OpenaiChat);
         assert_eq!(c.levels("claude-sonnet-5-5").source, Source::Table);
         merge(
             &c,
@@ -901,7 +902,7 @@ mod tests {
             ..Model::default()
         });
         let l = c.levels("claude-sonnet-5-5");
-        assert_eq!((labels(&l), l.source), (vec!["medium"], Source::Cell));
+        assert_eq!((labels(&l), l.source), (vec!["medium"], Source::Config));
         c.models[0].reasoning = Some(false);
         assert!(c.levels("claude-sonnet-5-5").efforts.is_empty());
         c.models[0].reasoning = None;
@@ -916,7 +917,7 @@ mod tests {
 
     #[test]
     fn each_wire_and_style_spells_the_level_its_own_way() {
-        let mut chat = cell("w-chat", "http://w-chat.test", Wire::OpenaiChat);
+        let mut chat = provider("w-chat", "http://w-chat.test", Wire::OpenaiChat);
         chat.models.push(Model {
             id: "m".into(),
             efforts: Some(
@@ -954,13 +955,13 @@ mod tests {
             (json!({ "type": "enabled" }), json!("high"))
         );
 
-        let resp = cell("w-resp", "http://w-resp.test", Wire::OpenaiResponses);
+        let resp = provider("w-resp", "http://w-resp.test", Wire::OpenaiResponses);
         assert_eq!(
             body(&resp, "gpt-5.5", "max")["reasoning"]["effort"],
             "xhigh"
         );
 
-        let mut an = cell("w-an", "http://w-an.test", Wire::Anthropic);
+        let mut an = provider("w-an", "http://w-an.test", Wire::Anthropic);
         an.models.push(Model {
             id: "claude-off".into(),
             efforts: Some(
@@ -1041,7 +1042,7 @@ mod tests {
             ] }),
         )])
         .await?;
-        let c = cell("groups", &url, Wire::OpenaiChat);
+        let c = provider("groups", &url, Wire::OpenaiChat);
         learn(&crate::http_client()?, &c, None, &[]).await;
         let gpt = c.levels("gpt-x");
         assert_eq!(
@@ -1071,7 +1072,7 @@ mod tests {
             ] }),
         )])
         .await?;
-        let c = cell("gw", &url, Wire::OpenaiChat);
+        let c = provider("gw", &url, Wire::OpenaiChat);
         learn(&crate::http_client()?, &c, None, &[]).await;
         let sonnet = c.levels("claude-sonnet-5-5");
         assert_eq!(
@@ -1098,7 +1099,7 @@ mod tests {
     async fn discovered_limits_reach_requests_and_survive_a_restart()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("plasma-limits-{}", std::process::id()));
-        let mut c = cell("limits", "https://api.openai.com/v1", Wire::OpenaiChat);
+        let mut c = provider("limits", "https://api.openai.com/v1", Wire::OpenaiChat);
         learn(
             &crate::http_client()?,
             &c,
@@ -1161,7 +1162,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("plasma-effort-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let c = cell("ttl", "http://ttl.test", Wire::OpenaiChat);
+        let c = provider("ttl", "http://ttl.test", Wire::OpenaiChat);
         assert!(!load(&dir, &c));
         merge(
             &c,
@@ -1199,7 +1200,7 @@ mod tests {
             ["low", "high"],
             "but still usable meanwhile"
         );
-        let other = cell("ttl", "http://elsewhere.test", Wire::OpenaiChat);
+        let other = provider("ttl", "http://elsewhere.test", Wire::OpenaiChat);
         assert!(!load(&dir, &other), "another base url is another cell");
         drop_saved(&dir, &c);
         assert!(!load(&dir, &c));

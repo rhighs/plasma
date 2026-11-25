@@ -592,10 +592,10 @@ fn sighup_and_sigkill_of_the_launcher_leave_the_server_running() -> R {
 fn a_running_turn_survives_the_tui_exiting() -> R {
     let env = Env::new()?;
     let fake = provider()?;
-    let cell = env.root.join("home/.config/plasma/cells/fake");
-    std::fs::create_dir_all(&cell)?;
+    let provider = env.root.join("home/.config/plasma/cells/fake");
+    std::fs::create_dir_all(&provider)?;
     std::fs::write(
-        cell.join("cell.toml"),
+        provider.join("cell.toml"),
         format!(
             "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[models]]\nid = \"m\"\n",
             fake.url
@@ -870,10 +870,10 @@ fn diagnostics_are_opt_in_structured_and_do_not_include_content() -> R {
         let env = Env::new()?;
         let fake = provider()?;
         fake.release.store(true, Ordering::SeqCst);
-        let cell = env.root.join("home/.config/plasma/cells/fake");
-        std::fs::create_dir_all(&cell)?;
+        let provider = env.root.join("home/.config/plasma/cells/fake");
+        std::fs::create_dir_all(&provider)?;
         std::fs::write(
-            cell.join("cell.toml"),
+            provider.join("cell.toml"),
             format!(
                 "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\nauth = {{ env = \"FAKE_DIAGNOSTIC_KEY\" }}\n\n[[models]]\nid = \"m\"\n",
                 fake.url
@@ -1192,10 +1192,10 @@ fn collect(mut conn: TcpStream) -> R<(String, Value)> {
 fn otlp_exports_safe_lifecycle_to_loopback_collector() -> R {
     let env = Env::new()?;
     let fake = provider()?;
-    // Startup discovers models for installed cells. Keep every discovery local.
-    let cells = env.root.join("home/.config/plasma/cells");
+    // Startup discovers models for installed providers. Keep every discovery local.
+    let providers = env.root.join("home/.config/plasma/cells");
     for builtin in plasma_provider::builtins() {
-        let path = cells.join(builtin.name);
+        let path = providers.join(builtin.name);
         std::fs::create_dir_all(&path)?;
         std::fs::write(
             path.join("cell.toml"),
@@ -1205,10 +1205,10 @@ fn otlp_exports_safe_lifecycle_to_loopback_collector() -> R {
             ),
         )?;
     }
-    let cell = env.root.join("home/.config/plasma/cells/fake");
-    std::fs::create_dir_all(&cell)?;
+    let provider = env.root.join("home/.config/plasma/cells/fake");
+    std::fs::create_dir_all(&provider)?;
     std::fs::write(
-        cell.join("cell.toml"),
+        provider.join("cell.toml"),
         format!(
             "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\nauth = {{ env = \"FAKE_DIAGNOSTIC_KEY\" }}\n\n[[models]]\nid = \"m\"\n",
             fake.url

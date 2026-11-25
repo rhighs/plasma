@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use plasma_kernel::skills::Scan;
 use plasma_kernel::{Config, Kernel, NewSession};
-use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -150,7 +150,7 @@ async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
     std::fs::create_dir_all(&work)?;
-    let cell = Cell {
+    let provider = Provider {
         name: "fake".into(),
         wire: Wire::OpenaiChat,
         base_url: provider(n).await?,
@@ -162,7 +162,7 @@ async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
         }],
         reasoning: Reasoning::default(),
     };
-    let mut cfg = Config::new(vec![cell], data.join("cred"));
+    let mut cfg = Config::new(vec![provider], data.join("cred"));
     cfg.model = Some("fake/m1".into());
     cfg.skill_load = no_skills;
     let k = Kernel::open(&data, cfg)?;

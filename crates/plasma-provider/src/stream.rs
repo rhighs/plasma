@@ -6,8 +6,8 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use serde_json::json;
 
-use crate::cell::{Auth, Cell, Key, Wire};
 use crate::error::Error;
+use crate::provider::{Auth, Key, Provider, Wire};
 use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
 use crate::wire;
@@ -39,18 +39,18 @@ pub fn http_client() -> Result<reqwest::Client, Error> {
 /// `idle` bounds the wait for the response head and for every body chunk.
 pub async fn stream(
     http: &reqwest::Client,
-    cell: &Cell,
+    provider: &Provider,
     key: Option<&Key>,
     req: &ModelRequest,
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
-    let by_default = cell.defaults_to_responses(&req.model);
-    let res = open(http, cell, key, req, idle, cell.wire_of(&req.model)).await;
+    let by_default = provider.defaults_to_responses(&req.model);
+    let res = open(http, provider, key, req, idle, provider.wire_of(&req.model)).await;
     match res {
         Err(Error::Http { status, body, .. }) if by_default && lacks_responses(status, &body) => {
-            let res = open(http, cell, key, req, idle, Wire::OpenaiChat).await;
+            let res = open(http, provider, key, req, idle, Wire::OpenaiChat).await;
             if res.is_ok() {
-                cell.lacks_responses();
+                provider.lacks_responses();
             }
             res
         }
@@ -80,7 +80,7 @@ fn lacks_responses(status: u16, body: &str) -> bool {
 
 async fn open(
     http: &reqwest::Client,
-    cell: &Cell,
+    provider: &Provider,
     key: Option<&Key>,
     req: &ModelRequest,
     idle: Duration,
@@ -88,25 +88,25 @@ async fn open(
 ) -> Result<DeltaStream, Error> {
     let started = Instant::now();
     log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.request", "wire": format!("{kind:?}"), "idle_ms": idle.as_millis()}));
-    let (path, mut body) = wire::body(kind, cell.reasoning.style, req);
+    let (path, mut body) = wire::body(kind, provider.reasoning.style, req);
     if kind == Wire::OpenaiResponses
-        && (cell.auth == Auth::ChatGpt || !cell.levels(&req.model).efforts.is_empty())
+        && (provider.auth == Auth::ChatGpt || !provider.levels(&req.model).efforts.is_empty())
         && let Some(b) = body.as_object_mut()
     {
         b.entry("reasoning")
             .or_insert_with(|| json!({"summary": "auto"}));
     }
-    if cell.auth == Auth::ChatGpt
+    if provider.auth == Auth::ChatGpt
         && let Some(b) = body.as_object_mut()
     {
         b.remove("max_output_tokens");
     }
     let mut rb = http
-        .post(format!("{}{path}", cell.base_url))
+        .post(format!("{}{path}", provider.base_url))
         .header("accept", "text/event-stream")
         .json(&body);
-    if cell.wire == Wire::Anthropic {
-        let host = url::Url::parse(&cell.base_url)
+    if provider.wire == Wire::Anthropic {
+        let host = url::Url::parse(&provider.base_url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();
@@ -115,7 +115,7 @@ async fn open(
             rb = rb.header("anthropic-beta", "context-management-2025-06-27");
         }
     }
-    rb = authorize(rb, cell, key);
+    rb = authorize(rb, provider, key);
     let res = match tokio::time::timeout(idle, rb.send()).await {
         Ok(Ok(res)) => res,
         Ok(Err(e)) => {
@@ -168,11 +168,11 @@ async fn open(
 
 pub(crate) fn authorize(
     mut rb: reqwest::RequestBuilder,
-    cell: &Cell,
+    provider: &Provider,
     key: Option<&Key>,
 ) -> reqwest::RequestBuilder {
     if let Some(k) = key {
-        rb = match &cell.auth {
+        rb = match &provider.auth {
             Auth::ChatGpt => {
                 let rb = rb
                     .bearer_auth(&k.secret)
@@ -186,11 +186,11 @@ pub(crate) fn authorize(
             Auth::Key {
                 header: Some(h), ..
             } => rb.header(h.as_str(), k.secret.as_str()),
-            _ if cell.wire == Wire::Anthropic => rb.header("x-api-key", k.secret.as_str()),
+            _ if provider.wire == Wire::Anthropic => rb.header("x-api-key", k.secret.as_str()),
             _ => rb.bearer_auth(&k.secret),
         };
     }
-    for (k, v) in &cell.headers {
+    for (k, v) in &provider.headers {
         rb = rb.header(k.as_str(), v.as_str());
     }
     rb

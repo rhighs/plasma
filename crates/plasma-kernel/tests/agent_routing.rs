@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Cell, Discovery, Model, Reasoning, Wire};
+use plasma_provider::{Auth, Discovery, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -36,8 +36,8 @@ async fn request(socket: &mut TcpStream) -> std::io::Result<(String, Value)> {
     }
 }
 
-fn cell(name: &str, addr: std::net::SocketAddr, model: &str) -> Cell {
-    Cell {
+fn provider(name: &str, addr: std::net::SocketAddr, model: &str) -> Provider {
+    Provider {
         name: name.into(),
         wire: Wire::OpenaiChat,
         base_url: format!("http://{addr}/{name}/v1"),
@@ -78,7 +78,7 @@ async fn replay(
         delegate(0, "call_left", "Compute 2 + 3", left_choice),
         delegate(1, "call_right", "Compute 4 + 5", right_choice),
     ];
-    let provider = tokio::spawn(async move {
+    let replay_task = tokio::spawn(async move {
         let mut seen = [false; 4];
         while !seen.iter().all(|s| *s) {
             let (mut socket, _) = listener.accept().await?;
@@ -99,7 +99,7 @@ async fn replay(
                 .last()
                 .ok_or_else(|| std::io::Error::other("missing last message"))?;
             // Match children by their prompts, never by socket arrival order.
-            let (i, cell, model, effort, delta, finish) = match last["content"].as_str() {
+            let (i, provider, model, effort, delta, finish) = match last["content"].as_str() {
                 Some("Delegate both sums") => (
                     0,
                     "primary",
@@ -147,7 +147,10 @@ async fn replay(
             };
             assert!(!seen[i], "duplicate request: {body}");
             seen[i] = true;
-            assert_eq!(route, format!("POST /{cell}/v1/chat/completions HTTP/1.1"));
+            assert_eq!(
+                route,
+                format!("POST /{provider}/v1/chat/completions HTTP/1.1")
+            );
             assert_eq!(body["model"], model);
             assert_eq!(body["reasoning_effort"], effort);
             let data = json!({"choices": [{"index": 0, "delta": delta}]});
@@ -167,8 +170,8 @@ async fn replay(
     std::fs::create_dir(&work)?;
     let mut cfg = Config::new(
         vec![
-            cell("primary", addr, "gpt-5.1"),
-            cell("alternate", addr, "gpt-5-mini"),
+            provider("primary", addr, "gpt-5.1"),
+            provider("alternate", addr, "gpt-5-mini"),
         ],
         tmp.path().join("cred"),
     );
@@ -184,7 +187,7 @@ async fn replay(
         .await?;
     let mut signals = kernel.subscribe();
     kernel.prompt(&sid, "replay", "Delegate both sums").await?;
-    tokio::time::timeout(Duration::from_secs(10), provider).await???;
+    tokio::time::timeout(Duration::from_secs(10), replay_task).await???;
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Signal::Durable(e) = signals.recv().await?
@@ -232,7 +235,7 @@ async fn two_unconfigured_child_providers_inherit_the_parent() -> Test {
 }
 
 #[tokio::test]
-async fn unlisted_gateway_model_on_configured_cell_overrides_the_parent() -> Test {
+async fn unlisted_gateway_model_on_configured_provider_overrides_the_parent() -> Test {
     replay(
         "missing/worker",
         "alternate/openai/gpt-5.2#low",

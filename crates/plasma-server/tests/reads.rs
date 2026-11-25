@@ -63,7 +63,7 @@ async fn boot(seed: impl FnOnce(&mut Store) -> Test) -> Result<Boot, Box<dyn std
             version: "test".into(),
             model: None,
             config: None,
-            cells: tmp.path().join("cells"),
+            providers: tmp.path().join("cells"),
             oauth: plasma_provider::OAuth::default(),
             clients,
         },
