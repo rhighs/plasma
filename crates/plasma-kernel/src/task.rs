@@ -969,30 +969,4 @@ mod tests {
         k.shutdown().await;
         Ok(())
     }
-
-    #[tokio::test]
-    async fn a_task_whose_snapshot_cannot_be_saved_is_not_left_live() -> Test {
-        let tmp = tempfile::tempdir()?;
-        let data = tmp.path().join("data");
-        let (k, sid) = open(&data).await?;
-        let db = rusqlite::Connection::open(data.join("kernel.db"))?;
-        db.busy_timeout(Duration::from_secs(5))?;
-        db.execute_batch(
-            "CREATE TRIGGER refuse_task BEFORE INSERT ON events
-             WHEN NEW.type = 'task.updated'
-             BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END;",
-        )?;
-        let spec = AgentSpec {
-            agent: None,
-            description: "d".into(),
-            prompt: "p".into(),
-            model: None,
-            call_id: None,
-            dir: None,
-        };
-        assert!(k.start_task(&sid, spec, None, true).await.is_err());
-        assert!(k.live_tasks().is_empty());
-        k.shutdown().await;
-        Ok(())
-    }
 }

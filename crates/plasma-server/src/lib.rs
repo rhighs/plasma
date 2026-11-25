@@ -21,7 +21,6 @@ use plasma_protocol::{Client, EventClient, client::Backend};
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
 const ATTACHMENT_CAP: u64 = 256 * 1024;
@@ -45,20 +44,9 @@ pub struct Local(Arc<App>);
 struct App {
     k: Kernel,
     opts: Opts,
-    /// Idle readers; each blocking read takes one or opens another.
-    readers: Mutex<Vec<Reader>>,
-    /// Blocking reads in flight, so readers stay under [`READERS`]. A permit
-    /// goes with its read onto the blocking pool, so it outlives a request
-    /// that was dropped.
-    slots: Arc<Semaphore>,
     resources: Option<JoinHandle<()>>,
     login: Mutex<Option<login::Attempt>>,
 }
-
-const IDLE_READERS: usize = 4;
-
-/// Readers the blocking reads hold at once; each holds a few file descriptors.
-const READERS: usize = 8;
 
 impl Local {
     pub fn new(kernel: Kernel, opts: Opts) -> Self {
@@ -76,8 +64,6 @@ impl Local {
         Self(Arc::new(App {
             k: kernel,
             opts,
-            readers: Mutex::new(Vec::new()),
-            slots: Arc::new(Semaphore::new(READERS)),
             resources,
             login: Mutex::new(None),
         }))
@@ -674,37 +660,16 @@ fn reply_or_missing(ok: bool, rid: &str) -> Res {
 }
 
 impl App {
-    /// Runs a store read on the blocking pool with a reader of its own, so a
-    /// long history never stalls the runtime or another request's read.
+    /// Runs a store read on the blocking pool so a large projection never
+    /// stalls the async runtime.
     async fn blocking<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Reader) -> Result<T, ApiErr> + Send + 'static,
     ) -> Result<T, ApiErr> {
-        let slot = Arc::clone(&self.slots)
-            .acquire_owned()
+        let r = self.k.reader().await?;
+        tokio::task::spawn_blocking(move || f(&r))
             .await
-            .map_err(|e| ApiErr(500, e.to_string()))?;
-        let idle = self
-            .readers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop();
-        let r = match idle {
-            Some(r) => r,
-            None => self.k.reader().await?,
-        };
-        let (r, out) = tokio::task::spawn_blocking(move || {
-            let out = f(&r);
-            drop(slot);
-            (r, out)
-        })
-        .await
-        .map_err(|e| ApiErr(500, e.to_string()))?;
-        let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
-        if idle.len() < IDLE_READERS {
-            idle.push(r);
-        }
-        out
+            .map_err(|e| ApiErr(500, e.to_string()))?
     }
 
     async fn info(&self, sid: &str) -> Res {
@@ -1115,14 +1080,9 @@ fn id(prefix: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-
-    use tokio::sync::Semaphore;
-
     use plasma_protocol::{OPERATIONS, ResponseKind, UNSUPPORTED};
 
-    use super::{App, Opts, find};
+    use super::find;
 
     #[tokio::test]
     async fn find_skips_library_from_home_but_not_inside_it() {
@@ -1143,56 +1103,6 @@ mod tests {
         assert!(!out.contains("Library"), "{out}");
         let out = paths(find(lib, String::new(), 100, h).await);
         assert!(out.contains("file"), "{out}");
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_dropped_request_keeps_its_read_slot_until_the_read_ends() {
-        let tmp = tempfile::tempdir().unwrap();
-        let data = tmp.path().join("data");
-        let k = plasma_kernel::Kernel::open(
-            &data,
-            plasma_kernel::Config::new(Vec::new(), data.join("cred")),
-        )
-        .unwrap();
-        let app = Arc::new(App {
-            k: k.clone(),
-            opts: Opts {
-                dir: String::new(),
-                version: String::new(),
-                model: None,
-                config: None,
-                providers: tmp.path().join("cells"),
-                oauth: plasma_provider::OAuth::default(),
-            },
-            readers: Mutex::new(Vec::new()),
-            slots: Arc::new(Semaphore::new(1)),
-            resources: None,
-            login: Mutex::new(None),
-        });
-        let (started_tx, started) = tokio::sync::oneshot::channel();
-        let (end, end_rx) = std::sync::mpsc::channel::<()>();
-        let call = {
-            let app = Arc::clone(&app);
-            tokio::spawn(async move {
-                app.blocking(move |_| {
-                    started_tx.send(()).unwrap();
-                    end_rx.recv().unwrap();
-                    Ok(())
-                })
-                .await
-            })
-        };
-        started.await.unwrap();
-        call.abort();
-        assert!(call.await.is_err_and(|e| e.is_cancelled()));
-        assert_eq!(app.slots.available_permits(), 0);
-        end.send(()).unwrap();
-        let permit = tokio::time::timeout(Duration::from_secs(10), app.slots.acquire())
-            .await
-            .unwrap()
-            .unwrap();
-        drop(permit);
-        k.shutdown().await;
     }
 
     #[test]

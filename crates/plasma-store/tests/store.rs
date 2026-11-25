@@ -33,58 +33,6 @@ fn state(r: &Reader) -> R<State> {
 }
 
 #[test]
-fn a_newer_schema_is_rejected_without_touching_the_database() -> R {
-    let supported: u32 = {
-        let dir = tempfile::tempdir()?;
-        drop(Store::open(dir.path())?);
-        rusqlite::Connection::open(dir.path().join("kernel.db"))?.query_row(
-            "PRAGMA user_version",
-            [],
-            |row| row.get(0),
-        )?
-    };
-    for mode in ["delete", "wal"] {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("kernel.db");
-        let conn = rusqlite::Connection::open(&path)?;
-        conn.pragma_update_and_check(None, "journal_mode", mode, |row| row.get::<_, String>(0))?;
-        conn.execute_batch(
-            "CREATE TABLE sentinel (id INTEGER PRIMARY KEY, note TEXT);
-             INSERT INTO sentinel (note) VALUES ('kept'), ('too');",
-        )?;
-        conn.pragma_update(None, "user_version", supported + 1)?;
-        drop(conn);
-        let before = std::fs::read(&path)?;
-
-        assert!(
-            matches!(
-                Store::open(dir.path()),
-                Err(Error::NewerSchema { found, supported: max }) if found == supported + 1 && max == supported
-            ),
-            "{mode}"
-        );
-        assert!(
-            std::fs::read(&path)? == before,
-            "{mode}: the database file changed"
-        );
-        let mut files = std::fs::read_dir(dir.path())?
-            .map(|e| e.map(|e| e.file_name()))
-            .collect::<Result<Vec<_>, _>>()?;
-        files.sort();
-        assert_eq!(files, ["kernel.db", "kernel.lock"], "{mode}");
-        let conn = rusqlite::Connection::open(&path)?;
-        let journal: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
-        assert_eq!(journal, mode);
-        let notes: Vec<String> = conn
-            .prepare("SELECT note FROM sentinel ORDER BY id")?
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        assert_eq!(notes, ["kept", "too"]);
-    }
-    Ok(())
-}
-
-#[test]
 fn failed_batch_writes_nothing() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;

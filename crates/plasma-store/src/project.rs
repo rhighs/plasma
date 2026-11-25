@@ -1,8 +1,11 @@
-use rusqlite::{Transaction, params};
-use serde::Deserialize;
-use serde_json::Value;
+use std::path::PathBuf;
 
-use crate::{Event, Result, kind};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    Event, Message, Part, Result, Session, State, StoredMessage, TranscriptRow, is_truthy, kind,
+};
 
 #[derive(Deserialize)]
 struct SessionCreated {
@@ -52,74 +55,134 @@ struct PartUpdated {
     data: Value,
 }
 
+/// Validate a projected event before writing its batch to disk, so a malformed
+/// event rejects the whole batch cleanly.
+pub(crate) fn validate(ev: &Event) -> Result<()> {
+    match ev.kind.as_str() {
+        kind::SESSION_CREATED => {
+            let _ = SessionCreated::deserialize(&ev.data)?;
+        }
+        kind::SESSION_UPDATED => {
+            let _ = SessionUpdated::deserialize(&ev.data)?;
+        }
+        kind::MESSAGE_CREATED => {
+            let _ = MessageCreated::deserialize(&ev.data)?;
+        }
+        kind::MESSAGE_PART_UPDATED => {
+            let _ = PartUpdated::deserialize(&ev.data)?;
+        }
+        kind::SESSION_COMPACTED => {
+            let _ = Compacted::deserialize(&ev.data)?;
+        }
+        kind::PERMISSION_GRANTED => {
+            let _ = Granted::deserialize(&ev.data)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 // Projections read only the event, never the clock, so a rebuild reproduces
-// the live tables exactly. Kinds without a projection are log-only.
-pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
+// the live state exactly. Kinds without a projection are log-only.
+pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
     let sid = &ev.aggregate_id;
     match ev.kind.as_str() {
         kind::SESSION_CREATED => {
             let d = SessionCreated::deserialize(&ev.data)?;
-            tx.prepare_cached(
-                "INSERT INTO sessions (id, parent_id, title, directory, model, agent, status, created, updated, slug)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'idle', ?7, ?7, ?8) ON CONFLICT (id) DO NOTHING",
-            )?
-            .execute(params![sid, d.parent_id, d.title, d.directory, d.model, d.agent, ev.created, d.slug])?;
-            tx.prepare_cached("UPDATE aggregates SET deleted = 0 WHERE id = ?1")?
-                .execute([sid])?;
+            state
+                .sessions
+                .entry(sid.clone())
+                .or_insert_with(|| Session {
+                    id: sid.clone(),
+                    parent_id: d.parent_id,
+                    title: d.title,
+                    directory: d.directory,
+                    model: d.model,
+                    agent: d.agent.filter(|a| a != "build"),
+                    slug: d.slug,
+                    status: "idle".to_owned(),
+                    created: ev.created,
+                    updated: ev.created,
+                    metadata: None,
+                });
         }
         kind::SESSION_UPDATED => {
             let d = SessionUpdated::deserialize(&ev.data)?;
-            tx.prepare_cached(
-                "UPDATE sessions SET title = coalesce(?2, title), model = coalesce(?3, model),
-                 agent = coalesce(?4, agent), status = coalesce(?5, status),
-                 directory = coalesce(?7, directory), metadata = coalesce(?8, metadata),
-                 slug = coalesce(slug, ?9), updated = ?6 WHERE id = ?1",
-            )?
-            .execute(params![
-                sid,
-                d.title,
-                d.model,
-                d.agent,
-                d.status,
-                ev.created,
-                d.directory,
-                d.metadata.map(|m| m.to_string()),
-                d.slug
-            ])?;
+            if let Some(s) = state.sessions.get_mut(sid) {
+                if let Some(title) = d.title {
+                    s.title = title;
+                }
+                if let Some(model) = d.model {
+                    s.model = Some(model);
+                }
+                if let Some(agent) = d.agent {
+                    s.agent = (agent != "build").then_some(agent);
+                }
+                if let Some(status) = d.status {
+                    s.status = status;
+                }
+                if let Some(directory) = d.directory {
+                    s.directory = directory;
+                }
+                if let Some(metadata) = d.metadata {
+                    s.metadata = Some(metadata);
+                }
+                if s.slug.is_none() {
+                    s.slug = d.slug;
+                }
+                s.updated = ev.created;
+            }
         }
         kind::SESSION_DELETED => {
-            tx.prepare_cached(
-                "DELETE FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?1)",
-            )?
-            .execute([sid])?;
-            tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
-                .execute([sid])?;
-            tx.prepare_cached("DELETE FROM transcript WHERE session_id = ?1")?
-                .execute([sid])?;
-            tx.prepare_cached("DELETE FROM sessions WHERE id = ?1")?
-                .execute([sid])?;
-            tx.prepare_cached("DELETE FROM grants WHERE scope = ?1")?
-                .execute([sid])?;
-            tx.prepare_cached("DELETE FROM files WHERE session_id = ?1")?
-                .execute([sid])?;
-            tx.prepare_cached("UPDATE aggregates SET deleted = 1 WHERE id = ?1")?
-                .execute([sid])?;
+            if let Some(msgs) = state.messages.remove(sid) {
+                for m in msgs {
+                    state.msg_index.remove(&m.message.id);
+                }
+            }
+            state.transcript.remove(sid);
+            state.sessions.remove(sid);
+            state.grants.remove(sid);
+            state.files.remove(sid);
         }
         kind::MESSAGE_CREATED => {
             let d = MessageCreated::deserialize(&ev.data)?;
-            tx.prepare_cached(
-                "INSERT INTO messages (id, session_id, ord, role, data, created)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING",
-            )?
-            .execute(params![
-                d.id,
-                sid,
-                ev.stream_seq,
-                d.role,
-                serde_json::to_string(&ev.data)?,
-                ev.created
-            ])?;
-            transcript_message(tx, &d.id)?;
+            if !state.msg_index.contains_key(&d.id) {
+                let public_id = if d.role == "user"
+                    && let Some(rid) = ev.data["request_id"].as_str()
+                {
+                    rid.to_owned()
+                } else {
+                    d.id.clone()
+                };
+                let parts = state.orphan_parts.remove(&d.id).unwrap_or_default();
+                let msg = Message {
+                    id: d.id.clone(),
+                    session_id: sid.clone(),
+                    role: d.role,
+                    data: ev.data.clone(),
+                    created: ev.created,
+                    parts,
+                };
+                let list = state.messages.entry(sid.clone()).or_default();
+                let idx = list.len();
+                list.push(StoredMessage {
+                    ord: ev.stream_seq,
+                    message: msg,
+                });
+                state.msg_index.insert(d.id.clone(), (sid.clone(), idx));
+                state
+                    .transcript
+                    .entry(sid.clone())
+                    .or_default()
+                    .push(TranscriptRow {
+                        kind: "message",
+                        id: d.id,
+                        rev: -ev.created,
+                        synthetic: 0,
+                        tie: -ev.stream_seq,
+                        public_id,
+                    });
+            }
         }
         // A synthetic input is for the model, not a draft the user can resend,
         // so it stays in history. Restart recovery once rejected inputs that
@@ -128,114 +191,134 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
         crate::input::UPDATED
             if ev.data["state"] == "rejected" && ev.data["reason"]["type"] != "restart" =>
         {
-            if let Some(rid) = ev.data["request_id"].as_str() {
-                tx.prepare_cached(
-                    "UPDATE messages SET data = json_set(data, '$.denied', json('true'))
-                     WHERE session_id = ?1 AND role = 'user'
-                       AND json_extract(data, '$.request_id') = ?2
-                       AND json_extract(data, '$.denied') IS NOT 1
-                       AND json_extract(data, '$.synthetic') IS NOT 1",
-                )?
-                .execute(params![sid, rid])?;
+            if let Some(rid) = ev.data["request_id"].as_str()
+                && let Some(msgs) = state.messages.get_mut(sid)
+            {
+                for m in msgs {
+                    if m.message.role == "user"
+                        && m.message.data["request_id"].as_str() == Some(rid)
+                        && !is_truthy(&m.message.data["denied"])
+                        && !is_truthy(&m.message.data["synthetic"])
+                        && let Value::Object(map) = &mut m.message.data
+                    {
+                        map.insert("denied".to_owned(), Value::Bool(true));
+                    }
+                }
             }
         }
         kind::MESSAGE_PART_UPDATED => {
             let d = PartUpdated::deserialize(&ev.data)?;
-            tx.prepare_cached(
-                "INSERT INTO message_parts (message_id, id, ord, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (message_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.data",
-            )?
-            .execute(params![d.message_id, d.id, ev.stream_seq, d.kind, serde_json::to_string(&d.data)?])?;
+            let target = if let Some((msg_sid, idx)) = state.msg_index.get(&d.message_id).cloned()
+                && let Some(msgs) = state.messages.get_mut(&msg_sid)
+                && let Some(stored) = msgs.get_mut(idx)
+            {
+                &mut stored.message.parts
+            } else {
+                state.orphan_parts.entry(d.message_id).or_default()
+            };
+            if let Some(part) = target.iter_mut().find(|p| p.id == d.id) {
+                part.kind = d.kind;
+                part.data = d.data.clone();
+            } else {
+                target.push(Part {
+                    id: d.id,
+                    kind: d.kind,
+                    data: d.data.clone(),
+                });
+            }
             // A read, write, edit or change reminder records what a file's
             // mtime was when this session saw it; the newest part wins.
             if let (Some(path), Some(mtime)) = (
                 d.data["file"]["path"].as_str(),
                 d.data["file"]["mtime"].as_u64(),
             ) {
-                let mtime = i64::try_from(mtime).unwrap_or(i64::MAX);
-                tx.prepare_cached(
-                    "INSERT INTO files (session_id, path, mtime) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (session_id, path) DO UPDATE SET mtime = excluded.mtime",
-                )?
-                .execute(params![sid, path, mtime])?;
+                state
+                    .files
+                    .entry(sid.clone())
+                    .or_default()
+                    .insert(PathBuf::from(path), mtime);
             }
         }
         kind::SESSION_COMPACTED => {
             let d = Compacted::deserialize(&ev.data)?;
-            tx.prepare_cached(
-                "INSERT INTO messages (id, session_id, ord, role, data, created)
-                 VALUES (?1, ?2, ?3, 'compaction', ?4, ?5) ON CONFLICT (id) DO NOTHING",
-            )?
-            .execute(params![
-                d.id,
-                sid,
-                ev.stream_seq,
-                serde_json::json!({ "reason": d.reason }).to_string(),
-                ev.created
-            ])?;
-            transcript_message(tx, &d.id)?;
-            tx.prepare_cached(
-                "INSERT INTO message_parts (message_id, id, ord, kind, data)
-                 VALUES (?1, 'summary', ?2, 'summary', ?3) ON CONFLICT (message_id, id) DO NOTHING",
-            )?
-            .execute(params![
-                d.id,
-                ev.stream_seq,
-                serde_json::json!({ "text": d.summary }).to_string()
-            ])?;
+            if !state.msg_index.contains_key(&d.id) {
+                let msg = Message {
+                    id: d.id.clone(),
+                    session_id: sid.clone(),
+                    role: "compaction".to_owned(),
+                    data: json!({ "reason": d.reason }),
+                    created: ev.created,
+                    parts: vec![Part {
+                        id: "summary".to_owned(),
+                        kind: "summary".to_owned(),
+                        data: json!({ "text": d.summary }),
+                    }],
+                };
+                let list = state.messages.entry(sid.clone()).or_default();
+                let idx = list.len();
+                list.push(StoredMessage {
+                    ord: ev.stream_seq,
+                    message: msg,
+                });
+                state.msg_index.insert(d.id.clone(), (sid.clone(), idx));
+                state
+                    .transcript
+                    .entry(sid.clone())
+                    .or_default()
+                    .push(TranscriptRow {
+                        kind: "message",
+                        id: d.id.clone(),
+                        rev: -ev.created,
+                        synthetic: 0,
+                        tie: -ev.stream_seq,
+                        public_id: d.id,
+                    });
+            }
         }
         kind::PERMISSION_GRANTED => {
             let d = Granted::deserialize(&ev.data)?;
-            tx.prepare_cached(
-                "INSERT INTO grants (scope, tool, pattern) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-            )?
-            .execute(params![sid, d.tool, d.pattern])?;
+            state
+                .grants
+                .entry(sid.clone())
+                .or_default()
+                .insert((d.tool, d.pattern));
         }
         "hook.decision" => {
-            tx.prepare_cached(
-                "INSERT INTO transcript (session_id, kind, id, rev, synthetic, tie, public_id)
-                 SELECT ?1, 'hook', ?2, -?3, 1, -?4, 'msg_aclp_' || ?2
-                 WHERE json_extract(?5, '$.source') = 'aclp'
-                   AND json_extract(?5, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')
-                 ON CONFLICT DO NOTHING",
-            )?
-            .execute(params![
-                sid,
-                ev.id,
-                ev.created,
-                ev.aggregate_seq,
-                serde_json::to_string(&ev.data)?
-            ])?;
+            if ev.data["source"].as_str() == Some("aclp")
+                && matches!(
+                    ev.data["outcome"]["type"].as_str(),
+                    Some("allow" | "deny" | "rewrite" | "context")
+                )
+            {
+                let rows = state.transcript.entry(sid.clone()).or_default();
+                if !rows.iter().any(|r| r.kind == "hook" && r.id == ev.id) {
+                    rows.push(TranscriptRow {
+                        kind: "hook",
+                        id: ev.id.clone(),
+                        rev: -ev.created,
+                        synthetic: 1,
+                        tie: -ev.aggregate_seq,
+                        public_id: format!("msg_aclp_{}", ev.id),
+                    });
+                }
+            }
         }
         "step.failed" => {
-            tx.prepare_cached(
-                "INSERT INTO transcript (session_id, kind, id, rev, synthetic, tie, public_id)
-                 SELECT ?1, 'failure', ?2, -?3, 2, -?4, 'msg_err_' || ?2
-                 WHERE json_extract(?5, '$.message_id') IS NULL
-                   AND json_extract(?5, '$.aborted') IS NOT 1
-                 ON CONFLICT DO NOTHING",
-            )?
-            .execute(params![
-                sid,
-                ev.id,
-                ev.created,
-                ev.aggregate_seq,
-                serde_json::to_string(&ev.data)?
-            ])?;
+            if ev.data["message_id"].is_null() && !is_truthy(&ev.data["aborted"]) {
+                let rows = state.transcript.entry(sid.clone()).or_default();
+                if !rows.iter().any(|r| r.kind == "failure" && r.id == ev.id) {
+                    rows.push(TranscriptRow {
+                        kind: "failure",
+                        id: ev.id.clone(),
+                        rev: -ev.created,
+                        synthetic: 2,
+                        tie: -ev.aggregate_seq,
+                        public_id: format!("msg_err_{}", ev.id),
+                    });
+                }
+            }
         }
         _ => {}
     }
-    Ok(())
-}
-
-fn transcript_message(tx: &Transaction<'_>, id: &str) -> Result<()> {
-    tx.prepare_cached(
-        "INSERT INTO transcript (session_id, kind, id, rev, synthetic, tie, public_id)
-         SELECT session_id, 'message', id, -created, 0, -ord,
-             CASE WHEN role = 'user' AND json_type(data, '$.request_id') = 'text'
-                 THEN json_extract(data, '$.request_id') ELSE id END
-         FROM messages WHERE id = ?1 ON CONFLICT DO NOTHING",
-    )?
-    .execute([id])?;
     Ok(())
 }

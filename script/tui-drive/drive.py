@@ -7,7 +7,6 @@ import re
 import shlex
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -475,10 +474,17 @@ def cmd_plasma(a):
 
 def cmd_events(a):
     s = pick(a)
-    con = sqlite3.connect(f"file:{s.dir / 'data/plasma/kernel.db'}?mode=ro", uri=True, timeout=2)
+    f = s.dir / "data/plasma/events.jsonl"
+    if not f.exists():
+        die(f"{f} missing")
     rx = re.compile(a.type or "")
-    rows = [r for r in con.execute("SELECT stream_seq, aggregate_id, type, data FROM events ORDER BY stream_seq")
-            if rx.search(r[2])]
+    rows = []
+    for line in f.read_text(errors="replace").splitlines():
+        if not line.strip():
+            continue
+        ev = json.loads(line)
+        if rx.search(ev.get("kind", "")):
+            rows.append((ev.get("stream_seq", 0), ev.get("aggregate_id", ""), ev.get("kind", ""), json.dumps(ev.get("data", {}))))
     for seq, agg, typ, data in rows[-a.tail:]:
         flat = re.sub(r"\s+", " ", data)[:140]
         print(f"{seq:5d} {agg[-8:]:8s} {typ:28s} {flat}")
@@ -602,14 +608,14 @@ def main():
     p = add("plasma", cmd_plasma, "run `plasma ARGS` in the isolated env (doctor, sessions, trace last)")
     p.add_argument("args", nargs=argparse.REMAINDER)
     p.add_argument("--timeout", type=float, default=30)
-    p = add("events", cmd_events, "durable event log (kernel.db)")
+    p = add("events", cmd_events, "durable event log (events.jsonl)")
     p.add_argument("--type", help="regex on event type")
     p.add_argument("--tail", type=int, default=40)
     p = add("logs", cmd_logs, "tui.log of the session")
     p.add_argument("--tail", type=int, default=40)
     add("list", cmd_list, "list sessions")
     p = add("stop", cmd_stop, "kill everything the session started and delete its dir")
-    p.add_argument("--keep", action="store_true", help="keep logs, db and provider log for post-mortem")
+    p.add_argument("--keep", action="store_true", help="keep logs, event log and provider log for post-mortem")
     p.add_argument("--all", action="store_true")
 
     a = ap.parse_args()
@@ -619,7 +625,7 @@ def main():
         a.fn(a)
     except subprocess.TimeoutExpired as e:
         die(f"timeout: {e}")
-    except (RuntimeError, OSError, sqlite3.Error) as e:
+    except (RuntimeError, OSError, json.JSONDecodeError) as e:
         die(str(e))
 
 

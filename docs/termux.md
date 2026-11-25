@@ -16,7 +16,7 @@ cd plasma
 ./install.sh
 ```
 
-`clang` is needed for the bundled SQLite and TLS code.
+`clang` is needed for the bundled TLS code.
 
 ## Cross-compile from a desktop
 

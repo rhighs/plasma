@@ -24,7 +24,6 @@ unicode-width = "0.2"
 [dev-dependencies]
 plasma-mcp = { path = "../plasma-mcp", version = "=0.2.0" }
 reqwest = { version = "0.13", default-features = false }
-rusqlite = "0.41"
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 

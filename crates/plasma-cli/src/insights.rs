@@ -797,7 +797,7 @@ fn open(data: &Path) -> Result<Reader, String> {
 }
 
 fn recorded(data: &Path) -> bool {
-    data.join("kernel.db").is_file()
+    plasma_store::exists(data)
 }
 
 fn newest(r: &Reader) -> Result<Vec<Session>, String> {

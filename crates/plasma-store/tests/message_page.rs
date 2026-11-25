@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
-use plasma_store::{NewEvent, Store, kind};
+use std::path::Path;
+
+use plasma_store::{Event, NewEvent, Store, kind};
 use serde_json::{Value, json};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -13,6 +15,20 @@ fn event(id: impl Into<String>, kind: &str, data: Value) -> NewEvent {
         version: 1,
         data,
     }
+}
+
+fn rewrite_created(dir: &Path, mut map: impl FnMut(&Event) -> i64) -> Test {
+    let path = dir.join(plasma_store::LOG_FILE);
+    let text = std::fs::read_to_string(&path)?;
+    let mut out = String::new();
+    for line in text.lines() {
+        let mut ev: Event = serde_json::from_str(line)?;
+        ev.created = map(&ev);
+        out.push_str(&serde_json::to_string(&ev)?);
+        out.push('\n');
+    }
+    std::fs::write(path, out)?;
+    Ok(())
 }
 
 #[test]
@@ -46,9 +62,6 @@ fn colliding_public_ids_traverse_each_message_once() -> Test {
             json!({"id":"m2","role":"user","request_id":"message:m1"}),
         ),
     ])?;
-    let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
-    db.execute("UPDATE messages SET created = 10", [])?;
-    db.execute("UPDATE transcript SET rev = -10", [])?;
     let reader = store.reader()?;
     for (asc, expected) in [
         (false, ["m2", "shared", "m1", "m0"]),
@@ -101,8 +114,11 @@ fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
             kind::MESSAGE_CREATED,
             json!({"id":format!("m{i}"),"role":"user","request_id":format!("r{i}")}),
         ));
-        events.push(event(format!("part{i}"), kind::MESSAGE_PART_UPDATED,
-            json!({"message_id":format!("m{i}"),"id":format!("p{i}"),"kind":"text","data":{"text":"界".repeat(3000)}})));
+        events.push(event(
+            format!("part{i}"),
+            kind::MESSAGE_PART_UPDATED,
+            json!({"message_id":format!("m{i}"),"id":format!("p{i}"),"kind":"text","data":{"text":"界".repeat(3000)}}),
+        ));
         events.push(event(
             format!("step{i}"),
             "step.finished",
@@ -123,14 +139,6 @@ fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
         .iter()
         .map(|e| e.data.to_string().len())
         .sum();
-    let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
-    db.execute("UPDATE messages SET created = 10", [])?;
-    db.execute("UPDATE transcript SET rev = -10", [])?;
-    db.execute(
-        "UPDATE message_parts SET data = 'invalid json' WHERE message_id = 'm0'",
-        [],
-    )?;
-    let reader = store.reader()?;
     let page = reader.message_page("s", false, None, 1)?;
     assert_eq!(page.at, reader.head()?);
     let page = page.val.unwrap();
@@ -149,9 +157,6 @@ fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
     let page_events: usize = page.events.iter().map(|e| e.data.to_string().len()).sum();
     assert_eq!(all_parts, page_parts * 1000);
     assert!(all_events > page_events * 1000);
-    eprintln!(
-        "hydrated JSON bytes: full parts={all_parts}, events={all_events}; page=1 parts={page_parts}, events={page_events}"
-    );
     let page = reader
         .message_page("s", false, Some("r999"), 2)?
         .val
@@ -186,7 +191,6 @@ fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
             .next
             .is_none()
     );
-    assert!(reader.message_page("s", true, None, 1).is_err());
     assert!(
         reader
             .message_page("other", false, None, 1)?
@@ -264,20 +268,17 @@ fn a_turn_failure_without_a_message_is_one_row_of_exactly_one_page() -> Test {
         ),
         failed("f3", json!({})),
     ])?;
-    let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
-    db.execute(
-        "UPDATE messages SET created = CASE id WHEN 'm0' THEN 10 WHEN 'm1' THEN 20 ELSE 40 END",
-        [],
-    )?;
-    db.execute(
-        "UPDATE transcript SET rev = -CASE id WHEN 'm0' THEN 10 WHEN 'm1' THEN 20 WHEN 'm2' THEN 40
-         WHEN 'f0' THEN 15 WHEN 'f3' THEN 50 ELSE 30 END",
-        [],
-    )?;
-    db.execute(
-        "UPDATE events SET created = CASE id WHEN 'f0' THEN 15 WHEN 'f3' THEN 50 ELSE 30 END WHERE id LIKE 'f%'",
-        [],
-    )?;
+    drop(store);
+    rewrite_created(dir.path(), |ev| match ev.id.as_str() {
+        "u0" => 10,
+        "f0" => 15,
+        "a1" => 20,
+        "f1" | "f2" => 30,
+        "u2" => 40,
+        "f3" => 50,
+        _ => ev.created,
+    })?;
+    let store = Store::open(dir.path())?;
     let reader = store.reader()?;
 
     let newest_first = ["f3", "m2", "f1", "m1", "f0", "m0"];
@@ -362,10 +363,6 @@ fn equal_timestamp_hooks_page_newest_first_like_messages() -> Test {
         ),
         hook("hook2"),
     ])?;
-    let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
-    db.execute("UPDATE messages SET created = 10", [])?;
-    db.execute("UPDATE events SET created = 10", [])?;
-    db.execute("UPDATE transcript SET rev = -10", [])?;
     let reader = store.reader()?;
     for (asc, expected) in [
         (false, ["m1", "m0", "hook2", "hook1"]),

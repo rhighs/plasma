@@ -9,7 +9,7 @@ Plasma reads TOML configuration and provider cells at launch. The terminal UI re
 | `~/.local/share/plasma/credentials/` | `plasma` | You, and `plasma login` |
 | `~/.local/state/plasma/state.toml` | `plasma` | `plasma` |
 | `~/.local/share/plasma/log/tui.log` | You | `plasma` |
-| `~/.local/share/plasma/kernel.db` | `plasma` | `plasma` |
+| `~/.local/share/plasma/events.jsonl` | `plasma` | `plasma` |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` replace the `~/.config`, `~/.local/share` and `~/.local/state` bases.
 
@@ -63,7 +63,7 @@ delivery = "request"                    # request (blocks, may inject or deny) o
 
 `fast` asks OpenAI for the priority processing tier (`service_tier = "priority"`): lower latency at a higher price, and a ChatGPT subscription spends its usage faster. It is sent only on the Responses wire (the `chatgpt` and `openai` cells, and gateway cells with `wire = "openai-responses"`) and for `gpt-*` models on a chat-wire cell; no other model or wire gets it, and a model that lacks it just runs normally. `fast = true` makes new sessions start with it on. `/fast [on|off]` sets it for one session (stored as the session's `fast` metadata, so it survives a restart) and the status line shows `fast` while it is on. A gateway must forward `service_tier` for it to take effect; compaction summaries never use it.
 
-Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. Global rules are read at startup. Project rules and their trust status are read from each session's directory when resolving tool permissions, not inherited from the launch directory. Project rule and trust edits apply at the next permission check without restarting Plasma. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file. A session inherits the session grants of the sessions it descends from, so a subagent runs a call its parent already allowed always without asking again; grants are exact (`tool` plus subject, such as one shell command or one file path), and a call nothing in the chain covers still asks in the session that runs it.
+Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. Global rules are read at startup. Project rules and their trust status are read from each session's directory when resolving tool permissions, not inherited from the launch directory. Project rule and trust edits apply at the next permission check without restarting Plasma. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in `events.jsonl`, not in this file. A session inherits the session grants of the sessions it descends from, so a subagent runs a call its parent already allowed always without asking again; grants are exact (`tool` plus subject, such as one shell command or one file path), and a call nothing in the chain covers still asks in the session that runs it.
 
 A deny or ask rule on `shell` also matches each command a line may run, not only the whole string. The line is split on `;`, `&`, `|`, newlines, parentheses and backticks.
 

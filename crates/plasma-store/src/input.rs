@@ -12,71 +12,70 @@ impl Reader {
     }
 
     pub fn input_at(&self, sid: &str, rid: &str, seq: i64) -> Result<Snapshot<Option<Value>>> {
-        self.snapshot(|tx| {
-            let mut stmt = tx.prepare_cached(&format!(
-                "{} INDEXED BY events_type WHERE aggregate_id = ?1 AND stream_seq <= ?2
-                 AND type IN ('prompt.queued', 'input.updated', 'prompt.cancelled', 'message.created')
-                 AND CASE WHEN json_valid(data)
-                     THEN json_extract(data, '$.request_id') END = ?3
-                 ORDER BY aggregate_seq",
-                crate::EVENT_SELECT
-            ))?;
-            let events = crate::collect(stmt.query(rusqlite::params![sid, seq, rid])?)?;
-            Ok(receipt(events.iter(), sid, rid))
+        self.snapshot(|s| {
+            let iter = s.aggregate_events(sid).filter(|e| {
+                e.stream_seq <= seq
+                    && matches!(
+                        e.kind.as_str(),
+                        "prompt.queued" | UPDATED | "prompt.cancelled" | "message.created"
+                    )
+                    && e.data["request_id"].as_str() == Some(rid)
+            });
+            Ok(receipt(iter, sid, rid))
         })
     }
 
     /// The requests whose receipt says `delivered` with a turn, whichever turn
-    /// delivered them, in delivery order. A restart can leave one for the rerun
-    /// to consume. Only `input.updated` names a turn, so the prompts and
-    /// messages of the session are never decoded; each candidate is checked
-    /// against its latest `prompt.queued`, which opens a receipt and resets it.
+    /// delivered them, in delivery order.
     pub fn delivered(&self, sid: &str) -> Result<Vec<String>> {
-        let events = self.aggregate_of(sid, &[UPDATED, "prompt.cancelled"])?;
-        let mut by_request = HashMap::<&str, Vec<&Event>>::new();
-        for e in &events {
-            if let Some(rid) = e.data["request_id"].as_str() {
-                by_request.entry(rid).or_default().push(e);
+        self.with_state(|s| {
+            let mut by_request = HashMap::<&str, Vec<&Event>>::new();
+            let mut last_queued = HashMap::<&str, i64>::new();
+            for e in s.aggregate_events(sid) {
+                let Some(rid) = e.data["request_id"].as_str() else {
+                    continue;
+                };
+                match e.kind.as_str() {
+                    "prompt.queued" => {
+                        last_queued.insert(rid, e.aggregate_seq);
+                    }
+                    UPDATED | "prompt.cancelled" => {
+                        by_request.entry(rid).or_default().push(e);
+                    }
+                    _ => {}
+                }
             }
-        }
-        let mut found = Vec::new();
-        for (rid, evs) in by_request {
-            if delivered_after(&evs, 0).is_none() {
-                continue;
+            let mut found = Vec::new();
+            for (rid, evs) in by_request {
+                if delivered_after(&evs, 0).is_none() {
+                    continue;
+                }
+                let Some(&queued) = last_queued.get(rid) else {
+                    continue;
+                };
+                if let Some(first) = delivered_after(&evs, queued) {
+                    found.push((first, rid));
+                }
             }
-            let Some(queued) = self.last_queued(sid, rid)? else {
-                continue;
-            };
-            if let Some(first) = delivered_after(&evs, queued) {
-                found.push((first, rid));
-            }
-        }
-        found.sort_unstable();
-        Ok(found.into_iter().map(|(_, rid)| rid.to_owned()).collect())
-    }
-
-    fn last_queued(&self, sid: &str, rid: &str) -> Result<Option<i64>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT max(aggregate_seq) FROM events INDEXED BY events_type
-             WHERE aggregate_id = ?1 AND type = 'prompt.queued'
-             AND CASE WHEN json_valid(data)
-                 THEN json_extract(data, '$.request_id') END = ?2",
-        )?;
-        Ok(stmt.query_row(rusqlite::params![sid, rid], |r| r.get(0))?)
+            found.sort_unstable();
+            Ok(found.into_iter().map(|(_, rid)| rid.to_owned()).collect())
+        })
     }
 
     pub fn inputs_at(&self, sid: &str, seq: i64) -> Result<Snapshot<Vec<(String, Value)>>> {
-        self.snapshot(|tx| {
-            let mut stmt = tx.prepare_cached(&format!(
-                "{} INDEXED BY events_type WHERE aggregate_id = ?1 AND stream_seq <= ?2
-                 AND type IN ('prompt.queued', 'input.updated', 'prompt.cancelled', 'message.created')
-                 ORDER BY aggregate_seq",
-                crate::EVENT_SELECT
-            ))?;
-            let events = crate::collect(stmt.query(rusqlite::params![sid, seq])?)?;
+        self.snapshot(|s| {
             let mut order = Vec::new();
             let mut by_request = HashMap::<&str, Vec<&Event>>::new();
-            for e in &events {
+            for e in s.aggregate_events(sid) {
+                if e.stream_seq > seq {
+                    continue;
+                }
+                if !matches!(
+                    e.kind.as_str(),
+                    "prompt.queued" | UPDATED | "prompt.cancelled" | "message.created"
+                ) {
+                    continue;
+                }
                 if let Some(rid) = e.data["request_id"].as_str() {
                     if e.kind == "prompt.queued" {
                         order.push(rid);
