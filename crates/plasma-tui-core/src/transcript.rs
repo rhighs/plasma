@@ -2072,6 +2072,9 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     if tool.name == "question" {
         return question_detail(tool);
     }
+    if tool.name == "board" {
+        return board_detail(tool);
+    }
     let key = detail_key(&tool.name);
     let value = match &tool.input {
         ToolInput::Ready(value) => value
@@ -2308,6 +2311,39 @@ pub fn task_notification(text: &str) -> Option<String> {
         .and_then(|(_, rest)| rest.split_once("</summary>"))
         .map_or("background agent finished", |(summary, _)| summary.trim());
     Some(summary.to_string())
+}
+
+/// A team board call as one line: `→ @lead #api · text` for a post, `read
+/// #api` for a read. Streaming input shows the text as it arrives.
+fn board_detail(tool: &ToolPart) -> Option<String> {
+    let input = match &tool.input {
+        ToolInput::Ready(v) => v.clone(),
+        ToolInput::Streaming(text) => {
+            return partial_string(text, "text").map(|t| format!("· {t}"));
+        }
+    };
+    let s = |k: &str| input.get(k).and_then(serde_json::Value::as_str);
+    let channel = s("channel").map(|c| format!("#{}", c.trim_start_matches('#')));
+    if s("action") == Some("read") {
+        return Some(channel.map_or_else(|| "read".to_owned(), |c| format!("read {c}")));
+    }
+    let to: Vec<String> = input
+        .get("to")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(|n| format!("@{}", n.trim_start_matches('@')))
+        .collect();
+    let mut parts = Vec::new();
+    if !to.is_empty() {
+        parts.push(format!("→ {}", to.join(" ")));
+    }
+    parts.extend(channel);
+    if let Some(t) = s("text") {
+        parts.push(format!("· {}", t.lines().next().unwrap_or_default()));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 fn detail_key(name: &str) -> &'static str {
