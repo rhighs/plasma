@@ -45,7 +45,7 @@ fn setup_turns_capabilities_on_and_restore_turns_them_off() {
     assert!(restore.starts_with(terminal::CURSOR_ON));
     assert!(
         !startup.contains("?1000h"),
-        "inline never enables the mouse"
+        "inline startup leaves the mouse to the terminal"
     );
     assert!(!startup.contains(terminal::CLEAR_SCROLLBACK));
     assert!(!restore.contains(terminal::CLEAR_SCROLLBACK));
@@ -164,7 +164,6 @@ fn status_input(model: &str) -> StatusInput<'_> {
         directory: Some("/tmp/app"),
         branch: Some("main"),
         goal: None,
-        fast: false,
         waiting: 1,
         questions: 0,
         subagents: 0,

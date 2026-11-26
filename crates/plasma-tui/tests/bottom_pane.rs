@@ -58,11 +58,11 @@ fn short_viewports_give_each_bottom_region_its_own_rows() -> Res<()> {
             let at = |needle: &str| lines.iter().position(|l| l.contains(needle));
             let input = at("INPUT").ok_or(msg.clone())?;
             let status = at("STATUS reconnecting").ok_or(msg.clone())?;
-            let steer = at("steer next step").ok_or(msg.clone())?;
+            let pending = at("> tighten the error handling").ok_or(msg.clone())?;
             let live = at("LIVE").ok_or(msg.clone())?;
-            assert!(live < steer && steer < input - 1, "{msg}");
+            assert!(live < pending && pending < input - 1, "{msg}");
             assert!(
-                lines[steer].trim_end().ends_with('~') || lines[steer].contains("tests for it"),
+                lines[pending].trim_end().ends_with('~') || lines[pending].contains("tests for it"),
                 "{msg}"
             );
             assert!(lines[input - 1].starts_with('+'), "{msg}");

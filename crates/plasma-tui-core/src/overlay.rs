@@ -1217,7 +1217,6 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
     let mut session: Vec<(&str, String)> = [
         ("model", "models"),
         ("effort", "effort"),
-        ("fast", "fast"),
         ("goal", "goal"),
         ("agent", "agents"),
     ]

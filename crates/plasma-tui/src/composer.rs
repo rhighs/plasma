@@ -118,7 +118,41 @@ pub fn mention_query(state: &AppState) -> Option<String> {
 /// text typed after it.
 fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     let editor = state.composer.editor();
-    let chars: Vec<char> = editor.text().chars().collect();
+    let text = editor.text();
+    if text.is_empty() {
+        return None;
+    }
+    if text.is_ascii() {
+        let bytes = text.as_bytes();
+        let cursor = editor.cursor().min(bytes.len());
+        if bytes[0] == b'/'
+            && let Some(gap) = bytes.iter().position(u8::is_ascii_whitespace)
+            && gap < cursor
+            && bytes[gap] == b' '
+            && let Some(spec) = commands::find(&text[1..gap])
+            && commands::available(state.unsupported, spec.name)
+        {
+            let start = gap + 1;
+            let query = &text[start..cursor];
+            if !query.contains('\n') && !query.starts_with(['/', '@']) {
+                return Some((PopupKind::Arg, start, cursor, query.to_owned()));
+            }
+        }
+        let start = bytes[..cursor]
+            .iter()
+            .rposition(u8::is_ascii_whitespace)
+            .map_or(0, |index| index + 1);
+        let kind = match bytes.get(start).filter(|_| start < cursor)? {
+            b'/' => PopupKind::Slash,
+            b'@' => PopupKind::Mention,
+            _ => return None,
+        };
+        if kind == PopupKind::Slash && bytes.get(start + 1) == Some(&b'/') {
+            return None;
+        }
+        return Some((kind, start, cursor, text[start + 1..cursor].to_owned()));
+    }
+    let chars: Vec<char> = text.chars().collect();
     let cursor = editor.cursor().min(chars.len());
     if let Some((start, query)) = arg_trigger(state, &chars, cursor) {
         return Some((PopupKind::Arg, start, cursor, query));
@@ -539,33 +573,31 @@ pub fn pending_lines(
                 TextRole::Running,
             ),
             PendingPhase::Checking => (theme.bullet().to_string(), TextRole::Waiting),
-            PendingPhase::Steer => (theme.arrow().to_string(), TextRole::Waiting),
+            PendingPhase::Steer => (theme.user_mark().to_string(), TextRole::Faint),
             PendingPhase::Queued => {
                 queued += 1;
                 (queued.to_string(), TextRole::Queued)
             }
         };
-        let hidden = pending.len().saturating_sub(visible);
-        let label = if rows == 1 && hidden > 0 {
-            format!(
-                "{} pending {} {}",
-                pending.len(),
-                theme.separator(),
-                item.label
-            )
-        } else {
-            item.label.clone()
-        };
+        let mut details = Vec::new();
+        if rows == 1 && pending.len() > visible {
+            details.push(format!("{} pending", pending.len()));
+        }
+        if item.phase != PendingPhase::Steer {
+            details.push(item.label.clone());
+        }
+        if item.attachments > 0 {
+            details.push(format!("{} attached", item.attachments));
+        }
+        let mut head = format!("{mark} ");
+        if !details.is_empty() {
+            head.push_str(&details.join(&format!(" {} ", theme.separator())));
+            head.push_str(": ");
+        }
         let text = crate::sanitise::sanitise(&item.text)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let attachments = if item.attachments == 0 {
-            String::new()
-        } else {
-            format!(" {} {} attached", theme.separator(), item.attachments)
-        };
-        let head = format!("{mark} {label}{attachments}: ");
         let text = crate::layout::fit_end(
             &text,
             usize::from(width).saturating_sub(crate::layout::measure(&head)),
@@ -574,10 +606,7 @@ pub fn pending_lines(
         lines.push(clip_line(
             Line::from(vec![
                 Span::styled(head, theme.style(role)),
-                Span::styled(
-                    text,
-                    theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD),
-                ),
+                Span::styled(text, theme.user_style()),
             ]),
             width,
             theme,

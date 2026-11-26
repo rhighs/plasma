@@ -106,7 +106,6 @@ fn request(text: &str) -> ModelRequest {
         effort: None,
         budget: None,
         clear: None,
-        fast: false,
     }
 }
 

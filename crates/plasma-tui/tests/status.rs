@@ -20,10 +20,9 @@ fn context_usage_shows_percent_and_tokens_without_a_bar() {
 }
 
 #[test]
-fn model_effort_fast_and_a_missing_model_render_at_every_tier() {
-    let fast = StatusInput {
+fn model_effort_and_a_missing_model_render_at_every_tier() {
+    let explicit = StatusInput {
         model: Some("chatgpt/gpt-6-astra#high"),
-        fast: true,
         focused: true,
         ..StatusInput::default()
     };
@@ -37,20 +36,17 @@ fn model_effort_fast_and_a_missing_model_render_at_every_tier() {
         focused: true,
         ..StatusInput::default()
     };
-    let segments = layout::status_segments(&fast);
+    let segments = layout::status_segments(&explicit);
     let kinds: Vec<_> = segments.iter().map(|s| (s.kind, s.text())).collect();
     assert_eq!(
         kinds,
         vec![
             (SegmentKind::Model, "chatgpt/gpt-6-astra".to_string()),
             (SegmentKind::Reasoning, "high".to_string()),
-            (SegmentKind::Keyword, "fast".to_string()),
         ]
     );
-    assert_eq!(segments[2].parts[0].role, TextRole::Info);
     let segments = layout::status_segments(&dflt);
     assert_eq!(segments[1].parts[0].role, TextRole::Dim);
-    assert!(segments.iter().all(|s| s.text() != "fast"));
     let segments = layout::status_segments(&none);
     assert_eq!(segments[0].text(), "no model");
     assert_eq!(segments[0].parts[0].role, TextRole::Warning);
@@ -69,7 +65,7 @@ fn model_effort_fast_and_a_missing_model_render_at_every_tier() {
                     .map(|span| span.content.as_ref())
                     .collect()
             };
-            assert!(text(&fast).contains("fast"), "{color:?} {glyph:?}");
+            assert!(text(&explicit).contains("high"), "{color:?} {glyph:?}");
             assert!(text(&dflt).contains("default (medium)"));
             assert!(text(&none).contains("no model"));
         }

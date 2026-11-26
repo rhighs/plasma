@@ -621,24 +621,37 @@ pub fn working(
         )
     };
     let separator = format!(" {} ", theme.separator());
-    Some(clip_line(
-        Line::from(vec![
+    let age = (now - since).max(0.0);
+    let mut spans = vec![Span::styled(
+        format!(" {} ", spinner(now, theme)),
+        theme.style(role),
+    )];
+    let label = sanitise(text);
+    let style = theme.style(role);
+    if role == TextRole::Waiting || !label.is_ascii() {
+        spans.push(Span::styled(label, style));
+    } else {
+        // Sweep the phase label without changing its width or replacing any letters.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let head = (age / 120.0) as usize % (label.len() + 4);
+        let start = head.saturating_sub(2).min(label.len());
+        let end = head.min(label.len());
+        // The animated phase names above are all ASCII; retry messages use the static path.
+        spans.extend([
+            Span::styled(label[..start].to_owned(), style),
             Span::styled(
-                format!(" {} ", spinner(now, theme)),
-                theme.style(TextRole::Running),
+                label[start..end].to_owned(),
+                style.add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                format!("{}{}", sanitise(text), theme.ellipsis()),
-                theme.style(role),
-            ),
-            Span::styled(
-                format!("{separator}{}{hint}", duration(now - since)),
-                theme.style(TextRole::Faint),
-            ),
-        ]),
-        width,
-        theme,
-    ))
+            Span::styled(label[end..].to_owned(), style),
+        ]);
+    }
+    spans.push(Span::styled(theme.ellipsis(), style));
+    spans.push(Span::styled(
+        format!("{separator}{}{hint}", duration(age)),
+        theme.style(TextRole::Faint),
+    ));
+    Some(clip_line(Line::from(spans), width, theme))
 }
 
 enum Phase {

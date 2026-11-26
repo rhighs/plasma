@@ -31,6 +31,7 @@ struct Opts {
     session: Option<String>,
     json: bool,
     yolo: bool,
+    private: bool,
     max_chars: Option<usize>,
     schema: Option<String>,
     prompt: Vec<String>,
@@ -63,6 +64,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "-c" | "--continue" => o.cont = true,
             "--json" => o.json = true,
             "--yolo" => o.yolo = true,
+            "--private" => o.private = true,
             "--max-chars" => {
                 let v = val(k, inline, &mut it)?;
                 o.max_chars = Some(
@@ -480,7 +482,12 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
     }
     std::env::set_current_dir(&dir).map_err(|e| format!("cannot enter {}: {e}", dir.display()))?;
     let l = crate::load()?;
-    crate::start(&l, o.yolo || l.yolo)
+    let memory = if o.private {
+        plasma_kernel::Memory::Off
+    } else {
+        plasma_kernel::Memory::ReadOnly
+    };
+    crate::start(&l, o.yolo || l.yolo, memory)
 }
 
 async fn open(

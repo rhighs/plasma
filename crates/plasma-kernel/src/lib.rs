@@ -15,6 +15,8 @@ mod hooks;
 mod input;
 pub mod mcpcfg;
 pub mod mcpimport;
+#[cfg(unix)]
+mod memory;
 mod notify;
 pub mod permission;
 pub mod prompt;
@@ -176,6 +178,14 @@ impl From<plasma_store::Error> for Error {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Memory {
+    Off,
+    ReadOnly,
+    /// A local interactive client is available to answer each mutation request.
+    Interactive,
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub providers: Vec<plasma_provider::Provider>,
@@ -184,11 +194,10 @@ pub struct Config {
     pub model: Option<String>,
     pub system: Option<String>,
     pub rules: Rules,
+    pub memory: Memory,
     /// Reasoning effort, clamped to what each model takes; a session model
     /// written `<provider>/<model>#<effort>` overrides it.
     pub effort: Effort,
-    /// New sessions start with the GPT priority tier on; `fast` session metadata overrides it.
-    pub fast: bool,
     /// Global APPEND.md for opt-in prompt suggestions; None disables the extra model call.
     pub suggestion_preferences: Option<PathBuf>,
     pub queue: usize,
@@ -239,8 +248,8 @@ impl Config {
             model: None,
             system: None,
             rules: Rules::default(),
+            memory: Memory::ReadOnly,
             effort: Effort::HIGH,
-            fast: false,
             suggestion_preferences: None,
             queue: 32,
             idle: Duration::from_secs(600),
@@ -331,6 +340,8 @@ struct Inner {
     mcp: plasma_mcp::Servers,
     mcp_off: std::sync::RwLock<Vec<(String, String)>>,
     mcp_seen: Mutex<HashMap<String, plasma_mcp::Catalog>>,
+    #[cfg(unix)]
+    memory_seen: Mutex<HashMap<String, String>>,
     /// One queue per hook that takes notifications; cleared on shutdown.
     notify: Mutex<Vec<Notifier>>,
     drops: Arc<AtomicU64>,
@@ -608,6 +619,8 @@ impl Kernel {
                 mcp,
                 mcp_off: std::sync::RwLock::new(cfg.mcp_off.clone()),
                 mcp_seen: Mutex::default(),
+                #[cfg(unix)]
+                memory_seen: Mutex::default(),
                 providers: std::sync::RwLock::new(cfg.providers.clone()),
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
                 buffer: std::sync::RwLock::new(cfg.buffer),
@@ -868,9 +881,6 @@ impl Kernel {
             }),
         );
         self.workspace(&sid, &s.directory, WorkspaceChange::Opened);
-        if self.inner.cfg.fast {
-            self.set_metadata(&sid, json!({ "fast": true })).await?;
-        }
         Ok(sid)
     }
 
@@ -940,6 +950,12 @@ impl Kernel {
     fn forget(&self, sid: &str, why: Forget) {
         self.inner
             .mcp_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(sid);
+        #[cfg(unix)]
+        self.inner
+            .memory_seen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(sid);
@@ -1658,14 +1674,6 @@ impl Kernel {
     fn session(&self, sid: &str) -> Result<Session> {
         self.read(|r| Ok(r.session(sid)?.val))?
             .ok_or_else(|| Error::UnknownSession(sid.to_owned()))
-    }
-
-    fn fast(&self, s: &Session) -> bool {
-        s.metadata
-            .as_ref()
-            .and_then(|m| m.get("fast"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
     }
 
     fn model_choice(&self) -> Result<(i64, Option<String>, Option<String>)> {

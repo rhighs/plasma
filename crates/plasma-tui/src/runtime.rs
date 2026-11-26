@@ -52,7 +52,7 @@ const DRAW_GAP: Duration = Duration::from_millis(16);
 const IDLE_TICK: Duration = Duration::from_millis(250);
 /// How long the composer cursor stays shown, then hidden, while idle.
 const BLINK: Duration = Duration::from_millis(530);
-/// Rows one wheel notch scrolls the fullscreen transcript.
+/// Rows one wheel notch scrolls the transcript.
 const WHEEL_ROWS: isize = 3;
 /// How long after a request appears, or after the last typed-ahead key, the
 /// keys that would answer it are held back.
@@ -73,7 +73,7 @@ fn take_queued<T>(rx: &mut UnboundedReceiver<T>, remaining: &mut usize) -> Optio
 }
 
 fn is_interactive_input(input: &Input) -> bool {
-    !matches!(input, Input::Mouse(Press::Move, _, _))
+    !matches!(input, Input::Mouse(Press::Move, _, _) | Input::Resize)
 }
 
 /// Everything one draw pass renders. It is built before the terminal is
@@ -707,10 +707,9 @@ pub(crate) struct Runtime {
     /// Rewrite every retained block on the next draw (`ctrl+l`).
     reemit_all: bool,
     history_view: bool,
+    history_body: Option<Rect>,
     /// The width of the last draw, used for request-zone scrolling.
     last_width: u16,
-    /// The terminal area the inline viewport was last anchored in.
-    last_area: Rect,
     /// `terminal.title` from `[tui]`.
     terminal_title: bool,
     /// `session.thinking` from `[tui]`, applied to a session the first time
@@ -861,8 +860,8 @@ impl Runtime {
             emitted: None,
             reemit_all: false,
             history_view: false,
+            history_body: None,
             last_width: 80,
-            last_area: Rect::default(),
             terminal_title: config.terminal.title.unwrap_or(false),
             reasoning_default,
             reasoning_touched: BTreeSet::new(),
@@ -885,6 +884,7 @@ impl Runtime {
                 Some(input) = self.inputs.recv() => {
                     let was_dirty = self.dirty;
                     let mut interacted = is_interactive_input(&input);
+                    let mut resized = matches!(input, Input::Resize);
                     self.on_input(input);
                     let mut remaining = MAX_COALESCE_EXTRA;
                     while !self.quit {
@@ -892,6 +892,7 @@ impl Runtime {
                             break;
                         };
                         interacted |= is_interactive_input(&next);
+                        resized |= matches!(next, Input::Resize);
                         self.on_input(next);
                     }
                     self.watch_request();
@@ -902,7 +903,7 @@ impl Runtime {
                         self.caret = (true, tokio::time::Instant::now());
                     }
                     let frame = interacted
-                        || (!was_dirty && self.dirty)
+                        || (!was_dirty && self.dirty && !resized)
                         || draw_wait(self.drawn.elapsed()).is_zero();
                     (frame, None)
                 }
@@ -948,18 +949,24 @@ impl Runtime {
                 self.dirty = true;
             }
             self.spawn_effects();
-            if self.dirty && frame {
-                if let Err(error) = self.draw() {
-                    break Err(format!("render failed: {error}"));
-                }
-                self.dirty = false;
-                self.drawn = tokio::time::Instant::now();
-                if let Some(at) = self.started_at.take() {
-                    self.log.event(&format!(
-                        "interactive {}ms after launch",
-                        at.elapsed().as_millis()
-                    ));
-                    crate::highlight::warm_async();
+            if frame && (self.dirty || ticked.is_some()) {
+                let size = match self.terminal.read_size() {
+                    Ok(size) => size,
+                    Err(error) => break Err(format!("could not read terminal size: {error}")),
+                };
+                if self.dirty || self.terminal.size_changed(size) {
+                    if let Err(error) = self.draw(size) {
+                        break Err(format!("render failed: {error}"));
+                    }
+                    self.dirty = false;
+                    self.drawn = tokio::time::Instant::now();
+                    if let Some(at) = self.started_at.take() {
+                        self.log.event(&format!(
+                            "interactive {}ms after launch",
+                            at.elapsed().as_millis()
+                        ));
+                        crate::highlight::warm_async();
+                    }
                 }
             }
             if self.quit {
@@ -1162,6 +1169,7 @@ impl Runtime {
             match action {
                 Action::Back | Action::Quit => {
                     self.history_view = false;
+                    self.history_body = None;
                     self.send(Msg::FollowTranscript);
                 }
                 Action::TranscriptPageUp => self.scroll_transcript(-page(self.page_rows)),
@@ -1578,7 +1586,14 @@ impl Runtime {
     }
 
     fn wheel(&mut self, delta: isize, column: u16, row: u16) {
-        if self.mode != ScreenMode::Fullscreen {
+        if self.mode == ScreenMode::Inline {
+            if self.history_view
+                && self
+                    .history_body
+                    .is_some_and(|body| body.contains((column, row).into()))
+            {
+                self.scroll_transcript(delta);
+            }
             return;
         }
         let Some(view) = self.mouse_view else {
@@ -1897,6 +1912,7 @@ impl Runtime {
             }
             terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;
+            self.history_body = None;
             self.state.history_prepended = false;
             self.renderer.reset();
             self.emitted = None;
@@ -2061,8 +2077,7 @@ impl Runtime {
             return;
         }
         let setup = self.terminal.setup();
-        // Entering a screen probes the keyboard and, inline, reads the cursor
-        // position; the input thread must not consume those replies.
+        // The input thread must not consume replies to the keyboard probe.
         let guard = terminal::lock_io();
         self.terminal.restore();
         let started = TerminalSession::start_with(setup.keyboard_enhancement, setup.title, next)
@@ -2075,6 +2090,8 @@ impl Runtime {
             Ok(session) => {
                 if session.mode() == next {
                     self.mode = next;
+                    self.history_view = false;
+                    self.history_body = None;
                 }
                 self.terminal = session;
             }
@@ -2099,7 +2116,6 @@ impl Runtime {
         self.select_snapshot = None;
         self.select_map = crate::select::Map::default();
         self.emitted = None;
-        self.last_area = Rect::default();
         self.state.scroll.follow();
         self.state.screen = self.mode;
         self.dirty = true;
@@ -2128,17 +2144,25 @@ impl Runtime {
         self.dirty = true;
     }
 
-    fn draw(&mut self) -> io::Result<()> {
-        // A cursor-position query (resize, inline insert) and the input thread's
-        // key read share crossterm's parser; only one may run at a time.
-        let _guard = terminal::lock_io();
-        self.terminal.begin_frame();
-        let drawn = match self.mode {
-            ScreenMode::Fullscreen => self.draw_fullscreen(),
-            ScreenMode::Inline => self.draw_inline(),
-        };
+    fn draw(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
+        self.renderer
+            .set_compact(self.state.settings.compact_tools());
+        if !self.history_view {
+            self.terminal.set_history_mouse(false)?;
+        }
+        let drawn = self
+            .terminal
+            .begin_frame(size)
+            .and_then(|()| match self.mode {
+                ScreenMode::Fullscreen => self.draw_fullscreen(size),
+                ScreenMode::Inline => self.draw_inline(size),
+            });
         self.terminal.end_frame()?;
-        drawn
+        drawn?;
+        if self.history_view {
+            self.terminal.set_history_mouse(true)?;
+        }
+        Ok(())
     }
 
     /// Drives the footer's `new output` marker: it turns on when output
@@ -2152,10 +2176,7 @@ impl Runtime {
         }
     }
 
-    fn draw_fullscreen(&mut self) -> io::Result<()> {
-        self.renderer
-            .set_compact(self.state.settings.compact_tools());
-        let size = self.terminal.terminal_mut().size()?;
+    fn draw_fullscreen(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
         let width = size.width;
         self.last_width = width;
         let now = self.state.connection.now();
@@ -2249,13 +2270,7 @@ impl Runtime {
         Ok(())
     }
 
-    fn draw_inline(&mut self) -> io::Result<()> {
-        self.renderer.set_compact(false);
-        let size = self.terminal.terminal_mut().size()?;
-        if Rect::new(0, 0, size.width, size.height) != self.last_area {
-            self.terminal.anchor_bottom()?;
-            self.last_area = Rect::new(0, 0, size.width, size.height);
-        }
+    fn draw_inline(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
         let width = size.width;
         self.last_width = width;
         let active = self.state.active_session().map(str::to_string);
@@ -2274,14 +2289,16 @@ impl Runtime {
             let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
             self.note_output(grew, self.state.scroll.following() && self.focused);
             self.tail_rows = (width, tail.rows);
-            let hint = Line::from("history · PgUp/PgDn to read · Esc to return")
+            let hint = Line::from("history · wheel/PgUp/PgDn to read · Esc to return")
                 .style(self.theme.style(TextRole::Dim));
+            let mut history_body = None;
             self.terminal.terminal_mut().draw(|frame| {
                 let area = frame.area();
                 let body = Rect {
                     height: area.height.saturating_sub(1),
                     ..area
                 };
+                history_body = Some(body);
                 frame.render_widget(Paragraph::new(tail.lines), body);
                 frame.render_widget(
                     Paragraph::new(hint),
@@ -2292,10 +2309,17 @@ impl Runtime {
                     },
                 );
             })?;
+            self.history_body = history_body;
             return Ok(());
         }
 
-        let page = if self.reemit_all {
+        // A DEC scrolling region needs two rows above the viewport.
+        // Keep blocks in the live tail until there is room to commit them.
+        let inline = layout::inline_height(size.height);
+        let can_commit = size.height - inline >= 2;
+        let page = if !can_commit {
+            None
+        } else if self.reemit_all {
             reemit(&mut self.renderer, &self.state, now, width)
         } else if self.emitted != active
             && active.is_some()
@@ -2327,7 +2351,7 @@ impl Runtime {
         let plan = self.renderer.plan(
             &self.state.blocks(),
             &transcript::subagents(&self.state.tasks, self.state.active_session()),
-            holds_commits(&self.state, self.emitted.as_deref()),
+            !can_commit || holds_commits(&self.state, self.emitted.as_deref()),
             now,
             width,
         );
@@ -2341,7 +2365,6 @@ impl Runtime {
             self.note_output(false, true);
         }
 
-        let inline = layout::inline_height(size.height);
         let panel = agents::panel(&self.state);
         let (mut screen, _) = self.screen(transcript::tail_lines(&plan), width, inline, &panel);
         if self.state.home_visible() {
@@ -2351,7 +2374,6 @@ impl Runtime {
         self.terminal
             .terminal_mut()
             .draw(|frame| render_screen(frame, &screen, theme))?;
-        terminal::record_viewport(self.terminal.viewport_top());
         Ok(())
     }
 
@@ -2593,7 +2615,6 @@ impl Runtime {
             directory: footer.directory.as_deref(),
             branch: footer.branch.as_deref(),
             goal: footer.goal.as_ref(),
-            fast: footer.fast,
             waiting: pending_requests,
             questions: u32::try_from(self.state.requests.posted().count()).unwrap_or(u32::MAX),
             subagents: panel.running_subs(),
@@ -2873,8 +2894,7 @@ fn spawn_input(tx: UnboundedSender<Input>) {
         while !tx.is_closed() {
             let mut idle = false;
             let ready = {
-                // The poll and read must both hold the lock: a cursor-position
-                // reply the renderer is waiting for must never be consumed here.
+                // Keep terminal query replies out of both poll and read.
                 let _guard = terminal::lock_io();
                 match event::poll(Duration::ZERO) {
                     Ok(true) => Some(event::read()),
@@ -3902,7 +3922,7 @@ mod mouse_tests {
             event::KeyModifiers::NONE
         ))));
         assert!(is_interactive_input(&Input::Paste("hi".to_owned())));
-        assert!(is_interactive_input(&Input::Resize));
+        assert!(!is_interactive_input(&Input::Resize));
         assert!(is_interactive_input(&Input::Focus(true)));
     }
 }

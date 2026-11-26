@@ -362,7 +362,6 @@ fn a_models_wire_comes_from_its_provider_entry() -> Test {
         .ok_or("gw missing")?;
     assert_eq!(gw.wire_of("gpt-6"), Wire::OpenaiResponses);
     assert_eq!(gw.wire_of("other"), Wire::OpenaiChat);
-    assert!(gw.takes_fast("gpt-6"));
     Ok(())
 }
 

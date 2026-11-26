@@ -296,7 +296,6 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
     .await?;
     provider.base_url = url;
     let req = ModelRequest {
-        fast: false,
         model: "m".into(),
         system: None,
         messages: vec![Message {

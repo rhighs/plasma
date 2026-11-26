@@ -1,5 +1,6 @@
 //! The foreground Plasma command.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -86,8 +87,11 @@ struct FileCfg {
     model: Option<String>,
     #[serde(alias = "reasoning")]
     effort: Option<Effort>,
-    fast: Option<bool>,
+    // Keep old config files readable without accepting other unknown keys.
+    #[serde(default, rename = "fast")]
+    _legacy_fast: serde::de::IgnoredAny,
     yolo: Option<bool>,
+    memory: Option<bool>,
     prompt_suggestions: Option<bool>,
     cache: Option<CacheCfg>,
     compaction: Option<CompactionCfg>,
@@ -236,12 +240,12 @@ struct Loaded {
     configured_providers: std::collections::HashSet<String>,
     model: Option<String>,
     effort: Option<Effort>,
-    fast: bool,
     cache: Cache,
     buffer: Buffer,
     max_agents: Option<usize>,
     resources: plasma_kernel::resources::Settings,
     yolo: bool,
+    memory: bool,
     suggestion_preferences: Option<PathBuf>,
     skills: plasma_kernel::skills::Settings,
     rules: Rules,
@@ -286,12 +290,12 @@ fn load() -> Result<Loaded, String> {
     let mut layers = Vec::new();
     let mut model = None;
     let mut effort = None;
-    let mut fast = false;
     let mut cache = Cache::default();
     let mut buffer = Buffer::default();
     let mut max_agents = None;
     let mut resources = plasma_kernel::resources::Settings::default();
     let mut yolo = false;
+    let mut memory = true;
     let mut suggestion_preferences = None;
     let mut skills = plasma_kernel::skills::Settings::default();
     let mut rules = Rules::default();
@@ -335,7 +339,6 @@ fn load() -> Result<Loaded, String> {
             }
             model = cfg.model.or(model);
             effort = cfg.effort.or(effort);
-            fast = cfg.fast.unwrap_or(fast);
             let at = |e: plasma_kernel::Error| format!("{}: {e}", file.display());
             if let Some(c) = cfg.cache {
                 cache.warm = c.warm.unwrap_or(cache.warm);
@@ -381,6 +384,7 @@ fn load() -> Result<Loaded, String> {
             }
             if global.as_ref() == Some(&dir) {
                 yolo = cfg.yolo.unwrap_or(false);
+                memory = cfg.memory.unwrap_or(true);
                 suggestion_preferences = cfg
                     .prompt_suggestions
                     .unwrap_or(false)
@@ -388,6 +392,11 @@ fn load() -> Result<Loaded, String> {
                 if let Some(p) = cfg.providers {
                     providers = p;
                 }
+            } else if cfg.memory.is_some() {
+                return Err(format!(
+                    "{}: memory is only allowed in ~/.plasma/config.toml",
+                    file.display()
+                ));
             } else if cfg.prompt_suggestions.is_some() {
                 return Err(format!(
                     "{}: prompt_suggestions is only allowed in ~/.plasma/config.toml",
@@ -441,12 +450,12 @@ fn load() -> Result<Loaded, String> {
         configured_providers,
         model,
         effort,
-        fast,
         cache,
         buffer,
         max_agents,
         resources,
         yolo,
+        memory,
         suggestion_preferences,
         skills,
         rules,
@@ -591,7 +600,6 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 
 # model = "anthropic/claude-sonnet-5-5"
 # effort = "high"                    # a level of your model; /effort lists them
-# fast = false                       # GPT priority tier: faster, costs more; /fast toggles a session
 
 # [cache]                             # Anthropic prompt-cache warming: idle pings that refresh the cached prefix
 # warm = false
@@ -732,14 +740,13 @@ impl Running {
     }
 }
 
-fn start(l: &Loaded, yolo: bool) -> Result<Running, String> {
+fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Running, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.providers.clone(), l.paths.creds());
     cfg.model = l.model.clone();
     if let Some(e) = &l.effort {
         cfg.effort = e.clone();
     }
-    cfg.fast = l.fast;
     cfg.cache = l.cache;
     cfg.suggestion_preferences = l.suggestion_preferences.clone();
     cfg.buffer = l.buffer;
@@ -763,6 +770,11 @@ fn start(l: &Loaded, yolo: bool) -> Result<Running, String> {
     cfg.mcp_off = l.mcp_off.clone();
     cfg.aclp = plasma_kernel::bindings::resolve(&l.aclp, |v| std::env::var(v).ok())?;
     cfg.rules.set_yolo(yolo);
+    cfg.memory = if l.memory {
+        memory
+    } else {
+        plasma_kernel::Memory::Off
+    };
     diagnostics::init();
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
     let local = plasma_server::Local::new(
@@ -785,6 +797,7 @@ fn start(l: &Loaded, yolo: bool) -> Result<Running, String> {
 async fn run(args: &[String]) -> Result<u8, String> {
     let mut launch = plasma_tui::wiring::LaunchArgs::default();
     let mut yolo = false;
+    let mut private = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -794,12 +807,20 @@ async fn run(args: &[String]) -> Result<u8, String> {
             }
             "--inline" => launch.screen = Some("inline".into()),
             "--yolo" => yolo = true,
+            "--private" => private = true,
             other => return Err(format!("unknown argument `{other}`; see plasma --help")),
         }
     }
     let l = load()?;
     launch.directory = Some(l.dir.clone());
-    let runtime = start(&l, yolo || l.yolo)?;
+    let memory = if private {
+        plasma_kernel::Memory::Off
+    } else if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        plasma_kernel::Memory::Interactive
+    } else {
+        plasma_kernel::Memory::ReadOnly
+    };
+    let runtime = start(&l, yolo || l.yolo, memory)?;
     let result = plasma_tui::run(runtime.local.client(), runtime.local.events(), launch).await;
     runtime.stop().await;
     result.map(|()| 0)
@@ -854,7 +875,7 @@ async fn login_key(provider: &str) -> Result<u8, String> {
         return Err("no key given".into());
     }
     let l = load()?;
-    let runtime = start(&l, l.yolo)?;
+    let runtime = start(&l, l.yolo, plasma_kernel::Memory::Off)?;
     let result = runtime
         .local
         .client()
@@ -1092,8 +1113,20 @@ mod config_tests {
         assert_eq!(cfg.yolo, Some(true));
         assert!(toml::from_str::<FileCfg>("reasoning = \"Not Valid!\"").is_err());
         assert!(toml::from_str::<FileCfg>("reasoning = \"high\"\neffort = \"low\"").is_err());
-        assert_eq!(toml::from_str::<FileCfg>("fast = true")?.fast, Some(true));
-        assert!(toml::from_str::<FileCfg>("fast = \"yes\"").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_fast_keys_do_not_prevent_loading_valid_configs() -> Result<(), toml::de::Error> {
+        for value in [true, false] {
+            let cfg: FileCfg = toml::from_str(&format!(
+                "model = \"openai/gpt-5\"\nfast = {value}\nreasoning = \"high\"\nyolo = true"
+            ))?;
+            assert_eq!(cfg.model.as_deref(), Some("openai/gpt-5"));
+            assert!(cfg.effort.is_some());
+            assert_eq!(cfg.yolo, Some(true));
+        }
+        assert!(toml::from_str::<FileCfg>("fats = true").is_err());
         Ok(())
     }
 

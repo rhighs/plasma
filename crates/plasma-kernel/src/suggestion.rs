@@ -83,7 +83,6 @@ impl Kernel {
                     effort: None,
                     budget: None,
                     clear: None,
-                    fast: false,
                 };
                 let mut stream = plasma_provider::stream(
                     &k.inner.http,

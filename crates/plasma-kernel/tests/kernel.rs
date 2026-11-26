@@ -210,8 +210,9 @@ struct Env {
 
 fn env() -> std::io::Result<Env> {
     let tmp = tempfile::tempdir()?;
-    let data = tmp.path().join("data");
-    let work = tmp.path().join("work");
+    let root = tmp.path().canonicalize()?;
+    let data = root.join("data");
+    let work = root.join("work");
     std::fs::create_dir_all(&work)?;
     Ok(Env {
         _tmp: tmp,
@@ -481,51 +482,62 @@ async fn a_prompt_runs_one_turn_and_counts_usage_once() -> Test {
 }
 
 #[tokio::test]
-async fn fast_sessions_send_the_priority_tier_to_gpt_models_only() -> Test {
+async fn historical_fast_metadata_survives_reopen_without_setting_a_service_tier() -> Test {
     let e = env()?;
-    let (url, bodies) = serve(vec![text("a"), text("b"), text("c")]).await?;
+    let responses = Script {
+        head: SSE_HEAD,
+        chunks: vec![
+            chunk(json!({"type": "response.output_text.delta", "delta": "first"})),
+            chunk(json!({"type": "response.completed", "response": {}})),
+        ],
+        hang: false,
+    };
+    let (url, bodies) = serve(vec![responses, text("second")]).await?;
     let mut c = cfg(&e.data, &url);
-    c.fast = true;
-    c.providers[0].models.push(Model {
-        id: "gpt-6-fake".into(),
-        ..Model::default()
-    });
-    c.model = Some("fake/gpt-6-fake".into());
+    for (id, wire) in [
+        ("gpt-6-responses", Wire::OpenaiResponses),
+        ("gpt-6-chat", Wire::OpenaiChat),
+    ] {
+        c.providers[0].models.push(Model {
+            id: id.into(),
+            wire: Some(wire),
+            ..Model::default()
+        });
+    }
+    c.model = Some("fake/gpt-6-responses".into());
     let (k, sid, _) = open(&e, c.clone()).await?;
+    let metadata = json!({ "fast": true, "custom": { "label": "kept" } });
+    k.set_metadata(&sid, metadata.clone()).await?;
+    k.shutdown().await;
+    drop(k);
+
+    let k = Kernel::open(&e.data, c)?;
+    let mut rx = k.subscribe();
+    let end = turn(&k, &mut rx, &sid, "r1", "hi").await?;
+    assert_eq!(end.data["reason"], "stop");
+    k.set_model(&sid, "fake/gpt-6-chat").await?;
+    let end = turn(&k, &mut rx, &sid, "r2", "again").await?;
+    assert_eq!(end.data["reason"], "stop");
+    {
+        let b = bodies.lock().map_err(|_| "poisoned")?;
+        let [responses, chat] = b.as_slice() else {
+            return Err(format!("expected two requests, got {}", b.len()).into());
+        };
+        assert_eq!(responses["model"], "gpt-6-responses");
+        assert!(responses["input"].is_array());
+        assert_eq!(chat["model"], "gpt-6-chat");
+        assert!(chat["messages"].is_array());
+        for body in [responses, chat] {
+            assert!(body.get("service_tier").is_none(), "{}", body["model"]);
+        }
+    }
     assert_eq!(
         k.reader()
             .await?
             .session(&sid)?
             .val
             .and_then(|s| s.metadata),
-        Some(json!({ "fast": true }))
-    );
-    k.shutdown().await;
-    drop(k);
-    let k = Kernel::open(
-        &e.data,
-        Config {
-            fast: false,
-            ..c.clone()
-        },
-    )?;
-    let mut rx = k.subscribe();
-    turn(&k, &mut rx, &sid, "r1", "hi").await?;
-    k.set_metadata(&sid, json!({ "fast": false })).await?;
-    k.shutdown().await;
-    drop(k);
-    let k = Kernel::open(&e.data, c)?;
-    let mut rx = k.subscribe();
-    turn(&k, &mut rx, &sid, "r2", "again").await?;
-    k.set_metadata(&sid, json!({ "fast": true })).await?;
-    k.set_model(&sid, "fake/m1").await?;
-    turn(&k, &mut rx, &sid, "r3", "third").await?;
-    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    assert_eq!(b[0]["service_tier"], "priority");
-    assert!(b[1].get("service_tier").is_none(), "an explicit off wins");
-    assert!(
-        b[2].get("service_tier").is_none(),
-        "a non-gpt model never gets it"
+        Some(metadata)
     );
     k.shutdown().await;
     Ok(())
@@ -3785,11 +3797,17 @@ const SIG: &str = "EqQBCkgIARABGAIiQL3m5yWb3r0dQ9mGJ0x3Jx0Qv7oAq1k0n5p8wQyZ8k1d2
 
 fn workspace(e: &Env) -> std::io::Result<()> {
     std::fs::create_dir_all(e.work.join("src"))?;
-    std::fs::create_dir_all(e.work.join(".git"))?;
-    std::fs::write(
-        e.work.join("AGENTS.md"),
-        "Run `cargo test` before you report.\n",
-    )?;
+    std::fs::create_dir_all(e.work.join(".git/objects"))?;
+    std::fs::create_dir_all(e.work.join(".git/refs"))?;
+    std::fs::write(e.work.join(".git/HEAD"), "ref: refs/heads/main\n")?;
+    #[cfg(unix)]
+    let rules = e.work.join("AGENTS.md");
+    #[cfg(not(unix))]
+    let rules = {
+        std::fs::create_dir(e.work.join(".plasma"))?;
+        e.work.join(".plasma/APPEND.md")
+    };
+    std::fs::write(rules, "Run `cargo test` before you report.\n")?;
     std::fs::write(e.work.join("src/lib.rs"), LIB_RS)
 }
 
@@ -4087,7 +4105,20 @@ async fn cache_marks_and_the_system_prompt_stay_stable_across_a_four_step_turn()
     assert_eq!(b.iter().map(marked).collect::<Vec<_>>(), [1, 2, 2, 2, 2]);
     let system = b[0]["system"][0]["text"].as_str().unwrap_or_default();
     assert!(b.iter().all(|x| x["system"][0]["text"] == system));
+    #[cfg(unix)]
     assert!(system.contains("\n\n# AGENTS.md\n"), "{system}");
+    #[cfg(not(unix))]
+    assert!(
+        system.contains(&format!(
+            "\n\n# {}\n",
+            Path::new(".plasma").join("APPEND.md").display()
+        )),
+        "{system}"
+    );
+    assert!(
+        system.contains("Run `cargo test` before you report."),
+        "{system}"
+    );
     k.shutdown().await;
     Ok(())
 }
@@ -6922,5 +6953,139 @@ async fn a_sleep_that_polls_a_task_log_is_refused_with_the_wait_hint() -> Test {
     assert_eq!(out[0].0, "error");
     assert!(out[0].1.contains("wait"), "{}", out[0].1);
     k.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn memory_checkout(dir: &Path) -> std::io::Result<()> {
+    let git = dir.join(".git");
+    std::fs::create_dir_all(git.join("objects"))?;
+    std::fs::create_dir_all(git.join("refs"))?;
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n")
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn memory_lists_and_reads_the_current_checkout_from_a_subdirectory() -> Test {
+    use plasma_store::local_memory::LocalMemory;
+
+    let e = env()?;
+    memory_checkout(&e.work)?;
+    let sub = e.work.join("src");
+    std::fs::create_dir(&sub)?;
+    let (url, bodies) = serve(vec![
+        tool("list", "memory", json!({"action":"list"})),
+        tool("read", "memory", json!({"action":"read","id":"build"})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    LocalMemory::new(&e.data.canonicalize()?, &e.work)?.remember("build", "fixture note")?;
+    k.move_to(&sid, "src").await?;
+    turn(&k, &mut rx, &sid, "r1", "read the build note").await?;
+    let b = bodies_of(&bodies)?;
+    assert!(
+        b[0]["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|t| t["function"]["name"] == "memory"))
+    );
+    assert!(b[1]["messages"].to_string().contains("build"));
+    assert!(!b[1]["messages"].to_string().contains("fixture note"));
+    assert!(b[2]["messages"].to_string().contains("fixture note"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn memory_recall_injects_ids_only_respects_off_and_recovers_from_bad_store() -> Test {
+    use plasma_store::local_memory::LocalMemory;
+
+    let e = env()?;
+    memory_checkout(&e.work)?;
+    std::fs::create_dir_all(&e.data)?;
+    LocalMemory::new(&e.data.canonicalize()?, &e.work)?.remember("deploy", "secret body")?;
+
+    // Populated store: turn receives ID index without note body.
+    let (url, bodies) = serve(vec![text("ok"), text("ok2")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "m1", "hi").await?;
+    let b = bodies_of(&bodies)?;
+    let msgs = b[0]["messages"].to_string();
+    assert!(msgs.contains("Checkout memory reference"));
+    assert!(msgs.contains("deploy"));
+    assert!(!msgs.contains("secret body"));
+    k.shutdown().await;
+
+    // Memory::Off hides tool and disables recall.
+    let (url_off, bodies_off) = serve(vec![text("off")]).await?;
+    let mut c_off = cfg(&e.data, &url_off);
+    c_off.memory = plasma_kernel::Memory::Off;
+    let (k, sid, mut rx) = open(&e, c_off).await?;
+    turn(&k, &mut rx, &sid, "m2", "hi").await?;
+    let b_off = bodies_of(&bodies_off)?;
+    assert!(
+        !b_off[0]["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|t| t["function"]["name"] == "memory"))
+    );
+    assert!(
+        !b_off[0]["messages"]
+            .to_string()
+            .contains("Checkout memory reference")
+    );
+    k.shutdown().await;
+
+    // Unavailable store (symlink at memory dir) does not block the turn.
+    let mem_dir = e.data.join("memory");
+    std::fs::remove_dir_all(&mem_dir)?;
+    std::os::unix::fs::symlink(e._tmp.path().join("outside"), &mem_dir)?;
+    let (url_err, bodies_err) = serve(vec![text("still works")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url_err)).await?;
+    turn(&k, &mut rx, &sid, "m3", "hi").await?;
+    let b_err = bodies_of(&bodies_err)?;
+    let msgs_err = b_err[0]["messages"].to_string();
+    assert!(msgs_err.contains("Checkout memory is unavailable"));
+    assert!(!msgs_err.contains("secret body"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn memory_mutations_require_question_approval_even_under_yolo_and_persist() -> Test {
+    use plasma_store::local_memory::LocalMemory;
+
+    let e = env()?;
+    memory_checkout(&e.work)?;
+    let (url, _) = serve(vec![
+        tool(
+            "save",
+            "memory",
+            json!({"action":"remember","id":"conventions","markdown":"# Use rg"}),
+        ),
+        text("saved"),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.memory = plasma_kernel::Memory::Interactive;
+    c.rules.set_yolo(true);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "save1", "remember conventions").await?;
+
+    // Even with yolo=true, memory mutation must block on a Question event.
+    until_in(&mut rx, &sid, kind::REQUEST_OPENED).await?;
+    let qs = k.questions().await?;
+    assert_eq!(qs.len(), 1);
+    let asked = &qs[0].question;
+    assert!(asked.blocking);
+    k.answer_question(&asked.id, &json!({ "q0": "Approve this change once" }))
+        .await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    k.shutdown().await;
+
+    // Persists across Kernel::open restart.
+    let store = LocalMemory::new(&e.data.canonicalize()?, &e.work)?;
+    assert_eq!(store.read("conventions")?.as_deref(), Some("# Use rg"));
     Ok(())
 }

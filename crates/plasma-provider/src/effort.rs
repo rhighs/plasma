@@ -633,7 +633,6 @@ mod tests {
 
     fn body(c: &Provider, model: &str, want: &str) -> Value {
         let mut req = ModelRequest {
-            fast: false,
             model: model.into(),
             system: None,
             messages: Vec::new(),

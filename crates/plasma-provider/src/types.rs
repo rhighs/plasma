@@ -19,7 +19,6 @@ pub struct ModelRequest {
     /// Server-side clearing of old tool results, sent only by the Anthropic
     /// wire; the caller clears history itself for the others.
     pub clear: Option<Clear>,
-    pub fast: bool,
 }
 
 /// How an OpenAI-compatible chat provider spells its reasoning and output cap.

@@ -341,9 +341,7 @@ fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
                 .map(|row| row.id);
             match (setting, id.as_deref()) {
                 (Some(setting), _) => change_setting(state, setting, delta.signum()),
-                (None, Some(id @ ("info:fast" | "info:reasoning here"))) => {
-                    session_setting(state, id)
-                }
+                (None, Some(id @ "info:reasoning here")) => session_setting(state, id),
                 (None, Some(id)) if id.starts_with("skill:") => session_setting(state, id),
                 (None, Some("compact:at")) => {
                     let cur = state.location.config.compaction.and_then(|c| c.at);
@@ -455,7 +453,6 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
     match id {
         "info:model" => slash::run_named(state, "models"),
         "info:effort" => slash::run_named(state, "effort"),
-        "info:fast" => slash::run_named(state, "fast"),
         "info:reasoning here" => {
             if let Some(session_id) = state.active_session.clone() {
                 state.overlays.toggle_reasoning(&session_id);

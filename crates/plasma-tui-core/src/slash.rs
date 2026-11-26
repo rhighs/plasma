@@ -125,7 +125,6 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             .map(|session_id| vec![Effect::FetchDiff { session_id }])
             .unwrap_or_default(),
         "effort" => effort(state, arguments),
-        "fast" => fast(state, arguments),
         "cd" => change_directory(state, arguments),
         _ => Vec::new(),
     }
@@ -297,7 +296,6 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
             .iter()
             .map(|s| (s.name.clone(), s.description.clone()))
             .collect(),
-        "fast" => fixed(&[("on", ""), ("off", "")]),
         "review" => fixed(&[("commit", ""), ("branch", ""), ("pr", "")]),
         "goal" => fixed(&[("status", ""), ("clear", ""), ("pause", ""), ("resume", "")]),
         "mcp" => fixed(&[
@@ -531,51 +529,6 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
         model: None,
         effort: Some(variant),
     })]
-}
-
-/// `/fast` toggles the session's fast mode; `on` and `off` set it.
-fn fast(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    let Some(session_id) = session(state, "fast") else {
-        return Vec::new();
-    };
-    let metadata = state
-        .sessions
-        .get(&session_id)
-        .and_then(|summary| summary.metadata.clone());
-    let current = metadata
-        .as_ref()
-        .and_then(|metadata| metadata.get("fast"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    let on = match arguments.to_lowercase().as_str() {
-        "" => !current,
-        "on" => true,
-        "off" => false,
-        other => {
-            warn(state, &format!("/fast takes on or off, not {other}"));
-            return Vec::new();
-        }
-    };
-    let mut next = match metadata {
-        Some(serde_json::Value::Object(map)) => map,
-        _ => serde_json::Map::new(),
-    };
-    next.insert("fast".to_string(), serde_json::Value::Bool(on));
-    let next = serde_json::Value::Object(next);
-    state.sessions.set_metadata(&session_id, next.clone());
-    tell(
-        state,
-        if on {
-            "fast on: GPT models use the priority tier, which is faster and costs more"
-        } else {
-            "fast off"
-        },
-    );
-    vec![Effect::UpdateSession {
-        session_id,
-        title: None,
-        metadata: Some(next),
-    }]
 }
 
 /// `/cd <directory>` moves the session; the server resolves the directory

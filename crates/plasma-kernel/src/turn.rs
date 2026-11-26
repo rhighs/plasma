@@ -765,6 +765,37 @@ impl Kernel {
         Ok(())
     }
 
+    async fn memory_note(&self, sid: &str, turn_id: &str, dir: &str) -> Result<()> {
+        #[cfg(unix)]
+        let note = crate::memory::recall_note(self, Path::new(dir));
+        #[cfg(not(unix))]
+        let note: Option<String> = None;
+        let Some(text) = note else {
+            return Ok(());
+        };
+        #[cfg(unix)]
+        let changed = {
+            let mut seen = self
+                .inner
+                .memory_seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if seen.get(sid).is_some_and(|prev| prev == &text) {
+                false
+            } else {
+                seen.insert(sid.to_owned(), text.clone());
+                true
+            }
+        };
+        #[cfg(not(unix))]
+        let changed = false;
+        if changed {
+            self.append(synthetic_msg(sid, turn_id, "memory:0", &text))
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Tells the model which MCP tools appeared or left since this session
     /// last looked, as a synthetic message ahead of the new request; the
     /// first look in a process only records the baseline.
@@ -860,6 +891,13 @@ impl Kernel {
         if allows(session_inspect::NAME) {
             tools.push(session_inspect::spec());
         }
+        #[cfg(unix)]
+        if allows(crate::memory::NAME)
+            && self.inner.cfg.memory != crate::Memory::Off
+            && prompt::checkout_root(Path::new(&s0.directory)).is_some()
+        {
+            tools.push(crate::memory::spec(self.inner.cfg.memory));
+        }
         let models = self.skill_settings().model;
         if models && allows(skills::TOOL) {
             let idx = self.skills(Path::new(&s0.directory));
@@ -911,6 +949,7 @@ impl Kernel {
         }
         self.warm_index(Path::new(&s0.directory)).await;
         self.resources_sight(&s0.directory).await;
+        self.memory_note(sid, turn_id, &s0.directory).await?;
         let (system, tools) = self.prefix(&s0)?;
         let shown =
             std::fs::canonicalize(&s0.directory).unwrap_or_else(|_| PathBuf::from(&s0.directory));
@@ -930,7 +969,6 @@ impl Kernel {
             };
             let (messages, at) = self.history(sid, &m).await?;
             let mut req = ModelRequest {
-                fast: self.fast(&s) && m.provider.takes_fast(&m.id),
                 model: m.id.clone(),
                 system: Some(system.clone()),
                 messages,
@@ -1377,6 +1415,10 @@ impl Kernel {
         let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
         let part_id = part_id.as_str();
         let input = owner.call.arguments.clone();
+        #[cfg(unix)]
+        if name == crate::memory::NAME {
+            return crate::memory::run(self, sid, ctx, input).await;
+        }
         if name == session_resume::NAME {
             return self
                 .session_resume_tool(sid, part_id.trim_start_matches("tool:"), &input, ctx)

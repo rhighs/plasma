@@ -171,7 +171,6 @@ impl Kernel {
                 async {
                     let (system, tools) = self.prefix(&s)?;
                     let mut req = ModelRequest {
-                        fast: false,
                         model: m.id.clone(),
                         system: Some(system),
                         messages: Vec::new(),
@@ -230,7 +229,6 @@ impl Kernel {
             vec![Part::Text(PROMPT.to_owned())],
         );
         let req = ModelRequest {
-            fast: false,
             messages,
             ..req.clone()
         };

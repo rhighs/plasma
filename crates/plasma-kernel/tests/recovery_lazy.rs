@@ -218,12 +218,19 @@ async fn kernel_open_loads_zero_completed_idle_session_logs() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() -> Test {
+#[test]
+fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() -> Test {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
     let dir = TempDir::new()?;
     let db = dir.path().join("store");
-    let k = Kernel::open(&db, cfg(&dir))?;
-    k.shutdown().await;
+    let open = || {
+        let _guard = runtime.enter();
+        Kernel::open(&db, cfg(&dir))
+    };
+    let k = open()?;
+    runtime.block_on(k.shutdown());
     drop(k);
 
     let workdir = dir.path().display().to_string();
@@ -372,11 +379,9 @@ async fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_o
     ])?;
     drop(store);
 
-    // Note: in a single-threaded tokio test runtime, spawned jobs do not run until
-    // we yield or await; checking loaded_sessions_count immediately after Kernel::open
-    // measures ONLY what recovery itself loaded.
-    let recovered = Kernel::open(&db, cfg(&dir))?;
-    let reader = recovered.reader().await?;
+    // Read from the store without driving queued retry jobs on the current-thread runtime.
+    let recovered = open()?;
+    let reader = runtime.handle().block_on(recovered.reader())?;
     assert_eq!(reader.sessions()?.val.len(), 64);
     assert_eq!(reader.loaded_sessions_count(), 4);
 
@@ -402,7 +407,7 @@ async fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_o
     );
 
     // Verify open shell task was cancelled.
-    let tasks = recovered.tasks(open_task_sid).await?;
+    let tasks = runtime.handle().block_on(recovered.tasks(open_task_sid))?;
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].status, "cancelled");
 
@@ -418,14 +423,14 @@ async fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_o
     assert!(recovered.running(queued_sid) || reader.recovery()?[queued_sid].has_pending_queue);
 
     // Reopening again after recovery has settled should not load completed idle sessions.
-    recovered.shutdown().await;
+    runtime.block_on(recovered.shutdown());
     drop(recovered);
 
-    let third = Kernel::open(&db, cfg(&dir))?;
-    let reader3 = third.reader().await?;
+    let third = open()?;
+    let reader3 = runtime.handle().block_on(third.reader())?;
     // open_task_sid and unnotified_sid are now settled & idle; only running_sid (last_turn_restarted)
     // and queued_sid (has_pending_queue) remain candidates.
     assert_eq!(reader3.loaded_sessions_count(), 2);
-    third.shutdown().await;
+    runtime.block_on(third.shutdown());
     Ok(())
 }

@@ -19,19 +19,36 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use unicode_width::UnicodeWidthStr;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 /// Prose wraps at this column, like an editor ruler; code and tables do not.
-const PROSE_WIDTH: u16 = 80;
+pub(crate) const PROSE_WIDTH: u16 = 80;
 
 /// A layout width within a few columns of this keeps prose on one row per paragraph.
 pub const UNWRAPPED: u16 = 4_000;
+
+#[derive(Clone, Copy)]
+struct Widths {
+    viewport: u16,
+    prose: u16,
+}
+
+fn clean_source(text: &str) -> Cow<'_, str> {
+    if is_clean(text) {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(sanitise(text))
+    }
+}
 
 /// The frozen prefix for one streaming block.
 #[derive(Debug)]
 struct Frozen {
     /// Byte offset in the sanitised source where the frozen prefix ends.
     boundary: usize,
+    /// Content hash of `&text[..boundary]` so prefix edits invalidate the cache.
+    hash: u64,
     width: u16,
     theme: Theme,
     lines: Vec<Line<'static>>,
@@ -41,11 +58,18 @@ impl Frozen {
     fn new(width: u16, theme: Theme) -> Self {
         Self {
             boundary: 0,
+            hash: hash_str(""),
             width,
             theme,
             lines: Vec::new(),
         }
     }
+}
+
+fn hash_str(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The streaming markdown renderer.
@@ -102,45 +126,52 @@ impl Markdown {
         theme: Theme,
         visible: bool,
     ) -> Vec<Line<'static>> {
-        let text = if is_clean(text) {
-            Cow::Borrowed(text)
-        } else {
-            Cow::Owned(sanitise(text))
+        let text = clean_source(text);
+        let widths = Widths {
+            viewport: width,
+            prose: if width >= UNWRAPPED - 8 {
+                width
+            } else {
+                width.min(PROSE_WIDTH)
+            },
         };
         if closed {
             self.frozen.remove(block);
-            return self.parse(block, &text, width, theme, visible, true);
+            return self.parse(block, &text, widths, theme, visible, true);
         }
         let boundary = stable_boundary(&text);
         if boundary == 0 {
             let tail = held_tail(&text);
-            return self.parse(block, tail, width, theme, visible, false);
+            return self.parse(block, tail, widths, theme, visible, false);
         }
 
         let mut frozen = match self.frozen.remove(block) {
             Some(frozen)
                 if frozen.width == width
                     && frozen.theme == theme
-                    && frozen.boundary <= text.len()
-                    && text.is_char_boundary(frozen.boundary) =>
+                    // A newly streamed indented line can pull a paragraph back into a list.
+                    && frozen.boundary <= boundary
+                    && text.is_char_boundary(frozen.boundary)
+                    && hash_str(&text[..frozen.boundary]) == frozen.hash =>
             {
                 frozen
             }
             _ => Frozen::new(width, theme),
         };
         if boundary > frozen.boundary {
-            let segment = text[frozen.boundary..boundary].to_string();
-            let mut lines = self.parse(block, &segment, width, theme, visible, false);
+            let segment = &text[frozen.boundary..boundary];
+            let mut lines = self.parse(block, segment, widths, theme, visible, false);
             trim_trailing_blank(&mut lines);
             if !frozen.lines.is_empty() && !lines.is_empty() {
                 frozen.lines.push(Line::default());
             }
             frozen.lines.extend(lines);
             frozen.boundary = boundary;
+            frozen.hash = hash_str(&text[..boundary]);
         }
         let mut lines = frozen.lines.clone();
         let tail = held_tail(&text[frozen.boundary..]);
-        let tail_lines = self.parse(block, tail, width, theme, visible, false);
+        let tail_lines = self.parse(block, tail, widths, theme, visible, false);
         // The frozen prefix ends at a blank line, but a parse never emits a
         // leading or trailing gap, so the break the source carries between the
         // prefix and the live tail has to be put back here. Without it the tail
@@ -155,11 +186,33 @@ impl Markdown {
         lines
     }
 
-    fn parse(
+    /// Render a finished tool result without the conversation's prose ruler.
+    pub(crate) fn render_full_width(
         &mut self,
         block: &BlockId,
         text: &str,
         width: u16,
+        theme: Theme,
+    ) -> Vec<Line<'static>> {
+        self.frozen.remove(block);
+        self.parse(
+            block,
+            &clean_source(text),
+            Widths {
+                viewport: width,
+                prose: width,
+            },
+            theme,
+            true,
+            true,
+        )
+    }
+
+    fn parse(
+        &mut self,
+        block: &BlockId,
+        text: &str,
+        widths: Widths,
         theme: Theme,
         visible: bool,
         final_text: bool,
@@ -173,7 +226,8 @@ impl Markdown {
         options.insert(Options::ENABLE_GFM);
         let mut emitter = Emitter {
             theme,
-            width,
+            width: widths.viewport,
+            prose_width: widths.prose,
             block,
             highlighter: &mut self.highlighter,
             highlight: visible,
@@ -186,8 +240,9 @@ impl Markdown {
             prefix: Vec::new(),
             modifiers: Modifier::empty(),
             strong: 0,
+            heading_bold: false,
             link: None,
-            list: Vec::new(),
+            containers: Vec::new(),
             quote: 0,
             callout: None,
             quote_fresh: false,
@@ -260,23 +315,30 @@ impl Callout {
 }
 
 #[derive(Debug)]
-struct ListState {
-    ordered: bool,
-    next: u64,
+enum Container {
+    Quote,
+    List {
+        ordered: bool,
+        next: u64,
+        /// True from `Tag::Item` until the item's first content line emits its marker.
+        marker_pending: bool,
+        /// Display width of the current item's marker (used for hanging lines).
+        marker_width: usize,
+    },
 }
 
 #[derive(Debug)]
 struct TableState {
     alignments: Vec<Alignment>,
-    rows: Vec<Vec<String>>,
+    rows: Vec<Vec<Vec<Span<'static>>>>,
     header_rows: usize,
-    current: Vec<String>,
-    cell: String,
+    current: Vec<Vec<Span<'static>>>,
 }
 
 struct Emitter<'a> {
     theme: Theme,
     width: u16,
+    prose_width: u16,
     block: &'a BlockId,
     highlighter: &'a mut Highlighter,
     highlight: bool,
@@ -285,9 +347,10 @@ struct Emitter<'a> {
     prefix: Vec<Span<'static>>,
     modifiers: Modifier,
     strong: usize,
+    heading_bold: bool,
     /// The open link's URL and where its text starts in `inline`.
     link: Option<(String, usize)>,
-    list: Vec<ListState>,
+    containers: Vec<Container>,
     quote: usize,
     callout: Option<Callout>,
     /// The outermost quote has started and nothing in it was emitted yet.
@@ -310,62 +373,86 @@ impl Emitter<'_> {
                     code.push_str(&text);
                     return;
                 }
-                if let Some(table) = &mut self.table {
-                    table.cell.push_str(&text);
-                    return;
-                }
                 self.push_text(&text);
             }
             Event::Code(text) => {
-                if let Some(table) = &mut self.table {
-                    table.cell.push_str(&text);
-                    return;
-                }
                 let style = self
                     .theme
                     .style(TextRole::InlineCode)
                     .add_modifier(self.inline_modifiers());
-                self.inline.push(Span::styled(sanitise(&text), style));
+                let clean = if is_clean(&text) {
+                    text.into_string()
+                } else {
+                    sanitise(&text)
+                };
+                self.inline.push(Span::styled(clean, style));
             }
             Event::SoftBreak => {
-                if self.table.is_none() {
-                    self.inline.push(Span::raw(" ".to_string()));
-                }
+                self.inline.push(Span::raw(" ".to_string()));
             }
             Event::HardBreak => {
-                if self.table.is_none() {
+                if self.table.is_some() {
+                    self.inline.push(Span::raw("\n".to_string()));
+                } else {
                     self.flush();
+                    self.prefix = self.build_prefix(false);
                 }
             }
             Event::Rule => {
                 self.flush();
                 self.raw.push(Raw::Rule);
-                self.raw.push(Raw::Blank);
+                self.push_gap();
             }
             Event::TaskListMarker(checked) => {
-                let indent = "  ".repeat(self.list.len().saturating_sub(1));
                 let role = if checked {
                     TextRole::Done
                 } else {
                     TextRole::Faint
                 };
-                let mark = Span::styled(
-                    format!("{indent}{} ", self.theme.checkbox(checked)),
-                    self.theme.style(role),
-                );
-                match self.prefix.first_mut() {
-                    Some(first) if !self.list.is_empty() => *first = mark,
-                    _ => self.prefix = vec![mark],
+                let glyph = format!("{} ", self.theme.checkbox(checked));
+                let width = measure(&glyph);
+                if let Some(Container::List { marker_width, .. }) = self
+                    .containers
+                    .iter_mut()
+                    .rev()
+                    .find(|c| matches!(c, Container::List { .. }))
+                {
+                    *marker_width = width;
+                }
+                let mark = Span::styled(glyph, self.theme.style(role));
+                if self.has_list()
+                    && let Some(last) = self.prefix.last_mut()
+                {
+                    *last = mark;
+                } else {
+                    self.prefix.push(mark);
                 }
             }
             Event::InlineMath(text) | Event::DisplayMath(text) => {
-                if let Some(table) = &mut self.table {
-                    table.cell.push_str(&text);
-                    return;
-                }
                 self.push_text(&text);
             }
-            Event::Html(_) | Event::InlineHtml(_) => {}
+            Event::InlineHtml(raw) => {
+                if is_html_break(&raw) {
+                    if self.table.is_some() {
+                        self.inline.push(Span::raw("\n".to_string()));
+                    } else {
+                        self.flush();
+                        self.prefix = self.build_prefix(false);
+                    }
+                } else if is_literal_angle_token(&raw) {
+                    self.push_text(&raw);
+                }
+            }
+            Event::Html(raw) => {
+                if is_html_break(&raw) {
+                    if self.table.is_some() {
+                        self.inline.push(Span::raw("\n".to_string()));
+                    } else {
+                        self.flush();
+                        self.prefix = self.build_prefix(false);
+                    }
+                }
+            }
             Event::FootnoteReference(label) => {
                 self.push_text(&format!("[{label}]"));
             }
@@ -373,37 +460,109 @@ impl Emitter<'_> {
     }
 
     fn inline_modifiers(&self) -> Modifier {
-        if self.strong > 0 {
-            self.modifiers | Modifier::BOLD
-        } else {
-            self.modifiers
+        let mut mods = self.modifiers;
+        if self.strong > 0 || self.heading_bold {
+            mods |= Modifier::BOLD;
         }
+        mods
+    }
+
+    fn has_list(&self) -> bool {
+        self.containers
+            .iter()
+            .any(|c| matches!(c, Container::List { .. }))
+    }
+
+    fn build_prefix(&self, emit_marker: bool) -> Vec<Span<'static>> {
+        let last_list = self
+            .containers
+            .iter()
+            .rposition(|c| matches!(c, Container::List { .. }));
+        let mut spans = Vec::new();
+        let mut quote_depth = 0usize;
+        for (index, container) in self.containers.iter().enumerate() {
+            match container {
+                Container::Quote => {
+                    spans.push(self.bar(quote_depth == 0));
+                    quote_depth += 1;
+                }
+                Container::List {
+                    ordered,
+                    next,
+                    marker_pending,
+                    marker_width,
+                } => {
+                    if emit_marker && *marker_pending && last_list == Some(index) {
+                        let marker = if *ordered {
+                            format!("{next}. ")
+                        } else {
+                            format!("{} ", self.theme.bullet())
+                        };
+                        spans.push(Span::styled(marker, self.theme.style(TextRole::Faint)));
+                    } else {
+                        spans.push(Span::raw(" ".repeat(*marker_width)));
+                    }
+                }
+            }
+        }
+        spans
+    }
+
+    fn consume_list_markers(&mut self) {
+        for container in &mut self.containers {
+            if let Container::List { marker_pending, .. } = container {
+                *marker_pending = false;
+            }
+        }
+    }
+
+    fn push_gap(&mut self) {
+        match self.callout {
+            Some(callout) if self.quote > 0 => self.raw.push(Raw::CalloutGap(callout)),
+            _ => self.raw.push(Raw::Blank),
+        }
+    }
+
+    fn wrap_fixed_block(&mut self, lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
+        if self.containers.is_empty() {
+            return lines;
+        }
+        let lead = self.build_prefix(true);
+        self.consume_list_markers();
+        let hang = self.build_prefix(false);
+        lines
+            .into_iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let mut spans = if index == 0 {
+                    lead.clone()
+                } else {
+                    hang.clone()
+                };
+                spans.extend(line.spans);
+                Line::from(spans).style(line.style)
+            })
+            .collect()
+    }
+
+    fn container_prefix_width(&self) -> u16 {
+        let cols: usize = self
+            .build_prefix(false)
+            .iter()
+            .map(|span| measure(span.content.as_ref()))
+            .sum();
+        u16::try_from(cols).unwrap_or(u16::MAX)
     }
 
     fn start(&mut self, tag: Tag<'_>, range: &std::ops::Range<usize>) {
         match tag {
             Tag::Paragraph => {
-                self.prefix.clear();
-                if self.quote > 0 {
-                    self.prefix.push(self.bar());
-                }
-                if let Some(item) = self.list.last() {
-                    let marker = if item.ordered {
-                        format!("{}{}. ", "  ".repeat(self.list.len() - 1), item.next)
-                    } else {
-                        format!(
-                            "{}{} ",
-                            "  ".repeat(self.list.len() - 1),
-                            self.theme.bullet()
-                        )
-                    };
-                    self.prefix
-                        .insert(0, Span::styled(marker, self.theme.style(TextRole::Faint)));
-                }
+                self.prefix = self.build_prefix(true);
             }
             Tag::Heading { .. } => {
-                self.prefix.clear();
-                self.modifiers.insert(Modifier::BOLD);
+                self.flush();
+                self.prefix = self.build_prefix(true);
+                self.heading_bold = true;
             }
             Tag::BlockQuote(kind) => {
                 self.flush();
@@ -415,8 +574,10 @@ impl Emitter<'_> {
                     }
                 }
                 self.quote = self.quote.saturating_add(1);
+                self.containers.push(Container::Quote);
             }
             Tag::CodeBlock(kind) => {
+                self.flush();
                 self.code_indented = matches!(kind, CodeBlockKind::Indented);
                 let language = match kind {
                     CodeBlockKind::Fenced(info) => Some(info.to_string()),
@@ -427,30 +588,42 @@ impl Emitter<'_> {
             }
             Tag::List(start) => {
                 self.flush();
-                self.list.push(ListState {
-                    ordered: start.is_some(),
-                    next: start.unwrap_or(1),
+                let ordered = start.is_some();
+                let next = start.unwrap_or(1);
+                let marker_width = if ordered {
+                    measure(&format!("{next}. "))
+                } else {
+                    measure(&format!("{} ", self.theme.bullet()))
+                };
+                self.containers.push(Container::List {
+                    ordered,
+                    next,
+                    marker_pending: false,
+                    marker_width,
                 });
             }
             Tag::Item => {
                 self.flush();
-                self.prefix.clear();
-                if self.quote > 0 {
-                    self.prefix.push(self.bar());
-                }
-                if let Some(item) = self.list.last() {
-                    let marker = if item.ordered {
-                        format!("{}{}. ", "  ".repeat(self.list.len() - 1), item.next)
+                let bullet = self.theme.bullet();
+                if let Some(Container::List {
+                    ordered,
+                    next,
+                    marker_pending,
+                    marker_width,
+                }) = self
+                    .containers
+                    .iter_mut()
+                    .rev()
+                    .find(|c| matches!(c, Container::List { .. }))
+                {
+                    *marker_pending = true;
+                    *marker_width = if *ordered {
+                        measure(&format!("{next}. "))
                     } else {
-                        format!(
-                            "{}{} ",
-                            "  ".repeat(self.list.len() - 1),
-                            self.theme.bullet()
-                        )
+                        measure(&format!("{bullet} "))
                     };
-                    self.prefix
-                        .insert(0, Span::styled(marker, self.theme.style(TextRole::Faint)));
                 }
+                self.prefix = self.build_prefix(true);
             }
             Tag::Table(alignments) => {
                 self.flush();
@@ -459,7 +632,6 @@ impl Emitter<'_> {
                     rows: Vec::new(),
                     header_rows: 0,
                     current: Vec::new(),
-                    cell: String::new(),
                 });
             }
             Tag::TableHead => {
@@ -473,9 +645,7 @@ impl Emitter<'_> {
                 }
             }
             Tag::TableCell => {
-                if let Some(table) = &mut self.table {
-                    table.cell.clear();
-                }
+                self.inline.clear();
             }
             Tag::Emphasis => self.modifiers.insert(Modifier::ITALIC),
             Tag::Strong => self.strong += 1,
@@ -499,13 +669,13 @@ impl Emitter<'_> {
         match tag {
             TagEnd::Paragraph => {
                 self.flush();
-                match self.callout {
-                    Some(callout) if self.quote > 0 => self.raw.push(Raw::CalloutGap(callout)),
-                    _ => self.raw.push(Raw::Blank),
-                }
+                self.push_gap();
             }
             TagEnd::Heading(level) => {
-                if matches!(level, HeadingLevel::H1 | HeadingLevel::H2) {
+                if self.containers.is_empty()
+                    && matches!(level, HeadingLevel::H1 | HeadingLevel::H2)
+                {
+                    self.prefix.clear();
                     self.raw.push(Raw::Heading {
                         spans: std::mem::take(&mut self.inline),
                         heavy: level == HeadingLevel::H1,
@@ -513,11 +683,18 @@ impl Emitter<'_> {
                 } else {
                     self.flush();
                 }
-                self.modifiers = Modifier::empty();
-                self.raw.push(Raw::Blank);
+                self.heading_bold = false;
+                self.push_gap();
             }
             TagEnd::BlockQuote(_) => {
                 self.flush();
+                if let Some(pos) = self
+                    .containers
+                    .iter()
+                    .rposition(|c| matches!(c, Container::Quote))
+                {
+                    self.containers.remove(pos);
+                }
                 self.quote = self.quote.saturating_sub(1);
                 if self.quote == 0 {
                     self.quote_fresh = false;
@@ -528,7 +705,7 @@ impl Emitter<'_> {
                         self.raw.push(Raw::CalloutBottom(callout));
                     }
                 }
-                self.raw.push(Raw::Blank);
+                self.push_gap();
             }
             TagEnd::CodeBlock => {
                 if let Some((language, code)) = self.code.take() {
@@ -536,16 +713,21 @@ impl Emitter<'_> {
                         || fence_closed(&self.source[self.code_start..range.end]);
                     let code = code.strip_suffix('\n').unwrap_or(&code).to_string();
                     let source = &self.source[self.code_start..range.end];
+                    let block_width = self
+                        .width
+                        .saturating_sub(self.container_prefix_width())
+                        .max(1);
                     if language.as_deref() == Some("ui")
                         && (self.final_text
                             || source.ends_with('\n')
                             || self.source[range.end..].starts_with('\n')
                             || self.source[range.end..].starts_with("\r\n"))
                         && ui_fence_closed(source)
-                        && let Some(lines) = crate::cards::fence(&code, self.width, self.theme)
+                        && let Some(lines) = crate::cards::fence(&code, block_width, self.theme)
                     {
+                        let lines = self.wrap_fixed_block(lines);
                         self.raw.push(Raw::Fixed(lines));
-                        self.raw.push(Raw::Blank);
+                        self.push_gap();
                         return;
                     }
                     let lines = self.highlighter.highlight(
@@ -555,38 +737,56 @@ impl Emitter<'_> {
                             language: language.as_deref(),
                             text: &code,
                         },
-                        self.width.saturating_sub(2),
+                        block_width.saturating_sub(2),
                         self.theme,
                         self.highlight && closed,
                     );
-                    self.raw.push(Raw::Fixed(panel(
+                    let lines = self.wrap_fixed_block(panel(
                         lines,
                         language.as_deref(),
-                        self.width,
+                        block_width,
                         self.theme,
-                    )));
-                    self.raw.push(Raw::Blank);
+                    ));
+                    self.raw.push(Raw::Fixed(lines));
+                    self.push_gap();
                 }
             }
             TagEnd::List(_) => {
                 self.flush();
-                self.list.pop();
-                if self.list.is_empty() {
-                    self.raw.push(Raw::Blank);
+                if let Some(pos) = self
+                    .containers
+                    .iter()
+                    .rposition(|c| matches!(c, Container::List { .. }))
+                {
+                    self.containers.remove(pos);
+                }
+                if !self.has_list() {
+                    self.push_gap();
                 }
             }
             TagEnd::Item => {
                 self.flush();
-                if let Some(item) = self.list.last_mut()
-                    && item.ordered
+                if let Some(Container::List {
+                    ordered,
+                    next,
+                    marker_pending,
+                    ..
+                }) = self
+                    .containers
+                    .iter_mut()
+                    .rev()
+                    .find(|c| matches!(c, Container::List { .. }))
                 {
-                    item.next = item.next.saturating_add(1);
+                    *marker_pending = false;
+                    if *ordered {
+                        *next = next.saturating_add(1);
+                    }
                 }
             }
             TagEnd::Table => {
                 if let Some(table) = self.table.take() {
                     self.render_table(table);
-                    self.raw.push(Raw::Blank);
+                    self.push_gap();
                 }
             }
             TagEnd::TableHead => {
@@ -605,10 +805,10 @@ impl Emitter<'_> {
                 }
             }
             TagEnd::TableCell => {
+                let mut cell = std::mem::take(&mut self.inline);
+                trim_cell_spans(&mut cell);
                 if let Some(table) = &mut self.table {
-                    let cell = sanitise(table.cell.trim());
                     table.current.push(cell);
-                    table.cell.clear();
                 }
             }
             TagEnd::Emphasis => self.modifiers.remove(Modifier::ITALIC),
@@ -631,12 +831,16 @@ impl Emitter<'_> {
     }
 
     fn push_text(&mut self, text: &str) {
-        let text = sanitise(text);
+        let text = if is_clean(text) {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(sanitise(text))
+        };
         if !self.theme.links() || self.link.is_some() {
             self.push_plain(&text);
             return;
         }
-        let mut rest = text.as_str();
+        let mut rest = text.as_ref();
         while let Some(at) = [rest.find("https://"), rest.find("http://")]
             .into_iter()
             .flatten()
@@ -649,10 +853,15 @@ impl Emitter<'_> {
             let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '\'']);
             self.push_plain(before);
             if link::clickable(url) {
+                let role = if self.strong > 0 {
+                    TextRole::ProseStrong
+                } else {
+                    TextRole::Primary
+                };
                 let style = self
                     .theme
-                    .style(TextRole::Primary)
-                    .add_modifier(self.modifiers | Modifier::UNDERLINED);
+                    .style(role)
+                    .add_modifier(self.inline_modifiers() | Modifier::UNDERLINED);
                 self.inline.push(Span::styled(link::mark(url, url), style));
             } else {
                 self.push_plain(url);
@@ -690,10 +899,6 @@ impl Emitter<'_> {
         if url.is_empty() || url == "#" {
             return;
         }
-        if let Some(table) = &mut self.table {
-            table.cell.push_str(&format!(" ({url})"));
-            return;
-        }
         let start = start.min(self.inline.len());
         let text: String = self.inline[start..]
             .iter()
@@ -715,9 +920,13 @@ impl Emitter<'_> {
         ));
     }
 
-    /// The quote bar, in the callout's colour inside a callout.
-    fn bar(&self) -> Span<'static> {
-        let role = self.callout.map_or(TextRole::Faint, |callout| callout.role);
+    /// The quote bar, in the callout's colour on the outermost bar of a callout.
+    fn bar(&self, outer: bool) -> Span<'static> {
+        let role = if outer {
+            self.callout.map_or(TextRole::Faint, |callout| callout.role)
+        } else {
+            TextRole::Faint
+        };
         Span::styled(format!("{} ", self.theme.pipe()), self.theme.style(role))
     }
 
@@ -742,10 +951,8 @@ impl Emitter<'_> {
         self.callout = Some(callout);
         self.raw.push(Raw::CalloutTop(callout));
         let bar = format!("{} ", self.theme.pipe());
-        for span in &mut self.prefix {
-            if span.content == bar {
-                span.style = self.theme.style(callout.role);
-            }
+        if let Some(span) = self.prefix.iter_mut().find(|span| span.content == bar) {
+            span.style = self.theme.style(callout.role);
         }
     }
 
@@ -753,10 +960,12 @@ impl Emitter<'_> {
         if self.quote_fresh && self.quote > 0 && !self.inline.is_empty() {
             self.open_named_callout();
         }
-        if self.inline.is_empty() && self.prefix.is_empty() {
+        if self.inline.is_empty() {
+            self.prefix.clear();
             return;
         }
         let lead = std::mem::take(&mut self.prefix);
+        self.consume_list_markers();
         let bar = format!("{} ", self.theme.pipe());
         let hang = lead
             .iter()
@@ -782,31 +991,38 @@ impl Emitter<'_> {
         if columns == 0 {
             return;
         }
-        let gap = 2usize;
-        let available = usize::from(self.width.max(1));
+        let block_width = self
+            .width
+            .saturating_sub(self.container_prefix_width())
+            .max(1);
+        let available = usize::from(block_width);
+        let gap = if columns > 1 && columns * 3 + 2 * (columns - 1) > available {
+            1usize
+        } else {
+            2usize
+        };
         let mut widths: Vec<usize> = (0..columns)
             .map(|column| {
                 table
                     .rows
                     .iter()
-                    .map(|row| {
-                        row.get(column)
-                            .map_or(0, |cell| UnicodeWidthStr::width(cell.as_str()))
-                    })
+                    .map(|row| row.get(column).map_or(0, |cell| cell_width(cell)))
                     .max()
                     .unwrap_or(0)
             })
             .collect();
         let total =
             |widths: &[usize]| widths.iter().sum::<usize>() + gap * columns.saturating_sub(1);
-        while total(&widths) > available && widths.iter().any(|width| *width > 3) {
-            if let Some(widest) = widths
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, width)| **width)
-                .map(|(index, _)| index)
-            {
-                widths[widest] = widths[widest].saturating_sub(1);
+        for floor in [3usize, 1usize] {
+            while total(&widths) > available && widths.iter().any(|width| *width > floor) {
+                if let Some(widest) = widths
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, width)| **width)
+                    .map(|(index, _)| index)
+                {
+                    widths[widest] = widths[widest].saturating_sub(1);
+                }
             }
         }
         let mut lines: Vec<Line<'static>> = Vec::new();
@@ -814,15 +1030,8 @@ impl Emitter<'_> {
             let header = index < table.header_rows;
             let cells: Vec<Vec<Line<'static>>> = (0..columns)
                 .map(|column| {
-                    let text = row.get(column).map_or("", String::as_str);
-                    let style = if header {
-                        self.theme
-                            .style(TextRole::Primary)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        self.theme.style(TextRole::Primary)
-                    };
-                    wrap_cell(text, widths[column], style, self.width, self.theme)
+                    let cell_spans = row.get(column).map_or(&[][..], Vec::as_slice);
+                    wrap_cell_spans(cell_spans, widths[column], header, block_width, self.theme)
                 })
                 .collect();
             let height = cells.iter().map(Vec::len).max().unwrap_or(1);
@@ -855,7 +1064,7 @@ impl Emitter<'_> {
                         spans.push(Span::raw(" ".repeat(trail)));
                     }
                 }
-                lines.push(Line::from(spans));
+                lines.push(clip_line(Line::from(spans), block_width, self.theme));
             }
             if header && index + 1 == table.header_rows {
                 let rule = widths
@@ -863,21 +1072,19 @@ impl Emitter<'_> {
                     .map(|width| self.theme.rule(u16::try_from(*width).unwrap_or(u16::MAX)))
                     .collect::<Vec<_>>()
                     .join(&" ".repeat(gap));
-                lines.push(Line::from(Span::styled(
-                    rule,
-                    self.theme.style(TextRole::Faint),
-                )));
+                lines.push(clip_line(
+                    Line::from(Span::styled(rule, self.theme.style(TextRole::Faint))),
+                    block_width,
+                    self.theme,
+                ));
             }
         }
+        let lines = self.wrap_fixed_block(lines);
         self.raw.push(Raw::Fixed(lines));
     }
 
     fn finish(self) -> Vec<Line<'static>> {
-        let prose = if self.width >= UNWRAPPED - 8 {
-            self.width
-        } else {
-            self.width.min(PROSE_WIDTH)
-        };
+        let prose = self.prose_width;
         let mut lines: Vec<Line<'static>> = Vec::new();
         // Gaps collapse to one and never lead or trail; rows of a code panel
         // or a table are kept whole even where they are only spaces.
@@ -1057,36 +1264,229 @@ fn heading(spans: Vec<Span<'static>>, heavy: bool, width: u16, theme: Theme) -> 
     lines
 }
 
-fn wrap_cell(
-    text: &str,
+fn trim_cell_spans(spans: &mut Vec<Span<'static>>) {
+    while let Some(first) = spans.first_mut() {
+        let trimmed = first.content.trim_start_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            spans.remove(0);
+        } else {
+            if trimmed.len() != first.content.len() {
+                first.content = trimmed.to_string().into();
+            }
+            break;
+        }
+    }
+    while let Some(last) = spans.last_mut() {
+        let trimmed = last.content.trim_end_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            spans.pop();
+        } else {
+            if trimmed.len() != last.content.len() {
+                last.content = trimmed.to_string().into();
+            }
+            break;
+        }
+    }
+}
+
+fn cell_width(spans: &[Span<'static>]) -> usize {
+    let mut best = 0usize;
+    let mut current = 0usize;
+    for span in spans {
+        for (index, part) in span.content.split('\n').enumerate() {
+            if index > 0 {
+                best = best.max(current);
+                current = 0;
+            }
+            current = current.saturating_add(measure(part));
+        }
+    }
+    best.max(current)
+}
+
+fn wrap_cell_spans(
+    spans: &[Span<'static>],
     width: usize,
-    style: Style,
+    header: bool,
     total: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let width = u16::try_from(width.max(1)).unwrap_or(total.max(1));
-    let mut lines = wrap_spans(&[Span::styled(text.to_string(), style)], width);
+    let styled: Vec<Span<'static>> = if header {
+        spans
+            .iter()
+            .map(|span| {
+                Span::styled(
+                    span.content.clone(),
+                    span.style.add_modifier(Modifier::BOLD),
+                )
+            })
+            .collect()
+    } else {
+        spans.to_vec()
+    };
+    let mut lines = wrap_spans(&styled, width);
     for line in &mut lines {
         *line = clip_line(std::mem::take(line), width, theme);
     }
     lines
 }
 
+fn is_html_break(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Some(inner) = trimmed.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    let inner = inner.trim().trim_end_matches('/').trim();
+    inner.eq_ignore_ascii_case("br")
+}
+
+/// Keep non-HTML angle-bracket tokens like `<String>` or `<path>` visible in prose
+/// instead of silently dropping them as inline HTML.
+fn is_literal_angle_token(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Some(inner) = trimmed.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    if inner.is_empty() || inner.starts_with(['/', '!', '?']) {
+        return false;
+    }
+    let tag = inner
+        .split(|ch: char| ch.is_whitespace() || ch == '/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    !matches!(
+        tag.as_str(),
+        "a" | "abbr"
+            | "article"
+            | "aside"
+            | "b"
+            | "blockquote"
+            | "br"
+            | "code"
+            | "dd"
+            | "del"
+            | "details"
+            | "div"
+            | "dl"
+            | "dt"
+            | "em"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "header"
+            | "hr"
+            | "i"
+            | "img"
+            | "input"
+            | "ins"
+            | "kbd"
+            | "li"
+            | "main"
+            | "mark"
+            | "nav"
+            | "ol"
+            | "p"
+            | "picture"
+            | "pre"
+            | "q"
+            | "rp"
+            | "rt"
+            | "ruby"
+            | "s"
+            | "samp"
+            | "section"
+            | "small"
+            | "source"
+            | "span"
+            | "strong"
+            | "style"
+            | "sub"
+            | "summary"
+            | "sup"
+            | "table"
+            | "tbody"
+            | "td"
+            | "tfoot"
+            | "th"
+            | "thead"
+            | "tr"
+            | "u"
+            | "ul"
+            | "var"
+    )
+}
+
+fn strip_quote_markers(mut line: &str) -> &str {
+    loop {
+        let trimmed = line.trim_start();
+        let Some(rest) = trimmed.strip_prefix('>') else {
+            return trimmed;
+        };
+        line = rest.strip_prefix(' ').unwrap_or(rest);
+    }
+}
+
+fn parse_fence_open(trimmed: &str) -> Option<(u8, usize)> {
+    let first = *trimmed.as_bytes().first()?;
+    if first != b'`' && first != b'~' {
+        return None;
+    }
+    let count = trimmed.bytes().take_while(|byte| *byte == first).count();
+    if count < 3 {
+        return None;
+    }
+    if first == b'`' && trimmed[count..].contains('`') {
+        return None;
+    }
+    Some((first, count))
+}
+
+fn is_fence_close(trimmed: &str, ch: u8, count: usize) -> bool {
+    let run = trimmed.bytes().take_while(|byte| *byte == ch).count();
+    run >= count && trimmed[run..].trim().is_empty()
+}
+
+fn update_fence_state(fence: &mut Option<(u8, usize)>, trimmed: &str) {
+    match *fence {
+        Some((ch, count)) => {
+            if is_fence_close(trimmed, ch, count) {
+                *fence = None;
+            }
+        }
+        None => {
+            *fence = parse_fence_open(trimmed);
+        }
+    }
+}
+
 /// Whether a code block's source range ended with its closing fence.
 fn fence_closed(source: &str) -> bool {
-    source
+    let mut lines = source
         .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| {
-            let line = line.trim_start();
-            line.starts_with("```") || line.starts_with("~~~")
-        })
+        .map(strip_quote_markers)
+        .filter(|line| !line.is_empty());
+    let Some(open) = lines.next() else {
+        return false;
+    };
+    let Some((ch, count)) = parse_fence_open(open) else {
+        return false;
+    };
+    lines
+        .next_back()
+        .is_some_and(|line| is_fence_close(line, ch, count))
 }
 
 fn ui_fence_closed(source: &str) -> bool {
-    let mut lines = source.lines();
-    let Some(open) = lines.next().map(str::trim_start) else {
+    let mut lines = source.lines().map(strip_quote_markers);
+    let Some(open) = lines.next() else {
         return false;
     };
     let count = open.bytes().take_while(|byte| *byte == b'`').count();
@@ -1097,23 +1497,29 @@ fn ui_fence_closed(source: &str) -> bool {
         })
 }
 
-/// The last paragraph break that is outside a code fence.
+/// The last paragraph break outside a code fence that is not followed by an
+/// indented continuation line (such as a second paragraph inside a list item).
 fn stable_boundary(text: &str) -> usize {
-    let mut in_fence = false;
+    let mut fence = None;
     let mut last = 0usize;
     let mut offset = 0usize;
+    let mut pending = None;
     for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_end_matches(['\n', '\r']);
-        let trimmed = trimmed.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-        }
+        let content = line.trim_end_matches(['\n', '\r']);
+        update_fence_state(&mut fence, strip_quote_markers(content));
         offset = offset.saturating_add(line.len());
-        if !in_fence && trimmed.trim().is_empty() {
-            last = offset;
+        if content.trim().is_empty() {
+            if fence.is_none() {
+                pending = Some(offset);
+            }
+        } else if let Some(pos) = pending.take()
+            && !content.starts_with("  ")
+            && !content.starts_with('\t')
+        {
+            last = pos;
         }
     }
-    last
+    pending.unwrap_or(last)
 }
 
 /// Hold back a table that is still open. The tail is at most one markdown block,
@@ -1123,17 +1529,15 @@ fn held_tail(text: &str) -> &str {
     if text.is_empty() {
         return text;
     }
-    let mut in_fence = false;
+    let mut fence = None;
     let mut block_start = 0usize;
     let mut offset = 0usize;
     for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_end_matches(['\n', '\r']);
-        let trimmed = trimmed.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-        }
+        let content = line.trim_end_matches(['\n', '\r']);
+        let stripped = strip_quote_markers(content);
+        update_fence_state(&mut fence, stripped);
         offset = offset.saturating_add(line.len());
-        if !in_fence && trimmed.trim().is_empty() {
+        if fence.is_none() && content.trim().is_empty() {
             block_start = offset;
         }
     }
@@ -1142,7 +1546,7 @@ fn held_tail(text: &str) -> &str {
         .lines()
         .find(|line| !line.trim().is_empty())
         .is_some_and(|line| {
-            let line = line.trim_start();
+            let line = strip_quote_markers(line);
             line.starts_with('|') || line.matches('|').count() >= 2
         });
     if looks_like_table {

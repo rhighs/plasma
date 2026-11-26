@@ -753,7 +753,7 @@ fn the_settings_cursor_skips_titles() -> Test {
         update(&mut state, Msg::OverlayMove { delta: 1 });
     }
     let moved = text(&view(&state, 5_000.0, 100, theme()).ok_or("settings")?.lines);
-    assert!(moved.contains("› fast"), "{moved}");
+    assert!(moved.contains("› goal"), "{moved}");
     for _ in 0..3 {
         update(&mut state, Msg::OverlayMove { delta: -1 });
     }

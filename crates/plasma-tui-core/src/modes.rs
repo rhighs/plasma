@@ -24,13 +24,6 @@ impl ModeState {
 }
 
 impl AppState {
-    pub(crate) fn session_flag(&self, key: &str) -> bool {
-        self.active_session()
-            .and_then(|id| self.sessions.get(id))
-            .and_then(|summary| summary.metadata.as_ref()?.get(key)?.as_bool())
-            .unwrap_or(false)
-    }
-
     pub fn reasoning_shown(&self) -> bool {
         match self.active_session() {
             Some(id) => self.overlays.reasoning_visible(id),
@@ -57,7 +50,7 @@ impl AppState {
             )),
             None => ModeState::flag(false),
         };
-        let mut rows = vec![("fast", ModeState::flag(footer.fast)), ("goal", goal)];
+        let mut rows = vec![("goal", goal)];
         if let Some(model) = model {
             rows.push(("models", ModeState::value(model)));
         }

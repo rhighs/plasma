@@ -125,6 +125,7 @@ fn unknown_slash_names_and_absolute_paths_are_sent_as_prompts() {
         "/claer",
         "/sesions",
         "/stem new",
+        "/fast on",
         "/tmp",
         "/usr/local/bin/plasma fix this",
         "/help/file",
@@ -497,7 +498,7 @@ fn session_commands_without_a_session_say_so() {
         unsupported: Unsupported(&[]),
         ..AppState::default()
     };
-    for name in ["/compact", "/diff", "/goal status", "/fast"] {
+    for name in ["/compact", "/diff", "/goal status"] {
         assert!(submitted(&mut state, name).is_empty(), "{name}");
         assert!(
             state

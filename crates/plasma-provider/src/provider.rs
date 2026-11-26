@@ -354,20 +354,6 @@ impl Provider {
         (self.wire == Wire::Anthropic).then_some(std::time::Duration::from_secs(300))
     }
 
-    /// Whether `model` takes the priority service tier: the Responses wire,
-    /// and `gpt-*` models on a chat wire, except the open-weight gpt-oss that
-    /// other providers serve.
-    pub fn takes_fast(&self, model: &str) -> bool {
-        match self.wire_of(model) {
-            Wire::OpenaiResponses => true,
-            Wire::OpenaiChat => {
-                let id = model.rsplit('/').next().unwrap_or(model);
-                id.starts_with("gpt-") && !id.starts_with("gpt-oss")
-            }
-            Wire::Anthropic => false,
-        }
-    }
-
     /// Sets the output cap and reasoning for `req.model` at `want`, clamped
     /// to what the model takes.
     pub fn tune(&self, req: &mut ModelRequest, want: &Effort) {

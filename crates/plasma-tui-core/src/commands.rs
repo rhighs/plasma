@@ -201,12 +201,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         "pick the reasoning effort for the session's model",
     ),
     client(
-        "fast",
-        Group::Model,
-        "[on|off]",
-        "use the GPT priority tier for the session: faster, costs more; toggles without an argument",
-    ),
-    client(
         "skills",
         Group::Tools,
         "",

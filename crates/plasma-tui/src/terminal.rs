@@ -3,11 +3,9 @@
 //! survives panics and signals.
 //!
 //! Fullscreen owns the alternate screen and reports the mouse so the
-//! transcript can scroll and a click can expand a tool call. Inline mode never
-//! enables the mouse: reporting covers the whole terminal, not only the
-//! viewport, so it would take the wheel and selection from native scrollback,
-//! where committed history belongs. The viewport is the live tail anchored to
-//! the bottom row.
+//! transcript can scroll and a click can expand a tool call. Inline leaves the
+//! mouse to native scrollback except while the operator opens retained history.
+//! Reporting covers the whole terminal, not just the bottom viewport.
 
 use crate::layout::inline_height;
 use crate::link;
@@ -23,16 +21,14 @@ use ratatui::crossterm::terminal::{
     BeginSynchronizedUpdate, Clear, ClearType as CrosstermClearType, EndSynchronizedUpdate,
     disable_raw_mode, enable_raw_mode,
 };
-use ratatui::layout::{Position, Size};
+use ratatui::layout::{Position, Rect, Size};
 use ratatui::text::Line;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 
-/// Cursor-position queries and key reads share one input parser. Holding this
-/// lock keeps the input thread from consuming a `CSI 6 n` reply before the
-/// renderer sees it.
+/// Terminal queries and key reads share one input parser.
 static TERMINAL_IO: Mutex<()> = Mutex::new(());
 
 /// Serialise terminal queries with key reads.
@@ -62,6 +58,8 @@ pub const ALT_SCREEN_OFF: &str = "\x1b[?1049l";
 /// mouse selection in fullscreen mode.
 pub const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h";
 pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+const HISTORY_MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
+const HISTORY_MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
 pub const CURSOR_ON: &str = "\x1b[?25h";
 pub const CURSOR_OFF: &str = "\x1b[?25l";
 /// Clear the terminal's scrollback. Only sent when the transcript switches
@@ -87,8 +85,9 @@ pub struct Setup {
     /// The client writes the window title, so the previous one is saved on the
     /// title stack at startup and restored on every exit path.
     pub title: bool,
-    /// The alternate screen and wheel reporting are on.
+    /// The alternate screen and fullscreen mouse reporting are on.
     pub fullscreen: bool,
+    history_mouse: bool,
 }
 
 impl Setup {
@@ -99,6 +98,7 @@ impl Setup {
             focus_events: true,
             title: false,
             fullscreen: false,
+            history_mouse: false,
         }
     }
 
@@ -151,6 +151,8 @@ impl Setup {
         if self.fullscreen {
             sequence.push_str(MOUSE_OFF);
             sequence.push_str(ALT_SCREEN_OFF);
+        } else if self.history_mouse {
+            sequence.push_str(HISTORY_MOUSE_OFF);
         }
         sequence
     }
@@ -566,6 +568,8 @@ pub struct FrameBackend<W: Write> {
     batch: Batch,
     cursor_hidden: bool,
     restoring: bool,
+    frame_size: Option<Size>,
+    inline_origin: Option<Position>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -582,6 +586,8 @@ impl<W: Write> FrameBackend<W> {
             batch: Batch::Off,
             cursor_hidden: false,
             restoring: false,
+            frame_size: None,
+            inline_origin: None,
         }
     }
 
@@ -666,14 +672,14 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 
     fn append_lines(&mut self, n: u16) -> io::Result<()> {
-        self.open()?;
-        if self.batch == Batch::Open {
-            for _ in 0..n {
-                queue!(self.inner, Print("\n"))?;
-            }
+        if n == 0 || self.inline_origin.is_some() {
             return Ok(());
         }
-        self.inner.append_lines(n)
+        self.open()?;
+        for _ in 0..n {
+            queue!(self.inner, Print("\n"))?;
+        }
+        self.flush()
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
@@ -704,6 +710,9 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
+        if let Some(origin) = self.inline_origin {
+            return Ok(origin);
+        }
         self.open()?;
         // Crossterm writes CSI 6 n directly to stdout and flushes it; drain any
         // buffered output first so the query sees current terminal state.
@@ -734,7 +743,7 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 
     fn size(&self) -> io::Result<Size> {
-        self.inner.size()
+        self.frame_size.map_or_else(|| self.inner.size(), Ok)
     }
 
     fn window_size(&mut self) -> io::Result<WindowSize> {
@@ -753,8 +762,20 @@ impl<W: Write> Backend for FrameBackend<W> {
         region: std::ops::Range<u16>,
         line_count: u16,
     ) -> io::Result<()> {
+        if line_count == 0 {
+            return Ok(());
+        }
         self.open()?;
-        self.inner.scroll_region_up(region, line_count)
+        // Crossterm flushes its scroll command immediately; keep insertion
+        // in the same buffered update as the frame that commits it.
+        write!(
+            self.inner,
+            "\x1b[{};{}r\x1b[{}S\x1b[r",
+            region.start + 1,
+            region.end,
+            line_count
+        )?;
+        self.flush()
     }
 
     fn scroll_region_down(
@@ -789,106 +810,183 @@ impl TerminalSession {
     /// Raw mode is on from the moment ratatui initialises, so every later
     /// failure restores the terminal before it returns.
     pub fn start_with(kitty_keyboard: bool, title: bool, mode: ScreenMode) -> io::Result<Self> {
-        let (_, height) = ratatui::crossterm::terminal::size()?;
+        let (width, height) = ratatui::crossterm::terminal::size()?;
+        let size = Size::new(width.max(1), height.max(1));
         record_viewport(None);
         record_inserted(0);
-        let viewport = match mode {
-            ScreenMode::Fullscreen => Viewport::Fullscreen,
-            ScreenMode::Inline => {
-                // The viewport is anchored where the cursor is; starting on the
-                // bottom row keeps the prompt on the last rows of the screen.
-                let mut stdout = io::stdout();
-                stdout.write_all(bottom_row(height).as_bytes())?;
-                stdout.flush()?;
-                Viewport::Inline(inline_height(height))
-            }
-        };
         arm_restore()?;
         enable_raw_mode()?;
-        let terminal = Terminal::with_options(
-            FrameBackend::new(io::BufWriter::with_capacity(64 * 1024, io::stdout())),
-            TerminalOptions { viewport },
-        )
-        .inspect_err(|_| {
+        let terminal = Self::screen(mode, size).inspect_err(|_| {
             let _ = disable_raw_mode();
         })?;
         let setup = Setup::new(kitty_keyboard && probe_keyboard())
             .with_title(title)
             .with_fullscreen(mode == ScreenMode::Fullscreen);
         enter(setup).inspect_err(|_| restore_now(setup))?;
-        Ok(Self {
+        let mut session = Self {
             terminal,
             setup,
             mode,
             restored: false,
-        })
+        };
+        if mode == ScreenMode::Inline {
+            let rows = inline_height(size.height).saturating_sub(1);
+            session.reserve_inline_rows(size.height, rows)?;
+            record_viewport(session.viewport_top());
+        }
+        Ok(session)
     }
 
     pub fn mode(&self) -> ScreenMode {
         self.mode
     }
 
-    /// Re-anchor the inline viewport to the bottom rows after the terminal
-    /// size changed. ratatui would keep the cursor's row, which leaves the
-    /// prompt mid-screen after a resize. The caller holds [`lock_io`].
-    pub fn anchor_bottom(&mut self) -> io::Result<()> {
-        let size = self.terminal.size()?;
-        let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
-        let shrank = size.width < self.terminal.get_frame().area().width;
-        self.place_bottom(area)?;
-        // A narrower terminal makes ratatui clear and move the viewport to
-        // the top; place it once more now that the width is settled.
-        if shrank {
-            self.place_bottom(area)?;
+    fn screen(mode: ScreenMode, size: Size) -> io::Result<Screen> {
+        let mut backend = FrameBackend::new(io::BufWriter::with_capacity(64 * 1024, io::stdout()));
+        backend.frame_size = Some(size);
+        let viewport = match mode {
+            ScreenMode::Fullscreen => Viewport::Fullscreen,
+            ScreenMode::Inline => {
+                let height = inline_height(size.height);
+                // Ratatui can still insert history above this viewport, but
+                // initialization needs neither a cursor reply nor a newline.
+                backend.inline_origin = Some(Position::new(0, size.height - height));
+                Viewport::Inline(height)
+            }
+        };
+        let mut screen = Terminal::with_options(backend, TerminalOptions { viewport })?;
+        screen.backend_mut().inline_origin = None;
+        Ok(screen)
+    }
+
+    pub(crate) fn read_size(&self) -> io::Result<Size> {
+        let size = self.terminal.backend().inner.size()?;
+        Ok(Size::new(size.width.max(1), size.height.max(1)))
+    }
+
+    pub(crate) fn size_changed(&self, size: Size) -> bool {
+        self.terminal.backend().frame_size != Some(size)
+    }
+
+    fn rebuild_screen(&mut self, size: Size) -> io::Result<()> {
+        let mut next = Self::screen(self.mode, size)?;
+        let old = self.terminal.backend_mut();
+        old.restoring = true;
+        next.backend_mut().cursor_hidden = old.cursor_hidden;
+        self.terminal = next;
+        Ok(())
+    }
+
+    /// Use one PTY size for layout, history insertion and paint.
+    pub(crate) fn begin_frame(&mut self, size: Size) -> io::Result<()> {
+        if !self.size_changed(size) {
+            self.terminal.backend_mut().begin_frame();
+            return Ok(());
+        }
+        let mut old = self.terminal.get_frame().area();
+        let old_screen = self.terminal.backend().frame_size;
+        if self.mode == ScreenMode::Inline {
+            // Terminals can move screen rows into or out of scrollback before
+            // delivering the resize. Locate the parked cursor before opening
+            // the synchronized update so we erase the viewport, not history.
+            let _guard = lock_io();
+            let pos = self.terminal.backend_mut().get_cursor_position().ok();
+            old.y =
+                resolve_inline_origin(pos, old, old_screen, size, INSERTED.load(Ordering::Relaxed));
+            old.height = old.height.min(size.height - old.y);
+        }
+        self.rebuild_screen(size)?;
+        self.terminal.backend_mut().begin_frame();
+        if self.mode == ScreenMode::Fullscreen {
+            return self.terminal.backend_mut().clear();
+        }
+
+        // Clear rows individually: tmux can push an erase-to-end-of-screen
+        // into native scrollback. Scroll only if there is not enough room.
+        self.erase_inline_rows(old.y..old.bottom())?;
+        let needed = inline_height(size.height).saturating_sub(size.height - old.y);
+        self.reserve_inline_rows(size.height, needed)?;
+        record_viewport(self.viewport_top());
+        Ok(())
+    }
+
+    fn erase_inline_rows(&mut self, rows: std::ops::Range<u16>) -> io::Result<()> {
+        let backend = self.terminal.backend_mut();
+        for row in rows {
+            backend.set_cursor_position((0, row))?;
+            backend.clear_region(ClearType::CurrentLine)?;
         }
         Ok(())
     }
 
-    fn place_bottom(&mut self, area: ratatui::layout::Rect) -> io::Result<()> {
-        let viewport = self.terminal.get_frame().area();
-        self.terminal
-            .set_cursor_position((0, viewport.y + viewport.height.saturating_sub(1)))?;
-        Backend::flush(&mut self.terminal.backend_mut().inner)?;
-        let mut stdout = io::stdout();
-        stdout.write_all(bottom_row(area.height).as_bytes())?;
-        stdout.flush()?;
-        self.terminal.resize(area)
+    fn reserve_inline_rows(&mut self, bottom: u16, rows: u16) -> io::Result<()> {
+        if rows > 0 {
+            let backend = self.terminal.backend_mut();
+            backend.set_cursor_position((0, bottom - 1))?;
+            backend.append_lines(rows)?;
+        }
+        Ok(())
     }
 
     pub fn terminal_mut(&mut self) -> &mut Screen {
         &mut self.terminal
     }
 
-    /// Bracket one frame; see [`FrameBackend::begin_frame`].
-    pub fn begin_frame(&mut self) {
-        self.terminal.backend_mut().begin_frame();
-    }
-
     pub fn end_frame(&mut self) -> io::Result<()> {
-        self.terminal.backend_mut().end_frame()
+        let top = self.terminal.get_frame().area().y;
+        let backend = self.terminal.backend_mut();
+        let parked = if self.mode == ScreenMode::Inline && backend.batch == Batch::Open {
+            backend.set_cursor_position((0, top))
+        } else {
+            Ok(())
+        };
+        backend.end_frame()?;
+        parked
     }
 
     pub fn setup(&self) -> Setup {
         self.setup
     }
 
-    /// Clear the screen and the scrollback before a switch re-emits a page,
-    /// then place the inline viewport at the top again so the new page is
-    /// inserted on a clean screen. Terminals that do not implement `CSI 3 J`
-    /// keep their scrollback; the plan records the tmux/Zellij fallback as
-    /// deferred work.
-    pub fn clear_scrollback(&mut self) -> io::Result<()> {
-        if self.mode == ScreenMode::Fullscreen {
-            return self.terminal.clear();
+    /// Report clicks and wheel notches only while inline retained history is open.
+    pub(crate) fn set_history_mouse(&mut self, enabled: bool) -> io::Result<()> {
+        if self.setup.fullscreen || self.setup.history_mouse == enabled {
+            return Ok(());
         }
-        Backend::flush(&mut self.terminal.backend_mut().inner)?;
+        // Arm cleanup before enabling and keep it armed until disabling succeeds.
+        if enabled {
+            self.setup.history_mouse = true;
+            set_active(Some(self.setup));
+        }
+        let mut stdout = io::stdout();
+        let sequence = if enabled {
+            HISTORY_MOUSE_ON
+        } else {
+            HISTORY_MOUSE_OFF
+        };
+        stdout.write_all(sequence.as_bytes())?;
+        stdout.flush()?;
+        if !enabled {
+            self.setup.history_mouse = false;
+            set_active(Some(self.setup));
+        }
+        Ok(())
+    }
+
+    /// Clear the screen and scrollback before a switch re-emits a page.
+    /// Terminals without `CSI 3 J` support keep their scrollback.
+    pub fn clear_scrollback(&mut self) -> io::Result<()> {
+        let size = self.read_size()?;
+        self.rebuild_screen(size)?;
+        if self.mode == ScreenMode::Fullscreen {
+            return self.terminal.backend_mut().clear();
+        }
         let mut stdout = io::stdout();
         stdout.write_all(CLEAR_ALL.as_bytes())?;
         stdout.flush()?;
         record_inserted(0);
-        let _guard = lock_io();
-        let size = self.terminal.size()?;
-        self.place_bottom(ratatui::layout::Rect::new(0, 0, size.width, size.height))
+        record_viewport(self.viewport_top());
+        Ok(())
     }
 
     /// Write rows above the viewport, once, as committed history.
@@ -936,9 +1034,25 @@ impl TerminalSession {
     }
 }
 
-/// Move the cursor to the first column of the last row.
-fn bottom_row(height: u16) -> String {
-    format!("\x1b[{};1H", height.max(1))
+/// Choose the old inline viewport's top row on the resized terminal.
+/// When a taller terminal has committed scrollback above the old screen, a
+/// cursor reply still at or above `old_area.y` is stale from before reflow;
+/// using it would erase history rows that just moved into view.
+fn resolve_inline_origin(
+    cursor: Option<Position>,
+    old_area: Rect,
+    old_screen: Option<Size>,
+    new_size: Size,
+    inserted: u32,
+) -> u16 {
+    let grew_with_scrollback = old_screen
+        .is_some_and(|prev| new_size.height > prev.height && inserted > u32::from(old_area.y));
+    cursor
+        .filter(|pos| pos.y < new_size.height && !(grew_with_scrollback && pos.y <= old_area.y))
+        .map_or_else(
+            || new_size.height.saturating_sub(old_area.height),
+            |pos| pos.y,
+        )
 }
 
 impl Drop for TerminalSession {
@@ -1065,6 +1179,59 @@ mod tests {
         assert_eq!(
             bounded_command_stdout(fast, Duration::from_millis(500)),
             "RGB,hyperlinks"
+        );
+    }
+
+    #[test]
+    fn resolve_inline_origin_rejects_stale_cursor_when_growing_with_scrollback() {
+        use ratatui::layout::{Position, Rect, Size};
+        let old_area = Rect::new(0, 20, 60, 10);
+        let old_screen = Some(Size::new(60, 30));
+        let new_size = Size::new(110, 55);
+
+        // Stale cursor reply from before tmux/terminal pulled scrollback down.
+        assert_eq!(
+            super::resolve_inline_origin(
+                Some(Position::new(0, 20)),
+                old_area,
+                old_screen,
+                new_size,
+                70
+            ),
+            45
+        );
+        // Valid post-reflow cursor reply is accepted.
+        assert_eq!(
+            super::resolve_inline_origin(
+                Some(Position::new(0, 45)),
+                old_area,
+                old_screen,
+                new_size,
+                70
+            ),
+            45
+        );
+        // Without scrollback above the viewport, a grow keeps the viewport at old_area.y.
+        assert_eq!(
+            super::resolve_inline_origin(
+                Some(Position::new(0, 20)),
+                old_area,
+                old_screen,
+                new_size,
+                0
+            ),
+            20
+        );
+        // Shrinking still trusts an in-bounds cursor reply.
+        assert_eq!(
+            super::resolve_inline_origin(
+                Some(Position::new(0, 2)),
+                old_area,
+                old_screen,
+                Size::new(48, 12),
+                70
+            ),
+            2
         );
     }
 }

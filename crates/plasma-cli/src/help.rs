@@ -5,6 +5,7 @@ const WIDTH: usize = 80;
 const COL: usize = 26;
 const HELP: (&str, &str) = ("-h, --help", "Print help");
 const YOLO: (&str, &str) = ("--yolo", "Approve permission asks automatically");
+const PRIVATE: (&str, &str) = ("--private", "Disable checkout memory for this launch");
 const MODEL: (&str, &str) = (
     "--model <provider>/<model>",
     "Model, optionally with #effort",
@@ -59,6 +60,7 @@ const TOP: &[(&str, Rows)] = &[
     (
         "Options",
         &[
+            PRIVATE,
             YOLO,
             ("--model <provider>/<model>", "Pick the model (run, ask)"),
             HELP,
@@ -87,6 +89,7 @@ fn page(name: &str) -> Option<Page> {
                     ("-c, --continue", "Continue the last session"),
                     ("-s, --session <id>", "Continue a specific session"),
                     ("--json", "Print every event as one JSON line"),
+                    PRIVATE,
                     YOLO,
                     HELP,
                 ],
@@ -105,6 +108,7 @@ fn page(name: &str) -> Option<Page> {
                         "--json-schema <s>",
                         "JSON or file path of a schema the reply must match",
                     ),
+                    PRIVATE,
                     YOLO,
                     HELP,
                 ],

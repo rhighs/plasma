@@ -40,7 +40,7 @@ impl Settings {
         self.screen.as_deref().and_then(ScreenMode::parse)
     }
 
-    /// Tool calls fold into one summary row per stretch of an answer.
+    /// Compact MCP and shell rows, and group tool runs in fullscreen.
     pub fn compact_tools(&self) -> bool {
         self.tools.as_deref() != Some("full")
     }

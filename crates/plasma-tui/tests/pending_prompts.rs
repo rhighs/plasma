@@ -37,8 +37,8 @@ fn text(lines: &[ratatui::text::Line<'_>]) -> String {
 #[test]
 fn pending_stack_has_two_previews_and_an_overflow_count_in_every_tier() {
     let prompts = vec![
-        pending(PendingPhase::Steer, "Keep the public API"),
         pending(PendingPhase::Queued, "Update docs"),
+        pending(PendingPhase::Steer, "Keep the public API"),
         pending(PendingPhase::Queued, "Check migrations"),
         pending(PendingPhase::Queued, "Run tests"),
     ];
@@ -52,15 +52,20 @@ fn pending_stack_has_two_previews_and_an_overflow_count_in_every_tier() {
             let theme = Theme::new(color, glyph);
             let lines = composer::pending_lines(&prompts, 90, 3, 0.0, theme);
             assert_eq!(lines.len(), 3);
-            let rendered = text(&lines);
-            assert!(rendered.contains("steer next step: Keep the public API"));
-            assert!(rendered.contains("queued next turn: Update docs"));
-            assert!(rendered.contains("+2 pending"));
-            assert!(!rendered.contains("Check migrations"));
-            assert_eq!(lines[0].spans[1].style.fg, theme.style(TextRole::Prompt).fg);
+            let mark = theme.user_mark();
+            assert_eq!(
+                text(&lines),
+                format!(
+                    "{mark} Keep the public API\n1 queued next turn: Update docs\n  +2 pending"
+                )
+            );
+            assert_eq!(lines[0].spans[0].style, theme.style(TextRole::Faint));
+            assert_eq!(lines[0].spans[1].style, theme.user_style());
             let compact = composer::pending_lines(&prompts, 45, 1, 0.0, theme);
-            assert_eq!(compact.len(), 1);
-            assert!(text(&compact).contains("4 pending"));
+            assert_eq!(
+                text(&compact),
+                format!("{mark} 4 pending: Keep the public API")
+            );
             for width in 0..45 {
                 for line in composer::pending_lines(&prompts, width, 3, 0.0, theme) {
                     assert!(line.width() <= usize::from(width));
@@ -68,6 +73,15 @@ fn pending_stack_has_two_previews_and_an_overflow_count_in_every_tier() {
             }
         }
     }
+}
+
+#[test]
+fn pending_user_row_keeps_the_attachment_count_when_the_preview_is_clipped() {
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
+    let mut prompt = pending(PendingPhase::Steer, "Keep the public API");
+    prompt.attachments = 2;
+    let lines = composer::pending_lines(&[prompt], 18, 1, 0.0, theme);
+    assert_eq!(text(&lines), "> 2 attached: Kee~");
 }
 
 #[test]
@@ -156,7 +170,7 @@ fn pending_stack_is_above_the_composer_in_the_drawn_screen()
             tail: vec![Line::from("transcript")],
             live: Some(Line::from("Working")),
             pending: composer::pending_lines(&prompts, 80, rows, 0.0, theme),
-            rule: Some(layout::titled_rule("Delivery: steer next step", 80, theme)),
+            rule: Some(layout::rule_line(80, theme)),
             prompt: vec![Line::from("draft")],
             agents: vec![Line::from("agent")],
             status: Line::from("status"),

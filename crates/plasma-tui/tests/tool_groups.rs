@@ -81,6 +81,7 @@ fn the_steps_of_one_answer_fold_to_one_summary_in_both_glyph_tiers() {
         let theme = Theme::new(ColorTier::TrueColor, glyphs);
         let mut renderer = Renderer::new(theme);
         renderer.set_compact(true);
+        renderer.set_clickable(true);
         let shown = rows(&state, &mut renderer);
         let summary = format!(
             "{} ran 2 commands, read 2 files, called endurance 2 times",
@@ -106,6 +107,7 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
     );
     let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     renderer.set_compact(true);
+    renderer.set_clickable(true);
     let shown = rows(&state, &mut renderer);
     assert!(
         shown
@@ -219,5 +221,67 @@ fn joined_runs_are_built_once_per_change_not_once_per_frame() -> Result<(), Stri
     let (grown, calls) = joined_run(&state)?;
     assert_eq!(calls, 453);
     assert!(!Arc::ptr_eq(&first, &grown));
+    Ok(())
+}
+
+#[test]
+fn compact_singletons_clip_to_one_row_and_fullscreen_clicks_restore_output() -> Result<(), String> {
+    for (name, label) in [
+        ("shell", "shell"),
+        ("bash", "shell"),
+        ("mcp__docs__get", "docs › get"),
+    ] {
+        let mut state = fixture::ready();
+        fixture::load(
+            &mut state,
+            vec![fixture::assistant(
+                "a1",
+                1_000.0,
+                1_020.0,
+                vec![fixture::tool_completed(
+                    "call_a",
+                    name,
+                    json!({"command": "界".repeat(90), "description": "界".repeat(90)}),
+                    "first output\nsecond output\nthird output\nlast output",
+                    1_000.0,
+                    1_010.0,
+                )],
+            )],
+        );
+        let blocks = state.blocks();
+        let items = transcript::sequence(&blocks, &[]);
+        for clickable in [false, true] {
+            let theme = Theme::new(ColorTier::Mono, GlyphTier::Blocks);
+            let mut renderer = Renderer::new(theme);
+            renderer.set_clickable(clickable);
+            let full_rows = renderer.measure(&items, 5_000.0, 32);
+            assert_eq!(
+                full_rows, 7,
+                "full mode keeps the wrapped header and preview for {name}"
+            );
+            renderer.set_compact(true);
+            let total = renderer.measure(&items, 5_000.0, 32);
+            let rows = renderer.rows(&items, 0..total);
+            assert_eq!(total, 1, "{name}, clickable={clickable}: {rows:?}");
+            assert!(rows[0].to_string().contains(label), "{rows:?}");
+            assert!(rows[0].to_string().ends_with(theme.overflow()), "{rows:?}");
+            assert!(plasma_tui::layout::measured(&rows[0]) <= 32, "{rows:?}");
+            if clickable {
+                let fold = renderer.targets(&items, 0..total)[0]
+                    .clone()
+                    .ok_or("the compact row is clickable")?;
+                renderer.toggle(fold.clone());
+                let open = renderer.measure(&items, 5_000.0, 32);
+                assert!(
+                    renderer
+                        .rows(&items, 0..open)
+                        .iter()
+                        .any(|row| row.to_string().contains("last output"))
+                );
+                renderer.toggle(fold);
+                assert_eq!(renderer.measure(&items, 5_000.0, 32), 1);
+            }
+        }
+    }
     Ok(())
 }

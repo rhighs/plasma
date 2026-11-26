@@ -26,7 +26,7 @@ Pass `-S ID` to every command (or `export DRIVE_SESSION=ID`; the Bash tool of an
 | `type TEXT`, `submit TEXT`, `paste TEXT\|--file F` | Literal text, text and Enter, bracketed paste (`\n` is a newline). |
 | `screen [--scrollback] [--ansi] [-n] [--full]` | The pane. `--scrollback` includes history (inline mode prints there), `--ansi` shows colours and reverse video. |
 | `wait-for REGEX [--timeout S] [--gone] [--history] [-i] [--show]` | Poll the screen; exit 2 and dump it on timeout. |
-| `resize WxH`, `mouse click\|drag\|wheel-up\|wheel-down COL ROW [--to-col C --to-row R] [-N n]` | SIGWINCH, SGR mouse events (0-based, fullscreen only). |
+| `resize WxH`, `mouse click\|drag\|wheel-up\|wheel-down COL ROW [--to-col C --to-row R] [-N n]` | SIGWINCH, SGR mouse events (0-based, fullscreen or inline retained history). |
 | `provider-log [--tail N] [--all]` | Every model request the TUI caused (message count, tools, size, directive, outcome; `client_closed` means the TUI aborted the stream) and any blocked egress. |
 | `provider release [gate] [--sticky]`, `hold [gate]`, `fail-next STATUS[:N] [--retry-after S]`, `models a,b [--delay-ms N]`, `body N`, `state`, `reload` | Live control of the replay provider and the request bodies it saw. |
 | `tui kill [--signal KILL]`, `tui close-terminal`, `tui relaunch [--continue] [--resume ID] [--inline\|--no-inline]` | Kill the TUI process, SIGHUP the pane like closing the window, start it again. |

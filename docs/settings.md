@@ -9,6 +9,7 @@ Plasma reads TOML configuration and provider tables at launch. The terminal UI r
 | `~/.local/state/plasma/state.toml` | `plasma` | `plasma` |
 | `~/.local/share/plasma/log/tui.log` | You | `plasma` |
 | `~/.local/share/plasma/store/` | `plasma` | `plasma` |
+| `~/.local/share/plasma/memory/` | `plasma` | `plasma`, after you approve a change |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` replace the `~/.config`, `~/.local/share` and `~/.local/state` bases.
 
@@ -18,7 +19,6 @@ Plasma reads TOML configuration and provider tables at launch. The terminal UI r
 model = "anthropic/claude-sonnet-5-5"   # default <provider>/<model>; PLASMA_MODEL wins
 effort = "high"                         # a level of your model (default high); /effort lists them
 prompt_suggestions = false              # opt into a separate model call after a reply
-fast = false                            # GPT priority tier for new sessions; /fast toggles one session
 
 [wording]
 register = "casual"                      # casual, neutral or formal; tone, not accuracy
@@ -60,8 +60,6 @@ delivery = "request"                    # request (blocks, may inject or deny) o
 
 `effort` is the reasoning effort of every model call. It is a label, not a fixed set: each model has its own levels (see [Providers](#providers)), and a label the model lacks is clamped to the nearest lower one it has; a model with no levels gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<provider>/<model>#<effort>`). Unknown keys are an error.
 
-`fast` asks OpenAI for the priority processing tier (`service_tier = "priority"`): lower latency at a higher price, and a ChatGPT subscription spends its usage faster. It is sent only on the Responses wire (the `chatgpt` and `openai` providers, and gateway providers with `wire = "openai-responses"`) and for `gpt-*` models on a chat-wire provider; no other model or wire gets it, and a model that lacks it just runs normally. `fast = true` makes new sessions start with it on. `/fast [on|off]` sets it for one session (stored as the session's `fast` metadata, so it survives a restart) and the status line shows `fast` while it is on. A gateway must forward `service_tier` for it to take effect; compaction summaries never use it.
-
 Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. Global rules are read at startup. Project rules and their trust status are read from each session's directory when resolving tool permissions, not inherited from the launch directory. Project rule and trust edits apply at the next permission check without restarting Plasma. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in `~/.local/share/plasma/store/`, not in this file. A session inherits the session grants of the sessions it descends from, so a subagent runs a call its parent already allowed always without asking again; grants are exact (`tool` plus subject, such as one shell command or one file path), and a call nothing in the chain covers still asks in the session that runs it.
 
 A deny or ask rule on `shell` also matches each command a line may run, not only the whole string. The line is split on `;`, `&`, `|`, newlines, parentheses and backticks.
@@ -76,6 +74,12 @@ Each part is tried whole and again with its leading `VAR=value` assignments, red
 This is a guardrail, not a sandbox. Matching is textual. A rule can match text that only looks like a command: a quoted separator still splits (`echo "ok; git push"` matches `git push*`) and after a wrapper any of the next words may be taken for the command (`timeout 5 echo git push` matches too); text that merely mentions a command after `echo`, `grep` or `git commit -m` does not. Not looked into: a string piped to a shell (`echo git push | sh`), scripts, aliases, variables and substitutions that build a command, `ssh host cmd`, a quoted subcommand (`git "push"`), and options between a command and its subcommand, so `git -C dir push` needs its own pattern such as `git * push*` next to `git push*`. A rule without a trailing `*` does not match a command with extra arguments or redirects. An allow rule still matches only the whole command, and one other than `*` asks for a chained command. A command you type yourself with `!` (or `&` for a background task) in shell mode runs on your authority: it is not checked against any rule, deny rules included.
 
 `prompt_suggestions` is off by default and can only be enabled in `~/.plasma/config.toml`. When enabled, after a successful top-level reply Plasma asks the session's model for one short next prompt. The extra call may cost money and sends recent conversation text, up to 12 snippets of actual prompts from other sessions, and the first 4 KiB of your global `~/.plasma/APPEND.md`. It does not include attachment bodies, tool results, or synthetic prompts. Press Tab on the suggestion to fill an empty draft; edit it or clear it before sending as usual. Suggestions aren't saved or replayed, and no suggestion is shown if the model declines or fails.
+
+### Checkout memory
+
+On Unix, the model can list and read notes from the current Git checkout, and each turn receives a bounded list of saved note IDs as reference context without loading note bodies. Linked worktrees have separate notes. Ask Plasma to remember or forget a note in the TUI; each change opens a confirmation, even with `--yolo`. `plasma run` and `plasma ask` can read notes but cannot change them. Plasma does not capture notes automatically.
+
+Set `memory = false` in `~/.plasma/config.toml`, or pass `--private` for one launch, to disable both reading and changing notes. `--private` only disables checkout memory; it does not disable session history. Forgetting a note does not remove its earlier appearances in a session or any backups.
 
 ### Wording
 
@@ -140,7 +144,7 @@ Launch `plasma --yolo` to bypass tool permission prompts, including access outsi
 
 ## Project settings: `.plasma/`
 
-Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` and `.git` are the ones used. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
+Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory. That root still governs trust and tool permissions, independent of how `AGENTS.md` is discovered. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
 
 A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers apply only from `~/.plasma` and from trusted layers (an ACLP server sees every prompt and tool call); deny and ask rules always apply. `plasma trust` adds the project root to `~/.plasma/trusted` (one absolute directory per line), which trusts the `.plasma/` in that directory; `plasma trust --list` prints the list.
 
@@ -151,9 +155,11 @@ A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers
 | `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
 
-The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the configured wording section, the environment block, the project root's `AGENTS.md`, every `APPEND.md` outermost first, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
+The system prompt starts with the innermost `SYSTEM.md` or the built-in prompt, then adds the configured wording and environment. On Unix it loads `~/.plasma/AGENTS.md` first, then `AGENTS.md` in each directory from the canonical Git checkout root to the session directory, outermost first. A linked worktree uses its own checkout. Outside Git, it checks only the recognized project root and the session directory, in that order. Windows skips direct `AGENTS.md` files because it lacks a safe scoped open in Plasma. Layer `APPEND.md` files still load outermost first, after any direct rules.
 
-`plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
+Each canonical `AGENTS.md` is included at most once. Symlink targets must stay in the global `.plasma/` directory, the checkout, or the directory being checked outside Git. Each candidate read is bounded to 16 KiB plus one byte to detect overflow. Only accepted, nonblank UTF-8 text counts toward the shared 16 KiB budget. Files that do not fit are skipped, not cut off. `AGENTS.md` does not grant trust or change tool permissions. For narrower rules, use `AGENTS.md` to tell the agent which files to read and when; Plasma only loads the fixed filename. Prompt files are re-read on every turn.
+
+`plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the system prompt with each loaded `AGENTS.md` identified by its path.
 
 ## ACLP servers
 
@@ -351,7 +357,7 @@ If the file or the table is missing, the client uses defaults. If it cannot be r
 | `theme.name` | Accepted and mapped to the one Console palette. Any name, including old ids such as `darkened`, `catppuccin-mocha` or `plasma-dark`, gives the same result. See [themes](themes.md). |
 | `session.thinking` | `show` (default) or `hide`: reasoning visibility the first time a session is shown. `ctrl+x t` overrides it per session. |
 | `terminal.title` | `true` sets the terminal title (`plasma` and `plasma · input needed`); terminal multiplexers such as tmux use it to rename panes and windows. Default `false`. |
-| `terminal.screen` | `inline` draws an inline viewport under the terminal's scrollback. Default `fullscreen`: the alternate screen, with a transcript that `pageup`, `pagedown` and the mouse wheel scroll, printed back to the main screen on quit. `plasma --inline` and `--fullscreen` override it for one launch, and `/mode [inline|fullscreen]` switches while running. |
+| `terminal.screen` | `inline` draws a viewport under the terminal's scrollback. At the inline prompt the wheel stays native; `pageup` opens retained history for in-app wheel scrolling, and `esc` returns to the prompt. Default `fullscreen`: the alternate screen, with a transcript that `pageup`, `pagedown` and the mouse wheel scroll, printed back to the main screen on quit. `plasma --inline` and `--fullscreen` override it for one launch, and `/mode [inline|fullscreen]` switches while running. |
 | `terminal.kitty_keyboard` | `false` never requests the Kitty keyboard protocol. Default `true`: the client requests it only when the startup probe says the terminal supports it. |
 
 The client parses `session.grouping`, `session.verbosity`, `session.markdown`, `terminal.copy` and a top-level `model`, but v1 does not act on them. All other keys from earlier clients, for example `tabs.*`, `diff.*`, `animations`, `mouse` and `leader.timeout`, are ignored.
@@ -371,7 +377,8 @@ The Rust client keeps its own state in `state.toml` (`crates/plasma-tui/src/stat
     - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `[tui]`; a `--screen` flag wins over it.
     - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
     - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).
-- **`/settings` view.** Below the three editable rows it lists the active session's state (model, effort, fast, goal, agent, whether reasoning shows here, directory, branch) and the configured model, then the keys. Those rows are read-only; `/fast`, `/effort` and `/models` change them.
+    - `tools`: `compact` (default) or `full`. Compact mode clips model shell and MCP calls in both screens and groups consecutive calls in fullscreen. See [terminal interfaces](tui-interfaces.md).
+- **`/settings` view.** Below the editable rows it lists the active session's state (model, effort, goal, agent, whether reasoning shows here, directory, branch) and the configured model, then the keys. Those rows are read-only; `/effort` and `/models` change the effort and model.
 - **Failure.** If the file is missing or unreadable, the client uses the configured settings or defaults.
 
 ## Logs

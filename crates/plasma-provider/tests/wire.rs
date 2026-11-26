@@ -41,7 +41,6 @@ fn provider(wire: Wire, base_url: &str) -> Provider {
 
 fn request() -> ModelRequest {
     ModelRequest {
-        fast: false,
         model: "m".into(),
         system: Some("be brief".into()),
         messages: vec![
@@ -877,17 +876,6 @@ async fn openai_chat_latest_models_send_their_smaller_output_limit() -> Test {
         assert_eq!(openai.spec(model).context, Some(context), "{model}");
     }
     Ok(())
-}
-
-#[test]
-fn gpt_oss_on_a_chat_wire_never_takes_the_priority_tier() {
-    let chat = provider(Wire::OpenaiChat, "http://localhost:1");
-    for model in ["gpt-oss-120b", "openai/gpt-oss-20b"] {
-        assert!(!chat.takes_fast(model), "{model}");
-    }
-    for model in ["gpt-5.5", "openai/gpt-4.1"] {
-        assert!(chat.takes_fast(model), "{model}");
-    }
 }
 
 fn said(t: &str) -> Message {

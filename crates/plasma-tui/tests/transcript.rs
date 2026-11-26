@@ -10,7 +10,9 @@ use plasma_tui::overlays::request_zone;
 use plasma_tui::sanitise::sanitise;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{self, Fold, Renderer};
-use plasma_tui_core::{BlockKind, Msg, SessionStatus, update};
+use plasma_tui_core::{
+    Block, BlockId, BlockKind, HookEffect, HookNote, Msg, SessionStatus, update,
+};
 use serde_json::json;
 use std::error::Error;
 
@@ -41,6 +43,216 @@ fn assert_no_controls(lines: &[ratatui::text::Line<'static>]) {
             }),
             "control byte reached a cell: {text:?}"
         );
+    }
+}
+
+#[test]
+fn tools_use_the_viewport_but_conversation_keeps_its_prose_width() -> Test {
+    // 110 display cells, but 165 bytes. The marker must not be clipped or
+    // moved to the next row at 140 columns.
+    let wide = format!("{} END", "界".repeat(53));
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::user("msg_u", &wide, 900.0),
+            fixture::assistant(
+                "msg_a",
+                1_000.0,
+                2_000.0,
+                vec![
+                    fixture::reasoning(&wide, 1_000.0, 1_100.0),
+                    fixture::tool_completed(
+                        "shell",
+                        "shell",
+                        json!({ "command": wide }),
+                        &wide,
+                        1_100.0,
+                        1_200.0,
+                    ),
+                    fixture::tool_completed(
+                        "mcp",
+                        "mcp__test__example",
+                        json!({}),
+                        &wide,
+                        1_200.0,
+                        1_300.0,
+                    ),
+                    fixture::tool_completed(
+                        "read",
+                        "read",
+                        json!({ "path": wide }),
+                        &wide,
+                        1_300.0,
+                        1_400.0,
+                    ),
+                    fixture::text(&wide),
+                ],
+            ),
+        ],
+    );
+    state
+        .transcript
+        .append_notice("ses_1", 2_100.0, &format!("$ {wide}"));
+    let blocks = state.blocks();
+    let mut renderer = Renderer::new(theme());
+    renderer.set_expand_all(true);
+    for block in &blocks {
+        let item = transcript::Item::Block(block);
+        let broad = renderer.render_item(item.clone(), 5_000.0, 140);
+        let narrow = renderer.render_item(item, 5_000.0, 40);
+        assert!(
+            narrow.iter().all(|line| measured(line) <= 40),
+            "{}",
+            all_text(&narrow)
+        );
+        match block.kind {
+            BlockKind::User { .. } | BlockKind::Text { .. } | BlockKind::Reasoning { .. } => {
+                assert!(broad.len() > 1);
+                assert!(broad.iter().all(|line| measured(line) <= 83));
+            }
+            BlockKind::ToolRun(_) | BlockKind::Notice { .. } => {
+                let count = if matches!(block.kind, BlockKind::ToolRun(_)) {
+                    5
+                } else {
+                    1
+                };
+                assert_eq!(
+                    all_text(&broad).matches(&wide).count(),
+                    count,
+                    "{}",
+                    all_text(&broad)
+                );
+                assert_eq!(
+                    all_text(&narrow).matches("END").count(),
+                    count,
+                    "{}",
+                    all_text(&narrow)
+                );
+            }
+            _ => {}
+        }
+    }
+
+    // In the preview, keep a single row per shell or MCP output line: wide
+    // shows the marker, narrow clips instead of adding rows.
+    let run = blocks
+        .iter()
+        .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))
+        .ok_or("no tool run")?;
+    renderer.set_expand_all(false);
+    renderer.set_compact(false);
+    let item = transcript::Item::Block(run);
+    let broad = renderer.render_item(item.clone(), 5_000.0, 140);
+    let narrow = renderer.render_item(item, 5_000.0, 40);
+    for (rows, visible) in [(&broad, true), (&narrow, false)] {
+        let previews: Vec<_> = rows
+            .iter()
+            .map(line_text)
+            .filter(|line| line.contains(theme().elbow()))
+            .collect();
+        assert_eq!(previews.len(), 2, "{previews:?}");
+        assert!(
+            previews.iter().all(|line| line.contains("END") == visible),
+            "{previews:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn expanded_tool_strips_and_subagent_results_reflow_on_resize() {
+    let text = format!("{} END", "界".repeat(53));
+    let mut task = fixture::task(
+        "child",
+        "ses_1",
+        "ses_child",
+        &text,
+        TaskStatus::Completed,
+        1_000.0,
+        2_000.0,
+    );
+    task.result = Some(format!("**{text}**"));
+    let child = transcript::SubagentBlock {
+        id: BlockId::new("child", 0),
+        name: "explore".into(),
+        task: &task,
+    };
+    let blocks = [
+        BlockKind::Skill {
+            name: "example".into(),
+            body: text.clone(),
+        },
+        BlockKind::Hook(HookNote {
+            actor: "test".into(),
+            method: "before tool".into(),
+            effect: HookEffect::Context {
+                lines: vec![text.clone(); 7],
+                bytes: 1_000,
+                truncated: true,
+            },
+        }),
+        BlockKind::TaskNote {
+            text: "task complete".into(),
+            status: TaskStatus::Completed,
+            body: text.clone(),
+        },
+        BlockKind::Injection {
+            text: "context".into(),
+            body: text.clone(),
+        },
+        BlockKind::McpFailed {
+            server: "test".into(),
+            reason: text.clone(),
+        },
+    ];
+    let blocks: Vec<_> = blocks
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| Block {
+            id: BlockId::new("strip", index),
+            kind,
+            complete: true,
+            version: 0,
+        })
+        .collect();
+    let mut renderer = Renderer::new(theme());
+    renderer.set_expand_all(true);
+    for item in blocks
+        .iter()
+        .map(transcript::Item::Block)
+        .chain([transcript::Item::Subagent(&child)])
+    {
+        let broad = renderer.render_item(item.clone(), 5_000.0, 140);
+        let narrow = renderer.render_item(item, 5_000.0, 40);
+        assert!(
+            broad.iter().any(|row| line_text(row).contains(&text)),
+            "{}",
+            all_text(&broad)
+        );
+        assert!(
+            narrow.iter().all(|line| measured(line) <= 40),
+            "{}",
+            all_text(&narrow)
+        );
+        assert!(narrow.len() > broad.len());
+        if all_text(&broad).contains("aclp(test)") {
+            assert_eq!(all_text(&broad).matches(&text).count(), 6);
+            assert!(all_text(&broad).contains("+1 more rows"));
+            assert!(all_text(&narrow).contains("/aclp recent"));
+            let hook_text = narrow
+                .iter()
+                .map(|row| {
+                    row.spans
+                        .iter()
+                        .skip(2)
+                        .map(|span| span.content.as_ref())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(hook_text.contains("never sent to the model"), "{hook_text}");
+        }
     }
 }
 
@@ -1782,6 +1994,23 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
             thinking.contains(&format!("{}{tail}", word("thinking"))),
             "{thinking}"
         );
+        let mut state = fixture::ready();
+        fixture::load(&mut state, vec![open(vec![done("t1")])]);
+        state.sessions.set_status("ses_1", SessionStatus::Running);
+        let highlight = |now| -> Option<String> {
+            plasma_tui::agents::working(&state, now, "ctrl+c", 100, theme)?
+                .spans
+                .into_iter()
+                .find(|span| {
+                    span.style
+                        .add_modifier
+                        .contains(ratatui::style::Modifier::BOLD)
+                        && !span.content.is_empty()
+                })
+                .map(|span| span.content.into_owned())
+        };
+        assert_eq!(highlight(1_360.0).as_deref(), Some("hi"));
+        assert_eq!(highlight(1_600.0).as_deref(), Some("nk"));
         let working = label(vec![done("t1"), running("t2")])?;
         assert!(working.contains(&word("working")), "{working}");
         assert!(!working.contains("cargo") && !working.contains("shell"));
@@ -2747,4 +2976,207 @@ fn a_block_that_flips_between_held_and_complete_is_not_drawn_from_the_old_cache(
     assert!(!drawn(false).contains("2222"));
     assert!(drawn(true).contains("2222"));
     assert!(!drawn(false).contains("2222"));
+}
+
+#[test]
+fn rejected_reason_wraps_cleanly_within_viewport_width() {
+    let block = std::sync::Arc::new(plasma_tui_core::Block {
+        id: plasma_tui_core::BlockId::new("msg_rej", 0),
+        kind: BlockKind::Rejected {
+            retry_id: "inp_1".into(),
+            text: "run deploy".into(),
+            reason: "This prompt was rejected because the queue is currently full and cannot accept additional submissions right now.".into(),
+        },
+        complete: true,
+        version: 1,
+    });
+    let mut renderer = Renderer::new(theme());
+    let lines = renderer.render_item(transcript::Item::Block(&block), 1_000.0, 40);
+    assert!(
+        lines.iter().all(|line| measured(line) <= 40),
+        "rejected block must wrap within width 40: {:?}",
+        lines.iter().map(line_text).collect::<Vec<_>>()
+    );
+    assert!(
+        lines.len() >= 4,
+        "long reason should wrap onto multiple lines"
+    );
+}
+
+#[test]
+fn renderer_binary_search_offsets_match_locate_span_and_rows_across_many_items() {
+    let blocks: Vec<std::sync::Arc<plasma_tui_core::Block>> = (0..60)
+        .map(|i| {
+            std::sync::Arc::new(plasma_tui_core::Block {
+                id: plasma_tui_core::BlockId::new(format!("msg_{i}"), 0),
+                kind: BlockKind::Text {
+                    text: format!("Paragraph {i} with enough words to wrap cleanly when narrow."),
+                    streaming: false,
+                },
+                complete: true,
+                version: 1,
+            })
+        })
+        .collect();
+    let items = transcript::sequence(&blocks, &[]);
+    let mut renderer = Renderer::new(theme());
+    let total = renderer.measure(&items, 1_000.0, 40);
+    let all = renderer.rows(&items, 0..total);
+    assert_eq!(all.len(), total);
+    // Slices starting on content rows and blank separator rows must match `all`.
+    for start in 0..total {
+        let end = (start + 7).min(total);
+        assert_eq!(
+            renderer.rows(&items, start..end),
+            all[start..end].to_vec(),
+            "slice {start}..{end} mismatch"
+        );
+        assert!(
+            renderer.locate(&items, start).is_some(),
+            "locate row {start}"
+        );
+    }
+    let last_span = renderer.span(&items, &blocks[59].id);
+    assert_eq!(last_span.as_ref().map(|r| r.end), Some(total));
+}
+
+#[test]
+fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
+    let mut state = fixture::ready();
+    let command = "printf ".to_string() + &"x".repeat(200);
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::assistant(
+                "a1",
+                1_000.0,
+                1_500.0,
+                vec![fixture::tool_completed(
+                    "legacy",
+                    "bash",
+                    json!({"command": command}),
+                    "cannot open input\nExit code: 101",
+                    1_000.0,
+                    1_400.0,
+                )],
+            ),
+            fixture::assistant(
+                "a2",
+                1_600.0,
+                2_000.0,
+                vec![fixture::tool_with_facts(
+                    "timeout",
+                    "shell",
+                    json!({"command": command}),
+                    true,
+                    "no response",
+                    json!({"timed_out": true}),
+                )],
+            ),
+            fixture::assistant(
+                "a3",
+                2_100.0,
+                2_200.0,
+                vec![fixture::tool_with_facts(
+                    "mcp_error",
+                    "mcp__docs__get",
+                    json!({"description": command}),
+                    true,
+                    "document not found",
+                    json!({}),
+                )],
+            ),
+        ],
+    );
+    state.screen = plasma_tui_core::ScreenMode::Inline;
+    let mut renderer = Renderer::new(theme());
+    renderer.set_compact(true);
+    let blocks = state.blocks();
+    for (block, (tag, error)) in blocks.iter().zip([
+        (Some("exit 101"), "cannot open input"),
+        (Some("timed out"), "no response"),
+        (None, "document not found"),
+    ]) {
+        let rows = renderer.render_item(transcript::Item::Block(block), 5_000.0, 32);
+        assert!(
+            tag.is_none_or(|tag| line_text(&rows[0]).contains(tag)),
+            "{rows:?}"
+        );
+        assert_eq!(
+            rows.len(),
+            2,
+            "one clipped header plus the diagnostic: {rows:?}"
+        );
+        assert!(line_text(&rows[1]).contains(error), "{rows:?}");
+    }
+    assert_eq!(blocks.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn inline_compact_commits_each_step_once_and_keeps_user_shell_output() -> Test {
+    use plasma_tui_core::{BlockId, ScreenMode};
+
+    let mut state = fixture::ready();
+    state.screen = ScreenMode::Inline;
+    let tool = |id, name, output| {
+        fixture::tool_completed(
+            id,
+            name,
+            json!({"command":"printf"}),
+            output,
+            1_000.0,
+            1_400.0,
+        )
+    };
+    let first = fixture::assistant(
+        "a1",
+        1_000.0,
+        1_500.0,
+        vec![
+            tool("c1", "shell", "model-shell-output"),
+            tool("c2", "mcp__docs__get", "mcp-output"),
+        ],
+    );
+    let second = fixture::assistant(
+        "a2",
+        1_600.0,
+        2_000.0,
+        vec![tool("shell_abc", "shell", "user-shell-output")],
+    );
+    fixture::load(&mut state, vec![first.clone(), second.clone()]);
+    let mut renderer = Renderer::new(theme());
+    renderer.set_compact(state.settings.compact_tools());
+    let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
+    let ids = plan.commit_ids();
+    assert_eq!(ids, [BlockId::new("a1", 0)]);
+    let rows = all_text(&transcript::commit_lines(&plan));
+    assert!(
+        rows.contains("shell") && rows.contains("docs › get"),
+        "{rows}"
+    );
+    assert!(
+        !rows.contains("model-shell-output") && !rows.contains("mcp-output"),
+        "{rows}"
+    );
+    assert!(all_text(&transcript::tail_lines(&plan)).contains("user-shell-output"));
+    renderer.mark_committed(&ids);
+
+    fixture::load(
+        &mut state,
+        vec![
+            first,
+            second,
+            fixture::assistant(
+                "a3",
+                2_100.0,
+                2_500.0,
+                vec![tool("c3", "shell", "another result")],
+            ),
+        ],
+    );
+    let next = renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
+    assert_eq!(next.commit_ids(), [BlockId::new("a2", 0)]);
+    assert!(all_text(&transcript::commit_lines(&next)).contains("user-shell-output"));
+    Ok(())
 }

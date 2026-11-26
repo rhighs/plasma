@@ -440,38 +440,45 @@ fn the_prompt_renders_multiline_text_a_shell_marker_and_a_selection() -> Test {
 }
 
 #[test]
-fn slash_rows_show_the_state_of_the_modes_they_switch() -> Test {
+fn slash_rows_show_the_goal_state() -> Test {
+    let mut state = ready();
+    state.composer.set_draft("/goal");
+    let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
+    let item = popup.selected_item().ok_or("an item is selected")?;
+    assert_eq!(
+        item.mode,
+        Some(ModeState {
+            text: "off".to_string(),
+            on: Some(false),
+        })
+    );
+    let mono = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
+    assert!(
+        composer::popup_lines(&popup, 90, mono)
+            .iter()
+            .any(|row| line_text(row).contains("/goal off"))
+    );
+    Ok(())
+}
+
+#[test]
+fn removed_fast_mode_is_not_offered_even_with_historical_metadata() {
     let mut state = ready();
     let mut info = fixture::session("ses_1", None, 1_000.0);
     info.metadata = Some(serde_json::json!({ "fast": true }));
     update(&mut state, Msg::SessionLoaded(Box::new(info)));
-    let mode_of = |draft: &str| {
-        let mut state = state.clone();
+
+    for draft in ["/", "/fas", "/fast"] {
         state.composer.set_draft(draft);
-        let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
-        let item = popup.selected_item().ok_or("an item is selected")?.clone();
-        let mono = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
-        let rows: Vec<String> = composer::popup_lines(&popup, 90, mono)
-            .iter()
-            .map(line_text)
-            .collect();
-        Ok::<_, Box<dyn Error>>((item.mode, rows))
-    };
-    let (fast, rows) = mode_of("/fast")?;
-    assert_eq!(
-        fast,
-        Some(ModeState {
-            text: "on".to_string(),
-            on: Some(true)
-        })
-    );
+        assert!(!values(&state).iter().any(|name| name == "fast"), "{draft}");
+    }
+    state.composer.set_draft("/fast ");
+    assert!(composer::popup(&state, 0).is_none());
     assert!(
-        rows.iter().any(|row| row.contains("/fast on")),
-        "reads without colour: {rows:?}"
+        plasma_tui_core::overlay::settings_rows(&state)
+            .iter()
+            .all(|row| row.id != "info:fast")
     );
-    let (goal_mode, _) = mode_of("/goal")?;
-    assert_eq!(goal_mode.map(|mode| mode.text), Some("off".to_string()));
-    Ok(())
 }
 
 #[test]
@@ -548,13 +555,11 @@ fn effort_arguments_list_the_model_levels() -> Test {
 #[test]
 fn fixed_value_commands_complete_and_others_do_not() {
     let mut state = ready();
-    state.composer.set_draft("/fast ");
-    assert_eq!(values(&state), vec!["on", "off"]);
     state.composer.set_draft("/review br");
     assert_eq!(values(&state), vec!["branch"]);
     state.composer.set_draft("/goal st");
     assert_eq!(values(&state), vec!["status"]);
-    for draft in ["/help ", "/cd ", "/models /x", "text /fast "] {
+    for draft in ["/help ", "/cd ", "/models /x", "text /goal "] {
         state.composer.set_draft(draft);
         assert!(composer::popup(&state, 0).is_none_or(|p| p.kind != PopupKind::Arg));
     }

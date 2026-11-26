@@ -1,8 +1,37 @@
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use plasma_kernel::prompt::{BUDGET, Env, build, estimate};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
+
+// Set HOME only in the child. Parallel tests never read or change the user's rules.
+fn isolated_home(test: &str) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    const FIXTURE: &str = "PLASMA_PROMPT_TEST_HOME";
+    if let Some(home) = std::env::var_os(FIXTURE) {
+        return Ok(Some(PathBuf::from(home).canonicalize()?));
+    }
+    let temp = tempfile::tempdir()?;
+    let output = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", test])
+        .env(FIXTURE, temp.path())
+        .env("HOME", temp.path())
+        .env("USERPROFILE", temp.path())
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(None)
+}
+
+fn git_dir(path: &Path, head: &str) -> std::io::Result<()> {
+    fs::create_dir_all(path.join("objects"))?;
+    fs::create_dir_all(path.join("refs"))?;
+    fs::write(path.join("HEAD"), head)
+}
 
 fn empty(cwd: PathBuf) -> Env {
     Env {
@@ -63,11 +92,15 @@ fn the_date_is_the_trailing_block_and_instructions_name_their_file_relative_to_c
     assert_eq!(s[..head], other[..head]);
 }
 
+#[cfg(unix)]
 #[test]
 fn project_agents_md_is_inlined_verbatim() -> Test {
+    if isolated_home("project_agents_md_is_inlined_verbatim")?.is_none() {
+        return Ok(());
+    }
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("AGENTS.md"), "Run cargo test.\n")?;
-    std::fs::create_dir(dir.path().join(".git"))?;
+    git_dir(&dir.path().join(".git"), "ref: refs/heads/main\n")?;
     let env = Env::detect(dir.path())?;
     assert!(env.git);
     assert!(
@@ -85,6 +118,9 @@ fn project_agents_md_is_inlined_verbatim() -> Test {
 
 #[test]
 fn no_project_instructions_without_agents_md() -> Test {
+    if isolated_home("no_project_instructions_without_agents_md")?.is_none() {
+        return Ok(());
+    }
     let dir = tempfile::tempdir()?;
     let env = Env::detect(dir.path())?;
     assert!(!env.git);
@@ -98,6 +134,10 @@ fn no_project_instructions_without_agents_md() -> Test {
 
 #[test]
 fn a_project_plasma_folder_overrides_and_appends_from_a_subdirectory() -> Test {
+    if isolated_home("a_project_plasma_folder_overrides_and_appends_from_a_subdirectory")?.is_none()
+    {
+        return Ok(());
+    }
     let dir = tempfile::tempdir()?;
     let sub = dir.path().join("src/deep");
     std::fs::create_dir_all(&sub)?;
@@ -114,14 +154,23 @@ fn a_project_plasma_folder_overrides_and_appends_from_a_subdirectory() -> Test {
     assert!(s.starts_with("You are a reviewer."));
     assert!(!s.contains("You are Plasma"));
     assert!(s.contains(&format!("cwd: {}", sub.display())));
-    let rules = s.find("Root rules.").ok_or("AGENTS.md missing")?;
-    let append = s.find("Answer in Italian.").ok_or("APPEND.md missing")?;
-    assert!(rules < append);
+    assert!(s.contains("Answer in Italian."));
+    #[cfg(unix)]
+    {
+        let rules = s.find("Root rules.").ok_or("AGENTS.md missing")?;
+        let append = s.find("Answer in Italian.").ok_or("APPEND.md missing")?;
+        assert!(rules < append);
+    }
     Ok(())
 }
 
 #[test]
 fn nested_plasma_layers_stack_outermost_first_and_the_innermost_system_wins() -> Test {
+    if isolated_home("nested_plasma_layers_stack_outermost_first_and_the_innermost_system_wins")?
+        .is_none()
+    {
+        return Ok(());
+    }
     let dir = tempfile::tempdir()?;
     let outer = dir.path().join("work");
     let inner = outer.join("repo");
@@ -142,6 +191,246 @@ fn nested_plasma_layers_stack_outermost_first_and_the_innermost_system_wins() ->
     let o = s.find("Outer append.").ok_or("outer APPEND.md missing")?;
     let i = s.find("Inner append.").ok_or("inner APPEND.md missing")?;
     assert!(o < i);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn agents_load_global_then_repo_to_cwd_before_append() -> Test {
+    let Some(home) = isolated_home("agents_load_global_then_repo_to_cwd_before_append")? else {
+        return Ok(());
+    };
+    let repo = home.join("parent/repo");
+    let src = repo.join("src");
+    let cwd = src.join("deep");
+    fs::create_dir_all(&cwd)?;
+    fs::create_dir(home.join(".plasma"))?;
+    git_dir(&repo.join(".git"), "ref: refs/heads/main\n")?;
+    fs::create_dir(src.join(".plasma"))?;
+    fs::write(home.join(".plasma/AGENTS.md"), "Global rules.")?;
+    fs::write(home.join(".plasma/APPEND.md"), "Global append.")?;
+    fs::write(home.join("parent/AGENTS.md"), "Above the repo.")?;
+    fs::write(repo.join("AGENTS.md"), "Repo rules.")?;
+    fs::write(src.join("AGENTS.md"), "Src rules.")?;
+    fs::write(cwd.join("AGENTS.md"), "Cwd rules.")?;
+    fs::write(src.join(".plasma/APPEND.md"), "Src append.")?;
+    fs::write(src.join(".plasma/SYSTEM.md"), "Use this system prompt.")?;
+
+    let env = Env::detect(&cwd)?;
+    assert_eq!(plasma_kernel::prompt::root(&cwd), src);
+    let instructions: Vec<_> = env
+        .instructions
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect();
+    assert_eq!(
+        instructions,
+        [
+            "Global rules.",
+            "Repo rules.",
+            "Src rules.",
+            "Cwd rules.",
+            "Global append.",
+            "Src append."
+        ]
+    );
+    let prompt = build(&env);
+    assert!(prompt.starts_with("Use this system prompt."));
+    assert!(prompt.contains("# ~/.plasma/AGENTS.md\nGlobal rules."));
+    assert!(prompt.contains("# AGENTS.md\nCwd rules."));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn nonrepo_agents_load_only_the_recognized_project_root_and_cwd() -> Test {
+    if isolated_home("nonrepo_agents_load_only_the_recognized_project_root_and_cwd")?.is_none() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let cwd = root.join("middle/nested");
+    fs::create_dir_all(&cwd)?;
+    fs::create_dir(root.join(".plasma"))?;
+    fs::write(root.join("AGENTS.md"), "Nonrepo root rules.")?;
+    fs::write(root.join("middle/AGENTS.md"), "Middle rules.")?;
+    fs::write(cwd.join("AGENTS.md"), "Nonrepo cwd rules.")?;
+    let env = Env::detect(&cwd)?;
+    let local: Vec<_> = env
+        .instructions
+        .iter()
+        .filter(|(p, _)| p.starts_with(&root))
+        .collect();
+    assert!(!env.git);
+    assert_eq!(
+        local,
+        [
+            &(root.join("AGENTS.md"), "Nonrepo root rules.".into()),
+            &(cwd.join("AGENTS.md"), "Nonrepo cwd rules.".into())
+        ]
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn canonical_agents_are_loaded_once_without_leaving_the_checkout() -> Test {
+    if isolated_home("canonical_agents_are_loaded_once_without_leaving_the_checkout")?.is_none() {
+        return Ok(());
+    }
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir()?;
+    let parent = dir.path().canonicalize()?;
+    let repo = parent.join("repo");
+    let middle = repo.join("middle");
+    let cwd = middle.join("leaf");
+    fs::create_dir_all(&cwd)?;
+    git_dir(&repo.join(".git"), "ref: refs/heads/main\n")?;
+    fs::write(repo.join("AGENTS.md"), "Shared rules.")?;
+    fs::write(parent.join("outside.md"), "Do not load.")?;
+    symlink(repo.join("AGENTS.md"), middle.join("AGENTS.md"))?;
+    symlink(parent.join("outside.md"), cwd.join("AGENTS.md"))?;
+    let alias = parent.join("alias");
+    symlink(&cwd, &alias)?;
+    let env = Env::detect(&alias)?;
+    let local: Vec<_> = env
+        .instructions
+        .iter()
+        .filter(|(p, _)| p.starts_with(&parent))
+        .collect();
+    assert_eq!(local, [&(repo.join("AGENTS.md"), "Shared rules.".into())]);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn agents_skip_oversized_files_and_share_a_byte_budget() -> Test {
+    if isolated_home("agents_skip_oversized_files_and_share_a_byte_budget")?.is_none() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().canonicalize()?;
+    let first = repo.join("large/blank/invalid/first");
+    let cwd = first.join("second/leaf");
+    fs::create_dir_all(&cwd)?;
+    git_dir(&repo.join(".git"), "ref: refs/heads/main\n")?;
+    fs::File::create(repo.join("AGENTS.md"))?.set_len(1024 * 1024)?;
+    fs::write(repo.join("large/AGENTS.md"), "x".repeat(8 * 1024))?;
+    fs::write(repo.join("large/blank/AGENTS.md"), " ".repeat(8 * 1024))?;
+    fs::write(
+        repo.join("large/blank/invalid/AGENTS.md"),
+        vec![0xff; 8 * 1024],
+    )?;
+    fs::write(first.join("AGENTS.md"), "y".repeat(7 * 1024))?;
+    fs::write(first.join("second/AGENTS.md"), "z".repeat(2 * 1024))?;
+    fs::write(cwd.join("AGENTS.md"), "Small rules.")?;
+    let env = Env::detect(&cwd)?;
+    let local: Vec<_> = env
+        .instructions
+        .iter()
+        .filter_map(|(p, t)| Some((p.strip_prefix(&repo).ok()?, t.len())))
+        .collect();
+    assert_eq!(
+        local,
+        [
+            ("large/AGENTS.md", 8 * 1024),
+            ("large/blank/invalid/first/AGENTS.md", 7 * 1024),
+            ("large/blank/invalid/first/second/leaf/AGENTS.md", 12),
+        ]
+        .map(|(p, len)| (std::path::Path::new(p), len))
+    );
+    Ok(())
+}
+
+#[test]
+fn worktree_rules_start_at_the_checkout_not_the_gitdir() -> Test {
+    if isolated_home("worktree_rules_start_at_the_checkout_not_the_gitdir")?.is_none() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let parent = dir.path().canonicalize()?;
+    let gitdir = parent.join("main/.git/worktrees/linked");
+    let checkout = parent.join("linked");
+    let cwd = checkout.join("src");
+    git_dir(&parent.join("main/.git"), "ref: refs/heads/main\n")?;
+    fs::create_dir_all(&gitdir)?;
+    fs::write(gitdir.join("commondir"), "../..\n")?;
+    fs::create_dir_all(&cwd)?;
+    fs::write(gitdir.join("HEAD"), "ref: refs/heads/linked\n")?;
+    fs::write(
+        checkout.join(".git"),
+        "gitdir: ../main/.git/worktrees/linked\n",
+    )?;
+    fs::write(parent.join("main/AGENTS.md"), "Main checkout rules.")?;
+    fs::write(gitdir.join("AGENTS.md"), "Git metadata rules.")?;
+    fs::write(checkout.join("AGENTS.md"), "Linked checkout rules.")?;
+    fs::write(cwd.join("AGENTS.md"), "Linked cwd rules.")?;
+    let env = Env::detect(&cwd)?;
+    assert!(env.git);
+    let place = plasma_kernel::prompt::place(&cwd);
+    assert_eq!(place["root"], serde_json::json!(checkout));
+    assert_eq!(place["branch"], "linked");
+    #[cfg(unix)]
+    {
+        let local: Vec<_> = env
+            .instructions
+            .iter()
+            .filter(|(p, _)| p.starts_with(&parent))
+            .map(|(_, t)| t.as_str())
+            .collect();
+        assert_eq!(local, ["Linked checkout rules.", "Linked cwd rules."]);
+    }
+    Ok(())
+}
+
+#[test]
+fn bogus_nested_git_markers_do_not_hide_the_checkout() -> Test {
+    if isolated_home("bogus_nested_git_markers_do_not_hide_the_checkout")?.is_none() {
+        return Ok(());
+    }
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().canonicalize()?;
+    let middle = repo.join("nested");
+    let cwd = middle.join("src");
+    fs::create_dir_all(&cwd)?;
+    git_dir(&repo.join(".git"), &format!("{}\n", "ab".repeat(20)))?;
+    git_dir(&middle.join(".git"), "ref: refs/heads/../bogus\n")?;
+    fs::write(cwd.join(".git"), "gitdir: ../missing\n")?;
+    fs::write(repo.join("AGENTS.md"), "Outer checkout rules.")?;
+    fs::write(middle.join("AGENTS.md"), "Nested rules.")?;
+    let env = Env::detect(&cwd)?;
+    assert!(env.git);
+    let place = plasma_kernel::prompt::place(&cwd);
+    assert_eq!(place["root"], serde_json::json!(repo));
+    assert!(place.get("branch").is_none());
+    #[cfg(unix)]
+    assert_eq!(
+        env.instructions
+            .iter()
+            .map(|(_, t)| t.as_str())
+            .collect::<Vec<_>>(),
+        ["Outer checkout rules.", "Nested rules."]
+    );
+    Ok(())
+}
+
+#[cfg(not(unix))]
+#[test]
+fn direct_rules_are_skipped_without_a_safe_scoped_open() -> Test {
+    let Some(home) = isolated_home("direct_rules_are_skipped_without_a_safe_scoped_open")? else {
+        return Ok(());
+    };
+    let repo = home.join("project");
+    git_dir(&repo.join(".git"), "ref: refs/heads/main\n")?;
+    fs::create_dir(home.join(".plasma"))?;
+    fs::write(home.join(".plasma/AGENTS.md"), "Global direct rules.")?;
+    fs::write(repo.join("AGENTS.md"), "Project direct rules.")?;
+    fs::write(home.join(".plasma/APPEND.md"), "Global append.")?;
+    let env = Env::detect(&repo)?;
+    assert_eq!(
+        env.instructions,
+        [(home.join(".plasma/APPEND.md"), "Global append.".into())]
+    );
     Ok(())
 }
 

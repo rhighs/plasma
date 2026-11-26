@@ -168,7 +168,6 @@ Kept: 45 events.
 | `compact` |
 | `models` |
 | `effort` |
-| `fast` |
 | `connect` |
 | `aclp` |
 | `mcp` |
@@ -177,7 +176,7 @@ Kept: 45 events.
 | `init` |
 | `skills` |
 
-Kept: 22 fixed commands.
+Kept: 21 fixed commands.
 
 ## Deferred TUI commands
 

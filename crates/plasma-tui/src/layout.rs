@@ -124,6 +124,9 @@ pub fn viewport_with_pending(
 
 /// Expand tabs to four-column stops. Call after sanitising and before wrapping.
 pub fn expand_tabs(input: &str) -> String {
+    if !input.contains('\t') {
+        return input.to_owned();
+    }
     expand_tabs_from(input, &mut 0)
 }
 
@@ -157,6 +160,10 @@ pub fn expand_tabs_from(input: &str, column: &mut usize) -> String {
 /// it two, ZWJ families and flags are one two-cell cluster, keycaps are two,
 /// and East-Asian wide characters stay two. Control characters take no cells.
 pub fn grapheme_width(grapheme: &str) -> usize {
+    if grapheme.len() == 1 {
+        let b = grapheme.as_bytes()[0];
+        return usize::from((0x20..0x7f).contains(&b));
+    }
     if grapheme.chars().all(char::is_control) {
         return 0;
     }
@@ -184,7 +191,37 @@ pub fn measure(input: &str) -> usize {
 /// unless one grapheme is wider than the whole line.
 pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
     let limit = usize::from(width.max(1));
-    let mut clusters: Vec<Cluster<'_>> = Vec::new();
+    let total_bytes: usize = spans.iter().map(|span| span.content.len()).sum();
+    if total_bytes <= limit
+        && spans
+            .iter()
+            .all(|span| span.content.bytes().all(|b| (0x20..0x7f).contains(&b)))
+    {
+        let mut merged: Vec<Span<'static>> = Vec::with_capacity(spans.len());
+        for span in spans {
+            if span.content.is_empty() {
+                continue;
+            }
+            if let Some(last) = merged.last_mut()
+                && last.style == span.style
+            {
+                last.content.to_mut().push_str(&span.content);
+                continue;
+            }
+            merged.push(span.clone());
+        }
+        if let Some(last) = merged.last_mut() {
+            let trimmed = last.content.trim_end_matches(' ').len();
+            if trimmed != last.content.len() {
+                last.content.to_mut().truncate(trimmed);
+            }
+            if last.content.is_empty() {
+                merged.pop();
+            }
+        }
+        return vec![Line::from(merged)];
+    }
+    let mut clusters: Vec<Cluster<'_>> = Vec::with_capacity(total_bytes);
     for span in spans {
         for grapheme in span.content.graphemes(true) {
             clusters.push(Cluster {
@@ -315,6 +352,9 @@ pub fn measured(line: &Line<'_>) -> usize {
 pub fn blank(line: &Line<'_>) -> bool {
     line.spans.iter().all(|span| {
         let text = span.content.as_ref();
+        if text.is_ascii() && !text.contains('\u{1b}') {
+            return !text.bytes().any(|b| (0x20..0x7f).contains(&b));
+        }
         if !is_clean(text) {
             return measure(text) == 0;
         }
@@ -430,7 +470,6 @@ pub struct StatusInput<'a> {
     pub directory: Option<&'a str>,
     pub branch: Option<&'a str>,
     pub goal: Option<&'a GoalFooter>,
-    pub fast: bool,
     pub waiting: u32,
     pub questions: u32,
     pub subagents: usize,
@@ -522,9 +561,6 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
             "no model",
             TextRole::Warning,
         ));
-    }
-    if input.fast {
-        segments.push(Segment::plain(SegmentKind::Keyword, "fast", TextRole::Info));
     }
     if let Some(context) = input.context
         && let (Some(window), Some(percent)) = (context.window, context.percent())
