@@ -24,8 +24,6 @@ pub enum Msg {
     /// A change in the event stream's state, including the first connection.
     Connection {
         status: ConnectionStatus,
-        attempt: u32,
-        error: Option<String>,
     },
     /// A client tick carrying epoch milliseconds. Ignored while disconnected.
     Tick {
@@ -74,27 +72,7 @@ pub enum Msg {
     PromptChecking {
         client_id: String,
     },
-    CheckSavedInputs {
-        session_id: String,
-        input_ids: Vec<String>,
-    },
     InputReceiptLoaded(plasma_protocol::InputReceipt),
-    InputReceiptFetched {
-        token: u64,
-        receipt: plasma_protocol::InputReceipt,
-    },
-    /// The session exists, but the successful lookup returned no receipt.
-    InputReceiptAbsent {
-        token: u64,
-        session_id: String,
-        input_id: String,
-    },
-    InputReceiptFailed {
-        token: u64,
-        session_id: String,
-        input_id: String,
-        error: plasma_protocol::Error,
-    },
     /// Resubmit the text on one rejection line.
     RetryPrompt {
         rejection_id: String,
@@ -149,17 +127,12 @@ pub enum Msg {
         forms: Vec<FormInfo>,
     },
     QuestionsLoaded(Vec<FormInfo>),
-    /// A permission or form read failed without a snapshot. `retryable`
-    /// failed on the transport, so the active session is read again soon.
+    /// A permission or form read failed without a snapshot.
     QueueReadFailed {
         generation: u64,
         session_id: String,
         forms: bool,
-        retryable: bool,
     },
-    /// A session, message, task or active-set read failed on the transport:
-    /// the active session is read again after a delay, a few times.
-    ReadRetry,
     /// A task list response.
     TasksLoaded {
         session_id: String,
@@ -436,11 +409,6 @@ pub enum Effect {
     FetchModels,
     FetchAgents,
     FetchCommands,
-    FetchInput {
-        token: u64,
-        session_id: String,
-        input_id: String,
-    },
     AdmitPrompt {
         client_id: String,
         prompt_id: String,

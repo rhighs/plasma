@@ -1,28 +1,14 @@
-//! Reconnect: frozen timers, connection notices, and refetch.
+//! Stream resync, task tree recovery, and queue read coordination.
 
 mod common;
 
 use common::{Test, event, form, permission, ready, send, session_info};
 use plasma_protocol::{TaskInfo, TaskStatus};
-use plasma_tui_core::{
-    AppState, BlockKind, CONNECTION_LOST, ConnectionStatus, Effect, MessageKind, Msg, SERVER_GONE,
-    update,
-};
+use plasma_tui_core::{AppState, BlockKind, ConnectionStatus, Effect, MessageKind, Msg, update};
 use serde_json::json;
 
-fn notices(state: &AppState) -> usize {
-    state
-        .transcript
-        .messages("ses_1")
-        .iter()
-        .filter(|message| {
-            matches!(&message.kind, MessageKind::Notice { text } if text == CONNECTION_LOST)
-        })
-        .count()
-}
-
 #[test]
-fn reconnect_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
+fn resync_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
     let mut state = ready();
     let pending = json!({
         "id": "tsk_resume", "title": "attached work", "kind": "resumed",
@@ -43,21 +29,9 @@ fn reconnect_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
         state.tasks.task("tsk_resume").map(|task| task.status),
         Some(TaskStatus::Pending)
     );
-    update(
+    let effects = send(
         &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Reconnecting,
-            attempt: 1,
-            error: None,
-        },
-    );
-    let effects = update(
-        &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
-        },
+        event("client-reset:1", "stream.reset", 2_000.0, json!(null))?,
     );
     assert!(effects.contains(&Effect::FetchTasks {
         session_id: "ses_1".into()
@@ -157,8 +131,6 @@ fn opening_an_unseen_child_discovers_its_ancestor_task_lists() -> Test {
         &mut state,
         Msg::Connection {
             status: ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
         },
     );
 
@@ -482,7 +454,6 @@ fn tree_and_task_responses_share_pending_queue_reads_until_they_settle() -> Test
                 session_id: "ses_leaf".into(),
                 generation,
                 forms,
-                retryable: false,
             },
         );
     }
@@ -710,46 +681,14 @@ fn a_task_read_that_discovers_detach_restores_original_ancestry() -> Test {
 }
 
 #[test]
-fn reconnect_freezes_timers_and_refetches() -> Test {
+fn shutdown_freezes_timers_and_stream_reset_refetches() -> Test {
     let mut state = ready();
     update(&mut state, Msg::Tick { now: 6000.0 });
-    let before = state.elapsed_ms(1000.0);
-    assert_eq!(before, 5000.0);
-
-    update(
-        &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Reconnecting,
-            attempt: 1,
-            error: Some("stream closed".to_string()),
-        },
-    );
-    assert_eq!(state.connection.frozen_at(), Some(6000.0));
-    assert_eq!(notices(&state), 1);
-
-    // Ticks while disconnected do not move any timer.
-    update(&mut state, Msg::Tick { now: 9000.0 });
     assert_eq!(state.elapsed_ms(1000.0), 5000.0);
 
-    // The second half of a reconnect (reconnecting -> disconnected) does not
-    // add another notice.
-    update(
+    let effects = send(
         &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Disconnected,
-            attempt: 2,
-            error: Some("stream closed".to_string()),
-        },
-    );
-    assert_eq!(notices(&state), 1);
-
-    let effects = update(
-        &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
-        },
+        event("client-reset:1", "stream.reset", 6000.0, json!(null))?,
     );
     assert_eq!(
         effects,
@@ -779,30 +718,20 @@ fn reconnect_freezes_timers_and_refetches() -> Test {
             Effect::FetchQuestions,
         ]
     );
-    assert_eq!(
-        notices(&state),
-        0,
-        "the line is gone once the stream is back"
-    );
-    // Resume: the clock advances again.
-    update(&mut state, Msg::Tick { now: 10000.0 });
-    assert_eq!(state.elapsed_ms(1000.0), 9000.0);
+
+    update(&mut state, Msg::Shutdown);
+    update(&mut state, Msg::Tick { now: 9000.0 });
+    assert_eq!(state.elapsed_ms(1000.0), 5000.0);
     Ok(())
 }
 
 #[test]
 fn a_stale_message_page_never_overwrites_a_newer_one() -> Test {
     let mut state = ready();
-    for status in [ConnectionStatus::Reconnecting, ConnectionStatus::Connected] {
-        update(
-            &mut state,
-            Msg::Connection {
-                status,
-                attempt: 0,
-                error: None,
-            },
-        );
-    }
+    send(
+        &mut state,
+        event("client-reset:1", "stream.reset", 2000.0, json!(null))?,
+    );
     let newest = state.message_fetches.get("ses_1").copied().unwrap_or(0);
     assert!(newest >= 2, "each refetch takes a new generation");
     let page =
@@ -844,7 +773,7 @@ fn a_stale_message_page_never_overwrites_a_newer_one() -> Test {
 }
 
 #[test]
-fn reconnect_rereads_requests_queued_in_other_sessions() -> Test {
+fn stream_reset_rereads_requests_queued_in_other_sessions() -> Test {
     let mut state = ready();
     state.requests.queue_permission(common::permission(
         "per_child",
@@ -852,27 +781,18 @@ fn reconnect_rereads_requests_queued_in_other_sessions() -> Test {
         "bash",
         &["ls"],
     )?);
-    for status in [ConnectionStatus::Reconnecting, ConnectionStatus::Connected] {
-        let effects = update(
-            &mut state,
-            Msg::Connection {
-                status,
-                attempt: 0,
-                error: None,
-            },
-        );
-        if status != ConnectionStatus::Connected {
-            continue;
-        }
-        assert!(effects.contains(&Effect::FetchPermissions {
-            generation: state.requests.generation(),
-            session_id: "ses_child".to_string()
-        }));
-        assert!(effects.contains(&Effect::FetchForms {
-            generation: state.requests.generation(),
-            session_id: "ses_child".to_string()
-        }));
-    }
+    let effects = send(
+        &mut state,
+        event("client-reset:1", "stream.reset", 2000.0, json!(null))?,
+    );
+    assert!(effects.contains(&Effect::FetchPermissions {
+        generation: state.requests.generation(),
+        session_id: "ses_child".to_string()
+    }));
+    assert!(effects.contains(&Effect::FetchForms {
+        generation: state.requests.generation(),
+        session_id: "ses_child".to_string()
+    }));
     let generation = state.requests.generation();
     update(
         &mut state,
@@ -889,22 +809,17 @@ fn reconnect_rereads_requests_queued_in_other_sessions() -> Test {
     Ok(())
 }
 
-fn reconnect(state: &mut AppState) -> u64 {
-    update(
+fn resync_active(state: &mut AppState, seq: u32) -> Result<u64, Box<dyn std::error::Error>> {
+    let next = state.connection.now() + 1_000.0;
+    update(state, Msg::Tick { now: next });
+    let effects = send(
         state,
-        Msg::Connection {
-            status: ConnectionStatus::Reconnecting,
-            attempt: 1,
-            error: None,
-        },
-    );
-    let effects = update(
-        state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
-        },
+        event(
+            &format!("client-reset:{seq}"),
+            "stream.reset",
+            next,
+            json!(null),
+        )?,
     );
     let generation = effects
         .iter()
@@ -913,14 +828,14 @@ fn reconnect(state: &mut AppState) -> u64 {
             _ => None,
         })
         .unwrap_or_default();
-    assert!(generation > 0, "a reconnect reads the active set");
-    generation
+    assert!(generation > 0, "a resync reads the active set");
+    Ok(generation)
 }
 
 #[test]
 fn a_snapshot_read_before_execution_started_does_not_idle_the_turn() -> Test {
     let mut state = ready();
-    let generation = reconnect(&mut state);
+    let generation = resync_active(&mut state, 1)?;
     send(
         &mut state,
         event(
@@ -941,7 +856,7 @@ fn a_snapshot_read_before_execution_started_does_not_idle_the_turn() -> Test {
         state.sessions.is_running("ses_1"),
         "the live start is newer than the snapshot"
     );
-    let generation = reconnect(&mut state);
+    let generation = resync_active(&mut state, 2)?;
     update(
         &mut state,
         Msg::ActiveLoaded {
@@ -953,53 +868,6 @@ fn a_snapshot_read_before_execution_started_does_not_idle_the_turn() -> Test {
         !state.sessions.is_running("ses_1"),
         "a snapshot requested after the event applies"
     );
-    Ok(())
-}
-
-fn notice_texts(state: &AppState) -> Vec<String> {
-    state
-        .transcript
-        .messages("ses_1")
-        .iter()
-        .filter_map(|message| match &message.kind {
-            MessageKind::Notice { text } => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn reconnecting(state: &mut AppState, attempt: u32, error: &str) {
-    update(
-        state,
-        Msg::Connection {
-            status: ConnectionStatus::Reconnecting,
-            attempt,
-            error: Some(error.to_owned()),
-        },
-    );
-}
-
-#[test]
-fn a_gone_server_replaces_the_reconnecting_notice_until_the_stream_is_back() -> Test {
-    let mut state = ready();
-    reconnecting(&mut state, 1, "event stream closed");
-    assert_eq!(notice_texts(&state), [CONNECTION_LOST]);
-    reconnecting(&mut state, 4, SERVER_GONE);
-    reconnecting(&mut state, 5, SERVER_GONE);
-    assert_eq!(notice_texts(&state), [SERVER_GONE]);
-    assert_eq!(state.connection.error(), Some(SERVER_GONE));
-    reconnecting(&mut state, 6, "event stream request failed");
-    assert_eq!(notice_texts(&state), [CONNECTION_LOST]);
-    reconnecting(&mut state, 7, SERVER_GONE);
-    update(
-        &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
-        },
-    );
-    assert!(notice_texts(&state).is_empty());
     Ok(())
 }
 
@@ -1015,7 +883,7 @@ fn a_refetch_keeps_client_notices_in_time_order() -> Test {
     common::load_messages(&mut state, "ses_1", page()?);
     let notice = state
         .transcript
-        .append_notice("ses_1", 2000.0, CONNECTION_LOST);
+        .append_notice("ses_1", 2000.0, "client notice");
     common::load_messages(&mut state, "ses_1", page()?);
     let ids: Vec<&str> = state
         .transcript
@@ -1147,30 +1015,13 @@ fn streamed(state: &AppState) -> String {
 }
 
 #[test]
-fn a_restarted_server_reusing_live_ids_is_not_dropped() -> Test {
+fn duplicate_events_are_ignored() -> Test {
     let mut state = ready();
     streaming(&mut state)?;
     send(&mut state, delta("live:1", "Hello", false)?);
     send(&mut state, delta("live:1", "Hello", false)?);
-    assert_eq!(
-        streamed(&state),
-        "Hello",
-        "a repeat on one connection is ignored"
-    );
-
-    reconnect(&mut state);
-    send(&mut state, delta("live:1", " again", false)?);
-    assert_eq!(streamed(&state), "Hello again");
-    Ok(())
-}
-
-#[test]
-fn durable_events_stay_deduplicated_across_a_reconnect() -> Test {
-    let mut state = ready();
-    streaming(&mut state)?;
-    send(&mut state, delta("evt_d:0", "Hello", true)?);
-    reconnect(&mut state);
-    send(&mut state, delta("evt_d:0", "Hello", true)?);
-    assert_eq!(streamed(&state), "Hello");
+    send(&mut state, delta("evt_d:0", " world", true)?);
+    send(&mut state, delta("evt_d:0", " world", true)?);
+    assert_eq!(streamed(&state), "Hello world");
     Ok(())
 }

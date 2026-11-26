@@ -35,8 +35,6 @@ pub fn ready() -> AppState {
         &mut state,
         Msg::Connection {
             status: ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
         },
     );
     update(&mut state, Msg::Tick { now: 1000.0 });

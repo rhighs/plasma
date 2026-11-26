@@ -48,8 +48,6 @@ fn start() -> Result<AppState, Box<dyn std::error::Error>> {
         &mut state,
         Msg::Connection {
             status: ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
         },
     );
     update(&mut state, Msg::Tick { now: 10_000.0 });

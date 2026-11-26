@@ -169,7 +169,6 @@ fn status_input(model: &str) -> StatusInput<'_> {
         questions: 0,
         subagents: 0,
         connection: None,
-        server_gone: false,
         resources: &[],
         attention: false,
         focused: true,
@@ -243,11 +242,6 @@ fn notices_and_connection_states_use_their_roles() {
             ConnectionStatus::Disconnected,
             "offline",
             TextRole::FeedbackError,
-        ),
-        (
-            ConnectionStatus::Reconnecting,
-            "reconnecting",
-            TextRole::FeedbackWarning,
         ),
         (
             ConnectionStatus::Connecting,

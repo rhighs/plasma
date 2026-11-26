@@ -436,8 +436,6 @@ pub struct StatusInput<'a> {
     pub subagents: usize,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
-    /// The stream cannot reconnect because no server is registered.
-    pub server_gone: bool,
     /// The server's low disk or memory warnings, such as `disk low: 3.1 GiB free`.
     pub resources: &'a [String],
     /// The footer's `new output` marker: output arrived while the view was
@@ -610,12 +608,6 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
     let connection = input.connection.and_then(|status| match status {
         plasma_tui_core::ConnectionStatus::Connected => None,
         plasma_tui_core::ConnectionStatus::Connecting => Some(("connecting", TextRole::Waiting)),
-        plasma_tui_core::ConnectionStatus::Reconnecting if input.server_gone => {
-            Some(("server not running", TextRole::FeedbackError))
-        }
-        plasma_tui_core::ConnectionStatus::Reconnecting => {
-            Some(("reconnecting", TextRole::FeedbackWarning))
-        }
         plasma_tui_core::ConnectionStatus::Disconnected => {
             Some(("offline", TextRole::FeedbackError))
         }

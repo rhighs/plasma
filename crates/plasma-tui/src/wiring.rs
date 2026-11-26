@@ -128,10 +128,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 error: error.to_string(),
             },
         },
-        Effect::FetchSession { session_id } => client
-            .session(&session_id)
-            .await
-            .map_or_else(reread_failed, |info| Msg::SessionLoaded(Box::new(info))),
+        Effect::FetchSession { session_id } => client.session(&session_id).await.map_or_else(
+            |error| failed(error.to_string()),
+            |info| Msg::SessionLoaded(Box::new(info)),
+        ),
         // A best-effort state read: an older server without the route keeps
         // the event-driven state and is not reported as a failed action.
         // A failed lookup leaves the popup on agents; it is
@@ -148,18 +148,15 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 directory: list.location.directory,
                 entries: list.data,
             }),
-        Effect::FetchActive { generation } => client.active_sessions().await.map_or_else(
-            |error| {
-                if error.is_retryable() {
-                    return Msg::ReadRetry;
-                }
-                Msg::ActionCompleted
-            },
-            |sessions| Msg::ActiveLoaded {
-                sessions,
-                generation,
-            },
-        ),
+        Effect::FetchActive { generation } => {
+            client
+                .active_sessions()
+                .await
+                .map_or(Msg::ActionCompleted, |sessions| Msg::ActiveLoaded {
+                    sessions,
+                    generation,
+                })
+        }
         Effect::FetchMessages {
             session_id,
             limit,
@@ -185,7 +182,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                         message: error.to_string(),
                     };
                 }
-                Err(error) => return reread_failed(error),
+                Err(error) => return failed(error.to_string()),
             };
             let mut messages = page.data;
             messages.reverse();
@@ -214,11 +211,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 requests,
                 generation,
             },
-            Err(error) => Msg::QueueReadFailed {
+            Err(_) => Msg::QueueReadFailed {
                 session_id,
                 generation,
                 forms: false,
-                retryable: error.is_retryable(),
             },
         },
         Effect::FetchForms {
@@ -230,22 +226,16 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 forms,
                 generation,
             },
-            Err(error) => Msg::QueueReadFailed {
+            Err(_) => Msg::QueueReadFailed {
                 session_id,
                 generation,
                 forms: true,
-                retryable: error.is_retryable(),
             },
         },
-        Effect::FetchTasks { session_id } => {
-            client
-                .tasks(&session_id)
-                .await
-                .map_or_else(reread_failed, |tasks| Msg::TasksLoaded {
-                    session_id,
-                    tasks,
-                })
-        }
+        Effect::FetchTasks { session_id } => client.tasks(&session_id).await.map_or_else(
+            |error| failed(error.to_string()),
+            |tasks| Msg::TasksLoaded { session_id, tasks },
+        ),
         Effect::CancelTasks { task_ids } => {
             let mut first = None;
             for task_id in task_ids {
@@ -271,36 +261,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .await
                 .ok()
                 .and_then(|info| info.branch.current),
-        },
-        Effect::FetchInput {
-            token,
-            session_id,
-            input_id,
-        } => match client.input(&session_id, &input_id).await {
-            Ok(Some(receipt))
-                if receipt.session_id == session_id && receipt.request_id == input_id =>
-            {
-                Msg::InputReceiptFetched { token, receipt }
-            }
-            Ok(None) => Msg::InputReceiptAbsent {
-                token,
-                session_id,
-                input_id,
-            },
-            Ok(Some(_)) => Msg::InputReceiptFailed {
-                token,
-                session_id,
-                input_id,
-                error: plasma_protocol::Error::Malformed(
-                    "input receipt identity mismatch".to_string(),
-                ),
-            },
-            Err(error) => Msg::InputReceiptFailed {
-                token,
-                session_id,
-                input_id,
-                error,
-            },
         },
         Effect::AdmitPrompt {
             intent,
@@ -927,13 +887,6 @@ fn failed_in(session_id: String, message: String) -> Msg {
 fn read_failed(error: plasma_protocol::Error) -> Msg {
     if error.is_retryable() {
         return Msg::ActionCompleted;
-    }
-    failed(error.to_string())
-}
-
-fn reread_failed(error: plasma_protocol::Error) -> Msg {
-    if error.is_retryable() {
-        return Msg::ReadRetry;
     }
     failed(error.to_string())
 }

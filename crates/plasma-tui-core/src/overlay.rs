@@ -1245,7 +1245,6 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
             match state.connection.status() {
                 ConnectionStatus::Connected => "connected",
                 ConnectionStatus::Connecting => "connecting",
-                ConnectionStatus::Reconnecting => "reconnecting",
                 ConnectionStatus::Disconnected => "disconnected",
             }
             .to_string(),

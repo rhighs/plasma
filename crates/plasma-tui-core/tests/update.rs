@@ -937,8 +937,6 @@ fn fresh() -> plasma_tui_core::AppState {
         &mut state,
         Msg::Connection {
             status: plasma_tui_core::ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
         },
     );
     update(&mut state, Msg::Tick { now: 1000.0 });

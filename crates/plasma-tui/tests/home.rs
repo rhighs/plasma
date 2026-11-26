@@ -55,8 +55,6 @@ fn connected() -> Result<AppState, Box<dyn Error>> {
         &mut state,
         Msg::Connection {
             status: ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
         },
     );
     update(&mut state, Msg::Tick { now: 100_000_000.0 });

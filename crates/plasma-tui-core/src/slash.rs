@@ -183,11 +183,6 @@ pub(crate) fn leave_session(state: &mut AppState) {
     state.home_on = false;
     state.retry_notice = None;
     if state.active_session.take().is_some() {
-        state.input_notice = None;
-        state.saved_input_notice = None;
-        for (_, _, foreground) in state.input_fetches.values_mut() {
-            *foreground = false;
-        }
         state.composer.deselect();
         state.scroll.reset();
         state.overlays.close(Overlay::Agents);

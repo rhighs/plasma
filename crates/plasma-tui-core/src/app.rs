@@ -27,7 +27,6 @@ pub enum ConnectionStatus {
     Disconnected,
     Connecting,
     Connected,
-    Reconnecting,
 }
 
 /// Connection state, the client clock and duplicate-event suppression.
@@ -37,36 +36,22 @@ pub enum ConnectionStatus {
 #[derive(Debug, Clone)]
 pub struct Connection {
     status: ConnectionStatus,
-    attempt: u32,
-    error: Option<String>,
     now: f64,
-    frozen_at: Option<f64>,
-    connected_once: bool,
     seen: SeenEvents,
     resync_pending: bool,
     invalid_known_payload: bool,
     resynced_at: Option<f64>,
-    read_retries: u32,
-    read_failed_at: f64,
-    reread_at: Option<f64>,
 }
 
 impl Default for Connection {
     fn default() -> Self {
         Self {
             status: ConnectionStatus::Disconnected,
-            attempt: 0,
-            error: None,
             now: 0.0,
-            frozen_at: None,
-            connected_once: false,
             seen: SeenEvents::default(),
             resync_pending: false,
             invalid_known_payload: false,
             resynced_at: None,
-            read_retries: 0,
-            read_failed_at: 0.0,
-            reread_at: None,
         }
     }
 }
@@ -76,28 +61,12 @@ impl Connection {
         self.status
     }
 
-    pub fn attempt(&self) -> u32 {
-        self.attempt
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
     pub fn now(&self) -> f64 {
         self.now
     }
 
-    pub fn frozen_at(&self) -> Option<f64> {
-        self.frozen_at
-    }
-
     pub fn is_connected(&self) -> bool {
         self.status == ConnectionStatus::Connected
-    }
-
-    pub fn connected_once(&self) -> bool {
-        self.connected_once
     }
 
     /// Advance the clock. A disconnected client ignores ticks, which freezes
@@ -114,45 +83,21 @@ impl Connection {
     pub(crate) fn connect(&mut self) -> bool {
         let was_connected = self.status == ConnectionStatus::Connected;
         self.status = ConnectionStatus::Connected;
-        self.attempt = 0;
-        self.error = None;
-        self.frozen_at = None;
-        self.connected_once = true;
         if !was_connected {
             self.resync_pending = false;
             self.invalid_known_payload = false;
-            self.read_retries = 0;
-            self.reread_at = None;
             self.seen.forget_live();
         }
         !was_connected
     }
 
-    /// Enter a disconnected state. Returns whether the stream had been live,
-    /// which is when one notice is warranted.
-    pub(crate) fn disconnect(
-        &mut self,
-        status: ConnectionStatus,
-        attempt: u32,
-        error: Option<String>,
-    ) -> bool {
-        let was_connected = self.status == ConnectionStatus::Connected;
-        if was_connected {
-            self.frozen_at = Some(self.now);
-        }
+    /// Enter a disconnected state.
+    pub(crate) fn disconnect(&mut self, status: ConnectionStatus) {
         self.status = status;
-        self.attempt = attempt;
-        self.error = error;
-        was_connected
     }
 
     pub(crate) fn shutdown(&mut self) {
-        if self.status == ConnectionStatus::Connected {
-            self.frozen_at = Some(self.now);
-        }
         self.status = ConnectionStatus::Disconnected;
-        self.attempt = 0;
-        self.error = None;
     }
 
     /// Remember an event ID. Returns false for a duplicate that must be ignored.
@@ -189,44 +134,11 @@ impl Connection {
         }
         self.resync_pending = false;
         self.resynced_at = Some(self.now);
-        self.reread_at = None;
-        true
-    }
-
-    /// Note that a background read failed on the transport. One reread is
-    /// scheduled after a delay that doubles with each failure in a row, at
-    /// most `READ_RETRY_LIMIT` times; a failure `READ_RETRY_RESET_MS` after
-    /// the last starts over. A dropped stream rereads on reconnect instead.
-    pub(crate) fn lose_read(&mut self) {
-        if self.status != ConnectionStatus::Connected || self.reread_at.is_some() {
-            return;
-        }
-        if self.now - self.read_failed_at >= READ_RETRY_RESET_MS {
-            self.read_retries = 0;
-        }
-        if self.read_retries >= READ_RETRY_LIMIT {
-            return;
-        }
-        self.reread_at = Some(self.now + READ_RETRY_BASE_MS * f64::from(1u32 << self.read_retries));
-        self.read_retries += 1;
-        self.read_failed_at = self.now;
-    }
-
-    pub(crate) fn take_reread(&mut self) -> bool {
-        if self.status != ConnectionStatus::Connected
-            || self.reread_at.is_none_or(|at| self.now < at)
-        {
-            return false;
-        }
-        self.reread_at = None;
         true
     }
 }
 
 const RESYNC_INTERVAL_MS: f64 = 1000.0;
-const READ_RETRY_LIMIT: u32 = 5;
-const READ_RETRY_BASE_MS: f64 = 1000.0;
-const READ_RETRY_RESET_MS: f64 = 60_000.0;
 
 /// Durable IDs are persisted and never repeat. Live IDs count from 1 in every
 /// server process, so a new connection forgets them.
@@ -1328,17 +1240,6 @@ pub struct AppState {
     /// Inbox items waiting for consumption (user) or delivery (synthetic).
     pub queued: BTreeMap<String, QueuedItem>,
     pub input_receipts: BTreeMap<String, plasma_protocol::InputReceipt>,
-    pub input_checks: BTreeMap<String, f64>,
-    /// Request ID -> (session ID, lookup token, foreground).
-    pub input_fetches: BTreeMap<String, (String, u64, bool)>,
-    pub input_lookup_token: u64,
-    /// Tokens through this value keep their slots but no longer own results.
-    pub obsolete_input_lookup_through: u64,
-    pub input_notice: Option<(String, String, Notice)>,
-    pub saved_input_notice: Option<SavedInputNotice>,
-    /// Saved-only submissions are GET candidates, never outbox entries.
-    pub saved_input_checks: BTreeMap<String, String>,
-    pub input_missing: BTreeSet<String>,
     /// The fullscreen transcript position for the active session.
     pub scroll: TranscriptScroll,
     /// The session whose retained range is held because the operator is
@@ -1435,55 +1336,9 @@ pub struct QueuedItem {
     pub status: Option<plasma_protocol::TaskStatus>,
 }
 
-pub const CHECKING_SAVED_INPUTS: &str = "Checking saved submissions";
-
-#[derive(Debug, Clone)]
-pub struct SavedInputNotice {
-    pub(crate) session_id: String,
-    pub(crate) input_ids: Vec<String>,
-    notice: Notice,
-    pub(crate) until: Option<f64>,
-}
-
 impl AppState {
-    pub fn set_saved_input_notice(
-        &mut self,
-        session_id: &str,
-        mut input_ids: Vec<String>,
-        text: &'static str,
-    ) {
-        input_ids.retain(|id| {
-            self.saved_input_checks
-                .get(id)
-                .is_some_and(|owner| owner == session_id)
-        });
-        self.saved_input_notice = (!input_ids.is_empty()).then(|| SavedInputNotice {
-            session_id: session_id.to_owned(),
-            input_ids,
-            notice: Notice::info(text),
-            until: None,
-        });
-    }
-
     pub fn displayed_notice(&self) -> Option<&Notice> {
-        self.notice
-            .as_ref()
-            .or_else(|| {
-                self.saved_input_notice
-                    .as_ref()
-                    .map(|checking| &checking.notice)
-            })
-            .or_else(|| self.input_notice.as_ref().map(|(_, _, notice)| notice))
-    }
-
-    pub fn owns_input_lookup(&self, session: &str, id: &str, token: u64) -> bool {
-        token > self.obsolete_input_lookup_through && self.reserves_input_lookup(session, id, token)
-    }
-
-    pub(crate) fn reserves_input_lookup(&self, session: &str, id: &str, token: u64) -> bool {
-        self.input_fetches
-            .get(id)
-            .is_some_and(|(owner, current, _)| owner == session && *current == token)
+        self.notice.as_ref()
     }
 
     pub(crate) fn set_notice(&mut self, notice: Notice) {

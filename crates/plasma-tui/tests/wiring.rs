@@ -184,39 +184,8 @@ async fn mismatched_admission_keeps_the_original_submission_uncertain() -> Test 
 }
 
 #[tokio::test]
-async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Test {
-    let receipt = json!({
-        "sessionID": "ses_1", "requestID": "msg_1", "messageID": "msg_1",
-        "intent": "steer", "state": "consumed", "revision": 3, "firstStepID": "step_1"
-    });
-    let mut wrong = receipt.clone();
-    wrong["sessionID"] = json!("wrong");
-    let (client, recording) = backend(vec![
-        json!({"data": receipt}),
-        json!({"data": wrong}),
-        json!({"data": null}),
-        json!({}),
-    ]);
-    let fetch = || Effect::FetchInput {
-        token: 42,
-        session_id: "ses_1".into(),
-        input_id: "msg_1".into(),
-    };
-    assert!(
-        matches!(execute(&client, None, fetch()).await, Msg::InputReceiptFetched { token: 42, receipt } if receipt.first_step_id.as_deref() == Some("step_1"))
-    );
-    assert!(matches!(
-        execute(&client, None, fetch()).await,
-        Msg::InputReceiptFailed {
-            error: plasma_protocol::Error::Malformed(_),
-            ..
-        }
-    ));
-    assert!(matches!(
-        execute(&client, None, fetch()).await,
-        Msg::InputReceiptAbsent { token: 42, session_id, input_id }
-            if session_id == "ses_1" && input_id == "msg_1"
-    ));
+async fn failed_admission_ack_does_not_reject() -> Test {
+    let (client, recording) = backend(vec![json!({})]);
     assert!(matches!(
         execute(
             &client,
@@ -234,41 +203,8 @@ async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Tes
         Msg::PromptChecking { .. }
     ));
     let requests = recording.finish();
-    assert_eq!(requests[0].operation, "session.input.get");
-    assert_eq!(requests[0].params, ["ses_1", "msg_1"]);
-    assert_eq!(requests[3].operation, "session.prompt");
-    assert_eq!(requests[3].params, ["ses_1"]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn unknown_session_receipt_lookup_is_not_an_absent_receipt() -> Test {
-    let (client, recording) = RecordingBackend::new([Err(plasma_protocol::Error::NotFound(
-        "unknown session".into(),
-    ))]);
-    let msg = execute(
-        &client,
-        None,
-        Effect::FetchInput {
-            token: 43,
-            session_id: "ses_missing".into(),
-            input_id: "msg_1".into(),
-        },
-    )
-    .await;
-    assert!(matches!(
-        msg,
-        Msg::InputReceiptFailed {
-            token: 43,
-            session_id,
-            input_id,
-            error: plasma_protocol::Error::NotFound(_),
-        } if session_id == "ses_missing" && input_id == "msg_1"
-    ));
-    let requests = recording.finish();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].operation, "session.input.get");
-    assert_eq!(requests[0].params, ["ses_missing", "msg_1"]);
+    assert_eq!(requests[0].operation, "session.prompt");
+    assert_eq!(requests[0].params, ["ses_1"]);
     Ok(())
 }
 
@@ -667,10 +603,9 @@ async fn inspect_context_decode_failure_is_scoped_to_the_session() -> Test {
 }
 
 enum Want {
-    Reread,
     Quiet,
     Failed,
-    Queue { forms: bool, retryable: bool },
+    Queue { forms: bool },
 }
 
 async fn settles(client: &Client, reads: Vec<(Effect, Want)>) -> Test {
@@ -678,21 +613,15 @@ async fn settles(client: &Client, reads: Vec<(Effect, Want)>) -> Test {
         let name = format!("{effect:?}");
         let msg = execute(client, None, effect).await;
         let settled = match (&msg, &want) {
-            (Msg::ReadRetry, Want::Reread)
-            | (Msg::ActionCompleted, Want::Quiet)
-            | (Msg::ActionFailed { .. }, Want::Failed) => true,
+            (Msg::ActionCompleted, Want::Quiet) | (Msg::ActionFailed { .. }, Want::Failed) => true,
             (
                 Msg::QueueReadFailed {
                     session_id,
                     generation: 0,
                     forms,
-                    retryable,
                 },
-                Want::Queue {
-                    forms: want_forms,
-                    retryable: want_retryable,
-                },
-            ) => session_id == "ses_1" && forms == want_forms && retryable == want_retryable,
+                Want::Queue { forms: want_forms },
+            ) => session_id == "ses_1" && forms == want_forms,
             _ => false,
         };
         assert!(settled, "{name} produced {msg:?}");
@@ -700,18 +629,10 @@ async fn settles(client: &Client, reads: Vec<(Effect, Want)>) -> Test {
     Ok(())
 }
 
-fn rereads(retryable: bool) -> Vec<(Effect, Want)> {
+fn background_reads() -> Vec<(Effect, Want)> {
     let sid = || "ses_1".to_string();
-    let read = || {
-        if retryable {
-            Want::Reread
-        } else {
-            Want::Failed
-        }
-    };
-    let queue = |forms| Want::Queue { forms, retryable };
     vec![
-        (Effect::FetchSession { session_id: sid() }, read()),
+        (Effect::FetchSession { session_id: sid() }, Want::Failed),
         (
             Effect::FetchMessages {
                 session_id: sid(),
@@ -719,33 +640,30 @@ fn rereads(retryable: bool) -> Vec<(Effect, Want)> {
                 cursor: None,
                 generation: 0,
             },
-            read(),
+            Want::Failed,
         ),
         (
             Effect::FetchPermissions {
                 generation: 0,
                 session_id: sid(),
             },
-            queue(false),
+            Want::Queue { forms: false },
         ),
         (
             Effect::FetchForms {
                 session_id: sid(),
                 generation: 0,
             },
-            queue(true),
+            Want::Queue { forms: true },
         ),
-        (Effect::FetchTasks { session_id: sid() }, read()),
-        (
-            Effect::FetchActive { generation: 0 },
-            if retryable { Want::Reread } else { Want::Quiet },
-        ),
+        (Effect::FetchTasks { session_id: sid() }, Want::Failed),
+        (Effect::FetchActive { generation: 0 }, Want::Quiet),
     ]
 }
 
 #[tokio::test]
-async fn retryable_background_reads_ask_for_a_reread() -> Test {
-    let mut reads = rereads(true);
+async fn retryable_background_reads_surface_errors_without_reconnect() -> Test {
+    let mut reads = background_reads();
     reads.extend([
         (Effect::FetchLocation, Want::Quiet),
         (Effect::FetchConfig, Want::Quiet),
@@ -762,9 +680,9 @@ async fn retryable_background_reads_ask_for_a_reread() -> Test {
 }
 
 #[tokio::test]
-async fn rejected_background_reads_are_not_reread() -> Test {
+async fn rejected_background_reads_surface_errors() -> Test {
     let (client, recording) = RecordingBackend::new((0..6).map(|_| Err(rejected("no"))));
-    settles(&client, rereads(false)).await?;
+    settles(&client, background_reads()).await?;
     assert_eq!(recording.finish().len(), 6);
     Ok(())
 }

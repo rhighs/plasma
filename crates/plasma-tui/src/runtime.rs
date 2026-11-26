@@ -2598,7 +2598,6 @@ impl Runtime {
             questions: u32::try_from(self.state.requests.posted().count()).unwrap_or(u32::MAX),
             subagents: panel.running_subs(),
             connection,
-            server_gone: false,
             resources: &self.state.resources,
             attention: self.attention,
             focused: self.focused,

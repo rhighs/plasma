@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 const MANIFEST: &str = include_str!("../../../docs/v1-surface.md");
-const UPDATE: &str = include_str!("../src/update.rs");
+const UPDATE: &str = include_str!("../src/update/events.rs");
 
 #[track_caller]
 fn section<'a>(heading: &str) -> Vec<&'a str> {

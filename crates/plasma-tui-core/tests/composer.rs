@@ -533,8 +533,6 @@ fn first_prompt_keeps_its_start_time_while_the_session_is_created() -> Test {
         &mut state,
         Msg::Connection {
             status: plasma_tui_core::ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
         },
     );
     update(&mut state, Msg::Tick { now: 1000.0 });

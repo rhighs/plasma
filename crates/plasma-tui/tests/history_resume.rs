@@ -311,8 +311,6 @@ async fn check_resumed_history(client: &Client, session: &str) -> R {
         &mut state,
         Msg::Connection {
             status: plasma_tui_core::ConnectionStatus::Connected,
-            attempt: 0,
-            error: None,
         },
     );
     let fetch = update(

@@ -68,4 +68,4 @@ pub use transcript::{
     SkillLoadStatus, TextPart, ToolCall, ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript,
     TranscriptMessage,
 };
-pub use update::{CONNECTION_LOST, SERVER_GONE, update};
+pub use update::update;

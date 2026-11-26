@@ -1550,19 +1550,6 @@ impl Transcript {
         id
     }
 
-    pub(crate) fn user_ids(&self) -> Vec<(String, String)> {
-        self.sessions
-            .iter()
-            .flat_map(|(session_id, session)| {
-                session
-                    .messages
-                    .iter()
-                    .filter(|message| matches!(message.kind, MessageKind::User { .. }))
-                    .map(|message| (message.id.clone(), session_id.clone()))
-            })
-            .collect()
-    }
-
     pub fn revision(&self) -> u64 {
         self.next_revision
     }
