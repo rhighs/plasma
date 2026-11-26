@@ -225,6 +225,7 @@ async fn fetch(
                             Wire::OpenaiChat => !m["api"]["chat-completions"].is_null(),
                             Wire::OpenaiResponses => !m["api"]["responses"].is_null(),
                             Wire::Anthropic => !m["api"]["messages"].is_null(),
+                            Wire::Gemini => false,
                         }
                 })
                 .filter_map(|m| listed(&m["id"], &m["limit"]["context"], &m["limit"]["output"]))

@@ -89,7 +89,55 @@ fn fixture_for(wire: Wire) -> &'static str {
         Wire::Anthropic => "anthropic.sse",
         Wire::OpenaiChat => "openai_chat.sse",
         Wire::OpenaiResponses => "openai_responses.sse",
+        Wire::Gemini => "gemini.sse",
     }
+}
+
+#[tokio::test]
+async fn gemini_streams_natively_with_its_own_key_header_and_path() -> Test {
+    let (out, raw) = run(Wire::Gemini, "gemini.sse").await?;
+    let head = raw.split("\r\n\r\n").next().ok_or("no head")?.to_lowercase();
+    assert!(
+        head.starts_with("post /v1/models/m:streamgeneratecontent?alt=sse "),
+        "{head}"
+    );
+    assert!(head.contains("x-goog-api-key: sk-test"), "{head}");
+    assert!(!head.contains("authorization:"), "{head}");
+    let deltas: Vec<Delta> = out.into_iter().collect::<Result<_, _>>()?;
+    assert_eq!(
+        deltas,
+        vec![
+            Delta::Reasoning("Checking the file.".into()),
+            Delta::Signature("sig-text".into()),
+            Delta::Text("Reading it now.".into()),
+            Delta::ToolStart {
+                idx: 0,
+                id: "gemini_call_0".into(),
+                name: "read".into(),
+            },
+            Delta::ToolArgs {
+                idx: 0,
+                fragment: r#"{"path":"src/main.rs"}"#.into(),
+            },
+            Delta::ToolExtra {
+                idx: 0,
+                extra: json!({ "thoughtSignature": "sig-call" }),
+            },
+            Delta::ToolEnd { idx: 0 },
+            Delta::Usage(Usage {
+                input: 100,
+                output: 38,
+                cache_read: 20,
+                cache_write: 0,
+                reasoning: 8,
+            }),
+            Delta::Finish(Finish::ToolUse),
+        ]
+    );
+    let body = sent(Wire::Gemini, &request()).await?;
+    assert!(body.get("contents").is_some(), "{body}");
+    assert!(body.get("model").is_none(), "{body}");
+    Ok(())
 }
 
 type Sent = (Vec<Result<Delta, Error>>, String);

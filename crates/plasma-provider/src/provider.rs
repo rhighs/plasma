@@ -31,6 +31,8 @@ pub enum Wire {
     Anthropic,
     OpenaiChat,
     OpenaiResponses,
+    /// Google's native `generateContent` API.
+    Gemini,
 }
 
 impl Wire {
@@ -39,6 +41,7 @@ impl Wire {
             Self::Anthropic => "anthropic",
             Self::OpenaiChat => "openai-chat",
             Self::OpenaiResponses => "openai-responses",
+            Self::Gemini => "gemini",
         }
     }
 }
@@ -303,7 +306,7 @@ impl Provider {
 
     pub fn spec(&self, model: &str) -> Spec {
         let table = match self.wire_of(model) {
-            Wire::Anthropic | Wire::OpenaiChat => ANTHROPIC,
+            Wire::Anthropic | Wire::OpenaiChat | Wire::Gemini => ANTHROPIC,
             Wire::OpenaiResponses => OPENAI,
         };
         let id = model.rsplit('/').next().unwrap_or(model);
@@ -422,8 +425,8 @@ const PRESETS: &[Preset] = &[
     ),
     Preset(
         "gemini",
-        Wire::OpenaiChat,
-        "https://generativelanguage.googleapis.com/v1beta/openai",
+        Wire::Gemini,
+        "https://generativelanguage.googleapis.com/v1beta",
         By::Env("GEMINI_API_KEY"),
     ),
     Preset(

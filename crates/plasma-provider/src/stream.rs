@@ -187,6 +187,7 @@ pub(crate) fn authorize(
                 header: Some(h), ..
             } => rb.header(h.as_str(), k.secret.as_str()),
             _ if provider.wire == Wire::Anthropic => rb.header("x-api-key", k.secret.as_str()),
+            _ if provider.wire == Wire::Gemini => rb.header("x-goog-api-key", k.secret.as_str()),
             _ => rb.bearer_auth(&k.secret),
         };
     }

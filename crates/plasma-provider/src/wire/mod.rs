@@ -1,7 +1,9 @@
 mod anthropic;
+mod gemini;
 mod openai_chat;
 mod openai_responses;
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use serde_json::{Map, Value};
@@ -11,11 +13,12 @@ use crate::provider::Wire;
 use crate::sse::Frame;
 use crate::types::{Delta, ModelRequest, Part, Style};
 
-pub(crate) fn body(w: Wire, style: Style, req: &ModelRequest) -> (&'static str, Value) {
+pub(crate) fn body(w: Wire, style: Style, req: &ModelRequest) -> (Cow<'static, str>, Value) {
     match w {
-        Wire::Anthropic => ("/messages", anthropic::body(req)),
-        Wire::OpenaiChat => ("/chat/completions", openai_chat::body(req, style)),
-        Wire::OpenaiResponses => ("/responses", openai_responses::body(req)),
+        Wire::Anthropic => ("/messages".into(), anthropic::body(req)),
+        Wire::OpenaiChat => ("/chat/completions".into(), openai_chat::body(req, style)),
+        Wire::OpenaiResponses => ("/responses".into(), openai_responses::body(req)),
+        Wire::Gemini => (gemini::path(&req.model).into(), gemini::body(req)),
     }
 }
 
@@ -23,6 +26,7 @@ pub(crate) enum State {
     Anthropic(anthropic::State),
     Chat(openai_chat::State),
     Responses(openai_responses::State),
+    Gemini(gemini::State),
 }
 
 impl State {
@@ -31,6 +35,7 @@ impl State {
             Wire::Anthropic => Self::Anthropic(Default::default()),
             Wire::OpenaiChat => Self::Chat(Default::default()),
             Wire::OpenaiResponses => Self::Responses(Default::default()),
+            Wire::Gemini => Self::Gemini(Default::default()),
         }
     }
 
@@ -40,12 +45,14 @@ impl State {
             Self::Anthropic(s) => s.frame(f, out),
             Self::Chat(s) => s.frame(f, out),
             Self::Responses(s) => s.frame(f, out),
+            Self::Gemini(s) => s.frame(f, out),
         }
     }
 
     pub fn eof(&mut self, out: &mut VecDeque<Delta>) -> Result<(), Error> {
         match self {
             Self::Chat(s) => s.eof(out),
+            Self::Gemini(s) => s.eof(out),
             Self::Anthropic(_) | Self::Responses(_) => Err(Error::Truncated),
         }
     }

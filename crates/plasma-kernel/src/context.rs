@@ -159,7 +159,7 @@ impl Kernel {
                             model
                                 .as_ref()
                                 .is_some_and(|m| match m.provider.wire_of(&m.id) {
-                                    Wire::Anthropic => signature.is_some(),
+                                    Wire::Anthropic | Wire::Gemini => signature.is_some(),
                                     Wire::OpenaiResponses => {
                                         message.role == Role::Assistant
                                             && i > last_user.unwrap_or(0)
