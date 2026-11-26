@@ -48,8 +48,8 @@ pub use config::{
     TerminalPreferences, Verbosity,
 };
 pub use footer::{
-    CONTEXT_CRITICAL, CONTEXT_WARNING, ContextUsage, Footer, SystemStats, UsageLevel,
-    context_tokens, context_window, token_count,
+    CONTEXT_CRITICAL, CONTEXT_WARNING, ContextUsage, Footer, UsageLevel, context_tokens,
+    context_window, token_count,
 };
 pub use modes::ModeState;
 pub use msg::{Effect, Msg};

@@ -383,9 +383,6 @@ pub enum SegmentKind {
     Keyword,
     Connection,
     Resources,
-    SystemCpu,
-    SystemRam,
-    SystemDisk,
 }
 
 impl SegmentKind {
@@ -407,21 +404,18 @@ impl SegmentKind {
     /// Lower ranks drop first.
     fn drop_rank(self) -> u8 {
         match self {
-            Self::SystemDisk => 0,
-            Self::SystemRam => 1,
-            Self::SystemCpu => 2,
-            Self::Place => 3,
-            Self::Context => 4,
-            Self::Cost => 5,
-            Self::Keyword => 7,
-            Self::Reasoning => 6,
+            Self::Place => 0,
+            Self::Context => 1,
+            Self::Cost => 2,
+            Self::Keyword => 4,
+            Self::Reasoning => 3,
             Self::Model
             | Self::Goal
             | Self::Waiting
             | Self::Questions
             | Self::Subagents
             | Self::Connection
-            | Self::Resources => 6,
+            | Self::Resources => 3,
         }
     }
 }
@@ -453,7 +447,6 @@ pub struct StatusInput<'a> {
     pub focused: bool,
     /// Every tool call is shown expanded.
     pub expanded: bool,
-    pub system_stats: Option<plasma_tui_core::SystemStats>,
 }
 
 /// One piece of a segment. A measured bar needs two roles.
@@ -650,48 +643,10 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
             TextRole::Dim,
         ));
     }
-    if let Some(stats) = input.system_stats {
-        for (kind, label, value) in [
-            (SegmentKind::SystemCpu, "CPU", stats.cpu_percent),
-            (SegmentKind::SystemRam, "RAM", stats.memory_percent),
-        ] {
-            let value = value.filter(|value| *value <= 100);
-            if narrow && value.is_none() {
-                continue;
-            }
-            let value = value.map_or_else(|| "?".to_string(), |value| format!("{value}%"));
-            segments.push(Segment::plain(
-                kind,
-                format!("{label} {value}"),
-                TextRole::SystemStats,
-            ));
-        }
-        let disk = stats
-            .disk_available
-            .map_or_else(|| "?".to_string(), free_text);
-        if !narrow || stats.disk_available.is_some() {
-            segments.push(Segment::plain(
-                SegmentKind::SystemDisk,
-                if narrow { disk } else { format!("disk {disk}") },
-                TextRole::SystemStats,
-            ));
-        }
-    }
     if let Some(goal) = input.goal {
         segments.push(goal_segment(goal));
     }
     segments
-}
-
-/// Free disk space, `120G free`.
-pub fn free_text(bytes: u64) -> String {
-    if bytes >= 1 << 30 {
-        format!("{}G free", bytes >> 30)
-    } else if bytes >= 1 << 20 {
-        format!("{}M free", bytes >> 20)
-    } else {
-        format!("{bytes}B free")
-    }
 }
 
 /// Fit the status segments to the width without wrapping.
@@ -700,14 +655,7 @@ pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec
     let mut segments = status_segments_for_width(input, narrow);
     if narrow {
         segments.retain(|segment| {
-            segment.kind.is_primary()
-                || matches!(
-                    segment.kind,
-                    SegmentKind::Context
-                        | SegmentKind::SystemCpu
-                        | SegmentKind::SystemRam
-                        | SegmentKind::SystemDisk
-                )
+            segment.kind.is_primary() || matches!(segment.kind, SegmentKind::Context)
         });
     }
     loop {
@@ -785,15 +733,7 @@ pub(crate) fn fit_end(text: &str, room: usize, overflow: &str) -> String {
 pub fn status_line(input: &StatusInput<'_>, width: u16, theme: Theme) -> Line<'static> {
     let (right, segments): (Vec<_>, Vec<_>) = fitted_segments(input, width, theme)
         .into_iter()
-        .partition(|segment| {
-            matches!(
-                segment.kind,
-                SegmentKind::SystemCpu
-                    | SegmentKind::SystemRam
-                    | SegmentKind::SystemDisk
-                    | SegmentKind::Goal
-            )
-        });
+        .partition(|segment| matches!(segment.kind, SegmentKind::Goal));
     if right.is_empty() {
         return clip_line(render_segments(&segments, theme), width, theme);
     }

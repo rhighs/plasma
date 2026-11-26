@@ -20,7 +20,6 @@ pub mod runtime;
 pub mod sanitise;
 pub mod select;
 pub mod state;
-mod system_stats;
 pub mod terminal;
 pub mod theme;
 pub mod transcript;

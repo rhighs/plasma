@@ -141,16 +141,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             {
                 state.saved_input_notice = None;
             }
-            if state
-                .system_stats
-                .as_ref()
-                .is_some_and(|(directory, _, sampled_at)| {
-                    state.location.directory() != Some(directory.as_str())
-                        || now - sampled_at > 15_000.0
-                })
-            {
-                state.system_stats = None;
-            }
             let mut effects = Vec::new();
             if state.connection.take_resync() {
                 effects.extend(resync(state));
@@ -1151,22 +1141,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.catalog.models.begin();
             state.catalog.models.loaded = false;
             vec![Effect::FetchIntegrations, Effect::FetchModels]
-        }
-        Msg::SystemStatsLoaded {
-            directory,
-            stats,
-            sampled_at,
-        } => {
-            if state.location.directory() == Some(directory.as_str())
-                && sampled_at.is_finite()
-                && state
-                    .system_stats
-                    .as_ref()
-                    .is_none_or(|(_, _, previous)| sampled_at >= *previous)
-            {
-                state.system_stats = Some((directory, stats, sampled_at));
-            }
-            Vec::new()
         }
         Msg::InspectContextLoaded { session_id, result } => {
             if state.active_session() == Some(session_id.as_str()) {

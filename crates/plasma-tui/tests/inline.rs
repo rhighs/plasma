@@ -174,7 +174,6 @@ fn status_input(model: &str) -> StatusInput<'_> {
         attention: false,
         focused: true,
         expanded: false,
-        system_stats: None,
     }
 }
 
@@ -319,7 +318,7 @@ fn draw_viewport(
 }
 
 #[test]
-fn narrow_inline_footer_shares_one_row_between_session_and_device() -> Test {
+fn narrow_inline_footer_keeps_primary_and_context_segments_on_one_row() -> Test {
     let width = 48;
     for color in [
         ColorTier::TrueColor,
@@ -334,11 +333,6 @@ fn narrow_inline_footer_shares_one_row_between_session_and_device() -> Test {
                 used: 2500,
                 window: Some(10_000),
                 free: None,
-            });
-            input.system_stats = Some(plasma_tui_core::SystemStats {
-                cpu_percent: Some(18),
-                memory_percent: Some(59),
-                disk_available: Some(31 * 1024 * 1024 * 1024),
             });
             let draw_status = |input: &StatusInput<'_>, width| {
                 let screen = Screen {
@@ -356,7 +350,7 @@ fn narrow_inline_footer_shares_one_row_between_session_and_device() -> Test {
             };
             let rows = draw_status(&input, width)?;
             let footer = &rows[rows.len() - 1];
-            for label in ["sonnet", "ctx 25%", "1 waiting", "CPU 18%", "RAM 59%"] {
+            for label in ["sonnet", "ctx 25%", "1 waiting"] {
                 assert!(footer.contains(label), "{footer:?}");
                 assert!(
                     rows[..rows.len() - 1]
@@ -364,11 +358,9 @@ fn narrow_inline_footer_shares_one_row_between_session_and_device() -> Test {
                         .all(|row| !row.contains(label))
                 );
             }
-            for label in ["provider/", "/tmp/app", "$1.84", "31G free"] {
+            for label in ["provider/", "/tmp/app", "$1.84"] {
                 assert!(!footer.contains(label), "{footer:?}");
             }
-            let rows = draw_status(&input, 59)?;
-            assert!(rows.last().is_some_and(|row| row.ends_with("31G free")));
 
             input.connection = Some(plasma_tui_core::ConnectionStatus::Disconnected);
             let rows = draw_status(&input, 39)?;
@@ -376,20 +368,6 @@ fn narrow_inline_footer_shares_one_row_between_session_and_device() -> Test {
             for label in ["sonnet", "ctx 25%", "1 waiting", "offline"] {
                 assert!(footer.contains(label), "{footer:?}");
             }
-            assert!(!footer.contains("CPU"), "{footer:?}");
-
-            input.system_stats = Some(plasma_tui_core::SystemStats {
-                cpu_percent: None,
-                memory_percent: Some(0),
-                disk_available: None,
-            });
-            let rows = draw_status(&input, width)?;
-            let footer = &rows[rows.len() - 1];
-            assert!(footer.contains("RAM 0%"), "{footer:?}");
-            assert!(
-                !footer.contains("CPU") && !footer.contains('?'),
-                "{footer:?}"
-            );
         }
     }
     Ok(())

@@ -5,7 +5,7 @@
 //! Now, then Recent. A short view trims panel rows first, lowest priority
 //! first, and says `+N more`; the header and the hint stay.
 
-use crate::layout::{clip_line, free_text, grapheme_width, measure, measured};
+use crate::layout::{clip_line, grapheme_width, measure, measured};
 use crate::overlays::sessions::short_dir;
 use crate::overlays::{key_hints, state_label};
 use crate::sanitise::one_line;
@@ -126,21 +126,6 @@ fn header(state: &AppState, version: &str, inner: u16, theme: Theme) -> Line<'st
     if let Some(dir) = state.location.directory() {
         let dir = short_dir(dir, usize::from(inner / 3).max(16), theme.ellipsis());
         parts.push((span(dir, TextRole::Faint), 3));
-    }
-    let low = |name: &str| state.resources.iter().any(|r| r.starts_with(name));
-    if let Some(stats) = footer.system_stats {
-        if !low("disk")
-            && let Some(bytes) = stats.disk_available
-        {
-            let text = format!("disk {}", free_text(bytes));
-            parts.push((span(text, TextRole::SystemStats), 1));
-        }
-        if !low("memory")
-            && let Some(percent) = stats.memory_percent.filter(|p| *p <= 100)
-        {
-            let text = format!("RAM {percent}%");
-            parts.push((span(text, TextRole::SystemStats), 2));
-        }
     }
     for text in &state.resources {
         parts.push((span(one_line(text), TextRole::Warning), 0));

@@ -13,7 +13,7 @@ use plasma_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Messages retained per session before trimming, when nothing holds them.
 pub const MESSAGE_WINDOW: usize = 200;
@@ -844,6 +844,19 @@ impl Emission {
     }
 }
 
+#[derive(Debug, Default)]
+struct SessionBlockCache {
+    raw: [OnceLock<Vec<Arc<Block>>>; 2],
+    grouped: [OnceLock<Vec<Arc<Block>>>; 2],
+    held: [OnceLock<Vec<Arc<Block>>>; 2],
+}
+
+impl SessionBlockCache {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct SessionTranscript {
     messages: Vec<TranscriptMessage>,
@@ -862,12 +875,21 @@ struct SessionTranscript {
     /// Deliveries that arrived before this client's admission was recorded.
     delivered: BTreeSet<String>,
     hidden: BTreeSet<String>,
+    cache: Arc<SessionBlockCache>,
 }
 
 impl SessionTranscript {
     fn pending(&self, message: &TranscriptMessage) -> bool {
         matches!(message.kind, MessageKind::User { .. })
             && (message.local || self.undelivered.contains(&message.id))
+    }
+
+    fn invalidate_cache(&mut self) {
+        if let Some(cache) = Arc::get_mut(&mut self.cache) {
+            cache.clear();
+        } else {
+            self.cache = Arc::default();
+        }
     }
 }
 
@@ -884,10 +906,10 @@ pub struct Transcript {
 
 /// The blocks each message projected to, by session, then by whether
 /// reasoning shows, then by message ID, with the revision they were built
-/// at. Every frame reads the blocks; only changed messages are projected
-/// again, so tool output is not joined and parsed per frame.
+/// at. Only changed messages are projected again when a session's cache
+/// invalidates, so tool output is not joined and parsed per frame.
 #[derive(Default)]
-struct BlockCache(std::sync::Mutex<BlockMap>, std::sync::Mutex<Option<Shaped>>);
+struct BlockCache(std::sync::Mutex<BlockMap>);
 
 type BlockMap = HashMap<String, [HashMap<String, (u64, Vec<Arc<Block>>)>; 2]>;
 
@@ -898,15 +920,6 @@ pub(crate) enum Shape {
     Grouped,
     /// Every block incomplete, so none is committed yet.
     Held,
-}
-
-/// The last reshaped blocks and the blocks they were made from.
-struct Shaped {
-    session_id: String,
-    reasoning_visible: bool,
-    shape: Shape,
-    input: Vec<Arc<Block>>,
-    output: Vec<Arc<Block>>,
 }
 
 impl Clone for BlockCache {
@@ -1039,6 +1052,7 @@ impl Transcript {
                     session.messages.insert(at, message);
                 }
             }
+            session.invalidate_cache();
         }
         self.trim(session_id);
     }
@@ -1057,13 +1071,17 @@ impl Transcript {
     /// Keep a pending prompt's history slot without projecting it yet.
     pub(crate) fn hide(&mut self, session_id: &str, message_id: &str) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
-        session.hidden.insert(message_id.to_string());
+        if session.hidden.insert(message_id.to_string()) {
+            session.invalidate_cache();
+        }
     }
 
     /// The kernel delivered a prompt: it stops being pinned below new messages.
     pub fn delivered(&mut self, session_id: &str, message_id: &str) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
-        session.hidden.remove(message_id);
+        if session.hidden.remove(message_id) {
+            session.invalidate_cache();
+        }
         let shown = session
             .messages
             .iter()
@@ -1088,6 +1106,7 @@ impl Transcript {
         }
         let message = session.messages.remove(from);
         session.messages.insert(to, message);
+        session.invalidate_cache();
     }
 
     /// Stop keeping an admitted prompt that will never be delivered.
@@ -1237,6 +1256,7 @@ impl Transcript {
             session.cursor = cursor.map(ToString::to_string);
             session.trimmed = session.cursor.is_some();
             session.loaded = true;
+            session.invalidate_cache();
         }
         self.trim(session_id);
     }
@@ -1266,6 +1286,7 @@ impl Transcript {
             session.messages = merged;
             session.cursor = cursor.map(ToString::to_string);
             session.trimmed = session.trimmed || session.cursor.is_some();
+            session.invalidate_cache();
         }
         self.trim(session_id);
     }
@@ -1299,27 +1320,36 @@ impl Transcript {
             tail.into_iter()
                 .filter(|message| matches!(message.kind, MessageKind::Notice { .. })),
         );
+        session.invalidate_cache();
     }
 
     pub fn remove_notices(&mut self, text: &str) {
         for session in self.sessions.values_mut() {
+            let before = session.messages.len();
             session.messages.retain(
                 |message| !matches!(&message.kind, MessageKind::Notice { text: found } if found == text),
             );
+            if session.messages.len() != before {
+                session.invalidate_cache();
+            }
         }
     }
 
     pub fn remove(&mut self, session_id: &str, message_id: &str) -> Option<TranscriptMessage> {
         let session = self.sessions.get_mut(session_id)?;
-        session.hidden.remove(message_id);
+        let unhid = session.hidden.remove(message_id);
         session.admitted.remove(message_id);
         session.undelivered.remove(message_id);
         session.delivered.remove(message_id);
-        let index = session
+        let removed = session
             .messages
             .iter()
-            .position(|message| message.id == message_id)?;
-        Some(session.messages.remove(index))
+            .position(|message| message.id == message_id)
+            .map(|index| session.messages.remove(index));
+        if unhid || removed.is_some() {
+            session.invalidate_cache();
+        }
+        removed
     }
 
     pub(crate) fn skill_load(
@@ -1427,6 +1457,7 @@ impl Transcript {
             *count += 1;
             *r = reason.to_string();
             last.revision = next;
+            session.invalidate_cache();
             return;
         }
         let id = self.local_id("hookfail");
@@ -1582,6 +1613,7 @@ impl Transcript {
                     });
                 }
             }
+            session.invalidate_cache();
         }
         self.trim(session_id);
     }
@@ -1607,6 +1639,7 @@ impl Transcript {
         if let MessageKind::Assistant(assistant) = &mut message.kind {
             apply(assistant);
             message.revision = revision;
+            session.invalidate_cache();
         }
     }
 
@@ -1626,6 +1659,7 @@ impl Transcript {
         if let MessageKind::Assistant(assistant) = &mut message.kind {
             assistant.close(created);
             message.revision = revision;
+            session.invalidate_cache();
         }
     }
 
@@ -1646,6 +1680,7 @@ impl Transcript {
         if let MessageKind::Assistant(assistant) = &mut message.kind {
             assistant.retry = None;
             message.revision = revision;
+            session.invalidate_cache();
         }
     }
 
@@ -1674,84 +1709,85 @@ impl Transcript {
         self.window
     }
 
+    fn raw_blocks<'a>(
+        &self,
+        session: &'a SessionTranscript,
+        session_id: &str,
+        reasoning_visible: bool,
+    ) -> &'a Vec<Arc<Block>> {
+        session.cache.raw[usize::from(reasoning_visible)].get_or_init(|| {
+            let messages = &session.messages;
+            let mut cache = match self.blocks.0.lock() {
+                Ok(cache) => cache,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let cached = &mut cache.entry(session_id.to_string()).or_default()
+                [usize::from(reasoning_visible)];
+            let mut blocks = Vec::with_capacity(messages.len());
+            for message in messages {
+                if session.hidden.contains(&message.id) {
+                    continue;
+                }
+                match cached.get(&message.id) {
+                    Some((revision, projected)) if *revision == message.revision => {
+                        blocks.extend(projected.iter().cloned());
+                    }
+                    _ => {
+                        let projected: Vec<Arc<Block>> = message_blocks(message, reasoning_visible)
+                            .into_iter()
+                            .map(Arc::new)
+                            .collect();
+                        blocks.extend(projected.iter().cloned());
+                        cached.insert(message.id.clone(), (message.revision, projected));
+                    }
+                }
+            }
+            if cached.len() > messages.len().saturating_mul(2) {
+                let live: BTreeSet<&str> =
+                    messages.iter().map(|message| message.id.as_str()).collect();
+                cached.retain(|id, _| live.contains(id.as_str()));
+            }
+            blocks
+        })
+    }
+
     /// Render blocks for a retained range. Each block is shared with the
-    /// cache, so a frame copies one pointer per block instead of every text
-    /// and tool output of the session.
+    /// per-session cache, so repeated reads copy only pointers when nothing
+    /// in the session changed.
     pub fn blocks(&self, session_id: &str, reasoning_visible: bool) -> Vec<Arc<Block>> {
         let Some(session) = self.sessions.get(session_id) else {
             return Vec::new();
         };
-        let messages = &session.messages;
-        let mut cache = match self.blocks.0.lock() {
-            Ok(cache) => cache,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let cached =
-            &mut cache.entry(session_id.to_string()).or_default()[usize::from(reasoning_visible)];
-        let mut blocks = Vec::with_capacity(messages.len());
-        for message in messages {
-            if session.hidden.contains(&message.id) {
-                continue;
-            }
-            match cached.get(&message.id) {
-                Some((revision, projected)) if *revision == message.revision => {
-                    blocks.extend(projected.iter().cloned());
-                }
-                _ => {
-                    let projected: Vec<Arc<Block>> = message_blocks(message, reasoning_visible)
-                        .into_iter()
-                        .map(Arc::new)
-                        .collect();
-                    blocks.extend(projected.iter().cloned());
-                    cached.insert(message.id.clone(), (message.revision, projected));
-                }
-            }
-        }
-        if cached.len() > messages.len().saturating_mul(2) {
-            let live: BTreeSet<&str> = messages.iter().map(|message| message.id.as_str()).collect();
-            cached.retain(|id, _| live.contains(id.as_str()));
-        }
-        blocks
+        self.raw_blocks(session, session_id, reasoning_visible)
+            .clone()
     }
 
-    /// [`Self::blocks`] reshaped. The result is rebuilt only when a block
-    /// changes, so a frame does not clone every tool output and text again.
+    /// [`Self::blocks`] reshaped. Memoized per session and shape until that
+    /// session mutates, so a frame does not re-scan or re-group blocks.
     pub(crate) fn shaped_blocks(
         &self,
         session_id: &str,
         reasoning_visible: bool,
         shape: Shape,
     ) -> Vec<Arc<Block>> {
-        let blocks = self.blocks(session_id, reasoning_visible);
-        let mut cache = match self.blocks.1.lock() {
-            Ok(cache) => cache,
-            Err(poisoned) => poisoned.into_inner(),
+        let Some(session) = self.sessions.get(session_id) else {
+            return Vec::new();
         };
-        if let Some(last) = cache.as_ref()
-            && last.session_id == session_id
-            && last.reasoning_visible == reasoning_visible
-            && last.shape == shape
-            && last.input.len() == blocks.len()
-            && last
-                .input
-                .iter()
-                .zip(&blocks)
-                .all(|(a, b)| Arc::ptr_eq(a, b))
-        {
-            return last.output.clone();
-        }
-        let output = match shape {
-            Shape::Grouped => group_tools(blocks.clone()),
-            Shape::Held => hold(blocks.clone()),
+        let idx = usize::from(reasoning_visible);
+        let slot = match shape {
+            Shape::Grouped => &session.cache.grouped[idx],
+            Shape::Held => &session.cache.held[idx],
         };
-        *cache = Some(Shaped {
-            session_id: session_id.to_string(),
-            reasoning_visible,
-            shape,
-            input: blocks,
-            output: output.clone(),
-        });
-        output
+        slot.get_or_init(|| {
+            let raw = self
+                .raw_blocks(session, session_id, reasoning_visible)
+                .clone();
+            match shape {
+                Shape::Grouped => group_tools(raw),
+                Shape::Held => hold(raw),
+            }
+        })
+        .clone()
     }
 
     /// The startup/session-switch page: the newest 50 messages plus the whole
@@ -1804,8 +1840,11 @@ impl Transcript {
             .iter()
             .position(|message| session.hidden.contains(&message.id))
             .map_or(excess, |index| excess.min(index));
-        session.messages.drain(..excess);
-        session.trimmed |= excess > 0;
+        if excess > 0 {
+            session.messages.drain(..excess);
+            session.trimmed = true;
+            session.invalidate_cache();
+        }
     }
 }
 
@@ -2696,5 +2735,76 @@ mod tests {
         let files = file_changes(&written(json!({ "path": "a" }), json!(patch)));
         assert_eq!(files[0].patch, None);
         assert_eq!(files[0].omitted, Some(patch.len() as u64));
+    }
+
+    #[test]
+    fn shaped_blocks_cache_hits_and_invalidates_per_session_and_clone() {
+        use super::{
+            Assistant, AssistantPart, BlockKind, MessageKind, Shape, TextPart, Transcript,
+            TranscriptMessage,
+        };
+        use std::sync::Arc;
+
+        let mut transcript = Transcript::new();
+        let mut assistant_1 = Assistant::new(1.0);
+        assistant_1.content.push(AssistantPart::Tool(tool(
+            "read",
+            ToolInput::Ready(json!({ "path": "a.rs" })),
+        )));
+        transcript.upsert(
+            "ses_1",
+            TranscriptMessage {
+                id: "msg_1".to_string(),
+                created: 1.0,
+                kind: MessageKind::Assistant(Box::new(assistant_1)),
+                local: false,
+                revision: 0,
+            },
+        );
+        transcript.upsert(
+            "ses_2",
+            TranscriptMessage {
+                id: "msg_2".to_string(),
+                created: 2.0,
+                kind: MessageKind::User {
+                    text: "hello".to_string(),
+                },
+                local: false,
+                revision: 0,
+            },
+        );
+
+        let first = transcript.shaped_blocks("ses_1", true, Shape::Grouped);
+        let _other = transcript.shaped_blocks("ses_2", true, Shape::Grouped);
+        let second = transcript.shaped_blocks("ses_1", true, Shape::Grouped);
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert!(Arc::ptr_eq(&first[0], &second[0]));
+
+        let mut cloned = transcript.clone();
+        cloned.edit_assistant("ses_1", "msg_1", |assistant| {
+            assistant.content.push(AssistantPart::Text(TextPart {
+                ordinal: 0,
+                text: "done".to_string(),
+            }));
+        });
+        assert_eq!(
+            transcript
+                .shaped_blocks("ses_1", true, Shape::Grouped)
+                .len(),
+            1
+        );
+        assert_eq!(cloned.shaped_blocks("ses_1", true, Shape::Grouped).len(), 2);
+
+        transcript.hide("ses_2", "msg_2");
+        assert!(
+            transcript
+                .shaped_blocks("ses_2", true, Shape::Grouped)
+                .is_empty()
+        );
+        transcript.delivered("ses_2", "msg_2");
+        let shown = transcript.shaped_blocks("ses_2", true, Shape::Grouped);
+        assert_eq!(shown.len(), 1);
+        assert!(matches!(shown[0].kind, BlockKind::User { .. }));
     }
 }

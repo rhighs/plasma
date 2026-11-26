@@ -667,9 +667,6 @@ pub(crate) struct Runtime {
     /// Coalesced reads in flight; true when another was asked for meanwhile.
     inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
-    stats_task: Option<tokio::task::JoinHandle<()>>,
-    stats_directory: Option<String>,
-    stats_polled: Option<std::time::Instant>,
     keymap: KeyMap,
     keys: KeyState,
     guard: RequestGuard,
@@ -678,9 +675,10 @@ pub(crate) struct Runtime {
     /// The fullscreen mouse selection, and whether the next frame copies it.
     selection: Option<crate::select::Selection>,
     copy_selection: bool,
-    /// The copyable cells of the last fullscreen frame, and a press that
-    /// landed on chrome, which only counts as a click.
+    /// The copyable cells of the last fullscreen frame, computed lazily when a
+    /// selection starts or is active, and the snapshot to build it from.
     select_map: crate::select::Map,
+    select_snapshot: Option<(Screen, crate::select::Prompt, Rect)>,
     chrome_press: Option<(u16, u16)>,
     view: View,
     mode: ScreenMode,
@@ -835,9 +833,6 @@ impl Runtime {
             effect_tx: inbox_tx,
             inflight: Arc::default(),
             effects,
-            stats_task: None,
-            stats_directory: None,
-            stats_polled: None,
             keymap,
             keys: KeyState::default(),
             guard: RequestGuard::default(),
@@ -846,6 +841,7 @@ impl Runtime {
             selection: None,
             copy_selection: false,
             select_map: crate::select::Map::default(),
+            select_snapshot: None,
             chrome_press: None,
             view: View::default(),
             mode,
@@ -975,9 +971,6 @@ impl Runtime {
             drafts.flush(&mut self.state);
         }
         update(&mut self.state, Msg::Shutdown);
-        if let Some(task) = self.stats_task.take() {
-            task.abort();
-        }
         self.terminal.restore();
         if result.is_ok()
             && !terminal::stop_requested()
@@ -1037,6 +1030,9 @@ impl Runtime {
                     Press::Down => {
                         self.hover = None;
                         self.chrome_press = None;
+                        if let Some((screen, prompt, area)) = self.select_snapshot.take() {
+                            self.select_map = crate::select::selectable(&screen, &prompt, area);
+                        }
                         match crate::select::Selection::start(&self.select_map, column, row) {
                             Some(selection) => self.selection = Some(selection),
                             None => self.chrome_press = Some((column, row)),
@@ -2004,52 +2000,17 @@ impl Runtime {
             return false;
         }
         let now = now_ms();
-        let had_stats = self.state.system_stats.is_some();
         let notice_before = self.state.displayed_notice().cloned();
         let retry = self.state.retry_notice().cloned();
         let effects = self.reduce(Msg::Tick { now });
         self.dirty |= retry.as_ref() != self.state.retry_notice();
         self.effects.extend(effects);
-        self.dirty |= had_stats != self.state.system_stats.is_some()
-            || notice_before.as_ref() != self.state.displayed_notice();
-        self.poll_system_stats();
+        self.dirty |= notice_before.as_ref() != self.state.displayed_notice();
         let redraws = tick_redraws(&self.state);
         if redraws {
             self.dirty = true;
         }
         redraws
-    }
-
-    fn poll_system_stats(&mut self) {
-        let Some(directory) = self.state.location.directory().map(str::to_string) else {
-            return;
-        };
-        let changed = self.stats_directory.as_ref() != Some(&directory);
-        if changed {
-            if let Some(task) = self.stats_task.take() {
-                task.abort();
-            }
-        } else if self
-            .stats_task
-            .as_ref()
-            .is_some_and(|task| !task.is_finished())
-            || self
-                .stats_polled
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
-        {
-            return;
-        }
-        self.stats_directory = Some(directory.clone());
-        self.stats_polled = Some(std::time::Instant::now());
-        let tx = self.effect_tx.clone();
-        self.stats_task = Some(tokio::spawn(async move {
-            let stats = crate::system_stats::sample(std::path::Path::new(&directory)).await;
-            let _ = tx.send(Msg::SystemStatsLoaded {
-                directory,
-                stats,
-                sampled_at: now_ms(),
-            });
-        }));
     }
 
     fn spawn_effects(&mut self) {
@@ -2157,6 +2118,8 @@ impl Runtime {
             .set_clickable(self.mode == ScreenMode::Fullscreen);
         self.click_rows.clear();
         self.hover = None;
+        self.select_snapshot = None;
+        self.select_map = crate::select::Map::default();
         self.emitted = None;
         self.last_area = Rect::default();
         self.state.scroll.follow();
@@ -2168,6 +2131,7 @@ impl Runtime {
     fn clear_screen(&mut self) {
         let _ = self.terminal.clear_scrollback();
         self.renderer.reset();
+        self.select_snapshot = None;
         self.emitted = None;
         self.dirty = true;
     }
@@ -2217,7 +2181,8 @@ impl Runtime {
         let width = size.width;
         self.last_width = width;
         let now = self.state.connection.now();
-        let (mut screen, prompt) = self.screen(Vec::new(), width, size.height);
+        let panel = agents::panel(&self.state);
+        let (mut screen, prompt) = self.screen(Vec::new(), width, size.height, &panel);
 
         let area = Rect::new(0, 0, width, size.height);
         let view = layout::viewport_with_pending(
@@ -2250,7 +2215,6 @@ impl Runtime {
         self.click_rows = tail.targets;
         self.breadcrumb_row =
             (screen.breadcrumb.is_some() && view.tail.height > 0).then_some(view.tail.y);
-        let panel = agents::panel(&self.state);
         self.mouse_view = Some(view);
         self.popup_area = popup_area(area, view.rule.y, screen.popup.len());
         self.agent_hits = agent_hits(
@@ -2271,12 +2235,14 @@ impl Runtime {
                 theme,
             ));
         }
-        self.select_map =
-            crate::select::selectable(&screen, &prompt, Rect::new(0, 0, width, size.height));
-        let hover = self.current_hover();
-        let map = &self.select_map;
         let selection = self.selection;
         let copy = std::mem::take(&mut self.copy_selection);
+        if selection.is_some() {
+            self.select_map = crate::select::selectable(&screen, &prompt, area);
+            self.select_snapshot = None;
+        }
+        let hover = self.current_hover();
+        let map = &self.select_map;
         let mut copied = None;
         self.terminal.terminal_mut().draw(|frame| {
             render_screen(frame, &screen, theme);
@@ -2292,6 +2258,9 @@ impl Runtime {
                 selection.paint(map, frame.buffer_mut());
             }
         })?;
+        if selection.is_none() {
+            self.select_snapshot = Some((screen, prompt, area));
+        }
         if let Some(text) = copied.filter(|text| !text.trim().is_empty()) {
             let copied = terminal::copy_to_clipboard(&text)?;
             self.send(Msg::Notice {
@@ -2395,7 +2364,8 @@ impl Runtime {
         }
 
         let inline = layout::inline_height(size.height);
-        let (mut screen, _) = self.screen(transcript::tail_lines(&plan), width, inline);
+        let panel = agents::panel(&self.state);
+        let (mut screen, _) = self.screen(transcript::tail_lines(&plan), width, inline, &panel);
         if self.state.home_visible() {
             screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline));
         }
@@ -2415,15 +2385,15 @@ impl Runtime {
         tail: Vec<Line<'static>>,
         width: u16,
         height: u16,
+        panel: &agents::AgentPanel,
     ) -> (Screen, crate::select::Prompt) {
         let now = self.state.connection.now();
         let pending_requests = pending(&self.state);
         let interrupt = self.keymap.interrupt.label();
         let live = agents::working(&self.state, now, &interrupt, width, self.theme);
-        let panel = agents::panel(&self.state);
-        let agent_index = self.view.agent_index(&panel);
+        let agent_index = self.view.agent_index(panel);
         let agents = agents::panel_lines(
-            &panel,
+            panel,
             agent_index,
             self.view.agent_scroll,
             now,
@@ -2524,7 +2494,7 @@ impl Runtime {
                 layout::border_notice(notice, width.saturating_sub(4), self.theme)
             }),
             prompt,
-            status: self.status_line(pending_requests, width),
+            status: self.status_line(pending_requests, width, panel),
         };
         (screen, kind)
     }
@@ -2629,7 +2599,12 @@ impl Runtime {
             .unwrap_or_else(|| session_id.to_string())
     }
 
-    fn status_line(&self, pending_requests: u32, width: u16) -> Line<'static> {
+    fn status_line(
+        &self,
+        pending_requests: u32,
+        width: u16,
+        panel: &agents::AgentPanel,
+    ) -> Line<'static> {
         let footer = self.state.footer();
         let connection = Some(self.state.connection.status());
         let input = StatusInput {
@@ -2643,14 +2618,13 @@ impl Runtime {
             fast: footer.fast,
             waiting: pending_requests,
             questions: u32::try_from(self.state.requests.posted().count()).unwrap_or(u32::MAX),
-            subagents: agents::panel(&self.state).running_subs(),
+            subagents: panel.running_subs(),
             connection,
             server_gone: false,
             resources: &self.state.resources,
             attention: self.attention,
             focused: self.focused,
             expanded: self.renderer.expand_all(),
-            system_stats: footer.system_stats,
         };
         layout::status_line(&input, width, self.theme)
     }

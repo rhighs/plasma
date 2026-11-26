@@ -7,7 +7,7 @@ use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
 use plasma_tui::layout;
 use plasma_tui::runtime::{Screen, key_context, render_screen};
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui_core::{AppState, ConnectionStatus, Msg, SystemStats, update};
+use plasma_tui_core::{AppState, ConnectionStatus, Msg, update};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -68,15 +68,6 @@ fn connected() -> Result<AppState, Box<dyn Error>> {
         }))?)),
     );
     state.location.config.model = Some("anthropic/claude-opus-4#high".to_string());
-    state.system_stats = Some((
-        "/work/plasma".to_string(),
-        SystemStats {
-            cpu_percent: Some(12),
-            memory_percent: Some(61),
-            disk_available: Some(120 << 30),
-        },
-        100_000_000.0,
-    ));
     Ok(state)
 }
 
@@ -187,15 +178,10 @@ fn the_empty_home_says_so_in_every_panel_at_every_size() -> Test {
             "plasma 0.0.0",
             "claude-opus-4#high",
             "/work/plasma",
-            "disk 120G free",
-            "RAM 61%",
             "nothing running",
             "no sessions yet",
             "enter start a session",
         ] {
-            if (w, h) == (60, 16) && fact == "RAM 61%" {
-                continue;
-            }
             assert!(all.contains(fact), "{w}x{h}: {fact}\n{all}");
         }
         let composer = rows
@@ -219,7 +205,7 @@ fn a_fresh_launch_shows_no_home_panels() -> Test {
     state.home_on = false;
     assert!(!state.home_visible());
     let all = draw(&state, 120, 30, plain())?.join("\n");
-    for fact in ["nothing running", "no sessions yet", "disk 120G free"] {
+    for fact in ["nothing running", "no sessions yet"] {
         assert!(!all.contains(fact), "{fact}\n{all}");
     }
     assert!(!text(&prompt_lines(&state, 76, plain())[0]).contains("start a new session"));
@@ -399,10 +385,6 @@ fn state_carries_the_colour_and_a_low_resource_the_warning_role() -> Test {
     assert_eq!(
         span("disk low: 3.1 GiB free"),
         Some(theme.style(TextRole::Warning))
-    );
-    assert!(
-        span("disk 120G").is_none(),
-        "the low disk replaces the reading"
     );
     assert_eq!(span("needs you"), Some(theme.style(TextRole::Waiting)));
     assert_eq!(span("working"), Some(theme.style(TextRole::Running)));
