@@ -713,6 +713,36 @@ fn toml_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// Parses one `<dir>/<name>/cell.toml` into `(name, Patch)` for migration,
+/// validating it identically to `parse_provider`.
+pub(crate) fn parse_cell_patch(path: &Path) -> Result<(String, Patch), Error> {
+    let fail = |msg: String| Error::Config {
+        path: path.to_owned(),
+        msg,
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+    let raw: RawProvider = toml::from_str(&text).map_err(|e| fail(e.to_string()))?;
+    if raw.kind != "provider" {
+        return Err(fail(format!("unknown kind `{}`", raw.kind)));
+    }
+    let name = raw
+        .name
+        .or_else(|| path.parent()?.file_name()?.to_str().map(str::to_owned))
+        .ok_or_else(|| fail("cell has no name".into()))?;
+    let patch = Patch {
+        wire: Some(raw.wire),
+        base_url: Some(raw.base_url.trim_end_matches('/').to_owned()),
+        auth: raw.auth,
+        headers: (!raw.headers.is_empty()).then_some(raw.headers),
+        models: (!raw.models.is_empty()).then_some(raw.models),
+        style: raw.style,
+        discovery: raw.discovery,
+    };
+    // Validate with the exact same rules as `parse_provider`.
+    patch.apply(&name, None, path)?;
+    Ok((name, patch))
+}
+
 /// The provider's name is `name`, else its directory name.
 pub fn parse_provider(path: &Path) -> Result<Provider, Error> {
     let fail = |msg: String| Error::Config {

@@ -351,3 +351,59 @@ fn a_duplicate_provider_in_cells_and_config_fails_naming_both_paths() -> R {
     assert!(stderr.contains(&cfg.display().to_string()), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn existing_cells_migrate_into_config_on_start_and_stored_model_resolves() -> R {
+    let fake = provider(vec![Step::Text("migrated ok"), Step::Text("second run ok")])?;
+    let tmp = tempfile::tempdir()?;
+    let root = std::fs::canonicalize(tmp.path())?;
+    let cell_dir = root.join("home/.config/plasma/cells/varco");
+    std::fs::create_dir_all(&cell_dir)?;
+    std::fs::write(
+        cell_dir.join("cell.toml"),
+        format!(
+            "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[models]]\nid = \"gpt-6.1-sol\"\nefforts = [\"low\", \"high\"]\ncontext = 400000\n",
+            fake.url
+        ),
+    )?;
+    let cfg = root.join("home/.plasma/config.toml");
+    std::fs::create_dir_all(root.join("home/.plasma"))?;
+    std::fs::write(&cfg, "# personal comment\nmodel = \"varco/gpt-6.1-sol\"\n")?;
+    std::fs::create_dir_all(root.join("w"))?;
+    let env = Env { _tmp: tmp, root };
+
+    let o1 = env.run(&["first"])?;
+    assert_eq!(o1.status.code(), Some(0), "{}", err(&o1));
+    assert_eq!(out(&o1).trim(), "migrated ok");
+    assert!(
+        err(&o1).contains("migrated provider `varco`"),
+        "{}",
+        err(&o1)
+    );
+    assert!(!env.root.join("home/.config/plasma/cells").exists());
+    let backups: Vec<_> = std::fs::read_dir(env.root.join("home/.config/plasma"))?
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("cells.migrated-")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    let cfg_text = std::fs::read_to_string(&cfg)?;
+    assert!(cfg_text.contains("# personal comment"), "{cfg_text}");
+    assert!(cfg_text.contains("[providers.varco]"), "{cfg_text}");
+    assert!(cfg_text.contains("id = \"gpt-6.1-sol\""), "{cfg_text}");
+
+    // Second run is a no-op for migration and resolves the same stored model id.
+    let o2 = env.run(&["second"])?;
+    assert_eq!(o2.status.code(), Some(0), "{}", err(&o2));
+    assert_eq!(out(&o2).trim(), "second run ok");
+    assert!(
+        !err(&o2).contains("migrated provider"),
+        "second run should be a no-op: {}",
+        err(&o2)
+    );
+    assert_eq!(std::fs::read_to_string(&cfg)?, cfg_text);
+    Ok(())
+}

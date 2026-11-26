@@ -286,6 +286,14 @@ struct Layer {
 /// cloned repository cannot grant itself tools.
 fn load() -> Result<Loaded, String> {
     let paths = Paths::get()?;
+    let migrated = plasma_provider::migrate_cells(&paths.providers(), &paths.file())
+        .map_err(|e| e.to_string())?;
+    for name in &migrated.moved {
+        eprintln!(
+            "plasma: migrated provider `{name}` into {}",
+            paths.file().display()
+        );
+    }
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
     let list = trusted();
@@ -912,6 +920,15 @@ async fn doctor() -> Result<u8, String> {
     row("data", l.paths.data.display().to_string());
     row("config", l.paths.file().display().to_string());
     row("providers dir", l.paths.providers().display().to_string());
+    for backup in plasma_provider::migrated_backups(&l.paths.config) {
+        row(
+            "migration",
+            p.yellow(&format!(
+                "backup of old cells/ at {} (safe to delete once verified)",
+                backup.display()
+            )),
+        );
+    }
     row(
         "model",
         l.model

@@ -3,6 +3,7 @@
 //! Responses). A provider names a wire, a base URL and how to authenticate.
 
 mod auth;
+mod config_file;
 mod effort;
 mod error;
 mod models;
@@ -15,6 +16,9 @@ mod wire;
 pub use auth::{
     Credential, Login, OAuth, access, callback, complete_login, credential, key, login_url, logout,
     save_key,
+};
+pub use config_file::{
+    Migration, delete_provider, migrate_cells, migrated_backups, read_patches, write_provider,
 };
 pub use effort::{Levels, Source, TTL, Think};
 pub use error::Error;

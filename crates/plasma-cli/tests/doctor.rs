@@ -87,6 +87,8 @@ fn doctor_succeeds_when_all_mcp_checks_pass() -> R {
 fn doctor_succeeds_without_mcp_servers() -> R {
     let home = tempfile::tempdir()?;
     let out = doctor(&home.path().canonicalize()?, "")?;
+    let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{out:?}");
+    assert!(text.contains("cells.migrated-"), "{text}");
     Ok(())
 }

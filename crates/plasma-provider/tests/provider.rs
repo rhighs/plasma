@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::{
-    Auth, Error, Key, Patches, Provider, Wire, builtins, catalog, http_client, install, key,
-    models, save_key,
+    Auth, AuthSpec, Discovery, Error, Key, Patch, Patches, Provider, Style, Wire, builtins,
+    catalog, delete_provider, http_client, install, key, migrate_cells, migrated_backups, models,
+    read_patches, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -521,5 +522,150 @@ fn the_same_name_in_a_directory_and_a_config_table_is_refused() -> Test {
         }
         other => return Err(format!("expected a config error, got {other:?}").into()),
     }
+    Ok(())
+}
+
+#[test]
+fn migrate_cells_folds_varco_like_cell_preserving_comments_and_is_idempotent() -> Test {
+    let dir = tmp("migrate-varco")?;
+    let cfg_dir = dir.join("config/plasma");
+    let cells = cfg_dir.join("cells");
+    let cfg_file = dir.join("home/.plasma/config.toml");
+    std::fs::create_dir_all(cfg_file.parent().ok_or("no parent")?)?;
+    let seed = "# user settings\nmodel = \"varco/gpt-6.1-sol\" # keep inline comment\n\n[wording]\nregister = \"casual\"\n";
+    std::fs::write(&cfg_file, seed)?;
+    write_provider(
+        &cells,
+        "varco",
+        r#"
+kind = "provider"
+wire = "openai-responses"
+base_url = "https://varco.example/v1/"
+auth = { env = "VARCO_API_KEY", header = "x-varco-key" }
+style = "openrouter"
+discovery = "litellm"
+
+[headers]
+x-org = "acme"
+
+[[models]]
+id = "gpt-6.1-sol"
+price = { input = 1.25, output = 5.0, cache_read = 0.25 }
+max_output = 32000
+context = 400000
+efforts = ["low", "high", "max"]
+default = "high"
+mandatory = true
+wire = "openai-chat"
+
+[[models]]
+id = "no-think"
+reasoning = false
+"#,
+    )?;
+
+    let before = catalog(&cells, &Patches::new(), &cfg_file)?
+        .into_iter()
+        .find(|p| p.name == "varco")
+        .ok_or("varco before")?;
+
+    let m1 = migrate_cells(&cells, &cfg_file)?;
+    assert_eq!(m1.moved, vec!["varco".to_owned()]);
+    let backup = m1.backup.ok_or("backup missing")?;
+    assert!(backup.is_dir());
+    assert!(backup.join("varco/cell.toml").is_file());
+    assert!(!cells.exists());
+    assert_eq!(migrated_backups(&cfg_dir), vec![backup]);
+
+    let after_text = std::fs::read_to_string(&cfg_file)?;
+    assert!(after_text.starts_with(seed), "{after_text}");
+    assert!(after_text.contains("[providers.varco]"), "{after_text}");
+    assert!(
+        after_text.contains("[[providers.varco.models]]"),
+        "{after_text}"
+    );
+
+    let patches = read_patches(&cfg_file)?;
+    let after = catalog(&cells, &patches, &cfg_file)?
+        .into_iter()
+        .find(|p| p.name == "varco")
+        .ok_or("varco after")?;
+    assert_eq!(after, before);
+
+    // Running migration a second time is a no-op.
+    let m2 = migrate_cells(&cells, &cfg_file)?;
+    assert!(m2.moved.is_empty());
+    assert!(m2.backup.is_none());
+    assert_eq!(std::fs::read_to_string(&cfg_file)?, after_text);
+    Ok(())
+}
+
+#[test]
+fn migrate_cells_reports_conflict_and_leaves_both_untouched() -> Test {
+    let dir = tmp("migrate-conflict")?;
+    let cells = dir.join("config/plasma/cells");
+    let cfg_file = dir.join("home/.plasma/config.toml");
+    std::fs::create_dir_all(cfg_file.parent().ok_or("no parent")?)?;
+    let seed = "# keep me\n[providers.box]\nwire = \"openai-chat\"\nbase_url = \"http://one/v1\"\n";
+    std::fs::write(&cfg_file, seed)?;
+    let cell = write_provider(
+        &cells,
+        "box",
+        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://two/v1\"\n",
+    )?;
+    match migrate_cells(&cells, &cfg_file) {
+        Err(Error::Config { msg, .. }) => {
+            assert!(msg.contains(&cell.display().to_string()), "{msg}");
+            assert!(msg.contains(&cfg_file.display().to_string()), "{msg}");
+        }
+        other => return Err(format!("expected conflict error, got {other:?}").into()),
+    }
+    assert!(cell.is_file());
+    assert_eq!(std::fs::read_to_string(&cfg_file)?, seed);
+    Ok(())
+}
+
+#[test]
+fn write_and_delete_provider_preserve_comments_and_round_trip() -> Test {
+    let dir = tmp("edit-config")?;
+    let cfg_file = dir.join("config.toml");
+    let seed =
+        "# top comment\nmodel = \"openai/gpt-5\" # inline\n\n[wording]\nregister = \"casual\"\n";
+    std::fs::write(&cfg_file, seed)?;
+
+    let patch = Patch {
+        wire: Some(Wire::OpenaiChat),
+        base_url: Some("http://127.0.0.1:8080/v1".into()),
+        auth: Some(AuthSpec {
+            env: "BOX_KEY".into(),
+            header: None,
+        }),
+        style: Some(Style::Default),
+        discovery: Some(Discovery::None),
+        ..Patch::default()
+    };
+    plasma_provider::write_provider(&cfg_file, "box", &patch)?;
+    let text = std::fs::read_to_string(&cfg_file)?;
+    assert!(text.contains("# top comment"), "{text}");
+    assert!(text.contains("# inline"), "{text}");
+    assert_eq!(read_patches(&cfg_file)?.get("box"), Some(&patch));
+
+    let updated = Patch {
+        base_url: Some("http://127.0.0.1:9090/v1".into()),
+        ..patch
+    };
+    plasma_provider::write_provider(&cfg_file, "box", &updated)?;
+    let text = std::fs::read_to_string(&cfg_file)?;
+    assert!(text.contains("# top comment"), "{text}");
+    assert!(text.contains("9090"), "{text}");
+    assert!(!text.contains("8080"), "{text}");
+    assert_eq!(read_patches(&cfg_file)?.get("box"), Some(&updated));
+
+    assert!(delete_provider(&cfg_file, "box")?);
+    assert!(!delete_provider(&cfg_file, "box")?);
+    let text = std::fs::read_to_string(&cfg_file)?;
+    assert!(text.contains("# top comment"), "{text}");
+    assert!(text.contains("[wording]"), "{text}");
+    assert!(!read_patches(&cfg_file)?.contains_key("box"));
     Ok(())
 }
