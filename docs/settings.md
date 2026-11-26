@@ -215,6 +215,30 @@ A turn waits at most 2 seconds for servers that are still connecting, so quick o
 
 `/mcp` is interactive: enter connects or disconnects, `a` adds a server (a form: name, url or command, header or env lines `NAME=value`, `NAME=${VAR}` or `NAME=@file:PATH`, and where to write it, ending with the line it will write), `e` edits one, `d` deletes (y confirms), `i` imports from Codex, opencode and Endurance with a checklist, `l` logs in to a server that needs auth, `x` logs out, `r` rereads. With no servers it offers add, import and, when `~/.config/endurance/config.json` exists, one-key Endurance. Changes made through `/mcp` apply at once. It lists every configured server: connected, starting, failed or disabled, where it runs (`stdio <command>` or the URL host, never arguments, headers or environment), its tool count and the prompt tokens its tools add to every request, and the reason when it failed or is switched off. A server with `enabled = false` or from an untrusted project is listed as disabled with what to do. Enter on a row disconnects or reconnects that server for this process: a disconnect kills a stdio child and drops its tools from the next request, and a reconnect starts it again. A server that fails to start is also noted once in the transcript (`mcp <name>: failed to start: <reason>`). Changes to `[mcp.<name>]` apply on the next Plasma launch.
 
+## Providers
+
+Providers are configured as `[providers.<name>]` tables in user-level `~/.plasma/config.toml`:
+
+```toml
+[providers.varco]
+wire = "openai-responses"                 # or "openai-chat", "anthropic"
+base_url = "https://varco.superaligned.cloud/v1"
+auth = { env = "VARCO_API_KEY" }          # optional header = "x-api-key"
+headers = {}
+style = "default"                         # "default", "openai", "openrouter", or "deepseek"
+discovery = "auto"                        # "auto", "litellm", or "none"
+
+[[providers.varco.models]]
+id = "gpt-6.1-sol"
+efforts = ["low", "high"]
+context = 400000
+# max_output, price, thinking, reasoning, default, mandatory, wire
+```
+
+Built-in presets (`anthropic`, `openai`, `openai-compatible`, `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio`, `chatgpt`) are loaded first, then `[providers.*]` tables apply on top field by field. For example, setting only `base_url` under `[providers.openai]` keeps the preset's `wire` and `auth`. New provider names require `wire` and `base_url`.
+
+`[providers]` is only allowed in `~/.plasma/config.toml`; a project `.plasma/config.toml` that defines `[providers]` is rejected with an error naming the file so a cloned repository cannot redirect API keys to another `base_url`. Existing `~/.config/plasma/cells/<name>/cell.toml` files are still read during migration; defining the same provider name in both `cells/` and `config.toml` fails with an error naming both files.
+
 ## Cells
 
 A cell is the plugin unit. Provider cells built into the binary: `anthropic`, `openai`, `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio` and `chatgpt` (subscription). An installed cell replaces the built-in of the same name:

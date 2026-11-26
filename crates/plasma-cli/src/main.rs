@@ -112,6 +112,9 @@ struct FileCfg {
     skills: Option<SkillsCfg>,
     #[serde(rename = "wording")]
     _wording: Option<plasma_kernel::wording::Patch>,
+    /// Only the user-level layer (`~/.plasma/config.toml`) may define
+    /// `[providers]`; project layers are rejected below.
+    providers: Option<plasma_provider::Patches>,
     /// Read and validated by `plasma_kernel::mcpcfg`.
     #[serde(default, rename = "mcp")]
     _mcp: serde::de::IgnoredAny,
@@ -300,6 +303,7 @@ fn load() -> Result<Loaded, String> {
     let mut skills = plasma_kernel::skills::Settings::default();
     let mut rules = Rules::default();
     let mut rule_count = 0;
+    let mut providers = plasma_provider::Patches::new();
     let mut web = WebCfg {
         allow_private: None,
         search: None,
@@ -388,6 +392,9 @@ fn load() -> Result<Loaded, String> {
                     .prompt_suggestions
                     .unwrap_or(false)
                     .then(|| dir.join("APPEND.md"));
+                if let Some(p) = cfg.providers {
+                    providers = p;
+                }
             } else if cfg.prompt_suggestions.is_some() {
                 return Err(format!(
                     "{}: prompt_suggestions is only allowed in ~/.plasma/config.toml",
@@ -397,6 +404,12 @@ fn load() -> Result<Loaded, String> {
                 return Err(format!(
                     "{}: yolo is only allowed in ~/.plasma/config.toml",
                     file.display()
+                ));
+            } else if cfg.providers.is_some() {
+                return Err(format!(
+                    "{}: [providers] is only allowed in {}",
+                    file.display(),
+                    paths.file().display()
                 ));
             }
         }
@@ -411,7 +424,8 @@ fn load() -> Result<Loaded, String> {
         run: mcp,
         off: mcp_off,
     } = plasma_kernel::mcpcfg::resolve(&mcp_all)?;
-    let providers = plasma_provider::catalog(&paths.providers()).map_err(|e| e.to_string())?;
+    let providers = plasma_provider::catalog(&paths.providers(), &providers, &paths.file())
+        .map_err(|e| e.to_string())?;
     let search = match web.search {
         Some(s) => search(s, &paths.creds())?,
         None => Some(Search::exa(

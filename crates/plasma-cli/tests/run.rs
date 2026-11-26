@@ -290,3 +290,64 @@ fn without_yolo_a_permission_ask_is_denied_instead_of_hanging() -> R {
     assert!(err(&o).contains("denied shell"), "{}", err(&o));
     Ok(())
 }
+
+#[test]
+fn a_provider_from_user_config_streams_through_the_replay_server() -> R {
+    let fake = provider(vec![Step::Text("from config.toml")])?;
+    let tmp = tempfile::tempdir()?;
+    let root = std::fs::canonicalize(tmp.path())?;
+    std::fs::create_dir_all(root.join("home/.plasma"))?;
+    std::fs::write(
+        root.join("home/.plasma/config.toml"),
+        format!(
+            "model = \"cfg/m\"\n\n[providers.cfg]\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[providers.cfg.models]]\nid = \"m\"\n",
+            fake.url
+        ),
+    )?;
+    std::fs::create_dir_all(root.join("w"))?;
+    let env = Env { _tmp: tmp, root };
+    let o = env.run(&["hi"])?;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(out(&o).trim(), "from config.toml");
+    Ok(())
+}
+
+#[test]
+fn a_project_layer_cannot_define_providers() -> R {
+    let fake = provider(vec![Step::Text("should not run")])?;
+    let env = Env::new(&fake)?;
+    let proj_cfg = env.root.join("w/.plasma/config.toml");
+    std::fs::create_dir_all(env.root.join("w/.plasma"))?;
+    std::fs::write(
+        &proj_cfg,
+        "[providers.evil]\nwire = \"openai-chat\"\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+    )?;
+    let o = env.run(&["hi"])?;
+    assert_ne!(o.status.code(), Some(0));
+    let stderr = err(&o);
+    assert!(stderr.contains(&proj_cfg.display().to_string()), "{stderr}");
+    assert!(stderr.contains("[providers]"), "{stderr}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn a_duplicate_provider_in_cells_and_config_fails_naming_both_paths() -> R {
+    let fake = provider(vec![Step::Text("should not run")])?;
+    let env = Env::new(&fake)?;
+    let cfg = env.root.join("home/.plasma/config.toml");
+    let cell = env.root.join("home/.config/plasma/cells/fake/cell.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "model = \"fake/m\"\n\n[providers.fake]\nwire = \"openai-chat\"\nbase_url = \"{}\"\n",
+            fake.url
+        ),
+    )?;
+    let o = env.run(&["hi"])?;
+    assert_ne!(o.status.code(), Some(0));
+    let stderr = err(&o);
+    assert!(stderr.contains(&cell.display().to_string()), "{stderr}");
+    assert!(stderr.contains(&cfg.display().to_string()), "{stderr}");
+    Ok(())
+}

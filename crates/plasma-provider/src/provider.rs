@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::effort::{self, Levels, Source, Think};
@@ -25,12 +25,22 @@ fn openai_model(model: &str) -> bool {
         && (id.starts_with("gpt-") || ["o1", "o3", "o4"].iter().any(|p| id.starts_with(p)))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Wire {
     Anthropic,
     OpenaiChat,
     OpenaiResponses,
+}
+
+impl Wire {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic",
+            Self::OpenaiChat => "openai-chat",
+            Self::OpenaiResponses => "openai-responses",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +55,7 @@ pub enum Auth {
 }
 
 /// USD per million tokens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Price {
     #[serde(default)]
@@ -58,7 +68,7 @@ pub struct Price {
     pub cache_write: f64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Model {
     pub id: String,
@@ -165,7 +175,7 @@ const OPENAI: &[Known] = &[
 ];
 
 /// Where plasma learns reasoning levels not declared in the provider's config.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Discovery {
     /// The provider's own model list, and a LiteLLM gateway's `/model/info`
@@ -515,25 +525,114 @@ pub fn builtins() -> Vec<Provider> {
         .collect()
 }
 
-/// Built-in providers plus every `<dir>/<name>/cell.toml`, sorted by name. An
-/// installed provider replaces the built-in of the same name.
-pub fn catalog(dir: &Path) -> Result<Vec<Provider>, Error> {
+/// A `[providers.<name>]` table from the user's `config.toml`. Every field is
+/// optional: a table with a preset's name overrides that preset field by field.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Patch {
+    pub wire: Option<Wire>,
+    pub base_url: Option<String>,
+    pub auth: Option<AuthSpec>,
+    pub headers: Option<BTreeMap<String, String>>,
+    pub models: Option<Vec<Model>>,
+    pub style: Option<Style>,
+    pub discovery: Option<Discovery>,
+}
+
+/// The `[providers]` tables of one `config.toml`, by name.
+pub type Patches = BTreeMap<String, Patch>;
+
+impl Patch {
+    /// Applies this table on top of the preset of the same name, field by
+    /// field. A new name needs the fields a preset would supply: `wire` and
+    /// `base_url`.
+    pub fn apply(
+        &self,
+        name: &str,
+        base: Option<&Provider>,
+        file: &Path,
+    ) -> Result<Provider, Error> {
+        let fail = |msg: String| Error::Config {
+            path: file.to_owned(),
+            msg: format!("provider `{name}`: {msg}"),
+        };
+        let missing = |field: &str| fail(format!("no `{field}` and no preset of that name"));
+        let wire = match (self.wire, base) {
+            (Some(w), _) => w,
+            (None, Some(b)) => b.wire,
+            (None, None) => return Err(missing("wire")),
+        };
+        let base_url = match (&self.base_url, base) {
+            (Some(u), _) => u.clone(),
+            (None, Some(b)) => b.base_url.clone(),
+            (None, None) => return Err(missing("base_url")),
+        };
+        let auth = match (&self.auth, base) {
+            (Some(a), _) => Auth::Key {
+                env: a.env.clone(),
+                header: a.header.clone(),
+            },
+            (None, Some(b)) => b.auth.clone(),
+            (None, None) => Auth::None,
+        };
+        let headers = self.headers.as_ref().map_or_else(
+            || base.map(|b| b.headers.clone()).unwrap_or_default(),
+            |h| h.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        );
+        let models = self
+            .models
+            .clone()
+            .or_else(|| base.map(|b| b.models.clone()))
+            .unwrap_or_default();
+        let style = self.style.or_else(|| {
+            base.map(|b| b.reasoning.style)
+                .filter(|s| *s != Style::Default)
+        });
+        let discovery = self
+            .discovery
+            .or_else(|| base.map(|b| b.reasoning.discovery));
+        build(
+            name, wire, &base_url, auth, headers, models, style, discovery, &fail,
+        )
+    }
+}
+
+/// Built-in providers, then every `<dir>/<name>/cell.toml`, then the
+/// `[providers.*]` tables in `file`, sorted by name. A preset is overridden
+/// field by field; a name defined both in `dir` and in `file` is an error,
+/// since there is no way to tell which one was meant.
+pub fn catalog(dir: &Path, patches: &Patches, file: &Path) -> Result<Vec<Provider>, Error> {
     let mut providers: BTreeMap<String, Provider> = builtins()
         .into_iter()
         .map(|c| (c.name.clone(), c))
         .collect();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(providers.into_values().collect());
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path().join("cell.toml"))
-        .filter(|p| p.is_file())
-        .collect();
-    paths.sort();
-    for p in paths {
-        let provider = parse_provider(&p)?;
-        providers.insert(provider.name.clone(), provider);
+    let mut dirs: BTreeMap<String, PathBuf> = BTreeMap::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path().join("cell.toml"))
+            .filter(|p| p.is_file())
+            .collect();
+        paths.sort();
+        for p in paths {
+            let provider = parse_provider(&p)?;
+            dirs.insert(provider.name.clone(), p);
+            providers.insert(provider.name.clone(), provider);
+        }
+    }
+    for (name, patch) in patches {
+        if let Some(cell_path) = dirs.get(name) {
+            return Err(Error::Config {
+                path: file.to_owned(),
+                msg: format!(
+                    "provider `{name}` is defined in both {} and {}",
+                    cell_path.display(),
+                    file.display()
+                ),
+            });
+        }
+        let base = providers.get(name);
+        providers.insert(name.clone(), patch.apply(name, base, file)?);
     }
     Ok(providers.into_values().collect())
 }
@@ -545,7 +644,7 @@ struct RawProvider {
     name: Option<String>,
     wire: Wire,
     base_url: String,
-    auth: Option<RawAuth>,
+    auth: Option<AuthSpec>,
     #[serde(default)]
     headers: BTreeMap<String, String>,
     #[serde(default)]
@@ -554,11 +653,37 @@ struct RawProvider {
     discovery: Option<Discovery>,
 }
 
-#[derive(Deserialize)]
+/// API key authentication declared in configuration: an env var name and an
+/// optional header override. Never holds a secret value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct RawAuth {
-    env: String,
-    header: Option<String>,
+pub struct AuthSpec {
+    pub env: String,
+    pub header: Option<String>,
+}
+
+fn check_name(name: &str, fail: &dyn Fn(String) -> Error) -> Result<(), Error> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err(fail(format!(
+            "`{name}` must be lowercase letters, digits, - or _"
+        )));
+    }
+    Ok(())
+}
+
+fn check_url(base_url: &str, fail: &dyn Fn(String) -> Error) -> Result<(), Error> {
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://"))
+        || base_url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(fail(format!("`{base_url}` is not an http(s) URL")));
+    }
+    Ok(())
 }
 
 /// Writes `<dir>/<name>/cell.toml` for an OpenAI-compatible provider. With
@@ -569,22 +694,8 @@ pub fn install(dir: &Path, name: &str, base_url: &str, key: bool) -> Result<Prov
         path: p.clone(),
         msg,
     };
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-    {
-        return Err(fail(format!(
-            "`{name}` must be lowercase letters, digits, - or _"
-        )));
-    }
-    if !(base_url.starts_with("http://") || base_url.starts_with("https://"))
-        || base_url
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(fail(format!("`{base_url}` is not an http(s) URL")));
-    }
+    check_name(name, &fail)?;
+    check_url(base_url, &fail)?;
     let mut text = format!(
         "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = {}\n",
         toml_str(base_url.trim_end_matches('/'))
@@ -613,36 +724,49 @@ pub fn parse_provider(path: &Path) -> Result<Provider, Error> {
     if raw.kind != "provider" {
         return Err(fail(format!("unknown kind `{}`", raw.kind)));
     }
-    for m in &raw.models {
-        if let Some(w) = m.wire
-            && (w == Wire::Anthropic || raw.wire == Wire::Anthropic)
-            && w != raw.wire
-        {
-            return Err(fail(format!(
-                "model `{}`: `wire` switches only between openai-chat and openai-responses",
-                m.id
-            )));
-        }
-        match (&m.default, &m.efforts) {
-            (Some(d), Some(list)) if !list.contains(d) => {
-                return Err(fail(format!(
-                    "model `{}`: default `{d}` is not one of its efforts",
-                    m.id
-                )));
-            }
-            (Some(_), None) => {
-                return Err(fail(format!("model `{}`: `default` needs `efforts`", m.id)));
-            }
-            _ => {}
-        }
-    }
     let name = raw
         .name
         .or_else(|| path.parent()?.file_name()?.to_str().map(str::to_owned))
         .ok_or_else(|| fail("cell has no name".into()))?;
-    let base_url = raw.base_url.trim_end_matches('/');
-    let style = raw.style.unwrap_or_else(|| {
-        if raw.wire == Wire::OpenaiChat
+    let auth = raw.auth.map_or(Auth::None, |a| Auth::Key {
+        env: a.env,
+        header: a.header,
+    });
+    build(
+        &name,
+        raw.wire,
+        &raw.base_url,
+        auth,
+        raw.headers.into_iter().collect(),
+        raw.models,
+        raw.style,
+        raw.discovery,
+        &fail,
+    )
+}
+
+/// How a provider's fields are resolved, shared by `parse_provider` and
+/// `Patch::apply` so both validate the same way.
+#[allow(clippy::too_many_arguments)]
+fn build(
+    name: &str,
+    wire: Wire,
+    base_url: &str,
+    auth: Auth,
+    headers: Vec<(String, String)>,
+    models: Vec<Model>,
+    style: Option<Style>,
+    discovery: Option<Discovery>,
+    fail: &dyn Fn(String) -> Error,
+) -> Result<Provider, Error> {
+    check_name(name, fail)?;
+    for m in &models {
+        check_model(wire, m, fail)?;
+    }
+    check_url(base_url, fail)?;
+    let base_url = base_url.trim_end_matches('/');
+    let style = style.unwrap_or_else(|| {
+        if wire == Wire::OpenaiChat
             && Url::parse(base_url).is_ok_and(|url| {
                 url.scheme() == "https"
                     && url.host_str() == Some("api.openai.com")
@@ -655,18 +779,35 @@ pub fn parse_provider(path: &Path) -> Result<Provider, Error> {
         }
     });
     Ok(Provider {
-        name,
-        wire: raw.wire,
+        name: name.to_owned(),
+        wire,
         base_url: base_url.to_owned(),
-        auth: raw.auth.map_or(Auth::None, |a| Auth::Key {
-            env: a.env,
-            header: a.header,
-        }),
-        headers: raw.headers.into_iter().collect(),
-        models: raw.models,
+        auth,
+        headers,
+        models,
         reasoning: Reasoning {
             style,
-            discovery: raw.discovery.unwrap_or_default(),
+            discovery: discovery.unwrap_or_default(),
         },
     })
+}
+
+fn check_model(wire: Wire, m: &Model, fail: &dyn Fn(String) -> Error) -> Result<(), Error> {
+    if let Some(w) = m.wire
+        && (w == Wire::Anthropic || wire == Wire::Anthropic)
+        && w != wire
+    {
+        return Err(fail(format!(
+            "model `{}`: `wire` switches only between openai-chat and openai-responses",
+            m.id
+        )));
+    }
+    match (&m.default, &m.efforts) {
+        (Some(d), Some(list)) if !list.contains(d) => Err(fail(format!(
+            "model `{}`: default `{d}` is not one of its efforts",
+            m.id
+        ))),
+        (Some(_), None) => Err(fail(format!("model `{}`: `default` needs `efforts`", m.id))),
+        _ => Ok(()),
+    }
 }

@@ -23,7 +23,7 @@ pub struct ModelRequest {
 }
 
 /// How an OpenAI-compatible chat provider spells its reasoning and output cap.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
     /// `reasoning_effort: <label>`.

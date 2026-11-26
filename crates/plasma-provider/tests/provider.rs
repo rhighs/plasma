@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::{
-    Auth, Error, Key, Provider, Wire, builtins, catalog, http_client, install, key, models,
-    save_key,
+    Auth, Error, Key, Patches, Provider, Wire, builtins, catalog, http_client, install, key,
+    models, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -43,7 +43,7 @@ id = "llama"
 price = { input = 0.2, output = 0.6 }
 "#,
     )?;
-    let providers = catalog(&dir)?;
+    let providers = catalog(&dir, &Patches::new(), &dir.join("config.toml"))?;
     assert_eq!(providers.len(), builtins().len() + 1);
     let compat = providers.iter().find(|c| c.name == "openai-compatible");
     assert_eq!(
@@ -173,9 +173,13 @@ async fn a_custom_provider_reads_its_saved_key_and_lists_models() -> Test {
     assert_eq!(provider.base_url, base.trim_end_matches('/'));
     assert!(matches!(&provider.auth, Auth::Key { env, .. } if env == "MY_BOX_API_KEY"));
     assert!(
-        catalog(&dir.join("cells"))?
-            .iter()
-            .any(|c| c.name == "my-box")
+        catalog(
+            &dir.join("cells"),
+            &Patches::new(),
+            &dir.join("config.toml")
+        )?
+        .iter()
+        .any(|c| c.name == "my-box")
     );
 
     let creds = dir.join("creds");
@@ -218,7 +222,7 @@ efforts = ["none", "low", "xhigh", "ultra"]
 default = "low"
 "#,
     )?;
-    let providers = catalog(&dir)?;
+    let providers = catalog(&dir, &Patches::new(), &dir.join("config.toml"))?;
     let c = providers
         .iter()
         .find(|c| c.name == "varco")
@@ -330,7 +334,7 @@ fn a_bad_provider_names_the_file_and_the_problem() -> Test {
             format!("kind = \"provider\"\n{body}")
         };
         let p = write_provider(&dir, "c", &body)?;
-        match catalog(&dir) {
+        match catalog(&dir, &Patches::new(), &dir.join("config.toml")) {
             Err(Error::Config { path, msg }) => {
                 assert_eq!(path, p);
                 assert!(msg.contains(want), "{name}: {msg}");
@@ -349,7 +353,7 @@ fn a_models_wire_comes_from_its_provider_entry() -> Test {
         "gw",
         "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[models]]\nid = \"gpt-6\"\nwire = \"openai-responses\"\n",
     )?;
-    let providers = catalog(&dir)?;
+    let providers = catalog(&dir, &Patches::new(), &dir.join("config.toml"))?;
     let gw = providers
         .iter()
         .find(|c| c.name == "gw")
@@ -357,5 +361,165 @@ fn a_models_wire_comes_from_its_provider_entry() -> Test {
     assert_eq!(gw.wire_of("gpt-6"), Wire::OpenaiResponses);
     assert_eq!(gw.wire_of("other"), Wire::OpenaiChat);
     assert!(gw.takes_fast("gpt-6"));
+    Ok(())
+}
+
+fn patches(toml: &str) -> Result<Patches, Box<dyn std::error::Error>> {
+    #[derive(serde::Deserialize)]
+    struct Wrapper {
+        providers: Patches,
+    }
+    Ok(toml::from_str::<Wrapper>(toml)?.providers)
+}
+
+#[test]
+fn a_config_table_overrides_a_preset_field_by_field() -> Test {
+    let dir = tmp("patch-preset")?;
+    let file = dir.join("config.toml");
+    let p = patches(
+        r#"
+[providers.openai]
+base_url = "https://proxy.example/v1/"
+
+[providers.groq]
+[[providers.groq.models]]
+id = "llama-3.3-70b-versatile"
+price = { input = 0.59, output = 0.79 }
+[[providers.groq.models]]
+id = "local-only"
+"#,
+    )?;
+    let providers = catalog(&dir, &p, &file)?;
+    let openai = providers
+        .iter()
+        .find(|c| c.name == "openai")
+        .ok_or("openai missing")?;
+    assert_eq!(openai.wire, Wire::OpenaiResponses);
+    assert_eq!(openai.base_url, "https://proxy.example/v1");
+    assert!(matches!(&openai.auth, Auth::Key { env, .. } if env == "OPENAI_API_KEY"));
+    let groq = providers
+        .iter()
+        .find(|c| c.name == "groq")
+        .ok_or("groq missing")?;
+    assert_eq!(groq.base_url, "https://api.groq.com/openai/v1");
+    assert!(matches!(&groq.auth, Auth::Key { env, .. } if env == "GROQ_API_KEY"));
+    assert_eq!(
+        groq.price("llama-3.3-70b-versatile").map(|p| p.input),
+        Some(0.59)
+    );
+    assert_eq!(groq.price("local-only").map(|p| p.input), None);
+    assert_eq!(providers.len(), builtins().len());
+    Ok(())
+}
+
+#[test]
+fn a_config_table_names_a_new_provider() -> Test {
+    let dir = tmp("patch-new")?;
+    let file = dir.join("config.toml");
+    let p = patches(
+        r#"
+[providers.gateway]
+wire = "openai-chat"
+base_url = "http://gw:8000/v1/"
+auth = { env = "GATEWAY_KEY", header = "x-gw-key" }
+headers = { x-team = "core" }
+style = "openrouter"
+discovery = "litellm"
+
+[[providers.gateway.models]]
+id = "m1"
+efforts = ["low", "high"]
+default = "low"
+context = 200000
+max_output = 16000
+"#,
+    )?;
+    let providers = catalog(&dir, &p, &file)?;
+    let gw = providers
+        .iter()
+        .find(|c| c.name == "gateway")
+        .ok_or("gateway missing")?;
+    assert_eq!(gw.base_url, "http://gw:8000/v1");
+    assert!(
+        matches!(&gw.auth, Auth::Key { env, header } if env == "GATEWAY_KEY" && header.as_deref() == Some("x-gw-key"))
+    );
+    assert_eq!(gw.headers, vec![("x-team".into(), "core".into())]);
+    assert_eq!(gw.reasoning.style, plasma_provider::Style::Openrouter);
+    assert_eq!(gw.reasoning.discovery, plasma_provider::Discovery::Litellm);
+    assert_eq!(gw.spec("m1").context, Some(200_000));
+    assert_eq!(gw.spec("m1").output, Some(16_000));
+    Ok(())
+}
+
+#[test]
+fn a_config_provider_validates_fields_at_the_boundary() -> Test {
+    let dir = tmp("patch-bad")?;
+    let file = dir.join("config.toml");
+    assert!(
+        patches("[providers.gw]\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\nkind = \"provider\"\n")
+            .is_err(),
+        "unknown field `kind` must be rejected"
+    );
+    assert!(
+        patches("[providers.gw]\nwire = \"carrier-pigeon\"\nbase_url = \"http://gw/v1\"\n")
+            .is_err(),
+        "bad wire must be rejected"
+    );
+    for (body, want) in [
+        (
+            "[providers.gateway]\nbase_url = \"http://gw/v1\"\n",
+            "no `wire`",
+        ),
+        (
+            "[providers.gateway]\nwire = \"openai-chat\"\n",
+            "no `base_url`",
+        ),
+        (
+            "[providers.\"Bad Name\"]\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n",
+            "lowercase",
+        ),
+        (
+            "[providers.gateway]\nwire = \"openai-chat\"\nbase_url = \"ftp://gw/v1\"\n",
+            "http(s) URL",
+        ),
+        (
+            "[providers.gateway]\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[providers.gateway.models]]\nid = \"m\"\nwire = \"anthropic\"\n",
+            "switches only between openai-chat and openai-responses",
+        ),
+        (
+            "[providers.gateway]\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[providers.gateway.models]]\nid = \"m\"\ndefault = \"high\"\n",
+            "needs `efforts`",
+        ),
+    ] {
+        let p = patches(body)?;
+        match catalog(&dir, &p, &file) {
+            Err(Error::Config { path, msg }) => {
+                assert_eq!(path, file);
+                assert!(msg.contains(want), "{msg}");
+            }
+            other => return Err(format!("expected a config error, got {other:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_same_name_in_a_directory_and_a_config_table_is_refused() -> Test {
+    let dir = tmp("patch-duplicate")?;
+    let file = dir.join("config.toml");
+    let cell = write_provider(
+        &dir,
+        "box",
+        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://box/v1\"\n",
+    )?;
+    let p = patches("[providers.box]\nbase_url = \"http://other/v1\"\n")?;
+    match catalog(&dir, &p, &file) {
+        Err(Error::Config { path, msg }) => {
+            assert_eq!(path, file);
+            assert!(msg.contains(&cell.display().to_string()), "{msg}");
+            assert!(msg.contains(&file.display().to_string()), "{msg}");
+        }
+        other => return Err(format!("expected a config error, got {other:?}").into()),
+    }
     Ok(())
 }
