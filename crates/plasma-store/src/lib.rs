@@ -42,6 +42,7 @@ const INDEX_FILE: &str = "index.json";
 const META_FILE: &str = "meta.jsonl";
 const WRITE_LOCK: &str = ".write.lock";
 const LEGACY_LOG: &str = "events.jsonl";
+const INDEX_VERSION: u32 = 1;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -177,11 +178,29 @@ pub(crate) struct TranscriptRow {
     pub(crate) public_id: String,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRecovery {
+    #[serde(default)]
+    pub has_pending_queue: bool,
+    #[serde(default)]
+    pub has_open_tasks: bool,
+    #[serde(default)]
+    pub has_unnotified_tasks: bool,
+    #[serde(default)]
+    pub has_pending_inputs: bool,
+    #[serde(default)]
+    pub last_turn_restarted: bool,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct DiskIndex {
+    #[serde(default)]
+    version: u32,
     head: i64,
     floor: i64,
     sessions: HashMap<String, Session>,
+    #[serde(default)]
+    recovery: HashMap<String, SessionRecovery>,
     #[serde(default)]
     agg_kinds: HashMap<String, BTreeSet<String>>,
     #[serde(default)]
@@ -191,6 +210,7 @@ struct DiskIndex {
 #[derive(Debug)]
 pub(crate) struct State {
     pub(crate) store_dir: PathBuf,
+    pub(crate) index_version: u32,
     pub(crate) head: i64,
     pub(crate) floor: i64,
     pub(crate) meta_offset: u64,
@@ -206,6 +226,8 @@ pub(crate) struct State {
     pub(crate) by_aggregate: HashMap<String, Vec<usize>>,
     pub(crate) by_kind: HashMap<String, Vec<usize>>,
     pub(crate) sessions: HashMap<String, Session>,
+    pub(crate) recovery: HashMap<String, SessionRecovery>,
+    pub(crate) recovery_trackers: HashMap<String, project::SessionTracker>,
     pub(crate) messages: HashMap<String, Vec<StoredMessage>>,
     pub(crate) msg_index: HashMap<String, (String, usize)>,
     pub(crate) orphan_parts: HashMap<String, Vec<Part>>,
@@ -218,6 +240,7 @@ impl State {
     fn new(store_dir: PathBuf) -> Self {
         Self {
             store_dir,
+            index_version: 0,
             head: 0,
             floor: 0,
             meta_offset: 0,
@@ -233,6 +256,8 @@ impl State {
             by_aggregate: HashMap::new(),
             by_kind: HashMap::new(),
             sessions: HashMap::new(),
+            recovery: HashMap::new(),
+            recovery_trackers: HashMap::new(),
             messages: HashMap::new(),
             msg_index: HashMap::new(),
             orphan_parts: HashMap::new(),
@@ -296,6 +321,8 @@ impl State {
     fn rebuild(&mut self) -> Result<()> {
         self.ensure_all_loaded()?;
         self.sessions.clear();
+        self.recovery.clear();
+        self.recovery_trackers.clear();
         self.messages.clear();
         self.msg_index.clear();
         self.orphan_parts.clear();
@@ -311,23 +338,30 @@ impl State {
             Ok(())
         })();
         self.events = events;
+        if res.is_ok() {
+            self.index_version = INDEX_VERSION;
+        }
         res
     }
 
     fn disk_index(&self) -> DiskIndex {
         DiskIndex {
+            version: INDEX_VERSION,
             head: self.head,
             floor: self.floor,
             sessions: self.sessions.clone(),
+            recovery: self.recovery.clone(),
             agg_kinds: self.agg_kinds.clone(),
             agg_max_seq: self.agg_max_seq.clone(),
         }
     }
 
     fn apply_index(&mut self, idx: DiskIndex) {
+        self.index_version = idx.version;
         self.head = self.head.max(idx.head);
         self.floor = self.floor.max(idx.floor);
         self.sessions = idx.sessions;
+        self.recovery = idx.recovery;
         for (agg, kinds) in idx.agg_kinds {
             self.agg_kinds.entry(agg).or_default().extend(kinds);
         }
@@ -464,6 +498,11 @@ impl State {
 
     fn sync_all_from_disk(&mut self) -> Result<()> {
         self.sync_index()?;
+        if self.index_version < INDEX_VERSION && !self.loaded_all {
+            self.ensure_all_loaded()?;
+            self.index_version = INDEX_VERSION;
+            return Ok(());
+        }
         let loaded: Vec<String> = self.loaded_aggs.iter().cloned().collect();
         for agg in loaded {
             self.sync_aggregate(&agg, false)?;
@@ -473,6 +512,13 @@ impl State {
             self.ensure_all_loaded()?;
         }
         Ok(())
+    }
+
+    fn loaded_sessions_count(&self) -> usize {
+        self.loaded_aggs
+            .iter()
+            .filter(|id| self.sessions.contains_key(*id))
+            .count()
     }
 
     fn reset_from_disk(&mut self) -> Result<()> {
@@ -763,14 +809,27 @@ impl Store {
         let index_path = store_dir.join(INDEX_FILE);
         if index_path.is_file() {
             state.sync_index()?;
+            if state.index_version < INDEX_VERSION {
+                state.rebuild()?;
+                write_index_atomic(&store_dir, &state.disk_index())?;
+            }
         } else {
             state.ensure_all_loaded()?;
+            state.index_version = INDEX_VERSION;
             write_index_atomic(&store_dir, &state.disk_index())?;
         }
         Ok(Self {
             state: Arc::new(RwLock::new(state)),
             store_dir,
         })
+    }
+
+    #[doc(hidden)]
+    pub fn loaded_sessions_count(&self) -> usize {
+        self.state
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .loaded_sessions_count()
     }
 
     pub fn reader(&self) -> Result<Reader> {
@@ -829,6 +888,9 @@ impl Store {
 
         // Pick up any concurrent writes from other processes.
         state.sync_index()?;
+        if state.index_version < INDEX_VERSION {
+            state.rebuild()?;
+        }
         let touched_aggs: HashSet<String> = evs.iter().map(|e| e.aggregate_id.clone()).collect();
         for agg in &touched_aggs {
             state.sync_aggregate(agg, true)?;
@@ -914,6 +976,8 @@ impl Store {
             state.file_offsets.remove(sid);
             state.agg_kinds.remove(sid);
             state.agg_max_seq.remove(sid);
+            state.recovery.remove(sid);
+            state.recovery_trackers.remove(sid);
         }
 
         write_index_atomic(&self.store_dir, &state.disk_index())?;
@@ -962,6 +1026,10 @@ impl Reader {
         let mut state = State::new(store_dir.clone());
         if store_dir.join(INDEX_FILE).is_file() {
             state.sync_index()?;
+            if state.index_version < INDEX_VERSION {
+                state.ensure_all_loaded()?;
+                state.index_version = INDEX_VERSION;
+            }
         } else if store_dir.join(META_FILE).is_file() || store_dir.join(SESSIONS_DIR).is_dir() {
             state.ensure_all_loaded()?;
         } else if dir.join(LEGACY_LOG).is_file() {
@@ -1062,6 +1130,33 @@ impl Reader {
 
     pub fn session(&self, id: &str) -> Result<Snapshot<Option<Session>>> {
         self.snapshot(|s| Ok(s.sessions.get(id).cloned()))
+    }
+
+    /// Per-session recovery flags from the index without loading session logs.
+    pub fn recovery(&self) -> Result<HashMap<String, SessionRecovery>> {
+        self.with_state(|s| Ok(s.recovery.clone()))
+    }
+
+    #[doc(hidden)]
+    pub fn loaded_sessions_count(&self) -> usize {
+        match &self.inner {
+            ReaderInner::Shared { state, disk } => {
+                if let Some(state) = state.upgrade() {
+                    state
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .loaded_sessions_count()
+                } else {
+                    disk.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .loaded_sessions_count()
+                }
+            }
+            ReaderInner::Disk(disk) => disk
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .loaded_sessions_count(),
+        }
     }
 
     pub fn messages(&self, session_id: &str) -> Result<Snapshot<Vec<Message>>> {

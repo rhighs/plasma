@@ -1,11 +1,186 @@
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    Event, Message, Part, Result, Session, State, StoredMessage, TranscriptRow, is_truthy, kind,
+    Event, Message, Part, Result, Session, SessionRecovery, State, StoredMessage, TranscriptRow,
+    is_meta_aggregate, is_truthy, kind,
 };
+
+#[derive(Debug, Default)]
+struct InputTrack {
+    queued_seen: bool,
+    delivered: bool,
+    has_turn_id: bool,
+}
+
+#[derive(Debug, Default)]
+struct TaskTrack {
+    done: bool,
+    background: bool,
+    attempt: u32,
+}
+
+/// Per-session incremental state used to maintain [`SessionRecovery`] flags in
+/// the store index without scanning unloaded session logs on reopen.
+#[derive(Debug, Default)]
+pub(crate) struct SessionTracker {
+    queued_pending: HashSet<String>,
+    done_rids: HashSet<String>,
+    input_rids: HashMap<String, InputTrack>,
+    tasks: HashMap<String, TaskTrack>,
+    notified_tasks: HashSet<(String, u32)>,
+    last_turn_restarted: bool,
+}
+
+impl SessionTracker {
+    fn apply(&mut self, ev: &Event) -> bool {
+        match ev.kind.as_str() {
+            "prompt.queued" => {
+                if let Some(rid) = ev.data.get("request_id").and_then(Value::as_str) {
+                    self.input_rids.insert(
+                        rid.to_owned(),
+                        InputTrack {
+                            queued_seen: true,
+                            delivered: false,
+                            has_turn_id: false,
+                        },
+                    );
+                    if ev.data.get("text").and_then(Value::as_str).is_some()
+                        && !self.done_rids.contains(rid)
+                    {
+                        self.queued_pending.insert(rid.to_owned());
+                    }
+                    if let Some((t, n)) =
+                        rid.strip_prefix("notify:").and_then(|r| r.split_once(':'))
+                        && let Ok(n) = n.parse::<u32>()
+                    {
+                        self.notified_tasks.insert((t.to_owned(), n));
+                    }
+                }
+                if let Some(list) = ev.data.pointer("/metadata/tasks").and_then(Value::as_array) {
+                    for t in list {
+                        if let (Some(id), Some(attempt)) = (
+                            t.get("id").and_then(Value::as_str),
+                            t.get("attempt")
+                                .and_then(Value::as_u64)
+                                .and_then(|n| u32::try_from(n).ok()),
+                        ) {
+                            self.notified_tasks.insert((id.to_owned(), attempt));
+                        }
+                    }
+                }
+                true
+            }
+            "prompt.cancelled" => {
+                if let Some(rid) = ev.data.get("request_id").and_then(Value::as_str) {
+                    self.done_rids.insert(rid.to_owned());
+                    self.queued_pending.remove(rid);
+                    if let Some(track) = self.input_rids.get_mut(rid) {
+                        track.delivered = false;
+                    }
+                }
+                true
+            }
+            "queue.cleared" => {
+                self.queued_pending.clear();
+                true
+            }
+            kind::MESSAGE_CREATED => {
+                if let Some(rid) = ev.data.get("request_id").and_then(Value::as_str) {
+                    self.done_rids.insert(rid.to_owned());
+                    self.queued_pending.remove(rid);
+                    true
+                } else {
+                    false
+                }
+            }
+            crate::input::UPDATED => {
+                let Some(rid) = ev.data.get("request_id").and_then(Value::as_str) else {
+                    return false;
+                };
+                if matches!(
+                    ev.data.get("state").and_then(Value::as_str),
+                    Some("rejected" | "consumed")
+                ) {
+                    self.queued_pending.remove(rid);
+                }
+                if ev.aggregate_seq > 0 {
+                    let track = self.input_rids.entry(rid.to_owned()).or_default();
+                    if let Some(s) = ev.data.get("state") {
+                        track.delivered = s == "delivered";
+                    }
+                    if ev.data.get("turnID").is_some_and(Value::is_string) {
+                        track.has_turn_id = true;
+                    }
+                }
+                true
+            }
+            "task.updated" => {
+                let Some(task) = ev.data.get("task") else {
+                    return false;
+                };
+                let (Some(tid), Some(status)) = (
+                    task.get("id").and_then(Value::as_str),
+                    task.get("status").and_then(Value::as_str),
+                ) else {
+                    return false;
+                };
+                let done = matches!(status, "completed" | "failed" | "cancelled");
+                let background = task
+                    .get("background")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let attempt = task
+                    .get("attempt")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(0);
+                self.tasks.insert(
+                    tid.to_owned(),
+                    TaskTrack {
+                        done,
+                        background,
+                        attempt,
+                    },
+                );
+                true
+            }
+            "turn.started" => {
+                self.last_turn_restarted = false;
+                true
+            }
+            "turn.finished" => {
+                self.last_turn_restarted =
+                    ev.data.get("by").and_then(Value::as_str) == Some("restart");
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn summary(&self) -> SessionRecovery {
+        SessionRecovery {
+            has_pending_queue: !self.queued_pending.is_empty(),
+            has_open_tasks: self.tasks.values().any(|t| !t.done),
+            has_unnotified_tasks: self.tasks.iter().any(|(id, t)| {
+                t.done
+                    && t.background
+                    && !self
+                        .notified_tasks
+                        .iter()
+                        .any(|(nid, att)| nid == id && *att == t.attempt)
+            }),
+            has_pending_inputs: self
+                .input_rids
+                .values()
+                .any(|t| t.queued_seen && t.delivered && t.has_turn_id),
+            last_turn_restarted: self.last_turn_restarted,
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct SessionCreated {
@@ -105,6 +280,7 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     updated: ev.created,
                     metadata: None,
                 });
+            state.recovery.entry(sid.clone()).or_default();
         }
         kind::SESSION_UPDATED => {
             let d = SessionUpdated::deserialize(&ev.data)?;
@@ -141,6 +317,8 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
             }
             state.transcript.remove(sid);
             state.sessions.remove(sid);
+            state.recovery.remove(sid);
+            state.recovery_trackers.remove(sid);
             state.grants.remove(sid);
             state.files.remove(sid);
         }
@@ -319,6 +497,12 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
             }
         }
         _ => {}
+    }
+    if ev.kind != kind::SESSION_DELETED && !is_meta_aggregate(sid) {
+        let tracker = state.recovery_trackers.entry(sid.clone()).or_default();
+        if tracker.apply(ev) {
+            state.recovery.insert(sid.clone(), tracker.summary());
+        }
     }
     Ok(())
 }

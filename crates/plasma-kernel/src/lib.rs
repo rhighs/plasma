@@ -48,7 +48,7 @@ use aclp::events::{
 pub use compact::Buffer;
 pub use context::{ContextBreakdown, ContextCategory, ContextItem, ContextLimit};
 use plasma_provider::{Effort, Key};
-use plasma_store::{Event, NewEvent, Reader, Store};
+use plasma_store::{Event, NewEvent, Reader, SessionRecovery, Store};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, broadcast, mpsc as queue, oneshot};
 use tokio::task::JoinHandle;
@@ -1947,38 +1947,20 @@ fn write_loop(
 /// again by that task, so it is never queued twice.
 fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
-    let with_inputs: HashSet<String> = read
-        .aggregates_with(plasma_store::input::UPDATED)?
-        .into_iter()
-        .collect();
+    let recovery = read.recovery()?;
     let mut queued = Vec::new();
-    let mut pending: HashMap<String, Vec<Event>> = HashMap::new();
-    let mut delivered: HashMap<String, HashSet<String>> = HashMap::new();
-    for (sid, rid) in read.message_requests()? {
-        delivered.entry(sid).or_default().insert(rid);
-    }
-    for kind in [
-        kind::PROMPT_QUEUED,
-        kind::PROMPT_CANCELLED,
-        kind::QUEUE_CLEARED,
-    ] {
-        for e in read.events_with(kind)? {
-            pending.entry(e.aggregate_id.clone()).or_default().push(e);
-        }
-    }
-    for evs in pending.values_mut() {
-        evs.sort_by_key(|e| e.stream_seq);
-    }
-    let restarted: HashSet<String> = read
-        .events_where(kind::TURN_FINISHED, "$.by", "restart")?
-        .into_iter()
-        .map(|e| e.aggregate_id)
-        .collect();
     for s in read.sessions()?.val {
         if store.is_session_active(&s.id) {
             continue;
         }
-        let mut carried = carried_inputs(&read, &s, &with_inputs);
+        let rec = recovery.get(&s.id).copied().unwrap_or_default();
+        if s.status != "running"
+            && !rec.last_turn_restarted
+            && !(s.parent_id.is_none() && rec.has_pending_queue)
+        {
+            continue;
+        }
+        let mut carried = carried_inputs(&read, &s, rec);
         let mut started = false;
         let mut skill_failed = false;
         let evs = if s.status == "running" {
@@ -2082,7 +2064,7 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                     && e.data["turn_id"] == turn_id
                     && e.data.get("kind").is_none()
             });
-        } else if restarted.contains(&s.id) {
+        } else if rec.last_turn_restarted {
             let evs = read.aggregate_of(
                 &s.id,
                 &[kind::TURN_STARTED, kind::TURN_FINISHED, "skill.failed"],
@@ -2123,19 +2105,38 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
             }
             continue;
         }
-        let evs = pending.remove(&s.id).unwrap_or_default();
+        if !rec.has_pending_queue {
+            continue;
+        }
+        let queue_evs = read.aggregate_of(
+            &s.id,
+            &[
+                kind::MESSAGE_CREATED,
+                kind::PROMPT_QUEUED,
+                kind::PROMPT_CANCELLED,
+                kind::QUEUE_CLEARED,
+            ],
+        )?;
         let rid = |e: &Event| {
             e.data
                 .get("request_id")
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
-        let mut done = delivered.remove(&s.id).unwrap_or_default();
-        done.extend(
-            evs.iter()
-                .filter(|e| e.kind == kind::PROMPT_CANCELLED)
-                .filter_map(rid),
-        );
+        let done: HashSet<String> = queue_evs
+            .iter()
+            .filter(|e| e.kind == kind::MESSAGE_CREATED || e.kind == kind::PROMPT_CANCELLED)
+            .filter_map(rid)
+            .collect();
+        let evs: Vec<&Event> = queue_evs
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.kind.as_str(),
+                    kind::PROMPT_QUEUED | kind::PROMPT_CANCELLED | kind::QUEUE_CLEARED
+                )
+            })
+            .collect();
         // Older stores cleared the queue on restart; prompts before that stay
         // cleared.
         let since = evs
@@ -2208,8 +2209,8 @@ fn settled(read: &Reader, sid: &str, rid: &str) -> bool {
 /// now, or of an idle one whose last turn a restart ended. An older `delivered`
 /// receipt in an idle session is left alone. An unreadable session has none, so
 /// one corrupt row cannot stop the server from opening.
-fn carried_inputs(read: &Reader, s: &Session, with_inputs: &HashSet<String>) -> Vec<String> {
-    if !with_inputs.contains(&s.id) {
+fn carried_inputs(read: &Reader, s: &Session, rec: SessionRecovery) -> Vec<String> {
+    if !rec.has_pending_inputs || (s.status != "running" && !rec.last_turn_restarted) {
         return Vec::new();
     }
     let carried = || -> Result<Vec<String>> {

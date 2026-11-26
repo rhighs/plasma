@@ -813,23 +813,31 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     let now = now();
     let mut evs = Vec::new();
     let mut resume = Vec::new();
-    let mut all = read.events_with(kind::TASK_UPDATED)?;
-    all.sort_by_key(|e| (e.aggregate_seq, e.stream_seq));
-    for mut t in fold(&all).into_iter().filter(|t| !t.done()) {
-        if store.is_session_active(&t.parent_id)
-            || (!t.session_id.is_empty() && store.is_session_active(&t.session_id))
-        {
-            continue;
+    let mut candidates: Vec<String> = read
+        .recovery()?
+        .into_iter()
+        .filter(|(sid, rec)| rec.has_open_tasks && !store.is_session_active(sid))
+        .map(|(sid, _)| sid)
+        .collect();
+    candidates.sort();
+    for sid in candidates {
+        let log = read.aggregate_of(&sid, &[kind::TASK_UPDATED])?;
+        for mut t in fold(&log).into_iter().filter(|t| !t.done()) {
+            if store.is_session_active(&t.parent_id)
+                || (!t.session_id.is_empty() && store.is_session_active(&t.session_id))
+            {
+                continue;
+            }
+            if t.kind != "shell" && !t.session_id.is_empty() {
+                resume.push(t);
+                continue;
+            }
+            t.status = "cancelled".into();
+            t.error = Some("The server restarted while the task ran".into());
+            t.completed = Some(now);
+            t.updated = now;
+            evs.push(snapshot(&t));
         }
-        if t.kind != "shell" && !t.session_id.is_empty() {
-            resume.push(t);
-            continue;
-        }
-        t.status = "cancelled".into();
-        t.error = Some("The server restarted while the task ran".into());
-        t.completed = Some(now);
-        t.updated = now;
-        evs.push(snapshot(&t));
     }
     if !evs.is_empty() {
         store.append(evs)?;

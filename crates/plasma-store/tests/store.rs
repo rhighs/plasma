@@ -1,4 +1,6 @@
-use plasma_store::{Error, Message, NewEvent, Reader, Session, Store, Tail, kind};
+use plasma_store::{
+    Error, Message, NewEvent, Reader, Session, SessionRecovery, Store, Tail, input, kind,
+};
 use serde_json::{Value, json};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -320,5 +322,157 @@ fn a_session_stored_with_the_build_agent_has_no_agent_type() -> R {
         |id: &str| -> R<Option<String>> { Ok(r.session(id)?.val.ok_or("no session")?.agent) };
     assert_eq!(agent("s1")?, None);
     assert_eq!(agent("s2")?.as_deref(), Some("reviewer"));
+    Ok(())
+}
+
+#[test]
+fn recovery_flags_stay_accurate_across_appends_reopen_and_rebuild() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("c-idle", "idle"),
+        ev("m-idle", "idle", kind::MESSAGE_CREATED, json!({ "id": "m0", "role": "user", "request_id": "r0" })),
+        ev("q-idle", "idle", "prompt.queued", json!({ "request_id": "r0", "text": "done" })),
+        created("c-queue", "queue"),
+        ev("q-1", "queue", "prompt.queued", json!({ "request_id": "r1", "text": "pending" })),
+        created("c-clear", "cleared"),
+        ev("q-c1", "cleared", "prompt.queued", json!({ "request_id": "rc1", "text": "old" })),
+        ev("q-c2", "cleared", "queue.cleared", json!({})),
+        created("c-cancel", "cancelled"),
+        ev("q-x1", "cancelled", "prompt.queued", json!({ "request_id": "rx1", "text": "bye" })),
+        ev("q-x2", "cancelled", "prompt.cancelled", json!({ "request_id": "rx1" })),
+        created("c-input", "inputs"),
+        ev("q-i1", "inputs", "prompt.queued", json!({ "request_id": "ri1", "text": "hi" })),
+        ev("m-i1", "inputs", kind::MESSAGE_CREATED, json!({ "id": "mi1", "role": "user", "request_id": "ri1" })),
+        ev("u-i1", "inputs", input::UPDATED, json!({ "request_id": "ri1", "state": "delivered", "turnID": "t1" })),
+        created("c-task", "tasks"),
+        ev("t-open", "tasks", "task.updated", json!({ "task": { "id": "t1", "status": "running", "background": true, "attempt": 1 } })),
+        created("c-unnotified", "unnotified"),
+        ev("t-done", "unnotified", "task.updated", json!({ "task": { "id": "t2", "status": "completed", "background": true, "attempt": 1 } })),
+        created("c-notified", "notified"),
+        ev("t-done2", "notified", "task.updated", json!({ "task": { "id": "t3", "status": "completed", "background": true, "attempt": 1 } })),
+        ev("q-n2", "notified", "prompt.queued", json!({ "request_id": "inbox_1", "text": "note", "metadata": { "tasks": [{ "id": "t3", "attempt": 1 }] } })),
+        ev("m-n2", "notified", kind::MESSAGE_CREATED, json!({ "id": "mn2", "role": "user", "request_id": "inbox_1" })),
+        created("c-restart", "restarted"),
+        ev("tf-r", "restarted", "turn.finished", json!({ "turn_id": "t1", "by": "restart", "retryable": true })),
+        created("c-r2", "normal"),
+        ev("tf-n1", "normal", "turn.finished", json!({ "turn_id": "t1", "by": "restart", "retryable": true })),
+        ev("ts-n2", "normal", "turn.started", json!({ "turn_id": "t2" })),
+        ev("tf-n2", "normal", "turn.finished", json!({ "turn_id": "t2", "reason": "stop" })),
+    ])?;
+
+    let expected = |r: &Reader| -> R {
+        let rec = r.recovery()?;
+        assert_eq!(rec.get("idle").copied(), Some(SessionRecovery::default()));
+        assert_eq!(
+            rec.get("cleared").copied(),
+            Some(SessionRecovery::default())
+        );
+        assert_eq!(
+            rec.get("cancelled").copied(),
+            Some(SessionRecovery::default())
+        );
+        assert_eq!(
+            rec.get("notified").copied(),
+            Some(SessionRecovery::default())
+        );
+        assert_eq!(rec.get("normal").copied(), Some(SessionRecovery::default()));
+        assert_eq!(
+            rec.get("queue").copied(),
+            Some(SessionRecovery {
+                has_pending_queue: true,
+                ..SessionRecovery::default()
+            })
+        );
+        assert_eq!(
+            rec.get("inputs").copied(),
+            Some(SessionRecovery {
+                has_pending_inputs: true,
+                ..SessionRecovery::default()
+            })
+        );
+        assert_eq!(
+            rec.get("tasks").copied(),
+            Some(SessionRecovery {
+                has_open_tasks: true,
+                ..SessionRecovery::default()
+            })
+        );
+        assert_eq!(
+            rec.get("unnotified").copied(),
+            Some(SessionRecovery {
+                has_unnotified_tasks: true,
+                ..SessionRecovery::default()
+            })
+        );
+        assert_eq!(
+            rec.get("restarted").copied(),
+            Some(SessionRecovery {
+                last_turn_restarted: true,
+                ..SessionRecovery::default()
+            })
+        );
+        Ok(())
+    };
+
+    expected(&store.reader()?)?;
+    store.rebuild()?;
+    expected(&store.reader()?)?;
+    drop(store);
+
+    let reopened = Store::open(dir.path())?;
+    assert_eq!(reopened.loaded_sessions_count(), 0);
+    expected(&reopened.reader()?)?;
+    assert_eq!(reopened.loaded_sessions_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn legacy_index_without_version_rebuilds_recovery_flags_once() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("c1", "s1"),
+        ev(
+            "q1",
+            "s1",
+            "prompt.queued",
+            json!({ "request_id": "r1", "text": "pending" }),
+        ),
+        created("c2", "s2"),
+        ev(
+            "q2",
+            "s2",
+            "prompt.queued",
+            json!({ "request_id": "r2", "text": "done" }),
+        ),
+        ev(
+            "m2",
+            "s2",
+            kind::MESSAGE_CREATED,
+            json!({ "id": "m2", "role": "user", "request_id": "r2" }),
+        ),
+    ])?;
+    drop(store);
+
+    let index_path = dir.path().join("store/index.json");
+    let mut raw: Value = serde_json::from_str(&std::fs::read_to_string(&index_path)?)?;
+    let obj = raw.as_object_mut().ok_or("index object")?;
+    obj.remove("version");
+    obj.remove("recovery");
+    std::fs::write(&index_path, serde_json::to_vec(&raw)?)?;
+
+    let upgraded = Store::open(dir.path())?;
+    let rec = upgraded.reader()?.recovery()?;
+    assert!(rec["s1"].has_pending_queue);
+    assert_eq!(rec["s2"], SessionRecovery::default());
+    drop(upgraded);
+
+    let reopened = Store::open(dir.path())?;
+    assert_eq!(reopened.loaded_sessions_count(), 0);
+    let rec = reopened.reader()?.recovery()?;
+    assert!(rec["s1"].has_pending_queue);
+    assert_eq!(rec["s2"], SessionRecovery::default());
+    assert_eq!(reopened.loaded_sessions_count(), 0);
     Ok(())
 }
