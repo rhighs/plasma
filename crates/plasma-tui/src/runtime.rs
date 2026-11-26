@@ -925,6 +925,7 @@ impl Runtime {
                         "interactive {}ms after launch",
                         at.elapsed().as_millis()
                     ));
+                    crate::highlight::warm_async();
                 }
             }
             if self.quit {

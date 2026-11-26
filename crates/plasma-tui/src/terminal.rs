@@ -156,9 +156,42 @@ impl Setup {
     }
 }
 
+/// Whether the terminal might support the Kitty keyboard enhancement protocol.
+///
+/// Skipping terminals known not to implement `CSI ? u` avoids a blocking
+/// terminal round-trip timeout on startup.
+pub fn should_probe_keyboard(get: &impl Fn(&str) -> Option<String>) -> bool {
+    let term_program = get("TERM_PROGRAM").unwrap_or_default();
+    let term_program = term_program.trim();
+    if term_program.eq_ignore_ascii_case("Apple_Terminal") {
+        return false;
+    }
+    let term = get("TERM").unwrap_or_default();
+    let term_lower = term.trim().to_ascii_lowercase();
+    let dec = term_lower
+        .strip_prefix("vt")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+    if matches!(term_lower.as_str(), "dumb" | "linux") || dec {
+        return false;
+    }
+    if term_lower.starts_with("screen") {
+        let term_program_lower = term_program.to_ascii_lowercase();
+        let modern = ["kitty", "ghostty", "wezterm", "iterm"]
+            .into_iter()
+            .any(|name| term_lower.contains(name) || term_program_lower.contains(name));
+        if !modern {
+            return false;
+        }
+    }
+    true
+}
+
 /// Probe the keyboard protocol once, before the input thread starts. The probe
 /// enables raw mode itself when it is not already on.
 pub fn probe_keyboard() -> bool {
+    if !should_probe_keyboard(&|name| std::env::var(name).ok()) {
+        return false;
+    }
     ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
 }
 
@@ -212,11 +245,27 @@ pub fn require_capable(get: &impl Fn(&str) -> Option<String>) -> Result<(), Stri
     Ok(())
 }
 
+/// Maximum time to wait for `tmux display-message` before falling back.
+const TMUX_FEATURES_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
+
 pub(crate) fn record_tmux_session(session_id: Option<&str>) {
     let Ok(pane) = std::env::var("TMUX_PANE") else {
         return;
     };
-    let _ = tmux_session_command(&pane, session_id).status();
+    if pane.is_empty() {
+        return;
+    }
+    let session_id = session_id.map(str::to_owned);
+    let run = move || {
+        let _ = tmux_session_command(&pane, session_id.as_deref()).status();
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(run);
+    } else {
+        let _ = std::thread::Builder::new()
+            .name("plasma-tmux-session".into())
+            .spawn(run);
+    }
 }
 
 fn tmux_session_command(pane: &str, session_id: Option<&str>) -> std::process::Command {
@@ -234,23 +283,60 @@ fn tmux_session_command(pane: &str, session_id: Option<&str>) -> std::process::C
     command
 }
 
+fn bounded_command_stdout(
+    mut command: std::process::Command,
+    timeout: std::time::Duration,
+) -> String {
+    let Ok(mut child) = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return String::new();
+    };
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return String::new();
+                }
+                let mut stdout = String::new();
+                if let Some(mut out) = child.stdout.take() {
+                    use std::io::Read as _;
+                    let _ = out.read_to_string(&mut stdout);
+                }
+                return stdout.trim().to_string();
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return String::new();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return String::new();
+            }
+        }
+    }
+}
+
 /// The outer terminal's features as tmux reports them for this client, asked
 /// once. Empty outside tmux or when tmux cannot answer.
 fn tmux_features() -> &'static str {
     static FEATURES: OnceLock<String> = OnceLock::new();
     FEATURES.get_or_init(|| {
-        if std::env::var_os("TMUX").is_none() {
+        if std::env::var_os("TMUX").is_none_or(|value| value.is_empty()) {
             return String::new();
         }
-        std::process::Command::new("tmux")
-            .args(["display-message", "-p", "#{client_termfeatures}"])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
-            .unwrap_or_default()
+        let mut command = std::process::Command::new("tmux");
+        command.args(["display-message", "-p", "#{client_termfeatures}"]);
+        bounded_command_stdout(command, TMUX_FEATURES_TIMEOUT)
     })
 }
 
@@ -914,7 +1000,11 @@ impl Drop for TerminalSession {
 
 #[cfg(test)]
 mod tests {
-    use super::{tmux_fallback, tmux_session_command};
+    use super::{
+        bounded_command_stdout, should_probe_keyboard, tmux_fallback, tmux_session_command,
+    };
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn tmux_features_fill_in_truecolor_and_hyperlinks() {
@@ -950,5 +1040,82 @@ mod tests {
             });
             assert_eq!(args[5], value.to_string().as_str());
         }
+    }
+
+    #[test]
+    fn should_probe_keyboard_skips_unsupported_and_keeps_modern_terminals() {
+        let check = |pairs: &[(&str, &str)]| {
+            let map: HashMap<&str, &str> = pairs.iter().copied().collect();
+            should_probe_keyboard(&|key| map.get(key).map(|value| (*value).to_string()))
+        };
+
+        assert!(!check(&[
+            ("TERM_PROGRAM", "Apple_Terminal"),
+            ("TERM", "xterm-256color")
+        ]));
+        assert!(!check(&[("TERM", "dumb")]));
+        assert!(!check(&[("TERM", "linux")]));
+        assert!(!check(&[("TERM", "vt100")]));
+        assert!(!check(&[("TERM", "screen")]));
+        assert!(!check(&[("TERM", "screen-256color")]));
+        assert!(!check(&[
+            ("TERM", "screen-256color"),
+            ("TERM_PROGRAM", "tmux")
+        ]));
+
+        assert!(check(&[
+            ("TERM", "screen-256color"),
+            ("TERM_PROGRAM", "ghostty")
+        ]));
+        assert!(check(&[
+            ("TERM", "screen-256color"),
+            ("TERM_PROGRAM", "WezTerm")
+        ]));
+        assert!(check(&[
+            ("TERM", "screen-256color"),
+            ("TERM_PROGRAM", "iTerm.app")
+        ]));
+        assert!(check(&[
+            ("TERM", "screen-256color"),
+            ("TERM_PROGRAM", "kitty")
+        ]));
+        assert!(check(&[("TERM", "screen.xterm-kitty")]));
+
+        assert!(check(&[
+            ("TERM", "xterm-ghostty"),
+            ("TERM_PROGRAM", "ghostty")
+        ]));
+        assert!(check(&[
+            ("TERM", "xterm-256color"),
+            ("TERM_PROGRAM", "WezTerm")
+        ]));
+        assert!(check(&[
+            ("TERM", "xterm-256color"),
+            ("TERM_PROGRAM", "iTerm.app")
+        ]));
+        assert!(check(&[("TERM", "xterm-kitty")]));
+        assert!(check(&[("TERM", "alacritty")]));
+        assert!(check(&[("TERM", "foot")]));
+        assert!(check(&[
+            ("TERM", "tmux-256color"),
+            ("TERM_PROGRAM", "tmux")
+        ]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_command_stdout_returns_empty_on_timeout_and_captures_fast_output() {
+        let mut slow = std::process::Command::new("sleep");
+        slow.arg("2");
+        let start = Instant::now();
+        assert_eq!(bounded_command_stdout(slow, Duration::from_millis(30)), "");
+        assert!(start.elapsed() < Duration::from_millis(500));
+
+        let mut fast = std::process::Command::new("echo");
+        fast.arg("RGB,hyperlinks");
+        assert_eq!(
+            bounded_command_stdout(fast, Duration::from_millis(500)),
+            "RGB,hyperlinks"
+        );
     }
 }

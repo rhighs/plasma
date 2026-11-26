@@ -10,10 +10,10 @@ use crate::sanitise::sanitise;
 use crate::theme::Theme;
 use plasma_tui_core::BlockId;
 use ratatui::text::{Line, Span};
-use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::OnceLock;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{FontStyle, Theme as SyntectTheme};
 use syntect::parsing::SyntaxSet;
@@ -21,6 +21,41 @@ use two_face::theme::{EmbeddedThemeName, extra};
 
 /// How many highlighted fences are retained before the cache is cleared.
 const CACHE_LIMIT: usize = 128;
+
+struct Assets {
+    syntaxes: SyntaxSet,
+    dark: SyntectTheme,
+    light: SyntectTheme,
+}
+
+static ASSETS: OnceLock<Assets> = OnceLock::new();
+
+fn assets() -> &'static Assets {
+    ASSETS.get_or_init(|| {
+        let themes = extra();
+        Assets {
+            syntaxes: two_face::syntax::extra_newlines(),
+            dark: themes.get(EmbeddedThemeName::Base16OceanDark).clone(),
+            light: themes.get(EmbeddedThemeName::InspiredGithub).clone(),
+        }
+    })
+}
+
+/// Decompress syntax definitions and themes on a background thread so the
+/// first visible code fence does not stall rendering.
+pub fn warm_async() {
+    if ASSETS.get().is_some() {
+        return;
+    }
+    static WARMED: OnceLock<()> = OnceLock::new();
+    WARMED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("plasma-highlight-warm".into())
+            .spawn(|| {
+                let _ = assets();
+            });
+    });
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
@@ -42,12 +77,11 @@ pub struct Code<'a> {
 
 /// Highlight one block's code with syntect, quantised to the theme tier.
 ///
-/// The syntax set and the colour theme load on the first highlighted fence,
-/// so a launch that shows no code never pays for them.
+/// The process-wide syntax set and colour themes load lazily on the first
+/// highlighted fence (or on a background thread via [`warm_async`] after the
+/// first frame draws), so startup never pays for them before rendering.
 pub struct Highlighter {
-    syntaxes: OnceCell<SyntaxSet>,
-    dark: OnceCell<SyntectTheme>,
-    light: OnceCell<SyntectTheme>,
+    loaded: bool,
     cache: HashMap<Key, Vec<Line<'static>>>,
     computed: u64,
 }
@@ -61,9 +95,7 @@ impl Default for Highlighter {
 impl Highlighter {
     pub fn new() -> Self {
         Self {
-            syntaxes: OnceCell::new(),
-            dark: OnceCell::new(),
-            light: OnceCell::new(),
+            loaded: false,
             cache: HashMap::new(),
             computed: 0,
         }
@@ -75,10 +107,10 @@ impl Highlighter {
         self.computed
     }
 
-    /// Whether the syntax set was loaded. Tests assert a launch without
-    /// highlighted code never loads it.
+    /// Whether this highlighter has loaded syntax highlighting for a fence.
+    /// Tests assert a launch without highlighted code never loads it.
     pub fn loaded(&self) -> bool {
-        self.syntaxes.get().is_some()
+        self.loaded
     }
 
     pub fn cached(&self) -> usize {
@@ -111,15 +143,21 @@ impl Highlighter {
             self.cache.clear();
         }
         self.computed = self.computed.saturating_add(1);
-        let syntaxes = self.syntaxes.get_or_init(two_face::syntax::extra_newlines);
+        self.loaded = true;
+        let assets = assets();
         let palette = if theme.light() {
-            self.light
-                .get_or_init(|| extra().get(EmbeddedThemeName::InspiredGithub).clone())
+            &assets.light
         } else {
-            self.dark
-                .get_or_init(|| extra().get(EmbeddedThemeName::Base16OceanDark).clone())
+            &assets.dark
         };
-        let lines = highlight_with(syntaxes, palette, code.language, code.text, width, theme);
+        let lines = highlight_with(
+            &assets.syntaxes,
+            palette,
+            code.language,
+            code.text,
+            width,
+            theme,
+        );
         self.cache.insert(key, lines.clone());
         lines
     }
@@ -224,4 +262,37 @@ fn revision(code: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     code.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ASSETS, Code, Highlighter, warm_async};
+    use crate::theme::{ColorTier, GlyphTier, Theme};
+    use plasma_tui_core::BlockId;
+
+    #[test]
+    fn invisible_fence_does_not_load_highlighter_and_warm_async_populates_assets() {
+        let mut hl = Highlighter::new();
+        let block = BlockId::new("msg_1", 0);
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+        let code = Code {
+            block: &block,
+            fence: 0,
+            language: Some("rust"),
+            text: "fn main() {}",
+        };
+
+        let _ = hl.highlight(code, 80, theme, false);
+        assert!(!hl.loaded());
+        assert_eq!(hl.computed(), 0);
+
+        warm_async();
+        warm_async();
+
+        let lines = hl.highlight(code, 80, theme, true);
+        assert!(hl.loaded());
+        assert_eq!(hl.computed(), 1);
+        assert!(ASSETS.get().is_some());
+        assert!(!lines.is_empty());
+    }
 }
