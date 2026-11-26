@@ -891,6 +891,9 @@ impl Kernel {
         if allows(session_inspect::NAME) {
             tools.push(session_inspect::spec());
         }
+        if allows(crate::board::NAME) {
+            tools.push(crate::board::spec());
+        }
         #[cfg(unix)]
         if allows(crate::memory::NAME)
             && self.inner.cfg.memory != crate::Memory::Off
@@ -1424,6 +1427,9 @@ impl Kernel {
                 .session_resume_tool(sid, part_id.trim_start_matches("tool:"), &input, ctx)
                 .await;
         }
+        if name == crate::board::NAME {
+            return self.board_tool(sid, input).await;
+        }
         if matches!(name, "shell" | "bash") {
             let command = input
                 .get("command")
@@ -1880,6 +1886,7 @@ impl Kernel {
             model: None,
             call_id: Some(call.id.clone()),
             dir: None,
+            name: None,
         };
         let res = self.delegate(sid, spec, false, cancel).await;
         let interrupted = cancel.is_cancelled();

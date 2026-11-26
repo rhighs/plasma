@@ -88,6 +88,8 @@ pub struct AgentSpec {
     pub call_id: Option<String>,
     /// The child's working directory; the parent's when `None`.
     pub dir: Option<String>,
+    /// The name teammates address on the board; the session slug otherwise.
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -106,6 +108,77 @@ pub(crate) struct Live {
     pub(crate) task: Task,
     cancel: CancellationToken,
     pub(crate) bg: Option<JoinHandle<()>>,
+}
+
+/// A git worktree a writing subagent works in, so parallel writers never
+/// touch the same checkout.
+#[derive(Debug, Clone)]
+pub(crate) struct Worktree {
+    /// The worktree's root.
+    pub root: String,
+    /// Where the child starts: the parent's directory mapped into the worktree.
+    pub dir: String,
+    pub branch: String,
+    /// The commit the branch starts from.
+    pub base: String,
+}
+
+async fn git(dir: &str, args: &[&str]) -> std::result::Result<String, String> {
+    let out = tokio::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .await
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// Adds a worktree of the checkout holding `dir` under `<data>/worktrees`, on
+/// a new branch `plasma/<name>-<id>` from the current `HEAD`.
+pub(crate) async fn worktree(
+    data: &Path,
+    dir: &str,
+    name: Option<&str>,
+) -> std::result::Result<Worktree, String> {
+    let top = git(dir, &["rev-parse", "--show-toplevel"])
+        .await
+        .map_err(|_| format!("workspace worktree needs a git checkout; {dir} is not in one"))?;
+    let base = git(&top, &["rev-parse", "--short", "HEAD"]).await?;
+    let tag = id("wt");
+    let tag = tag.get(tag.len().saturating_sub(6)..).unwrap_or(&tag);
+    let stem = name.unwrap_or("agent");
+    let branch = format!("plasma/{stem}-{tag}");
+    let root = data.join("worktrees").join(format!("{stem}-{tag}"));
+    if let Some(p) = root.parent() {
+        std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    let root_s = root.to_string_lossy().into_owned();
+    git(&top, &["worktree", "add", "-q", "-b", &branch, &root_s, "HEAD"]).await?;
+    let rel = Path::new(dir)
+        .canonicalize()
+        .ok()
+        .zip(Path::new(&top).canonicalize().ok())
+        .and_then(|(d, t)| d.strip_prefix(&t).ok().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let start = root.join(rel);
+    Ok(Worktree {
+        dir: if start.is_dir() {
+            start.to_string_lossy().into_owned()
+        } else {
+            root_s.clone()
+        },
+        root: root_s,
+        branch,
+        base,
+    })
 }
 
 /// The newest snapshot of each task in `evs`, oldest task first.
@@ -215,6 +288,13 @@ impl Kernel {
                 .ok_or_else(|| plasma_tools::Error::Args("prompt is required".into()))?,
             model: match input.get("model") {
                 None | Some(Value::Null) => None,
+                Some(Value::String(tier)) if matches!(tier.as_str(), "fast" | "strong" | "inherit") => {
+                    match tier.as_str() {
+                        "fast" => self.inner.cfg.fast_model.clone(),
+                        "strong" => self.inner.cfg.strong_model.clone(),
+                        _ => None,
+                    }
+                }
                 Some(Value::String(requested)) => {
                     let base = if let Some((base, effort)) = requested.split_once('#') {
                         effort
@@ -245,9 +325,42 @@ impl Kernel {
             },
             call_id: Some(call_id.to_owned()),
             dir: None,
+            name: str_of("name")
+                .map(|n| n.trim().trim_start_matches('@').to_owned())
+                .filter(|n| {
+                    !n.is_empty()
+                        && n.len() <= 40
+                        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                }),
         };
         let bg = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
-        self.delegate(parent, spec, bg, cancel).await
+        let mut spec = spec;
+        let isolated = match input.get("workspace").and_then(Value::as_str) {
+            None | Some("inherit") => None,
+            Some("worktree") => {
+                let p = self
+                    .session(parent)
+                    .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+                let w = worktree(&self.inner.dir, &p.directory, spec.name.as_deref())
+                    .await
+                    .map_err(plasma_tools::Error::Failed)?;
+                spec.dir = Some(w.dir.clone());
+                Some(w)
+            }
+            Some(other) => {
+                return Err(plasma_tools::Error::Args(format!(
+                    "unknown workspace `{other}`: use inherit or worktree"
+                )));
+            }
+        };
+        let mut out = self.delegate(parent, spec, bg, cancel).await;
+        if let (Some(w), Ok(o)) = (&isolated, &mut out) {
+            o.text = format!(
+                "[worktree {} on branch {}; review with `git -C {} diff {}...{}`, then merge or `git worktree remove` it]\n\n{}",
+                w.root, w.branch, w.root, w.base, w.branch, o.text
+            );
+        }
+        out
     }
 
     /// Runs a subagent as a tool call. A failed or cancelled child is the
@@ -434,7 +547,7 @@ impl Kernel {
         let t = Task {
             id: id("task"),
             parent_id: parent.to_owned(),
-            slug: self.session(&child)?.slug,
+            slug: spec.name.clone().or(self.session(&child)?.slug),
             session_id: child,
             agent: def.map(|d| d.name.clone()),
             kind: agent_kind(),
@@ -980,6 +1093,66 @@ mod tests {
             assert_eq!(stored.as_deref(), Some("completed"), "round {i}");
         }
         k.shutdown().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod worktree_tests {
+    use super::{git, worktree};
+
+    #[tokio::test]
+    async fn a_writer_gets_its_own_worktree_and_branch_at_the_parent_subdir()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let repo = tempfile::tempdir()?;
+        let data = tempfile::tempdir()?;
+        let r = repo.path().to_string_lossy().into_owned();
+        git(&r, &["init", "-q"]).await?;
+        std::fs::create_dir_all(repo.path().join("crates/a"))?;
+        std::fs::write(repo.path().join("crates/a/x.rs"), "fn x() {}\n")?;
+        git(&r, &["add", "."]).await?;
+        git(
+            &r,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--no-verify",
+                "-qm",
+                "chore(test): init",
+            ],
+        )
+        .await?;
+        let sub = repo.path().join("crates/a").to_string_lossy().into_owned();
+        let w = worktree(data.path(), &sub, Some("api-writer")).await?;
+        assert!(w.branch.starts_with("plasma/api-writer-"), "{w:?}");
+        assert!(w.dir.ends_with("crates/a"), "{w:?}");
+        assert!(std::path::Path::new(&w.dir).join("x.rs").is_file());
+        assert_eq!(
+            git(&w.root, &["rev-parse", "--abbrev-ref", "HEAD"]).await?,
+            w.branch
+        );
+        let other = worktree(data.path(), &sub, Some("api-writer")).await?;
+        assert_ne!(other.root, w.root);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn outside_a_checkout_the_worktree_is_refused() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let plain = tempfile::tempdir()?;
+        let data = tempfile::tempdir()?;
+        let err = worktree(data.path(), &plain.path().to_string_lossy(), None)
+            .await
+            .err()
+            .ok_or("expected an error")?;
+        assert!(err.contains("needs a git checkout"), "{err}");
         Ok(())
     }
 }

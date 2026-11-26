@@ -5,6 +5,7 @@
 pub mod agent;
 mod bgshell;
 pub mod bindings;
+pub mod board;
 pub mod cache;
 mod compact;
 mod context;
@@ -118,6 +119,8 @@ pub mod kind {
     pub const RESOURCES: &str = "resources.updated";
     pub const RESOURCES_NOTED: &str = "resources.noted";
     pub const TASK_UPDATED: &str = "task.updated";
+    /// A post on an agent tree's team board, kept on the root session.
+    pub const BOARD_POSTED: &str = "board.posted";
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -232,6 +235,10 @@ pub struct Config {
     /// Child sessions that run at once across every session; the rest wait
     /// their turn. `None` is unlimited.
     pub max_agents: Option<usize>,
+    /// `[agents] fast` and `strong`: the `<provider>/<model>` a subagent gets
+    /// when the model asks for that tier. Unset tiers inherit the parent.
+    pub fast_model: Option<String>,
+    pub strong_model: Option<String>,
     /// `[resources]`; off here so an embedded kernel never samples the host
     /// unless asked, while `plasma` turns it on by default.
     pub resources: resources::Settings,
@@ -268,6 +275,8 @@ impl Config {
             skills: skills::Settings::default(),
             skill_load: skills::discover,
             max_agents: None,
+            fast_model: None,
+            strong_model: None,
             resources: resources::Settings {
                 enabled: false,
                 ..resources::Settings::default()

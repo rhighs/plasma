@@ -129,6 +129,8 @@ struct CacheCfg {
 #[serde(deny_unknown_fields)]
 struct AgentsCfg {
     max_concurrent: Option<usize>,
+    fast: Option<String>,
+    strong: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,6 +245,8 @@ struct Loaded {
     cache: Cache,
     buffer: Buffer,
     max_agents: Option<usize>,
+    fast_model: Option<String>,
+    strong_model: Option<String>,
     resources: plasma_kernel::resources::Settings,
     yolo: bool,
     memory: bool,
@@ -293,6 +297,8 @@ fn load() -> Result<Loaded, String> {
     let mut cache = Cache::default();
     let mut buffer = Buffer::default();
     let mut max_agents = None;
+    let mut fast_model = None;
+    let mut strong_model = None;
     let mut resources = plasma_kernel::resources::Settings::default();
     let mut yolo = false;
     let mut memory = true;
@@ -360,6 +366,17 @@ fn load() -> Result<Loaded, String> {
                 if let Some(a) = c.at {
                     buffer = Buffer::at(&a).map_err(at)?;
                 }
+            }
+            if let Some(a) = &cfg.agents {
+                let tier = |v: &Option<String>, key: &str| match v {
+                    Some(m) if !m.contains('/') => Err(format!(
+                        "{}: agents.{key} must be <provider>/<model>",
+                        file.display()
+                    )),
+                    v => Ok(v.clone()),
+                };
+                fast_model = tier(&a.fast, "fast")?.or(fast_model);
+                strong_model = tier(&a.strong, "strong")?.or(strong_model);
             }
             if let Some(n) = cfg.agents.and_then(|a| a.max_concurrent) {
                 if n == 0 {
@@ -453,6 +470,8 @@ fn load() -> Result<Loaded, String> {
         cache,
         buffer,
         max_agents,
+        fast_model,
+        strong_model,
         resources,
         yolo,
         memory,
@@ -610,6 +629,8 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # at = "80%"                          # or compact once this much of the window is filled, 50% to 95%; wins over buffer
 # [agents]
 # max_concurrent = 16                 # subagents running at once across all sessions; the rest wait; default unlimited
+# fast = "gemini/gemini-3-flash"      # model for subagents spawned with model = "fast" (search, triage, reads)
+# strong = "anthropic/claude-opus-5"  # model for subagents spawned with model = "strong"; unset tiers inherit
 # [resources]                         # warn the agent and the status line when disk or memory runs low
 # enabled = true
 # disk_min_free = "10GiB"             # a size or a percentage; default 10GiB or 5% of the volume, the smaller
@@ -751,6 +772,8 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
     cfg.suggestion_preferences = l.suggestion_preferences.clone();
     cfg.buffer = l.buffer;
     cfg.max_agents = l.max_agents;
+    cfg.fast_model = l.fast_model.clone();
+    cfg.strong_model = l.strong_model.clone();
     cfg.resources = l.resources.clone();
     #[cfg(debug_assertions)]
     {
