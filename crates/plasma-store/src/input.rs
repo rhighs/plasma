@@ -12,7 +12,7 @@ impl Reader {
     }
 
     pub fn input_at(&self, sid: &str, rid: &str, seq: i64) -> Result<Snapshot<Option<Value>>> {
-        self.snapshot(|s| {
+        self.snapshot_aggregate(sid, |s| {
             let iter = s.aggregate_events(sid).filter(|e| {
                 e.stream_seq <= seq
                     && matches!(
@@ -28,7 +28,7 @@ impl Reader {
     /// The requests whose receipt says `delivered` with a turn, whichever turn
     /// delivered them, in delivery order.
     pub fn delivered(&self, sid: &str) -> Result<Vec<String>> {
-        self.with_state(|s| {
+        self.with_aggregate(sid, |s| {
             let mut by_request = HashMap::<&str, Vec<&Event>>::new();
             let mut last_queued = HashMap::<&str, i64>::new();
             for e in s.aggregate_events(sid) {
@@ -63,7 +63,7 @@ impl Reader {
     }
 
     pub fn inputs_at(&self, sid: &str, seq: i64) -> Result<Snapshot<Vec<(String, Value)>>> {
-        self.snapshot(|s| {
+        self.snapshot_aggregate(sid, |s| {
             let mut order = Vec::new();
             let mut by_request = HashMap::<&str, Vec<&Event>>::new();
             for e in s.aggregate_events(sid) {

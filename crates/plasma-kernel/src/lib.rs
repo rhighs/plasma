@@ -1961,6 +1961,9 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
         .map(|e| e.aggregate_id)
         .collect();
     for s in read.sessions()?.val {
+        if store.is_session_active(&s.id) {
+            continue;
+        }
         let mut carried = carried_inputs(&read, &s, &with_inputs);
         let mut started = false;
         let mut skill_failed = false;

@@ -185,19 +185,26 @@ fn a_cursor_ahead_of_the_head_resets() -> R {
 }
 
 #[test]
-fn a_read_only_reader_needs_no_lock() -> R {
+fn concurrent_stores_and_read_only_readers_share_one_directory() -> R {
     let dir = tempfile::tempdir()?;
     assert!(Reader::open_read_only(dir.path()).is_err());
-    let mut s = Store::open(dir.path())?;
-    s.append(vec![created("e1", "s1")])?;
+    let mut s1 = Store::open(dir.path())?;
+    s1.append(vec![created("e1", "s1")])?;
     let r = Reader::open_read_only(dir.path())?;
-    assert!(matches!(Store::open(dir.path()), Err(Error::Locked(_))));
-    s.append(vec![created("e2", "s2")])?;
+    let mut s2 = Store::open(dir.path())?;
+    s2.append(vec![created("e2", "s2")])?;
     assert_eq!(r.sessions()?.val.len(), 2);
-    drop(s);
+    assert_eq!(s1.reader()?.sessions()?.val.len(), 1);
+    s1.append(vec![created("e3", "s3")])?;
+    assert_eq!(r.sessions()?.val.len(), 3);
+    assert_eq!(s1.reader()?.sessions()?.val.len(), 3);
+    drop(s1);
+    drop(s2);
     drop(r);
     let r = Reader::open_read_only(dir.path())?;
     assert_eq!(r.aggregate("s1")?.len(), 1);
+    assert_eq!(r.aggregate("s2")?.len(), 1);
+    assert_eq!(r.aggregate("s3")?.len(), 1);
     Ok(())
 }
 

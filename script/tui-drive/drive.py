@@ -474,17 +474,26 @@ def cmd_plasma(a):
 
 def cmd_events(a):
     s = pick(a)
-    f = s.dir / "data/plasma/events.jsonl"
-    if not f.exists():
-        die(f"{f} missing")
+    store = s.dir / "data/plasma/store"
+    files = []
+    meta = store / "meta.jsonl"
+    if meta.is_file():
+        files.append(meta)
+    sessions_dir = store / "sessions"
+    if sessions_dir.is_dir():
+        files.extend(sorted(sessions_dir.glob("*.jsonl")))
+    if not files:
+        die(f"{store} has no event logs")
     rx = re.compile(a.type or "")
     rows = []
-    for line in f.read_text(errors="replace").splitlines():
-        if not line.strip():
-            continue
-        ev = json.loads(line)
-        if rx.search(ev.get("kind", "")):
-            rows.append((ev.get("stream_seq", 0), ev.get("aggregate_id", ""), ev.get("kind", ""), json.dumps(ev.get("data", {}))))
+    for f in files:
+        for line in f.read_text(errors="replace").splitlines():
+            if not line.strip():
+                continue
+            ev = json.loads(line)
+            if rx.search(ev.get("kind", "")):
+                rows.append((ev.get("stream_seq", 0), ev.get("aggregate_id", ""), ev.get("kind", ""), json.dumps(ev.get("data", {}))))
+    rows.sort(key=lambda r: r[0])
     for seq, agg, typ, data in rows[-a.tail:]:
         flat = re.sub(r"\s+", " ", data)[:140]
         print(f"{seq:5d} {agg[-8:]:8s} {typ:28s} {flat}")

@@ -816,6 +816,11 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     let mut all = read.events_with(kind::TASK_UPDATED)?;
     all.sort_by_key(|e| (e.aggregate_seq, e.stream_seq));
     for mut t in fold(&all).into_iter().filter(|t| !t.done()) {
+        if store.is_session_active(&t.parent_id)
+            || (!t.session_id.is_empty() && store.is_session_active(&t.session_id))
+        {
+            continue;
+        }
         if t.kind != "shell" && !t.session_id.is_empty() {
             resume.push(t);
             continue;

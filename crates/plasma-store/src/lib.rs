@@ -1,14 +1,16 @@
-//! Durable plain-file JSONL event log and in-memory projections for the Plasma kernel.
+//! Durable plain-file per-session JSONL event store and lazy in-memory projections.
 //!
-//! One `Store` per data directory owns the append handle and an exclusive lock
-//! file. In-process `Reader`s share the same in-memory state with no file
-//! descriptors; external `Reader::open_read_only` instances tail `events.jsonl`
-//! without taking the lock.
+//! Each session is stored in its own append-only JSONL file under `store/sessions/`,
+//! while global settings and project grants live in `store/meta.jsonl` and a compact
+//! catalog lives in `store/index.json`. Opening the store reads only the catalog and
+//! metadata; session logs are loaded lazily on demand, and multiple processes can open
+//! and write concurrently using brief per-write advisory locks.
 
+use std::collections::Bound::{Excluded, Unbounded};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -35,9 +37,13 @@ pub mod kind {
     pub const SESSION_COMPACTED: &str = "session.compacted";
 }
 
-pub const LOG_FILE: &str = "events.jsonl";
-const LOCK: &str = "kernel.lock";
-const LOCK_WAIT: Duration = Duration::from_secs(2);
+const STORE_DIR: &str = "store";
+const SESSIONS_DIR: &str = "sessions";
+const INDEX_FILE: &str = "index.json";
+const META_FILE: &str = "meta.jsonl";
+const WRITE_LOCK: &str = ".write.lock";
+const LEGACY_LOG: &str = "events.jsonl";
+const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -115,7 +121,7 @@ pub enum Tail {
     Reset { floor: i64, head: i64 },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
     pub parent_id: Option<String>,
@@ -172,11 +178,30 @@ pub(crate) struct TranscriptRow {
     pub(crate) public_id: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct DiskIndex {
+    head: i64,
+    floor: i64,
+    sessions: HashMap<String, Session>,
+    #[serde(default)]
+    agg_kinds: HashMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    agg_max_seq: HashMap<String, i64>,
+}
+
+#[derive(Debug)]
 pub(crate) struct State {
+    pub(crate) store_dir: PathBuf,
     pub(crate) head: i64,
     pub(crate) floor: i64,
+    pub(crate) meta_offset: u64,
+    pub(crate) loaded_all: bool,
+    pub(crate) loaded_aggs: HashSet<String>,
+    pub(crate) file_offsets: HashMap<String, u64>,
+    pub(crate) agg_kinds: HashMap<String, BTreeSet<String>>,
+    pub(crate) agg_max_seq: HashMap<String, i64>,
     pub(crate) events: Vec<Event>,
+    pub(crate) events_by_seq: BTreeMap<i64, usize>,
     pub(crate) event_ids: HashSet<String>,
     pub(crate) aggregate_seqs: HashMap<String, i64>,
     pub(crate) by_aggregate: HashMap<String, Vec<usize>>,
@@ -191,7 +216,37 @@ pub(crate) struct State {
 }
 
 impl State {
+    fn new(store_dir: PathBuf) -> Self {
+        Self {
+            store_dir,
+            head: 0,
+            floor: 0,
+            meta_offset: 0,
+            loaded_all: false,
+            loaded_aggs: HashSet::new(),
+            file_offsets: HashMap::new(),
+            agg_kinds: HashMap::new(),
+            agg_max_seq: HashMap::new(),
+            events: Vec::new(),
+            events_by_seq: BTreeMap::new(),
+            event_ids: HashSet::new(),
+            aggregate_seqs: HashMap::new(),
+            by_aggregate: HashMap::new(),
+            by_kind: HashMap::new(),
+            sessions: HashMap::new(),
+            messages: HashMap::new(),
+            msg_index: HashMap::new(),
+            orphan_parts: HashMap::new(),
+            transcript: HashMap::new(),
+            grants: HashMap::new(),
+            files: HashMap::new(),
+        }
+    }
+
     pub(crate) fn push_event(&mut self, ev: Event) -> Result<()> {
+        if self.event_ids.contains(&ev.id) {
+            return Ok(());
+        }
         let idx = self.events.len();
         self.head = self.head.max(ev.stream_seq);
         self.event_ids.insert(ev.id.clone());
@@ -200,17 +255,47 @@ impl State {
             .entry(ev.aggregate_id.clone())
             .or_insert(-1);
         *entry = (*entry).max(ev.aggregate_seq);
-        self.by_aggregate
+        self.agg_kinds
             .entry(ev.aggregate_id.clone())
             .or_default()
-            .push(idx);
-        self.by_kind.entry(ev.kind.clone()).or_default().push(idx);
+            .insert(ev.kind.clone());
+        let max_seq = self.agg_max_seq.entry(ev.aggregate_id.clone()).or_insert(0);
+        *max_seq = (*max_seq).max(ev.stream_seq);
+
+        self.events_by_seq.insert(ev.stream_seq, idx);
+        let agg_list = self
+            .by_aggregate
+            .entry(ev.aggregate_id.clone())
+            .or_default();
+        if agg_list
+            .last()
+            .is_some_and(|&last| self.events[last].aggregate_seq > ev.aggregate_seq)
+        {
+            let pos =
+                agg_list.partition_point(|&i| self.events[i].aggregate_seq < ev.aggregate_seq);
+            agg_list.insert(pos, idx);
+        } else {
+            agg_list.push(idx);
+        }
+
+        let kind_list = self.by_kind.entry(ev.kind.clone()).or_default();
+        if kind_list
+            .last()
+            .is_some_and(|&last| self.events[last].stream_seq > ev.stream_seq)
+        {
+            let pos = kind_list.partition_point(|&i| self.events[i].stream_seq < ev.stream_seq);
+            kind_list.insert(pos, idx);
+        } else {
+            kind_list.push(idx);
+        }
+
         project::apply(self, &ev)?;
         self.events.push(ev);
         Ok(())
     }
 
     fn rebuild(&mut self) -> Result<()> {
+        self.ensure_all_loaded()?;
         self.sessions.clear();
         self.messages.clear();
         self.msg_index.clear();
@@ -218,15 +303,184 @@ impl State {
         self.transcript.clear();
         self.grants.clear();
         self.files.clear();
+        let order: Vec<usize> = self.events_by_seq.values().copied().collect();
         let events = std::mem::take(&mut self.events);
         let res = (|| -> Result<()> {
-            for ev in &events {
-                project::apply(self, ev)?;
+            for idx in order {
+                project::apply(self, &events[idx])?;
             }
             Ok(())
         })();
         self.events = events;
         res
+    }
+
+    fn disk_index(&self) -> DiskIndex {
+        DiskIndex {
+            head: self.head,
+            floor: self.floor,
+            sessions: self.sessions.clone(),
+            agg_kinds: self.agg_kinds.clone(),
+            agg_max_seq: self.agg_max_seq.clone(),
+        }
+    }
+
+    fn apply_index(&mut self, idx: DiskIndex) {
+        self.head = self.head.max(idx.head);
+        self.floor = self.floor.max(idx.floor);
+        self.sessions = idx.sessions;
+        for (agg, kinds) in idx.agg_kinds {
+            self.agg_kinds.entry(agg).or_default().extend(kinds);
+        }
+        for (agg, seq) in idx.agg_max_seq {
+            let entry = self.agg_max_seq.entry(agg).or_insert(0);
+            *entry = (*entry).max(seq);
+        }
+    }
+
+    fn sync_index(&mut self) -> Result<()> {
+        let path = self.store_dir.join(INDEX_FILE);
+        if path.is_file() {
+            let text = fs::read_to_string(&path)?;
+            if !text.trim().is_empty() {
+                let idx: DiskIndex = serde_json::from_str(&text)?;
+                self.apply_index(idx);
+            }
+        }
+        self.sync_meta(false)?;
+        Ok(())
+    }
+
+    fn sync_meta(&mut self, truncate_partial: bool) -> Result<()> {
+        let path = self.store_dir.join(META_FILE);
+        if !path.is_file() {
+            return Ok(());
+        }
+        let mut file = if truncate_partial {
+            OpenOptions::new().read(true).write(true).open(&path)?
+        } else {
+            File::open(&path)?
+        };
+        let new_offset = load_file_lines(&mut file, self.meta_offset, self, truncate_partial)?;
+        self.meta_offset = new_offset;
+        Ok(())
+    }
+
+    fn sync_aggregate(&mut self, agg: &str, truncate_partial: bool) -> Result<()> {
+        if is_meta_aggregate(agg) {
+            return self.sync_meta(truncate_partial);
+        }
+        let path = session_file_path(&self.store_dir, agg);
+        if !path.is_file() {
+            self.loaded_aggs.insert(agg.to_owned());
+            return Ok(());
+        }
+        let offset = self.file_offsets.get(agg).copied().unwrap_or(0);
+        let mut file = if truncate_partial {
+            OpenOptions::new().read(true).write(true).open(&path)?
+        } else {
+            File::open(&path)?
+        };
+        let len = file.metadata()?.len();
+        if len < offset {
+            // File was rewritten (e.g. test fixture or compaction); reload cleanly.
+            self.reset_from_disk()?;
+            return self.sync_aggregate(agg, truncate_partial);
+        }
+        if len > offset {
+            let new_offset = load_file_lines(&mut file, offset, self, truncate_partial)?;
+            self.file_offsets.insert(agg.to_owned(), new_offset);
+        }
+        self.loaded_aggs.insert(agg.to_owned());
+        Ok(())
+    }
+
+    fn ensure_aggregate(&mut self, agg: &str) -> Result<()> {
+        if is_meta_aggregate(agg) || self.loaded_aggs.contains(agg) {
+            return Ok(());
+        }
+        self.sync_aggregate(agg, false)
+    }
+
+    fn ensure_kind(&mut self, kind: &str) -> Result<()> {
+        if self.loaded_all {
+            return Ok(());
+        }
+        let aggs: Vec<String> = self
+            .agg_kinds
+            .iter()
+            .filter(|(agg, kinds)| !self.loaded_aggs.contains(*agg) && kinds.contains(kind))
+            .map(|(agg, _)| agg.clone())
+            .collect();
+        for agg in aggs {
+            self.sync_aggregate(&agg, false)?;
+        }
+        Ok(())
+    }
+
+    fn ensure_after(&mut self, cursor: i64) -> Result<()> {
+        if self.loaded_all {
+            return Ok(());
+        }
+        let aggs: Vec<String> = self
+            .agg_max_seq
+            .iter()
+            .filter(|(agg, seq)| !self.loaded_aggs.contains(*agg) && **seq > cursor)
+            .map(|(agg, _)| agg.clone())
+            .collect();
+        for agg in aggs {
+            self.sync_aggregate(&agg, false)?;
+        }
+        Ok(())
+    }
+
+    fn ensure_all_loaded(&mut self) -> Result<()> {
+        if self.loaded_all {
+            return Ok(());
+        }
+        self.sync_meta(false)?;
+        let sessions_dir = self.store_dir.join(SESSIONS_DIR);
+        if sessions_dir.is_dir() {
+            let mut files = Vec::new();
+            for entry in fs::read_dir(&sessions_dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("jsonl")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && let Some(agg) = decode_aggregate(stem)
+                {
+                    files.push(agg);
+                }
+            }
+            files.sort();
+            for agg in files {
+                if !self.loaded_aggs.contains(&agg) {
+                    self.sync_aggregate(&agg, false)?;
+                }
+            }
+        }
+        self.loaded_all = true;
+        Ok(())
+    }
+
+    fn sync_all_from_disk(&mut self) -> Result<()> {
+        self.sync_index()?;
+        let loaded: Vec<String> = self.loaded_aggs.iter().cloned().collect();
+        for agg in loaded {
+            self.sync_aggregate(&agg, false)?;
+        }
+        if self.loaded_all {
+            self.loaded_all = false;
+            self.ensure_all_loaded()?;
+        }
+        Ok(())
+    }
+
+    fn reset_from_disk(&mut self) -> Result<()> {
+        let dir = self.store_dir.clone();
+        *self = State::new(dir);
+        self.sync_index()?;
+        Ok(())
     }
 
     pub(crate) fn aggregate_events<'a>(
@@ -287,31 +541,97 @@ fn try_lock(file: &File) -> std::result::Result<(), TryLockError> {
     }
 }
 
-/// The pid the process that holds the store's lock recorded in it, `None`
-/// when nobody holds the lock.
-pub fn lock_holder(dir: &Path) -> Option<u32> {
-    let mut lock = File::open(dir.join(LOCK)).ok()?;
-    match try_lock(&lock) {
-        Err(TryLockError::WouldBlock) => {
-            let mut text = String::new();
-            lock.read_to_string(&mut text).ok()?;
-            text.trim().parse().ok()
+fn acquire_write_lock(store_dir: &Path) -> Result<File> {
+    let lock_path = store_dir.join(WRITE_LOCK);
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)?;
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match try_lock(&lock) {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => return Err(Error::Locked(lock_path)),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
         }
-        _ => None,
     }
 }
 
-/// Whether `dir` already has an event log on disk.
+/// Whether `dir` already has a store on disk.
 pub fn exists(dir: &Path) -> bool {
-    dir.join(LOG_FILE).is_file()
+    let s = dir.join(STORE_DIR);
+    s.join(INDEX_FILE).is_file() || s.join(META_FILE).is_file() || dir.join(LEGACY_LOG).is_file()
 }
 
+/// The JSONL file path for an aggregate in `dir`.
+pub fn aggregate_path(dir: &Path, aggregate_id: &str) -> PathBuf {
+    let store_dir = dir.join(STORE_DIR);
+    if is_meta_aggregate(aggregate_id) {
+        store_dir.join(META_FILE)
+    } else {
+        session_file_path(&store_dir, aggregate_id)
+    }
+}
+
+fn is_meta_aggregate(agg: &str) -> bool {
+    agg == "settings:model" || agg.starts_with("project:")
+}
+
+fn encode_aggregate(agg: &str) -> String {
+    let mut out = String::with_capacity(agg.len());
+    for b in agg.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    if out.is_empty() || out == "." || out == ".." {
+        format!("%{:02X}", b'_')
+    } else {
+        out
+    }
+}
+
+fn decode_aggregate(stem: &str) -> Option<String> {
+    let bytes = stem.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+            let val = u8::from_str_radix(hex, 16).ok()?;
+            out.push(val);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn session_file_path(store_dir: &Path, agg: &str) -> PathBuf {
+    store_dir
+        .join(SESSIONS_DIR)
+        .join(format!("{}.jsonl", encode_aggregate(agg)))
+}
+
+fn session_lock_path(store_dir: &Path, sid: &str) -> PathBuf {
+    store_dir
+        .join(SESSIONS_DIR)
+        .join(format!("{}.lock", encode_aggregate(sid)))
+}
+
+/// An exclusive advisory lock on one session while a turn is active.
+/// Dropping the guard releases the lock immediately.
 #[derive(Debug)]
-pub struct Store {
-    state: Arc<RwLock<State>>,
-    path: PathBuf,
-    file: File,
-    _lock: File,
+pub struct SessionLock {
+    _file: File,
 }
 
 /// The data directory holds transcripts and shell output: private to the user.
@@ -319,14 +639,14 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        std::fs::DirBuilder::new()
+        fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
     }
     #[cfg(not(unix))]
-    std::fs::create_dir_all(dir)
+    fs::create_dir_all(dir)
 }
 
 fn open_private_append(path: &Path) -> std::io::Result<File> {
@@ -337,19 +657,31 @@ fn open_private_append(path: &Path) -> std::io::Result<File> {
     opts.open(path)
 }
 
-fn load_lines(
+fn write_index_atomic(store_dir: &Path, index: &DiskIndex) -> Result<()> {
+    let tmp = store_dir.join(format!(".index.{}.tmp", std::process::id()));
+    let data = serde_json::to_vec(index)?;
+    {
+        let mut opts = OpenOptions::new();
+        opts.create(true).truncate(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let mut f = opts.open(&tmp)?;
+        f.write_all(&data)?;
+        f.flush()?;
+    }
+    fs::rename(&tmp, store_dir.join(INDEX_FILE))?;
+    Ok(())
+}
+
+fn load_file_lines(
     file: &mut File,
     from: u64,
     state: &mut State,
     truncate_partial: bool,
 ) -> Result<u64> {
     let len = file.metadata()?.len();
-    if len < from {
-        *state = State::default();
-        return load_lines(file, 0, state, truncate_partial);
-    }
-    if len == from {
-        return Ok(from);
+    if len <= from {
+        return Ok(from.min(len));
     }
     file.seek(SeekFrom::Start(from))?;
     let mut reader = BufReader::new(&*file);
@@ -368,9 +700,6 @@ fn load_lines(
             continue;
         }
         if !complete {
-            // An unterminated trailing line comes from a writer killed mid-write
-            // (or an in-progress append seen by a read-only reader). Leave `pos`
-            // before it so the next read retries once the write finishes.
             if truncate_partial {
                 file.set_len(pos)?;
             }
@@ -383,37 +712,62 @@ fn load_lines(
     Ok(pos)
 }
 
+fn migrate_legacy_log(dir: &Path, store_dir: &Path) -> Result<()> {
+    let legacy = dir.join(LEGACY_LOG);
+    if !legacy.is_file() || store_dir.join(INDEX_FILE).is_file() {
+        return Ok(());
+    }
+    let mut file = File::open(&legacy)?;
+    let mut state = State::new(store_dir.to_owned());
+    load_file_lines(&mut file, 0, &mut state, false)?;
+    let mut by_file: HashMap<PathBuf, Vec<u8>> = HashMap::new();
+    for ev in &state.events {
+        let path = if is_meta_aggregate(&ev.aggregate_id) {
+            store_dir.join(META_FILE)
+        } else {
+            session_file_path(store_dir, &ev.aggregate_id)
+        };
+        let buf = by_file.entry(path).or_default();
+        serde_json::to_writer(&mut *buf, ev)?;
+        buf.push(b'\n');
+    }
+    for (path, buf) in by_file {
+        let mut out = open_private_append(&path)?;
+        out.write_all(&buf)?;
+        out.flush()?;
+    }
+    write_index_atomic(store_dir, &state.disk_index())?;
+    let _ = fs::remove_file(&legacy);
+    Ok(())
+}
+
+#[derive(Debug)]
+pub struct Store {
+    state: Arc<RwLock<State>>,
+    store_dir: PathBuf,
+}
+
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
         private_dir(dir)?;
-        let lock_path = dir.join(LOCK);
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)?;
-        let deadline = std::time::Instant::now() + LOCK_WAIT;
-        loop {
-            match try_lock(&lock) {
-                Ok(()) => break,
-                Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(TryLockError::WouldBlock) => return Err(Error::Locked(lock_path)),
-                Err(TryLockError::Error(e)) => return Err(e.into()),
-            }
+        let store_dir = dir.join(STORE_DIR);
+        private_dir(&store_dir)?;
+        private_dir(&store_dir.join(SESSIONS_DIR))?;
+
+        let _lock = acquire_write_lock(&store_dir)?;
+        migrate_legacy_log(dir, &store_dir)?;
+
+        let mut state = State::new(store_dir.clone());
+        let index_path = store_dir.join(INDEX_FILE);
+        if index_path.is_file() {
+            state.sync_index()?;
+        } else {
+            state.ensure_all_loaded()?;
+            write_index_atomic(&store_dir, &state.disk_index())?;
         }
-        lock.set_len(0)?;
-        (&lock).write_all(std::process::id().to_string().as_bytes())?;
-        let path = dir.join(LOG_FILE);
-        let mut file = open_private_append(&path)?;
-        let mut state = State::default();
-        load_lines(&mut file, 0, &mut state, true)?;
         Ok(Self {
             state: Arc::new(RwLock::new(state)),
-            path,
-            file,
-            _lock: lock,
+            store_dir,
         })
     }
 
@@ -421,13 +775,47 @@ impl Store {
         Ok(Reader {
             inner: ReaderInner::Shared {
                 state: Arc::downgrade(&self.state),
-                disk: Arc::new(Mutex::new(DiskState {
-                    path: self.path.clone(),
-                    offset: 0,
-                    state: State::default(),
-                })),
+                disk: Arc::new(Mutex::new(State::new(self.store_dir.clone()))),
             },
         })
+    }
+
+    /// Acquire a per-session advisory lock while a turn is actively running.
+    pub fn claim_session(&self, sid: &str) -> Result<Option<SessionLock>> {
+        Self::claim_session_in(&self.store_dir, sid)
+    }
+
+    /// Acquire a per-session advisory lock for a data directory.
+    pub fn claim_session_at(dir: &Path, sid: &str) -> Result<Option<SessionLock>> {
+        let store_dir = dir.join(STORE_DIR);
+        let sessions_dir = store_dir.join(SESSIONS_DIR);
+        if !sessions_dir.is_dir() {
+            private_dir(&sessions_dir)?;
+        }
+        Self::claim_session_in(&store_dir, sid)
+    }
+
+    fn claim_session_in(store_dir: &Path, sid: &str) -> Result<Option<SessionLock>> {
+        let path = session_lock_path(store_dir, sid);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)?;
+        match try_lock(&file) {
+            Ok(()) => Ok(Some(SessionLock { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+
+    /// Whether another live process currently holds the session's active turn lock.
+    pub fn is_session_active(&self, sid: &str) -> bool {
+        let path = session_lock_path(&self.store_dir, sid);
+        let Ok(file) = File::open(&path) else {
+            return false;
+        };
+        matches!(try_lock(&file), Err(TryLockError::WouldBlock))
     }
 
     pub fn append(&mut self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
@@ -435,12 +823,22 @@ impl Store {
             return Ok(Vec::new());
         }
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        let _lock = acquire_write_lock(&self.store_dir)?;
+
+        // Pick up any concurrent writes from other processes.
+        state.sync_index()?;
+        let touched_aggs: HashSet<String> = evs.iter().map(|e| e.aggregate_id.clone()).collect();
+        for agg in &touched_aggs {
+            state.sync_aggregate(agg, true)?;
+        }
+
         let created = now();
         let mut next_stream = state.head;
         let mut batch_ids = HashSet::with_capacity(evs.len());
         let mut agg_seqs: HashMap<String, i64> = HashMap::new();
         let mut prepared = Vec::with_capacity(evs.len());
-        let mut buf = Vec::new();
+        let mut per_file: HashMap<PathBuf, Vec<u8>> = HashMap::new();
+        let mut deleted_sessions = Vec::new();
 
         for ev in evs {
             if state.event_ids.contains(&ev.id) || !batch_ids.insert(ev.id.clone()) {
@@ -472,37 +870,59 @@ impl Store {
                 created,
             };
             project::validate(&built)?;
-            serde_json::to_writer(&mut buf, &built)?;
+            if built.kind == kind::SESSION_DELETED {
+                deleted_sessions.push(built.aggregate_id.clone());
+            }
+            let target = if is_meta_aggregate(&built.aggregate_id) {
+                self.store_dir.join(META_FILE)
+            } else {
+                session_file_path(&self.store_dir, &built.aggregate_id)
+            };
+            let buf = per_file.entry(target).or_default();
+            serde_json::to_writer(&mut *buf, &built)?;
             buf.push(b'\n');
             prepared.push(built);
         }
 
-        self.file.write_all(&buf)?;
-        self.file.flush()?;
+        for (path, buf) in &per_file {
+            let mut file = open_private_append(path)?;
+            file.write_all(buf)?;
+            file.flush()?;
+        }
+
+        // Update file offsets so we don't re-read what we just wrote.
+        for agg in &touched_aggs {
+            if is_meta_aggregate(agg) {
+                if let Ok(m) = fs::metadata(self.store_dir.join(META_FILE)) {
+                    state.meta_offset = m.len();
+                }
+            } else if let Ok(m) = fs::metadata(session_file_path(&self.store_dir, agg)) {
+                state.file_offsets.insert(agg.clone(), m.len());
+            }
+        }
 
         for ev in &prepared {
             state.push_event(ev.clone())?;
         }
+
+        for sid in &deleted_sessions {
+            let path = session_file_path(&self.store_dir, sid);
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(session_lock_path(&self.store_dir, sid));
+            state.file_offsets.remove(sid);
+            state.agg_kinds.remove(sid);
+            state.agg_max_seq.remove(sid);
+        }
+
+        write_index_atomic(&self.store_dir, &state.disk_index())?;
         Ok(prepared)
     }
 
     pub fn rebuild(&mut self) -> Result<()> {
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
-        state.rebuild()
-    }
-}
-
-#[derive(Debug)]
-struct DiskState {
-    path: PathBuf,
-    offset: u64,
-    state: State,
-}
-
-impl DiskState {
-    fn sync(&mut self) -> Result<()> {
-        let mut file = File::open(&self.path)?;
-        self.offset = load_lines(&mut file, self.offset, &mut self.state, false)?;
+        let _lock = acquire_write_lock(&self.store_dir)?;
+        state.rebuild()?;
+        write_index_atomic(&self.store_dir, &state.disk_index())?;
         Ok(())
     }
 }
@@ -511,9 +931,9 @@ impl DiskState {
 enum ReaderInner {
     Shared {
         state: Weak<RwLock<State>>,
-        disk: Arc<Mutex<DiskState>>,
+        disk: Arc<Mutex<State>>,
     },
-    Disk(Arc<Mutex<DiskState>>),
+    Disk(Arc<Mutex<State>>),
 }
 
 #[derive(Debug, Clone)]
@@ -527,45 +947,93 @@ impl Reader {
         Self::open_read_only(dir)
     }
 
-    /// Like [`Reader::open`], failing when no event log exists yet so another
-    /// process's store can be read without taking its lock.
+    /// Like [`Reader::open`], failing when no store exists yet so another
+    /// process's store can be read without blocking it.
     pub fn open_read_only(dir: &Path) -> Result<Self> {
-        let path = dir.join(LOG_FILE);
-        if !path.is_file() {
+        if !exists(dir) {
             return Err(Error::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                format!("no store at {}", path.display()),
+                format!("no store at {}", dir.display()),
             )));
         }
-        let mut disk = DiskState {
-            path,
-            offset: 0,
-            state: State::default(),
-        };
-        disk.sync()?;
+        let store_dir = dir.join(STORE_DIR);
+        let mut state = State::new(store_dir.clone());
+        if store_dir.join(INDEX_FILE).is_file() || store_dir.join(META_FILE).is_file() {
+            state.sync_index()?;
+        } else if dir.join(LEGACY_LOG).is_file() {
+            let mut file = File::open(dir.join(LEGACY_LOG))?;
+            load_file_lines(&mut file, 0, &mut state, false)?;
+            state.loaded_all = true;
+        }
         Ok(Self {
-            inner: ReaderInner::Disk(Arc::new(Mutex::new(disk))),
+            inner: ReaderInner::Disk(Arc::new(Mutex::new(state))),
         })
     }
 
-    pub(crate) fn with_state<T>(&self, f: impl FnOnce(&State) -> Result<T>) -> Result<T> {
+    /// Run `f` against the state, calling `prepare` with write access only when
+    /// `needs_load` says required data is not yet cached in memory.
+    pub(crate) fn read_with<T>(
+        &self,
+        needs_load: impl Fn(&State) -> bool,
+        prepare: impl FnOnce(&mut State) -> Result<()>,
+        f: impl FnOnce(&State) -> Result<T>,
+    ) -> Result<T> {
         match &self.inner {
             ReaderInner::Shared { state, disk } => {
                 if let Some(state) = state.upgrade() {
-                    let guard = state.read().unwrap_or_else(PoisonError::into_inner);
+                    {
+                        let guard = state.read().unwrap_or_else(PoisonError::into_inner);
+                        if !needs_load(&guard) {
+                            return f(&guard);
+                        }
+                    }
+                    let mut guard = state.write().unwrap_or_else(PoisonError::into_inner);
+                    if needs_load(&guard) {
+                        prepare(&mut guard)?;
+                    }
                     f(&guard)
                 } else {
                     let mut guard = disk.lock().unwrap_or_else(PoisonError::into_inner);
-                    guard.sync()?;
-                    f(&guard.state)
+                    guard.sync_all_from_disk()?;
+                    prepare(&mut guard)?;
+                    f(&guard)
                 }
             }
             ReaderInner::Disk(disk) => {
                 let mut guard = disk.lock().unwrap_or_else(PoisonError::into_inner);
-                guard.sync()?;
-                f(&guard.state)
+                guard.sync_all_from_disk()?;
+                prepare(&mut guard)?;
+                f(&guard)
             }
         }
+    }
+
+    pub(crate) fn with_state<T>(&self, f: impl FnOnce(&State) -> Result<T>) -> Result<T> {
+        self.read_with(|_| false, |_| Ok(()), f)
+    }
+
+    pub(crate) fn with_aggregate<T>(
+        &self,
+        agg: &str,
+        f: impl FnOnce(&State) -> Result<T>,
+    ) -> Result<T> {
+        self.read_with(
+            |s| !is_meta_aggregate(agg) && !s.loaded_aggs.contains(agg),
+            |s| s.ensure_aggregate(agg),
+            f,
+        )
+    }
+
+    pub(crate) fn snapshot_aggregate<T>(
+        &self,
+        agg: &str,
+        f: impl FnOnce(&State) -> Result<T>,
+    ) -> Result<Snapshot<T>> {
+        self.with_aggregate(agg, |s| {
+            let at = s.head;
+            let val = f(s)?;
+            Ok(Snapshot { at, val })
+        })
     }
 
     pub(crate) fn snapshot<T>(&self, f: impl FnOnce(&State) -> Result<T>) -> Result<Snapshot<T>> {
@@ -599,13 +1067,13 @@ impl Reader {
     /// The messages created past stream position `after` (a snapshot's `at`),
     /// with their parts.
     pub fn messages_after(&self, session_id: &str, after: i64) -> Result<Snapshot<Vec<Message>>> {
-        self.snapshot(|s| Ok(load_messages(s, session_id, after)))
+        self.snapshot_aggregate(session_id, |s| Ok(load_messages(s, session_id, after)))
     }
 
     /// The newest compaction message and everything after it, or the whole
     /// session when it was never compacted: all that model history reads.
     pub fn messages_since_compaction(&self, session_id: &str) -> Result<Snapshot<Vec<Message>>> {
-        self.snapshot(|s| {
+        self.snapshot_aggregate(session_id, |s| {
             let from = s.messages.get(session_id).and_then(|msgs| {
                 msgs.iter()
                     .rev()
@@ -635,7 +1103,7 @@ impl Reader {
         mid: &str,
         at: i64,
     ) -> Result<HashMap<String, u64>> {
-        self.with_state(|s| {
+        self.with_aggregate(sid, |s| {
             let mut first: HashMap<&str, i64> = HashMap::new();
             for ev in s.aggregate_events(sid) {
                 if ev.stream_seq > at || ev.kind != kind::MESSAGE_PART_UPDATED {
@@ -671,39 +1139,43 @@ impl Reader {
     /// A bounded text-only sample. The second list contains only prompts actually
     /// promoted in other sessions, not queued inputs or injected text.
     pub fn suggestion_context(&self, sid: &str) -> Result<SuggestionContext> {
-        self.with_state(|s| {
-            let mut recent: Vec<(String, String)> = s
-                .messages
-                .get(sid)
-                .into_iter()
-                .flat_map(|msgs| msgs.iter().rev())
-                .filter(|m| is_promoted_user(&m.message) || m.message.role == "assistant")
-                .filter_map(|m| {
-                    let text = primary_text(&m.message)?;
-                    Some((m.message.role.clone(), take_chars(text, 1200)))
-                })
-                .take(10)
-                .collect();
-            recent.reverse();
+        self.read_with(
+            |s| !s.loaded_all,
+            |s| s.ensure_all_loaded(),
+            |s| {
+                let mut recent: Vec<(String, String)> = s
+                    .messages
+                    .get(sid)
+                    .into_iter()
+                    .flat_map(|msgs| msgs.iter().rev())
+                    .filter(|m| is_promoted_user(&m.message) || m.message.role == "assistant")
+                    .filter_map(|m| {
+                        let text = primary_text(&m.message)?;
+                        Some((m.message.role.clone(), take_chars(text, 1200)))
+                    })
+                    .take(10)
+                    .collect();
+                recent.reverse();
 
-            let mut other: Vec<(i64, String)> = Vec::new();
-            for (other_sid, msgs) in &s.messages {
-                if other_sid == sid {
-                    continue;
-                }
-                for m in msgs {
-                    if is_promoted_user(&m.message)
-                        && let Some(text) = primary_text(&m.message)
-                    {
-                        other.push((m.ord, take_chars(text, 400)));
+                let mut other: Vec<(i64, String)> = Vec::new();
+                for (other_sid, msgs) in &s.messages {
+                    if other_sid == sid {
+                        continue;
+                    }
+                    for m in msgs {
+                        if is_promoted_user(&m.message)
+                            && let Some(text) = primary_text(&m.message)
+                        {
+                            other.push((m.ord, take_chars(text, 400)));
+                        }
                     }
                 }
-            }
-            other.sort_by(|a, b| b.0.cmp(&a.0));
-            other.truncate(12);
-            let examples = other.into_iter().map(|(_, text)| text).collect();
-            Ok((recent, examples))
-        })
+                other.sort_by(|a, b| b.0.cmp(&a.0));
+                other.truncate(12);
+                let examples = other.into_iter().map(|(_, text)| text).collect();
+                Ok((recent, examples))
+            },
+        )
     }
 
     /// Select transcript ids before loading parts and step payloads; None means an unknown cursor.
@@ -714,7 +1186,7 @@ impl Reader {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<Snapshot<Option<MessagePage>>> {
-        self.snapshot(|s| {
+        self.snapshot_aggregate(session, |s| {
             let rows = s.transcript.get(session).map(Vec::as_slice).unwrap_or(&[]);
             let mut ordered: Vec<&TranscriptRow> = rows.iter().collect();
             ordered.sort_by_key(|r| (r.rev, r.synthetic, r.tie));
@@ -807,16 +1279,18 @@ impl Reader {
     /// The `mtime` each file had when this session's newest read, write, edit
     /// or change reminder of it saw it.
     pub fn stamps(&self, session: &str) -> Result<BTreeMap<PathBuf, u64>> {
-        self.with_state(|s| Ok(s.files.get(session).cloned().unwrap_or_default()))
+        self.with_aggregate(session, |s| {
+            Ok(s.files.get(session).cloned().unwrap_or_default())
+        })
     }
 
     /// The newest `limit` tool parts since the session's latest compaction,
     /// oldest first, each with the stream position of its message.
     pub fn recent_tools(&self, session: &str, limit: usize) -> Result<Vec<(i64, Value)>> {
-        self.with_state(|s| {
-            if limit == 0 {
-                return Ok(Vec::new());
-            }
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        self.with_aggregate(session, |s| {
             let boundary = s
                 .aggregate_events(session)
                 .rev()
@@ -846,7 +1320,7 @@ impl Reader {
     /// The assistant messages of the session up to and including the one at
     /// stream position `ord`: the model calls it had made by then.
     pub fn steps_through(&self, session: &str, ord: i64) -> Result<usize> {
-        self.with_state(|s| {
+        self.with_aggregate(session, |s| {
             Ok(s.messages.get(session).map_or(0, |msgs| {
                 msgs.iter()
                     .filter(|m| m.ord <= ord && m.message.role == "assistant")
@@ -859,7 +1333,7 @@ impl Reader {
     /// the newest assistant message with text, joined to the messages it
     /// continues after an output cut, in order.
     pub fn final_text(&self, session: &str) -> Result<Option<String>> {
-        self.with_state(|s| {
+        self.with_aggregate(session, |s| {
             let mut chunks: Vec<String> = Vec::new();
             let mut linked = false;
             if let Some(msgs) = s.messages.get(session) {
@@ -900,36 +1374,68 @@ impl Reader {
 
     /// `(tool, pattern)` allow grants kept for any of `scopes`.
     pub fn grants(&self, scopes: &[&str]) -> Result<Vec<(String, String)>> {
-        self.with_state(|s| {
-            let mut out = Vec::new();
-            for scope in scopes {
-                if let Some(set) = s.grants.get(*scope) {
-                    out.extend(set.iter().cloned());
+        self.read_with(
+            |s| {
+                scopes
+                    .iter()
+                    .any(|sc| !is_meta_aggregate(sc) && !s.loaded_aggs.contains(*sc))
+            },
+            |s| {
+                for sc in scopes {
+                    s.ensure_aggregate(sc)?;
                 }
-            }
-            Ok(out)
-        })
+                Ok(())
+            },
+            |s| {
+                let mut out = Vec::new();
+                for scope in scopes {
+                    if let Some(set) = s.grants.get(*scope) {
+                        out.extend(set.iter().cloned());
+                    }
+                }
+                Ok(out)
+            },
+        )
     }
 
     pub fn legacy_sessions_without_model(&self) -> Result<Vec<String>> {
-        self.with_state(|s| {
-            let mut out = Vec::new();
-            for session in s.sessions.values() {
-                if session.model.is_some() {
-                    continue;
+        self.read_with(
+            |s| {
+                s.sessions
+                    .values()
+                    .any(|sess| sess.model.is_none() && !s.loaded_aggs.contains(&sess.id))
+            },
+            |s| {
+                let ids: Vec<String> = s
+                    .sessions
+                    .values()
+                    .filter(|sess| sess.model.is_none() && !s.loaded_aggs.contains(&sess.id))
+                    .map(|sess| sess.id.clone())
+                    .collect();
+                for id in ids {
+                    s.ensure_aggregate(&id)?;
                 }
-                let legacy = s
-                    .aggregate_events(&session.id)
-                    .find(|ev| ev.aggregate_seq == 0)
-                    .is_some_and(|ev| {
-                        ev.kind == kind::SESSION_CREATED && ev.data["model_scoped"].is_null()
-                    });
-                if legacy {
-                    out.push(session.id.clone());
+                Ok(())
+            },
+            |s| {
+                let mut out = Vec::new();
+                for session in s.sessions.values() {
+                    if session.model.is_some() {
+                        continue;
+                    }
+                    let legacy = s
+                        .aggregate_events(&session.id)
+                        .find(|ev| ev.aggregate_seq == 0)
+                        .is_some_and(|ev| {
+                            ev.kind == kind::SESSION_CREATED && ev.data["model_scoped"].is_null()
+                        });
+                    if legacy {
+                        out.push(session.id.clone());
+                    }
                 }
-            }
-            Ok(out)
-        })
+                Ok(out)
+            },
+        )
     }
 
     pub fn model_selection(&self) -> Result<Option<Event>> {
@@ -937,11 +1443,11 @@ impl Reader {
     }
 
     pub fn aggregate(&self, id: &str) -> Result<Vec<Event>> {
-        self.with_state(|s| Ok(s.aggregate_events(id).cloned().collect()))
+        self.with_aggregate(id, |s| Ok(s.aggregate_events(id).cloned().collect()))
     }
 
     pub fn aggregate_of(&self, id: &str, kinds: &[&str]) -> Result<Vec<Event>> {
-        self.with_state(|s| {
+        self.with_aggregate(id, |s| {
             Ok(s.aggregate_events(id)
                 .filter(|ev| kinds.contains(&ev.kind.as_str()))
                 .cloned()
@@ -951,88 +1457,147 @@ impl Reader {
 
     /// `(session, request id)` for every message created for a request.
     pub fn message_requests(&self) -> Result<Vec<(String, String)>> {
-        self.with_state(|s| {
-            let mut out = Vec::new();
-            for (sid, msgs) in &s.messages {
-                for m in msgs {
-                    if let Some(rid) = m.message.data["request_id"].as_str() {
-                        out.push((sid.clone(), rid.to_owned()));
+        self.read_with(
+            |s| {
+                !s.loaded_all
+                    && s.agg_kinds.iter().any(|(agg, kinds)| {
+                        !s.loaded_aggs.contains(agg) && kinds.contains(kind::MESSAGE_CREATED)
+                    })
+            },
+            |s| s.ensure_kind(kind::MESSAGE_CREATED),
+            |s| {
+                let mut out = Vec::new();
+                for (sid, msgs) in &s.messages {
+                    for m in msgs {
+                        if let Some(rid) = m.message.data["request_id"].as_str() {
+                            out.push((sid.clone(), rid.to_owned()));
+                        }
                     }
                 }
-            }
-            Ok(out)
-        })
+                Ok(out)
+            },
+        )
     }
 
     pub fn events_with(&self, kind: &str) -> Result<Vec<Event>> {
-        self.with_state(|s| Ok(s.kind_events(kind).cloned().collect()))
+        self.read_with(
+            |s| {
+                !s.loaded_all
+                    && s.agg_kinds
+                        .iter()
+                        .any(|(agg, kinds)| !s.loaded_aggs.contains(agg) && kinds.contains(kind))
+            },
+            |s| s.ensure_kind(kind),
+            |s| Ok(s.kind_events(kind).cloned().collect()),
+        )
     }
 
     /// Events of `kind` whose JSON `path` holds the string `val`, oldest first.
     pub fn events_where(&self, kind: &str, path: &str, val: &str) -> Result<Vec<Event>> {
-        self.with_state(|s| {
-            Ok(s.kind_events(kind)
-                .filter(|ev| json_path(&ev.data, path).and_then(Value::as_str) == Some(val))
-                .cloned()
-                .collect())
-        })
+        self.read_with(
+            |s| {
+                !s.loaded_all
+                    && s.agg_kinds
+                        .iter()
+                        .any(|(agg, kinds)| !s.loaded_aggs.contains(agg) && kinds.contains(kind))
+            },
+            |s| s.ensure_kind(kind),
+            |s| {
+                Ok(s.kind_events(kind)
+                    .filter(|ev| json_path(&ev.data, path).and_then(Value::as_str) == Some(val))
+                    .cloned()
+                    .collect())
+            },
+        )
     }
 
     /// The newest `limit` events of `kind` on live sessions, newest first.
     pub fn latest_with(&self, kind: &str, limit: usize) -> Result<Vec<Event>> {
-        self.with_state(|s| {
-            Ok(s.kind_events(kind)
-                .rev()
-                .filter(|ev| s.sessions.contains_key(&ev.aggregate_id))
-                .take(limit)
-                .cloned()
-                .collect())
-        })
+        self.read_with(
+            |s| {
+                !s.loaded_all
+                    && s.agg_kinds
+                        .iter()
+                        .any(|(agg, kinds)| !s.loaded_aggs.contains(agg) && kinds.contains(kind))
+            },
+            |s| s.ensure_kind(kind),
+            |s| {
+                Ok(s.kind_events(kind)
+                    .rev()
+                    .filter(|ev| s.sessions.contains_key(&ev.aggregate_id))
+                    .take(limit)
+                    .cloned()
+                    .collect())
+            },
+        )
     }
 
     /// Whether an event with this id exists.
     pub fn has(&self, id: &str) -> Result<bool> {
-        self.with_state(|s| Ok(s.event_ids.contains(id)))
+        self.read_with(
+            |s| !s.loaded_all && !s.event_ids.contains(id),
+            |s| s.ensure_all_loaded(),
+            |s| Ok(s.event_ids.contains(id)),
+        )
     }
 
     /// The aggregates that have at least one event of `kind`.
     pub fn aggregates_with(&self, kind: &str) -> Result<Vec<String>> {
         self.with_state(|s| {
-            let mut seen = HashSet::new();
-            let mut out = Vec::new();
-            for ev in s.kind_events(kind) {
-                if seen.insert(ev.aggregate_id.as_str()) {
-                    out.push(ev.aggregate_id.clone());
-                }
-            }
+            let mut out: Vec<String> = s
+                .agg_kinds
+                .iter()
+                .filter(|(_, kinds)| kinds.contains(kind))
+                .map(|(agg, _)| agg.clone())
+                .collect();
+            out.sort();
             Ok(out)
         })
     }
 
     /// The aggregate of an event whose id is `{prefix}{aggregate}{suffix}`.
     pub fn owner(&self, prefix: &str, suffix: &str) -> Result<Option<String>> {
-        self.with_state(|s| {
-            Ok(s.events.iter().find_map(|ev| {
-                let mid = ev.id.strip_prefix(prefix)?.strip_suffix(suffix)?;
-                (mid == ev.aggregate_id).then(|| ev.aggregate_id.clone())
-            }))
-        })
+        self.read_with(
+            |s| !s.loaded_all,
+            |s| s.ensure_all_loaded(),
+            |s| {
+                Ok(s.events.iter().find_map(|ev| {
+                    let mid = ev.id.strip_prefix(prefix)?.strip_suffix(suffix)?;
+                    (mid == ev.aggregate_id).then(|| ev.aggregate_id.clone())
+                }))
+            },
+        )
     }
 
     /// Durable events after `cursor`, or a reset when the cursor is below the
     /// retention floor or ahead of this store's head.
     pub fn events_after(&self, cursor: i64, limit: usize) -> Result<Tail> {
-        self.with_state(|s| {
-            if cursor < s.floor || cursor > s.head {
-                return Ok(Tail::Reset {
-                    floor: s.floor,
-                    head: s.head,
-                });
-            }
-            let pos = s.events.partition_point(|ev| ev.stream_seq <= cursor);
-            let evs = s.events[pos..].iter().take(limit).cloned().collect();
-            Ok(Tail::Events(evs))
-        })
+        self.read_with(
+            |s| {
+                !s.loaded_all
+                    && cursor >= s.floor
+                    && cursor < s.head
+                    && s.agg_max_seq
+                        .iter()
+                        .any(|(agg, seq)| !s.loaded_aggs.contains(agg) && *seq > cursor)
+            },
+            |s| s.ensure_after(cursor),
+            |s| {
+                if cursor < s.floor || cursor > s.head {
+                    return Ok(Tail::Reset {
+                        floor: s.floor,
+                        head: s.head,
+                    });
+                }
+                let evs = s
+                    .events_by_seq
+                    .range((Excluded(cursor), Unbounded))
+                    .take(limit)
+                    .map(|(_, &i)| s.events[i].clone())
+                    .collect();
+                Ok(Tail::Events(evs))
+            },
+        )
     }
 }
 

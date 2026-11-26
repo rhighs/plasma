@@ -1,6 +1,6 @@
 # Architecture
 
-`plasma` is one foreground process. It runs the terminal UI or one prompt (`plasma run` / `plasma ask`), calls the kernel in-process and stores sessions in a plain-file JSONL log (`events.jsonl`). There is no database, local listener or separate UI executable.
+`plasma` is one foreground process. It runs the terminal UI or one prompt (`plasma run` / `plasma ask`), calls the kernel in-process and stores each session in its own plain JSONL file under `store/sessions/`. There is no database, local listener or separate UI executable, and multiple terminals can run concurrently.
 
 ```mermaid
 flowchart LR
@@ -8,13 +8,13 @@ flowchart LR
     CLI --> Run[run / ask]
     TUI --> Kernel
     Run --> Kernel
-    Kernel --> Store[(events.jsonl)]
+    Kernel --> Store[(store/*.jsonl)]
     Kernel --> Tools[Providers and tools]
 ```
 
 | Crate | Owns |
 |---|---|
-| `plasma-store` | The append-only JSONL event log (`events.jsonl`, global `stream_seq`, per-session `seq`), in-memory projections, snapshot watermarks, the data-dir lock. |
+| `plasma-store` | Per-session append-only JSONL logs (`store/sessions/<id>.jsonl`), lazy in-memory projections, compact catalog (`store/index.json`), brief per-write and per-session locks. |
 | `plasma-provider` | Provider cells: OpenAI Chat, OpenAI Responses and Anthropic wires, built-in presets, installable `cell.toml`, API keys and the ChatGPT subscription login. |
 | `plasma-mcp` | The native MCP client: `[mcp.<name>]` servers over stdio and streamable HTTP (MCP 2026-07-28, falling back to the `initialize` revisions 2025-11-25 to 2025-03-26), their tools as `mcp__<server>__<tool>`, `call` and per-server status. MCP stays native and is not a cell. |
 | `plasma-tools` | read, write, edit, glob, grep, shell (optionally in a `cwd`), question, `web_fetch` and `web_search` (keyless Exa unless `[web.search]` picks another provider or `none`) tools; permission rules (deny > ask > allow); read-only VCS status and diff. |

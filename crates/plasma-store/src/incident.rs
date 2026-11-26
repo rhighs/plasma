@@ -9,7 +9,7 @@ use super::{Reader, Result, Snapshot, State};
 impl Reader {
     /// Read allowlisted session, turn, and message metadata without opening a writer.
     pub fn incident(&self, selector: &str) -> Result<Snapshot<Option<Value>>> {
-        self.snapshot(|s| {
+        let target = self.with_state(|s| {
             let sid = if selector == "last" {
                 s.sessions
                     .values()
@@ -21,52 +21,77 @@ impl Reader {
                     .contains_key(selector)
                     .then(|| selector.to_owned())
             };
-            let Some(sid) = sid else { return Ok(None) };
-
-            let mut child_ids: Vec<&str> = s
+            let Some(sid) = sid else {
+                return Ok(None);
+            };
+            let mut child_ids: Vec<String> = s
                 .sessions
                 .values()
                 .filter(|sess| sess.parent_id.as_deref() == Some(sid.as_str()))
-                .map(|sess| sess.id.as_str())
+                .map(|sess| sess.id.clone())
                 .collect();
             child_ids.sort_unstable();
-            let children_truncated = child_ids.len() > 16;
-            let children: Vec<Value> = child_ids
-                .into_iter()
-                .take(16)
-                .filter_map(|id| session_view(s, id))
-                .collect();
+            Ok(Some((sid, child_ids)))
+        })?;
+        let Some((sid, child_ids)) = target else {
+            return self.snapshot(|_| Ok(None));
+        };
+        let to_load: Vec<String> = std::iter::once(sid.clone())
+            .chain(child_ids.iter().take(16).cloned())
+            .collect();
+        self.read_with(
+            |s| to_load.iter().any(|id| !s.loaded_aggs.contains(id)),
+            |s| {
+                for id in &to_load {
+                    s.ensure_aggregate(id)?;
+                }
+                Ok(())
+            },
+            |s| {
+                let children_truncated = child_ids.len() > 16;
+                let children: Vec<Value> = child_ids
+                    .iter()
+                    .take(16)
+                    .filter_map(|id| session_view(s, id))
+                    .collect();
 
-            let recent: Vec<Value> = s
-                .messages
-                .get(&sid)
-                .into_iter()
-                .flat_map(|msgs| msgs.iter().rev())
-                .take(33)
-                .map(|m| {
-                    json!({
-                        "id": internal_id(&m.message.id, "msg_"),
-                        "role": label(&m.message.role, &["user", "assistant", "compaction"]),
-                        "created_ms": m.message.created,
+                let recent: Vec<Value> = s
+                    .messages
+                    .get(&sid)
+                    .into_iter()
+                    .flat_map(|msgs| msgs.iter().rev())
+                    .take(33)
+                    .map(|m| {
+                        json!({
+                            "id": internal_id(&m.message.id, "msg_"),
+                            "role": label(&m.message.role, &["user", "assistant", "compaction"]),
+                            "created_ms": m.message.created,
+                        })
                     })
+                    .collect();
+                let Some(root) = session_view(s, &sid) else {
+                    return Ok(Snapshot {
+                        at: s.head,
+                        val: None,
+                    });
+                };
+                Ok(Snapshot {
+                    at: s.head,
+                    val: Some(json!({
+                        "session": root,
+                        "children": children,
+                        "children_truncated": children_truncated,
+                        "transcript": {
+                            "source": "durable_projection",
+                            "order": "newest_first",
+                            "truncated": recent.len() > 32,
+                            "messages": &recent[..recent.len().min(32)],
+                        },
+                        "retention_floor": s.floor,
+                    })),
                 })
-                .collect();
-            let Some(root) = session_view(s, &sid) else {
-                return Ok(None);
-            };
-            Ok(Some(json!({
-                "session": root,
-                "children": children,
-                "children_truncated": children_truncated,
-                "transcript": {
-                    "source": "durable_projection",
-                    "order": "newest_first",
-                    "truncated": recent.len() > 32,
-                    "messages": &recent[..recent.len().min(32)],
-                },
-                "retention_floor": s.floor,
-            })))
-        })
+            },
+        )
     }
 }
 

@@ -30,3 +30,8 @@ opt-level = 1
 
 [profile.test.package."*"]
 opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

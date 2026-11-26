@@ -18,7 +18,7 @@ fn event(id: impl Into<String>, kind: &str, data: Value) -> NewEvent {
 }
 
 fn rewrite_created(dir: &Path, mut map: impl FnMut(&Event) -> i64) -> Test {
-    let path = dir.join(plasma_store::LOG_FILE);
+    let path = plasma_store::aggregate_path(dir, "s");
     let text = std::fs::read_to_string(&path)?;
     let mut out = String::new();
     for line in text.lines() {
@@ -28,6 +28,7 @@ fn rewrite_created(dir: &Path, mut map: impl FnMut(&Event) -> i64) -> Test {
         out.push('\n');
     }
     std::fs::write(path, out)?;
+    let _ = std::fs::remove_file(dir.join("store/index.json"));
     Ok(())
 }
 

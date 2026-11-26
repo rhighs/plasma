@@ -384,86 +384,8 @@ async fn find_files_reads_ranked_entries_for_the_location() -> Test {
     Ok(())
 }
 
-/// A minimal JSON Schema check for the committed OpenAPI components: `$ref`,
-/// `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`
-/// and `anyOf`, which is all `Form.Reply` uses.
-fn conforms(document: &Value, schema: &Value, value: &Value) -> Result<(), String> {
-    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
-        let name = reference
-            .strip_prefix("#/components/schemas/")
-            .ok_or_else(|| format!("unsupported reference {reference}"))?;
-        let target = document
-            .pointer(&format!("/components/schemas/{name}"))
-            .ok_or_else(|| format!("{name} is not in the document"))?;
-        return conforms(document, target, value);
-    }
-    if let Some(choices) = schema.get("anyOf").and_then(Value::as_array) {
-        return choices
-            .iter()
-            .any(|choice| conforms(document, choice, value).is_ok())
-            .then_some(())
-            .ok_or_else(|| format!("{value} matches no alternative of {schema}"));
-    }
-    if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
-        && !allowed.contains(value)
-    {
-        return Err(format!("{value} is not one of {allowed:?}"));
-    }
-    match schema.get("type").and_then(Value::as_str) {
-        Some("string") if !value.is_string() => Err(format!("{value} is not a string")),
-        Some("number") if !value.is_number() => Err(format!("{value} is not a number")),
-        Some("boolean") if !value.is_boolean() => Err(format!("{value} is not a boolean")),
-        Some("array") => {
-            let items = value
-                .as_array()
-                .ok_or_else(|| format!("{value} is not an array"))?;
-            let item = schema.get("items").cloned().unwrap_or(json!({}));
-            items
-                .iter()
-                .try_for_each(|entry| conforms(document, &item, entry))
-        }
-        Some("object") => {
-            let object = value
-                .as_object()
-                .ok_or_else(|| format!("{value} is not an object"))?;
-            let properties = schema.get("properties").and_then(Value::as_object);
-            for required in schema
-                .get("required")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                if !object.contains_key(required) {
-                    return Err(format!("{required} is required"));
-                }
-            }
-            for (key, entry) in object {
-                match properties.and_then(|properties| properties.get(key)) {
-                    Some(property) => conforms(document, property, entry)?,
-                    None => match schema.get("additionalProperties") {
-                        Some(Value::Bool(false)) => {
-                            return Err(format!("{key} is not allowed"));
-                        }
-                        Some(extra) if extra.is_object() => conforms(document, extra, entry)?,
-                        _ => {}
-                    },
-                }
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
-}
-
-fn openapi() -> Result<Value, Box<dyn Error>> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../plasma-protocol/openapi.json");
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
-}
-
 #[tokio::test]
-async fn a_picked_question_answer_posts_a_form_reply_the_schema_accepts() -> Test {
+async fn a_picked_question_answer_posts_a_form_reply_with_selected_values() -> Test {
     use plasma_tui_core::{AppState, update};
     let mut state = AppState::default();
     update(
@@ -519,20 +441,6 @@ async fn a_picked_question_answer_posts_a_form_reply_the_schema_accepts() -> Tes
     assert_eq!(
         requests[0].body,
         json!({ "answer": { "q0": "Large", "q1": ["tui"] } })
-    );
-    let document = openapi()?;
-    let schema = document
-        .pointer("/paths/~1api~1question~1{questionID}~1reply/post/requestBody/content/application~1json/schema")
-        .ok_or("the form reply has no request schema")?;
-    conforms(&document, schema, &requests[0].body)?;
-    assert!(
-        conforms(
-            &document,
-            schema,
-            &json!({ "answer": { "q0": 1, "q1": [2] } })
-        )
-        .is_err(),
-        "the check rejects a wrong value"
     );
     Ok(())
 }

@@ -1,6 +1,6 @@
 # Session insights
 
-Three read-only commands show where past sessions spent their tokens. They read `events.jsonl` without the store lock, so they work while `plasma` runs. Each takes `--json` for the full data; text mode is a short summary.
+Three read-only commands show where past sessions spent their tokens. They read `~/.local/share/plasma/store/` without blocking active sessions, so they work while `plasma` runs. Each takes `--json` for the full data; text mode is a short summary.
 
 | Command | Shows |
 |---|---|

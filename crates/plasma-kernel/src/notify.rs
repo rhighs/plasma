@@ -317,7 +317,10 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let parents = read.aggregates_with(kind::TASK_UPDATED)?;
     let mut evs = Vec::new();
     let mut jobs = Vec::new();
-    for p in parents.into_iter().filter(|p| live.contains(p)) {
+    for p in parents
+        .into_iter()
+        .filter(|p| live.contains(p) && !store.is_session_active(p))
+    {
         let log = read.aggregate_of(&p, &[kind::PROMPT_QUEUED, kind::TASK_UPDATED])?;
         let seen = notified(&log);
         let notes: Vec<Note> = task::fold(&log)

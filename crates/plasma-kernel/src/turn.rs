@@ -49,6 +49,9 @@ const CONTINUE: &str =
 /// One task per busy session: runs queued jobs in order and exits when the
 /// queue is empty or the session is deleted.
 pub(crate) async fn drive(k: Kernel, sid: String) {
+    let _session_lock = plasma_store::Store::claim_session_at(&k.inner.dir, &sid)
+        .ok()
+        .flatten();
     loop {
         let (mut job, cancel) = {
             let mut runs = k.runs();
