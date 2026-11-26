@@ -271,7 +271,6 @@ impl Harness {
                 version: "test".into(),
                 model: model.map(Into::into),
                 config: Some(tmp.path().join("config.toml")),
-                providers: tmp.path().join("cells"),
                 oauth,
             },
         );
@@ -919,9 +918,9 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
 
     const SID: &str = "ses_unavailable_default";
     const MISSING: &str = "ses_missing";
-    const DEFAULT_MODEL: &str = "missing-fixture-cell/m";
+    const DEFAULT_MODEL: &str = "missing-fixture-provider/m";
     const UNKNOWN_SESSION_REQUEST: &str = "unknown-session-prompt";
-    const UNKNOWN_PROVIDER_REQUEST: &str = "unknown-cell-prompt";
+    const UNKNOWN_PROVIDER_REQUEST: &str = "unknown-provider-prompt";
 
     let h = Harness::boot_with_store(
         vec![],
@@ -971,7 +970,7 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
         .await;
     assert!(
         matches!(&unknown_provider, Err(Error::Rejected { status: 400, message })
-            if message == "unknown provider `missing-fixture-cell`: install its cell or pick another model"),
+            if message == "unknown provider `missing-fixture-provider`: add `[providers.missing-fixture-provider]` in config.toml or pick another model"),
         "unexpected prompt response: {unknown_provider:?}"
     );
 
@@ -1674,7 +1673,7 @@ async fn chatgpt_logs_in_through_the_browser_callback() -> Test {
     let chatgpt = plasma_provider::builtins()
         .into_iter()
         .find(|c| c.auth == Auth::ChatGpt)
-        .ok_or("no chatgpt cell")?;
+        .ok_or("no chatgpt provider")?;
     let port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
     let token = json!({ "access_token": "acc", "refresh_token": "ref", "expires_in": 3600 });
     let oauth = plasma_provider::OAuth {
@@ -1776,12 +1775,12 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     assert_eq!(
         kinds,
         [("keyed", "key"), ("custom", "custom")],
-        "a cell without auth needs no login"
+        "a provider without auth needs no login"
     );
     assert_eq!(
         slugs().await?,
         ["ollama/m1"],
-        "a keyed cell lists once it has a key"
+        "a keyed provider lists once it has a key"
     );
     client.connect_key(None, "keyed", "sk-k").await?;
     assert_eq!(std::fs::read_to_string(creds.join("keyed"))?, "sk-k");
@@ -1792,7 +1791,6 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     client
         .connect_custom(None, "box", &base, Some("sk-box"))
         .await?;
-    assert!(!h.tmp.path().join("cells/box/cell.toml").exists());
     let cfg_text = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
     assert!(cfg_text.contains("[providers.box]"), "{cfg_text}");
     assert!(

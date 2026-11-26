@@ -27,19 +27,19 @@ const BROKEN: &str = "[mcp.broken]\ncommand = './missing-mcp'\n";
 
 fn doctor(home: &Path, mcp: &str) -> R<Output> {
     let work = home.join("work");
-    let provider = home.join(".config/plasma/cells/fake");
     std::fs::create_dir_all(&work)?;
-    std::fs::create_dir_all(&provider)?;
     std::fs::create_dir_all(home.join(".plasma"))?;
     std::fs::write(work.join("fake-mcp.sh"), MCP)?;
     std::fs::write(
-        provider.join("cell.toml"),
-        "kind = 'provider'\nwire = 'openai-chat'\nbase_url = 'http://127.0.0.1:9/v1'\n\
-         [auth]\nenv = 'PLASMA_DOCTOR_TEST_KEY'\n[[models]]\nid = 'm'\n",
-    )?;
-    std::fs::write(
         home.join(".plasma/config.toml"),
-        format!("model = 'fake/m'\n[web.search]\nprovider = 'none'\n{mcp}"),
+        format!(
+            "model = 'fake/m'\n\
+             [web.search]\nprovider = 'none'\n\
+             [providers.fake]\nwire = 'openai-chat'\nbase_url = 'http://127.0.0.1:9/v1'\n\
+             auth = {{ env = 'PLASMA_DOCTOR_TEST_KEY' }}\n\
+             [[providers.fake.models]]\nid = 'm'\n\
+             {mcp}"
+        ),
     )?;
     Ok(Command::new(env!("CARGO_BIN_EXE_plasma"))
         .arg("doctor")
@@ -86,9 +86,34 @@ fn doctor_succeeds_when_all_mcp_checks_pass() -> R {
 #[test]
 fn doctor_succeeds_without_mcp_servers() -> R {
     let home = tempfile::tempdir()?;
-    let out = doctor(&home.path().canonicalize()?, "")?;
+    let root = home.path().canonicalize()?;
+    let out = doctor(&root, "")?;
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{out:?}");
-    assert!(text.contains("cells.migrated-"), "{text}");
+    assert!(
+        has_row(
+            &text,
+            &["fake", "config", "openai-chat", "http://127.0.0.1:9/v1"]
+        ),
+        "{text}"
+    );
+    assert!(
+        has_row(&text, &["openai", "preset", "openai-responses"]),
+        "{text}"
+    );
+    assert!(!text.contains("providers dir"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn doctor_notes_migrated_backup_directory() -> R {
+    let home = tempfile::tempdir()?;
+    let root = home.path().canonicalize()?;
+    let backup = root.join(".config/plasma/cells.migrated-123");
+    std::fs::create_dir_all(&backup)?;
+    let out = doctor(&root, "")?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(text.contains(&backup.display().to_string()), "{text}");
     Ok(())
 }

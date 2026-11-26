@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -611,40 +611,14 @@ impl Patch {
     }
 }
 
-/// Built-in providers, then every `<dir>/<name>/cell.toml`, then the
-/// `[providers.*]` tables in `file`, sorted by name. A preset is overridden
-/// field by field; a name defined both in `dir` and in `file` is an error,
-/// since there is no way to tell which one was meant.
-pub fn catalog(dir: &Path, patches: &Patches, file: &Path) -> Result<Vec<Provider>, Error> {
+/// Built-in providers with the `[providers.*]` tables from `file` applied on
+/// top field by field, sorted by name.
+pub fn catalog(patches: &Patches, file: &Path) -> Result<Vec<Provider>, Error> {
     let mut providers: BTreeMap<String, Provider> = builtins()
         .into_iter()
         .map(|c| (c.name.clone(), c))
         .collect();
-    let mut dirs: BTreeMap<String, PathBuf> = BTreeMap::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        let mut paths: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path().join("cell.toml"))
-            .filter(|p| p.is_file())
-            .collect();
-        paths.sort();
-        for p in paths {
-            let provider = parse_provider(&p)?;
-            dirs.insert(provider.name.clone(), p);
-            providers.insert(provider.name.clone(), provider);
-        }
-    }
     for (name, patch) in patches {
-        if let Some(cell_path) = dirs.get(name) {
-            return Err(Error::Config {
-                path: file.to_owned(),
-                msg: format!(
-                    "provider `{name}` is defined in both {} and {}",
-                    cell_path.display(),
-                    file.display()
-                ),
-            });
-        }
         let base = providers.get(name);
         providers.insert(name.clone(), patch.apply(name, base, file)?);
     }
@@ -700,35 +674,7 @@ fn check_url(base_url: &str, fail: &dyn Fn(String) -> Error) -> Result<(), Error
     Ok(())
 }
 
-/// Writes `<dir>/<name>/cell.toml` for an OpenAI-compatible provider. With
-/// `key`, the provider reads it from `<NAME>_API_KEY` or the credentials file.
-pub fn install(dir: &Path, name: &str, base_url: &str, key: bool) -> Result<Provider, Error> {
-    let p = dir.join(name).join("cell.toml");
-    let fail = |msg: String| Error::Config {
-        path: p.clone(),
-        msg,
-    };
-    check_name(name, &fail)?;
-    check_url(base_url, &fail)?;
-    let mut text = format!(
-        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = {}\n",
-        toml_str(base_url.trim_end_matches('/'))
-    );
-    if key {
-        let env = format!("{}_API_KEY", name.to_ascii_uppercase().replace('-', "_"));
-        text.push_str(&format!("\n[auth]\nenv = {}\n", toml_str(&env)));
-    }
-    std::fs::create_dir_all(dir.join(name)).map_err(|e| fail(e.to_string()))?;
-    std::fs::write(&p, text).map_err(|e| fail(e.to_string()))?;
-    parse_provider(&p)
-}
-
-fn toml_str(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// Parses one `<dir>/<name>/cell.toml` into `(name, Patch)` for migration,
-/// validating it identically to `parse_provider`.
+/// Parses one legacy provider file into `(name, Patch)` for startup migration.
 pub(crate) fn parse_cell_patch(path: &Path) -> Result<(String, Patch), Error> {
     let fail = |msg: String| Error::Config {
         path: path.to_owned(),
@@ -742,7 +688,7 @@ pub(crate) fn parse_cell_patch(path: &Path) -> Result<(String, Patch), Error> {
     let name = raw
         .name
         .or_else(|| path.parent()?.file_name()?.to_str().map(str::to_owned))
-        .ok_or_else(|| fail("cell has no name".into()))?;
+        .ok_or_else(|| fail("provider has no name".into()))?;
     let patch = Patch {
         wire: Some(raw.wire),
         base_url: Some(raw.base_url.trim_end_matches('/').to_owned()),
@@ -752,45 +698,11 @@ pub(crate) fn parse_cell_patch(path: &Path) -> Result<(String, Patch), Error> {
         style: raw.style,
         discovery: raw.discovery,
     };
-    // Validate with the exact same rules as `parse_provider`.
     patch.apply(&name, None, path)?;
     Ok((name, patch))
 }
 
-/// The provider's name is `name`, else its directory name.
-pub fn parse_provider(path: &Path) -> Result<Provider, Error> {
-    let fail = |msg: String| Error::Config {
-        path: path.to_owned(),
-        msg,
-    };
-    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    let raw: RawProvider = toml::from_str(&text).map_err(|e| fail(e.to_string()))?;
-    if raw.kind != "provider" {
-        return Err(fail(format!("unknown kind `{}`", raw.kind)));
-    }
-    let name = raw
-        .name
-        .or_else(|| path.parent()?.file_name()?.to_str().map(str::to_owned))
-        .ok_or_else(|| fail("cell has no name".into()))?;
-    let auth = raw.auth.map_or(Auth::None, |a| Auth::Key {
-        env: a.env,
-        header: a.header,
-    });
-    build(
-        &name,
-        raw.wire,
-        &raw.base_url,
-        auth,
-        raw.headers.into_iter().collect(),
-        raw.models,
-        raw.style,
-        raw.discovery,
-        &fail,
-    )
-}
-
-/// How a provider's fields are resolved, shared by `parse_provider` and
-/// `Patch::apply` so both validate the same way.
+/// How a provider's fields are resolved and validated.
 #[allow(clippy::too_many_arguments)]
 fn build(
     name: &str,

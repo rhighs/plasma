@@ -20,7 +20,6 @@ fn local(kernel: &Kernel, dir: &std::path::Path) -> Local {
             version: "test".into(),
             model: None,
             config: None,
-            providers: dir.join("cells"),
             oauth: Default::default(),
         },
     )

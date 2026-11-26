@@ -53,7 +53,6 @@ async fn boot(
             version: "test".into(),
             model: None,
             config: None,
-            providers: tmp.path().join("cells"),
             oauth: Default::default(),
         },
     );

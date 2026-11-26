@@ -281,7 +281,7 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
     let mut provider = builtins()
         .into_iter()
         .find(|c| c.name == "chatgpt")
-        .ok_or("cell")?;
+        .ok_or("provider")?;
     let k = key(&http, &provider, &dir).await?.ok_or("no key")?;
 
     let sse = std::fs::read(format!(

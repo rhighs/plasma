@@ -259,7 +259,7 @@ def cmd_start(a):
                                                   "env": env, "bin": str(bin_dir)})
     if s.dir.exists():
         die(f"session {s.id} exists")
-    for sub in ("home/.plasma", "config/plasma/cells", "data", "state", "cache", "runtime", "tmp", "work", "provider"):
+    for sub in ("home/.plasma", "config/plasma", "data", "state", "cache", "runtime", "tmp", "work", "provider"):
         (s.dir / sub).mkdir(parents=True)
     os.chmod(s.dir / "runtime", 0o700)
     s.save()
@@ -283,11 +283,14 @@ def launch(s, a):
         die("provider did not start; see provider/stderr")
     cfg = "[web.search]\nprovider = 'none'\n"
     if not a.first_run:
-        cfg = f"model = '{a.model}'\n" + cfg
-        (s.dir / "config/plasma/cells/replay").mkdir()
-        (s.dir / "config/plasma/cells/replay/cell.toml").write_text(
-            "kind = 'provider'\nwire = 'openai-chat'\ndiscovery = 'none'\n"
-            f"base_url = 'http://127.0.0.1:{s.provider_port()}/replay/v1'\n")
+        cfg = (
+            f"model = '{a.model}'\n"
+            + cfg
+            + "\n[providers.replay]\n"
+            + "wire = 'openai-chat'\n"
+            + "discovery = 'none'\n"
+            + f"base_url = 'http://127.0.0.1:{s.provider_port()}/replay/v1'\n"
+        )
     (s.dir / "home/.plasma/config.toml").write_text(cfg + (a.config or "") + "\n")
     (s.dir / "home/.gitconfig").write_text("[user]\n\tname = Driver\n\temail = driver@example.invalid\n"
                                            "[init]\n\tdefaultBranch = main\n")
@@ -558,7 +561,7 @@ def main():
     p.add_argument("--size", default="120x36", help="COLSxROWS")
     p.add_argument("--inline", action="store_true", help="launch with --inline")
     p.add_argument("--yolo", action="store_true")
-    p.add_argument("--first-run", action="store_true", help="no model configured and no replay cell")
+    p.add_argument("--first-run", action="store_true", help="no model configured and no replay provider")
     p.add_argument("--model", default="replay/alpha")
     p.add_argument("--bin-dir", default=str(BIN), help="dir with plasma (default: target/debug)")
     p.add_argument("--env", action="append", default=[], help="K=V for plasma, e.g. NO_COLOR=1")

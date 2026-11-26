@@ -5,7 +5,10 @@ const WIDTH: usize = 80;
 const COL: usize = 26;
 const HELP: (&str, &str) = ("-h, --help", "Print help");
 const YOLO: (&str, &str) = ("--yolo", "Approve permission asks automatically");
-const MODEL: (&str, &str) = ("--model <cell>/<model>", "Model, optionally with #effort");
+const MODEL: (&str, &str) = (
+    "--model <provider>/<model>",
+    "Model, optionally with #effort",
+);
 
 type Rows = &'static [(&'static str, &'static str)];
 
@@ -36,7 +39,7 @@ const TOP: &[(&str, Rows)] = &[
     (
         "Inspect",
         &[
-            ("doctor", "Show version, paths and cells"),
+            ("doctor", "Show version, paths and providers"),
             ("sessions", "List past sessions"),
             ("trace", "Show one session's steps and tool calls"),
             ("insights", "Show where tokens were wasted"),
@@ -64,7 +67,7 @@ const TOP: &[(&str, Rows)] = &[
         "Options",
         &[
             YOLO,
-            ("--model <cell>/<model>", "Pick the model (run, ask)"),
+            ("--model <provider>/<model>", "Pick the model (run, ask)"),
             HELP,
             ("-V, --version", "Print the version"),
         ],
@@ -117,7 +120,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "doctor" => Page {
             usage: vec!["plasma doctor"],
-            about: "Print version, paths, cells and their credential state, the default model, rule count and the first-request token estimate.",
+            about: "Print version, paths, providers and their credential state, the default model, rule count and the first-request token estimate.",
             sections: &[("Options", &[HELP])],
             example: None,
         },

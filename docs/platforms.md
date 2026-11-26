@@ -6,7 +6,6 @@ Plasma runs as one foreground application on Linux, macOS and Windows. See [Term
 |---|---|---|
 | Shell tool | `sh -c` | `pwsh`, then `powershell`, then `cmd` |
 | Data directory | `$XDG_DATA_HOME/plasma`, otherwise `~/.local/share/plasma` | `$XDG_DATA_HOME\plasma`, otherwise `%LOCALAPPDATA%\plasma` |
-| Cells directory | `$XDG_CONFIG_HOME/plasma/cells`, otherwise `~/.config/plasma/cells` | `$XDG_CONFIG_HOME\plasma\cells`, otherwise `%APPDATA%\plasma\cells` |
 | User settings | `$HOME/.plasma` | `%USERPROFILE%\.plasma` (`$HOME` wins when set) |
 | Secret permissions | Files `0600`, directories `0700` | User profile access rules |
 

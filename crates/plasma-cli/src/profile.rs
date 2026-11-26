@@ -269,7 +269,6 @@ async fn serve(kernel: &Kernel, dir: &Path, open: Duration) -> Result<Sample> {
             version: crate::VERSION.into(),
             model: Some(MODEL.into()),
             config: None,
-            providers: dir.join("cells"),
             oauth: Default::default(),
         },
     );

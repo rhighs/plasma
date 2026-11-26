@@ -2,7 +2,7 @@
 
 ## Model and configuration
 
-If a prompt fails with "no model selected" or "unknown provider", use `/connect` to configure a provider and `/models` to choose a model. Set `model = "<cell>/<model>"` in `~/.plasma/config.toml` or set `PLASMA_MODEL` for a default. `plasma doctor` lists the cells and whether they have credentials. After editing settings or environment variables, exit Plasma and open it again.
+If a prompt fails with "no model selected" or "unknown provider", use `/connect` to configure a provider and `/models` to choose a model. Set `model = "<provider>/<model>"` in `~/.plasma/config.toml` or set `PLASMA_MODEL` for a default. `plasma doctor` lists the providers and whether they have credentials. After editing settings or environment variables, exit Plasma and open it again.
 
 If the data directory is locked, close the other Plasma process using it before starting a new one. Use separate temporary `HOME` and XDG directories for testing. Saved sessions in your regular data directory stay available when you reopen Plasma.
 

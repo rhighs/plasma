@@ -1816,7 +1816,9 @@ impl Kernel {
             None => (model, None),
         };
         let (name, id) = model.split_once('/').ok_or_else(|| {
-            Error::NoModel(format!("model `{model}` must be written `<cell>/<model>`"))
+            Error::NoModel(format!(
+                "model `{model}` must be written `<provider>/<model>`"
+            ))
         })?;
         let provider = self
             .providers()
@@ -1824,7 +1826,7 @@ impl Kernel {
             .find(|c| c.name == name)
             .ok_or_else(|| {
                 Error::NoModel(format!(
-                    "unknown provider `{name}`: install its cell or pick another model"
+                    "unknown provider `{name}`: add `[providers.{name}]` in config.toml or pick another model"
                 ))
             })?;
         if let Some(e) = &effort {

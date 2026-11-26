@@ -42,19 +42,13 @@ impl Env {
     fn new(provider: &Provider) -> R<Self> {
         let tmp = tempfile::tempdir()?;
         let root = std::fs::canonicalize(tmp.path())?;
-        let provider_dir = root.join("home/.config/plasma/cells/fake");
-        std::fs::create_dir_all(&provider_dir)?;
-        std::fs::write(
-            provider_dir.join("cell.toml"),
-            format!(
-                "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[models]]\nid = \"m\"\n",
-                provider.url
-            ),
-        )?;
         std::fs::create_dir_all(root.join("home/.plasma"))?;
         std::fs::write(
             root.join("home/.plasma/config.toml"),
-            "model = \"fake/m\"\n",
+            format!(
+                "model = \"fake/m\"\n\n[providers.fake]\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[providers.fake.models]]\nid = \"m\"\n",
+                provider.url
+            ),
         )?;
         std::fs::create_dir_all(root.join("w"))?;
         Ok(Self { _tmp: tmp, root })
@@ -332,22 +326,27 @@ fn a_project_layer_cannot_define_providers() -> R {
 }
 
 #[test]
-fn a_duplicate_provider_in_cells_and_config_fails_naming_both_paths() -> R {
+fn a_duplicate_provider_in_legacy_dir_and_config_fails_naming_both_paths() -> R {
     let fake = provider(vec![Step::Text("should not run")])?;
     let env = Env::new(&fake)?;
     let cfg = env.root.join("home/.plasma/config.toml");
-    let cell = env.root.join("home/.config/plasma/cells/fake/cell.toml");
+    let legacy_dir = env.root.join("home/.config/plasma/cells/fake");
+    let legacy_file = legacy_dir.join("cell.toml");
+    std::fs::create_dir_all(&legacy_dir)?;
     std::fs::write(
-        &cfg,
+        &legacy_file,
         format!(
-            "model = \"fake/m\"\n\n[providers.fake]\nwire = \"openai-chat\"\nbase_url = \"{}\"\n",
+            "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\n",
             fake.url
         ),
     )?;
     let o = env.run(&["hi"])?;
     assert_ne!(o.status.code(), Some(0));
     let stderr = err(&o);
-    assert!(stderr.contains(&cell.display().to_string()), "{stderr}");
+    assert!(
+        stderr.contains(&legacy_file.display().to_string()),
+        "{stderr}"
+    );
     assert!(stderr.contains(&cfg.display().to_string()), "{stderr}");
     Ok(())
 }

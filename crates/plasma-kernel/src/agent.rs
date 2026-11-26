@@ -247,7 +247,7 @@ pub fn spec() -> (String, Value) {
             "description": { "type": "string", "description": "3-5 words" },
             "prompt": s,
             "run_in_background": { "type": "boolean" },
-            "model": { "type": "string", "description": "Omit to inherit. Override: <cell>/<model>[#<effort>]. An unknown cell inherits." },
+            "model": { "type": "string", "description": "Omit to inherit, or <provider>/<model>[#<effort>]. Unknown inherits." },
         },
         "required": ["description", "prompt"],
     });

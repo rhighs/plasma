@@ -3,7 +3,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use plasma_provider::{
     Auth, Clear, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Provider,
-    Reasoning, Role, Style, Tool, Usage, Wire, http_client, parse_provider, stream,
+    Reasoning, Role, Style, Tool, Usage, Wire, catalog, http_client, read_patches, stream,
 };
 use serde_json::{Value, json};
 mod common;
@@ -184,12 +184,15 @@ async fn chat_output_cap_field_follows_the_provider_style() -> Test {
         std::fs::write(
             &path,
             format!(
-                "kind = \"provider\"\nname = \"{name}\"\nwire = \"openai-chat\"\nbase_url = \"{base}\"\n{style}\n[[models]]\nid = \"gpt-5\"\nwire = \"openai-chat\"\nmax_output = 1000\nefforts = [\"low\"]\n"
+                "[providers.{name}]\nwire = \"openai-chat\"\nbase_url = \"{base}\"\n{style}\n[[providers.{name}.models]]\nid = \"gpt-5\"\nwire = \"openai-chat\"\nmax_output = 1000\nefforts = [\"low\"]\n"
             ),
         )?;
-        let provider = parse_provider(&path);
+        let patches = read_patches(&path);
         std::fs::remove_file(&path)?;
-        let mut provider = provider?;
+        let mut provider = catalog(&patches?, &path)?
+            .into_iter()
+            .find(|p| p.name == name)
+            .ok_or("missing provider")?;
         let mut req = ModelRequest {
             model: "gpt-5".into(),
             max_tokens: None,

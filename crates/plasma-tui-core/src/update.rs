@@ -1302,7 +1302,7 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
         "info:configured model" => {
             tell(
                 state,
-                "set it with plasma config set model <cell>/<model>, then plasma stop and plasma",
+                "set it with plasma config set model <provider>/<model>, then restart plasma",
             );
             Vec::new()
         }
@@ -2810,7 +2810,7 @@ fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str) -> Vec<Eff
     }
     if state.catalog.models.loaded && !state.catalog.models.items.iter().any(|m| m.enabled) {
         state.set_notice(Notice::error(
-            "no provider is connected: /connect chatgpt, or /connect <cell> <key>, then retry"
+            "no provider is connected: /connect chatgpt, or /connect <provider> <key>, then retry"
                 .to_string(),
         ));
         return Vec::new();

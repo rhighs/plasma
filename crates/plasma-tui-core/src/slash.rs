@@ -841,7 +841,7 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
             state,
             &if offered.is_empty() {
                 format!(
-                    "{slug} takes no effort levels; declare [[models]] efforts in its cell file, or set discovery = \"litellm\" on a gateway cell"
+                    "{slug} takes no effort levels; declare [[providers.<name>.models]] efforts in config.toml, or set discovery = \"litellm\" on a gateway provider"
                 )
             } else {
                 format!(

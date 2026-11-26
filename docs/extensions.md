@@ -1,12 +1,12 @@
 # Extensions
 
-Cells are Plasma's extension unit. ACLP and MCP remain native protocols: ACLP lets outside servers observe and steer a session, and MCP gives the model outside tools.
+Providers are configured in user-level `~/.plasma/config.toml` or through the provider admin API. ACLP and MCP remain native protocols: ACLP lets outside servers observe and steer a session, and MCP gives the model outside tools.
 
-## Cells
+## Providers
 
-A cell is the plugin unit. Today every cell is a provider: a built-in preset compiled into the binary, or an installed `~/.config/plasma/cells/<name>/cell.toml` that names a wire (`openai-chat`, `openai-responses` or `anthropic`), a base URL, an auth source and optional models, prices and headers. An installed cell replaces a built-in of the same name; a malformed `cell.toml` is an error that names the file. See [settings](settings.md#cells) and [architecture](architecture.md#provider-cells-rust).
+Built-in providers are compiled into the binary (`anthropic`, `openai`, `openai-compatible`, `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio`, `chatgpt`). Custom providers and preset overrides live under `[providers.<name>]` in `~/.plasma/config.toml` and name a wire (`openai-chat`, `openai-responses` or `anthropic`), a base URL, an auth source and optional models, prices and headers. A malformed entry is an error that names the file. See [settings](settings.md#providers) and [architecture](architecture.md#providers-rust).
 
-Planned, not implemented: tool and hook cells as WebAssembly components hosted in-process by Wasmtime. TypeScript is the first planned authoring language. Components access host capabilities only through permission-checked imports. Provider cells and the native MCP and ACLP integrations remain unchanged.
+Planned, not implemented: tool and hook extensions as WebAssembly components hosted in-process by Wasmtime. TypeScript is the first planned authoring language. Components access host capabilities only through permission-checked imports. Providers and the native MCP and ACLP integrations remain unchanged.
 
 ## ACLP servers
 

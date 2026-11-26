@@ -1,11 +1,10 @@
 # Settings
 
-Plasma reads TOML configuration and provider cells at launch. The terminal UI reads `[tui]` from `~/.plasma/config.toml` and saves preferences in `state.toml`.
+Plasma reads TOML configuration and provider tables at launch. The terminal UI reads `[tui]` from `~/.plasma/config.toml` and saves preferences in `state.toml`.
 
 | File | Read by | Written by |
 |---|---|---|
-| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, and `plasma init` |
-| `~/.config/plasma/cells/<name>/cell.toml` | `plasma` | You |
+| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, `plasma init`, `/connect custom`, and the provider admin API |
 | `~/.local/share/plasma/credentials/` | `plasma` | You, and `plasma login` |
 | `~/.local/state/plasma/state.toml` | `plasma` | `plasma` |
 | `~/.local/share/plasma/log/tui.log` | You | `plasma` |
@@ -16,7 +15,7 @@ Plasma reads TOML configuration and provider cells at launch. The terminal UI re
 ## `config.toml`
 
 ```toml
-model = "anthropic/claude-sonnet-5-5"   # default <cell>/<model>; PLASMA_MODEL wins
+model = "anthropic/claude-sonnet-5-5"   # default <provider>/<model>; PLASMA_MODEL wins
 effort = "high"                         # a level of your model (default high); /effort lists them
 prompt_suggestions = false              # opt into a separate model call after a reply
 fast = false                            # GPT priority tier for new sessions; /fast toggles one session
@@ -59,9 +58,9 @@ events = ["input.submitted"]
 delivery = "request"                    # request (blocks, may inject or deny) or notification
 ```
 
-`effort` is the reasoning effort of every model call. It is a label, not a fixed set: each model has its own levels (see Cells), and a label the model lacks is clamped to the nearest lower one it has; a model with no levels gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<cell>/<model>#<effort>`). Unknown keys are an error.
+`effort` is the reasoning effort of every model call. It is a label, not a fixed set: each model has its own levels (see [Providers](#providers)), and a label the model lacks is clamped to the nearest lower one it has; a model with no levels gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<provider>/<model>#<effort>`). Unknown keys are an error.
 
-`fast` asks OpenAI for the priority processing tier (`service_tier = "priority"`): lower latency at a higher price, and a ChatGPT subscription spends its usage faster. It is sent only on the Responses wire (the `chatgpt` and `openai` cells, and gateway cells with `wire = "openai-responses"`) and for `gpt-*` models on a chat-wire cell; no other model or wire gets it, and a model that lacks it just runs normally. `fast = true` makes new sessions start with it on. `/fast [on|off]` sets it for one session (stored as the session's `fast` metadata, so it survives a restart) and the status line shows `fast` while it is on. A gateway must forward `service_tier` for it to take effect; compaction summaries never use it.
+`fast` asks OpenAI for the priority processing tier (`service_tier = "priority"`): lower latency at a higher price, and a ChatGPT subscription spends its usage faster. It is sent only on the Responses wire (the `chatgpt` and `openai` providers, and gateway providers with `wire = "openai-responses"`) and for `gpt-*` models on a chat-wire provider; no other model or wire gets it, and a model that lacks it just runs normally. `fast = true` makes new sessions start with it on. `/fast [on|off]` sets it for one session (stored as the session's `fast` metadata, so it survives a restart) and the status line shows `fast` while it is on. A gateway must forward `service_tier` for it to take effect; compaction summaries never use it.
 
 Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. Global rules are read at startup. Project rules and their trust status are read from each session's directory when resolving tool permissions, not inherited from the launch directory. Project rule and trust edits apply at the next permission check without restarting Plasma. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in `~/.local/share/plasma/store/`, not in this file. A session inherits the session grants of the sessions it descends from, so a subagent runs a call its parent already allowed always without asking again; grants are exact (`tool` plus subject, such as one shell command or one file path), and a call nothing in the chain covers still asks in the session that runs it.
 
@@ -217,40 +216,19 @@ A turn waits at most 2 seconds for servers that are still connecting, so quick o
 
 ## Providers
 
-Providers are configured as `[providers.<name>]` tables in user-level `~/.plasma/config.toml`:
+Providers built into the binary: `anthropic`, `openai`, `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio` and `chatgpt` (subscription). Custom providers and preset overrides live under `[providers.<name>]` in user-level `~/.plasma/config.toml` (or are created, updated and deleted through the provider admin API without a restart):
 
 ```toml
-[providers.varco]
-wire = "openai-responses"                 # or "openai-chat", "anthropic"
-base_url = "https://varco.superaligned.cloud/v1"
-auth = { env = "VARCO_API_KEY" }          # optional header = "x-api-key"
-headers = {}
-style = "default"                         # "default", "openai", "openrouter", or "deepseek"
-discovery = "auto"                        # "auto", "litellm", or "none"
-
-[[providers.varco.models]]
-id = "gpt-6.1-sol"
-efforts = ["low", "high"]
-context = 400000
-# max_output, price, thinking, reasoning, default, mandatory, wire
-```
-
-Built-in presets (`anthropic`, `openai`, `openai-compatible`, `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio`, `chatgpt`) are loaded first, then `[providers.*]` tables apply on top field by field. For example, setting only `base_url` under `[providers.openai]` keeps the preset's `wire` and `auth`. New provider names require `wire` and `base_url`.
-
-`[providers]` is only allowed in `~/.plasma/config.toml`; a project `.plasma/config.toml` that defines `[providers]` is rejected with an error naming the file so a cloned repository cannot redirect API keys to another `base_url`. Existing `~/.config/plasma/cells/<name>/cell.toml` files are still read during migration; defining the same provider name in both `cells/` and `config.toml` fails with an error naming both files.
-
-## Cells
-
-A cell is the plugin unit. Provider cells built into the binary: `anthropic`, `openai`, `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio` and `chatgpt` (subscription). An installed cell replaces the built-in of the same name:
-
-```toml
-# ~/.config/plasma/cells/together/cell.toml
-kind = "provider"
+# ~/.plasma/config.toml
+[providers.together]
 wire = "openai-chat"                    # or "openai-responses", "anthropic"
 base_url = "https://api.together.xyz/v1"
-auth = { env = "TOGETHER_API_KEY" }
+auth = { env = "TOGETHER_API_KEY" }     # optional header = "x-api-key"
+headers = {}
+style = "default"                       # "default", "openai", "openrouter", or "deepseek"
+discovery = "auto"                      # "auto", "litellm", or "none"
 
-[[models]]
+[[providers.together.models]]
 id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 price = { input = 0.88, output = 0.88 } # USD per million tokens
 max_output = 16384                      # optional: output token cap
@@ -264,7 +242,9 @@ effort = "high"                         # legacy: the ladder low..max up to this
 wire = "openai-responses"               # optional: override the wire this model goes over (openai-chat or openai-responses)
 ```
 
-An `openai-chat` cell with a base URL on the `https://api.openai.com` origin, such as `https://api.openai.com/v1`, uses the `"openai"` style automatically. Other origins use the `"default"` style. An explicit `style` overrides either choice. The built-in `openai` and `chatgpt` cells use the Responses wire; subscription requests through `chatgpt` omit the output cap.
+Built-in presets load first, then `[providers.*]` tables apply on top field by field. For example, setting only `base_url` under `[providers.openai]` keeps the preset's `wire` and `auth`. New provider names require `wire` and `base_url`. `[providers]` is only allowed in `~/.plasma/config.toml`; a project `.plasma/config.toml` that defines `[providers]` is rejected with an error naming the file so a cloned repository cannot redirect API keys to another `base_url`.
+
+An `openai-chat` provider with a base URL on the `https://api.openai.com` origin, such as `https://api.openai.com/v1`, uses the `"openai"` style automatically. Other origins use the `"default"` style. An explicit `style` overrides either choice. The built-in `openai` and `chatgpt` providers use the Responses wire; subscription requests through `chatgpt` omit the output cap.
 
 | Wire | Request field for `max_output` |
 | --- | --- |
@@ -273,21 +253,21 @@ An `openai-chat` cell with a base URL on the `https://api.openai.com` origin, su
 | `openai-responses` | `max_output_tokens` |
 | `anthropic` | `max_tokens` |
 
-Set `discovery = "litellm"` to use LiteLLM discovery or `discovery = "none"` to disable discovery for the cell.
+Set `discovery = "litellm"` to use LiteLLM discovery or `discovery = "none"` to disable discovery for the provider.
 
 Reasoning levels. A level is an opaque label (`[a-z0-9_-]`, up to 32; `off` is `none`). A model's levels come from the first source that knows them:
 
-1. `[[models]]` in the cell file (`efforts`, `default`, `reasoning = false`, legacy `effort`).
-2. What the provider reports, fetched in the background and cached for 24 hours under `~/.local/share/plasma/discovery/<cell>.json`: OpenRouter (`reasoning.supported_efforts`), Anthropic (`/v1/models` capabilities), ChatGPT (`supported_reasoning_levels`), xAI (`/language-models` `capabilities`), DeepSeek (`effort`), Ollama (`/api/show` thinking values), LM Studio (reasoning capability), and LiteLLM gateways (`GET <base>/model/info`, then `/v1/model/info`, 5 s timeout, auto-detected on hosts that are not a known provider). Restarting Plasma drops the cache. Discovery never blocks a request.
+1. `[[providers.<name>.models]]` in `~/.plasma/config.toml` (`efforts`, `default`, `reasoning = false`, legacy `effort`).
+2. What the provider reports, fetched in the background and cached for 24 hours under `~/.local/share/plasma/discovery/<provider>.json`: OpenRouter (`reasoning.supported_efforts`), Anthropic (`/v1/models` capabilities), ChatGPT (`supported_reasoning_levels`), xAI (`/language-models` `capabilities`), DeepSeek (`effort`), Ollama (`/api/show` thinking values), LM Studio (reasoning capability), and LiteLLM gateways (`GET <base>/model/info`, then `/v1/model/info`, 5 s timeout, auto-detected on hosts that are not a known provider). Restarting Plasma drops the cache. Discovery never blocks a request.
 3. A built-in table by model-name prefix (Claude, GPT-5/6, o-series, gpt-oss, Gemini 2.5/3, Grok 4.6/4.7, DeepSeek V4). An unknown model has no levels.
 
-`plasma doctor` shows the source and the levels of the selected model. `/effort` lists the available levels. `/effort <label>` changes the current session’s effort and remembers that choice for new sessions. Existing sessions keep their own choice. A request spells the label per wire: `reasoning_effort` on chat cells, `reasoning.effort` on OpenRouter and the Responses wire, `thinking` plus `output_config.effort` on Anthropic (a token budget on the 4.5 models), and `thinking` enabled or disabled with `reasoning_effort` on DeepSeek. A label the model lacks is rejected when you pick it explicitly (`#<label>`) and clamped when it comes from `effort`.
+`plasma doctor` shows the source and the levels of the selected model. `/effort` lists the available levels. `/effort <label>` changes the current session’s effort and remembers that choice for new sessions. Existing sessions keep their own choice. A request spells the label per wire: `reasoning_effort` on chat providers, `reasoning.effort` on OpenRouter and the Responses wire, `thinking` plus `output_config.effort` on Anthropic (a token budget on the 4.5 models), and `thinking` enabled or disabled with `reasoning_effort` on DeepSeek. A label the model lacks is rejected when you pick it explicitly (`#<label>`) and clamped when it comes from `effort`.
 
 Built-in limits cover current Anthropic models (128K output, adaptive thinking; 64K and a thinking budget for the 4.5 models) and OpenAI `gpt-5*` and `gpt-6*` on the Responses wire. An unknown Anthropic model gets `max_tokens` 32000 and no thinking; an unknown OpenAI model, and every OpenAI-compatible chat model the table and the provider do not know, gets neither an output cap nor reasoning effort. On a chat-wire gateway the built-in levels of `claude-*` and `gpt-*` models stop at `high` until the gateway reports its own. Reasoning shows in the transcript only when the provider returns it: the Responses wire asks for `summary = "auto"` summaries, the chat wire reads `reasoning_content` and `reasoning`, and the `reasoning` setting in `/settings` shows or hides it.
 
-A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. So on an `openai-chat` cell, models whose id is `gpt-*`, `o1*`, `o3*` or `o4*` (also behind a prefix such as `openai/`) go to `/responses` by default, with no config; `gpt-oss*` and every other model stay on chat. Cells with the `openrouter` or `deepseek` style are left alone. If `/responses` answers 404 or 405, or a 400 that says the endpoint is unsupported, the request is retried once on chat and the cell stays on chat until Plasma exits; auth errors, 429 and 5xx are not retried. A `wire` in a `[[models]]` entry overrides the default either way: `wire = "openai-chat"` keeps a `gpt-*` model on chat, `wire = "openai-responses"` sends a model to `/responses` without the fallback. Summaries still depend on the model: a short question may return none.
+A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. So on an `openai-chat` provider, models whose id is `gpt-*`, `o1*`, `o3*` or `o4*` (also behind a prefix such as `openai/`) go to `/responses` by default, with no config; `gpt-oss*` and every other model stay on chat. Providers with the `openrouter` or `deepseek` style are left alone. If `/responses` answers 404 or 405, or a 400 that says the endpoint is unsupported, the request is retried once on chat and the provider stays on chat until Plasma exits; auth errors, 429 and 5xx are not retried. A `wire` in a `[[providers.<name>.models]]` entry overrides the default either way: `wire = "openai-chat"` keeps a `gpt-*` model on chat, `wire = "openai-responses"` sends a model to `/responses` without the fallback. Summaries still depend on the model: a short question may return none.
 
-A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/connect chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/connect <cell> <key>` writes `credentials/<cell>` (mode 0600); `/connect custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
+A provider's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<provider>`. Keys are never logged. `plasma login chatgpt` or `/connect chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/connect <provider> <key>` writes `credentials/<provider>` (mode 0600); `/connect custom <name> <base-url> [key]` adds `[providers.<name>]` to `~/.plasma/config.toml`. Anthropic is API-key only. `plasma doctor` lists each provider, its source, wire, `base_url`, and whether a key is present.
 
 ## Skills
 
@@ -315,7 +295,7 @@ A skill runs as `/name args` at the start of a message. The command is the front
 | `disable-model-invocation` | `true` keeps the skill out of the model's listing and the `skill` tool |
 | `user-invocable` | `false` hides it from `/` completion and `/name` does not run it; the model can still load it |
 | `allowed-tools` | Pre-approves matching calls (`Bash(git add *)`, `Read`) for the turn that loads the skill, including those of the skills it `uses` |
-| `model`, `effort` | The model (`<cell>/<model>`; any other value keeps the session's) and reasoning effort for the turn that loads the skill |
+| `model`, `effort` | The model (`<provider>/<model>`; any other value keeps the session's) and reasoning effort for the turn that loads the skill |
 | `uses` | Plasma only: skills expanded before this one |
 
 Booleans take `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`. Other keys are ignored: `disallowed-tools`, `context`, `hooks`, `paths`, `shell`, `metadata`, `license`, `compatibility`.

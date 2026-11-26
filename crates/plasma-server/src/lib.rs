@@ -33,8 +33,6 @@ pub struct Opts {
     pub version: String,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
-    /// Directory for custom provider configurations.
-    pub providers: PathBuf,
     pub oauth: plasma_provider::OAuth,
 }
 

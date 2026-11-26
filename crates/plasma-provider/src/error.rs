@@ -56,7 +56,9 @@ pub(crate) fn retryable_status(status: u16) -> bool {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Config { path, msg } => write!(f, "invalid cell {}: {msg}", path.display()),
+            Self::Config { path, msg } => {
+                write!(f, "invalid provider config {}: {msg}", path.display())
+            }
             Self::MissingKey { provider, env } => {
                 write!(
                     f,

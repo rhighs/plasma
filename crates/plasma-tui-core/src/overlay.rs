@@ -109,7 +109,7 @@ impl Overlay {
             Self::Answer => "asking",
             Self::Goal => "no goal set",
             Self::Effort => {
-                "this model has no effort levels; declare [[models]] efforts in its cell file, or set discovery = \"litellm\" on a gateway cell"
+                "this model has no effort levels; declare [[providers.<name>.models]] efforts in config.toml, or set discovery = \"litellm\" on a gateway provider"
             }
         }
     }

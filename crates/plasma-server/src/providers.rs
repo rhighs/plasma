@@ -202,9 +202,8 @@ fn delete(app: &App, name: &str) -> Res {
 }
 
 /// Used by `integration.custom.connect` and `/connect custom <name> <url> [key]`:
-/// writes `[providers.<name>]` to user `config.toml` (never `cell.toml`), saves
-/// any optional API key to `credentials/<name>`, hot-swaps the provider, and
-/// reruns discovery.
+/// writes `[providers.<name>]` to user `config.toml`, saves any optional API
+/// key to `credentials/<name>`, hot-swaps the provider, and reruns discovery.
 pub(crate) fn upsert_custom(
     app: &App,
     name: &str,

@@ -21,7 +21,7 @@ Use `/sessions` in the UI or `plasma sessions` at the shell to find a saved sess
 | `plasma run <prompt>` | Streams the reply to stdout. Reasoning, tool activity and the resume command go to stderr. `--json` streams JSON events instead. |
 | `plasma ask <prompt>` | Prints the final reply to stdout. `--max-chars <n>` bounds the reply length and `--json-schema <json-or-file>` validates structured output. |
 
-Both commands read stdin if the prompt is missing or `-`. Pass `--model <cell>/<model>` to override the configured model. Use `plasma run -s <id> <prompt>` to send a follow-up in a saved session. `plasma run --dir <path>` sets the working directory, and `--worktree[=<name>]` opens a separate git worktree. Use `--archived` to omit a run from the default session list.
+Both commands read stdin if the prompt is missing or `-`. Pass `--model <provider>/<model>` to override the configured model. Use `plasma run -s <id> <prompt>` to send a follow-up in a saved session. `plasma run --dir <path>` sets the working directory, and `--worktree[=<name>]` opens a separate git worktree. Use `--archived` to omit a run from the default session list.
 
 Without the UI, a permission prompt cannot be answered interactively. Use rules for unattended runs. `--yolo` bypasses permission prompts for the invocation; deny rules and tool safety checks still apply.
 

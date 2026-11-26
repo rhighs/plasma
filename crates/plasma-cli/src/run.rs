@@ -120,7 +120,7 @@ fn model_ref(s: &str) -> Result<ModelRef, String> {
     let (provider, id) = m
         .split_once('/')
         .filter(|(p, i)| !p.is_empty() && !i.is_empty())
-        .ok_or("--model is <cell>/<model>[#effort]")?;
+        .ok_or("--model is <provider>/<model>[#effort]")?;
     Ok(ModelRef {
         id: id.to_owned(),
         provider_id: provider.to_owned(),

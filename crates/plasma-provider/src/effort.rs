@@ -19,7 +19,7 @@ use crate::types::Effort;
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Api,
-    #[serde(rename = "cell")]
+    #[serde(rename = "config", alias = "cell")]
     Config,
     #[default]
     Table,
@@ -29,7 +29,7 @@ impl Source {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Api => "api",
-            Self::Config => "cell.toml",
+            Self::Config => "config.toml",
             Self::Table => "built-in table",
         }
     }
@@ -1201,7 +1201,7 @@ mod tests {
             "but still usable meanwhile"
         );
         let other = provider("ttl", "http://elsewhere.test", Wire::OpenaiChat);
-        assert!(!load(&dir, &other), "another base url is another cell");
+        assert!(!load(&dir, &other), "another base url is another provider");
         drop_saved(&dir, &c);
         assert!(!load(&dir, &c));
         let _ = std::fs::remove_dir_all(&dir);

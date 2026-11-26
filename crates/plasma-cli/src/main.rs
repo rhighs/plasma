@@ -238,10 +238,6 @@ impl Paths {
             .join("config.toml")
     }
 
-    fn providers(&self) -> PathBuf {
-        self.config.join("cells")
-    }
-
     fn creds(&self) -> PathBuf {
         self.data.join("credentials")
     }
@@ -250,6 +246,7 @@ impl Paths {
 struct Loaded {
     paths: Paths,
     providers: Vec<Provider>,
+    configured_providers: std::collections::HashSet<String>,
     model: Option<String>,
     effort: Option<Effort>,
     fast: bool,
@@ -286,8 +283,9 @@ struct Layer {
 /// cloned repository cannot grant itself tools.
 fn load() -> Result<Loaded, String> {
     let paths = Paths::get()?;
-    let migrated = plasma_provider::migrate_cells(&paths.providers(), &paths.file())
-        .map_err(|e| e.to_string())?;
+    let legacy_dir = paths.config.join("cells");
+    let migrated =
+        plasma_provider::migrate_cells(&legacy_dir, &paths.file()).map_err(|e| e.to_string())?;
     for name in &migrated.moved {
         eprintln!(
             "plasma: migrated provider `{name}` into {}",
@@ -432,8 +430,10 @@ fn load() -> Result<Loaded, String> {
         run: mcp,
         off: mcp_off,
     } = plasma_kernel::mcpcfg::resolve(&mcp_all)?;
-    let providers = plasma_provider::catalog(&paths.providers(), &providers, &paths.file())
-        .map_err(|e| e.to_string())?;
+    let configured_providers: std::collections::HashSet<String> =
+        providers.keys().cloned().collect();
+    let providers =
+        plasma_provider::catalog(&providers, &paths.file()).map_err(|e| e.to_string())?;
     let search = match web.search {
         Some(s) => search(s, &paths.creds())?,
         None => Some(Search::exa(
@@ -451,6 +451,7 @@ fn load() -> Result<Loaded, String> {
     Ok(Loaded {
         paths,
         providers,
+        configured_providers,
         model,
         effort,
         fast,
@@ -793,7 +794,6 @@ fn start(l: &Loaded, yolo: bool) -> Result<Running, String> {
             version: VERSION.to_owned(),
             model: l.model.clone(),
             config: Some(l.paths.file()),
-            providers: l.paths.providers(),
             oauth: plasma_provider::OAuth::default(),
         },
     );
@@ -919,12 +919,11 @@ async fn doctor() -> Result<u8, String> {
     row("plasma", VERSION.to_owned());
     row("data", l.paths.data.display().to_string());
     row("config", l.paths.file().display().to_string());
-    row("providers dir", l.paths.providers().display().to_string());
     for backup in plasma_provider::migrated_backups(&l.paths.config) {
         row(
             "migration",
             p.yellow(&format!(
-                "backup of old cells/ at {} (safe to delete once verified)",
+                "backup of legacy providers at {} (safe to delete once verified)",
                 backup.display()
             )),
         );
@@ -979,14 +978,21 @@ async fn doctor() -> Result<u8, String> {
     println!("{}", p.bold("providers:"));
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     for c in &l.providers {
+        let source = if l.configured_providers.contains(&c.name) {
+            "config"
+        } else {
+            "preset"
+        };
         let auth = match plasma_provider::key(&http, c, &l.paths.creds()).await {
-            Ok(Some(_)) => p.green("ready"),
-            Ok(None) => p.dim("no credential needed"),
-            Err(_) => p.yellow("no credential"),
+            Ok(Some(_)) => p.green("key present"),
+            Ok(None) => p.dim("no key needed"),
+            Err(_) => p.yellow("no key"),
         };
         println!(
-            "  {} {} {auth} {}",
+            "  {} {} {} {} {auth} {}",
             p.bold(&format!("{:<18}", c.name)),
+            p.dim(&format!("{:<7}", source)),
+            p.dim(&format!("{:<16}", c.wire.as_str())),
             p.dim(&format!("{:<40}", c.base_url)),
             p.dim(&format!(
                 "effort discovery {}",
@@ -1025,7 +1031,9 @@ async fn effort_status(l: &Loaded) {
     let lv = provider.levels(id);
     println!("{}", p.bold("effort:"));
     let text = if lv.efforts.is_empty() {
-        p.yellow("none; declare [[models]] efforts in the cell file or set discovery")
+        p.yellow(
+            "none; declare [[providers.<name>.models]] efforts in config.toml or set discovery",
+        )
     } else {
         lv.efforts
             .iter()

@@ -229,7 +229,7 @@ impl Kernel {
                         .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
                     else {
                         return Err(plasma_tools::Error::Args(format!(
-                            "unsupported model or tier `{requested}`: use `<cell>/<model>` or omit model to inherit the parent"
+                            "unsupported model or tier `{requested}`: use `<provider>/<model>` or omit model to inherit the parent"
                         )));
                     };
                     // Only model-issued overrides may fall back for an unknown provider.
@@ -389,7 +389,7 @@ impl Kernel {
             && !model.contains('/')
         {
             return Err(Error::NoModel(format!(
-                "unsupported model or tier `{model}`: use a configured `<cell>/<model>`"
+                "unsupported model or tier `{model}`: use a configured `<provider>/<model>`"
             )));
         }
         let mut model = spec

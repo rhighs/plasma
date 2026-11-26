@@ -194,7 +194,6 @@ fn start(root: &Path, address: std::net::SocketAddr) -> R<(Kernel, Local)> {
         version: String::new(),
         model: config.model.clone(),
         config: None,
-        providers: root.join("cells"),
         oauth: plasma_provider::OAuth::default(),
     };
     let kernel = Kernel::open(&data, config)?;

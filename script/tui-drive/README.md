@@ -21,7 +21,7 @@ Pass `-S ID` to every command (or `export DRIVE_SESSION=ID`; the Bash tool of an
 
 | Command | Does |
 |---|---|
-| `start [--name ID] [--size WxH] [--inline] [--yolo] [--first-run] [--model replay/alpha] [--bin-dir DIR] [--env K=V] [--config TOML] [--file PATH=CONTENT] [--git] [--scenario FILE.py] [--plasma-args ...]` | New session, launches `plasma`, prints the first paint time and screen. `--first-run` has no model and no replay cell. `--file` and `--git` seed the work dir (`<session dir>/work`). |
+| `start [--name ID] [--size WxH] [--inline] [--yolo] [--first-run] [--model replay/alpha] [--bin-dir DIR] [--env K=V] [--config TOML] [--file PATH=CONTENT] [--git] [--scenario FILE.py] [--plasma-args ...]` | New session, launches `plasma`, prints the first paint time and screen. `--first-run` has no model and no replay provider. `--file` and `--git` seed the work dir (`<session dir>/work`). |
 | `keys TOKEN... [--text]` | Tokens that are tmux key names are keys (`Enter Escape Tab BTab Space BSpace Up Down Left Right Home End PageUp PageDown F1`, `C-c`, `M-x`, `ctrl+t`, `alt+Enter`, `hex:1b5b41`); everything else is literal text, always with `--text`. Returns once the screen is quiet for 150 ms. |
 | `type TEXT`, `submit TEXT`, `paste TEXT\|--file F` | Literal text, text and Enter, bracketed paste (`\n` is a newline). |
 | `screen [--scrollback] [--ansi] [-n] [--full]` | The pane. `--scrollback` includes history (inline mode prints there), `--ansi` shows colours and reverse video. |
@@ -57,7 +57,7 @@ For anything else, `start --scenario my.py` loads a file defining `plan(req)`, w
 - The environment of every process is built from scratch: `HOME`, `XDG_*` and `TMPDIR` are inside the session dir, no API keys or `PLASMA_*` variables are inherited, and `--env` cannot set `HOME` or `XDG_*`.
 - It refuses to run when the sessions dir is, contains or lies inside your real home or your real plasma config, data and state dirs. Session ids are `[A-Za-z0-9_-]`.
 - tmux uses its own `-L plasma-drive-ID` socket and no config file. `tui kill` and `tui close-terminal` signal only the marked process in that test pane.
-- No external calls: the only model cell is the loopback replay provider, and `[web.search] provider = "none"` is written to the config. `HTTP(S)_PROXY` points at the replay server, which refuses and logs everything else (`provider-log` prints `EGRESS ATTEMPTS`). `web_fetch` and `web_search` ignore proxies, so do not script `::tool web_fetch` at a real host.
+- No external calls: the only configured model provider is the loopback replay provider, and `[web.search] provider = "none"` is written to the config. `HTTP(S)_PROXY` points at the replay server, which refuses and logs everything else (`provider-log` prints `EGRESS ATTEMPTS`). `web_fetch` and `web_search` ignore proxies, so do not script `::tool web_fetch` at a real host.
 - `stop` closes tmux, then terminates (SIGTERM, SIGKILL after 8 s) every process that carries the session's marker in its environment (`PLASMA_DRIVE_DIR`): Plasma, replay provider and any background shell a prompt started. It removes the tmux socket and the dir, and exits 1 if a process survived.
 
 ## Tips

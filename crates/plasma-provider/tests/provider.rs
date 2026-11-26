@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use plasma_provider::{
     Auth, AuthSpec, Discovery, Error, Key, Patch, Patches, Provider, Style, Wire, builtins,
-    catalog, delete_provider, http_client, install, key, migrate_cells, migrated_backups, models,
+    catalog, delete_provider, http_client, key, migrate_cells, migrated_backups, models,
     read_patches, save_key,
 };
 
@@ -15,7 +15,7 @@ fn tmp(name: &str) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn write_provider(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
+fn write_legacy(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
     let p = dir.join(name).join("cell.toml");
     std::fs::create_dir_all(dir.join(name))?;
     std::fs::write(&p, body)?;
@@ -23,28 +23,26 @@ fn write_provider(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf
 }
 
 #[test]
-fn installed_provider_overrides_builtin() -> Test {
+fn config_provider_overrides_builtin() -> Test {
     let dir = tmp("override")?;
-    write_provider(
-        &dir,
-        "openai-compatible",
-        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://gpu:9000/v1/\"\n",
-    )?;
-    write_provider(
-        &dir,
-        "together",
+    let file = dir.join("config.toml");
+    let p = patches(
         r#"
-kind = "provider"
+[providers.openai-compatible]
+wire = "openai-chat"
+base_url = "http://gpu:9000/v1/"
+
+[providers.together]
 wire = "openai-chat"
 base_url = "https://api.together.xyz/v1"
 auth = { env = "TOGETHER_API_KEY" }
 
-[[models]]
+[[providers.together.models]]
 id = "llama"
 price = { input = 0.2, output = 0.6 }
 "#,
     )?;
-    let providers = catalog(&dir, &Patches::new(), &dir.join("config.toml"))?;
+    let providers = catalog(&p, &file)?;
     assert_eq!(providers.len(), builtins().len() + 1);
     let compat = providers.iter().find(|c| c.name == "openai-compatible");
     assert_eq!(
@@ -167,21 +165,36 @@ async fn a_custom_provider_reads_its_saved_key_and_lists_models() -> Test {
         std::io::Result::Ok(String::from_utf8_lossy(&buf[..n]).into_owned())
     });
 
-    assert!(install(&dir.join("cells"), "Bad Name", &base, true).is_err());
-    assert!(install(&dir.join("cells"), "box", "ftp://x", true).is_err());
-    let provider = install(&dir.join("cells"), "my-box", &base, true)?;
+    let cfg = dir.join("config.toml");
+    let bad_name = Patch {
+        wire: Some(Wire::OpenaiChat),
+        base_url: Some(base.clone()),
+        ..Patch::default()
+    };
+    assert!(bad_name.apply("Bad Name", None, &cfg).is_err());
+    let bad_url = Patch {
+        wire: Some(Wire::OpenaiChat),
+        base_url: Some("ftp://x".into()),
+        ..Patch::default()
+    };
+    assert!(bad_url.apply("box", None, &cfg).is_err());
+    let patch = Patch {
+        wire: Some(Wire::OpenaiChat),
+        base_url: Some(base.trim_end_matches('/').to_owned()),
+        auth: Some(AuthSpec {
+            env: "MY_BOX_API_KEY".into(),
+            header: None,
+        }),
+        ..Patch::default()
+    };
+    plasma_provider::write_provider(&cfg, "my-box", &patch)?;
+    let provider = catalog(&read_patches(&cfg)?, &cfg)?
+        .into_iter()
+        .find(|c| c.name == "my-box")
+        .ok_or("my-box missing")?;
     assert_eq!(provider.wire, Wire::OpenaiChat);
     assert_eq!(provider.base_url, base.trim_end_matches('/'));
     assert!(matches!(&provider.auth, Auth::Key { env, .. } if env == "MY_BOX_API_KEY"));
-    assert!(
-        catalog(
-            &dir.join("cells"),
-            &Patches::new(),
-            &dir.join("config.toml")
-        )?
-        .iter()
-        .any(|c| c.name == "my-box")
-    );
 
     let creds = dir.join("creds");
     save_key(&creds, "my-box", " sk-local\n")?;
@@ -207,23 +220,22 @@ async fn a_custom_provider_reads_its_saved_key_and_lists_models() -> Test {
 #[test]
 fn a_provider_declares_each_models_reasoning_levels() -> Test {
     let dir = tmp("efforts")?;
-    write_provider(
-        &dir,
-        "varco",
+    let file = dir.join("config.toml");
+    let p = patches(
         r#"
-kind = "provider"
+[providers.varco]
 wire = "openai-chat"
 base_url = "https://gateway.test"
 style = "openrouter"
 discovery = "litellm"
 
-[[models]]
+[[providers.varco.models]]
 id = "m1"
 efforts = ["none", "low", "xhigh", "ultra"]
 default = "low"
 "#,
     )?;
-    let providers = catalog(&dir, &Patches::new(), &dir.join("config.toml"))?;
+    let providers = catalog(&p, &file)?;
     let c = providers
         .iter()
         .find(|c| c.name == "varco")
@@ -235,9 +247,9 @@ default = "low"
     assert_eq!(names, ["none", "low", "xhigh", "ultra"]);
     assert_eq!(l.default.as_ref().map(|e| e.as_str()), Some("low"));
     assert_eq!(l.source, plasma_provider::Source::Config);
-    assert_eq!(serde_json::to_value(l.source)?, "cell");
+    assert_eq!(serde_json::to_value(l.source)?, "config");
     assert_eq!(
-        serde_json::from_str::<plasma_provider::Source>(r#""cell""#)?,
+        serde_json::from_str::<plasma_provider::Source>(r#""config""#)?,
         l.source
     );
     Ok(())
@@ -295,23 +307,19 @@ fn openai_reasoning_levels_follow_the_models_guide() -> Test {
 
 #[test]
 fn a_bad_provider_names_the_file_and_the_problem() -> Test {
-    let model = "wire = \"openai-chat\"\nbase_url = \"x\"\n[[models]]\nid = \"m\"\n";
+    let dir = tmp("bad-provider")?;
+    let file = dir.join("config.toml");
+    assert!(
+        patches("[providers.c]\nwire = \"carrier-pigeon\"\nbase_url = \"http://x/v1\"\n").is_err()
+    );
+    assert!(
+        patches(
+            "[providers.c]\nwire = \"openai-chat\"\nbase_url = \"http://x/v1\"\n[[providers.c.models]]\nid = \"m\"\nefforts = [\"very high\"]\n"
+        )
+        .is_err()
+    );
+    let model = "[providers.c]\nwire = \"openai-chat\"\nbase_url = \"http://x/v1\"\n[[providers.c.models]]\nid = \"m\"\n";
     for (name, body, want) in [
-        (
-            "wire",
-            "wire = \"carrier-pigeon\"\n".to_owned(),
-            "carrier-pigeon",
-        ),
-        (
-            "kind",
-            "kind = \"tool\"\nwire = \"anthropic\"\nbase_url = \"x\"\n".to_owned(),
-            "unknown kind `tool`",
-        ),
-        (
-            "label",
-            format!("{model}efforts = [\"very high\"]"),
-            "effort label",
-        ),
         (
             "default",
             format!("{model}efforts = [\"low\"]\ndefault = \"high\""),
@@ -328,16 +336,10 @@ fn a_bad_provider_names_the_file_and_the_problem() -> Test {
             "switches only between openai-chat and openai-responses",
         ),
     ] {
-        let dir = tmp(&format!("bad-{name}"))?;
-        let body = if body.starts_with("kind") {
-            body
-        } else {
-            format!("kind = \"provider\"\n{body}")
-        };
-        let p = write_provider(&dir, "c", &body)?;
-        match catalog(&dir, &Patches::new(), &dir.join("config.toml")) {
+        let p = patches(&body)?;
+        match catalog(&p, &file) {
             Err(Error::Config { path, msg }) => {
-                assert_eq!(path, p);
+                assert_eq!(path, file);
                 assert!(msg.contains(want), "{name}: {msg}");
             }
             other => return Err(format!("expected a config error, got {other:?}").into()),
@@ -349,12 +351,11 @@ fn a_bad_provider_names_the_file_and_the_problem() -> Test {
 #[test]
 fn a_models_wire_comes_from_its_provider_entry() -> Test {
     let dir = tmp("model-wire")?;
-    write_provider(
-        &dir,
-        "gw",
-        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[models]]\nid = \"gpt-6\"\nwire = \"openai-responses\"\n",
+    let file = dir.join("config.toml");
+    let p = patches(
+        "[providers.gw]\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[providers.gw.models]]\nid = \"gpt-6\"\nwire = \"openai-responses\"\n",
     )?;
-    let providers = catalog(&dir, &Patches::new(), &dir.join("config.toml"))?;
+    let providers = catalog(&p, &file)?;
     let gw = providers
         .iter()
         .find(|c| c.name == "gw")
@@ -390,7 +391,7 @@ price = { input = 0.59, output = 0.79 }
 id = "local-only"
 "#,
     )?;
-    let providers = catalog(&dir, &p, &file)?;
+    let providers = catalog(&p, &file)?;
     let openai = providers
         .iter()
         .find(|c| c.name == "openai")
@@ -435,7 +436,7 @@ context = 200000
 max_output = 16000
 "#,
     )?;
-    let providers = catalog(&dir, &p, &file)?;
+    let providers = catalog(&p, &file)?;
     let gw = providers
         .iter()
         .find(|c| c.name == "gateway")
@@ -493,7 +494,7 @@ fn a_config_provider_validates_fields_at_the_boundary() -> Test {
         ),
     ] {
         let p = patches(body)?;
-        match catalog(&dir, &p, &file) {
+        match catalog(&p, &file) {
             Err(Error::Config { path, msg }) => {
                 assert_eq!(path, file);
                 assert!(msg.contains(want), "{msg}");
@@ -505,37 +506,16 @@ fn a_config_provider_validates_fields_at_the_boundary() -> Test {
 }
 
 #[test]
-fn the_same_name_in_a_directory_and_a_config_table_is_refused() -> Test {
-    let dir = tmp("patch-duplicate")?;
-    let file = dir.join("config.toml");
-    let cell = write_provider(
-        &dir,
-        "box",
-        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://box/v1\"\n",
-    )?;
-    let p = patches("[providers.box]\nbase_url = \"http://other/v1\"\n")?;
-    match catalog(&dir, &p, &file) {
-        Err(Error::Config { path, msg }) => {
-            assert_eq!(path, file);
-            assert!(msg.contains(&cell.display().to_string()), "{msg}");
-            assert!(msg.contains(&file.display().to_string()), "{msg}");
-        }
-        other => return Err(format!("expected a config error, got {other:?}").into()),
-    }
-    Ok(())
-}
-
-#[test]
-fn migrate_cells_folds_varco_like_cell_preserving_comments_and_is_idempotent() -> Test {
+fn migrate_cells_folds_varco_like_provider_preserving_comments_and_is_idempotent() -> Test {
     let dir = tmp("migrate-varco")?;
     let cfg_dir = dir.join("config/plasma");
-    let cells = cfg_dir.join("cells");
+    let legacy_dir = cfg_dir.join("cells");
     let cfg_file = dir.join("home/.plasma/config.toml");
     std::fs::create_dir_all(cfg_file.parent().ok_or("no parent")?)?;
     let seed = "# user settings\nmodel = \"varco/gpt-6.1-sol\" # keep inline comment\n\n[wording]\nregister = \"casual\"\n";
     std::fs::write(&cfg_file, seed)?;
-    write_provider(
-        &cells,
+    write_legacy(
+        &legacy_dir,
         "varco",
         r#"
 kind = "provider"
@@ -564,17 +544,12 @@ reasoning = false
 "#,
     )?;
 
-    let before = catalog(&cells, &Patches::new(), &cfg_file)?
-        .into_iter()
-        .find(|p| p.name == "varco")
-        .ok_or("varco before")?;
-
-    let m1 = migrate_cells(&cells, &cfg_file)?;
+    let m1 = migrate_cells(&legacy_dir, &cfg_file)?;
     assert_eq!(m1.moved, vec!["varco".to_owned()]);
     let backup = m1.backup.ok_or("backup missing")?;
     assert!(backup.is_dir());
     assert!(backup.join("varco/cell.toml").is_file());
-    assert!(!cells.exists());
+    assert!(!legacy_dir.exists());
     assert_eq!(migrated_backups(&cfg_dir), vec![backup]);
 
     let after_text = std::fs::read_to_string(&cfg_file)?;
@@ -586,14 +561,26 @@ reasoning = false
     );
 
     let patches = read_patches(&cfg_file)?;
-    let after = catalog(&cells, &patches, &cfg_file)?
+    let after = catalog(&patches, &cfg_file)?
         .into_iter()
         .find(|p| p.name == "varco")
         .ok_or("varco after")?;
-    assert_eq!(after, before);
+    assert_eq!(after.wire, Wire::OpenaiResponses);
+    assert_eq!(after.base_url, "https://varco.example/v1");
+    assert!(
+        matches!(&after.auth, Auth::Key { env, header } if env == "VARCO_API_KEY" && header.as_deref() == Some("x-varco-key"))
+    );
+    assert_eq!(after.headers, vec![("x-org".into(), "acme".into())]);
+    assert_eq!(after.reasoning.style, Style::Openrouter);
+    assert_eq!(after.reasoning.discovery, Discovery::Litellm);
+    assert_eq!(after.wire_of("gpt-6.1-sol"), Wire::OpenaiChat);
+    assert_eq!(after.spec("gpt-6.1-sol").context, Some(400_000));
+    assert_eq!(after.spec("gpt-6.1-sol").output, Some(32_000));
+    assert!(after.levels("gpt-6.1-sol").mandatory);
+    assert!(after.levels("no-think").efforts.is_empty());
 
     // Running migration a second time is a no-op.
-    let m2 = migrate_cells(&cells, &cfg_file)?;
+    let m2 = migrate_cells(&legacy_dir, &cfg_file)?;
     assert!(m2.moved.is_empty());
     assert!(m2.backup.is_none());
     assert_eq!(std::fs::read_to_string(&cfg_file)?, after_text);
@@ -603,24 +590,24 @@ reasoning = false
 #[test]
 fn migrate_cells_reports_conflict_and_leaves_both_untouched() -> Test {
     let dir = tmp("migrate-conflict")?;
-    let cells = dir.join("config/plasma/cells");
+    let legacy_dir = dir.join("config/plasma/cells");
     let cfg_file = dir.join("home/.plasma/config.toml");
     std::fs::create_dir_all(cfg_file.parent().ok_or("no parent")?)?;
     let seed = "# keep me\n[providers.box]\nwire = \"openai-chat\"\nbase_url = \"http://one/v1\"\n";
     std::fs::write(&cfg_file, seed)?;
-    let cell = write_provider(
-        &cells,
+    let legacy_file = write_legacy(
+        &legacy_dir,
         "box",
         "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://two/v1\"\n",
     )?;
-    match migrate_cells(&cells, &cfg_file) {
+    match migrate_cells(&legacy_dir, &cfg_file) {
         Err(Error::Config { msg, .. }) => {
-            assert!(msg.contains(&cell.display().to_string()), "{msg}");
+            assert!(msg.contains(&legacy_file.display().to_string()), "{msg}");
             assert!(msg.contains(&cfg_file.display().to_string()), "{msg}");
         }
         other => return Err(format!("expected conflict error, got {other:?}").into()),
     }
-    assert!(cell.is_file());
+    assert!(legacy_file.is_file());
     assert_eq!(std::fs::read_to_string(&cfg_file)?, seed);
     Ok(())
 }
