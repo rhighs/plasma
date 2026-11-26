@@ -59,8 +59,7 @@ pub struct CommandSpec {
     pub description: &'static str,
     pub scope: Scope,
     /// Out of discovery: completion, the palette, help and the cheatsheet. It
-    /// still reserves its name and runs when typed. `/theme` and `/mode` are
-    /// here because the old TUI named them so; `/settings` is their surface.
+    /// still reserves its name and runs when typed.
     pub hidden: bool,
 }
 
@@ -82,14 +81,6 @@ const fn client(
     }
 }
 
-/// The named command, kept working but out of every discovery surface.
-const fn hidden(spec: CommandSpec) -> CommandSpec {
-    CommandSpec {
-        hidden: true,
-        ..spec
-    }
-}
-
 const fn bound(spec: CommandSpec, keybind: &'static str, chord: &'static str) -> CommandSpec {
     CommandSpec {
         keybind: Some(keybind),
@@ -107,24 +98,6 @@ const fn server(spec: CommandSpec) -> CommandSpec {
 
 /// Every slash command, in help order.
 pub const COMMANDS: &[CommandSpec] = &[
-    client(
-        "delivery",
-        Group::Conversation,
-        "[steer|queue]",
-        "choose delivery for future prompts",
-    ),
-    client(
-        "pending",
-        Group::Conversation,
-        "",
-        "show pending prompt details",
-    ),
-    client(
-        "recover-draft",
-        Group::Conversation,
-        "",
-        "recover a rejected draft without sending it",
-    ),
     bound(
         client("help", Group::App, "", "show every command and key"),
         "help.show",
@@ -132,53 +105,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     client("exit", Group::App, "", "quit the client"),
     client(
-        "search",
-        Group::Session,
-        "",
-        "search retained history in a read-only view; enter jumps to the match in fullscreen",
-    ),
-    client(
-        "copy",
-        Group::Conversation,
-        "",
-        "copy the whole visible transcript to the clipboard as plain text",
-    ),
-    client(
-        "copy-command",
-        Group::Conversation,
-        "",
-        "copy the newest shell command to the clipboard as text; nothing runs",
-    ),
-    client(
-        "quiet",
-        Group::App,
-        "[on|off]",
-        "hide the notes of successful background tasks; approvals, questions and failures stay",
-    ),
-    client(
-        "return",
-        Group::Session,
-        "",
-        "scroll back to where the last search jump started",
-    ),
-    client(
         "settings",
         Group::App,
         "",
         "client settings, saved to state.toml; skills and compact at save to config.toml",
     ),
-    hidden(client(
-        "theme",
-        Group::App,
-        "[auto|truecolor|256|16|mono]",
-        "pick the colour tier",
-    )),
-    hidden(client(
-        "mode",
-        Group::App,
-        "[fullscreen|inline]",
-        "switch between the fullscreen and the inline screen",
-    )),
     client(
         "new",
         Group::Session,
@@ -200,24 +131,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         ),
         "session.list",
         "ctrl+s",
-    ),
-    client(
-        "rename",
-        Group::Session,
-        "[title]",
-        "rename the session; without a title the server writes one",
-    ),
-    client(
-        "fork",
-        Group::Session,
-        "",
-        "copy the session into a new one and switch to it",
-    ),
-    client(
-        "export",
-        Group::Session,
-        "[md|json]",
-        "write the transcript to a file in the temporary directory",
     ),
     client(
         "cd",
@@ -248,24 +161,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         "show, set, clear, pause or resume the session goal",
     ),
     client(
-        "btw",
-        Group::Conversation,
-        "<question>",
-        "ask a side question; the answer is not added to the session",
-    ),
-    client(
-        "undo",
-        Group::Conversation,
-        "",
-        "take back the last prompt and put its text in the draft",
-    ),
-    client(
-        "redo",
-        Group::Conversation,
-        "",
-        "drop the staged undo and restore the history",
-    ),
-    client(
         "diff",
         Group::Conversation,
         "",
@@ -276,18 +171,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         Group::Conversation,
         "",
         "summarise the history to free context",
-    ),
-    client(
-        "interrupt",
-        Group::Conversation,
-        "",
-        "interrupt the running turn of this session",
-    ),
-    client(
-        "retry",
-        Group::Conversation,
-        "",
-        "retry a step that is waiting out its backoff now",
     ),
     server(client(
         "review",
@@ -375,15 +258,10 @@ pub fn completed(typed: &str) -> impl Iterator<Item = &'static CommandSpec> {
 }
 
 /// Whether the server answers what a command needs. A command whose every
-/// operation is unsupported is hidden and refused with one notice. `/undo` is
-/// not listed: it still cancels a queued prompt.
+/// operation is unsupported is hidden and refused with one notice.
 pub fn available(unsupported: Unsupported, name: &str) -> bool {
     let operations: &[&OperationSpec] = match name {
-        "fork" => &[&client::SESSION_FORK],
-        "export" => &[&client::SESSION_EXPORT],
-        "redo" => &[&client::SESSION_REVERT_CLEAR],
         "compact" => &[&client::SESSION_COMPACT],
-        "btw" => &[&client::SESSION_GENERATE],
         "skills" => &[&client::SKILL_LIST],
         "mcp" => &[&client::MCP_LIST],
         "aclp" => &[&client::ACLP_LIST],

@@ -24,7 +24,6 @@ pub mod overlay;
 pub mod prompt;
 pub mod report;
 pub mod scroll;
-pub mod search;
 pub mod session;
 pub mod settings;
 pub mod slash;
@@ -53,7 +52,7 @@ pub use footer::{
     context_tokens, context_window, token_count,
 };
 pub use modes::ModeState;
-pub use msg::{Effect, ExportFormat, Msg};
+pub use msg::{Effect, Msg};
 pub use overlay::{
     Overlay, Overlays, Row, RowKind, RowState, Rows, Surface, chord_label, format_age, help_rows,
     rows, surface_rows,

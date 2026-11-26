@@ -185,11 +185,6 @@ pub enum TextRole {
     FeedbackError,
     /// Output the operator has not seen yet, such as new rows while scrolled.
     Attention,
-    /// A search hit in the retained-history view; reversed in every tier, in the
-    /// terminal foreground so no state hue is borrowed.
-    Match,
-    /// The search hit the view is on; reversed, bold and underlined.
-    MatchCurrent,
     /// The frame of a summoned overlay.
     OverlayBorder,
     /// The selected row of a navigable list.
@@ -218,9 +213,7 @@ impl TextRole {
     /// The Console RGB value for a role.
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
-            Self::Primary | Self::User | Self::Hover | Self::Match | Self::MatchCurrent => {
-                (0xe6, 0xe7, 0xea)
-            }
+            Self::Primary | Self::User | Self::Hover => (0xe6, 0xe7, 0xea),
             Self::ProseStrong => (0x9c, 0xc7, 0xd7),
             Self::Prompt => (0xff, 0x8f, 0x2e),
             Self::Dim | Self::SystemStats => (0x8b, 0x90, 0x9c),
@@ -309,13 +302,9 @@ impl TextRole {
     /// Console palette is closer to grey than to its own hue.
     pub fn ansi16(self) -> Color {
         match self {
-            Self::Primary
-            | Self::User
-            | Self::Code
-            | Self::InlineCode
-            | Self::Hover
-            | Self::Match
-            | Self::MatchCurrent => Color::Reset,
+            Self::Primary | Self::User | Self::Code | Self::InlineCode | Self::Hover => {
+                Color::Reset
+            }
             Self::ComposerMarker | Self::ComposerText => Color::Reset,
             Self::ProseStrong => Color::LightCyan,
             Self::Dim
@@ -529,8 +518,6 @@ impl Theme {
                 role,
                 TextRole::Primary
                     | TextRole::User
-                    | TextRole::Match
-                    | TextRole::MatchCurrent
                     | TextRole::Code
                     | TextRole::InlineCode
                     | TextRole::ComposerMarker
@@ -566,11 +553,8 @@ impl Theme {
             None => Style::default(),
         };
         match role {
-            TextRole::DiffAddedEmphasis | TextRole::DiffRemovedEmphasis | TextRole::Match => {
+            TextRole::DiffAddedEmphasis | TextRole::DiffRemovedEmphasis => {
                 style.add_modifier(Modifier::REVERSED)
-            }
-            TextRole::MatchCurrent => {
-                style.add_modifier(Modifier::REVERSED | Modifier::BOLD | Modifier::UNDERLINED)
             }
             TextRole::Thinking | TextRole::ComposerPaste => style.add_modifier(Modifier::ITALIC),
             // Without colour the selection still stands out.

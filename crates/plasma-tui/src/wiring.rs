@@ -419,10 +419,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         Effect::SetScreen { .. }
         | Effect::Quit
         | Effect::ClearScreen
-        | Effect::PersistSettings(_)
-        | Effect::CopyText { .. }
-        | Effect::CopyTranscript
-        | Effect::RecoverDraft => Msg::ActionCompleted,
+        | Effect::PersistSettings(_) => Msg::ActionCompleted,
         Effect::UpdateSession {
             session_id,
             title,
@@ -434,25 +431,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 |error| failed(error.to_string()),
                 |()| Msg::SessionPatched { session_id },
             ),
-        Effect::ForkSession { session_id } => client.fork_session(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |info| Msg::SessionForked(Box::new(info)),
-        ),
         Effect::Compact { session_id } => client
             .compact(&session_id)
             .await
             .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
-        Effect::Generate {
-            session_id,
-            question,
-        } => Msg::BtwAnswered {
-            answer: client
-                .generate(&session_id, &question)
-                .await
-                .map(|answer| answer.text)
-                .map_err(|error| error.to_string()),
-            question,
-        },
         Effect::RetryNow { session_id } => Msg::RetryFinished {
             result: client
                 .retry(&session_id)
@@ -461,36 +443,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .map_err(|error| error.to_string()),
             session_id,
         },
-        Effect::Undo {
-            session_id,
-            message_id,
-            text,
-            queued,
-            running,
-        } => match undo(client, &session_id, &message_id, queued, running).await {
-            Ok(()) => Msg::Undone {
-                session_id,
-                message_id,
-                text,
-            },
-            Err(error) => failed(error.to_string()),
-        },
-        Effect::Redo { session_id } => client.revert_clear(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |()| Msg::Redone { session_id },
-        ),
-        Effect::ExportSession { session_id, format } => {
-            match client.export_session(&session_id).await {
-                Ok(export) => match crate::export::write(&session_id, &export, format) {
-                    Ok(path) => Msg::Notice {
-                        text: format!("exported to {}", path.display()),
-                        error: false,
-                    },
-                    Err(error) => failed(error),
-                },
-                Err(error) => failed(error.to_string()),
-            }
-        }
         Effect::FetchSkills if !supported(SKILL_LIST.id) => Msg::SkillsLoaded(Vec::new()),
         Effect::FetchSkills => client.skills(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Skills, error),
@@ -857,23 +809,6 @@ fn attempt_outcome(integration: String, status: plasma_protocol::Result<AttemptS
 
 /// Take back one prompt: a queued one is cancelled; a delivered one waits for
 /// the session to go idle, interrupting a running turn, then stages a revert.
-async fn undo(
-    client: &Client,
-    session_id: &str,
-    message_id: &str,
-    queued: bool,
-    running: bool,
-) -> plasma_protocol::Result<()> {
-    if queued {
-        return client.cancel_inbox(session_id, message_id).await;
-    }
-    if running {
-        client.interrupt(session_id).await?;
-        client.wait_idle(session_id).await?;
-    }
-    client.revert_stage(session_id, message_id).await
-}
-
 /// The `@` candidates one search returns. The server narrows the set to the
 /// paths every token of the query matches; the client's scorer ranks them.
 const FIND_LIMIT: u32 = 1_000;
@@ -933,11 +868,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::Quit
             | Effect::ClearScreen
             | Effect::PersistSettings(_)
-            | Effect::CopyText { .. }
-            | Effect::CopyTranscript
-            | Effect::RecoverDraft
-            | Effect::Generate { .. }
-            | Effect::ExportSession { .. }
             | Effect::FetchSkills
             | Effect::FetchSkillSettings
             | Effect::FetchMcp

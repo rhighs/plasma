@@ -16,13 +16,6 @@ use plasma_protocol::{
 };
 use serde_json::Value;
 
-/// The file format `/export` writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportFormat {
-    Markdown,
-    Json,
-}
-
 /// One input to the reducer.
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -279,9 +272,6 @@ pub enum Msg {
         delta: isize,
     },
     InspectRefresh,
-    SearchScroll {
-        delta: isize,
-    },
     /// Activate the selected row of the top overlay.
     OverlayAccept,
     /// `←` `→` in the top overlay: the `/inspect` tab or the selected
@@ -335,25 +325,8 @@ pub enum Msg {
     },
     /// An `integration.list` response.
     IntegrationsLoaded(Vec<IntegrationInfo>),
-    /// A `session.generate` answer for `/btw`, or why it failed.
-    BtwAnswered {
-        question: String,
-        answer: Result<String, String>,
-    },
-    /// `session.fork` created a copy; switch to it.
-    SessionForked(Box<SessionInfo>),
     /// `session.update` succeeded; reread the session.
     SessionPatched {
-        session_id: String,
-    },
-    /// The last prompt was taken back; its text returns to the draft.
-    Undone {
-        session_id: String,
-        message_id: String,
-        text: String,
-    },
-    /// A staged undo was dropped.
-    Redone {
         session_id: String,
     },
     /// An MCP server connected or disconnected; reread the list.
@@ -534,50 +507,18 @@ pub enum Effect {
     /// Store the settings in `state.toml` and apply the theme. The runtime
     /// performs it.
     PersistSettings(Settings),
-    /// Write `text` to the clipboard exactly as given. The runtime performs it.
-    CopyText {
-        text: String,
-    },
-    /// Copy the active session's visible transcript as plain text. The
-    /// runtime renders and performs it.
-    CopyTranscript,
-    RecoverDraft,
     /// `session.update`; a field left `None` is not changed.
     UpdateSession {
         session_id: String,
         title: Option<String>,
         metadata: Option<Value>,
     },
-    ForkSession {
-        session_id: String,
-    },
     Compact {
         session_id: String,
-    },
-    /// Answer a side question from the session's context.
-    Generate {
-        session_id: String,
-        question: String,
     },
     /// Release a step waiting out retry backoff.
     RetryNow {
         session_id: String,
-    },
-    /// Take back one prompt: cancel it while it is still queued, otherwise
-    /// interrupt a running turn, wait for idle, and stage a revert at it.
-    Undo {
-        session_id: String,
-        message_id: String,
-        text: String,
-        queued: bool,
-        running: bool,
-    },
-    Redo {
-        session_id: String,
-    },
-    ExportSession {
-        session_id: String,
-        format: ExportFormat,
     },
     FetchSkills,
     FetchSkillSettings,

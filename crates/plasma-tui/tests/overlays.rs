@@ -737,28 +737,9 @@ fn goal_details_wrap_the_text_and_pause_reason_at_every_tier() -> Test {
 }
 
 #[test]
-fn the_btw_answer_wraps_and_the_settings_cursor_skips_titles() -> Test {
+fn the_settings_cursor_skips_titles() -> Test {
     let mut state = fixture::ready();
     state.unsupported = plasma_tui_core::Unsupported(&[]);
-    state.composer.set_draft("/btw why?");
-    update(&mut state, Msg::SubmitPrompt);
-    update(
-        &mut state,
-        Msg::BtwAnswered {
-            question: "why?".to_string(),
-            answer: Ok(
-                "because the cache is cold and the first build compiles every crate".to_string(),
-            ),
-        },
-    );
-    let answer = text(
-        &view(&state, 5_000.0, 40, theme())
-            .ok_or("btw is open")?
-            .lines,
-    );
-    assert!(answer.contains("every crate"), "{answer}");
-
-    update(&mut state, Msg::PopOverlay);
     update(
         &mut state,
         Msg::PushOverlay {

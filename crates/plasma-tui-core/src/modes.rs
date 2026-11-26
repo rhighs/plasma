@@ -1,6 +1,5 @@
 use crate::app::AppState;
 use crate::goal::GoalState;
-use crate::settings::screen_label;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModeState {
@@ -58,12 +57,7 @@ impl AppState {
             )),
             None => ModeState::flag(false),
         };
-        let mut rows = vec![
-            ("fast", ModeState::flag(footer.fast)),
-            ("goal", goal),
-            ("theme", ModeState::value(self.settings.theme_name())),
-            ("mode", ModeState::value(screen_label(self.screen))),
-        ];
+        let mut rows = vec![("fast", ModeState::flag(footer.fast)), ("goal", goal)];
         if let Some(model) = model {
             rows.push(("models", ModeState::value(model)));
         }

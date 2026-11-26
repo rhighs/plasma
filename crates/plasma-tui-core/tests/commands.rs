@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Test, load_messages, model, ready, session_info, submitted};
+use common::{Test, model, ready, session_info, submitted};
 use plasma_protocol::{ModelRef, SessionInfo};
 use plasma_tui_core::{
     AppState, BlockKind, COMMANDS, Effect, Msg, Overlay, RowKind, Unsupported, help_rows, update,
@@ -66,85 +66,12 @@ fn every_name_is_unique() {
 }
 
 #[test]
-fn compatibility_commands_run_but_stay_out_of_discovery() {
-    let hidden: Vec<&str> = COMMANDS
-        .iter()
-        .filter(|spec| spec.hidden)
-        .map(|spec| spec.name)
-        .collect();
-    assert_eq!(hidden, ["theme", "mode"]);
-
-    let mut state = ready();
-    // `/theme` with no argument opens the tiers, and with one writes the setting.
-    assert!(submitted(&mut state, "/theme").is_empty());
-    assert_eq!(state.overlays.top(), Some(Overlay::Themes));
-    update(&mut state, Msg::PopOverlay);
-    let mut expected = state.settings.clone();
-    expected.theme = Some("256".to_string());
-    assert_eq!(
-        submitted(&mut state, "/theme 256"),
-        [Effect::PersistSettings(expected)]
-    );
-    // `/mode` is the same switch `/settings` row 0 makes.
-    assert_eq!(
-        submitted(&mut state, "/mode inline"),
-        [Effect::SetScreen {
-            mode: Some(plasma_tui_core::ScreenMode::Inline),
-        }]
-    );
-    assert_eq!(
-        submitted(&mut state, "/mode fullscreen"),
-        [Effect::SetScreen {
-            mode: Some(plasma_tui_core::ScreenMode::Fullscreen),
-        }]
-    );
-    // A bad argument warns instead of switching.
-    assert!(submitted(&mut state, "/mode sideways").is_empty());
-    assert!(
-        notices(&state)
-            .last()
-            .is_some_and(|text| text.contains("/mode takes fullscreen or inline"))
-    );
-
-    let rows = help_rows(&state);
-    let palette = plasma_tui_core::overlay::command_rows(&state);
-    for spec in COMMANDS.iter().filter(|spec| spec.hidden) {
-        assert!(
-            !rows
-                .iter()
-                .any(|row| row.kind == RowKind::Command && row.id == spec.name),
-            "/{} is off the help sheet",
-            spec.name
-        );
-        assert!(
-            !palette.iter().any(|row| row.id == spec.name),
-            "/{} is off the palette",
-            spec.name
-        );
-        // Typing the exact name is still enough to complete it.
-        assert!(
-            plasma_tui_core::commands::completed(spec.name).any(|known| known.name == spec.name),
-            "/{} is still known",
-            spec.name
-        );
-    }
-    // Typed compatibility keeps these commands available.
-    for name in ["theme", "mode", "settings"] {
-        assert!(
-            plasma_tui_core::commands::find(name).is_some(),
-            "/{name} still resolves"
-        );
-    }
-}
-
-#[test]
 fn help_and_the_palette_list_each_command_once() -> Test {
     let mut state = full();
-    let server: Vec<plasma_protocol::CommandInfo> =
-        ["deploy", "login", "review", "theme", "connect"]
-            .into_iter()
-            .map(|name| serde_json::from_value(json!({ "name": name, "description": "server" })))
-            .collect::<Result<_, _>>()?;
+    let server: Vec<plasma_protocol::CommandInfo> = ["deploy", "review", "connect"]
+        .into_iter()
+        .map(|name| serde_json::from_value(json!({ "name": name, "description": "server" })))
+        .collect::<Result<_, _>>()?;
     update(&mut state, Msg::CommandsLoaded(server));
 
     let help: Vec<String> = help_rows(&state)
@@ -324,7 +251,7 @@ fn new_leaves_the_session_and_the_next_prompt_starts_a_plain_one() -> Test {
 }
 
 #[test]
-fn retired_commands_are_absent_and_old_login_never_submits() {
+fn retired_commands_are_absent() {
     for name in [
         "clear",
         "reset",
@@ -337,13 +264,27 @@ fn retired_commands_are_absent_and_old_login_never_submits() {
         "latest",
         "save-agent-global",
         "login",
+        "fork",
+        "export",
+        "btw",
+        "undo",
+        "redo",
+        "delivery",
+        "pending",
+        "recover-draft",
+        "copy",
+        "copy-command",
+        "quiet",
+        "search",
+        "return",
+        "theme",
+        "mode",
+        "rename",
+        "retry",
+        "interrupt",
     ] {
         assert!(plasma_tui_core::commands::find(name).is_none(), "/{name}");
     }
-    let mut state = ready();
-    assert!(submitted(&mut state, "/login openai secret-key").is_empty());
-    assert!(state.composer.draft().is_empty());
-    assert_eq!(last_notice(&state), "Use /connect instead of /login");
 }
 
 #[test]
@@ -551,46 +492,12 @@ fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
 }
 
 #[test]
-fn btw_asks_and_shows_the_answer_without_a_prompt() {
-    let mut state = full();
-    let effects = submitted(&mut state, "/btw what is the test command?");
-    assert_eq!(
-        effects,
-        vec![Effect::Generate {
-            session_id: "ses_1".to_string(),
-            question: "what is the test command?".to_string(),
-        }]
-    );
-    assert_eq!(state.overlays.top(), Some(Overlay::Answer));
-    assert_eq!(state.composer.outbox_len(), 0, "nothing joins the session");
-    update(
-        &mut state,
-        Msg::BtwAnswered {
-            question: "what is the test command?".to_string(),
-            answer: Ok("cargo test\nfrom the crate".to_string()),
-        },
-    );
-    let surface = state.overlays.top_surface().cloned();
-    let rows = surface
-        .map(|surface| plasma_tui_core::surface_rows(&state, &surface).len())
-        .unwrap_or_default();
-    assert_eq!(rows, 3);
-}
-
-#[test]
 fn session_commands_without_a_session_say_so() {
     let mut state = AppState {
         unsupported: Unsupported(&[]),
         ..AppState::default()
     };
-    for name in [
-        "/fork",
-        "/compact",
-        "/interrupt",
-        "/undo",
-        "/btw hi",
-        "/export",
-    ] {
+    for name in ["/compact", "/diff", "/goal status", "/fast"] {
         assert!(submitted(&mut state, name).is_empty(), "{name}");
         assert!(
             state
@@ -605,102 +512,18 @@ fn session_commands_without_a_session_say_so() {
 }
 
 #[test]
-fn interrupt_stops_the_active_session_on_request() {
-    let mut state = full();
-    assert_eq!(
-        submitted(&mut state, "/interrupt"),
-        vec![Effect::Interrupt {
-            session_id: "ses_1".to_string()
-        }]
-    );
-}
-
-#[test]
-fn undo_takes_back_the_newest_delivered_prompt_and_restores_its_text() -> Test {
-    let mut state = full();
-    load_messages(
-        &mut state,
-        "ses_1",
-        vec![
-            common::user_message("msg_1", "first", 1.0)?,
-            common::assistant_message("msg_2", 2.0, "done")?,
-            common::user_message("msg_3", "second", 3.0)?,
-            common::assistant_message("msg_4", 4.0, "also done")?,
-        ],
-    );
-    let effects = submitted(&mut state, "/undo");
-    assert_eq!(
-        effects,
-        vec![Effect::Undo {
-            session_id: "ses_1".to_string(),
-            message_id: "msg_3".to_string(),
-            text: "second".to_string(),
-            queued: false,
-            running: false,
-        }]
-    );
-    update(
-        &mut state,
-        Msg::Undone {
-            session_id: "ses_1".to_string(),
-            message_id: "msg_3".to_string(),
-            text: "second".to_string(),
-        },
-    );
-    assert_eq!(state.composer.draft(), "second");
-    let ids: Vec<&str> = state
-        .transcript
-        .messages("ses_1")
-        .iter()
-        .filter(|message| !message.local)
-        .map(|message| message.id.as_str())
-        .collect();
-    assert_eq!(ids, vec!["msg_1", "msg_2"]);
-
-    let effects = update(
-        &mut state,
-        Msg::Redone {
-            session_id: "ses_1".to_string(),
-        },
-    );
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::FetchMessages { session_id, .. }] if session_id == "ses_1"
-    ));
-    Ok(())
-}
-
-#[test]
-fn undo_skips_a_background_agent_notification() -> Test {
-    let mut state = full();
-    load_messages(
-        &mut state,
-        "ses_1",
-        vec![
-            common::user_message("msg_1", "first", 1.0)?,
-            common::user_message(
-                "msg_2",
-                "<task-notification>\n<task-id>tsk_1</task-id>\n<summary>Agent \"map\" completed</summary>\n</task-notification>",
-                2.0,
-            )?,
-        ],
-    );
-    assert!(matches!(
-        submitted(&mut state, "/undo").as_slice(),
-        [Effect::Undo { message_id, .. }] if message_id == "msg_1"
-    ));
-    Ok(())
-}
-
-#[test]
 fn a_command_the_server_cannot_answer_is_hidden_and_refused() {
     let mut state = ready();
-    assert!(submitted(&mut state, "/fork").is_empty());
-    assert_eq!(last_notice(&state), "/fork is not available in this build");
+    state.unsupported = Unsupported(&[plasma_protocol::client::SESSION_COMPACT.id]);
+    assert!(submitted(&mut state, "/compact").is_empty());
+    assert_eq!(
+        last_notice(&state),
+        "/compact is not available in this build"
+    );
     let rows = plasma_tui_core::overlay::command_rows(&state);
-    assert!(!rows.iter().any(|row| row.id == "fork"));
-    assert!(rows.iter().any(|row| row.id == "undo"));
-    assert!(!help_rows(&state).iter().any(|row| row.id == "fork"));
+    assert!(!rows.iter().any(|row| row.id == "compact"));
+    assert!(rows.iter().any(|row| row.id == "diff"));
+    assert!(!help_rows(&state).iter().any(|row| row.id == "compact"));
 }
 
 #[test]

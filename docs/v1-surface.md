@@ -87,21 +87,16 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `skill.settings.set` |
 | `compaction.settings.set` |
 
-Kept: 79 of 86 operations.
+Kept: 79 of 81 operations.
 
 ## Deferred HTTP operations
 
 | ID |
 | --- |
-| `session.fork` |
-| `session.generate` |
-| `session.revert.stage` |
-| `session.revert.clear` |
-| `experimental.session.export` |
 | `integration.command.connect` |
 | `integration.command.status` |
 
-Deferred: 7 of 86 operations.
+Deferred: 2 of 81 operations.
 
 ## Kept events
 
@@ -162,29 +157,17 @@ Kept: 45 events.
 | ID |
 | --- |
 | `help` |
-| `delivery` |
-| `pending` |
-| `recover-draft` |
 | `exit` |
 | `settings` |
-| `theme` |
-| `mode` |
-| `search` |
-| `return` |
-| `quiet` |
-| `copy` |
-| `copy-command` |
 | `new` |
 | `home` |
 | `sessions` |
-| `rename` |
 | `cd` |
 | `tasks` |
 | `questions` |
 | `goal` |
 | `diff` |
-| `retry` |
-| `interrupt` |
+| `compact` |
 | `models` |
 | `effort` |
 | `fast` |
@@ -192,21 +175,12 @@ Kept: 45 events.
 | `aclp` |
 | `mcp` |
 | `inspect` |
-| `compact` |
 | `review` |
 | `init` |
 | `skills` |
 
-Kept: 35 fixed commands.
+Kept: 22 fixed commands.
 
 ## Deferred TUI commands
 
-| ID |
-| --- |
-| `fork` |
-| `export` |
-| `btw` |
-| `undo` |
-| `redo` |
-
-Deferred: 5 commands.
+Deferred: 0 commands.

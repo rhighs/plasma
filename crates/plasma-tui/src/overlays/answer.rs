@@ -1,5 +1,4 @@
-//! The `/btw` answer: the question, then the answer wrapped to the width and
-//! scrolled by the selection.
+//! Wrapped text lines for the `/goal` overlay, scrolled by the selection.
 
 use crate::layout::wrap_text;
 use crate::overlays::scrolled;

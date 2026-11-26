@@ -108,7 +108,7 @@ fn slash_completion_lists_each_command_once() -> Test {
     update(
         &mut state,
         Msg::CommandsLoaded(
-            ["deploy", "login", "review", "theme", "connect"]
+            ["deploy", "review", "connect"]
                 .into_iter()
                 .map(fixture::command)
                 .collect(),
@@ -124,19 +124,6 @@ fn slash_completion_lists_each_command_once() -> Test {
     expected.push("deploy");
     expected.sort_unstable();
     assert_eq!(listed, expected);
-
-    for (draft, name) in [("/them", "theme"), ("/mod", "mode"), ("/logi", "login")] {
-        state.composer.set_draft(draft);
-        let offered = composer::popup(&state, 0)
-            .is_some_and(|popup| popup.items.iter().any(|i| i.value == name));
-        assert!(!offered, "{draft} does not suggest /{name}");
-    }
-    for name in ["theme", "mode"] {
-        state.composer.set_draft(format!("/{name}"));
-        let popup = composer::popup(&state, 0).ok_or("a typed shortcut is known")?;
-        let rows = popup.items.iter().filter(|i| i.value == name).count();
-        assert_eq!(rows, 1, "/{name} typed in full shows once");
-    }
     Ok(())
 }
 
@@ -493,8 +480,8 @@ fn slash_rows_show_the_state_of_the_modes_they_switch() -> Test {
         rows.iter().any(|row| row.contains("/fast on")),
         "reads without colour: {rows:?}"
     );
-    let (theme_mode, _) = mode_of("/theme")?;
-    assert_eq!(theme_mode.map(|mode| mode.text), Some("auto".to_string()));
+    let (goal_mode, _) = mode_of("/goal")?;
+    assert_eq!(goal_mode.map(|mode| mode.text), Some("off".to_string()));
     Ok(())
 }
 
@@ -572,13 +559,13 @@ fn effort_arguments_list_the_model_levels() -> Test {
 #[test]
 fn fixed_value_commands_complete_and_others_do_not() {
     let mut state = ready();
-    state.composer.set_draft("/delivery ");
-    assert_eq!(values(&state), vec!["steer", "queue"]);
-    state.composer.set_draft("/delivery qeue");
-    assert_eq!(values(&state), vec!["queue"]);
-    state.composer.set_draft("/theme 2");
-    assert_eq!(values(&state), vec!["256"]);
-    for draft in ["/help ", "/rename ", "/models /x", "text /delivery "] {
+    state.composer.set_draft("/fast ");
+    assert_eq!(values(&state), vec!["on", "off"]);
+    state.composer.set_draft("/review br");
+    assert_eq!(values(&state), vec!["branch"]);
+    state.composer.set_draft("/goal st");
+    assert_eq!(values(&state), vec!["status"]);
+    for draft in ["/help ", "/cd ", "/models /x", "text /fast "] {
         state.composer.set_draft(draft);
         assert!(composer::popup(&state, 0).is_none_or(|p| p.kind != PopupKind::Arg));
     }

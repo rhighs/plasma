@@ -5,12 +5,12 @@ use crate::location::{DIRECTORY_KEY, LocationQuery};
 use crate::types::{
     AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
     CompactionSettings, ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry,
-    FormAnswer, FormInfo, GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse,
-    LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
-    McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, PermissionReply, PermissionRequest, ProviderInfo, ProviderPatch, ReferenceInfo,
-    RetryResponse, ServerInfo, SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo, VcsResponse,
+    FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo,
+    LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer,
+    MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt,
+    PermissionReply, PermissionRequest, ProviderInfo, ProviderPatch, ReferenceInfo, RetryResponse,
+    ServerInfo, SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo,
+    ToolsInfo, VcsFileStatus, VcsInfo, VcsResponse,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -699,18 +699,6 @@ operation!(
     &["text"]
 );
 operation!(
-    SESSION_FORK,
-    "session.fork",
-    Post,
-    "/api/session/{sessionID}/fork",
-    Envelope,
-    200,
-    SchemaCheck::EnvelopeRef("Session.Info"),
-    SESSION_REQUIRED,
-    QUERY_NONE,
-    &[]
-);
-operation!(
     SESSION_COMPACT,
     "session.compact",
     Post,
@@ -723,18 +711,6 @@ operation!(
     &[]
 );
 operation!(
-    SESSION_GENERATE,
-    "session.generate",
-    Post,
-    "/api/session/{sessionID}/generate",
-    Json,
-    200,
-    SchemaCheck::Ref("SessionGenerateResponse"),
-    &["data"],
-    QUERY_NONE,
-    &["prompt"]
-);
-operation!(
     SESSION_RETRY,
     "session.retry",
     Post,
@@ -743,30 +719,6 @@ operation!(
     200,
     SchemaCheck::Ref("SessionRetryResponse"),
     &["retried"],
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    SESSION_REVERT_STAGE,
-    "session.revert.stage",
-    Post,
-    "/api/session/{sessionID}/revert/stage",
-    Envelope,
-    200,
-    SchemaCheck::EnvelopeRef("Session.Revert"),
-    &["messageID"],
-    QUERY_NONE,
-    &["messageID"]
-);
-operation!(
-    SESSION_REVERT_CLEAR,
-    "session.revert.clear",
-    Delete,
-    "/api/session/{sessionID}/revert",
-    Empty,
-    204,
-    SchemaCheck::None,
-    &[],
     QUERY_NONE,
     &[]
 );
@@ -791,18 +743,6 @@ operation!(
     204,
     SchemaCheck::None,
     &[],
-    QUERY_NONE,
-    &[]
-);
-operation!(
-    SESSION_EXPORT,
-    "experimental.session.export",
-    Get,
-    "/api/experimental/session/{sessionID}/export",
-    Envelope,
-    200,
-    SchemaCheck::EnvelopeRef("SessionTransfer.Data"),
-    &["info", "messages"],
     QUERY_NONE,
     &[]
 );
@@ -1227,15 +1167,10 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &SESSION_UPDATE,
     &SESSION_MOVE,
     &SESSION_SYNTHETIC,
-    &SESSION_FORK,
     &SESSION_COMPACT,
-    &SESSION_GENERATE,
     &SESSION_RETRY,
-    &SESSION_REVERT_STAGE,
-    &SESSION_REVERT_CLEAR,
     &SESSION_INBOX_CANCEL,
     &SESSION_WAIT,
-    &SESSION_EXPORT,
     &SKILL_LIST,
     &SKILL_SETTINGS_GET,
     &SKILL_SETTINGS_SET,
@@ -1271,15 +1206,7 @@ pub const OPERATIONS: &[&OperationSpec] = &[
 
 /// Operations this build does not implement. The TUI hides actions that
 /// depend on them.
-pub const UNSUPPORTED: &[&str] = &[
-    "session.fork",
-    "session.generate",
-    "session.revert.stage",
-    "session.revert.clear",
-    "experimental.session.export",
-    "integration.command.connect",
-    "integration.command.status",
-];
+pub const UNSUPPORTED: &[&str] = &["integration.command.connect", "integration.command.status"];
 
 /// Whether the server answers an operation.
 pub fn supported(id: &str) -> bool {
@@ -1802,19 +1729,6 @@ impl Client {
             .map(|_| ())
     }
 
-    /// `POST /api/session/:sessionID/fork`: copy the whole history into a new
-    /// session.
-    pub async fn fork_session(&self, session_id: &str) -> Result<SessionInfo> {
-        let params = [session_id];
-        self.post::<Value, DataEnvelope<SessionInfo>>(
-            &SESSION_FORK,
-            &params,
-            &serde_json::json!({}),
-        )
-        .await
-        .map(|envelope| envelope.data)
-    }
-
     /// `POST /api/session/:sessionID/compact`.
     pub async fn compact(&self, session_id: &str) -> Result<()> {
         let params = [session_id];
@@ -1823,41 +1737,10 @@ impl Client {
             .map(|_| ())
     }
 
-    /// `POST /api/session/:sessionID/generate`: answer from the session's
-    /// context without adding to it.
-    pub async fn generate(&self, session_id: &str, prompt: &str) -> Result<GenerateAnswer> {
-        let params = [session_id];
-        self.post::<GenerateBody<'_>, DataEnvelope<GenerateAnswer>>(
-            &SESSION_GENERATE,
-            &params,
-            &GenerateBody { prompt },
-        )
-        .await
-        .map(|envelope| envelope.data)
-    }
-
     /// `POST /api/session/:sessionID/retry`.
     pub async fn retry(&self, session_id: &str) -> Result<RetryResponse> {
         let params = [session_id];
         self.post_no_body(&SESSION_RETRY, &params).await
-    }
-
-    /// `POST /api/session/:sessionID/revert/stage`.
-    pub async fn revert_stage(&self, session_id: &str, message_id: &str) -> Result<()> {
-        let params = [session_id];
-        self.post::<RevertBody<'_>, Value>(
-            &SESSION_REVERT_STAGE,
-            &params,
-            &RevertBody { message_id },
-        )
-        .await
-        .map(|_| ())
-    }
-
-    /// `DELETE /api/session/:sessionID/revert`.
-    pub async fn revert_clear(&self, session_id: &str) -> Result<()> {
-        let params = [session_id];
-        self.delete_empty(&SESSION_REVERT_CLEAR, &params).await
     }
 
     /// `DELETE /api/session/:sessionID/inbox/:inboxID`.
@@ -1871,14 +1754,6 @@ impl Client {
     pub async fn wait_idle(&self, session_id: &str) -> Result<()> {
         let params = [session_id];
         self.post_no_body_empty(&SESSION_WAIT, &params).await
-    }
-
-    /// `GET /api/experimental/session/:sessionID/export`.
-    pub async fn export_session(&self, session_id: &str) -> Result<SessionExport> {
-        let params = [session_id];
-        self.get::<DataEnvelope<SessionExport>>(&SESSION_EXPORT, &params, vec![])
-            .await
-            .map(|envelope| envelope.data)
     }
 
     /// `GET /api/skill`.
@@ -2379,17 +2254,6 @@ pub struct SyntheticRequest {
 #[derive(Serialize)]
 struct MoveBody<'a> {
     directory: &'a str,
-}
-
-#[derive(Serialize)]
-struct GenerateBody<'a> {
-    prompt: &'a str,
-}
-
-#[derive(Serialize)]
-struct RevertBody<'a> {
-    #[serde(rename = "messageID")]
-    message_id: &'a str,
 }
 
 #[derive(Serialize)]

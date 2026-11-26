@@ -27,10 +27,8 @@ use crate::transcript::{self, Fold, Renderer};
 use crate::wiring::{self, LaunchArgs};
 use plasma_protocol::{Client, EventClient, LocationQuery};
 use plasma_tui_core::{
-    AppState, BlockId, BlockKind, Effect, Msg, Notice, Overlay, ScreenMode, TranscriptScroll,
-    prepare_paste,
-    search::{Back, Jump, Reading},
-    surface_rows, update,
+    AppState, BlockId, BlockKind, Effect, Msg, Overlay, ScreenMode, prepare_paste, surface_rows,
+    update,
 };
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, KeyEvent, KeyEventKind, MouseButton, MouseEventKind};
@@ -1618,10 +1616,6 @@ impl Runtime {
     }
 
     fn scroll(&mut self, delta: isize) {
-        if self.state.overlays.top() == Some(Overlay::Search) {
-            self.send(Msg::SearchScroll { delta });
-            return;
-        }
         if self.state.overlays.top() == Some(Overlay::Inspect) {
             self.send(Msg::InspectScroll { delta });
             return;
@@ -1895,21 +1889,6 @@ impl Runtime {
                 drafts.stage(&mut self.state, effect, before.as_ref());
             }
         }
-        if effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::RecoverDraft))
-        {
-            effects.retain(|effect| !matches!(effect, Effect::RecoverDraft));
-            let recovered = self
-                .drafts
-                .as_mut()
-                .ok_or("saved drafts are unavailable")
-                .and_then(|drafts| drafts.recover(&mut self.state));
-            match recovered {
-                Ok(next) => effects.extend(next),
-                Err(msg) => self.state.notice = Some(plasma_tui_core::Notice::error(msg)),
-            }
-        }
         if !older_ids.is_empty() {
             let ids = self
                 .state
@@ -2086,35 +2065,6 @@ impl Runtime {
                 }
                 Effect::ClearScreen => {
                     self.clear_screen();
-                    continue;
-                }
-                Effect::CopyText { text } => {
-                    let (text, error) = match terminal::copy_to_clipboard(&text) {
-                        Ok(written) => (
-                            format!("command {}", terminal::clipboard_notice(written)),
-                            false,
-                        ),
-                        Err(err) => (format!("copy failed: {err}"), true),
-                    };
-                    self.send(Msg::Notice { text, error });
-                    continue;
-                }
-                Effect::CopyTranscript => {
-                    let lines = transcript::plain_text(
-                        &self.state,
-                        self.state.settings.compact_tools(),
-                        self.state.connection.now(),
-                    );
-                    let mut text = lines.join("\n");
-                    text.push('\n');
-                    let (text, error) = match terminal::copy_to_clipboard(&text) {
-                        Ok(_) => {
-                            terminal::copy_to_platform_clipboard(text);
-                            (format!("copied {} lines", lines.len()), false)
-                        }
-                        Err(err) => (format!("copy failed: {err}"), true),
-                    };
-                    self.send(Msg::Notice { text, error });
                     continue;
                 }
                 Effect::PersistSettings(settings) => {
@@ -2468,10 +2418,7 @@ impl Runtime {
     ) -> (Screen, crate::select::Prompt) {
         let now = self.state.connection.now();
         let pending_requests = pending(&self.state);
-        let mut interrupt = self.keymap.interrupt.label();
-        if interrupt == "esc" && !self.view.trail.is_empty() {
-            interrupt = "/interrupt".to_string();
-        }
+        let interrupt = self.keymap.interrupt.label();
         let live = agents::working(&self.state, now, &interrupt, width, self.theme);
         let panel = agents::panel(&self.state);
         let agent_index = self.view.agent_index(&panel);
@@ -2544,18 +2491,7 @@ impl Runtime {
                 ),
             ),
         };
-        let kind = if overlay.is_some() {
-            if self
-                .state
-                .overlays
-                .top_surface()
-                .is_some_and(|surface| surface.kind() == Overlay::Answer)
-            {
-                crate::select::Prompt::Text
-            } else {
-                crate::select::Prompt::Chrome
-            }
-        } else if requested {
+        let kind = if overlay.is_some() || requested {
             crate::select::Prompt::Chrome
         } else {
             crate::select::Prompt::Draft(composer::copy_rows(
@@ -2652,10 +2588,10 @@ impl Runtime {
     }
 
     /// The filter typed into the top list dialog; `None` for a dialog that
-    /// takes no filter, such as a `/btw` answer.
+    /// takes no filter, such as `/inspect`.
     fn dialog_filter(&self) -> Option<&str> {
         let surface = self.state.overlays.top_surface()?;
-        (!matches!(surface.kind(), Overlay::Answer | Overlay::Inspect)).then(|| surface.filter())
+        (surface.kind() != Overlay::Inspect).then(|| surface.filter())
     }
 
     fn overlay(&self, width: u16, rows: usize) -> Option<OverlayView> {
@@ -2708,7 +2644,6 @@ impl Runtime {
             waiting: pending_requests,
             questions: u32::try_from(self.state.requests.posted().count()).unwrap_or(u32::MAX),
             subagents: agents::panel(&self.state).running_subs(),
-            quiet: self.state.quiet_hidden(),
             connection,
             server_gone: false,
             resources: &self.state.resources,
@@ -2836,22 +2771,6 @@ pub fn fullscreen_tail(
     } else {
         state.scroll.measure(total, height);
     }
-    let total = match state.jump.take() {
-        Some(jump) => {
-            let geometry = (head.len(), now, width, height);
-            let (total, notice) = apply_jump(
-                renderer,
-                (&mut state.scroll, &mut state.reading),
-                &items,
-                &jump,
-                geometry,
-            );
-            state.notice = Some(notice);
-            state.notice_until = None;
-            total
-        }
-        None => total,
-    };
     let end = total - state.scroll.offset();
     let start = end.saturating_sub(height);
     let shown = start.min(head.len())..end.min(head.len());
@@ -2867,55 +2786,6 @@ pub fn fullscreen_tail(
         targets,
         rows: total,
     }
-}
-
-/// Scroll the fullscreen view to a search hit or back to a remembered place,
-/// and return the new row count. A hit is revealed and the place it left is
-/// remembered; a block that is no longer shown is reported and nothing moves.
-fn apply_jump(
-    renderer: &mut Renderer,
-    (scroll, back): (&mut TranscriptScroll, &mut Back),
-    items: &[transcript::Item<'_>],
-    jump: &Jump,
-    (head, now, width, height): (usize, f64, u16, usize),
-) -> (usize, Notice) {
-    let total = head + renderer.measure(items, now, width);
-    let back_home = "back where the jump started";
-    let (id, within, missing) = match jump {
-        Jump::Return(reading) if reading.follow => {
-            scroll.follow();
-            return (total, Notice::info(back_home));
-        }
-        Jump::Hit(id) => (id, 0, "that match is not in the shown transcript"),
-        Jump::Return(reading) => (
-            &reading.block,
-            reading.row,
-            "that reading position is no longer retained",
-        ),
-    };
-    if renderer.span(items, id).is_none() {
-        return (total, Notice::error(missing));
-    }
-    if matches!(jump, Jump::Hit(_)) {
-        let top = total
-            .saturating_sub(scroll.offset() + height)
-            .saturating_sub(head);
-        if let Some((block, row)) = renderer.locate(items, top) {
-            let follow = scroll.following();
-            back.push(Reading { block, row, follow });
-        }
-        renderer.reveal(items, id);
-    }
-    let total = head + renderer.measure(items, now, width);
-    scroll.measure(total, height);
-    if let Some(span) = renderer.span(items, id) {
-        scroll.jump_to(head + span.start + within.min(span.len()));
-    }
-    let said = match jump {
-        Jump::Hit(_) => "jumped to the match; /return goes back",
-        Jump::Return(_) => back_home,
-    };
-    (total, Notice::info(said))
 }
 
 /// Expand or collapse `fold` in the fullscreen view and keep the rows above

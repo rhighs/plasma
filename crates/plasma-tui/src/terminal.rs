@@ -410,57 +410,6 @@ fn tmux_load_buffer(text: &str) -> bool {
     child.wait().is_ok_and(|status| status.success()) && written
 }
 
-/// The commands that write the local platform clipboard from stdin, in the
-/// order they are tried.
-fn clipboard_commands() -> &'static [&'static [&'static str]] {
-    if cfg!(target_os = "macos") {
-        &[&["pbcopy"]]
-    } else if cfg!(windows) {
-        &[&["clip.exe"]]
-    } else {
-        &[
-            &["wl-copy"],
-            &["xclip", "-selection", "clipboard"],
-            &["xsel", "-b"],
-        ]
-    }
-}
-
-/// How long a platform clipboard command gets before it is killed.
-const CLIPBOARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Pipe `text` to the first platform clipboard command that exists, on its own
-/// thread. OSC 52 is capped at around 100 KB by many terminals; this is not.
-/// A missing or failing command is ignored.
-pub fn copy_to_platform_clipboard(text: String) {
-    std::thread::spawn(move || {
-        for cmd in clipboard_commands() {
-            let Ok(mut child) = std::process::Command::new(cmd[0])
-                .args(&cmd[1..])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            else {
-                continue;
-            };
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
-            }
-            let start = std::time::Instant::now();
-            while child.try_wait().is_ok_and(|status| status.is_none()) {
-                if start.elapsed() > CLIPBOARD_TIMEOUT {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            return;
-        }
-    });
-}
-
 /// The notice for a copy. An OSC 52 write has no reply, so it only claims
 /// the request was sent.
 pub fn clipboard_notice(result: ClipboardWrite) -> &'static str {

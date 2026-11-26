@@ -2,7 +2,7 @@ mod common;
 
 use common::{Test, assistant_message, load_messages, ready, send_json, submitted, user_message};
 use plasma_protocol::{InputIntent, InputReceipt, InputState};
-use plasma_tui_core::{Effect, Msg, Overlay, prompt::PendingPhase, update};
+use plasma_tui_core::{Effect, Msg, prompt::PendingPhase, update};
 
 // Simple fixtures answer whichever GET currently owns the request.
 fn lookup_reply(state: &mut plasma_tui_core::AppState, mut msg: Msg) -> Vec<Effect> {
@@ -100,7 +100,7 @@ fn acceptance_and_assignment_are_not_consumption_and_intent_is_snapshotted() -> 
         },
     );
     assert!(state.blocks().is_empty());
-    submitted(&mut state, "/delivery queue");
+    state.composer.set_delivery(InputIntent::Queue);
     assert_eq!(state.composer.delivery(), InputIntent::Queue);
     assert_eq!(state.pending_prompts()[0].intent, InputIntent::Steer);
     let queued = submitted(&mut state, "later prompt");
@@ -194,7 +194,7 @@ fn receipt_before_admission_and_history_keeps_one_copy() -> Test {
 }
 
 #[test]
-fn remote_receipt_before_content_is_reapplied_and_pending_details_hide_urls() -> Test {
+fn remote_receipt_before_content_is_reapplied() -> Test {
     let mut state = busy()?;
     let mut consumed = receipt("msg_remote", InputState::Consumed, 4);
     consumed.first_step_id = Some("step_1".into());
@@ -211,24 +211,6 @@ fn remote_receipt_before_content_is_reapplied_and_pending_details_hide_urls() ->
     )?;
     assert_eq!(state.blocks().len(), 1);
     assert!(state.pending_prompts().is_empty());
-    send_json(
-        &mut state,
-        "remote_2",
-        "session.inbox.enqueued",
-        1001.0,
-        serde_json::json!({
-            "sessionID": "ses_1", "inboxID": "msg_remote_2",
-            "item": { "type": "user", "payload": { "text": "full pending text", "files": [
-                { "name": "note.txt", "mime": "text/plain", "url": "data:text/plain;base64,c2VjcmV0" }
-            ] }, "delivery": "steer" }
-        }),
-    )?;
-    submitted(&mut state, "/pending");
-    assert_eq!(state.overlays.top(), Some(Overlay::Answer));
-    let answer = state.pending_details.as_deref().ok_or("missing details")?;
-    assert!(answer.contains("full pending text"));
-    assert!(answer.contains("note.txt (text/plain)"));
-    assert!(!answer.contains("base64"));
     Ok(())
 }
 
@@ -1359,7 +1341,7 @@ fn remote_rejection_demotes_existing_history_and_survives_refresh() -> Test {
 #[test]
 fn queue_order_merges_remote_and_local_chronologically_not_by_id() -> Test {
     let mut state = busy()?;
-    submitted(&mut state, "/delivery queue");
+    state.composer.set_delivery(InputIntent::Queue);
     send_json(
         &mut state,
         "remote_first",

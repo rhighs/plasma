@@ -1631,26 +1631,11 @@ pub struct FileDiff {
     pub status: String,
 }
 
-/// The answer of `session.generate`.
-#[derive(Debug, Clone, Deserialize)]
-pub struct GenerateAnswer {
-    pub text: String,
-}
-
 /// The answer of `session.retry`.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct RetryResponse {
     #[serde(default)]
     pub retried: bool,
-}
-
-/// `SessionTransfer.Data` from `experimental.session.export`. Messages are kept
-/// raw so the export writes every field the server sent.
-#[derive(Debug, Clone, Deserialize)]
-pub struct SessionExport {
-    pub info: Value,
-    #[serde(default)]
-    pub messages: Vec<Value>,
 }
 
 /// API key authentication declared on a provider (env var name, never a secret).

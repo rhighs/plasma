@@ -187,9 +187,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SubmitPrompt => {
             state.clear_suggestion();
-            if !slash::keeps_place(state) {
-                follow_transcript(state);
-            }
+            follow_transcript(state);
             submit_prompt(state)
         }
         Msg::PromptAdmitted { client_id, item } => {
@@ -788,11 +786,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayFilter { filter } => {
-            if state.overlays.top() == Some(Overlay::Search)
-                && let Some(search) = &mut state.search
-            {
-                search.query(&filter);
-            }
             if let Some(surface) = state.overlays.top_surface_mut() {
                 surface.set_filter(filter);
             }
@@ -813,12 +806,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 effects.push(Effect::FetchInspectTools { session_id });
             }
             effects
-        }
-        Msg::SearchScroll { delta } => {
-            if let Some(search) = &mut state.search {
-                search.scroll(delta);
-            }
-            Vec::new()
         }
         Msg::InspectScroll { delta } => {
             let Some(surface) = state
@@ -847,12 +834,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayMove { delta } => {
-            if state.overlays.top() == Some(Overlay::Search) {
-                if let Some(search) = &mut state.search {
-                    search.navigate(delta);
-                }
-                return Vec::new();
-            }
             let rows = state
                 .overlays
                 .top_surface()
@@ -1047,50 +1028,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             settle(state, Overlay::Connect);
             Vec::new()
         }
-        Msg::BtwAnswered { question, answer } => {
-            // A newer question replaced this one; its answer is still coming.
-            if state.btw.as_ref().map(|(asked, _)| asked) != Some(&question) {
-                return Vec::new();
-            }
-            match answer {
-                Ok(text) => {
-                    state.btw = Some((question, Some(text)));
-                    settle(state, Overlay::Answer);
-                }
-                Err(message) => {
-                    state.btw = None;
-                    state.overlays.close(Overlay::Answer);
-                    warn(state, &format!("btw failed: {message}"));
-                }
-            }
-            Vec::new()
-        }
-        Msg::SessionForked(info) => {
-            state.sessions.insert(&info);
-            let title = info.title.clone().unwrap_or_else(|| info.id.clone());
-            tell(state, &format!("forked into {title}"));
-            select_session(state, &info.id)
-        }
         Msg::SessionPatched { session_id } => vec![Effect::FetchSession { session_id }],
-        Msg::Undone {
-            session_id,
-            message_id,
-            text,
-        } => {
-            state.queued.remove(&message_id);
-            state.transcript.truncate_from(&session_id, &message_id);
-            if state.active_session.as_deref() == Some(session_id.as_str())
-                && state.composer.draft().is_empty()
-            {
-                state.composer.set_draft(text);
-            }
-            tell(state, "took back the last prompt; /redo restores it");
-            Vec::new()
-        }
-        Msg::Redone { session_id } => {
-            tell(state, "undo dropped; the history is back");
-            vec![fetch_newest(state, session_id, MESSAGE_WINDOW)]
-        }
         Msg::McpConfigLoaded(cfg) => crate::manage::open_mcp(state, Some(&cfg)),
         Msg::McpCandidates(cands) => {
             state.manage.cands = cands;
@@ -1284,7 +1222,6 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
     match id {
         "info:model" => slash::run_named(state, "models"),
         "info:effort" => slash::run_named(state, "effort"),
-        "info:agent" => slash::run_named(state, "agents"),
         "info:fast" => slash::run_named(state, "fast"),
         "info:reasoning here" => {
             if let Some(session_id) = state.active_session.clone() {
@@ -1434,8 +1371,6 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
             state.transcript.release(&held);
         }
         state.scroll.reset();
-        state.reading.clear();
-        state.jump = None;
     }
     // The session left keeps its scope until the next switch: going back
     // shows its page at once, and a child's parent may not be known yet.
@@ -1486,13 +1421,6 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 }
                 effects.push(Effect::FetchModels);
             }
-        }
-        Overlay::Search => {
-            state.search = Some(crate::search::Search::retained(
-                &state.transcript,
-                state.active_session().unwrap_or_default(),
-                &state.shaped(),
-            ));
         }
         Overlay::Agents => {
             if !state.sessions.loaded() {
@@ -1575,7 +1503,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             }
         }
         Overlay::Questions => effects.push(Effect::FetchQuestions),
-        Overlay::Themes | Overlay::Answer | Overlay::Goal | Overlay::Form | Overlay::Import => {}
+        Overlay::Goal | Overlay::Form | Overlay::Import => {}
     }
     effects
 }
@@ -1586,38 +1514,7 @@ fn settle(state: &mut AppState, overlay: Overlay) {
     }
 }
 
-/// Close the search and scroll the fullscreen transcript to the selected hit.
-/// Inline scrollback is the terminal's own, so the read-only view stays.
-fn jump_to_match(state: &mut AppState) -> Vec<Effect> {
-    if state.screen != crate::config::ScreenMode::Fullscreen {
-        return Vec::new();
-    }
-    let Some(block) = state
-        .search
-        .as_ref()
-        .and_then(|search| search.current())
-        .map(|anchor| anchor.block.clone())
-    else {
-        return Vec::new();
-    };
-    state.overlays.pop();
-    state.jump = Some(crate::search::Jump::Hit(block));
-    Vec::new()
-}
-
-/// Scroll back to where the last search jump started.
-pub(crate) fn return_to_reading(state: &mut AppState) -> Vec<Effect> {
-    match state.reading.pop() {
-        Some(reading) => state.jump = Some(crate::search::Jump::Return(reading)),
-        None => state.set_notice(Notice::info("no reading position to return to")),
-    }
-    Vec::new()
-}
-
 fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
-    if state.overlays.top() == Some(Overlay::Search) {
-        return jump_to_match(state);
-    }
     let Some(surface) = state.overlays.top_surface() else {
         return Vec::new();
     };
@@ -1666,7 +1563,6 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             state.overlays.pop();
             Vec::new()
         }
-        Overlay::Search => Vec::new(),
         Overlay::Help => {
             if row.kind == RowKind::Command {
                 state.composer.set_draft(format!("/{} ", row.id));
@@ -1771,10 +1667,6 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             state.composer.set_draft(format!("/connect {} ", row.id));
             Vec::new()
         }
-        Overlay::Themes => {
-            state.overlays.pop();
-            set_theme(state, &row.id)
-        }
         Overlay::Effort => {
             state.overlays.pop();
             crate::slash::effort(state, &row.id)
@@ -1783,7 +1675,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             Some(setting) => change_setting(state, setting, 1),
             None => session_setting(state, &row.id),
         },
-        Overlay::Answer | Overlay::Goal => {
+        Overlay::Goal => {
             state.overlays.pop();
             Vec::new()
         }

@@ -340,7 +340,7 @@ impl Drafts {
         let checks = checks(state, &session, &record.pending);
         if !record.pending.is_empty() && state.notice == notice_before {
             if record.pending.iter().all(|pending| pending.rejected) {
-                state.notice = Some(Notice::info("rejected draft saved; use /recover-draft"));
+                state.notice = Some(Notice::info("rejected draft saved"));
             } else {
                 state.set_saved_input_notice(
                     &session,
@@ -716,10 +716,11 @@ impl Drafts {
             unsave(state, &id);
             self.warn(state);
         } else if state.active_session() == Some(session.as_str()) {
-            state.notice = Some(Notice::info("rejected draft saved; use /recover-draft"));
+            state.notice = Some(Notice::info("rejected draft saved"));
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn recover(&mut self, state: &mut AppState) -> Result<Vec<Effect>> {
         let session = state
             .active_session()

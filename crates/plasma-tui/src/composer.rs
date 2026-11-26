@@ -187,7 +187,7 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
         .commands
         .items
         .iter()
-        .filter(|command| command.name != "login" && commands::find(&command.name).is_none())
+        .filter(|command| commands::find(&command.name).is_none())
         .map(Slash::Server);
     let builtin = commands::completed(query)
         .filter(|spec| commands::available(state.unsupported, spec.name))
@@ -467,17 +467,14 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
 }
 
 /// The ordinary composer's delivery intent, shortened to fit the border.
-fn delivery_label(state: &AppState, width: u16, theme: Theme) -> Option<String> {
+fn delivery_label(state: &AppState, width: u16, _theme: Theme) -> Option<String> {
     let labels: Vec<String> = if state.composer.mode() == Mode::Shell {
         state.active_session()?;
         vec!["Enter: shell command".into(), "shell".into()]
     } else if plasma_tui_core::slash::draft_is_command(state) {
         return None;
     } else if state.composer.delivery() == plasma_protocol::InputIntent::Queue {
-        vec![
-            format!("Delivery: queue {} /delivery steer", theme.separator()),
-            "queue".into(),
-        ]
+        vec!["Delivery: queue".into(), "queue".into()]
     } else {
         return None;
     };
@@ -603,10 +600,7 @@ pub fn pending_lines(
     if hidden > 0 && usize::from(rows) > visible {
         lines.push(clip_line(
             Line::from(Span::styled(
-                format!(
-                    "  +{hidden} pending {} /pending for full prompts",
-                    theme.separator()
-                ),
+                format!("  +{hidden} pending"),
                 theme.style(TextRole::Dim),
             )),
             width,
@@ -949,8 +943,8 @@ mod completion_tests {
                 "{width}: {text}"
             );
             assert_eq!(
-                text.contains("/delivery steer"),
-                width >= 63,
+                text.contains("Delivery: queue"),
+                width >= 45,
                 "{width}: {text}"
             );
         }
@@ -968,10 +962,10 @@ mod completion_tests {
             state.composer.set_draft(draft);
             assert_eq!(
                 super::delivery_label(&state, 24, theme).as_deref(),
-                Some("queue")
+                Some("Delivery: queue")
             );
         }
-        state.composer.set_draft("/delivery steer");
+        state.composer.set_draft("/help");
         assert_eq!(super::delivery_label(&state, 80, theme), None);
     }
 

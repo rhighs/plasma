@@ -1293,14 +1293,6 @@ pub struct AppState {
     pub suggestion_turn: Option<(String, u64)>,
     pub suggestion: Option<String>,
     pub transcript: Transcript,
-    pub search: Option<crate::search::Search>,
-    /// Quiet mode hides the notes of successful background tasks. Display
-    /// only: the events, the tasks and every request stay as they are.
-    pub quiet: bool,
-    /// Where the fullscreen view was before each search jump; `/return` pops.
-    pub reading: crate::search::Back,
-    /// A scroll the next fullscreen draw applies.
-    pub jump: Option<crate::search::Jump>,
     pub composer: Composer,
     pub catalog: Catalog,
     pub inspect_context: Option<(String, Result<plasma_protocol::ContextBreakdown, String>)>,
@@ -1364,9 +1356,6 @@ pub struct AppState {
     /// keymap. An id missing here shows the manifest default; an empty label
     /// means the id is unbound.
     pub keybinds: BTreeMap<String, String>,
-    /// The newest `/btw` question and its answer, `None` while it is asked.
-    pub btw: Option<(String, Option<String>)>,
-    pub pending_details: Option<String>,
     pub model_selection: Option<plasma_protocol::ModelSelection>,
     /// The rejected prompt to resend once a model is picked.
     pub model_retry: Option<String>,
@@ -1384,18 +1373,6 @@ pub struct AppState {
 pub struct StopAsk {
     pub tasks: Vec<String>,
     pub label: String,
-}
-
-/// A background task that finished well; a failure, timeout or cancel stays
-/// in view because someone may need to act on it.
-fn is_quiet_note(block: &Block) -> bool {
-    matches!(
-        block.kind,
-        crate::transcript::BlockKind::TaskNote {
-            status: plasma_protocol::TaskStatus::Completed,
-            ..
-        }
-    )
 }
 
 /// An OAuth attempt that completes with a pasted code.
@@ -1461,8 +1438,7 @@ pub struct QueuedItem {
     pub status: Option<plasma_protocol::TaskStatus>,
 }
 
-pub const CHECKING_SAVED_INPUTS: &str =
-    "Checking saved submissions; use /recover-draft to recover a rejected draft";
+pub const CHECKING_SAVED_INPUTS: &str = "Checking saved submissions";
 pub const CHECKING_INPUT_RECOVERY: &str =
     "Checking submission status; unknown submissions aren't restored";
 
@@ -1636,15 +1612,6 @@ impl AppState {
 
     /// Blocks for the active session with the current reasoning preference.
     pub fn blocks(&self) -> Vec<std::sync::Arc<Block>> {
-        let mut blocks = self.shaped();
-        if self.quiet {
-            blocks.retain(|block| !is_quiet_note(block));
-        }
-        blocks
-    }
-
-    /// [`Self::blocks`] before quiet mode drops its notes.
-    pub fn shaped(&self) -> Vec<std::sync::Arc<Block>> {
         let Some(session_id) = self.active_session() else {
             return Vec::new();
         };
@@ -1662,23 +1629,6 @@ impl AppState {
         } else {
             self.transcript.blocks(session_id, visible)
         }
-    }
-
-    /// How many notes quiet mode hides in the active session, `None` while it
-    /// is off.
-    pub fn quiet_hidden(&self) -> Option<usize> {
-        if !self.quiet {
-            return None;
-        }
-        let session_id = self.active_session()?;
-        let visible = self.overlays.reasoning_visible(session_id);
-        Some(
-            self.transcript
-                .blocks(session_id, visible)
-                .iter()
-                .filter(|block| is_quiet_note(block))
-                .count(),
-        )
     }
 
     /// Accepted inputs stay here until a receipt names the consuming step.

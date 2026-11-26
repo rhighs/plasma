@@ -13,7 +13,6 @@ pub mod manage;
 pub mod models;
 pub mod permission;
 mod questions;
-mod search;
 pub mod sessions;
 mod settings;
 
@@ -50,9 +49,6 @@ pub fn view_in(
     theme: Theme,
 ) -> Option<OverlayView> {
     let surface = state.overlays.top_surface()?;
-    if surface.kind() == plasma_tui_core::Overlay::Search {
-        return Some(search::view(state, width, rows, theme));
-    }
     if surface.kind() == plasma_tui_core::Overlay::Inspect {
         return Some(inspect::view(
             state,
@@ -82,18 +78,17 @@ pub fn view_in(
                 plasma_tui_core::Overlay::Settings => {
                     settings::lines(visible, selected, width, theme)
                 }
-                plasma_tui_core::Overlay::Answer | plasma_tui_core::Overlay::Goal => {
+                plasma_tui_core::Overlay::Goal => {
                     answer::lines(&items, surface.selected(), width, theme)
                 }
                 plasma_tui_core::Overlay::Inspect
-                | plasma_tui_core::Overlay::Search
                 | plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
                 | plasma_tui_core::Overlay::Aclp
                 | plasma_tui_core::Overlay::Connect => {
                     models::lines(visible, selected, width, theme)
                 }
-                plasma_tui_core::Overlay::Themes | plasma_tui_core::Overlay::Effort => {
+                plasma_tui_core::Overlay::Effort => {
                     models::choice_lines(visible, selected, width, theme)
                 }
                 plasma_tui_core::Overlay::Form => {
@@ -133,9 +128,6 @@ pub fn view_in(
             Some(plasma_tui_core::manage::Kind::AclpAdd) => "add aclp server".to_string(),
             None => "server".to_string(),
         },
-        plasma_tui_core::Overlay::Answer if state.pending_details.is_some() => {
-            "pending prompts".to_string()
-        }
         kind => kind.title().to_string(),
     };
     Some(OverlayView {
@@ -169,10 +161,9 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Form => Some("next or confirm"),
         Overlay::Import => Some("import"),
         Overlay::Connect => Some("connect"),
-        Overlay::Themes => Some("apply"),
         Overlay::Effort => Some("set effort"),
         Overlay::Settings => Some("change"),
-        Overlay::Search | Overlay::Inspect | Overlay::Answer | Overlay::Goal => None,
+        Overlay::Inspect | Overlay::Goal => None,
     };
     let mut parts: Vec<String> = Vec::new();
     if let Some(accept) = accept {

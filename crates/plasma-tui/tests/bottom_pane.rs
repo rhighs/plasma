@@ -35,11 +35,7 @@ fn draw(width: u16, height: u16, agents: u16) -> Res<Vec<String>> {
         agents: (0..agents)
             .map(|i| Line::from(format!("AGENT{i} working")))
             .collect(),
-        rule: Some(layout::titled_rule(
-            "Delivery: queue · /delivery steer",
-            width,
-            theme,
-        )),
+        rule: Some(layout::titled_rule("Delivery: queue", width, theme)),
         notice: layout::border_notice(&notice, width.saturating_sub(4), theme),
         prompt: vec![Line::from("INPUT")],
         status: Line::from("STATUS reconnecting"),

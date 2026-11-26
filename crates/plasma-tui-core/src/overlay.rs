@@ -7,7 +7,7 @@
 
 use crate::app::{AppState, ConnectionStatus};
 use crate::commands::{self, Group};
-use crate::settings::{Setting, THEMES, screen_label};
+use crate::settings::{Setting, screen_label};
 use plasma_protocol::TaskStatus;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -32,7 +32,6 @@ pub enum RowState {
 pub enum Overlay {
     Sessions,
     Inspect,
-    Search,
     Models,
     Help,
     Agents,
@@ -47,10 +46,7 @@ pub enum Overlay {
     Import,
     /// Integrations `/connect` can add a key to.
     Connect,
-    Themes,
     Settings,
-    /// The `/btw` answer.
-    Answer,
     Goal,
     /// The reasoning effort levels of the session's model.
     Effort,
@@ -62,7 +58,6 @@ impl Overlay {
         match self {
             Self::Sessions => "sessions",
             Self::Inspect => "inspect",
-            Self::Search => "search retained history",
             Self::Models => "models",
             Self::Help => "help",
             Self::Agents => "tasks",
@@ -74,9 +69,7 @@ impl Overlay {
             Self::Form => "server",
             Self::Import => "import mcp servers",
             Self::Connect => "integrations",
-            Self::Themes => "theme",
             Self::Settings => "settings",
-            Self::Answer => "btw",
             Self::Goal => "goal",
             Self::Effort => "effort",
         }
@@ -92,7 +85,6 @@ impl Overlay {
         match self {
             Self::Sessions => "no sessions",
             Self::Inspect => "no inspection data",
-            Self::Search => "type a literal search",
             Self::Models => "no models",
             Self::Help => "no help",
             Self::Agents => "no child sessions",
@@ -104,9 +96,7 @@ impl Overlay {
             Self::Form => "no form",
             Self::Import => "no servers found in Codex, opencode or Endurance",
             Self::Connect => "no integrations",
-            Self::Themes => "no themes",
             Self::Settings => "no settings",
-            Self::Answer => "asking",
             Self::Goal => "no goal set",
             Self::Effort => {
                 "this model has no effort levels; declare [[providers.<name>.models]] efforts in config.toml, or set discovery = \"litellm\" on a gateway provider"
@@ -119,7 +109,6 @@ impl Overlay {
         match self {
             Self::Sessions => "no matching sessions",
             Self::Inspect => "no matching inspection data",
-            Self::Search => "no matching retained history",
             Self::Models => "no matching models",
             Self::Help => "no matching help",
             Self::Agents => "no matching agents",
@@ -131,9 +120,7 @@ impl Overlay {
             Self::Form => "no matching fields",
             Self::Import => "no matching servers",
             Self::Connect => "no matching integrations",
-            Self::Themes => "no matching themes",
             Self::Settings => "no matching settings",
-            Self::Answer => "no matching lines",
             Self::Goal => "no matching lines",
             Self::Effort => "no matching effort",
         }
@@ -245,7 +232,6 @@ pub struct Surface {
     kind: Overlay,
     inspect_tab: usize,
     inspect_item_offset: usize,
-    pub search: crate::search::Search,
     filter: String,
     selected: usize,
     loading: bool,
@@ -258,7 +244,6 @@ impl Surface {
             kind,
             inspect_tab: 0,
             inspect_item_offset: 0,
-            search: crate::search::Search::default(),
             filter: String::new(),
             selected: 0,
             loading: false,
@@ -334,19 +319,12 @@ impl Surface {
         if self.filter == filter {
             return;
         }
-        if self.kind == Overlay::Search {
-            self.search.query(&filter);
-        }
         self.filter = filter;
         self.selected = 0;
     }
 
     /// Move the selection inside `rows`, wrapping at both ends.
     pub fn move_selection(&mut self, delta: isize, rows: usize) {
-        if self.kind == Overlay::Search {
-            self.search.navigate(delta);
-            return;
-        }
         if rows == 0 || !self.kind.selectable() {
             return;
         }
@@ -465,7 +443,6 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     let needle = filter.trim().to_ascii_lowercase();
     let mut items = match overlay {
         Overlay::Inspect => Vec::new(),
-        Overlay::Search => Vec::new(),
         Overlay::Sessions => session_tree(state, &needle),
         Overlay::Models => model_rows(state),
         Overlay::Agents => agent_rows(state),
@@ -478,9 +455,7 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Form => form_rows(state),
         Overlay::Import => import_rows(state),
         Overlay::Connect => integration_rows(state),
-        Overlay::Themes => theme_rows(state),
         Overlay::Settings => settings_rows(state),
-        Overlay::Answer => answer_rows(state),
         Overlay::Goal => vec![Row::new(
             "goal",
             crate::goal::summary(
@@ -745,15 +720,14 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
 }
 
 /// The server commands the client manifest does not name, then the
-/// discoverable built-ins. The server's `login` is left out: `/connect` is
-/// the client's surface for it and typing `/login` only says so.
+/// discoverable built-ins.
 pub fn command_rows(state: &AppState) -> Vec<Row> {
     let mut rows: Vec<Row> = state
         .catalog
         .commands
         .items
         .iter()
-        .filter(|command| command.name != "login" && commands::find(&command.name).is_none())
+        .filter(|command| commands::find(&command.name).is_none())
         .map(|command| {
             let mut row = Row::new(command.name.clone(), format!("/{}", command.name));
             if let Some(description) = &command.description {
@@ -1217,22 +1191,6 @@ pub fn effort_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-pub fn theme_rows(state: &AppState) -> Vec<Row> {
-    let current = state.settings.theme_name();
-    THEMES
-        .iter()
-        .map(|(name, description)| {
-            Row::new(*name, *name)
-                .detail(*description)
-                .state(if *name == current {
-                    RowState::Running
-                } else {
-                    RowState::Ready
-                })
-        })
-        .collect()
-}
-
 /// Every client setting with its value, then what this session and the
 /// server run with and the command keys, read-only.
 pub fn settings_rows(state: &AppState) -> Vec<Row> {
@@ -1343,29 +1301,6 @@ fn skill_rows_for_settings(state: &AppState) -> Vec<Row> {
             .detail(onoff(s.model))
             .state(RowState::Ready),
     ]
-}
-
-/// The `/btw` question, then the answer one line per row. Empty while the
-/// answer is outstanding, so the overlay shows its loading line.
-pub fn answer_rows(state: &AppState) -> Vec<Row> {
-    if let Some(details) = &state.pending_details {
-        return details
-            .lines()
-            .enumerate()
-            .map(|(index, line)| Row::new(format!("pending:{index}"), line).state(RowState::Ready))
-            .collect();
-    }
-    let Some((question, Some(answer))) = &state.btw else {
-        return Vec::new();
-    };
-    let mut rows = vec![header(&format!("btw: {question}"))];
-    rows.extend(
-        answer
-            .lines()
-            .enumerate()
-            .map(|(index, line)| Row::new(format!("line:{index}"), line).state(RowState::Ready)),
-    );
-    rows
 }
 
 /// A short, human activity age. `0` means unknown and renders as empty.

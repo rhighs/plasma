@@ -176,21 +176,15 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|
 | `/help` | `ctrl+g` | client | Show every command and key. |
 | `/exit` |  | client | Quit the client. |
-| `/quiet [on\|off]` |  | client | Hide the notes of successful background tasks; approvals, questions and failures stay. |
 | `/settings` |  | client | Client settings, saved to state.toml; skills and compact at save to config.toml. |
 
 ### Session
 
 | Command | Key | Source | What it does |
 |---|---|---|---|
-| `/search` |  | client | Search retained history in a read-only view; enter jumps to the match in fullscreen. |
-| `/return` |  | client | Scroll back to where the last search jump started. |
 | `/new` |  | client | Start a new session with the next prompt. |
 | `/home` |  | client | Show the home: what runs and what ran lately; the next prompt starts a new session. |
 | `/sessions` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
-| `/rename [title]` |  | client | Rename the session; without a title the server writes one. |
-| `/fork` |  | client | Copy the session into a new one and switch to it. |
-| `/export [md\|json]` |  | client | Write the transcript to a file in the temporary directory. |
 | `/cd <directory>` |  | client | Move the session to another directory; before a session, switch the location. |
 | `/tasks` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
 | `/questions` |  | client | List the questions agents asked you, from every session. |
@@ -199,19 +193,9 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 | Command | Key | Source | What it does |
 |---|---|---|---|
-| `/delivery [steer\|queue]` |  | client | Choose delivery for future prompts. |
-| `/pending` |  | client | Show pending prompt details. |
-| `/recover-draft` |  | client | Recover a rejected draft without sending it. |
-| `/copy` |  | client | Copy the whole visible transcript to the clipboard as plain text. |
-| `/copy-command` |  | client | Copy the newest shell command to the clipboard as text; nothing runs. |
 | `/goal [text\|status\|clear\|pause\|resume]` |  | client | Show, set, clear, pause or resume the session goal. |
-| `/btw <question>` |  | client | Ask a side question; the answer is not added to the session. |
-| `/undo` |  | client | Take back the last prompt and put its text in the draft. |
-| `/redo` |  | client | Drop the staged undo and restore the history. |
 | `/diff` |  | client | List the files the session changed. |
 | `/compact` |  | client | Summarise the history to free context. |
-| `/interrupt` |  | client | Interrupt the running turn of this session. |
-| `/retry` |  | client | Retry a step that is waiting out its backoff now. |
 | `/review [commit\|branch\|pr]` |  | server | Review changes; defaults to uncommitted changes. |
 | `/init` |  | server | Guided AGENTS.md setup. |
 

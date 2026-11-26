@@ -380,7 +380,6 @@ pub enum SegmentKind {
     Waiting,
     Questions,
     Subagents,
-    Quiet,
     Keyword,
     Connection,
     Resources,
@@ -400,7 +399,6 @@ impl SegmentKind {
                 | Self::Waiting
                 | Self::Questions
                 | Self::Subagents
-                | Self::Quiet
                 | Self::Connection
                 | Self::Resources
         )
@@ -422,7 +420,6 @@ impl SegmentKind {
             | Self::Waiting
             | Self::Questions
             | Self::Subagents
-            | Self::Quiet
             | Self::Connection
             | Self::Resources => 6,
         }
@@ -443,8 +440,6 @@ pub struct StatusInput<'a> {
     pub waiting: u32,
     pub questions: u32,
     pub subagents: usize,
-    /// Quiet mode is on and hides this many notes.
-    pub quiet: Option<usize>,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
     /// The stream cannot reconnect because no server is registered.
@@ -616,17 +611,6 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
                     "questions"
                 }
             ),
-            TextRole::Info,
-        ));
-    }
-    if let Some(hidden) = input.quiet {
-        segments.push(Segment::plain(
-            SegmentKind::Quiet,
-            if hidden == 0 {
-                "quiet".to_string()
-            } else {
-                format!("quiet ({hidden} hidden)")
-            },
             TextRole::Info,
         ));
     }

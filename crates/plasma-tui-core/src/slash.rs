@@ -7,24 +7,18 @@
 use crate::app::{AppState, Notice};
 use crate::commands::{self, CommandSpec, Scope};
 use crate::composer::{is_known_command, is_known_skill, slash_command};
-use crate::config::ScreenMode;
 use crate::goal::{self, GoalCommand};
-use crate::msg::{Effect, ExportFormat};
+use crate::msg::Effect;
 use crate::overlay::Overlay;
-use crate::settings::THEMES;
-use crate::transcript::{MessageKind, task_notification};
-use crate::update::{push_overlay, set_theme, switch_model};
+use crate::update::{push_overlay, switch_model};
 
 enum CommandTarget {
-    Login,
     Builtin(&'static CommandSpec),
     Server,
 }
 
 fn command_target(state: &AppState, name: &str) -> Option<CommandTarget> {
-    if name == "login" {
-        Some(CommandTarget::Login)
-    } else if let Some(spec) = commands::find(name) {
+    if let Some(spec) = commands::find(name) {
         Some(CommandTarget::Builtin(spec))
     } else if is_known_command(&state.catalog.commands.items, name)
         || is_known_skill(&state.catalog.skills.items, name)
@@ -53,25 +47,12 @@ pub fn draft_is_command(state: &AppState) -> bool {
     slash_command(draft).is_some_and(|(name, _)| command_target(state, name).is_some())
 }
 
-/// Whether the draft is `/search` or `/return`, which leave the transcript
-/// where the reader scrolled it: that place is what a jump remembers.
-pub(crate) fn keeps_place(state: &AppState) -> bool {
-    state.composer.mode() == crate::composer::Mode::Prompt
-        && slash_command(state.composer.draft())
-            .is_some_and(|(name, _)| matches!(name, "search" | "return"))
-}
-
 /// Run the slash command in the draft. `None` when the draft is not one.
 pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     let draft = state.composer.expand(state.composer.draft());
     let (name, arguments) = slash_command(&draft)
         .map(|(name, arguments)| (name.to_string(), arguments.trim().to_string()))?;
     let target = command_target(state, &name)?;
-    if matches!(target, CommandTarget::Login) {
-        state.composer.editor_mut().take();
-        warn(state, "Use /connect instead of /login");
-        return Some(Vec::new());
-    }
     if let CommandTarget::Builtin(spec) = target {
         if spec.name == "connect" && !arguments.is_empty() {
             // An API key never enters the prompt history.
@@ -91,75 +72,6 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     }
     state.composer.take_for_command();
     Some(server_command(state, name, arguments))
-}
-
-/// The exact `command` input of the newest shell call in the session.
-fn copy_command(state: &mut AppState) -> Vec<Effect> {
-    let Some(session_id) = session(state, "copy-command") else {
-        return Vec::new();
-    };
-    let command = state
-        .transcript
-        .messages(&session_id)
-        .iter()
-        .rev()
-        .find_map(|message| match &message.kind {
-            crate::MessageKind::Assistant(assistant) => {
-                assistant.content.iter().rev().find_map(|part| match part {
-                    crate::AssistantPart::Tool(tool)
-                        if matches!(tool.name.as_str(), "shell" | "bash") =>
-                    {
-                        match &tool.input {
-                            crate::ToolInput::Ready(input) => {
-                                input.get("command")?.as_str().map(str::to_owned)
-                            }
-                            crate::ToolInput::Streaming(_) => None,
-                        }
-                    }
-                    _ => None,
-                })
-            }
-            _ => None,
-        });
-    match command {
-        Some(text) => vec![Effect::CopyText { text }],
-        None => {
-            tell(state, "no shell command to copy");
-            Vec::new()
-        }
-    }
-}
-
-fn copy(state: &mut AppState) -> Vec<Effect> {
-    if session(state, "copy").is_none() {
-        return Vec::new();
-    }
-    if state.blocks().is_empty() {
-        tell(state, "nothing to copy");
-        return Vec::new();
-    }
-    vec![Effect::CopyTranscript]
-}
-
-fn quiet(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    state.quiet = match arguments {
-        "" => !state.quiet,
-        "on" => true,
-        "off" => false,
-        _ => {
-            warn(state, "usage: /quiet [on|off]");
-            return Vec::new();
-        }
-    };
-    if state.quiet {
-        tell(
-            state,
-            "quiet: successful background task notes are hidden; /quiet turns them back",
-        );
-    } else {
-        tell(state, "quiet off");
-    }
-    Vec::new()
 }
 
 /// Runs `/name` with no arguments, as a `/settings` row does, without
@@ -183,22 +95,12 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         return server_command(state, spec.name.to_string(), arguments.to_string());
     }
     match spec.name {
-        "delivery" => delivery(state, arguments),
-        "pending" => pending(state),
-        "recover-draft" => vec![Effect::RecoverDraft],
         "help" => push_overlay(state, Overlay::Help),
         "exit" => vec![Effect::Quit],
         "settings" => push_overlay(state, Overlay::Settings),
-        "theme" => theme(state, arguments),
-        "mode" => screen(state, arguments),
         "new" => new_session(state),
         "home" => crate::home::show(state),
         "sessions" => open_filtered(state, Overlay::Sessions, arguments),
-        "rename" => rename(state, arguments),
-        "fork" => session(state, "fork")
-            .map(|session_id| vec![Effect::ForkSession { session_id }])
-            .unwrap_or_default(),
-        "export" => export(state, arguments),
         "tasks" => push_overlay(state, Overlay::Agents),
         "questions" => {
             let mut effects = push_overlay(state, Overlay::Questions);
@@ -206,11 +108,6 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             effects
         }
         "goal" => goal(state, arguments),
-        "btw" => btw(state, arguments),
-        "undo" => undo(state),
-        "redo" => session(state, "redo")
-            .map(|session_id| vec![Effect::Redo { session_id }])
-            .unwrap_or_default(),
         "compact" => {
             let Some(session_id) = session(state, "compact") else {
                 return Vec::new();
@@ -218,20 +115,9 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             tell(state, "compacting the session");
             vec![Effect::Compact { session_id }]
         }
-        "interrupt" => session(state, "interrupt")
-            .map(|session_id| vec![Effect::Interrupt { session_id }])
-            .unwrap_or_default(),
-        "retry" => session(state, "retry")
-            .map(|session_id| vec![Effect::RetryNow { session_id }])
-            .unwrap_or_default(),
         "models" => models(state, arguments),
         "skills" => open_filtered(state, Overlay::Skills, arguments),
         "inspect" => push_overlay(state, Overlay::Inspect),
-        "search" => push_overlay(state, Overlay::Search),
-        "return" => crate::update::return_to_reading(state),
-        "quiet" => quiet(state, arguments),
-        "copy" => copy(state),
-        "copy-command" => copy_command(state),
         "mcp" => mcp(state, arguments),
         "aclp" => aclp(state, arguments),
         "connect" => connect(state, arguments),
@@ -293,104 +179,6 @@ fn session(state: &mut AppState, name: &str) -> Option<String> {
     session_id
 }
 
-fn screen(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    let mode = match arguments {
-        "" => None,
-        "fullscreen" => Some(ScreenMode::Fullscreen),
-        "inline" => Some(ScreenMode::Inline),
-        other => {
-            state.set_notice(Notice::error(format!(
-                "/mode takes fullscreen or inline, not {other}"
-            )));
-            return Vec::new();
-        }
-    };
-    vec![Effect::SetScreen { mode }]
-}
-
-fn theme(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    if arguments.is_empty() {
-        return push_overlay(state, Overlay::Themes);
-    }
-    if !THEMES.iter().any(|(name, _)| *name == arguments) {
-        warn(
-            state,
-            &format!("/theme takes auto, truecolor, 256, 16 or mono, not {arguments}"),
-        );
-        return Vec::new();
-    }
-    set_theme(state, arguments)
-}
-
-fn delivery(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    use plasma_protocol::InputIntent;
-    let intent = match arguments {
-        "steer" => InputIntent::Steer,
-        "queue" => InputIntent::Queue,
-        "" => {
-            let label = match state.composer.delivery() {
-                InputIntent::Steer => "steer",
-                InputIntent::Queue => "queue",
-            };
-            tell(
-                state,
-                &format!(
-                    "delivery: {label}. use /delivery steer or /delivery queue for future prompts."
-                ),
-            );
-            return Vec::new();
-        }
-        _ => {
-            warn(state, "usage: /delivery [steer|queue]");
-            return Vec::new();
-        }
-    };
-    state.composer.set_delivery(intent);
-    tell(
-        state,
-        if intent == InputIntent::Steer {
-            "future prompts steer the next step when running."
-        } else {
-            "future prompts queue for the next turn."
-        },
-    );
-    Vec::new()
-}
-
-fn pending(state: &mut AppState) -> Vec<Effect> {
-    let prompts = state.pending_prompts();
-    let mut lines = Vec::new();
-    for prompt in prompts {
-        lines.push(format!(
-            "{} — {} attachment(s)\n{}",
-            prompt.label, prompt.attachments, prompt.text
-        ));
-    }
-    if let Some(session_id) = state.active_session() {
-        for entry in state
-            .composer
-            .pending()
-            .filter(|entry| entry.session_id == session_id)
-        {
-            for file in &entry.files {
-                lines.push(format!("attachment: {} (local file)", file.path));
-            }
-        }
-        for item in state
-            .queued
-            .values()
-            .filter(|item| item.session_id == session_id && !item.synthetic)
-        {
-            lines.extend(item.files.iter().map(|file| format!("attachment: {file}")));
-        }
-    }
-    if lines.is_empty() {
-        lines.push("no pending prompts.".to_string());
-    }
-    state.pending_details = Some(lines.join("\n\n"));
-    push_overlay(state, Overlay::Answer)
-}
-
 pub(crate) fn leave_session(state: &mut AppState) {
     state.home_on = false;
     state.retry_notice = None;
@@ -402,8 +190,6 @@ pub(crate) fn leave_session(state: &mut AppState) {
         }
         state.composer.deselect();
         state.scroll.reset();
-        state.reading.clear();
-        state.jump = None;
         state.overlays.close(Overlay::Agents);
     }
 }
@@ -412,42 +198,6 @@ fn new_session(state: &mut AppState) -> Vec<Effect> {
     leave_session(state);
     state.set_notice(Notice::info("new session: the next prompt starts it"));
     Vec::new()
-}
-
-fn rename(state: &mut AppState, title: &str) -> Vec<Effect> {
-    let Some(session_id) = session(state, "rename") else {
-        return Vec::new();
-    };
-    if !title.is_empty() {
-        state.sessions.set_title(&session_id, title.to_string());
-    }
-    tell(
-        state,
-        &if title.is_empty() {
-            "asking the server for a title".to_string()
-        } else {
-            format!("renamed to {title}")
-        },
-    );
-    vec![Effect::UpdateSession {
-        session_id,
-        title: Some(title.to_string()),
-        metadata: None,
-    }]
-}
-
-fn export(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    let format = match arguments {
-        "" | "md" | "markdown" => ExportFormat::Markdown,
-        "json" => ExportFormat::Json,
-        other => {
-            warn(state, &format!("/export takes md or json, not {other}"));
-            return Vec::new();
-        }
-    };
-    session(state, "export")
-        .map(|session_id| vec![Effect::ExportSession { session_id, format }])
-        .unwrap_or_default()
 }
 
 fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
@@ -511,67 +261,6 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     }]
 }
 
-fn btw(state: &mut AppState, question: &str) -> Vec<Effect> {
-    if question.is_empty() {
-        warn(state, "/btw takes a question: /btw <question>");
-        return Vec::new();
-    }
-    let Some(session_id) = session(state, "btw") else {
-        return Vec::new();
-    };
-    state.pending_details = None;
-    state.btw = Some((question.to_string(), None));
-    let mut effects = push_overlay(state, Overlay::Answer);
-    if let Some(surface) = state.overlays.surface_mut(Overlay::Answer) {
-        surface.begin();
-    }
-    effects.push(Effect::Generate {
-        session_id,
-        question: question.to_string(),
-    });
-    effects
-}
-
-/// Take back the newest server-side prompt of the session.
-fn undo(state: &mut AppState) -> Vec<Effect> {
-    let Some(session_id) = session(state, "undo") else {
-        return Vec::new();
-    };
-    let last = state
-        .transcript
-        .messages(&session_id)
-        .iter()
-        .rev()
-        .find_map(|message| match &message.kind {
-            MessageKind::User { text } if !message.local && task_notification(text).is_none() => {
-                Some((message.id.clone(), text.clone()))
-            }
-            _ => None,
-        });
-    let Some((message_id, text)) = last else {
-        tell(state, "nothing to undo");
-        return Vec::new();
-    };
-    let queued = state.queued.contains_key(&message_id);
-    // Without a revert only a queued prompt can be taken back; a delivered one
-    // is refused before its turn is interrupted.
-    if !queued
-        && state
-            .unsupported
-            .blocks(plasma_protocol::client::SESSION_REVERT_STAGE.id)
-    {
-        tell(state, "/undo is not available in this build");
-        return Vec::new();
-    }
-    vec![Effect::Undo {
-        queued,
-        running: state.sessions.is_running(&session_id),
-        session_id,
-        message_id,
-        text,
-    }]
-}
-
 /// The values `/name <arg>` can complete, as value and detail, from state the
 /// client already holds. Empty for a command without a fixed value set.
 pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<String>)> {
@@ -613,17 +302,7 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
             .iter()
             .map(|s| (s.name.clone(), s.description.clone()))
             .collect(),
-        "theme" => THEMES
-            .iter()
-            .map(|(v, d)| (v.to_string(), Some(d.to_string())))
-            .collect(),
-        "delivery" => fixed(&[
-            ("steer", "steer the next step when running"),
-            ("queue", "queue for the next turn"),
-        ]),
-        "quiet" | "fast" => fixed(&[("on", ""), ("off", "")]),
-        "mode" => fixed(&[("fullscreen", ""), ("inline", "")]),
-        "export" => fixed(&[("md", "markdown"), ("json", "")]),
+        "fast" => fixed(&[("on", ""), ("off", "")]),
         "review" => fixed(&[("commit", ""), ("branch", ""), ("pr", "")]),
         "goal" => fixed(&[("status", ""), ("clear", ""), ("pause", ""), ("resume", "")]),
         "mcp" => fixed(&[

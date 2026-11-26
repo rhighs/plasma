@@ -336,10 +336,6 @@ fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
         Effect::SetScreen { mode: None },
         Effect::Quit,
         Effect::FetchSkills,
-        Effect::Generate {
-            session_id: ses(),
-            question: "q".to_string(),
-        },
     ] {
         assert!(!is_ordered(&effect), "{effect:?}");
     }
@@ -450,11 +446,6 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
     let (client, recording) = backend(vec![
         Value::Null,
         Value::Null,
-        json!({ "data": { "text": "cargo test", "agent": "build", "model": { "id": "m", "providerID": "p" } } }),
-        json!({ "interrupted": true }),
-        Value::Null,
-        json!({ "data": { "messageID": "msg_3" } }),
-        Value::Null,
         json!({ "data": {
             "model": { "id": "m", "providerID": "p" },
             "limit": { "context": 200000 },
@@ -471,23 +462,8 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
         json!({ "data": [
             { "file": "src/lib.rs", "patch": "", "additions": 3, "deletions": 1, "status": "modified" }
         ] }),
-        json!({ "data": {
-            "info": { "id": "ses_1", "title": "Release prep" },
-            "messages": [
-                { "id": "msg_1", "type": "user", "time": { "created": 1.0 }, "text": "ship it" },
-                { "id": "msg_2", "type": "assistant", "time": { "created": 2.0 },
-                  "model": { "id": "m", "providerID": "p" }, "content": [{ "type": "text", "text": "shipped" }] }
-            ]
-        } }),
     ]);
     let ses = || "ses_1".to_string();
-    let undo = |message_id: &str, queued: bool| Effect::Undo {
-        session_id: ses(),
-        message_id: message_id.to_string(),
-        text: "second".to_string(),
-        queued,
-        running: true,
-    };
     let mut msgs = Vec::new();
     for effect in [
         Effect::Background { session_id: ses() },
@@ -496,31 +472,14 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
             title: None,
             metadata: Some(json!({ "goal": { "text": "ship", "status": "active" } })),
         },
-        Effect::Generate {
-            session_id: ses(),
-            question: "how do I test?".to_string(),
-        },
-        undo("msg_3", false),
-        undo("msg_9", true),
         Effect::FetchContext { session_id: ses() },
         Effect::FetchDiff { session_id: ses() },
-        Effect::ExportSession {
-            session_id: ses(),
-            format: plasma_tui_core::ExportFormat::Markdown,
-        },
     ] {
         msgs.push(execute(&client, None, effect).await);
     }
     assert!(matches!(msgs[0], Msg::ActionCompleted), "{:?}", msgs[0]);
     assert!(matches!(&msgs[1], Msg::SessionPatched { session_id } if session_id == "ses_1"));
-    assert!(
-        matches!(&msgs[2], Msg::BtwAnswered { answer: Ok(text), .. } if text == "cargo test"),
-        "{:?}",
-        msgs[2]
-    );
-    assert!(matches!(&msgs[3], Msg::Undone { text, .. } if text == "second"));
-    assert!(matches!(&msgs[4], Msg::Undone { .. }));
-    let notices: Vec<&str> = msgs[5..]
+    let notices: Vec<&str> = msgs[2..]
         .iter()
         .filter_map(|msg| match msg {
             Msg::Notice { text, error: false } => Some(text.as_str()),
@@ -528,19 +487,12 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
         })
         .collect();
     assert_eq!(
-        notices[..2],
+        notices,
         [
             "context 50.0k 50.0k/200.0k (25%) ███░░░░░░░\n  tool results 30.0k\n  system 20.0k",
             "1 file changed, +3 -1\n  M src/lib.rs +3 -1"
         ]
     );
-    let path = notices[2]
-        .strip_prefix("exported to ")
-        .ok_or("the notice names the file")?;
-    let written = std::fs::read_to_string(path)?;
-    std::fs::remove_file(path)?;
-    assert!(written.starts_with("# Release prep\n"), "{written}");
-    assert!(written.contains("## Assistant\n\nshipped"), "{written}");
     let requests = recording.finish();
     let operations: Vec<_> = requests.iter().map(|call| call.operation).collect();
     assert_eq!(
@@ -548,14 +500,8 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
         [
             "session.background",
             "session.update",
-            "session.generate",
-            "session.interrupt",
-            "experimental.session.wait",
-            "session.revert.stage",
-            "session.inbox.cancel",
             "session.contextBreakdown",
             "session.diff",
-            "experimental.session.export",
         ]
     );
     assert!(
@@ -563,13 +509,11 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
             .iter()
             .all(|call| call.params.first().is_some_and(|id| id == "ses_1"))
     );
-    assert_eq!(requests[6].params, ["ses_1", "msg_9"]);
     assert_eq!(
         requests[1].body,
         json!({ "metadata": { "goal": { "text": "ship", "status": "active" } } }),
         "an unchanged title is not sent"
     );
-    assert_eq!(requests[2].body, json!({ "prompt": "how do I test?" }));
     Ok(())
 }
 
