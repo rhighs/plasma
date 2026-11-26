@@ -59,6 +59,24 @@ const WHEEL_ROWS: isize = 3;
 /// How long after a request appears, or after the last typed-ahead key, the
 /// keys that would answer it are held back.
 const REQUEST_GUARD: Duration = Duration::from_millis(500);
+/// Maximum additional queued events drained after the initial event in one
+/// `Runtime::run` iteration (64 events total per batch).
+const MAX_COALESCE_EXTRA: usize = 63;
+
+/// Pop one queued item from `rx` while `remaining > 0`, decrementing
+/// `remaining` on success so a loop iteration processes at most a bounded batch.
+fn take_queued<T>(rx: &mut UnboundedReceiver<T>, remaining: &mut usize) -> Option<T> {
+    if *remaining == 0 {
+        return None;
+    }
+    let item = rx.try_recv().ok()?;
+    *remaining -= 1;
+    Some(item)
+}
+
+fn is_interactive_input(input: &Input) -> bool {
+    !matches!(input, Input::Mouse(Press::Move, _, _))
+}
 
 /// Everything one draw pass renders. It is built before the terminal is
 /// borrowed, which keeps the borrow of the frame short.
@@ -870,25 +888,48 @@ impl Runtime {
             // A stream message only marks the screen dirty; the next input or
             // tick draws it, so a burst of deltas costs one frame.
             let (frame, ticked) = tokio::select! {
+                biased;
                 Some(input) = self.inputs.recv() => {
+                    let was_dirty = self.dirty;
+                    let mut interacted = is_interactive_input(&input);
                     self.on_input(input);
-                    self.watch_request();
-                    if !self.caret.0 {
-                        self.dirty = true;
+                    let mut remaining = MAX_COALESCE_EXTRA;
+                    while !self.quit {
+                        let Some(next) = take_queued(&mut self.inputs, &mut remaining) else {
+                            break;
+                        };
+                        interacted |= is_interactive_input(&next);
+                        self.on_input(next);
                     }
-                    self.caret = (true, tokio::time::Instant::now());
-                    (true, None)
+                    self.watch_request();
+                    if interacted {
+                        if !self.caret.0 {
+                            self.dirty = true;
+                        }
+                        self.caret = (true, tokio::time::Instant::now());
+                    }
+                    let frame = interacted
+                        || (!was_dirty && self.dirty)
+                        || draw_wait(self.drawn.elapsed()).is_zero();
+                    (frame, None)
+                }
+                Some(msg) = self.inbox.recv() => {
+                    self.on_message(msg);
+                    let mut remaining = MAX_COALESCE_EXTRA;
+                    while !self.quit {
+                        let Some(next) = take_queued(&mut self.inbox, &mut remaining) else {
+                            break;
+                        };
+                        self.on_message(next);
+                    }
+                    self.watch_request();
+                    (draw_wait(self.drawn.elapsed()).is_zero(), None)
                 }
                 event = events.next() => {
                     match event {
                         Ok(event) => self.on_message(Msg::Event(Box::new(event))),
                         Err(error) => break Err(format!("could not read events: {error}")),
                     }
-                    self.watch_request();
-                    (draw_wait(self.drawn.elapsed()).is_zero(), None)
-                }
-                Some(msg) = self.inbox.recv() => {
-                    self.on_message(msg);
                     self.watch_request();
                     (draw_wait(self.drawn.elapsed()).is_zero(), None)
                 }
@@ -975,10 +1016,25 @@ impl Runtime {
             Input::Mouse(press, column, row) => {
                 match press {
                     Press::Move => {
-                        if self.hover == Some((column, row)) {
+                        let position = (column, row);
+                        if self.hover == Some(position) {
                             return;
                         }
-                        self.hover = Some((column, row));
+                        let enabled = self.view.popup.is_none() && self.state.overlays.is_empty();
+                        let latest = enabled.then(|| self.latest_hit()).flatten();
+                        let map = HoverMap {
+                            enabled,
+                            latest,
+                            width: self.last_width,
+                            agents: &self.agent_hits,
+                            breadcrumb: self.breadcrumb_row,
+                            click_top: self.click_top,
+                            clicks: &self.click_rows,
+                        };
+                        if move_hover(&mut self.hover, position, &map) {
+                            self.dirty = true;
+                        }
+                        return;
                     }
                     Press::Down => {
                         self.hover = None;
@@ -2267,25 +2323,7 @@ impl Runtime {
         }
         self.select_map =
             crate::select::selectable(&screen, &prompt, Rect::new(0, 0, width, size.height));
-        let hover = if self.view.popup.is_none() && self.state.overlays.is_empty() {
-            self.hover.and_then(|position| {
-                self.latest_hit()
-                    .filter(|area| area.contains(position.into()))
-                    .map(Hover::Latest)
-                    .or_else(|| {
-                        hover_target(
-                            position,
-                            width,
-                            &self.agent_hits,
-                            self.breadcrumb_row,
-                            self.click_top,
-                            &self.click_rows,
-                        )
-                    })
-            })
-        } else {
-            None
-        };
+        let hover = self.current_hover();
         let map = &self.select_map;
         let selection = self.selection;
         let copy = std::mem::take(&mut self.copy_selection);
@@ -2578,6 +2616,21 @@ impl Runtime {
             height,
             self.theme,
         )
+    }
+
+    fn current_hover(&self) -> Option<Hover> {
+        let position = self.hover?;
+        let enabled = self.view.popup.is_none() && self.state.overlays.is_empty();
+        HoverMap {
+            enabled,
+            latest: enabled.then(|| self.latest_hit()).flatten(),
+            width: self.last_width,
+            agents: &self.agent_hits,
+            breadcrumb: self.breadcrumb_row,
+            click_top: self.click_top,
+            clicks: &self.click_rows,
+        }
+        .resolve(position)
     }
 
     fn latest_hit(&self) -> Option<Rect> {
@@ -3012,7 +3065,7 @@ fn spawn_input(tx: UnboundedSender<Input>) {
                 }
             };
             if idle {
-                std::thread::sleep(Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(2));
                 continue;
             }
             match ready {
@@ -3076,6 +3129,47 @@ enum Hover {
     Agent(u16),
     Action(u16),
     Latest(Rect),
+}
+
+struct HoverMap<'a> {
+    enabled: bool,
+    latest: Option<Rect>,
+    width: u16,
+    agents: &'a [(u16, String)],
+    breadcrumb: Option<u16>,
+    click_top: u16,
+    clicks: &'a [Option<transcript::Fold>],
+}
+
+impl HoverMap<'_> {
+    fn resolve(&self, position: (u16, u16)) -> Option<Hover> {
+        if !self.enabled {
+            return None;
+        }
+        self.latest
+            .filter(|area| area.contains(position.into()))
+            .map(Hover::Latest)
+            .or_else(|| {
+                hover_target(
+                    position,
+                    self.width,
+                    self.agents,
+                    self.breadcrumb,
+                    self.click_top,
+                    self.clicks,
+                )
+            })
+    }
+}
+
+fn move_hover(hover: &mut Option<(u16, u16)>, position: (u16, u16), map: &HoverMap<'_>) -> bool {
+    if *hover == Some(position) {
+        return false;
+    }
+    let before = (*hover).and_then(|pos| map.resolve(pos));
+    *hover = Some(position);
+    let after = map.resolve(position);
+    before != after
 }
 
 fn latest_hit(view: Option<layout::Viewport>, below: usize, theme: Theme) -> Option<Rect> {
@@ -3888,5 +3982,106 @@ mod mouse_tests {
             agent_hits(&panel, Some(0), None, Rect::new(0, 10, 80, 2), 10),
             vec![(10, "0".into()), (11, "1".into())]
         );
+    }
+
+    #[test]
+    fn mouse_move_skips_non_interactive_redraws_and_flags_target_transitions() {
+        let agents = vec![(2, "child".to_owned())];
+        let clicks = vec![
+            None,
+            Some(transcript::Fold::Call("tool_a".to_owned())),
+            Some(transcript::Fold::Call("tool_b".to_owned())),
+        ];
+        let latest_rect = Rect::new(30, 10, 12, 1);
+        let map = HoverMap {
+            enabled: true,
+            latest: Some(latest_rect),
+            width: 80,
+            agents: &agents,
+            breadcrumb: Some(4),
+            click_top: 6,
+            clicks: &clicks,
+        };
+        let mut hover = None;
+
+        // Moving across empty space (`None -> None`) triggers no redraw.
+        assert!(!move_hover(&mut hover, (1, 0), &map));
+        assert!(!move_hover(&mut hover, (2, 0), &map));
+        assert!(!move_hover(&mut hover, (10, 6), &map));
+        // Duplicate cell is a no-op.
+        assert!(!move_hover(&mut hover, (10, 6), &map));
+
+        // Entering an interactive row (`None -> Some(Action(7))`) triggers a redraw.
+        assert!(move_hover(&mut hover, (10, 7), &map));
+        // Moving within the same hovered row (`Action(7) -> Action(7)`) does not.
+        assert!(!move_hover(&mut hover, (25, 7), &map));
+
+        // Switching targets (`Action(7) -> Action(8) -> Agent(2) -> Latest`) triggers redraws.
+        assert!(move_hover(&mut hover, (25, 8), &map));
+        assert!(move_hover(&mut hover, (4, 2), &map));
+        assert!(!move_hover(&mut hover, (8, 2), &map));
+        assert!(move_hover(&mut hover, (32, 10), &map));
+        assert!(!move_hover(&mut hover, (38, 10), &map));
+
+        // Leaving an interactive target (`Latest -> None`) triggers a redraw.
+        assert!(move_hover(&mut hover, (0, 10), &map));
+        assert!(!move_hover(&mut hover, (5, 10), &map));
+
+        // When suppressed by a popup/overlay, all moves resolve to `None` and skip redraws.
+        let suppressed = HoverMap {
+            enabled: false,
+            ..map
+        };
+        assert_eq!(suppressed.resolve((10, 7)), None);
+        assert!(!move_hover(&mut hover, (10, 7), &suppressed));
+        assert!(!move_hover(&mut hover, (25, 8), &suppressed));
+    }
+
+    #[test]
+    fn take_queued_batches_up_to_cap_and_leaves_remaining_items()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        for i in 0..80usize {
+            tx.send(i)?;
+        }
+        let first = rx.try_recv()?;
+        let mut drained = vec![first];
+        let mut remaining = MAX_COALESCE_EXTRA;
+        while let Some(item) = take_queued(&mut rx, &mut remaining) {
+            drained.push(item);
+        }
+        assert_eq!(remaining, 0);
+        assert_eq!(drained.len(), MAX_COALESCE_EXTRA + 1);
+        assert_eq!(drained[0], 0);
+        assert_eq!(drained[MAX_COALESCE_EXTRA], MAX_COALESCE_EXTRA);
+
+        // Remaining 16 items stay queued for the next iteration; draining empties cleanly.
+        let mut remaining = MAX_COALESCE_EXTRA;
+        let mut second_batch = Vec::new();
+        while let Some(item) = take_queued(&mut rx, &mut remaining) {
+            second_batch.push(item);
+        }
+        assert_eq!(second_batch.len(), 16);
+        assert_eq!(second_batch[0], 64);
+        assert_eq!(second_batch[15], 79);
+        assert_eq!(remaining, MAX_COALESCE_EXTRA - 16);
+        assert!(take_queued(&mut rx, &mut remaining).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn interactive_input_distinguishes_hover_moves_from_real_interaction() {
+        assert!(!is_interactive_input(&Input::Mouse(Press::Move, 4, 5)));
+        assert!(is_interactive_input(&Input::Mouse(Press::Down, 4, 5)));
+        assert!(is_interactive_input(&Input::Mouse(Press::Drag, 4, 5)));
+        assert!(is_interactive_input(&Input::Mouse(Press::Up, 4, 5)));
+        assert!(is_interactive_input(&Input::Wheel(3, 4, 5)));
+        assert!(is_interactive_input(&Input::Key(KeyEvent::new(
+            event::KeyCode::Char('a'),
+            event::KeyModifiers::NONE
+        ))));
+        assert!(is_interactive_input(&Input::Paste("hi".to_owned())));
+        assert!(is_interactive_input(&Input::Resize));
+        assert!(is_interactive_input(&Input::Focus(true)));
     }
 }
