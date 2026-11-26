@@ -1792,7 +1792,13 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     client
         .connect_custom(None, "box", &base, Some("sk-box"))
         .await?;
-    assert!(h.tmp.path().join("cells/box/cell.toml").is_file());
+    assert!(!h.tmp.path().join("cells/box/cell.toml").exists());
+    let cfg_text = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
+    assert!(cfg_text.contains("[providers.box]"), "{cfg_text}");
+    assert!(
+        !cfg_text.contains("sk-box"),
+        "secret must never reach config.toml"
+    );
     assert_eq!(std::fs::read_to_string(creds.join("box"))?, "sk-box");
     assert_eq!(slugs().await?, ["keyed/m1", "ollama/m1", "box/m1"]);
     h.shutdown().await;
@@ -3130,6 +3136,282 @@ async fn a_posted_question_is_listed_answered_by_id_and_refused_when_late() -> T
     assert!(
         matches!(unknown, Some(plasma_protocol::Error::NotFound(_))),
         "{unknown:?}"
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_admin_api_creates_streams_updates_url_deletes_and_preserves_comments() -> Test {
+    use plasma_protocol::{ModelRef, ProviderAuthSpec, ProviderModelSpec, ProviderPatch};
+
+    let h = Harness::start(vec![]).await?;
+    let cfg_path = h.tmp.path().join("config.toml");
+    let seed =
+        "# user comment\nmodel = \"fake/m\" # inline comment\n\n[wording]\nregister = \"casual\"\n";
+    std::fs::write(&cfg_path, seed)?;
+
+    let bodies1 = Bodies::default();
+    let url1 = provider(vec![text(&["from server one"])], Arc::clone(&bodies1)).await?;
+    let bodies2 = Bodies::default();
+    let url2 = provider(vec![text(&["from server two"])], Arc::clone(&bodies2)).await?;
+
+    let created = h
+        .client
+        .create_provider(
+            None,
+            "gw",
+            &ProviderPatch {
+                wire: Some("openai-chat".into()),
+                base_url: Some(url1.clone()),
+                models: Some(vec![ProviderModelSpec {
+                    id: "m1".into(),
+                    efforts: Some(vec!["low".into(), "high".into()]),
+                    default: Some("low".into()),
+                    ..ProviderModelSpec::default()
+                }]),
+                ..ProviderPatch::default()
+            },
+        )
+        .await?;
+    assert_eq!(created.name, "gw");
+    assert_eq!(created.base_url, url1);
+    assert_eq!(created.source, "api");
+
+    // 409 on duplicate create.
+    let dup = h
+        .client
+        .create_provider(
+            None,
+            "gw",
+            &ProviderPatch {
+                wire: Some("openai-chat".into()),
+                base_url: Some(url1.clone()),
+                ..ProviderPatch::default()
+            },
+        )
+        .await
+        .err();
+    assert!(
+        matches!(dup, Some(plasma_protocol::Error::Conflict(_))),
+        "{dup:?}"
+    );
+
+    // Stream through the newly created provider without restarting.
+    let mut ev = h.events().await?;
+    let sid = h
+        .client
+        .create_session(&SessionCreateRequest {
+            location: Some(plasma_protocol::LocationRef {
+                directory: h.work.to_string_lossy().into_owned(),
+            }),
+            agent: None,
+            model: Some(ModelRef {
+                provider_id: "gw".into(),
+                id: "m1".into(),
+                variant: None,
+            }),
+        })
+        .await?
+        .id;
+    h.prompt(&sid, "p1", "hello one").await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    let reply1: String = seen
+        .iter()
+        .filter(|e| e.event_type == "session.text.delta")
+        .filter_map(|e| e.data["delta"].as_str())
+        .collect();
+    assert_eq!(reply1, "from server one");
+    assert_eq!(bodies1.lock().map_err(|_| "poisoned")?.len(), 1);
+
+    // Update base_url -> next request hits server 2.
+    let updated = h
+        .client
+        .update_provider(
+            None,
+            "gw",
+            &ProviderPatch {
+                base_url: Some(url2.clone()),
+                auth: Some(ProviderAuthSpec {
+                    env: "GW_UNUSED_KEY".into(),
+                    header: None,
+                }),
+                ..ProviderPatch::default()
+            },
+        )
+        .await?;
+    assert_eq!(updated.base_url, url2);
+    assert_eq!(updated.auth.kind, "key");
+    assert_eq!(updated.auth.env.as_deref(), Some("GW_UNUSED_KEY"));
+
+    // Clear auth back to none so server 2 streams without needing a key.
+    let updated2 = h
+        .client
+        .create_provider(
+            None,
+            "gw2",
+            &ProviderPatch {
+                wire: Some("openai-chat".into()),
+                base_url: Some(url2.clone()),
+                ..ProviderPatch::default()
+            },
+        )
+        .await?;
+    assert_eq!(updated2.base_url, url2);
+    h.client
+        .update_provider(
+            None,
+            "gw",
+            &ProviderPatch {
+                wire: Some("openai-chat".into()),
+                base_url: Some(url2.clone()),
+                ..ProviderPatch::default()
+            },
+        )
+        .await?;
+    // Save key for gw so streaming succeeds against server 2.
+    h.client.connect_key(None, "gw", "sk-gw-test").await?;
+    h.prompt(&sid, "p2", "hello two").await?;
+    let seen2 = until(&mut ev, "session.execution.succeeded").await?;
+    let reply2: String = seen2
+        .iter()
+        .filter(|e| e.event_type == "session.text.delta")
+        .filter_map(|e| e.data["delta"].as_str())
+        .collect();
+    assert_eq!(reply2, "from server two");
+    assert_eq!(bodies1.lock().map_err(|_| "poisoned")?.len(), 1);
+    assert_eq!(bodies2.lock().map_err(|_| "poisoned")?.len(), 1);
+
+    // 404 on updating a missing provider.
+    let missing_upd = h
+        .client
+        .update_provider(
+            None,
+            "does-not-exist",
+            &ProviderPatch {
+                base_url: Some(url2.clone()),
+                ..ProviderPatch::default()
+            },
+        )
+        .await
+        .err();
+    assert!(
+        matches!(missing_upd, Some(plasma_protocol::Error::NotFound(_))),
+        "{missing_upd:?}"
+    );
+
+    // Delete both custom providers and verify config.toml keeps comments and no secrets.
+    h.client.delete_provider(None, "gw").await?;
+    h.client.delete_provider(None, "gw2").await?;
+    let after_del = h.client.provider(None, "gw").await.err();
+    assert!(
+        matches!(after_del, Some(plasma_protocol::Error::NotFound(_))),
+        "{after_del:?}"
+    );
+    let del_again = h.client.delete_provider(None, "gw").await.err();
+    assert!(
+        matches!(del_again, Some(plasma_protocol::Error::NotFound(_))),
+        "{del_again:?}"
+    );
+
+    let cfg_text = std::fs::read_to_string(&cfg_path)?;
+    assert!(cfg_text.contains("# user comment"), "{cfg_text}");
+    assert!(cfg_text.contains("# inline comment"), "{cfg_text}");
+    assert!(cfg_text.contains("[wording]"), "{cfg_text}");
+    assert!(!cfg_text.contains("[providers.gw]"), "{cfg_text}");
+    assert!(!cfg_text.contains("sk-gw-test"), "{cfg_text}");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_admin_api_preset_delete_keeps_preset_and_rejects_secret_fields() -> Test {
+    use plasma_protocol::ProviderPatch;
+    use plasma_protocol::client::Backend;
+
+    let h = Harness::boot(
+        plasma_provider::builtins(),
+        None,
+        Default::default(),
+        Bodies::default(),
+        |_| {},
+    )
+    .await?;
+    let cfg_path = h.tmp.path().join("config.toml");
+    std::fs::write(&cfg_path, "# keep\nmodel = \"openai/gpt-5\"\n")?;
+
+    // Creating over a built-in preset returns 409.
+    let dup = h
+        .client
+        .create_provider(
+            None,
+            "openai",
+            &ProviderPatch {
+                wire: Some("openai-responses".into()),
+                base_url: Some("https://proxy.example/v1".into()),
+                ..ProviderPatch::default()
+            },
+        )
+        .await
+        .err();
+    assert!(
+        matches!(dup, Some(plasma_protocol::Error::Conflict(_))),
+        "{dup:?}"
+    );
+
+    // Reject secret fields at the boundary.
+    let bad_secret = h
+        .local
+        .call(
+            "provider.create",
+            &["secretbox"],
+            &[],
+            json!({
+                "wire": "openai-chat",
+                "base_url": "https://example.test/v1",
+                "key": "sk-nope"
+            }),
+        )
+        .await
+        .err();
+    assert!(
+        matches!(
+            bad_secret,
+            Some(plasma_protocol::Error::Rejected { status: 400, .. })
+        ),
+        "{bad_secret:?}"
+    );
+
+    // Updating a preset writes only the override; deleting removes only the override.
+    let over = h
+        .client
+        .update_provider(
+            None,
+            "openai",
+            &ProviderPatch {
+                base_url: Some("https://proxy.example/v1".into()),
+                ..ProviderPatch::default()
+            },
+        )
+        .await?;
+    assert_eq!(over.base_url, "https://proxy.example/v1");
+    assert_eq!(over.wire, "openai-responses");
+    assert_eq!(over.auth.env.as_deref(), Some("OPENAI_API_KEY"));
+    assert!(std::fs::read_to_string(&cfg_path)?.contains("[providers.openai]"));
+
+    h.client.delete_provider(None, "openai").await?;
+    let restored = h.client.provider(None, "openai").await?;
+    assert_eq!(restored.base_url, "https://api.openai.com/v1");
+    assert_eq!(restored.source, "preset");
+    let cfg_text = std::fs::read_to_string(&cfg_path)?;
+    assert!(cfg_text.contains("# keep"), "{cfg_text}");
+    assert!(!cfg_text.contains("[providers.openai]"), "{cfg_text}");
+
+    // Deleting a preset with no override returns 404.
+    let no_override = h.client.delete_provider(None, "openai").await.err();
+    assert!(
+        matches!(no_override, Some(plasma_protocol::Error::NotFound(_))),
+        "{no_override:?}"
     );
     h.shutdown().await;
     Ok(())

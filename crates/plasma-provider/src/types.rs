@@ -37,6 +37,17 @@ pub enum Style {
     Openai,
 }
 
+impl Style {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Openrouter => "openrouter",
+            Self::Deepseek => "deepseek",
+            Self::Openai => "openai",
+        }
+    }
+}
+
 /// Keep the newest `keep` tool results and clear older ones once `batch`
 /// more have accumulated. Results of `exclude` tools are never cleared.
 #[derive(Debug, Clone, PartialEq, Eq)]

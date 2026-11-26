@@ -55,6 +55,11 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `experimental.session.wait` |
 | `session.diff` |
 | `session.compact` |
+| `provider.list` |
+| `provider.get` |
+| `provider.create` |
+| `provider.update` |
+| `provider.delete` |
 | `integration.list` |
 | `integration.connect.key` |
 | `integration.custom.connect` |
@@ -83,7 +88,7 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `skill.settings.set` |
 | `compaction.settings.set` |
 
-Kept: 75 of 82 operations.
+Kept: 80 of 87 operations.
 
 ## Deferred HTTP operations
 
@@ -97,7 +102,7 @@ Kept: 75 of 82 operations.
 | `integration.command.connect` |
 | `integration.command.status` |
 
-Deferred: 7 of 82 operations.
+Deferred: 7 of 87 operations.
 
 ## Kept events
 

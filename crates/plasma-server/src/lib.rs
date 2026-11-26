@@ -5,6 +5,7 @@ mod events;
 mod login;
 mod mcp;
 mod mermaid;
+mod providers;
 mod skills;
 mod view;
 
@@ -46,6 +47,8 @@ struct App {
     opts: Opts,
     resources: Option<JoinHandle<()>>,
     login: Mutex<Option<login::Attempt>>,
+    provider_lock: Mutex<()>,
+    api_providers: Mutex<HashSet<String>>,
 }
 
 impl Local {
@@ -66,6 +69,8 @@ impl Local {
             opts,
             resources,
             login: Mutex::new(None),
+            provider_lock: Mutex::new(()),
+            api_providers: Mutex::new(HashSet::new()),
         }))
     }
 
@@ -290,6 +295,7 @@ async fn handle(app: &App, op: &str, p: &[&str], q: &Query<'_>, body: &Value) ->
         | "experimental.mcp.disconnect") => mcp::handle(app, o, p, &dir(), body).await,
         o @ ("command.list" | "skill.list" | "session.command" | "skill.settings.get"
         | "skill.settings.set") => skills::handle(app, o, p, &dir(), body).await,
+        o if o.starts_with("provider.") => providers::handle(app, o, p, &dir(), body).await,
         o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
         "session.list" => {
             let asc = asc(q)?;
@@ -1112,6 +1118,7 @@ mod tests {
             include_str!("aclp.rs"),
             include_str!("login.rs"),
             include_str!("mcp.rs"),
+            include_str!("providers.rs"),
             include_str!("skills.rs"),
         ]
         .concat();

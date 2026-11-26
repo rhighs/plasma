@@ -8,9 +8,10 @@ use crate::types::{
     FormAnswer, FormInfo, GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse,
     LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
     McpServer, MermaidDiagram, MermaidRequest, MessagePage, ModelInfo, ModelRef, ModelSelection,
-    ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest, ReferenceInfo,
-    RetryResponse, ServerInfo, SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo, VcsResponse,
+    ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest, ProviderInfo,
+    ProviderPatch, ReferenceInfo, RetryResponse, ServerInfo, SessionExport, SessionInfo,
+    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus,
+    VcsInfo, VcsResponse,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -974,6 +975,78 @@ operation!(
     QUERY_LOCATION,
     &[]
 );
+const PROVIDER_REQUIRED: &[&str] = &[
+    "name",
+    "wire",
+    "base_url",
+    "source",
+    "auth",
+    "style",
+    "discovery",
+    "models",
+    "has_credential",
+];
+
+operation!(
+    PROVIDER_LIST,
+    "provider.list",
+    Get,
+    "/api/provider",
+    Json,
+    200,
+    SchemaCheck::PropertyItems("data", "Provider.Info"),
+    PROVIDER_REQUIRED,
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    PROVIDER_GET,
+    "provider.get",
+    Get,
+    "/api/provider/{providerID}",
+    Json,
+    200,
+    SchemaCheck::PropertyRef("data", "Provider.Info"),
+    PROVIDER_REQUIRED,
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    PROVIDER_CREATE,
+    "provider.create",
+    Post,
+    "/api/provider/{providerID}",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Provider.Info"),
+    PROVIDER_REQUIRED,
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    PROVIDER_UPDATE,
+    "provider.update",
+    Patch,
+    "/api/provider/{providerID}",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Provider.Info"),
+    PROVIDER_REQUIRED,
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    PROVIDER_DELETE,
+    "provider.delete",
+    Delete,
+    "/api/provider/{providerID}",
+    Empty,
+    204,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
 operation!(
     INTEGRATION_LIST,
     "integration.list",
@@ -1192,6 +1265,11 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &MCP_IMPORT_RUN,
     &MCP_CONNECT,
     &MCP_DISCONNECT,
+    &PROVIDER_LIST,
+    &PROVIDER_GET,
+    &PROVIDER_CREATE,
+    &PROVIDER_UPDATE,
+    &PROVIDER_DELETE,
     &INTEGRATION_LIST,
     &INTEGRATION_KEY,
     &INTEGRATION_CUSTOM,
@@ -1931,6 +2009,82 @@ impl Client {
                 &params,
                 location_query(location),
                 Some(&KeyBody { key }),
+            )
+            .await?;
+        drop(response);
+        Ok(())
+    }
+
+    /// `GET /api/provider`: configured and built-in providers.
+    pub async fn providers(&self, location: Option<&LocationQuery>) -> Result<Vec<ProviderInfo>> {
+        self.get::<LocationList<ProviderInfo>>(&PROVIDER_LIST, &[], location_query(location))
+            .await
+            .map(|list| list.data)
+    }
+
+    /// `GET /api/provider/:providerID`.
+    pub async fn provider(
+        &self,
+        location: Option<&LocationQuery>,
+        provider: &str,
+    ) -> Result<ProviderInfo> {
+        let params = [provider];
+        self.get::<DataEnvelope<ProviderInfo>>(&PROVIDER_GET, &params, location_query(location))
+            .await
+            .map(|envelope| envelope.data)
+    }
+
+    /// `POST /api/provider/:providerID`: create a provider in user `config.toml` and hot-add it.
+    pub async fn create_provider(
+        &self,
+        location: Option<&LocationQuery>,
+        provider: &str,
+        body: &ProviderPatch,
+    ) -> Result<ProviderInfo> {
+        let params = [provider];
+        let response = self
+            .send(
+                &PROVIDER_CREATE,
+                &params,
+                location_query(location),
+                Some(body),
+            )
+            .await?;
+        decode_json::<DataEnvelope<ProviderInfo>>(response).map(|envelope| envelope.data)
+    }
+
+    /// `PATCH /api/provider/:providerID`: update a provider (or override a built-in preset).
+    pub async fn update_provider(
+        &self,
+        location: Option<&LocationQuery>,
+        provider: &str,
+        body: &ProviderPatch,
+    ) -> Result<ProviderInfo> {
+        let params = [provider];
+        let response = self
+            .send(
+                &PROVIDER_UPDATE,
+                &params,
+                location_query(location),
+                Some(body),
+            )
+            .await?;
+        decode_json::<DataEnvelope<ProviderInfo>>(response).map(|envelope| envelope.data)
+    }
+
+    /// `DELETE /api/provider/:providerID`: remove a provider or a built-in preset override.
+    pub async fn delete_provider(
+        &self,
+        location: Option<&LocationQuery>,
+        provider: &str,
+    ) -> Result<()> {
+        let params = [provider];
+        let response = self
+            .send(
+                &PROVIDER_DELETE,
+                &params,
+                location_query(location),
+                Option::<&()>::None,
             )
             .await?;
         drop(response);

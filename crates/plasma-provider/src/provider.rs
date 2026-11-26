@@ -543,6 +543,20 @@ pub struct Patch {
 pub type Patches = BTreeMap<String, Patch>;
 
 impl Patch {
+    /// Overlays every set field of `over` on top of `self`.
+    #[must_use]
+    pub fn merge(&self, over: &Self) -> Self {
+        Self {
+            wire: over.wire.or(self.wire),
+            base_url: over.base_url.clone().or_else(|| self.base_url.clone()),
+            auth: over.auth.clone().or_else(|| self.auth.clone()),
+            headers: over.headers.clone().or_else(|| self.headers.clone()),
+            models: over.models.clone().or_else(|| self.models.clone()),
+            style: over.style.or(self.style),
+            discovery: over.discovery.or(self.discovery),
+        }
+    }
+
     /// Applies this table on top of the preset of the same name, field by
     /// field. A new name needs the fields a preset would supply: `wire` and
     /// `base_url`.

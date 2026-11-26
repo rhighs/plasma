@@ -99,14 +99,7 @@ pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) ->
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|k| !k.is_empty());
-            let provider =
-                plasma_provider::install(&app.opts.providers, integration, base_url, key.is_some())
-                    .map_err(|e| bad(&e.to_string()))?;
-            if let Some(key) = key {
-                plasma_provider::save_key(app.k.cred_dir(), integration, key)
-                    .map_err(|e| ApiErr(500, e.to_string()))?;
-            }
-            app.k.put_provider(provider);
+            crate::providers::upsert_custom(app, integration, base_url, key)?;
             Ok(Value::Null)
         }
         "integration.oauth.connect" => connect(app, integration, body),

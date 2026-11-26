@@ -481,15 +481,80 @@ impl Kernel {
         &self.inner.cfg.cred_dir
     }
 
-    /// Adds a provider, replacing one of the same name, for the next request.
+    /// Adds a provider, replacing one of the same name, for the next request,
+    /// clears stale discovery data, and triggers background discovery.
     pub fn put_provider(&self, provider: plasma_provider::Provider) {
+        let dir = self.discovery_dir();
+        {
+            let mut providers = self
+                .inner
+                .providers
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(prev) = providers.iter().find(|c| c.name == provider.name) {
+                plasma_provider::forget(&dir, prev);
+            }
+            plasma_provider::forget(&dir, &provider);
+            providers.retain(|c| c.name != provider.name);
+            providers.push(provider.clone());
+        }
+        self.spawn_discover(provider);
+    }
+
+    /// Removes a provider by name for subsequent requests and drops its cached
+    /// discovery data. Returns `true` if a provider was removed.
+    pub fn remove_provider(&self, name: &str) -> bool {
+        let dir = self.discovery_dir();
         let mut providers = self
             .inner
             .providers
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        providers.retain(|c| c.name != provider.name);
-        providers.push(provider);
+        let Some(pos) = providers.iter().position(|c| c.name == name) else {
+            return false;
+        };
+        let old = providers.remove(pos);
+        plasma_provider::forget(&dir, &old);
+        true
+    }
+
+    /// Drops cached discovery data for `name` and reruns discovery in the
+    /// background when discovery is enabled.
+    pub fn discover_provider(&self, name: &str) {
+        let provider = self
+            .inner
+            .providers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|c| c.name == name)
+            .cloned();
+        if let Some(provider) = provider {
+            plasma_provider::forget(&self.discovery_dir(), &provider);
+            self.spawn_discover(provider);
+        }
+    }
+
+    fn spawn_discover(&self, provider: plasma_provider::Provider) {
+        if self.inner.cfg.discover
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            let (http, cred, dir) = (
+                self.inner.http.clone(),
+                self.inner.cfg.cred_dir.clone(),
+                self.discovery_dir(),
+            );
+            rt.spawn(async move {
+                let Ok(key) = plasma_provider::key(&http, &provider, &cred).await else {
+                    return;
+                };
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    plasma_provider::discover(&http, &provider, key.as_ref(), Some(&dir)),
+                )
+                .await;
+            });
+        }
     }
 
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
