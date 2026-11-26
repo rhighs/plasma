@@ -739,7 +739,6 @@ fn goal_details_wrap_the_text_and_pause_reason_at_every_tier() -> Test {
 #[test]
 fn the_settings_cursor_skips_titles() -> Test {
     let mut state = fixture::ready();
-    state.unsupported = plasma_tui_core::Unsupported(&[]);
     update(
         &mut state,
         Msg::PushOverlay {

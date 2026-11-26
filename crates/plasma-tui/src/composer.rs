@@ -129,8 +129,7 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
             && let Some(gap) = bytes.iter().position(u8::is_ascii_whitespace)
             && gap < cursor
             && bytes[gap] == b' '
-            && let Some(spec) = commands::find(&text[1..gap])
-            && commands::available(state.unsupported, spec.name)
+            && commands::find(&text[1..gap]).is_some()
         {
             let start = gap + 1;
             let query = &text[start..cursor];
@@ -154,7 +153,7 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     }
     let chars: Vec<char> = text.chars().collect();
     let cursor = editor.cursor().min(chars.len());
-    if let Some((start, query)) = arg_trigger(state, &chars, cursor) {
+    if let Some((start, query)) = arg_trigger(&chars, cursor) {
         return Some((PopupKind::Arg, start, cursor, query));
     }
     // The trigger is the first character of the token under the cursor, so a
@@ -181,7 +180,7 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
 
 /// The argument being typed after a leading `/<command> `: where it starts and
 /// its text. `None` unless the command has candidates.
-fn arg_trigger(state: &AppState, chars: &[char], cursor: usize) -> Option<(usize, String)> {
+fn arg_trigger(chars: &[char], cursor: usize) -> Option<(usize, String)> {
     if chars.first() != Some(&'/') {
         return None;
     }
@@ -190,10 +189,7 @@ fn arg_trigger(state: &AppState, chars: &[char], cursor: usize) -> Option<(usize
         return None;
     }
     let name: String = chars[1..gap].iter().collect();
-    let spec = commands::find(&name)?;
-    if !commands::available(state.unsupported, spec.name) {
-        return None;
-    }
+    commands::find(&name)?;
     let start = gap + 1;
     let query: String = chars[start..cursor].iter().collect();
     (!query.contains('\n') && !query.starts_with(['/', '@'])).then_some((start, query))
@@ -223,9 +219,7 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
         .iter()
         .filter(|command| commands::find(&command.name).is_none())
         .map(Slash::Server);
-    let builtin = commands::completed(query)
-        .filter(|spec| commands::available(state.unsupported, spec.name))
-        .map(Slash::Builtin);
+    let builtin = commands::completed(query).map(Slash::Builtin);
     let matched = fuzzy::filter(server.chain(builtin).collect(), query, Slash::name);
     let modes = if matched.iter().any(|c| matches!(c, Slash::Builtin(..))) {
         state.modes()
@@ -451,8 +445,7 @@ fn known_command(state: &AppState, name: &str) -> bool {
         .items
         .iter()
         .any(|command| command.name == name)
-        || commands::find(name)
-            .is_some_and(|spec| commands::available(state.unsupported, spec.name))
+        || commands::find(name).is_some()
 }
 
 fn command_ranges(state: &AppState, chars: &[char]) -> Vec<(usize, usize)> {

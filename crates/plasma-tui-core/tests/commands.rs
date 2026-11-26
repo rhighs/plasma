@@ -6,7 +6,7 @@ mod common;
 use common::{Test, model, ready, session_info, submitted};
 use plasma_protocol::{ModelRef, SessionInfo};
 use plasma_tui_core::{
-    AppState, BlockKind, COMMANDS, Effect, Msg, Overlay, RowKind, Unsupported, help_rows, update,
+    AppState, BlockKind, COMMANDS, Effect, Msg, Overlay, RowKind, help_rows, update,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -26,9 +26,7 @@ fn notices(state: &AppState) -> Vec<String> {
 /// A state whose server answers every operation, to reach the flows the
 /// unsupported list hides.
 fn full() -> AppState {
-    let mut state = ready();
-    state.unsupported = Unsupported(&[]);
-    state
+    ready()
 }
 
 fn last_notice(state: &AppState) -> String {
@@ -495,7 +493,6 @@ fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
 #[test]
 fn session_commands_without_a_session_say_so() {
     let mut state = AppState {
-        unsupported: Unsupported(&[]),
         ..AppState::default()
     };
     for name in ["/compact", "/diff", "/goal status"] {
@@ -510,21 +507,6 @@ fn session_commands_without_a_session_say_so() {
             state.notice
         );
     }
-}
-
-#[test]
-fn a_command_the_server_cannot_answer_is_hidden_and_refused() {
-    let mut state = ready();
-    state.unsupported = Unsupported(&[plasma_protocol::client::SESSION_COMPACT.id]);
-    assert!(submitted(&mut state, "/compact").is_empty());
-    assert_eq!(
-        last_notice(&state),
-        "/compact is not available in this build"
-    );
-    let rows = plasma_tui_core::overlay::command_rows(&state);
-    assert!(!rows.iter().any(|row| row.id == "compact"));
-    assert!(rows.iter().any(|row| row.id == "diff"));
-    assert!(!help_rows(&state).iter().any(|row| row.id == "compact"));
 }
 
 #[test]
@@ -622,7 +604,6 @@ fn the_skills_overlay_shows_hints_and_plugins_and_leaves_out_model_only_skills()
 #[test]
 fn a_model_only_skill_is_not_a_slash_command_and_a_namespaced_one_is() -> Test {
     let mut state = full();
-    state.unsupported = plasma_tui_core::Unsupported(&[]);
     submitted(&mut state, "/skills");
     update(
         &mut state,

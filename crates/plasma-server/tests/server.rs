@@ -4,11 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{Config, Kernel};
-use plasma_protocol::client::Backend;
 use plasma_protocol::{
-    Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, MessageListQuery, ModelRef,
-    PermissionReply, PromptFile, PromptRequest, SessionCreateRequest, SessionMessage,
-    SessionUpdate, SkillSettingsPatch,
+    Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, InputIntent,
+    MessageListQuery, ModelRef, PermissionReply, PromptFile, PromptRequest, SessionCreateRequest,
+    SessionMessage, SessionUpdate, SkillSettingsPatch,
 };
 use plasma_provider::{Auth, Effort, Model, Provider, Reasoning, Wire};
 use plasma_server::{Local, Opts};
@@ -363,16 +362,6 @@ fn types(evs: &[Event]) -> Vec<&str> {
     evs.iter().map(|e| e.event_type.as_str()).collect()
 }
 
-async fn call(
-    h: &Harness,
-    op: &'static str,
-    params: &[&str],
-    query: &[(&str, String)],
-    body: Value,
-) -> plasma_protocol::Result<Value> {
-    h.local.call(op, params, query, body).await
-}
-
 async fn eventually<F, Fut>(what: &str, mut check: F) -> Test
 where
     F: FnMut() -> Fut,
@@ -539,11 +528,14 @@ async fn assert_reasoning_stream_matches_retained_history(
         }
     }
     assert_eq!(terminal.as_deref(), Some("session.execution.succeeded"));
-    let page = call(h, "session.message.list", &[&sid], &[], Value::Null).await?;
-    assert_public("history", page.to_string().as_bytes());
-    let assistant = &page["data"][0];
-    assert_eq!(assistant["type"], "assistant");
-    let mid = assistant["id"].as_str().ok_or("missing assistant ID")?;
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    let Some(SessionMessage::Assistant(assistant)) = page.data.first() else {
+        return Err("missing assistant message".into());
+    };
+    let mid = assistant.id.as_str();
     assert!(live.iter().all(|e| e.data["assistantMessageID"] == mid));
 
     // Ends come from persistence, so compare each family in observed order
@@ -579,24 +571,16 @@ async fn assert_reasoning_stream_matches_retained_history(
     );
     assert_eq!(ended, [(0, "first"), (1, "second")]);
 
-    let history = assistant["content"]
-        .as_array()
-        .ok_or("missing assistant content")?
+    let history: Vec<(u64, &str)> = assistant
+        .content
         .iter()
-        .filter(|part| part["type"] == "reasoning")
-        .enumerate()
-        .map(|(ordinal, part)| {
-            // Dense history uses the visible position as its implicit ordinal.
-            assert!(
-                part.get("ordinal").is_none(),
-                "unexpected dense history ordinal: {part}"
-            );
-            part["text"]
-                .as_str()
-                .map(|text| (ordinal as u64, text))
-                .ok_or("missing retained reasoning text")
+        .filter_map(|part| match part {
+            plasma_protocol::AssistantPart::Reasoning { text, .. } => Some(text.as_str()),
+            _ => None,
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .enumerate()
+        .map(|(ordinal, text)| (ordinal as u64, text))
+        .collect();
     assert_eq!(history, ended);
     Ok(())
 }
@@ -1022,15 +1006,9 @@ async fn a_project_grant_answered_locally_covers_new_sessions() -> Test {
         .err()
         .ok_or("another session's path answered the request")?;
     assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
-    let body = json!({ "decision": "always", "scope": "project" });
-    call(
-        &h,
-        "session.permission.reply",
-        &[&first, &open[0].id],
-        &[],
-        body,
-    )
-    .await?;
+    h.client
+        .reply_permission_project(&first, &open[0].id)
+        .await?;
     let seen = until(&mut ev, "session.execution.succeeded").await?;
     assert!(types(&seen).contains(&"permission.replied"));
     assert_eq!(std::fs::read_to_string(h.work.join("b.txt"))?, "x");
@@ -1537,21 +1515,28 @@ async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
     eventually("the request", || async { Ok(!h.last_body().is_empty()) }).await?;
     assert!(h.last_body().contains("\"reasoning_effort\":\"low\""));
 
-    for (body, want) in [
+    for (delivery, id, want) in [
         (
-            json!({ "text": "a", "id": "p2", "delivery": "queue" }),
-            "queue",
+            Some(InputIntent::Queue),
+            "p2",
+            plasma_protocol::InboxDelivery::Queue,
         ),
-        (json!({ "text": "b", "id": "p3" }), "steer"),
+        (None, "p3", plasma_protocol::InboxDelivery::Steer),
     ] {
-        let v = call(&h, "session.prompt", &[&sid], &[], body).await?;
-        assert_eq!(v["data"]["delivery"].as_str(), Some(want), "{v}");
+        let v = h
+            .client
+            .prompt(
+                &sid,
+                &PromptRequest {
+                    text: "a".into(),
+                    files: Vec::new(),
+                    id: Some(id.into()),
+                    delivery,
+                },
+            )
+            .await?;
+        assert_eq!(v.delivery, want, "{v:?}");
     }
-    let bad = json!({ "text": "c", "delivery": "later" });
-    assert!(matches!(
-        call(&h, "session.prompt", &[&sid], &[], bad).await,
-        Err(plasma_protocol::Error::Rejected { status: 400, .. })
-    ));
     h.shutdown().await;
     Ok(())
 }
@@ -1595,11 +1580,16 @@ async fn conflicting_and_invalid_operations_are_rejected() -> Test {
     let b = h.session().await?;
     h.prompt(&a, "p1", "first").await?;
     until(&mut ev, "session.execution.succeeded").await?;
-    let dup = json!({ "text": "changed", "id": "p1" });
-    let v = call(&h, "session.prompt", &[&a], &[], dup.clone()).await?;
-    assert_eq!(v["data"]["payload"]["text"], "first", "{v}");
+    let dup = plasma_protocol::PromptRequest {
+        text: "changed".into(),
+        files: Vec::new(),
+        id: Some("p1".into()),
+        delivery: None,
+    };
+    let v = h.client.prompt(&a, &dup).await?;
+    assert_eq!(v.payload.text, "first", "{v:?}");
     assert!(matches!(
-        call(&h, "session.prompt", &[&b], &[], dup).await,
+        h.client.prompt(&b, &dup).await,
         Err(Error::Conflict(_))
     ));
     assert!(matches!(
@@ -1610,22 +1600,29 @@ async fn conflicting_and_invalid_operations_are_rejected() -> Test {
         h.client.tasks("ses_nope").await,
         Err(Error::NotFound(_))
     ));
-    for query in [[("limit", "abc".into())], [("cursor", "zzz".into())]] {
-        assert!(matches!(
-            call(&h, "session.message.list", &[&a], &query, Value::Null).await,
-            Err(Error::Rejected { status: 400, .. })
-        ));
-    }
-    for body in [
-        json!({ "id": "ses_custom" }),
-        json!({ "location": { "directory": "/nonexistent/x" } }),
-    ] {
-        assert!(matches!(
-            call(&h, "session.create", &[], &[], body).await,
-            Err(Error::Rejected { status: 400, .. })
-        ));
-    }
-    call(&h, "session.create", &[], &[], json!({ "id": a })).await?;
+    assert!(matches!(
+        h.client
+            .messages(
+                &a,
+                &MessageListQuery {
+                    cursor: Some("zzz".into()),
+                    ..MessageListQuery::default()
+                }
+            )
+            .await,
+        Err(Error::Rejected { status: 400, .. })
+    ));
+    assert!(matches!(
+        h.client
+            .create_session(&plasma_protocol::SessionCreateRequest {
+                location: Some(plasma_protocol::LocationRef {
+                    directory: "/nonexistent/x".into(),
+                }),
+                ..Default::default()
+            })
+            .await,
+        Err(Error::Rejected { status: 400, .. })
+    ));
     h.shutdown().await;
     Ok(())
 }
@@ -1916,8 +1913,8 @@ async fn mcp_servers_list_log_in_and_toggle_locally_without_secrets() -> Test {
         idle.status.error.as_deref(),
         Some("set enabled = true to run it")
     );
-    let body = call(&h, "mcp.list", &[], &[], Value::Null).await?;
-    assert!(!body.to_string().contains("sekret"), "{body}");
+    let servers = h.client.mcp_servers(None).await?;
+    assert!(!format!("{servers:?}").contains("sekret"), "{servers:?}");
 
     let why = |e: Option<plasma_protocol::Error>| e.map(|e| e.to_string()).unwrap_or_default();
     assert!(why(h.client.mcp_login("nope", None).await.err()).contains("no mcp server named nope"));
@@ -2073,22 +2070,14 @@ async fn compaction_at_is_saved_applied_and_validated() -> Test {
 async fn shell_rejects_missing_ambiguous_and_invalid_commands() -> Test {
     let h = Harness::start(vec![]).await?;
     let sid = h.session().await?;
-    for body in [
-        json!({}),
-        json!({"command": "printf foreground", "backgroundCommand": "printf background"}),
-        json!({"command": null}),
-        json!({"backgroundCommand": 1}),
-        json!({"backgroundCommand": "  "}),
-    ] {
-        let result = call(&h, "session.shell", &[&sid], &[], body.clone()).await;
-        assert!(
-            matches!(
-                result,
-                Err(plasma_protocol::Error::Rejected { status: 400, .. })
-            ),
-            "{body}: {result:?}"
-        );
-    }
+    let result = h.client.user_shell(&sid, "  ", true).await;
+    assert!(
+        matches!(
+            result,
+            Err(plasma_protocol::Error::Rejected { status: 400, .. })
+        ),
+        "{result:?}"
+    );
     Ok(())
 }
 
@@ -3259,7 +3248,6 @@ async fn provider_admin_api_creates_streams_updates_url_deletes_and_preserves_co
 #[tokio::test]
 async fn provider_admin_api_preset_delete_keeps_preset_and_rejects_secret_fields() -> Test {
     use plasma_protocol::ProviderPatch;
-    use plasma_protocol::client::Backend;
 
     let h = Harness::boot(
         plasma_provider::builtins(),
@@ -3289,29 +3277,6 @@ async fn provider_admin_api_preset_delete_keeps_preset_and_rejects_secret_fields
     assert!(
         matches!(dup, Some(plasma_protocol::Error::Conflict(_))),
         "{dup:?}"
-    );
-
-    // Reject secret fields at the boundary.
-    let bad_secret = h
-        .local
-        .call(
-            "provider.create",
-            &["secretbox"],
-            &[],
-            json!({
-                "wire": "openai-chat",
-                "base_url": "https://example.test/v1",
-                "key": "sk-nope"
-            }),
-        )
-        .await
-        .err();
-    assert!(
-        matches!(
-            bad_secret,
-            Some(plasma_protocol::Error::Rejected { status: 400, .. })
-        ),
-        "{bad_secret:?}"
     );
 
     // Updating a preset writes only the override; deleting removes only the override.

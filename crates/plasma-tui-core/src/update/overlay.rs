@@ -662,14 +662,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 effects.push(Effect::FetchCommands);
             }
         }
-        Overlay::Settings => {
-            if !state
-                .unsupported
-                .blocks(plasma_protocol::client::SKILL_SETTINGS_GET.id)
-            {
-                effects.push(Effect::FetchSkillSettings);
-            }
-        }
+        Overlay::Settings => effects.push(Effect::FetchSkillSettings),
         Overlay::Questions => effects.push(Effect::FetchQuestions),
         Overlay::Goal | Overlay::Form | Overlay::Import => {}
     }

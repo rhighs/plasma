@@ -394,32 +394,37 @@ fn synchronized_frame_flushes_once_and_unchanged_frame_writes_nothing() -> std::
 #[cfg(unix)]
 #[tokio::test]
 async fn foreground_tui_child() -> Test {
-    use plasma_protocol::client::Backend;
-    use plasma_protocol::{Client, Error, Event, EventClient};
+    use plasma_protocol::client::{Backend, BoxFuture, PromptRequest, SessionCreateRequest};
+    use plasma_protocol::{Client, Error, Event, EventClient, InboxUser, SessionInfo};
     use plasma_tui::wiring::LaunchArgs;
     use serde_json::Value;
-    use std::future::Future;
     use std::path::PathBuf;
-    use std::pin::Pin;
 
     let Some(record) = std::env::var_os("PLASMA_TEST_PROMPT_RECORD") else {
         return Ok(());
     };
     struct LocalBackend(PathBuf);
     impl Backend for LocalBackend {
-        fn call<'a>(
+        fn create_session<'a>(
             &'a self,
-            operation: &'static str,
-            _: &'a [&str],
-            _: &'a [(&str, String)],
-            _: Value,
-        ) -> Pin<Box<dyn Future<Output = plasma_protocol::Result<Value>> + Send + 'a>> {
+            _: &'a SessionCreateRequest,
+        ) -> BoxFuture<'a, plasma_protocol::Result<SessionInfo>> {
             Box::pin(async move {
-                if matches!(operation, "session.create" | "session.prompt") {
-                    std::fs::write(&self.0, operation)
-                        .map_err(|error| Error::Retryable(error.to_string()))?;
-                }
-                Err(Error::NotFound(operation.into()))
+                std::fs::write(&self.0, "session.create")
+                    .map_err(|error| Error::Retryable(error.to_string()))?;
+                Err(Error::NotFound("session.create".into()))
+            })
+        }
+
+        fn prompt<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a PromptRequest,
+        ) -> BoxFuture<'a, plasma_protocol::Result<InboxUser>> {
+            Box::pin(async move {
+                std::fs::write(&self.0, "session.prompt")
+                    .map_err(|error| Error::Retryable(error.to_string()))?;
+                Err(Error::NotFound("session.prompt".into()))
             })
         }
     }

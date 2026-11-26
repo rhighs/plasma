@@ -67,27 +67,6 @@ fn is_event(value: &str) -> bool {
 }
 
 #[test]
-fn every_operation_is_classified() {
-    let kept = section("## Kept HTTP operations");
-    let deferred = section("## Deferred HTTP operations");
-    let classified: BTreeSet<&str> = kept.iter().chain(deferred.iter()).copied().collect();
-    assert_eq!(
-        classified.len(),
-        kept.len() + deferred.len(),
-        "an operation appears in both the kept and deferred tables"
-    );
-
-    let exported: BTreeSet<&str> = plasma_protocol::client::OPERATIONS
-        .iter()
-        .map(|operation| operation.id)
-        .collect();
-    assert_eq!(
-        classified, exported,
-        "the manifest and the protocol operation table disagree"
-    );
-}
-
-#[test]
 fn every_command_is_classified() {
     let kept = section("## Kept TUI commands");
     let deferred = section("## Deferred TUI commands");
@@ -148,16 +127,10 @@ fn every_reducer_event_is_kept() {
 
 #[test]
 fn the_stated_counts_match_the_tables() {
-    let ops = plasma_protocol::client::OPERATIONS.len();
-    let kept = section("## Kept HTTP operations").len();
-    let deferred = section("## Deferred HTTP operations").len();
     let events = section("## Kept events").len();
     let kept_cmds = section("## Kept TUI commands").len();
     let deferred_cmds = section("## Deferred TUI commands").len();
-    assert_eq!(kept + deferred, ops);
     for line in [
-        format!("Kept: {kept} of {ops} operations."),
-        format!("Deferred: {deferred} of {ops} operations."),
         format!("Kept: {events} events."),
         format!("Kept: {kept_cmds} fixed commands."),
         format!("Deferred: {deferred_cmds} commands."),

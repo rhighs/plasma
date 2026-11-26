@@ -15,9 +15,7 @@ fn theme() -> Theme {
 }
 
 fn ready() -> AppState {
-    let mut state = fixture::ready();
-    state.unsupported = plasma_tui_core::Unsupported(&[]);
-    state
+    fixture::ready()
 }
 
 fn line_text(line: &ratatui::text::Line<'_>) -> String {

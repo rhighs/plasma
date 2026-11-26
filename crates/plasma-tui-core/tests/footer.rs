@@ -240,7 +240,6 @@ fn session_reads_do_not_replace_newer_goal_events() -> Test {
 #[test]
 fn failed_optimistic_goal_edit_allows_an_equal_time_reload() -> Test {
     let mut state = ready();
-    state.unsupported = plasma_tui_core::Unsupported(&[]);
     goal_event(
         &mut state,
         "ses_1",

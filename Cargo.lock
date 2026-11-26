@@ -1892,6 +1892,7 @@ dependencies = [
  "plasma-store",
  "plasma-tools",
  "reqwest",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

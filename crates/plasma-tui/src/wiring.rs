@@ -1,11 +1,10 @@
 //! Launch options and the I/O edge that executes core effects.
 
 use plasma_protocol::client::{
-    ACLP_LIST, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_IMPORT_LIST, MCP_LIST,
-    MessageListQuery, Order, PromptFile, PromptRequest, SKILL_LIST, SessionCreateRequest,
-    SessionListQuery, SessionUpdate,
+    Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptRequest,
+    SessionCreateRequest, SessionListQuery, SessionUpdate,
 };
-use plasma_protocol::{AttemptStatus, LocationQuery, supported};
+use plasma_protocol::{AttemptStatus, LocationQuery};
 use plasma_tui_core::{CatalogPart, Effect, Msg};
 
 pub(crate) const VERSION: &str = env!("PLASMA_VERSION");
@@ -119,8 +118,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 error: error.to_string(),
             },
         },
-        // A catalogue the server does not serve loads empty, without a read.
-        Effect::FetchCommands if !supported(COMMAND_LIST.id) => Msg::CommandsLoaded(Vec::new()),
         Effect::FetchCommands => match client.commands(location).await {
             Ok(commands) => Msg::CommandsLoaded(commands),
             Err(error) => Msg::CatalogFailed {
@@ -392,12 +389,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .map_err(|error| error.to_string()),
             session_id,
         },
-        Effect::FetchSkills if !supported(SKILL_LIST.id) => Msg::SkillsLoaded(Vec::new()),
         Effect::FetchSkills => client.skills(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Skills, error),
             Msg::SkillsLoaded,
         ),
-        Effect::FetchMcp if !supported(MCP_LIST.id) => Msg::McpLoaded(Vec::new()),
         Effect::FetchMcp => client.mcp_servers(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Mcp, error),
             Msg::McpLoaded,
@@ -422,7 +417,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| failed(error.to_string()),
             |s| Msg::CompactionAtSaved(s.at),
         ),
-        Effect::FetchAclp if !supported(ACLP_LIST.id) => Msg::AclpLoaded(Vec::new()),
         Effect::FetchAclp => client.aclp(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Aclp, error),
             Msg::AclpLoaded,
@@ -438,9 +432,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .map_err(|error| error.to_string());
             Msg::AclpTested { name, result }
         }
-        Effect::FetchIntegrations if !supported(INTEGRATION_LIST.id) => {
-            Msg::IntegrationsLoaded(Vec::new())
-        }
         Effect::FetchIntegrations => client.integrations(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Integrations, error),
             Msg::IntegrationsLoaded,
@@ -451,9 +442,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             },
             Msg::McpConfigLoaded,
         ),
-        Effect::FetchMcpCandidates if !supported(MCP_IMPORT_LIST.id) => {
-            Msg::McpCandidates(Vec::new())
-        }
         Effect::FetchMcpCandidates => client
             .mcp_candidates(location)
             .await
@@ -673,14 +661,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         ),
         Effect::FetchStatus => match client.server_info().await {
             Ok(info) => {
-                let servers = if supported(MCP_LIST.id) {
-                    client
-                        .mcp_servers(location)
-                        .await
-                        .map_err(|error| error.to_string())
-                } else {
-                    Err("not available in this build".to_string())
-                };
+                let servers = client
+                    .mcp_servers(location)
+                    .await
+                    .map_err(|error| error.to_string());
                 Msg::Notice {
                     text: plasma_tui_core::report::status(
                         &info,

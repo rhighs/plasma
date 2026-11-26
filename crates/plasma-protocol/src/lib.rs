@@ -9,12 +9,8 @@ pub mod tool_metadata;
 pub mod types;
 
 pub use client::{
-    Client, MessageListQuery, Method, OPERATIONS, OperationSpec, Order, PromptRequest, SchemaCheck,
-    SessionListQuery,
-};
-pub use client::{
-    CommandRequest, PromptFile, PromptMention, ResponseKind, SessionCreateRequest, SessionUpdate,
-    SyntheticRequest, UNSUPPORTED, supported,
+    Backend, BoxFuture, Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptMention,
+    PromptRequest, SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest,
 };
 pub use error::{Error, Result};
 pub use events::EventClient;

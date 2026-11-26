@@ -738,7 +738,6 @@ pub fn command_rows(state: &AppState) -> Vec<Row> {
         .collect();
     rows.extend(
         commands::discoverable()
-            .filter(|spec| commands::available(state.unsupported, spec.name))
             .map(|spec| Row::new(spec.name, format!("/{}", spec.name)).detail(spec.description)),
     );
     rows
@@ -761,9 +760,7 @@ pub fn help_rows(state: &AppState) -> Vec<Row> {
     let mut rows = Vec::new();
     for group in Group::ALL {
         rows.push(header(group.label()));
-        for spec in commands::discoverable()
-            .filter(|spec| spec.group == group && commands::available(state.unsupported, spec.name))
-        {
+        for spec in commands::discoverable().filter(|spec| spec.group == group) {
             let usage = if spec.args.is_empty() {
                 format!("/{}", spec.name)
             } else {

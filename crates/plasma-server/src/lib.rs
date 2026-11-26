@@ -9,21 +9,34 @@ mod skills;
 mod view;
 
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply};
-use plasma_protocol::{Client, EventClient, client::Backend};
+use plasma_protocol::client::{
+    Backend, BoxFuture, CommandRequest, MessageListQuery, PromptFile, PromptRequest,
+    SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest,
+};
+use plasma_protocol::{
+    AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, Client, CommandInfo,
+    CompactionSettings, ConfigEntry, ContextBreakdown, Error as ProtocolError, EventClient,
+    FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo,
+    InterruptResponse, LocationInfo, LocationList, LocationQuery, McpCandidate, McpConfig,
+    McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
+    ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest,
+    ProviderInfo, ProviderPatch, RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo,
+    SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
+};
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 const ATTACHMENT_CAP: u64 = 256 * 1024;
+const MAX_PAGE: usize = 1000;
 
 #[derive(Debug, Clone)]
 pub struct Opts {
@@ -81,22 +94,6 @@ impl Local {
     }
 }
 
-impl Backend for Local {
-    fn call<'a>(
-        &'a self,
-        operation: &'static str,
-        params: &'a [&str],
-        query: &'a [(&str, String)],
-        body: Value,
-    ) -> Pin<Box<dyn Future<Output = plasma_protocol::Result<Value>> + Send + 'a>> {
-        Box::pin(async move {
-            handle(&self.0, operation, params, &Query(query), &body)
-                .await
-                .map_err(Into::into)
-        })
-    }
-}
-
 impl Drop for App {
     fn drop(&mut self) {
         if let Some(resources) = &self.resources {
@@ -107,7 +104,7 @@ impl Drop for App {
 
 struct ApiErr(u16, String);
 
-impl From<ApiErr> for plasma_protocol::Error {
+impl From<ApiErr> for ProtocolError {
     fn from(ApiErr(status, message): ApiErr) -> Self {
         match status {
             404 => Self::NotFound(message),
@@ -148,98 +145,836 @@ fn missing(msg: &str) -> ApiErr {
 
 type Res = Result<Value, ApiErr>;
 
-async fn handle(app: &App, op: &str, p: &[&str], q: &Query<'_>, body: &Value) -> Res {
-    let dir = || {
-        q.get("location[directory]")
-            .unwrap_or(&app.opts.dir)
-            .to_owned()
-    };
-    let sid = || p.first().copied().unwrap_or("");
-    match op {
-        "server.info" => Ok(json!({
-            "version": app.opts.version,
-            "pid": std::process::id(),
-            "urls": [],
-            "paths": { "tmp": std::env::temp_dir() },
-        })),
-        "model.selection.get" => {
-            let (revision, model) = app.k.model_selection()?;
-            Ok(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
-        }
-        "model.selection.set" => {
-            let update: plasma_protocol::ModelSelectionUpdate =
-                serde_json::from_value(body.clone()).map_err(|e| bad(&e.to_string()))?;
+fn dir_of(app: &App, location: Option<&LocationQuery>) -> String {
+    location
+        .and_then(LocationQuery::get)
+        .unwrap_or(&app.opts.dir)
+        .to_owned()
+}
+
+fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ProtocolError> {
+    serde_json::from_value(value)
+        .map_err(|e| ProtocolError::Malformed(format!("invalid local result: {e}")))
+}
+
+fn decode_data<T: DeserializeOwned>(mut value: Value) -> Result<T, ProtocolError> {
+    if let Some(data) = value.as_object_mut().and_then(|m| m.remove("data")) {
+        return decode(data);
+    }
+    decode(value)
+}
+
+fn model_ref_slug(m: &ModelRef) -> String {
+    match &m.variant {
+        Some(v) => format!("{}/{}#{v}", m.provider_id, m.id),
+        None => format!("{}/{}", m.provider_id, m.id),
+    }
+}
+
+impl Backend for Local {
+    fn server_info(&self) -> BoxFuture<'_, plasma_protocol::Result<ServerInfo>> {
+        Box::pin(async move {
+            Ok(ServerInfo {
+                version: self.0.opts.version.clone(),
+                pid: std::process::id(),
+                urls: Vec::new(),
+                paths: plasma_protocol::ServerPaths {
+                    tmp: std::env::temp_dir().to_string_lossy().into_owned(),
+                },
+            })
+        })
+    }
+
+    fn model_selection(&self) -> BoxFuture<'_, plasma_protocol::Result<ModelSelection>> {
+        Box::pin(async move {
+            let (revision, model) = self.0.k.model_selection().map_err(ApiErr::from)?;
+            decode(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
+        })
+    }
+
+    fn select_model<'a>(
+        &'a self,
+        update: &'a ModelSelectionUpdate,
+    ) -> BoxFuture<'a, plasma_protocol::Result<ModelSelection>> {
+        Box::pin(async move {
             if update.model.is_none() && update.effort.is_none() {
-                return Err(bad("a model or effort is required"));
+                return Err(bad("a model or effort is required").into());
             }
-            let model = body.get("model").and_then(view::model_slug);
-            let (revision, model) = app
+            let model = update.model.as_ref().map(model_ref_slug);
+            let (revision, model) = self
+                .0
                 .k
                 .select_model_for(
                     update.session_id.as_deref(),
                     model.as_deref(),
                     update.effort.as_deref(),
                 )
-                .await?;
-            Ok(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
-        }
-        "config.get" => Ok(json!([{
-            "type": "document",
-            "path": app.opts.config,
-            "info": {
-                "model": app.opts.model,
-                "compaction": match app.k.compaction_buffer() {
-                    plasma_kernel::Buffer::Tokens(n) => json!({ "buffer": n }),
-                    plasma_kernel::Buffer::Percent(p) => json!({ "buffer_percent": p }),
-                    plasma_kernel::Buffer::At(p) => json!({ "at": p }),
+                .await
+                .map_err(ApiErr::from)?;
+            decode(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
+        })
+    }
+
+    fn config<'a>(
+        &'a self,
+        _location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<ConfigEntry>>> {
+        Box::pin(async move {
+            let compaction = match self.0.k.compaction_buffer() {
+                plasma_kernel::Buffer::Tokens(n) => json!({ "buffer": n }),
+                plasma_kernel::Buffer::Percent(p) => json!({ "buffer_percent": p }),
+                plasma_kernel::Buffer::At(p) => json!({ "at": p }),
+            };
+            decode(json!([{
+                "type": "document",
+                "path": self.0.opts.config,
+                "info": {
+                    "model": self.0.opts.model,
+                    "compaction": compaction,
                 },
-            },
-        }])),
-        "compaction.settings.set" => {
-            let at = body
-                .get("at")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| bad("at is required"))?;
-            let b =
-                plasma_kernel::Buffer::at(&format!("{at}%")).map_err(|e| bad(&e.to_string()))?;
-            if let Some(file) = &app.opts.config {
-                plasma_kernel::skills::persist(file, "compaction", "at", &format!("\"{at}%\""))
-                    .map_err(|e| ApiErr(500, e))?;
+            }]))
+        })
+    }
+
+    fn location<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<LocationInfo>> {
+        Box::pin(async move { decode(view::location(&dir_of(&self.0, location))) })
+    }
+
+    fn vcs<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<VcsInfo>> {
+        Box::pin(async move {
+            let d = dir_of(&self.0, location);
+            let current = git(&d, &["rev-parse", "--abbrev-ref", "HEAD"])
+                .await
+                .map(|s| s.trim().to_owned());
+            Ok(VcsInfo {
+                provider: Some("git".to_owned()),
+                branch: plasma_protocol::VcsBranch {
+                    current,
+                    default: None,
+                },
+            })
+        })
+    }
+
+    fn reload_location(&self) -> BoxFuture<'_, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            let d = self.0.opts.dir.clone();
+            for c in self.0.k.providers() {
+                plasma_provider::forget(&self.0.k.discovery_dir(), &c);
             }
-            app.k.set_compaction_buffer(b);
-            Ok(json!({ "data": { "at": at } }))
-        }
-        "location.get" => Ok(view::location(&dir())),
-        "location.reload" => {
-            for c in app.k.providers() {
-                plasma_provider::forget(&app.k.discovery_dir(), &c);
+            aclp::reload(&self.0, &d)?;
+            mcp::reload(&self.0, &d).await?;
+            Ok(())
+        })
+    }
+
+    fn sessions<'a>(
+        &'a self,
+        query: &'a SessionListQuery,
+    ) -> BoxFuture<'a, plasma_protocol::Result<SessionPage>> {
+        Box::pin(async move {
+            let asc = matches!(query.order, Some(plasma_protocol::Order::Asc));
+            let limit = query.limit.map(|n| n as usize);
+            let archived = query.archived;
+            let tree = query.tree;
+            let value = self
+                .0
+                .blocking(move |r| {
+                    let mut all = r.sessions()?.val;
+                    all.retain(|s| tree || s.parent_id.is_none());
+                    all.retain(|s| archived || !is_archived(s));
+                    all.sort_by_key(|s| std::cmp::Reverse(s.updated));
+                    if asc {
+                        all.reverse();
+                    }
+                    let limit = limit.unwrap_or(all.len());
+                    let mut resumed = HashMap::new();
+                    if tree {
+                        for task in plasma_kernel::attached_tasks(r)? {
+                            resumed.insert(task.session_id, task.parent_id);
+                        }
+                    }
+                    let data: Vec<Value> = if tree {
+                        let by_id: HashMap<_, _> = all.iter().map(|s| (s.id.as_str(), s)).collect();
+                        let mut include = HashSet::new();
+                        for session in all.iter().take(limit) {
+                            let mut next = Some(session);
+                            while let Some(s) = next {
+                                if !include.insert(s.id.as_str()) {
+                                    break;
+                                }
+                                next = resumed
+                                    .get(&s.id)
+                                    .or(s.parent_id.as_ref())
+                                    .and_then(|id| by_id.get(id.as_str()).copied());
+                            }
+                        }
+                        all.iter()
+                            .filter(|s| include.contains(s.id.as_str()))
+                            .collect::<Vec<_>>()
+                    } else {
+                        all.iter().take(limit).collect()
+                    }
+                    .into_iter()
+                    .map(|s| {
+                        let mut row = view::session(
+                            s,
+                            &view::totals(&r.aggregate_of(&s.id, &view::USAGE_KINDS)?),
+                        );
+                        if let Some(parent) = resumed.get(&s.id) {
+                            row["resumedParentID"] = json!(parent);
+                        }
+                        Ok(row)
+                    })
+                    .collect::<Result<_, ApiErr>>()?;
+                    Ok(json!({ "data": data, "cursor": {} }))
+                })
+                .await?;
+            decode(value)
+        })
+    }
+
+    fn create_session<'a>(
+        &'a self,
+        request: &'a SessionCreateRequest,
+    ) -> BoxFuture<'a, plasma_protocol::Result<SessionInfo>> {
+        Box::pin(async move {
+            let directory = request
+                .location
+                .as_ref()
+                .map(|l| l.directory.clone())
+                .unwrap_or_else(|| self.0.opts.dir.clone());
+            if !Path::new(&directory).is_absolute() || !Path::new(&directory).is_dir() {
+                return Err(bad(&format!("{directory} is not an absolute directory")).into());
             }
-            aclp::reload(app, &dir())?;
-            mcp::reload(app, &dir()).await?;
-            Ok(Value::Null)
-        }
-        "vcs.get" => Ok(json!({ "data": {
-            "provider": "git",
-            "branch": { "current": git(&dir(), &["rev-parse", "--abbrev-ref", "HEAD"]).await.map(|s| s.trim().to_owned()) },
-        }})),
-        "vcs.status" => {
-            Ok(json!({ "location": { "directory": dir() }, "data": vcs_status(&dir()).await }))
-        }
-        "fs.find" => {
-            let d = dir();
-            let query = q.get("query").unwrap_or("").to_owned();
-            let limit = limit(q)?.unwrap_or(50);
-            let root = d.clone();
-            let data = find(root.into(), query, limit, plasma_tools::home()).await;
-            Ok(json!({ "location": { "directory": d }, "data": data }))
-        }
-        "model.list" => {
-            Ok(json!({ "location": { "directory": dir() }, "data": models(app).await }))
-        }
-        "agent.list" => {
-            let data: Vec<Value> = app
+            let id = self
+                .0
                 .k
-                .agent_defs(Path::new(&dir()))
+                .create(NewSession {
+                    directory,
+                    model: request.model.as_ref().map(model_ref_slug),
+                    agent: request.agent.clone(),
+                    ..NewSession::default()
+                })
+                .await
+                .map_err(ApiErr::from)?;
+            decode(self.0.info(&id).await?)
+        })
+    }
+
+    fn active_sessions(&self) -> BoxFuture<'_, plasma_protocol::Result<Vec<String>>> {
+        Box::pin(async move {
+            let active = self
+                .0
+                .blocking(|r| {
+                    Ok(r.sessions()?
+                        .val
+                        .into_iter()
+                        .filter(|s| s.status == "running")
+                        .map(|s| s.id)
+                        .collect::<Vec<_>>())
+                })
+                .await?;
+            Ok(active)
+        })
+    }
+
+    fn session<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<SessionInfo>> {
+        Box::pin(async move { decode(self.0.info(session_id).await?) })
+    }
+
+    fn messages<'a>(
+        &'a self,
+        session_id: &'a str,
+        query: &'a MessageListQuery,
+    ) -> BoxFuture<'a, plasma_protocol::Result<MessagePage>> {
+        Box::pin(async move {
+            let asc = matches!(query.order, Some(plasma_protocol::Order::Asc));
+            let limit = query.limit.unwrap_or(100) as usize;
+            if limit == 0 {
+                return Err(bad("limit must be at least 1").into());
+            }
+            let limit = limit.min(MAX_PAGE);
+            let cursor = query.cursor.clone();
+            let sid = session_id.to_owned();
+            let value = self
+                .0
+                .blocking(move |r| {
+                    need(r, &sid)?;
+                    let snapshot = r.message_page(&sid, asc, cursor.as_deref(), limit)?;
+                    let mut page = snapshot.val.ok_or_else(|| {
+                        bad(&format!(
+                            "unknown cursor {}",
+                            cursor.as_deref().unwrap_or_default()
+                        ))
+                    })?;
+                    view::hydrate_reasoning_ordinals(r, &mut page.messages, snapshot.at)?;
+                    let mut data = view::messages(&page.messages, &page.events);
+                    if asc {
+                        data.reverse();
+                    }
+                    Ok(json!({ "data": data, "cursor": { "next": page.next } }))
+                })
+                .await?;
+            decode(value)
+        })
+    }
+
+    fn prompt<'a>(
+        &'a self,
+        session_id: &'a str,
+        request: &'a PromptRequest,
+    ) -> BoxFuture<'a, plasma_protocol::Result<InboxUser>> {
+        Box::pin(async move {
+            let rid = request.id.clone().unwrap_or_else(|| id("inbox"));
+            if request.id.is_some() {
+                let suffix = format!(":{rid}");
+                let owner = self
+                    .0
+                    .blocking(move |r| Ok(r.owner("prompt:", &suffix)?))
+                    .await?;
+                if owner.as_deref().is_some_and(|o| o != session_id) {
+                    return Err(
+                        ApiErr(409, format!("prompt id {rid} belongs to another session")).into(),
+                    );
+                }
+            }
+            let steer = !matches!(request.delivery, Some(plasma_protocol::InputIntent::Queue));
+            let files = attachments(&request.files).await?;
+            let adm = self
+                .0
+                .k
+                .prompt_files(session_id, &rid, &request.text, files, steer)
+                .await
+                .map_err(ApiErr::from)?;
+            let (text, created) = if adm == Admission::Duplicate {
+                self.0.queued(session_id, &rid).await?
+            } else {
+                (request.text.clone(), events::now())
+            };
+            decode(json!({
+                "id": rid,
+                "sessionID": session_id,
+                "time": { "created": created },
+                "type": "user",
+                "payload": { "text": text },
+                "delivery": if adm == Admission::Started || steer { "steer" } else { "queue" },
+            }))
+        })
+    }
+
+    fn command<'a>(
+        &'a self,
+        session_id: &'a str,
+        request: &'a CommandRequest,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            skills::run_command(&self.0, session_id, &request.name, &request.text).await?;
+            Ok(())
+        })
+    }
+
+    fn shell<'a>(
+        &'a self,
+        session_id: &'a str,
+        command: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        self.user_shell(session_id, command, false)
+    }
+
+    fn user_shell<'a>(
+        &'a self,
+        session_id: &'a str,
+        command: &'a str,
+        background: bool,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            if command.trim().is_empty() {
+                return Err(bad("command must be a nonempty string").into());
+            }
+            self.0
+                .k
+                .user_shell(session_id, command, background)
+                .await
+                .map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn switch_model<'a>(
+        &'a self,
+        session_id: &'a str,
+        model: &'a ModelRef,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            let m = model_ref_slug(model);
+            self.0
+                .k
+                .set_model(session_id, &m)
+                .await
+                .map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn input<'a>(
+        &'a self,
+        session_id: &'a str,
+        request_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Option<InputReceipt>>> {
+        Box::pin(async move {
+            let session = session_id.to_owned();
+            let request = request_id.to_owned();
+            let val = self
+                .0
+                .blocking(move |r| {
+                    need(r, &session)?;
+                    serde_json::to_value(r.input(&session, &request)?.val)
+                        .map_err(|e| ApiErr(500, e.to_string()))
+                })
+                .await?;
+            decode(val)
+        })
+    }
+
+    fn interrupt<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<InterruptResponse>> {
+        Box::pin(async move {
+            self.0.session(session_id).await?;
+            Ok(InterruptResponse {
+                interrupted: self.0.k.interrupt(session_id),
+            })
+        })
+    }
+
+    fn permissions<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<PermissionRequest>>> {
+        Box::pin(async move {
+            decode(Value::Array(
+                self.0.requests(session_id, "permission").await?,
+            ))
+        })
+    }
+
+    fn reply_permission<'a>(
+        &'a self,
+        session_id: &'a str,
+        request_id: &'a str,
+        reply: PermissionReply,
+        message: Option<&'a str>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            if self.0.request(session_id, request_id).await?.is_none() {
+                return Err(
+                    missing(&format!("request {request_id} is not open in {session_id}")).into(),
+                );
+            }
+            let r = match reply {
+                PermissionReply::Always => {
+                    reply_or_missing(
+                        self.0
+                            .k
+                            .grant(request_id, false)
+                            .await
+                            .map_err(ApiErr::from)?,
+                        request_id,
+                    )?;
+                    return Ok(());
+                }
+                PermissionReply::Once => Reply::Allow,
+                PermissionReply::Reject => Reply::Deny(message.map(str::to_owned)),
+            };
+            reply_or_missing(self.0.k.reply(request_id, r), request_id)?;
+            Ok(())
+        })
+    }
+
+    fn reply_permission_project<'a>(
+        &'a self,
+        session_id: &'a str,
+        request_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            if self.0.request(session_id, request_id).await?.is_none() {
+                return Err(
+                    missing(&format!("request {request_id} is not open in {session_id}")).into(),
+                );
+            }
+            reply_or_missing(
+                self.0
+                    .k
+                    .grant(request_id, true)
+                    .await
+                    .map_err(ApiErr::from)?,
+                request_id,
+            )?;
+            Ok(())
+        })
+    }
+
+    fn forms<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<FormInfo>>> {
+        Box::pin(
+            async move { decode(Value::Array(self.0.requests(session_id, "question").await?)) },
+        )
+    }
+
+    fn reply_form<'a>(
+        &'a self,
+        session_id: &'a str,
+        form_id: &'a str,
+        answer: FormAnswer,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            let asked = self.0.k.question(form_id).await.map_err(ApiErr::from)?;
+            if asked.question.session_id != session_id {
+                return Err(missing(&format!("no open form {form_id}")).into());
+            }
+            let ans = serde_json::to_value(answer).unwrap_or(Value::Null);
+            self.0
+                .k
+                .answer_question(form_id, &ans)
+                .await
+                .map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn cancel_form<'a>(
+        &'a self,
+        session_id: &'a str,
+        form_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            let asked = self.0.k.question(form_id).await.map_err(ApiErr::from)?;
+            if asked.question.session_id != session_id {
+                return Err(missing(&format!("no open form {form_id}")).into());
+            }
+            self.0
+                .k
+                .dismiss_question(form_id)
+                .await
+                .map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn questions(&self) -> BoxFuture<'_, plasma_protocol::Result<Vec<FormInfo>>> {
+        Box::pin(async move {
+            let data: Vec<Value> = self
+                .0
+                .k
+                .questions()
+                .await
+                .map_err(ApiErr::from)?
+                .iter()
+                .map(view::question)
+                .collect();
+            decode(Value::Array(data))
+        })
+    }
+
+    fn reply_question<'a>(
+        &'a self,
+        question_id: &'a str,
+        answer: FormAnswer,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            let ans = serde_json::to_value(answer).unwrap_or(Value::Null);
+            self.0
+                .k
+                .answer_question(question_id, &ans)
+                .await
+                .map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn cancel_question<'a>(
+        &'a self,
+        question_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            self.0
+                .k
+                .dismiss_question(question_id)
+                .await
+                .map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn commands<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<CommandInfo>>> {
+        Box::pin(async move { Ok(skills::commands(&self.0, &dir_of(&self.0, location)).await) })
+    }
+
+    fn models<'a>(
+        &'a self,
+        _location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<ModelInfo>>> {
+        Box::pin(async move { decode(Value::Array(models(&self.0).await)) })
+    }
+
+    fn aclp<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<AclpInfo>>> {
+        Box::pin(async move {
+            decode_data(
+                aclp::handle(
+                    &self.0,
+                    "aclp.server.list",
+                    &[],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn aclp_set<'a>(
+        &'a self,
+        name: &'a str,
+        enabled: bool,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<AclpInfo>> {
+        Box::pin(async move {
+            decode_data(
+                aclp::handle(
+                    &self.0,
+                    if enabled {
+                        "aclp.server.enable"
+                    } else {
+                        "aclp.server.disable"
+                    },
+                    &[name],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn aclp_test<'a>(
+        &'a self,
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<AclpProbe>> {
+        Box::pin(async move {
+            decode_data(
+                aclp::handle(
+                    &self.0,
+                    "aclp.server.test",
+                    &[name],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn aclp_add<'a>(
+        &'a self,
+        draft: &'a AclpDraft,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<AclpInfo>> {
+        Box::pin(async move {
+            let body = serde_json::to_value(draft).unwrap_or(Value::Null);
+            decode_data(
+                aclp::handle(
+                    &self.0,
+                    "aclp.server.add",
+                    &[],
+                    &dir_of(&self.0, location),
+                    &body,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn aclp_remove<'a>(
+        &'a self,
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            aclp::handle(
+                &self.0,
+                "aclp.server.remove",
+                &[name],
+                &dir_of(&self.0, location),
+                &Value::Null,
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn mcp_config<'a>(
+        &'a self,
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<McpConfig>> {
+        Box::pin(async move {
+            decode_data(
+                mcp::handle(
+                    &self.0,
+                    "mcp.server.get",
+                    &[name],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn mcp_set<'a>(
+        &'a self,
+        name: &'a str,
+        draft: &'a McpDraft,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<McpSaved>> {
+        Box::pin(async move {
+            let body = serde_json::to_value(draft).unwrap_or(Value::Null);
+            decode_data(
+                mcp::handle(
+                    &self.0,
+                    "mcp.server.set",
+                    &[name],
+                    &dir_of(&self.0, location),
+                    &body,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn mcp_remove<'a>(
+        &'a self,
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            mcp::handle(
+                &self.0,
+                "mcp.server.remove",
+                &[name],
+                &dir_of(&self.0, location),
+                &Value::Null,
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn mcp_login<'a>(
+        &'a self,
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<McpLogin>> {
+        Box::pin(async move {
+            decode_data(
+                mcp::handle(
+                    &self.0,
+                    "mcp.server.login",
+                    &[name],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn mcp_logout<'a>(
+        &'a self,
+        name: &'a str,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            mcp::handle(
+                &self.0,
+                "mcp.server.logout",
+                &[name],
+                &dir_of(&self.0, location),
+                &Value::Null,
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn mcp_candidates<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpCandidate>>> {
+        Box::pin(async move {
+            decode_data(
+                mcp::handle(
+                    &self.0,
+                    "mcp.import.list",
+                    &[],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn mcp_import<'a>(
+        &'a self,
+        ids: &'a [String],
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpImported>>> {
+        Box::pin(async move {
+            let body = json!({ "ids": ids });
+            decode_data(
+                mcp::handle(
+                    &self.0,
+                    "mcp.import.run",
+                    &[],
+                    &dir_of(&self.0, location),
+                    &body,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn agents<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<AgentInfo>>> {
+        Box::pin(async move {
+            let d = dir_of(&self.0, location);
+            let data: Vec<Value> = self
+                .0
+                .k
+                .agent_defs(Path::new(&d))
                 .into_iter()
                 .map(|d| {
                     json!({
@@ -251,12 +986,19 @@ async fn handle(app: &App, op: &str, p: &[&str], q: &Query<'_>, body: &Value) ->
                     })
                 })
                 .collect();
-            Ok(json!({ "location": { "directory": dir() }, "data": data }))
-        }
-        "task.list" => {
-            app.session(sid()).await?;
-            let tasks = app.k.tasks(sid()).await?;
-            let data = app
+            decode(Value::Array(data))
+        })
+    }
+
+    fn tasks<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<TaskInfo>>> {
+        Box::pin(async move {
+            self.0.session(session_id).await?;
+            let tasks = self.0.k.tasks(session_id).await.map_err(ApiErr::from)?;
+            let data = self
+                .0
                 .blocking(move |r| {
                     tasks
                         .iter()
@@ -264,404 +1006,507 @@ async fn handle(app: &App, op: &str, p: &[&str], q: &Query<'_>, body: &Value) ->
                         .collect::<Result<Vec<_>, _>>()
                 })
                 .await?;
-            Ok(json!({ "data": data }))
-        }
-        "task.get" => app.task(app.find_task(sid()).await?).await,
-        "task.cancel" => {
-            let t = app.find_task(sid()).await?;
-            app.k.cancel_task(&t.id);
-            app.task(t).await
-        }
-        "task.restart" => app.task(app.k.restart_task(sid()).await?).await,
-        o if !plasma_protocol::supported(o) => {
-            Err(missing(&format!("{o} is not available in this build")))
-        }
-        o if o.starts_with("aclp.") => aclp::handle(app, o, p, &dir(), body).await,
-        o @ ("mcp.list"
-        | "mcp.server.get"
-        | "mcp.server.set"
-        | "mcp.server.remove"
-        | "mcp.server.login"
-        | "mcp.server.logout"
-        | "mcp.import.list"
-        | "mcp.import.run"
-        | "experimental.mcp.connect"
-        | "experimental.mcp.disconnect") => mcp::handle(app, o, p, &dir(), body).await,
-        o @ ("command.list" | "skill.list" | "session.command" | "skill.settings.get"
-        | "skill.settings.set") => skills::handle(app, o, p, &dir(), body).await,
-        o if o.starts_with("provider.") => providers::handle(app, o, p, &dir(), body).await,
-        o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
-        "session.list" => {
-            let asc = asc(q)?;
-            let limit = limit(q)?;
-            let archived = q.get("archived") == Some("true");
-            let tree = q.get("tree") == Some("true");
-            app.blocking(move |r| {
-                let mut all = r.sessions()?.val;
-                all.retain(|s| tree || s.parent_id.is_none());
-                all.retain(|s| archived || !is_archived(s));
-                all.sort_by_key(|s| std::cmp::Reverse(s.updated));
-                if asc {
-                    all.reverse();
-                }
-                let limit = limit.unwrap_or(all.len());
-                let mut resumed = HashMap::new();
-                if tree {
-                    for task in plasma_kernel::attached_tasks(r)? {
-                        resumed.insert(task.session_id, task.parent_id);
-                    }
-                }
-                let data: Vec<Value> = if tree {
-                    let by_id: HashMap<_, _> = all.iter().map(|s| (s.id.as_str(), s)).collect();
-                    let mut include = HashSet::new();
-                    for session in all.iter().take(limit) {
-                        let mut next = Some(session);
-                        while let Some(s) = next {
-                            if !include.insert(s.id.as_str()) {
-                                break;
-                            }
-                            next = resumed
-                                .get(&s.id)
-                                .or(s.parent_id.as_ref())
-                                .and_then(|id| by_id.get(id.as_str()).copied());
-                        }
-                    }
-                    all.iter()
-                        .filter(|s| include.contains(s.id.as_str()))
-                        .collect::<Vec<_>>()
-                } else {
-                    all.iter().take(limit).collect()
-                }
-                .into_iter()
-                .map(|s| {
-                    let mut row = view::session(
-                        s,
-                        &view::totals(&r.aggregate_of(&s.id, &view::USAGE_KINDS)?),
-                    );
-                    if let Some(parent) = resumed.get(&s.id) {
-                        row["resumedParentID"] = json!(parent);
-                    }
-                    Ok(row)
-                })
-                .collect::<Result<_, ApiErr>>()?;
-                Ok(json!({ "data": data, "cursor": {} }))
-            })
-            .await
-        }
-        "session.active" => {
-            let running: serde_json::Map<String, Value> = app
-                .blocking(|r| Ok(r.sessions()?.val))
-                .await?
-                .into_iter()
-                .filter(|s| s.status == "running")
-                .map(|s| (s.id, json!({})))
-                .collect();
-            Ok(json!({ "data": running }))
-        }
-        "session.create" => {
-            if let Some(id) = body.get("id").and_then(Value::as_str) {
-                return match app.info(id).await {
-                    Ok(v) => Ok(json!({ "data": v })),
-                    Err(_) => Err(bad(
-                        "session ids are assigned by the server; an id may only name an existing session",
-                    )),
-                };
+            decode(Value::Array(data))
+        })
+    }
+
+    fn task<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<TaskInfo>> {
+        Box::pin(async move {
+            let t = self.0.find_task(task_id).await?;
+            decode(self.0.task(t).await?)
+        })
+    }
+
+    fn cancel_task<'a>(
+        &'a self,
+        task_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<TaskInfo>> {
+        Box::pin(async move {
+            let t = self.0.find_task(task_id).await?;
+            self.0.k.cancel_task(&t.id);
+            decode(self.0.task(t).await?)
+        })
+    }
+
+    fn restart_task<'a>(
+        &'a self,
+        task_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<TaskInfo>> {
+        Box::pin(async move {
+            let t = self.0.k.restart_task(task_id).await.map_err(ApiErr::from)?;
+            decode(self.0.task(t).await?)
+        })
+    }
+
+    fn find_files<'a>(
+        &'a self,
+        query: &'a str,
+        limit: u32,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<LocationList<FileEntry>>> {
+        Box::pin(async move {
+            let d = dir_of(&self.0, location);
+            let data = find(
+                d.clone().into(),
+                query.to_owned(),
+                limit as usize,
+                plasma_tools::home(),
+            )
+            .await;
+            decode(json!({ "location": { "directory": d }, "data": data }))
+        })
+    }
+
+    fn vcs_status<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<VcsFileStatus>>> {
+        Box::pin(async move { decode(Value::Array(vcs_status(&dir_of(&self.0, location)).await)) })
+    }
+
+    fn update_session<'a>(
+        &'a self,
+        session_id: &'a str,
+        update: &'a SessionUpdate,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            if let Some(t) = &update.title {
+                self.0
+                    .k
+                    .set_title(session_id, t)
+                    .await
+                    .map_err(ApiErr::from)?;
             }
-            let directory = body
-                .pointer("/location/directory")
-                .and_then(Value::as_str)
-                .map_or_else(dir, str::to_owned);
-            if !Path::new(&directory).is_absolute() || !Path::new(&directory).is_dir() {
-                return Err(bad(&format!("{directory} is not an absolute directory")));
+            if let Some(m) = update.metadata.as_ref().filter(|m| m.is_object()) {
+                self.0
+                    .k
+                    .set_metadata(session_id, m.clone())
+                    .await
+                    .map_err(ApiErr::from)?;
             }
-            let id = app
+            Ok(())
+        })
+    }
+
+    fn move_session<'a>(
+        &'a self,
+        session_id: &'a str,
+        directory: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            self.0
                 .k
-                .create(NewSession {
-                    directory,
-                    model: body.get("model").and_then(view::model_slug),
-                    agent: body.get("agent").and_then(Value::as_str).map(str::to_owned),
-                    ..NewSession::default()
-                })
-                .await?;
-            Ok(json!({ "data": app.info(&id).await? }))
-        }
-        "session.get" => Ok(json!({ "data": app.info(sid()).await? })),
-        "session.contextBreakdown" => Ok(json!({ "data": app.k.context(sid()).await? })),
-        "session.tools" => Ok(json!({ "data": app.k.inspect_tools(sid()).await? })),
-        "session.input.get" => {
-            let session = sid().to_owned();
-            let request = p
-                .get(1)
-                .ok_or_else(|| bad("request id is required"))?
-                .to_string();
-            app.blocking(move |r| {
-                need(r, &session)?;
-                Ok(json!({ "data": r.input(&session, &request)?.val }))
-            })
-            .await
-        }
-        "session.message.list" => {
-            let asc = asc(q)?;
-            let limit = limit(q)?.unwrap_or(100);
-            if limit == 0 {
-                return Err(bad("limit must be at least 1"));
-            }
-            let limit = limit.min(MAX_PAGE);
-            let cursor = q.get("cursor").map(str::to_owned);
-            let sid = sid().to_owned();
-            app.blocking(move |r| {
-                need(r, &sid)?;
-                let snapshot = r.message_page(&sid, asc, cursor.as_deref(), limit)?;
-                let mut page = snapshot.val.ok_or_else(|| {
-                    bad(&format!(
-                        "unknown cursor {}",
-                        cursor.as_deref().unwrap_or_default()
-                    ))
-                })?;
-                view::hydrate_reasoning_ordinals(r, &mut page.messages, snapshot.at)?;
-                let mut data = view::messages(&page.messages, &page.events);
-                if asc {
-                    data.reverse();
-                }
-                Ok(json!({ "data": data, "cursor": { "next": page.next } }))
-            })
-            .await
-        }
-        "session.prompt" => {
-            let text = body
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("text is required"))?;
-            let given = body.get("id").and_then(Value::as_str);
-            let rid = given.map_or_else(|| id("inbox"), str::to_owned);
-            if given.is_some() {
-                // The kernel keys a prompt as `prompt:{session}:{request}`.
-                let suffix = format!(":{rid}");
-                let owner = app
-                    .blocking(move |r| Ok(r.owner("prompt:", &suffix)?))
-                    .await?;
-                if owner.as_deref().is_some_and(|o| o != sid()) {
-                    return Err(ApiErr(
-                        409,
-                        format!("prompt id {rid} belongs to another session"),
-                    ));
-                }
-            }
-            let steer = match body.get("delivery").and_then(Value::as_str) {
-                None | Some("steer") => true,
-                Some("queue") => false,
-                Some(d) => return Err(bad(&format!("delivery must be steer or queue, not {d}"))),
-            };
-            let files = attachments(body.get("files")).await?;
-            let adm = app.k.prompt_files(sid(), &rid, text, files, steer).await?;
-            let (text, created) = if adm == Admission::Duplicate {
-                app.queued(sid(), &rid).await?
-            } else {
-                (text.to_owned(), events::now())
-            };
-            Ok(json!({ "data": {
-                "id": rid,
-                "sessionID": sid(),
-                "time": { "created": created },
-                "type": "user",
-                "payload": { "text": text },
-                "delivery": if adm == Admission::Started || steer { "steer" } else { "queue" },
-            }}))
-        }
-        "session.switchModel" => {
-            let m = body
-                .get("model")
-                .and_then(view::model_slug)
-                .ok_or_else(|| bad("model needs id and providerID"))?;
-            app.k.set_model(sid(), &m).await?;
-            Ok(Value::Null)
-        }
-        "session.update" => {
-            if let Some(t) = body.get("title").and_then(Value::as_str) {
-                app.k.set_title(sid(), t).await?;
-            }
-            if let Some(m) = body.get("metadata").filter(|m| m.is_object()) {
-                app.k.set_metadata(sid(), m.clone()).await?;
-            }
-            Ok(Value::Null)
-        }
-        "session.synthetic" => {
-            let text = body
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("text is required"))?;
+                .move_to(session_id, directory)
+                .await
+                .map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn synthetic<'a>(
+        &'a self,
+        session_id: &'a str,
+        request: &'a SyntheticRequest,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
             let rid = id("inbox");
-            let description = body
-                .get("description")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let metadata = body.get("metadata").cloned();
-            app.k
-                .synthetic(sid(), &rid, text, description, metadata, true)
-                .await?;
-            Ok(Value::Null)
-        }
-        "session.interrupt" => {
-            app.session(sid()).await?;
-            Ok(json!({ "interrupted": app.k.interrupt(sid()) }))
-        }
-        "session.retry" => {
-            if !app.k.retry_now(sid()) {
-                app.k.retry(sid()).await?;
+            self.0
+                .k
+                .synthetic(
+                    session_id,
+                    &rid,
+                    &request.text,
+                    request.description.clone(),
+                    request.metadata.clone(),
+                    true,
+                )
+                .await
+                .map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn compact<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            self.0.k.compact(session_id).await.map_err(ApiErr::from)?;
+            Ok(())
+        })
+    }
+
+    fn retry<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<RetryResponse>> {
+        Box::pin(async move {
+            if !self.0.k.retry_now(session_id) {
+                self.0.k.retry(session_id).await.map_err(ApiErr::from)?;
             }
-            Ok(json!({ "retried": true }))
-        }
-        "session.compact" => {
-            let id = app.k.compact(sid()).await?;
-            Ok(json!({ "data": {
-                "id": id,
-                "sessionID": sid(),
-                "time": { "created": events::now() },
-                "type": "compaction",
-                "payload": {},
-                "delivery": "queue",
-            }}))
-        }
-        "experimental.session.wait" => {
-            app.session(sid()).await?;
-            while app.k.running(sid()) {
+            Ok(RetryResponse { retried: true })
+        })
+    }
+
+    fn cancel_inbox<'a>(
+        &'a self,
+        session_id: &'a str,
+        inbox_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            if self
+                .0
+                .k
+                .cancel_queued(session_id, inbox_id)
+                .await
+                .map_err(ApiErr::from)?
+            {
+                return Ok(());
+            }
+            Err(missing(&format!("prompt {inbox_id} is not queued")).into())
+        })
+    }
+
+    fn wait_idle<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            self.0.session(session_id).await?;
+            while self.0.k.running(session_id) {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            Ok(Value::Null)
-        }
-        "session.permission.list" => {
-            Ok(json!({ "data": app.requests(sid(), "permission").await? }))
-        }
-        "session.form.list" => Ok(json!({ "data": app.requests(sid(), "question").await? })),
-        "permission.request.list" => {
-            let data = app
-                .blocking(|r| {
-                    let mut data = Vec::new();
-                    for s in r
-                        .sessions()?
-                        .val
-                        .into_iter()
-                        .filter(|s| s.status == "running")
-                    {
-                        data.extend(requests(r, &s.id, "permission")?);
-                    }
-                    Ok(data)
-                })
-                .await?;
-            Ok(json!({ "location": { "directory": dir() }, "data": data }))
-        }
-        "session.permission.reply" => {
-            let rid = p.get(1).copied().unwrap_or("");
-            let decision = body.get("decision").and_then(Value::as_str);
-            if !matches!(decision, Some("always" | "once" | "reject")) {
-                return Err(bad("decision must be once, always or reject"));
+            Ok(())
+        })
+    }
+
+    fn skills<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<SkillInfo>>> {
+        Box::pin(async move { Ok(skills::list(&self.0, &dir_of(&self.0, location)).await) })
+    }
+
+    fn skill_settings(&self) -> BoxFuture<'_, plasma_protocol::Result<SkillSettings>> {
+        Box::pin(async move { Ok(skills::settings(self.0.k.skill_settings())) })
+    }
+
+    fn set_skill_settings<'a>(
+        &'a self,
+        patch: &'a SkillSettingsPatch,
+    ) -> BoxFuture<'a, plasma_protocol::Result<SkillSettings>> {
+        Box::pin(async move { Ok(skills::set_settings(&self.0, patch)?) })
+    }
+
+    fn set_compaction_at(
+        &self,
+        at: u8,
+    ) -> BoxFuture<'_, plasma_protocol::Result<CompactionSettings>> {
+        Box::pin(async move {
+            let b =
+                plasma_kernel::Buffer::at(&format!("{at}%")).map_err(|e| bad(&e.to_string()))?;
+            if let Some(file) = &self.0.opts.config {
+                plasma_kernel::skills::persist(file, "compaction", "at", &format!("\"{at}%\""))
+                    .map_err(|e| ApiErr(500, e))?;
             }
-            if app.request(sid(), rid).await?.is_none() {
-                return Err(missing(&format!("request {rid} is not open in {}", sid())));
-            }
-            let reply = match decision {
-                Some("always") => {
-                    let project = body.get("scope").and_then(Value::as_str) == Some("project");
-                    return reply_or_missing(app.k.grant(rid, project).await?, rid);
-                }
-                Some("once") => Reply::Allow,
-                _ => Reply::Deny(
-                    body.get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                ),
-            };
-            reply_or_missing(app.k.reply(rid, reply), rid)
-        }
-        "session.form.reply" => {
-            let rid = p.get(1).copied().unwrap_or("");
-            let asked = app.k.question(rid).await?;
-            if asked.question.session_id != sid() {
-                return Err(missing(&format!("no open form {rid}")));
-            }
-            app.k
-                .answer_question(rid, body.get("answer").unwrap_or(&Value::Null))
-                .await?;
-            Ok(Value::Null)
-        }
-        "question.list" => {
-            let data: Vec<Value> = app
+            self.0.k.set_compaction_buffer(b);
+            Ok(CompactionSettings { at })
+        })
+    }
+
+    fn mcp_servers<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpServer>>> {
+        Box::pin(async move {
+            decode_data(
+                mcp::handle(
+                    &self.0,
+                    "mcp.list",
+                    &[],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn mcp_connect<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        server: &'a str,
+        connect: bool,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            mcp::handle(
+                &self.0,
+                if connect {
+                    "experimental.mcp.connect"
+                } else {
+                    "experimental.mcp.disconnect"
+                },
+                &[server],
+                &dir_of(&self.0, location),
+                &Value::Null,
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn integrations<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<IntegrationInfo>>> {
+        Box::pin(async move {
+            decode_data(
+                login::handle(
+                    &self.0,
+                    "integration.list",
+                    &[],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn connect_key<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        integration: &'a str,
+        key: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            login::handle(
+                &self.0,
+                "integration.connect.key",
+                &[integration],
+                &dir_of(&self.0, location),
+                &json!({ "key": key }),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn providers<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<ProviderInfo>>> {
+        Box::pin(async move {
+            decode_data(
+                providers::handle(
+                    &self.0,
+                    "provider.list",
+                    &[],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn provider<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        provider: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<ProviderInfo>> {
+        Box::pin(async move {
+            decode_data(
+                providers::handle(
+                    &self.0,
+                    "provider.get",
+                    &[provider],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn create_provider<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        provider: &'a str,
+        body: &'a ProviderPatch,
+    ) -> BoxFuture<'a, plasma_protocol::Result<ProviderInfo>> {
+        Box::pin(async move {
+            let body = serde_json::to_value(body).unwrap_or(Value::Null);
+            decode_data(
+                providers::handle(
+                    &self.0,
+                    "provider.create",
+                    &[provider],
+                    &dir_of(&self.0, location),
+                    &body,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn update_provider<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        provider: &'a str,
+        body: &'a ProviderPatch,
+    ) -> BoxFuture<'a, plasma_protocol::Result<ProviderInfo>> {
+        Box::pin(async move {
+            let body = serde_json::to_value(body).unwrap_or(Value::Null);
+            decode_data(
+                providers::handle(
+                    &self.0,
+                    "provider.update",
+                    &[provider],
+                    &dir_of(&self.0, location),
+                    &body,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn delete_provider<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        provider: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            providers::handle(
+                &self.0,
+                "provider.delete",
+                &[provider],
+                &dir_of(&self.0, location),
+                &Value::Null,
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn connect_custom<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        integration: &'a str,
+        base_url: &'a str,
+        key: Option<&'a str>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            login::handle(
+                &self.0,
+                "integration.custom.connect",
+                &[integration],
+                &dir_of(&self.0, location),
+                &json!({ "baseURL": base_url, "key": key }),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn connect_oauth<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        integration: &'a str,
+        method: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<OAuthAttempt>> {
+        Box::pin(async move {
+            decode_data(
+                login::handle(
+                    &self.0,
+                    "integration.oauth.connect",
+                    &[integration],
+                    &dir_of(&self.0, location),
+                    &json!({ "methodID": method }),
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn oauth_status<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        integration: &'a str,
+        attempt: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<AttemptStatus>> {
+        Box::pin(async move {
+            decode_data(
+                login::handle(
+                    &self.0,
+                    "integration.oauth.status",
+                    &[integration, attempt],
+                    &dir_of(&self.0, location),
+                    &Value::Null,
+                )
+                .await?,
+            )
+        })
+    }
+
+    fn complete_oauth<'a>(
+        &'a self,
+        location: Option<&'a LocationQuery>,
+        integration: &'a str,
+        attempt: &'a str,
+        code: Option<&'a str>,
+    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
+        Box::pin(async move {
+            login::handle(
+                &self.0,
+                "integration.oauth.complete",
+                &[integration, attempt],
+                &dir_of(&self.0, location),
+                &json!({ "code": code }),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn context_breakdown<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<ContextBreakdown>> {
+        Box::pin(async move {
+            let ctx = self.0.k.context(session_id).await.map_err(ApiErr::from)?;
+            decode(serde_json::to_value(ctx).unwrap_or(Value::Null))
+        })
+    }
+
+    fn session_tools<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<ToolsInfo>> {
+        Box::pin(async move {
+            let tools = self
+                .0
                 .k
-                .questions()
-                .await?
-                .iter()
-                .map(view::question)
-                .collect();
-            Ok(json!({ "data": data }))
-        }
-        "question.reply" => {
-            let rid = p.first().copied().unwrap_or("");
-            app.k
-                .answer_question(rid, body.get("answer").unwrap_or(&Value::Null))
-                .await?;
-            Ok(Value::Null)
-        }
-        "question.cancel" => {
-            app.k
-                .dismiss_question(p.first().copied().unwrap_or(""))
-                .await?;
-            Ok(Value::Null)
-        }
-        "session.shell" => {
-            let (value, background) = match (body.get("command"), body.get("backgroundCommand")) {
-                (Some(value), None) => (value, false),
-                (None, Some(value)) => (value, true),
-                _ => return Err(bad("send exactly one of command or backgroundCommand")),
-            };
-            let cmd = value
-                .as_str()
-                .filter(|c| !c.trim().is_empty())
-                .ok_or_else(|| bad("command must be a nonempty string"))?;
-            app.k.user_shell(sid(), cmd, background).await?;
-            Ok(Value::Null)
-        }
-        "session.diff" => {
-            let d = app.session(sid()).await?.directory;
-            Ok(json!({ "data": vcs_status(&d).await }))
-        }
-        "session.move" => {
-            let d = body
-                .get("directory")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("directory is required"))?;
-            app.k.move_to(sid(), d).await?;
-            Ok(Value::Null)
-        }
-        "session.inbox.cancel" => {
-            let rid = p.get(1).copied().unwrap_or("");
-            if app.k.cancel_queued(sid(), rid).await? {
-                return Ok(Value::Null);
-            }
-            Err(missing(&format!("prompt {rid} is not queued")))
-        }
-        "session.form.cancel" => {
-            let rid = p.get(1).copied().unwrap_or("");
-            let asked = app.k.question(rid).await?;
-            if asked.question.session_id != sid() {
-                return Err(missing(&format!("no open form {rid}")));
-            }
-            app.k.dismiss_question(rid).await?;
-            Ok(Value::Null)
-        }
-        other => Err(ApiErr(500, format!("{other} has no handler"))),
+                .inspect_tools(session_id)
+                .await
+                .map_err(ApiErr::from)?;
+            decode(serde_json::to_value(tools).unwrap_or(Value::Null))
+        })
+    }
+
+    fn session_diff<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<FileDiff>>> {
+        Box::pin(async move {
+            let d = self.0.session(session_id).await?.directory;
+            decode(Value::Array(vcs_status(&d).await))
+        })
     }
 }
 
-fn reply_or_missing(ok: bool, rid: &str) -> Res {
+fn reply_or_missing(ok: bool, rid: &str) -> Result<(), ApiErr> {
     if ok {
-        return Ok(Value::Null);
+        return Ok(());
     }
     Err(missing(&format!("request {rid} is not open")))
 }
 
 impl App {
-    /// Runs a store read on the blocking pool so a large projection never
-    /// stalls the async runtime.
     async fn blocking<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Reader) -> Result<T, ApiErr> + Send + 'static,
@@ -718,7 +1563,6 @@ impl App {
         .await
     }
 
-    /// The text and admission time of a prompt the session already queued.
     async fn queued(&self, sid: &str, rid: &str) -> Result<(String, i64), ApiErr> {
         let (sid, rid) = (sid.to_owned(), rid.to_owned());
         self.blocking(move |r| {
@@ -765,17 +1609,6 @@ fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
         .collect())
 }
 
-const MAX_PAGE: usize = 1000;
-
-fn limit(q: &Query<'_>) -> Result<Option<usize>, ApiErr> {
-    q.get("limit")
-        .map(|l| {
-            l.parse()
-                .map_err(|_| bad(&format!("limit must be a non-negative integer, not {l}")))
-        })
-        .transpose()
-}
-
 fn is_archived(s: &plasma_store::Session) -> bool {
     s.metadata
         .as_ref()
@@ -784,24 +1617,14 @@ fn is_archived(s: &plasma_store::Session) -> bool {
         == Some(true)
 }
 
-fn asc(q: &Query<'_>) -> Result<bool, ApiErr> {
-    match q.get("order") {
-        None | Some("desc") => Ok(false),
-        Some("asc") => Ok(true),
-        Some(o) => Err(bad(&format!("order must be asc or desc, not {o}"))),
-    }
-}
-
-/// Prompt `files` (`file://` URIs) read as text, each capped. A file that
-/// cannot be read fails the prompt; binary content is replaced by a note.
-async fn attachments(files: Option<&Value>) -> Result<Vec<Attachment>, ApiErr> {
+async fn attachments(files: &[PromptFile]) -> Result<Vec<Attachment>, ApiErr> {
     use tokio::io::AsyncReadExt;
     let mut out = Vec::new();
-    for f in files.and_then(Value::as_array).into_iter().flatten() {
-        let uri = f.get("uri").and_then(Value::as_str).unwrap_or("");
-        let path = decode(
-            uri.strip_prefix("file://")
-                .ok_or_else(|| bad(&format!("unsupported attachment {uri}")))?,
+    for f in files {
+        let path = decode_pct(
+            f.uri
+                .strip_prefix("file://")
+                .ok_or_else(|| bad(&format!("unsupported attachment {}", f.uri)))?,
         );
         let file = tokio::fs::File::open(&path)
             .await
@@ -825,8 +1648,6 @@ async fn attachments(files: Option<&Value>) -> Result<Vec<Attachment>, ApiErr> {
     Ok(out)
 }
 
-/// Configured models, or those the provider lists once authenticated, with the
-/// default model first. Listed limits fill gaps in the config and built-in table.
 async fn models(app: &App) -> Vec<Value> {
     let providers = app.k.providers();
     let want: Vec<&Provider> = providers.iter().filter(|c| c.models.is_empty()).collect();
@@ -970,10 +1791,6 @@ async fn vcs_status(dir: &str) -> Vec<Value> {
     files
 }
 
-/// Paths under `root` whose characters contain `query` in order, shortest
-/// first. Ignore files are respected. The walk runs on a thread of its own: a
-/// directory whose `open()` never returns costs that thread, and the paths
-/// found by then are what the caller gets.
 async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>) -> Vec<Value> {
     log::debug!("fs.find walk root {}", root.display());
     let wait = Duration::from_secs(5);
@@ -1033,18 +1850,7 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
         .collect()
 }
 
-struct Query<'a>(&'a [(&'a str, String)]);
-
-impl Query<'_> {
-    fn get(&self, k: &str) -> Option<&str> {
-        self.0
-            .iter()
-            .find(|(x, _)| *x == k)
-            .map(|(_, v)| v.as_str())
-    }
-}
-
-fn decode(s: &str) -> String {
+fn decode_pct(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -1080,8 +1886,6 @@ fn id(prefix: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use plasma_protocol::{OPERATIONS, ResponseKind, UNSUPPORTED};
-
     use super::find;
 
     #[tokio::test]
@@ -1103,38 +1907,5 @@ mod tests {
         assert!(!out.contains("Library"), "{out}");
         let out = paths(find(lib, String::new(), 100, h).await);
         assert!(out.contains("file"), "{out}");
-    }
-
-    #[test]
-    fn every_operation_is_handled_or_listed_unsupported() {
-        let src = [
-            include_str!("lib.rs"),
-            include_str!("aclp.rs"),
-            include_str!("login.rs"),
-            include_str!("mcp.rs"),
-            include_str!("providers.rs"),
-            include_str!("skills.rs"),
-        ]
-        .concat();
-        let arm = |id: &str| {
-            [" =>", " |"]
-                .iter()
-                .any(|t| src.contains(&format!("\"{id}\"{t}")))
-        };
-        let drift: Vec<&str> = OPERATIONS
-            .iter()
-            .filter(|op| op.response != ResponseKind::Sse)
-            .map(|op| op.id)
-            .filter(|id| arm(id) == UNSUPPORTED.contains(id))
-            .collect();
-        assert!(
-            drift.is_empty(),
-            "neither handled nor unsupported, or both: {drift:?}"
-        );
-        let unknown: Vec<&&str> = UNSUPPORTED
-            .iter()
-            .filter(|id| !OPERATIONS.iter().any(|op| op.id == **id))
-            .collect();
-        assert!(unknown.is_empty(), "not protocol operations: {unknown:?}");
     }
 }

@@ -2,9 +2,7 @@
 //! description. Slash completion, the palette, the help sheet and the slash
 //! table in `docs/cheatsheet.md` are all derived from [`COMMANDS`].
 
-use crate::app::Unsupported;
 use crate::fuzzy;
-use plasma_protocol::client::{self, OperationSpec};
 
 /// Where a command is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,21 +247,6 @@ pub fn completed(typed: &str) -> impl Iterator<Item = &'static CommandSpec> {
     COMMANDS
         .iter()
         .filter(move |spec| !spec.hidden || spec.name == typed)
-}
-
-/// Whether the server answers what a command needs. A command whose every
-/// operation is unsupported is hidden and refused with one notice.
-pub fn available(unsupported: Unsupported, name: &str) -> bool {
-    let operations: &[&OperationSpec] = match name {
-        "compact" => &[&client::SESSION_COMPACT],
-        "skills" => &[&client::SKILL_LIST],
-        "mcp" => &[&client::MCP_LIST],
-        "aclp" => &[&client::ACLP_LIST],
-        "connect" => &[&client::INTEGRATION_LIST],
-        "review" | "init" => &[&client::SESSION_COMMAND],
-        _ => &[],
-    };
-    operations.is_empty() || operations.iter().any(|op| !unsupported.blocks(op.id))
 }
 
 /// Every command name.

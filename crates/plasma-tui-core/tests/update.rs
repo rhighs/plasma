@@ -1495,7 +1495,6 @@ fn skill_command(name: &str) -> Result<plasma_protocol::CommandInfo, Box<dyn std
 #[test]
 fn a_skill_typed_before_any_session_creates_one_and_then_runs() -> Test {
     let mut state = fresh();
-    state.unsupported = plasma_tui_core::Unsupported(&[]);
     update(
         &mut state,
         Msg::CommandsLoaded(vec![skill_command("ship")?]),
@@ -1535,7 +1534,6 @@ fn a_skill_typed_before_any_session_creates_one_and_then_runs() -> Test {
 #[test]
 fn settings_toggle_skills() -> Test {
     let mut state = common::ready();
-    state.unsupported = plasma_tui_core::Unsupported(&[]);
     assert_eq!(
         submitted(&mut state, "/settings"),
         [Effect::FetchSkillSettings]

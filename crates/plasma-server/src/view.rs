@@ -19,15 +19,6 @@ pub fn model_ref(model: &str) -> Value {
     v
 }
 
-pub fn model_slug(v: &Value) -> Option<String> {
-    let provider = v.get("providerID")?.as_str()?;
-    let id = v.get("id")?.as_str()?;
-    Some(match v.get("variant").and_then(Value::as_str) {
-        Some(e) => format!("{provider}/{id}#{e}"),
-        None => format!("{provider}/{id}"),
-    })
-}
-
 /// A stable id for a directory, so sessions in one checkout share a project.
 pub fn project_id(dir: &str) -> String {
     let h = dir.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {

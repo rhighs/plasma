@@ -61,13 +61,6 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
             state.composer.take_for_command();
         }
         state.notice = None;
-        if !commands::available(state.unsupported, spec.name) {
-            tell(
-                state,
-                &format!("/{} is not available in this build", spec.name),
-            );
-            return Some(Vec::new());
-        }
         return Some(run(state, spec, &arguments));
     }
     state.composer.take_for_command();
@@ -80,13 +73,6 @@ pub(crate) fn run_named(state: &mut AppState, name: &str) -> Vec<Effect> {
     let Some(spec) = commands::find(name) else {
         return Vec::new();
     };
-    if !commands::available(state.unsupported, spec.name) {
-        tell(
-            state,
-            &format!("/{} is not available in this build", spec.name),
-        );
-        return Vec::new();
-    }
     run(state, spec, "")
 }
 

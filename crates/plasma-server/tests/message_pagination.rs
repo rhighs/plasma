@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
 use plasma_kernel::{Config, Kernel};
-use plasma_protocol::client::Backend;
+use plasma_protocol::{
+    AssistantPart, MessageListQuery, MessagePage, Order, SessionMessage, ToolContent, ToolState,
+};
 use plasma_server::{Local, Opts};
 use plasma_store::{NewEvent, Store, kind};
 use serde_json::{Value, json};
@@ -25,18 +27,42 @@ fn local(kernel: &Kernel, dir: &std::path::Path) -> Local {
     )
 }
 
+fn msg_id(m: &SessionMessage) -> &str {
+    match m {
+        SessionMessage::User(u) => &u.id,
+        SessionMessage::Assistant(a) => &a.id,
+        SessionMessage::System(s) => &s.id,
+        SessionMessage::Synthetic(s) => &s.id,
+        SessionMessage::Skill(s) => &s.id,
+        SessionMessage::Shell(s) => &s.id,
+        SessionMessage::ModelSwitched(s) => &s.id,
+        SessionMessage::LocationSwitched(s) => &s.id,
+        SessionMessage::Compaction(s) => &s.id,
+        SessionMessage::Idle(s) => &s.id,
+    }
+}
+
 async fn page(
     local: &Local,
     sid: &str,
     order: &str,
     limit: Option<usize>,
     cursor: Option<&str>,
-) -> plasma_protocol::Result<Value> {
-    let mut query = vec![("order", order.to_owned())];
-    query.extend(limit.map(|n| ("limit", n.to_string())));
-    query.extend(cursor.map(|id| ("cursor", id.to_owned())));
+) -> plasma_protocol::Result<MessagePage> {
     local
-        .call("session.message.list", &[sid], &query, Value::Null)
+        .client()
+        .messages(
+            sid,
+            &MessageListQuery {
+                limit: limit.map(|n| n as u32),
+                order: Some(if order == "asc" {
+                    Order::Asc
+                } else {
+                    Order::Desc
+                }),
+                cursor: cursor.map(str::to_owned),
+            },
+        )
         .await
 }
 
@@ -174,8 +200,13 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
                 let order = if asc { "asc" } else { "desc" };
                 let page = page(&local, "s", order, Some(limit), cursor.as_deref()).await?;
                 let end = (start + limit).min(expected.len());
-                assert_eq!(page["data"], json!(&expected[start..end]));
-                cursor = page["cursor"]["next"].as_str().map(str::to_owned);
+                let ids: Vec<&str> = page.data.iter().map(msg_id).collect();
+                let want_ids: Vec<&str> = expected[start..end]
+                    .iter()
+                    .map(|m| m["id"].as_str().unwrap())
+                    .collect();
+                assert_eq!(ids, want_ids);
+                cursor = page.cursor.next;
                 if end == expected.len() {
                     assert!(cursor.is_none());
                     break;
@@ -187,7 +218,8 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
         let last = expected.last().unwrap()["id"].as_str().unwrap();
         let order = if asc { "asc" } else { "desc" };
         let page = page(&local, "s", order, None, Some(last)).await?;
-        assert_eq!(page, json!({"data":[],"cursor":{"next":null}}));
+        assert!(page.data.is_empty());
+        assert!(page.cursor.next.is_none());
     }
     for cursor in ["unknown", "m0", "msg_aclp_hook4", "msg_aclp_non-aclp0"] {
         assert!(matches!(
@@ -209,24 +241,33 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
         let mut cursor: Option<String> = None;
         for (i, (kind, id)) in expected.into_iter().enumerate() {
             let page = page(&local, "collision", order, Some(1), cursor.as_deref()).await?;
-            let data = page["data"].as_array().unwrap();
-            assert_eq!(data.len(), 1, "{order} page {i}");
-            assert_eq!(data[0]["type"], kind, "{order} page {i}");
-            assert_eq!(data[0]["id"], id, "{order} page {i}");
+            assert_eq!(page.data.len(), 1, "{order} page {i}");
+            let msg_kind = match &page.data[0] {
+                SessionMessage::User(_) => "user",
+                SessionMessage::Assistant(_) => "assistant",
+                _ => "other",
+            };
+            assert_eq!(msg_kind, kind, "{order} page {i}");
+            assert_eq!(msg_id(&page.data[0]), id, "{order} page {i}");
             if id == "newer" {
-                assert_eq!(
-                    data[0]["content"],
-                    json!([
-                        {"type":"reasoning","text":"","ordinal":0,"hidden":true},
-                        {"type":"reasoning","text":"second","ordinal":1}
-                    ])
-                );
+                let SessionMessage::Assistant(a) = &page.data[0] else {
+                    return Err("expected assistant message".into());
+                };
+                assert_eq!(a.content.len(), 2);
+                assert!(matches!(
+                    &a.content[0],
+                    AssistantPart::Reasoning { text, ordinal: Some(0), hidden: Some(true), .. } if text.is_empty()
+                ));
+                assert!(matches!(
+                    &a.content[1],
+                    AssistantPart::Reasoning { text, ordinal: Some(1), hidden: None | Some(false), .. } if text == "second"
+                ));
             }
-            let next = page["cursor"].get("next").unwrap();
             if i + 1 == expected.len() {
-                assert!(next.is_null(), "{order} must end on page {i}");
+                assert!(page.cursor.next.is_none(), "{order} must end on page {i}");
             } else {
-                cursor = Some(next.as_str().unwrap().to_owned());
+                cursor = page.cursor.next;
+                assert!(cursor.is_some(), "{order} missing next cursor on page {i}");
             }
         }
     }
@@ -315,25 +356,37 @@ async fn restart_terminalizes_unfinished_tools_before_ending_the_turn() -> Test 
     kernel.shutdown().await;
     drop(kernel);
 
-    let tools = page["data"][0]["content"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
-    for (tool, (id, status, output)) in tools.iter().zip([
+    let SessionMessage::Assistant(a) = &page.data[0] else {
+        return Err("expected assistant message".into());
+    };
+    assert_eq!(a.content.len(), 4);
+    for (part, (want_id, want_status, want_output)) in a.content.iter().zip([
         ("done", "completed", "saved result"),
         ("failed", "error", "original error"),
         ("waiting", "error", "interrupted by restart"),
         ("active", "error", "interrupted by restart"),
     ]) {
-        assert_eq!(tool["type"], "tool");
-        assert_eq!(tool["id"], id);
-        assert_eq!(tool["name"], "read");
-        assert_eq!(tool["state"]["input"], json!({"path": id}));
-        assert_eq!(tool["state"]["status"], status);
-        let text = if status == "completed" {
-            &tool["state"]["content"][0]["text"]
-        } else {
-            &tool["state"]["error"]["message"]
+        let AssistantPart::Tool {
+            id, name, state, ..
+        } = part
+        else {
+            return Err("expected tool part".into());
         };
-        assert_eq!(text, output);
+        assert_eq!(id, want_id);
+        assert_eq!(name, "read");
+        match state {
+            ToolState::Completed { input, content, .. } => {
+                assert_eq!(want_status, "completed");
+                assert_eq!(input, &json!({"path": want_id}));
+                assert!(matches!(&content[0], ToolContent::Text { text } if text == want_output));
+            }
+            ToolState::Error { input, error, .. } => {
+                assert_eq!(want_status, "error");
+                assert_eq!(input, &json!({"path": want_id}));
+                assert_eq!(error.message, want_output);
+            }
+            other => return Err(format!("unexpected tool state: {other:?}").into()),
+        }
     }
 
     let recovered = reader.aggregate("s")?;
