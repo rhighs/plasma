@@ -4831,6 +4831,48 @@ async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn kernel_open_defers_mcp_startup_until_requested() -> Test {
+    let e = env()?;
+    let marker = e.work.join("mcp-started");
+    let mut c = cfg(&e.data, "http://127.0.0.1:9");
+    c.mcp.push(plasma_mcp::ServerCfg {
+        name: "lazy".into(),
+        transport: plasma_mcp::Transport::Stdio {
+            command: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                format!("printf x >> '{}'", marker.to_string_lossy()),
+            ],
+            env: Vec::new(),
+            cwd: None,
+        },
+        tools: None,
+        timeout: Duration::from_secs(5),
+    });
+    assert!(c.mcp_lazy);
+
+    let k = Kernel::open(&e.data, c.clone())?;
+    assert_eq!(k.mcp_status()[0].state, "idle");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!marker.exists(), "Kernel::open must not spawn lazy MCP");
+    k.shutdown().await;
+    assert!(!marker.exists());
+
+    let k = Kernel::open(&e.data, c)?;
+    k.mcp_ensure_started();
+    for _ in 0..100 {
+        if marker.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(marker.exists(), "mcp_ensure_started must spawn MCP");
+    k.shutdown().await;
+    Ok(())
+}
+
 fn goal_of(evs: &[Event]) -> Option<Value> {
     of(evs, kind::SESSION_UPDATED)
         .iter()

@@ -12,6 +12,7 @@ fn row(s: &McpStatus) -> Value {
     let status = match s.state {
         "ready" => json!({ "status": "connected" }),
         "connecting" => json!({ "status": "pending" }),
+        "idle" => json!({ "status": "idle" }),
         "failed" => json!({ "status": "failed", "error": s.error }),
         "off" => json!({ "status": "disabled", "error": "disconnected here; enter connects it" }),
         "needs_auth" => json!({
@@ -199,10 +200,13 @@ pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) ->
                 .collect();
             Ok(json!({ "data": rows }))
         }
-        "mcp.list" => Ok(json!({
-            "location": { "directory": dir },
-            "data": app.k.mcp_status().iter().map(row).collect::<Vec<_>>(),
-        })),
+        "mcp.list" => {
+            app.k.mcp_ensure_started();
+            Ok(json!({
+                "location": { "directory": dir },
+                "data": app.k.mcp_status().iter().map(row).collect::<Vec<_>>(),
+            }))
+        }
         "mcp.server.login" => {
             let url = app.k.mcp_login(name).await.map_err(ApiErr::from)?;
             plasma_kernel::open_url(&url);

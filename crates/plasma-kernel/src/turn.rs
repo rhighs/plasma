@@ -899,6 +899,7 @@ impl Kernel {
         out: &mut Outcome,
     ) -> Result<&'static str> {
         let s0 = self.session(sid)?;
+        self.inner.mcp.ensure_started();
         self.inner.mcp.settled(MCP_WAIT).await;
         self.mcp_note(sid, turn_id).await?;
         for (server, error) in self.inner.mcp.take_failures() {

@@ -197,8 +197,12 @@ pub struct Config {
     /// Native hooks, run before ACLP bindings, in order.
     pub hooks: Vec<Arc<dyn Hook>>,
     pub aclp: Vec<Binding>,
-    /// MCP servers, connected in the background when the kernel opens.
+    /// MCP servers, connected lazily on first turn or `mcp.list` when
+    /// `mcp_lazy` is true, or when the kernel opens otherwise.
     pub mcp: Vec<plasma_mcp::ServerCfg>,
+    /// Defer connecting `mcp` servers until the first turn or `mcp.list`.
+    /// Defaults to `true`.
+    pub mcp_lazy: bool,
     /// Servers that are configured but do not run, each with the reason, so
     /// `mcp_status` can list them.
     pub mcp_off: Vec<(String, String)>,
@@ -244,6 +248,7 @@ impl Config {
             hooks: vec![Arc::new(Title)],
             aclp: Vec::new(),
             mcp: Vec::new(),
+            mcp_lazy: true,
             mcp_off: Vec::new(),
             hook_deadline: Duration::from_millis(50),
             hook_queue: 256,
@@ -590,12 +595,13 @@ impl Kernel {
             .filter(|c| !plasma_provider::saved(&dir.join(DISCOVERY), c))
             .cloned()
             .collect();
-        let mcp = plasma_mcp::Servers::start_with(
-            cfg.mcp.clone(),
-            &http,
-            std::env::current_dir().unwrap_or_else(|_| dir.to_owned()),
-            Some(dir.join("credentials")),
-        );
+        let cwd = std::env::current_dir().unwrap_or_else(|_| dir.to_owned());
+        let creds = Some(dir.join("credentials"));
+        let mcp = if cfg.mcp_lazy {
+            plasma_mcp::Servers::start_lazy(cfg.mcp.clone(), &http, cwd, creds)
+        } else {
+            plasma_mcp::Servers::start_with(cfg.mcp.clone(), &http, cwd, creds)
+        };
         let k = Self {
             inner: Arc::new(Inner {
                 http,
@@ -716,6 +722,12 @@ impl Kernel {
             .iter()
             .filter_map(|h| h.stats().map(|s| (h.actor().to_owned(), s)))
             .collect()
+    }
+
+    /// Starts any configured MCP servers whose startup was deferred by
+    /// `mcp_lazy`.
+    pub fn mcp_ensure_started(&self) {
+        self.inner.mcp.ensure_started();
     }
 
     /// Every configured MCP server and its state, the ones that do not run

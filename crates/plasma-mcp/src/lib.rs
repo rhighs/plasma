@@ -153,6 +153,7 @@ impl Link {
 }
 
 enum State {
+    Idle,
     Connecting,
     Ready(Vec<Tool>),
     Failed(String),
@@ -230,6 +231,8 @@ pub struct Servers {
     http: reqwest::Client,
     cwd: PathBuf,
     creds: Option<PathBuf>,
+    started: AtomicBool,
+    start_lock: Mutex<()>,
 }
 
 impl Servers {
@@ -248,7 +251,33 @@ impl Servers {
         cwd: PathBuf,
         creds: Option<PathBuf>,
     ) -> Self {
-        let entry = |c| entry_of(c, creds.as_deref(), http);
+        Self::init(cfgs, http, cwd, creds, false)
+    }
+
+    /// Registers configured servers without spawning child processes or HTTP
+    /// handshakes until [`Self::ensure_started`] or [`Self::connect`] is
+    /// called.
+    pub fn start_lazy(
+        cfgs: Vec<ServerCfg>,
+        http: &reqwest::Client,
+        cwd: PathBuf,
+        creds: Option<PathBuf>,
+    ) -> Self {
+        Self::init(cfgs, http, cwd, creds, true)
+    }
+
+    fn init(
+        cfgs: Vec<ServerCfg>,
+        http: &reqwest::Client,
+        cwd: PathBuf,
+        creds: Option<PathBuf>,
+        lazy: bool,
+    ) -> Self {
+        let started = !lazy || cfgs.is_empty();
+        let entry = |c| {
+            let initial = if lazy { State::Idle } else { State::Connecting };
+            entry_of(c, creds.as_deref(), http, initial)
+        };
         let entries = cfgs.into_iter().map(entry).collect();
         let this = Self {
             entries: RwLock::new(entries),
@@ -256,11 +285,47 @@ impl Servers {
             http: http.clone(),
             cwd,
             creds,
+            started: AtomicBool::new(started),
+            start_lock: Mutex::new(()),
         };
-        for e in &this.all() {
-            this.spawn(e);
+        if !lazy {
+            for e in &this.all() {
+                this.spawn(e);
+            }
         }
         this
+    }
+
+    /// Spawns any configured servers that are still idle. Idempotent; once all
+    /// initial servers have started, subsequent calls return after a single
+    /// atomic load.
+    pub fn ensure_started(&self) {
+        if self.started.load(Ordering::Acquire) {
+            return;
+        }
+        let _guard = self
+            .start_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.started.load(Ordering::Acquire) {
+            return;
+        }
+        for e in &self.all() {
+            let spawn = {
+                let mut state = e.state();
+                if matches!(*state, State::Idle) {
+                    *state = State::Connecting;
+                    e.reported.store(false, Ordering::Release);
+                    true
+                } else {
+                    false
+                }
+            };
+            if spawn {
+                self.spawn(e);
+            }
+        }
+        self.started.store(true, Ordering::Release);
     }
 
     fn all(&self) -> Vec<Arc<Entry>> {
@@ -274,7 +339,7 @@ impl Servers {
     /// connection ends and a stdio child is killed first.
     pub async fn replace(&self, cfg: ServerCfg) {
         self.remove(&cfg.name).await;
-        let e = entry_of(cfg, self.creds.as_deref(), &self.http);
+        let e = entry_of(cfg, self.creds.as_deref(), &self.http, State::Connecting);
         self.entries
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -436,6 +501,7 @@ impl Servers {
             .iter()
             .map(|e| {
                 let (state, error, tools, tokens, tool_names) = match &*e.state() {
+                    State::Idle => ("idle", None, 0, 0, Vec::new()),
                     State::Connecting => ("connecting", None, 0, 0, Vec::new()),
                     State::Ready(t) => (
                         "ready",
@@ -618,18 +684,25 @@ impl Servers {
     /// servers that do not answer never stretch a shutdown. Stdio children
     /// die when the servers drop.
     pub async fn shutdown(&self) {
-        let closes = self.all().into_iter().filter_map(|e| {
-            let link = e
-                .link
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()?;
-            Some(async move {
-                if let Wire::Http(h) = &link.wire {
-                    h.close().await;
-                }
+        let closes: Vec<_> = self
+            .all()
+            .into_iter()
+            .filter_map(|e| {
+                let link = e
+                    .link
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()?;
+                Some(async move {
+                    if let Wire::Http(h) = &link.wire {
+                        h.close().await;
+                    }
+                })
             })
-        });
+            .collect();
+        if closes.is_empty() {
+            return;
+        }
         let _ = tokio::time::timeout(CLOSE_WAIT, futures_util::future::join_all(closes)).await;
     }
 }
@@ -647,7 +720,12 @@ impl Drop for Servers {
     }
 }
 
-fn entry_of(cfg: ServerCfg, creds: Option<&std::path::Path>, http: &reqwest::Client) -> Arc<Entry> {
+fn entry_of(
+    cfg: ServerCfg,
+    creds: Option<&std::path::Path>,
+    http: &reqwest::Client,
+    initial: State,
+) -> Arc<Entry> {
     let auth = match (&cfg.transport, creds) {
         (Transport::Http { url, headers }, Some(dir))
             if !headers
@@ -665,7 +743,7 @@ fn entry_of(cfg: ServerCfg, creds: Option<&std::path::Path>, http: &reqwest::Cli
     };
     Arc::new(Entry {
         cfg,
-        state: Mutex::new(State::Connecting),
+        state: Mutex::new(initial),
         link: Mutex::new(None),
         protocol: Mutex::new(String::new()),
         reported: AtomicBool::new(false),
@@ -950,4 +1028,127 @@ async fn list(link: &Link, limit: Duration) -> Result<Vec<Value>, Fail> {
     Err(Fail::Proto(format!(
         "tools/list has more than {PAGES} pages"
     )))
+}
+
+#[cfg(test)]
+mod lazy_tests {
+    use super::*;
+
+    type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+    fn stdio_cfg(name: &str, command: &str, args: Vec<String>) -> ServerCfg {
+        ServerCfg {
+            name: name.to_owned(),
+            transport: Transport::Stdio {
+                command: command.to_owned(),
+                args,
+                env: Vec::new(),
+                cwd: None,
+            },
+            tools: None,
+            timeout: Duration::from_secs(5),
+        }
+    }
+
+    #[cfg(unix)]
+    fn touch_cfg(name: &str, path: &std::path::Path) -> ServerCfg {
+        stdio_cfg(
+            name,
+            "/bin/sh",
+            vec![
+                "-c".into(),
+                format!("printf x >> '{}'", path.to_string_lossy()),
+            ],
+        )
+    }
+
+    #[tokio::test]
+    async fn start_lazy_spawns_nothing_and_shuts_down_immediately() -> Result {
+        let dir = tempfile::tempdir()?;
+        let marker = dir.path().join("ran");
+        let client = reqwest::Client::new();
+        #[cfg(unix)]
+        let cfg = touch_cfg("lazy", &marker);
+        #[cfg(not(unix))]
+        let cfg = stdio_cfg("lazy", "nonexistent-mcp-server", Vec::new());
+
+        let servers = Servers::start_lazy(vec![cfg], &client, dir.path().to_path_buf(), None);
+        assert_eq!(servers.status()[0].state, "idle");
+        assert!(servers.tools().is_empty());
+        assert!(servers.catalog().is_empty());
+        assert!(servers.take_failures().is_empty());
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!marker.exists(), "lazy startup must not spawn processes");
+
+        let started = tokio::time::Instant::now();
+        servers.shutdown().await;
+        assert!(started.elapsed() < Duration::from_millis(200));
+        assert!(!marker.exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ensure_started_starts_once_and_is_idempotent() -> Result {
+        let dir = tempfile::tempdir()?;
+        let log = dir.path().join("starts");
+        let client = reqwest::Client::new();
+        let servers = Servers::start_lazy(
+            vec![touch_cfg("lazy", &log)],
+            &client,
+            dir.path().to_path_buf(),
+            None,
+        );
+        assert_eq!(servers.status()[0].state, "idle");
+        assert!(!log.exists());
+
+        servers.ensure_started();
+        servers.ensure_started();
+        servers.ensure_started();
+        servers.settled(Duration::from_secs(5)).await;
+
+        assert_ne!(servers.status()[0].state, "idle");
+        assert_eq!(std::fs::read_to_string(&log)?, "x");
+
+        servers.ensure_started();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(std::fs::read_to_string(&log)?, "x");
+
+        servers.shutdown().await;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn connect_and_disconnect_single_lazy_entry() -> Result {
+        let dir = tempfile::tempdir()?;
+        let log_a = dir.path().join("a");
+        let log_b = dir.path().join("b");
+        let client = reqwest::Client::new();
+        let servers = Servers::start_lazy(
+            vec![touch_cfg("a", &log_a), touch_cfg("b", &log_b)],
+            &client,
+            dir.path().to_path_buf(),
+            None,
+        );
+
+        assert!(servers.disconnect("a").await);
+        assert_eq!(servers.status()[0].state, "off");
+        assert!(!log_a.exists());
+
+        assert!(servers.connect("b"));
+        servers.settled(Duration::from_secs(5)).await;
+        assert_eq!(std::fs::read_to_string(&log_b)?, "x");
+        assert!(!log_a.exists());
+
+        servers.ensure_started();
+        servers.settled(Duration::from_secs(5)).await;
+        assert_eq!(servers.status()[0].state, "off");
+        assert!(!log_a.exists());
+        assert_eq!(std::fs::read_to_string(&log_b)?, "x");
+
+        servers.shutdown().await;
+        Ok(())
+    }
 }
