@@ -564,7 +564,10 @@ fn acquire_write_lock(store_dir: &Path) -> Result<File> {
 /// Whether `dir` already has a store on disk.
 pub fn exists(dir: &Path) -> bool {
     let s = dir.join(STORE_DIR);
-    s.join(INDEX_FILE).is_file() || s.join(META_FILE).is_file() || dir.join(LEGACY_LOG).is_file()
+    s.join(INDEX_FILE).is_file()
+        || s.join(META_FILE).is_file()
+        || s.join(SESSIONS_DIR).is_dir()
+        || dir.join(LEGACY_LOG).is_file()
 }
 
 /// The JSONL file path for an aggregate in `dir`.
@@ -958,8 +961,10 @@ impl Reader {
         }
         let store_dir = dir.join(STORE_DIR);
         let mut state = State::new(store_dir.clone());
-        if store_dir.join(INDEX_FILE).is_file() || store_dir.join(META_FILE).is_file() {
+        if store_dir.join(INDEX_FILE).is_file() {
             state.sync_index()?;
+        } else if store_dir.join(META_FILE).is_file() || store_dir.join(SESSIONS_DIR).is_dir() {
+            state.ensure_all_loaded()?;
         } else if dir.join(LEGACY_LOG).is_file() {
             let mut file = File::open(dir.join(LEGACY_LOG))?;
             load_file_lines(&mut file, 0, &mut state, false)?;
