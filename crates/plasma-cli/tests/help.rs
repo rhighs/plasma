@@ -3,18 +3,11 @@ use std::process::{Command, Output};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const SECTIONS: [&str; 6] = [
-    "Start:",
-    "Run:",
-    "Inspect:",
-    "Configure:",
-    "Maintain:",
-    "Options:",
-];
+const SECTIONS: [&str; 5] = ["Start:", "Run:", "Inspect:", "Configure:", "Options:"];
 
 const COMMANDS: &[&str] = &[
-    "run", "ask", "doctor", "sessions", "trace", "insights", "incident", "profile", "init",
-    "trust", "config", "login", "logout", "mcp", "aclp", "update",
+    "run", "ask", "doctor", "sessions", "trace", "insights", "init", "trust", "config", "login",
+    "logout", "mcp", "aclp",
 ];
 
 fn home() -> R<PathBuf> {

@@ -427,15 +427,12 @@ pub fn reemit(
         output.rows.extend(renderer.render_item(item, now, width));
         output.rows.push(Line::default());
     }
-    if renderer.markdown_mut().diagrams_mut().waiting() {
-        return None;
-    }
     Some(output)
 }
 
 /// Render the recent page for one session: the last 50 messages plus the last
 /// turn, an omission line when older history exists, and one blank row between
-/// blocks. `None` when there is no session or a diagram is still rendering.
+/// blocks. `None` when there is no session.
 pub fn emission(
     renderer: &mut Renderer,
     state: &AppState,
@@ -478,9 +475,6 @@ pub fn emission(
         output.ids.push(item.id().clone());
         output.rows.extend(renderer.render_item(item, now, width));
         output.rows.push(Line::default());
-    }
-    if renderer.markdown_mut().diagrams_mut().waiting() {
-        return None;
     }
     Some(output)
 }
@@ -710,8 +704,6 @@ pub(crate) struct Runtime {
     reasoning_default: bool,
     reasoning_touched: BTreeSet<String>,
     log: Logger,
-    #[cfg(unix)]
-    incident: crate::incident::Sampler,
     drafts: Option<crate::drafts::Drafts>,
     started_at: Option<Instant>,
 }
@@ -864,8 +856,6 @@ impl Runtime {
             reasoning_default,
             reasoning_touched: BTreeSet::new(),
             log,
-            #[cfg(unix)]
-            incident: crate::incident::Sampler::new(),
             drafts,
             started_at: Some(started_at),
         })
@@ -874,85 +864,73 @@ impl Runtime {
     /// Run until the operator quits or the local event stream closes.
     pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
         terminal::record_tmux_session(self.state.active_session());
-        #[cfg(unix)]
-        self.incident.publish(&self.state);
         let mut next_tick = tokio::time::Instant::now() + TICK;
         self.spawn_effects();
-        let result =
-            loop {
-                // A stream message only marks the screen dirty; the next input or
-                // tick draws it, so a burst of deltas costs one frame.
-                let (frame, ticked) = tokio::select! {
-                    Some(input) = self.inputs.recv() => {
-                        self.on_input(input);
-                        self.watch_request();
-                        if !self.caret.0 {
-                            self.dirty = true;
-                        }
-                        self.caret = (true, tokio::time::Instant::now());
-                        (true, None)
-                    }
-                    event = events.next() => {
-                        match event {
-                            Ok(event) => self.on_message(Msg::Event(Box::new(event))),
-                            Err(error) => break Err(format!("could not read events: {error}")),
-                        }
-                        self.watch_request();
-                        (draw_wait(self.drawn.elapsed()).is_zero(), None)
-                    }
-                    Some(msg) = self.inbox.recv() => {
-                        self.on_message(msg);
-                        self.watch_request();
-                        (draw_wait(self.drawn.elapsed()).is_zero(), None)
-                    }
-                    () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
-                    () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
-                        self.caret = (!self.caret.0, tokio::time::Instant::now());
+        let result = loop {
+            // A stream message only marks the screen dirty; the next input or
+            // tick draws it, so a burst of deltas costs one frame.
+            let (frame, ticked) = tokio::select! {
+                Some(input) = self.inputs.recv() => {
+                    self.on_input(input);
+                    self.watch_request();
+                    if !self.caret.0 {
                         self.dirty = true;
-                        (true, None)
                     }
-                };
-                // The fast tick runs only while a clock moves on screen or a
-                // message left the screen dirty; an idle client wakes four times
-                // a second instead of thirty.
-                let now = tokio::time::Instant::now();
-                if let Some(redraws) = ticked {
-                    next_tick = now + tick_period(redraws);
-                } else if self.dirty && !frame {
-                    next_tick = next_tick.min(now + draw_wait(now.duration_since(self.drawn)));
+                    self.caret = (true, tokio::time::Instant::now());
+                    (true, None)
                 }
-                if let Some(drafts) = &mut self.drafts
-                    && drafts.checkpoint(&mut self.state, now.into_std())
-                {
+                event = events.next() => {
+                    match event {
+                        Ok(event) => self.on_message(Msg::Event(Box::new(event))),
+                        Err(error) => break Err(format!("could not read events: {error}")),
+                    }
+                    self.watch_request();
+                    (draw_wait(self.drawn.elapsed()).is_zero(), None)
+                }
+                Some(msg) = self.inbox.recv() => {
+                    self.on_message(msg);
+                    self.watch_request();
+                    (draw_wait(self.drawn.elapsed()).is_zero(), None)
+                }
+                () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
+                () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
+                    self.caret = (!self.caret.0, tokio::time::Instant::now());
                     self.dirty = true;
-                }
-                self.spawn_effects();
-                if self.dirty && frame {
-                    if let Err(error) = self.draw() {
-                        break Err(format!("render failed: {error}"));
-                    }
-                    self.dirty = false;
-                    self.drawn = tokio::time::Instant::now();
-                    self.effects
-                        .extend(self.renderer.take_diagrams().into_iter().map(
-                            |(source, width)| Effect::RenderMermaid {
-                                source,
-                                width,
-                                ascii: self.theme.glyph_tier() == crate::theme::GlyphTier::Ascii,
-                            },
-                        ));
-                    self.spawn_effects();
-                    if let Some(at) = self.started_at.take() {
-                        self.log.event(&format!(
-                            "interactive {}ms after launch",
-                            at.elapsed().as_millis()
-                        ));
-                    }
-                }
-                if self.quit {
-                    break Ok(());
+                    (true, None)
                 }
             };
+            // The fast tick runs only while a clock moves on screen or a
+            // message left the screen dirty; an idle client wakes four times
+            // a second instead of thirty.
+            let now = tokio::time::Instant::now();
+            if let Some(redraws) = ticked {
+                next_tick = now + tick_period(redraws);
+            } else if self.dirty && !frame {
+                next_tick = next_tick.min(now + draw_wait(now.duration_since(self.drawn)));
+            }
+            if let Some(drafts) = &mut self.drafts
+                && drafts.checkpoint(&mut self.state, now.into_std())
+            {
+                self.dirty = true;
+            }
+            self.spawn_effects();
+            if self.dirty && frame {
+                if let Err(error) = self.draw() {
+                    break Err(format!("render failed: {error}"));
+                }
+                self.dirty = false;
+                self.drawn = tokio::time::Instant::now();
+                if let Some(at) = self.started_at.take() {
+                    self.log.event(&format!(
+                        "interactive {}ms after launch",
+                        at.elapsed().as_millis()
+                    ));
+                }
+            }
+            if self.quit {
+                break Ok(());
+            }
+        };
         if let Some(drafts) = &mut self.drafts {
             drafts.flush(&mut self.state);
         }
@@ -1819,8 +1797,6 @@ impl Runtime {
     /// Sessions, request queues and the title marker all move through here, so
     /// an overlay selection behaves exactly like a direct switch.
     fn reduce(&mut self, msg: Msg) -> Vec<Effect> {
-        #[cfg(unix)]
-        self.incident.observe(&self.state, &msg);
         let pending_before = pending(&self.state);
         let active_before = self.state.active_session().map(str::to_string);
         let older_ids: BTreeSet<String> = match &msg {
@@ -1901,8 +1877,6 @@ impl Runtime {
             if active_after.is_none() {
                 self.view.trail = Trail::default();
             }
-            #[cfg(unix)]
-            self.incident.reset_cursor();
             if let Some(drafts) = &mut self.drafts {
                 drafts.flush(&mut self.state);
                 effects.extend(drafts.enter(&mut self.state));
@@ -1941,16 +1915,6 @@ impl Runtime {
     }
 
     fn on_message(&mut self, msg: Msg) {
-        if let Msg::MermaidRendered {
-            source,
-            width,
-            diagram,
-        } = msg
-        {
-            self.renderer.insert_diagram(source, width, diagram);
-            self.dirty = true;
-            return;
-        }
         let location_loaded = matches!(&msg, Msg::LocationLoaded(_));
         if let Msg::Event(event) = &msg {
             self.log.session_event(event);
@@ -2004,8 +1968,6 @@ impl Runtime {
             return false;
         }
         let now = now_ms();
-        #[cfg(unix)]
-        self.incident.publish(&self.state);
         let had_stats = self.state.system_stats.is_some();
         let notice_before = self.state.displayed_notice().cloned();
         let retry = self.state.retry_notice().cloned();

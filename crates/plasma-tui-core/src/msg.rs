@@ -11,7 +11,7 @@ use crate::overlay::Overlay;
 use crate::settings::Settings;
 use plasma_protocol::{
     AgentInfo, CommandInfo, ConfigEntry, Event, FileEntry, FormAnswer, FormInfo, InboxUser,
-    IntegrationInfo, LocationInfo, McpServer, MermaidDiagram, ModelInfo, ModelRef, PermissionReply,
+    IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
     PermissionRequest, ReferenceInfo, SessionInfo, SessionMessage, SkillInfo, TaskInfo,
 };
 use serde_json::Value;
@@ -307,13 +307,6 @@ pub enum Msg {
     },
     /// Jump back to the newest transcript row and follow it.
     FollowTranscript,
-    /// A `mermaid.render` response; `None` when the server cannot lay the
-    /// source out or could not be reached, so the fence stays code.
-    MermaidRendered {
-        source: String,
-        width: u16,
-        diagram: Option<MermaidDiagram>,
-    },
     /// A `vcs.get` response; `None` when the location has no branch.
     VcsLoaded {
         branch: Option<String>,
@@ -476,12 +469,6 @@ pub enum Effect {
     FetchConfig,
     /// Read the location's checked-out branch.
     FetchVcs,
-    /// Lay out a mermaid fence as a diagram no wider than `width`.
-    RenderMermaid {
-        source: String,
-        width: u16,
-        ascii: bool,
-    },
     FetchModels,
     FetchAgents,
     FetchCommands,

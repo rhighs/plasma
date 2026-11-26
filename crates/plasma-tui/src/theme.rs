@@ -173,12 +173,6 @@ pub enum TextRole {
     DiffRemovedEmphasis,
     /// A hunk header or the break between hunks.
     DiffHunk,
-    /// The words of a diagram: node, participant and state names, labels.
-    DiagramText,
-    /// The frame of a diagram: box borders, lifelines, axes and groups.
-    DiagramLine,
-    /// What a diagram connects with: edges, messages and transitions.
-    DiagramEdge,
     /// The live indicator of a model that is thinking.
     Thinking,
     /// An informational outcome, such as a confirmation on the status line.
@@ -253,9 +247,6 @@ impl TextRole {
             Self::DiffAddedEmphasis => (0x9b, 0xe8, 0xbb),
             Self::DiffRemovedEmphasis => (0xf6, 0x9a, 0x97),
             Self::DiffHunk => (0x7a, 0x8f, 0xb8),
-            Self::DiagramText => (0xe6, 0xe7, 0xea),
-            Self::DiagramLine => (0x8b, 0x90, 0x9c),
-            Self::DiagramEdge => (0x86, 0xc8, 0xb4),
             Self::Thinking => (0xb3, 0x9d, 0xf2),
             Self::Injection => (0xc0, 0x84, 0xfc),
             Self::Info | Self::ModeValue | Self::ComposerPaste => (0xa6, 0xad, 0xbb),
@@ -286,10 +277,8 @@ impl TextRole {
             | Self::Queued
             | Self::ComposerBorder
             | Self::OverlayBorder
-            | Self::FormOrdinal
-            | Self::DiagramLine => (0x5f, 0x66, 0x72),
+            | Self::FormOrdinal => (0x5f, 0x66, 0x72),
             Self::ProseStrong => (0x26, 0x5d, 0x72),
-            Self::DiagramEdge => (0x0f, 0x76, 0x6e),
             Self::Running | Self::BarFill => (0xa3, 0x5c, 0x00),
             Self::Waiting
             | Self::FormSelected
@@ -327,11 +316,9 @@ impl TextRole {
             | Self::Hover
             | Self::Match
             | Self::MatchCurrent => Color::Reset,
-            Self::ComposerMarker | Self::ComposerText | Self::DiagramText => Color::Reset,
+            Self::ComposerMarker | Self::ComposerText => Color::Reset,
             Self::ProseStrong => Color::LightCyan,
-            Self::DiagramEdge => Color::Cyan,
-            Self::DiagramLine
-            | Self::Dim
+            Self::Dim
             | Self::SystemStats
             | Self::Faint
             | Self::Queued
@@ -550,7 +537,6 @@ impl Theme {
                     | TextRole::ComposerText
                     | TextRole::FormText
                     | TextRole::FormOption
-                    | TextRole::DiagramText
             ) =>
             {
                 Some(if self.background().is_some() {
@@ -608,7 +594,6 @@ impl Theme {
             | TextRole::Queued
             | TextRole::ComposerBorder
             | TextRole::OverlayBorder
-            | TextRole::DiagramLine
                 if self.color == ColorTier::Mono =>
             {
                 style.add_modifier(Modifier::DIM)

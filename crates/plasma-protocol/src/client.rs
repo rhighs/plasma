@@ -7,11 +7,10 @@ use crate::types::{
     CompactionSettings, ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry,
     FormAnswer, FormInfo, GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse,
     LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
-    McpServer, MermaidDiagram, MermaidRequest, MessagePage, ModelInfo, ModelRef, ModelSelection,
-    ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest, ProviderInfo,
-    ProviderPatch, ReferenceInfo, RetryResponse, ServerInfo, SessionExport, SessionInfo,
-    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus,
-    VcsInfo, VcsResponse,
+    McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
+    OAuthAttempt, PermissionReply, PermissionRequest, ProviderInfo, ProviderPatch, ReferenceInfo,
+    RetryResponse, ServerInfo, SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo, VcsResponse,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1180,22 +1179,8 @@ operation!(
     &[]
 );
 
-operation!(
-    MERMAID_RENDER,
-    "mermaid.render",
-    Post,
-    "/api/mermaid",
-    Envelope,
-    200,
-    SchemaCheck::None,
-    &[],
-    QUERY_NONE,
-    &["source", "width"]
-);
-
-/// Every operation the client may invoke. The contract test iterates this.
+/// Every operation the client may invoke.
 pub const OPERATIONS: &[&OperationSpec] = &[
-    &MERMAID_RENDER,
     &SERVER_INFO,
     &MODEL_SELECTION_GET,
     &MODEL_SELECTION_SET,
@@ -1469,31 +1454,6 @@ impl Client {
         let params = [session_id];
         self.post_empty(&SESSION_MODEL, &params, &ModelBody { model })
             .await
-    }
-
-    /// `POST /api/mermaid`: `None` when the source is no diagram the server
-    /// can lay out yet.
-    pub async fn render_mermaid(&self, source: &str, width: u16) -> Result<Option<MermaidDiagram>> {
-        self.render_mermaid_with_glyphs(source, width, false).await
-    }
-
-    pub async fn render_mermaid_with_glyphs(
-        &self,
-        source: &str,
-        width: u16,
-        ascii: bool,
-    ) -> Result<Option<MermaidDiagram>> {
-        self.post::<MermaidRequest<'_>, DataEnvelope<Option<MermaidDiagram>>>(
-            &MERMAID_RENDER,
-            &[],
-            &MermaidRequest {
-                source,
-                width,
-                ascii,
-            },
-        )
-        .await
-        .map(|envelope| envelope.data)
     }
 
     pub async fn input(

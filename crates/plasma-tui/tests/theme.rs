@@ -205,10 +205,7 @@ fn roles_keep_contrast_on_dark_and_light_backgrounds() -> Result<(), String> {
     assert!(contrast(faint, WHITE) >= 3.0);
     assert_eq!(TextRole::Faint.ansi16(), Color::Gray);
     let light = detect(&[("PLASMA_BACKGROUND", "light"), ("COLORTERM", "truecolor")]);
-    for role in ROLES
-        .into_iter()
-        .chain([TextRole::DiagramLine, TextRole::DiagramEdge])
-    {
+    for role in ROLES {
         let Some(Color::Rgb(red, green, blue)) = light.fg(role) else {
             return Err(format!("{role:?} has no truecolor value"));
         };

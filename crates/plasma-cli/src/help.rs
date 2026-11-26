@@ -1,5 +1,5 @@
 use crate::paint::Paint;
-use crate::{aclp, incident, keys, mcp, profile, run, update};
+use crate::{aclp, keys, mcp, run};
 
 const WIDTH: usize = 80;
 const COL: usize = 26;
@@ -43,8 +43,6 @@ const TOP: &[(&str, Rows)] = &[
             ("sessions", "List past sessions"),
             ("trace", "Show one session's steps and tool calls"),
             ("insights", "Show where tokens were wasted"),
-            ("incident", "Save a metadata-only incident snapshot"),
-            ("profile", "Measure latencies on a temporary stack"),
         ],
     ),
     (
@@ -58,10 +56,6 @@ const TOP: &[(&str, Rows)] = &[
             ("mcp", "Manage MCP servers"),
             ("aclp", "Manage ACLP servers"),
         ],
-    ),
-    (
-        "Maintain",
-        &[("update", "Install the latest development commit")],
     ),
     (
         "Options",
@@ -156,28 +150,6 @@ fn page(name: &str) -> Option<Page> {
                 ],
             )],
             example: Some("plasma insights --since 7d"),
-        },
-        "incident" => Page {
-            usage: vec![incident::USAGE],
-            about: "Save a local, metadata-only incident snapshot. It never overwrites a file. Keep the bundle private.",
-            sections: &[(
-                "Options",
-                &[("--output <new-file>", "File to create, mode 0600"), HELP],
-            )],
-            example: Some("plasma incident last --output ./incident.json"),
-        },
-        "profile" => Page {
-            usage: vec![profile::USAGE],
-            about: "Measure the latencies a user feels, against a temporary store and replay provider. It never opens your sessions or data directory.",
-            sections: &[(
-                "Options",
-                &[
-                    ("--samples <1-30>", "Samples to take, default 3"),
-                    ("--json", "Print every sample in microseconds"),
-                    HELP,
-                ],
-            )],
-            example: Some("plasma profile --samples 5"),
         },
         "init" => Page {
             usage: vec!["plasma init"],
@@ -279,12 +251,6 @@ fn page(name: &str) -> Option<Page> {
                     ],
                 ),
             ],
-            example: None,
-        },
-        "update" => Page {
-            usage: vec![update::USAGE],
-            about: "Install the latest development commit from origin/main.",
-            sections: &[("Options", &[HELP])],
             example: None,
         },
         _ => return None,

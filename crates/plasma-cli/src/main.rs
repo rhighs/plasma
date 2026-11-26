@@ -16,16 +16,12 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 mod aclp;
 mod diagnostics;
 mod help;
-mod incident;
 mod insights;
 mod keys;
 mod mcp;
-mod otlp;
 mod paint;
-mod profile;
 mod run;
 mod secret;
-mod update;
 
 const VERSION: &str = env!("PLASMA_VERSION");
 
@@ -43,12 +39,6 @@ fn main() -> ExitCode {
         Ok(rt) => rt,
         Err(e) => return fail(&format!("cannot start the runtime: {e}")),
     };
-    if args.first().is_some_and(|arg| arg == "profile") {
-        return match profile::run(rt, &args[1..]) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => fail(&e),
-        };
-    }
     let res = rt.block_on(async {
         match args.first().map(String::as_str) {
             Some("--version" | "-V") => {
@@ -73,10 +63,8 @@ fn main() -> ExitCode {
             Some("trust") => trust(args.get(1).map(String::as_str)),
             Some("aclp") => aclp::run(&args[1..]).await,
             Some("mcp") => mcp::run(&args[1..]).await,
-            Some("update") => update::main(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
-            Some("incident") => incident::run(&Paths::get()?.data, &args[1..]),
             Some("insights") => insights::insights(&Paths::get()?.data, &args[1..]),
             _ => run(&args).await,
         }
@@ -734,23 +722,14 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
 struct Running {
     kernel: Kernel,
     local: plasma_server::Local,
-    exporter: Option<otlp::Worker>,
     yolo: bool,
 }
 
 impl Running {
     async fn stop(self) {
-        let Self {
-            kernel,
-            local,
-            exporter,
-            ..
-        } = self;
+        let Self { kernel, local, .. } = self;
         drop(local);
         kernel.shutdown().await;
-        if let Some(exporter) = exporter {
-            exporter.finish().await;
-        }
     }
 }
 
@@ -785,7 +764,7 @@ fn start(l: &Loaded, yolo: bool) -> Result<Running, String> {
     cfg.mcp_off = l.mcp_off.clone();
     cfg.aclp = plasma_kernel::bindings::resolve(&l.aclp, |v| std::env::var(v).ok())?;
     cfg.rules.set_yolo(yolo);
-    let exporter = diagnostics::init();
+    diagnostics::init();
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
     let local = plasma_server::Local::new(
         kernel.clone(),
@@ -800,7 +779,6 @@ fn start(l: &Loaded, yolo: bool) -> Result<Running, String> {
     Ok(Running {
         kernel,
         local,
-        exporter,
         yolo,
     })
 }

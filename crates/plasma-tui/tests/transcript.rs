@@ -2181,59 +2181,6 @@ fn links_are_clickable_and_always_name_their_host() -> Test {
 }
 
 #[test]
-fn a_mermaid_fence_waits_for_its_diagram_then_draws_it() -> Test {
-    let mut state = fixture::ready();
-    let source = "graph LR\n  A[Start] --> B[End]";
-    fixture::load(
-        &mut state,
-        vec![
-            fixture::user("msg_u", "draw the flow", 1_000.0),
-            fixture::assistant(
-                "msg_a",
-                1_100.0,
-                2_500.0,
-                vec![fixture::text(&format!(
-                    "The flow:\n\n```mermaid\n{source}\n```"
-                ))],
-            ),
-        ],
-    );
-    let mut renderer = Renderer::new(theme());
-    let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
-    let committed = all_text(&transcript::commit_lines(&plan));
-    assert!(committed.contains("draw the flow"), "{committed}");
-    assert!(
-        !committed.contains("The flow"),
-        "a block waiting on a diagram is not written to scrollback: {committed}"
-    );
-    assert!(all_text(&transcript::tail_lines(&plan)).contains("A[Start] --> B[End]"));
-    renderer.mark_committed(&plan.commit_ids());
-
-    let wanted = renderer.take_diagrams();
-    let [(asked, width)] = wanted.as_slice() else {
-        return Err(format!("one layout is asked for: {wanted:?}").into());
-    };
-    assert_eq!(asked, source);
-    assert!(renderer.take_diagrams().is_empty());
-
-    let diagram = serde_json::from_value(json!({
-        "kind": "flowchart",
-        "lines": [[
-            { "text": "╭─────╮", "style": "nodeBorder" },
-            { "text": "──▶", "style": "edge" },
-            { "text": "Start", "style": "node", "italic": true }
-        ]]
-    }))?;
-    renderer.insert_diagram(asked.clone(), *width, Some(diagram));
-    let plan = renderer.plan(&state.blocks(), &[], false, 5_100.0, 80);
-    assert!(plan.commit.is_empty());
-    let tail = all_text(&transcript::tail_lines(&plan));
-    assert!(tail.contains("╭─────╮──▶Start"), "{tail}");
-    assert!(!tail.contains("A[Start]"), "{tail}");
-    Ok(())
-}
-
-#[test]
 fn a_failed_turn_renders_the_provider_message_in_the_transcript() -> Test {
     let mut state = fixture::ready();
     let mut message = fixture::assistant("msg_a", 1_000.0, 1_001.0, Vec::new());
@@ -2260,32 +2207,6 @@ fn a_failed_turn_renders_the_provider_message_in_the_transcript() -> Test {
         text.contains("no healthy deployments for model=deepseek-flash"),
         "the failure explains itself instead of leaving an empty answer: {text:?}"
     );
-    Ok(())
-}
-
-#[test]
-fn an_unsupported_mermaid_fence_stays_code() -> Test {
-    let mut state = fixture::ready();
-    let source = "pie\n  title Unsupported";
-    fixture::load(
-        &mut state,
-        vec![fixture::assistant(
-            "msg_a",
-            1_100.0,
-            2_500.0,
-            vec![fixture::text(&format!("```mermaid\n{source}\n```"))],
-        )],
-    );
-    let mut renderer = Renderer::new(theme());
-    renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
-    let wanted = renderer.take_diagrams();
-    let [(asked, width)] = wanted.as_slice() else {
-        return Err(format!("one layout is asked for: {wanted:?}").into());
-    };
-    renderer.insert_diagram(asked.clone(), *width, None);
-    let plan = renderer.plan(&state.blocks(), &[], false, 5_100.0, 80);
-    let text = all_text(&transcript::tail_lines(&plan));
-    assert!(text.contains("title Unsupported"), "{text}");
     Ok(())
 }
 

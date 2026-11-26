@@ -4,7 +4,6 @@ mod aclp;
 mod events;
 mod login;
 mod mcp;
-mod mermaid;
 mod providers;
 mod skills;
 mod view;
@@ -157,7 +156,6 @@ async fn handle(app: &App, op: &str, p: &[&str], q: &Query<'_>, body: &Value) ->
     };
     let sid = || p.first().copied().unwrap_or("");
     match op {
-        "mermaid.render" => mermaid::render(body).await,
         "server.info" => Ok(json!({
             "version": app.opts.version,
             "pid": std::process::id(),

@@ -3,7 +3,6 @@
 pub mod client;
 pub mod error;
 pub mod events;
-pub mod incident;
 pub mod input;
 pub mod location;
 pub mod tool_metadata;

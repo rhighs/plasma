@@ -1417,21 +1417,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mmdflux"
-version = "2.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c78ba54627b01d793871184731714c11b41796326207c1fb8fd378e118800721"
-dependencies = [
- "pest",
- "pest_derive",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tracing",
- "unicode-width",
-]
-
-[[package]]
 name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1803,7 +1788,6 @@ version = "0.2.0"
 dependencies = [
  "aclp",
  "crossterm",
- "getrandom 0.3.4",
  "log",
  "nix 0.31.3",
  "plasma-kernel",
@@ -1814,7 +1798,6 @@ dependencies = [
  "plasma-store",
  "plasma-tui",
  "plasma-version",
- "reqwest",
  "rustls",
  "serde",
  "serde_json",
@@ -1905,7 +1888,6 @@ dependencies = [
  "futures-util",
  "ignore",
  "log",
- "mmdflux",
  "plasma-kernel",
  "plasma-mcp",
  "plasma-protocol",

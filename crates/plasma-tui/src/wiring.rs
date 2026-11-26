@@ -2,8 +2,8 @@
 
 use plasma_protocol::client::{
     ACLP_LIST, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_IMPORT_LIST, MCP_LIST,
-    MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, SKILL_LIST,
-    SessionCreateRequest, SessionListQuery, SessionUpdate,
+    MessageListQuery, Order, PromptFile, PromptRequest, SKILL_LIST, SessionCreateRequest,
+    SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::{AttemptStatus, LocationQuery, supported};
 use plasma_tui_core::{CatalogPart, Effect, Msg};
@@ -270,26 +270,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .config(location)
             .await
             .map_or_else(read_failed, Msg::ConfigLoaded),
-        Effect::RenderMermaid { source, width, .. } if !supported(MERMAID_RENDER.id) => {
-            Msg::MermaidRendered {
-                diagram: None,
-                source,
-                width,
-            }
-        }
-        Effect::RenderMermaid {
-            source,
-            width,
-            ascii,
-        } => Msg::MermaidRendered {
-            diagram: client
-                .render_mermaid_with_glyphs(&source, width, ascii)
-                .await
-                .ok()
-                .flatten(),
-            source,
-            width,
-        },
         // A location without a repository has no branch; that is not a failure
         // worth a notice.
         Effect::FetchVcs => Msg::VcsLoaded {
@@ -941,7 +921,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchModelSelection
             | Effect::FetchConfig
             | Effect::FetchVcs
-            | Effect::RenderMermaid { .. }
             | Effect::FetchModels
             | Effect::FetchAgents
             | Effect::FetchCommands

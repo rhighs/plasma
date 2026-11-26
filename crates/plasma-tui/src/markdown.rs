@@ -6,7 +6,6 @@
 //! reader never sees half a table, and a streaming code fence renders plain
 //! until it closes.
 
-use crate::diagram::{self, Diagrams};
 use crate::highlight::Highlighter;
 use crate::layout::{blank, clip_line, measure, measured, wrap_spans};
 use crate::link;
@@ -52,7 +51,6 @@ impl Frozen {
 /// The streaming markdown renderer.
 pub struct Markdown {
     highlighter: Highlighter,
-    diagrams: Diagrams,
     frozen: HashMap<BlockId, Frozen>,
     parses: u64,
 }
@@ -67,7 +65,6 @@ impl Markdown {
     pub fn new() -> Self {
         Self {
             highlighter: Highlighter::new(),
-            diagrams: Diagrams::default(),
             frozen: HashMap::new(),
             parses: 0,
         }
@@ -81,22 +78,6 @@ impl Markdown {
 
     pub fn highlighter(&self) -> &Highlighter {
         &self.highlighter
-    }
-
-    pub fn diagrams_mut(&mut self) -> &mut Diagrams {
-        &mut self.diagrams
-    }
-
-    /// Record a laid-out diagram. Frozen prefixes drew its fence as code, so
-    /// they are parsed again.
-    pub fn insert_diagram(
-        &mut self,
-        source: String,
-        width: u16,
-        diagram: Option<plasma_protocol::MermaidDiagram>,
-    ) {
-        self.diagrams.insert(source, width, diagram);
-        self.frozen.clear();
     }
 
     /// Drop the frozen prefix for one block, for example after a revert.
@@ -195,7 +176,6 @@ impl Markdown {
             width,
             block,
             highlighter: &mut self.highlighter,
-            diagrams: &mut self.diagrams,
             highlight: visible,
             source: text,
             final_text,
@@ -299,7 +279,6 @@ struct Emitter<'a> {
     width: u16,
     block: &'a BlockId,
     highlighter: &'a mut Highlighter,
-    diagrams: &'a mut Diagrams,
     highlight: bool,
     raw: Vec<Raw>,
     inline: Vec<Span<'static>>,
@@ -566,19 +545,6 @@ impl Emitter<'_> {
                         && let Some(lines) = crate::cards::fence(&code, self.width, self.theme)
                     {
                         self.raw.push(Raw::Fixed(lines));
-                        self.raw.push(Raw::Blank);
-                        return;
-                    }
-                    let mermaid = closed
-                        && language.as_deref().is_some_and(|language| {
-                            language.split_whitespace().next() == Some("mermaid")
-                        });
-                    if mermaid
-                        && let Some(Some(drawn)) =
-                            self.diagrams.get(&code, self.width.min(diagram::MAX_WIDTH))
-                    {
-                        self.raw
-                            .push(Raw::Fixed(diagram::lines(drawn, self.width, self.theme)));
                         self.raw.push(Raw::Blank);
                         return;
                     }

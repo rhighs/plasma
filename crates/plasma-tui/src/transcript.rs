@@ -524,22 +524,6 @@ impl Renderer {
         self.committed.len()
     }
 
-    /// The diagram layouts to ask the server for.
-    pub fn take_diagrams(&mut self) -> Vec<(String, u16)> {
-        self.markdown.diagrams_mut().take_wanted()
-    }
-
-    /// Record a laid-out diagram and draw again whatever showed its fence.
-    pub fn insert_diagram(
-        &mut self,
-        source: String,
-        width: u16,
-        diagram: Option<plasma_protocol::MermaidDiagram>,
-    ) {
-        self.markdown.insert_diagram(source, width, diagram);
-        self.cache.clear();
-    }
-
     /// The streaming markdown renderer, for markdown-specific tests.
     pub fn markdown_mut(&mut self) -> &mut Markdown {
         &mut self.markdown
@@ -862,13 +846,10 @@ impl Renderer {
                 id: item.id().clone(),
                 lines: self.lines(item, now, width).to_vec(),
             };
-            // A block written to scrollback is never drawn again, so it waits
-            // for the diagrams it shows.
             let eligible = !blocked
                 && item.complete()
                 && newest_run != Some(index)
-                && newest_text != Some(item.id())
-                && !self.markdown.diagrams_mut().waiting();
+                && newest_text != Some(item.id());
             if eligible {
                 plan.commit.push(rendered);
             } else {

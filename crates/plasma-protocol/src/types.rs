@@ -1653,35 +1653,6 @@ pub struct SessionExport {
     pub messages: Vec<Value>,
 }
 
-/// `POST /api/mermaid`: a diagram laid out as terminal text.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct MermaidDiagram {
-    pub kind: String,
-    #[serde(default)]
-    pub lines: Vec<Vec<MermaidRun>>,
-}
-
-/// One run of a diagram line, named by its diagram style such as `edge`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct MermaidRun {
-    pub text: String,
-    #[serde(default)]
-    pub style: Option<String>,
-    #[serde(default)]
-    pub bold: bool,
-    #[serde(default)]
-    pub italic: bool,
-}
-
-/// The body of `POST /api/mermaid`.
-#[derive(Debug, Clone, Serialize)]
-pub struct MermaidRequest<'a> {
-    pub source: &'a str,
-    pub width: u16,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub ascii: bool,
-}
-
 /// API key authentication declared on a provider (env var name, never a secret).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderAuthSpec {

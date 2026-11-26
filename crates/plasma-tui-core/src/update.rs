@@ -597,7 +597,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.location.info = Some(*info);
             vec![Effect::FetchVcs]
         }
-        Msg::MermaidRendered { .. } => Vec::new(),
         Msg::VcsLoaded { branch } => {
             state.location.branch = branch;
             Vec::new()
