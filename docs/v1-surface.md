@@ -8,7 +8,6 @@ counts match the test parser; operation IDs are internal, not network routes.
 | ID |
 | --- |
 | `server.info` |
-| `mermaid.render` |
 | `config.get` |
 | `location.get` |
 | `vcs.get` |
@@ -88,7 +87,7 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `skill.settings.set` |
 | `compaction.settings.set` |
 
-Kept: 80 of 87 operations.
+Kept: 79 of 86 operations.
 
 ## Deferred HTTP operations
 
@@ -102,7 +101,7 @@ Kept: 80 of 87 operations.
 | `integration.command.connect` |
 | `integration.command.status` |
 
-Deferred: 7 of 87 operations.
+Deferred: 7 of 86 operations.
 
 ## Kept events
 

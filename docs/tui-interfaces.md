@@ -66,9 +66,9 @@ Assistant messages can use a fenced `ui` block with one JSON object per line. Pl
 
 A successful result from the `endurance` MCP server's `ticket_get` tool gets a separate Endurance ticket card once the tool call is visible. It shows the ticket's status, open blocker count and next step when supplied by Endurance. Expand the call in fullscreen to see the tool output, subject to the usual MCP output limit. Other tool results still use the normal output view.
 
-To encourage cards and diagrams, add a note like this to your global `~/.plasma/APPEND.md` (see [settings](settings.md)):
+To encourage cards, add a note like this to your global `~/.plasma/APPEND.md` (see [settings](settings.md)):
 
-> Use a `ui` card for a short collection of facts (`key-value` with `items: [{key, value}]`) or a comparison (`table` with `columns` and `rows`). Write one complete JSON object per line in the fence. Don't repeat a visible Endurance ticket card or present inferred ticket status as fact. When explaining systems or flows, proactively use a small fenced `mermaid` diagram if it makes relationships, branches, state or handoffs clearer. Prefer `flowchart TD` or `sequenceDiagram`, keep labels short, and state the takeaway in prose so a source-only fallback still makes sense.
+> Use a `ui` card for a short collection of facts (`key-value` with `items: [{key, value}]`) or a comparison (`table` with `columns` and `rows`). Write one complete JSON object per line in the fence. Don't repeat a visible Endurance ticket card or present inferred ticket status as fact.
 
 ## Home
 
