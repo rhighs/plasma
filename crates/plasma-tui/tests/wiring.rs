@@ -327,7 +327,6 @@ fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
     for effect in [
         Effect::FetchActive { generation: 1 },
         Effect::Interrupt { session_id: ses() },
-        Effect::Background { session_id: ses() },
         Effect::RunShell {
             session_id: ses(),
             command: "cargo test".to_string(),
@@ -445,7 +444,6 @@ async fn a_picked_question_answer_posts_a_form_reply_with_selected_values() -> T
 async fn session_effects_reach_their_routes_and_answer() -> Test {
     let (client, recording) = backend(vec![
         Value::Null,
-        Value::Null,
         json!({ "data": {
             "model": { "id": "m", "providerID": "p" },
             "limit": { "context": 200000 },
@@ -466,7 +464,6 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
     let ses = || "ses_1".to_string();
     let mut msgs = Vec::new();
     for effect in [
-        Effect::Background { session_id: ses() },
         Effect::UpdateSession {
             session_id: ses(),
             title: None,
@@ -477,9 +474,8 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
     ] {
         msgs.push(execute(&client, None, effect).await);
     }
-    assert!(matches!(msgs[0], Msg::ActionCompleted), "{:?}", msgs[0]);
-    assert!(matches!(&msgs[1], Msg::SessionPatched { session_id } if session_id == "ses_1"));
-    let notices: Vec<&str> = msgs[2..]
+    assert!(matches!(&msgs[0], Msg::SessionPatched { session_id } if session_id == "ses_1"));
+    let notices: Vec<&str> = msgs[1..]
         .iter()
         .filter_map(|msg| match msg {
             Msg::Notice { text, error: false } => Some(text.as_str()),
@@ -497,12 +493,7 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
     let operations: Vec<_> = requests.iter().map(|call| call.operation).collect();
     assert_eq!(
         operations,
-        [
-            "session.background",
-            "session.update",
-            "session.contextBreakdown",
-            "session.diff",
-        ]
+        ["session.update", "session.contextBreakdown", "session.diff",]
     );
     assert!(
         requests
@@ -510,7 +501,7 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
             .all(|call| call.params.first().is_some_and(|id| id == "ses_1"))
     );
     assert_eq!(
-        requests[1].body,
+        requests[0].body,
         json!({ "metadata": { "goal": { "text": "ship", "status": "active" } } }),
         "an unchanged title is not sent"
     );

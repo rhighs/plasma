@@ -1183,7 +1183,6 @@ impl Runtime {
         match action {
             Action::Quit => self.quit = true,
             Action::Interrupt => self.send(Msg::Interrupt),
-            Action::Background => self.send(Msg::Background),
             Action::ClearDraft => {
                 self.state.composer.clear_draft();
                 self.view.popup = None;
@@ -1978,10 +1977,6 @@ impl Runtime {
         if !self.state.catalog.commands.loaded {
             self.state.catalog.commands.begin();
             self.effects.push(Effect::FetchCommands);
-        }
-        if !self.state.catalog.references.loaded {
-            self.state.catalog.references.begin();
-            self.effects.push(Effect::FetchReferences);
         }
         if !self.state.sessions.loaded() {
             self.state.sessions.begin();

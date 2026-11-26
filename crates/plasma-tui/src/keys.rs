@@ -57,8 +57,6 @@ pub struct KeyMap {
     pub reemit: Chord,
     pub agents: Chord,
     pub interrupt: Chord,
-    /// Move the running foreground tools of this session to the background.
-    pub background: Chord,
     pub sessions: Chord,
     pub models: Chord,
     pub palette: Chord,
@@ -79,7 +77,6 @@ impl Default for KeyMap {
             reemit: Chord::Ctrl(KeyCode::Char('l')),
             agents: Chord::Ctrl(KeyCode::Char('a')),
             interrupt: Chord::Plain(KeyCode::Esc),
-            background: Chord::Ctrl(KeyCode::Char('b')),
             sessions: Chord::Ctrl(KeyCode::Char('s')),
             // Not ctrl+m: without the Kitty protocol it is the same byte as
             // enter, so the advertised chord would submit the draft.
@@ -103,7 +100,6 @@ const BINDINGS: &[(&str, Field)] = &[
     ("session.toggle.thinking", |map| &mut map.reasoning),
     ("agents.focus", |map| &mut map.agents),
     ("session.interrupt", |map| &mut map.interrupt),
-    ("session.background", |map| &mut map.background),
     ("session.list", |map| &mut map.sessions),
     ("model.list", |map| &mut map.models),
     ("command.palette.show", |map| &mut map.palette),
@@ -263,7 +259,6 @@ impl KeyContext {
 pub enum Action {
     Quit,
     Interrupt,
-    Background,
     ClearDraft,
     Submit,
     Newline,
@@ -638,9 +633,6 @@ fn home_key(key: KeyEvent, context: &KeyContext) -> Option<Action> {
 }
 
 fn control_key(key: KeyEvent, map: &KeyMap) -> Option<Action> {
-    if map.background.completes(key) {
-        return Some(Action::Background);
-    }
     if map.reemit.completes(key) {
         return Some(Action::Reemit);
     }

@@ -42,7 +42,6 @@ const TOP: &[(&str, Rows)] = &[
             ("doctor", "Show version, paths and providers"),
             ("sessions", "List past sessions"),
             ("trace", "Show one session's steps and tool calls"),
-            ("insights", "Show where tokens were wasted"),
         ],
     ),
     (
@@ -136,20 +135,6 @@ fn page(name: &str) -> Option<Page> {
             about: "Show one session's steps and tool calls. Takes a unique id prefix. Read-only.",
             sections: &[("Options", &[("--json", "Print JSON"), HELP])],
             example: Some("plasma trace last"),
-        },
-        "insights" => Page {
-            usage: vec!["plasma insights [--since 7d] [--dir <path>] [--json]"],
-            about: "Show where tokens were wasted. Read-only, safe while plasma runs.",
-            sections: &[(
-                "Options",
-                &[
-                    ("--since <age>", "Only sessions this recent, such as 7d"),
-                    ("--dir <path>", "Only sessions from this directory"),
-                    ("--json", "Print JSON"),
-                    HELP,
-                ],
-            )],
-            example: Some("plasma insights --since 7d"),
         },
         "init" => Page {
             usage: vec!["plasma init"],

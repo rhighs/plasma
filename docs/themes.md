@@ -59,7 +59,7 @@ The 16-colour fallback is chosen per role, not by RGB distance, because the mute
 
 Under tmux, an unset `COLORTERM` is read from tmux's client features: the `RGB` feature counts as `truecolor`.
 
-The command-line outputs (`plasma doctor`, `sessions`, `trace`, `insights`, `aclp`) follow the same rule with plain 16-colour codes and no palette; see [CLI colour](cli.md#colour-in-command-output).
+The command-line outputs (`plasma doctor`, `sessions`, `trace`, `aclp`) follow the same rule with plain 16-colour codes and no palette; see [CLI colour](cli.md#colour-in-command-output).
 
 ## Glyph tier
 

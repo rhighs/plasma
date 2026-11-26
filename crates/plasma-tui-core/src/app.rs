@@ -14,7 +14,7 @@ use crate::transcript::{Block, Emission, Shape, Transcript};
 use plasma_protocol::{
     AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
     FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply,
-    PermissionRequest, ReferenceInfo, SkillInfo,
+    PermissionRequest, SkillInfo,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -1210,7 +1210,6 @@ pub enum CatalogPart {
     Models,
     Agents,
     Commands,
-    References,
     Skills,
     Mcp,
     Aclp,
@@ -1227,7 +1226,7 @@ impl CatalogPart {
             Self::Mcp => crate::overlay::Overlay::Mcp,
             Self::Aclp => crate::overlay::Overlay::Aclp,
             Self::Integrations => crate::overlay::Overlay::Connect,
-            Self::Commands | Self::Agents | Self::References => crate::overlay::Overlay::Palette,
+            Self::Commands | Self::Agents => crate::overlay::Overlay::Palette,
         }
     }
 }
@@ -1238,7 +1237,6 @@ pub struct Catalog {
     pub models: Loaded<ModelInfo>,
     pub agents: Loaded<AgentInfo>,
     pub commands: Loaded<CommandInfo>,
-    pub references: Loaded<ReferenceInfo>,
     pub skills: Loaded<SkillInfo>,
     pub mcp: Loaded<McpServer>,
     pub aclp: Loaded<AclpInfo>,

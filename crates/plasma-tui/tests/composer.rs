@@ -315,15 +315,11 @@ fn unmatched_slash_input_has_no_completion_and_submits_as_text() {
 }
 
 #[test]
-fn an_at_popup_completes_agents_and_references() -> Test {
+fn an_at_popup_completes_agents() -> Test {
     let mut state = ready();
     update(
         &mut state,
         Msg::AgentsLoaded(vec![fixture::agent("explore")]),
-    );
-    update(
-        &mut state,
-        Msg::ReferencesLoaded(vec![fixture::reference("guide")]),
     );
     state.composer.set_draft("look at @ex");
     let popup = composer::popup(&state, 0).ok_or("an @ popup opens")?;
@@ -333,13 +329,6 @@ fn an_at_popup_completes_agents_and_references() -> Test {
     assert!(
         composer::popup(&state, 0).is_none(),
         "whitespace closes the popup"
-    );
-
-    state.composer.set_draft("@gu");
-    let popup = composer::popup(&state, 0).ok_or("a reference popup opens")?;
-    assert_eq!(
-        popup.selected_item().map(|item| item.label.as_str()),
-        Some("@guide")
     );
     Ok(())
 }

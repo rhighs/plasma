@@ -218,7 +218,6 @@ async fn handle(app: &App, op: &str, p: &[&str], q: &Query<'_>, body: &Value) ->
             mcp::reload(app, &dir()).await?;
             Ok(Value::Null)
         }
-        "session.background" => Ok(Value::Null),
         "vcs.get" => Ok(json!({ "data": {
             "provider": "git",
             "branch": { "current": git(&dir(), &["rev-parse", "--abbrev-ref", "HEAD"]).await.map(|s| s.trim().to_owned()) },
@@ -234,7 +233,6 @@ async fn handle(app: &App, op: &str, p: &[&str], q: &Query<'_>, body: &Value) ->
             let data = find(root.into(), query, limit, plasma_tools::home()).await;
             Ok(json!({ "location": { "directory": d }, "data": data }))
         }
-        "reference.list" => Ok(json!({ "location": { "directory": dir() }, "data": [] })),
         "model.list" => {
             Ok(json!({ "location": { "directory": dir() }, "data": models(app).await }))
         }

@@ -34,6 +34,6 @@ Without the UI, a permission prompt cannot be answered interactively. Use rules 
 | `plasma init` / `plasma trust` | Set up configuration and trust a project's rules. |
 | `plasma config` / `plasma config --prompt` | Show effective settings or the system prompt. |
 | `plasma doctor` | Inspect paths, providers and local configuration. |
-| `plasma sessions` / `plasma trace <id\|last>` / `plasma insights` | List sessions, inspect a session's steps and tools, or report usage. See [insights](insights.md). |
+| `plasma sessions` / `plasma trace <id\|last>` | List sessions or inspect a session's steps and tools. See [insights](insights.md). |
 
 See [settings](settings.md) for configuration paths, `PLASMA_MODEL` and environment overrides. After changing settings in files or the environment, exit Plasma and start it again.

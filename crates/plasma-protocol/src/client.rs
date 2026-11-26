@@ -8,9 +8,9 @@ use crate::types::{
     FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo,
     LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer,
     MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt,
-    PermissionReply, PermissionRequest, ProviderInfo, ProviderPatch, ReferenceInfo, RetryResponse,
-    ServerInfo, SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo,
-    ToolsInfo, VcsFileStatus, VcsInfo, VcsResponse,
+    PermissionReply, PermissionRequest, ProviderInfo, ProviderPatch, RetryResponse, ServerInfo,
+    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo,
+    VcsFileStatus, VcsInfo, VcsResponse,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -350,18 +350,6 @@ operation!(
     &[]
 );
 operation!(
-    SESSION_BACKGROUND,
-    "session.background",
-    Post,
-    "/api/session/{sessionID}/background",
-    Empty,
-    204,
-    SchemaCheck::None,
-    &[],
-    QUERY_NONE,
-    &[]
-);
-operation!(
     SESSION_PERMISSIONS,
     "session.permission.list",
     Get,
@@ -478,18 +466,6 @@ operation!(
     200,
     SchemaCheck::PropertyItems("data", "Command.Info"),
     &["name"],
-    QUERY_LOCATION,
-    &[]
-);
-operation!(
-    REFERENCE_LIST,
-    "reference.list",
-    Get,
-    "/api/reference",
-    Json,
-    200,
-    SchemaCheck::PropertyItems("data", "Reference.Info"),
-    &["name", "path"],
     QUERY_LOCATION,
     &[]
 );
@@ -1139,7 +1115,6 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &SESSION_SHELL,
     &SESSION_MODEL,
     &SESSION_INTERRUPT,
-    &SESSION_BACKGROUND,
     &SESSION_PERMISSIONS,
     &SESSION_PERMISSION_REPLY,
     &SESSION_FORMS,
@@ -1150,7 +1125,6 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &QUESTION_CANCEL,
     &PERMISSION_REQUESTS,
     &COMMAND_LIST,
-    &REFERENCE_LIST,
     &MODEL_LIST,
     &ACLP_LIST,
     &ACLP_SET,
@@ -1400,13 +1374,6 @@ impl Client {
         self.post_no_body(&SESSION_INTERRUPT, &params).await
     }
 
-    /// `POST /api/session/:sessionID/background`: move the session's running
-    /// foreground tools into background observation. Idle is a no-op.
-    pub async fn background(&self, session_id: &str) -> Result<()> {
-        let params = [session_id];
-        self.post_no_body_empty(&SESSION_BACKGROUND, &params).await
-    }
-
     /// `GET /api/session/:sessionID/permission`.
     pub async fn permissions(&self, session_id: &str) -> Result<Vec<PermissionRequest>> {
         let params = [session_id];
@@ -1478,13 +1445,6 @@ impl Client {
     /// `GET /api/command`.
     pub async fn commands(&self, location: Option<&LocationQuery>) -> Result<Vec<CommandInfo>> {
         self.get::<LocationList<CommandInfo>>(&COMMAND_LIST, &[], location_query(location))
-            .await
-            .map(|list| list.data)
-    }
-
-    /// `GET /api/reference`.
-    pub async fn references(&self, location: Option<&LocationQuery>) -> Result<Vec<ReferenceInfo>> {
-        self.get::<LocationList<ReferenceInfo>>(&REFERENCE_LIST, &[], location_query(location))
             .await
             .map(|list| list.data)
     }

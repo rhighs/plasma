@@ -94,7 +94,7 @@ fn append(s: &mut Store, sid: &str, evs: Vec<(String, Value)>) -> R {
 }
 
 #[test]
-fn sessions_trace_and_insights_read_a_held_store() -> R {
+fn sessions_and_trace_read_a_held_store() -> R {
     let home = tempfile::tempdir()?;
     let mut s = Store::open(&home.path().join(".local/share/plasma"))?;
     let read = || ("read", json!({ "path": "src/lib.rs" }), "x".repeat(4_000));
@@ -139,14 +139,6 @@ fn sessions_trace_and_insights_read_a_held_store() -> R {
     assert_eq!(t["turns"][0]["steps"][0]["first_token_ms"], 250);
     assert_eq!(t["turns"][0]["steps"][2]["text"], "all done");
     assert_eq!(t["children"][0]["session"]["id"], "ses_b");
-
-    let ins = plasma(home.path(), &["insights", "--json"])?;
-    let rep = &ins["repeated"][0];
-    assert_eq!(rep["tool"], "read");
-    assert_eq!(rep["count"], 2);
-    assert_eq!(rep["tokens_wasted"], 1_000);
-    assert_eq!(ins["steps"], 4);
-    assert_eq!(ins["cache_hit"], 0.9);
     Ok(())
 }
 

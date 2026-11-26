@@ -355,15 +355,6 @@ pub fn agent(id: &str) -> plasma_protocol::AgentInfo {
     .unwrap_or_else(|error| panic!("the agent fixture is valid: {error}"))
 }
 
-pub fn reference(name: &str) -> plasma_protocol::ReferenceInfo {
-    serde_json::from_value(json!({
-        "name": name,
-        "path": format!("docs/{name}.md"),
-        "source": "project"
-    }))
-    .unwrap_or_else(|error| panic!("the reference fixture is valid: {error}"))
-}
-
 pub fn event(id: &str, event_type: &str, created: f64, data: Value) -> Event {
     Event {
         id: id.to_string(),

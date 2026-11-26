@@ -65,7 +65,6 @@ fn main() -> ExitCode {
             Some("mcp") => mcp::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
-            Some("insights") => insights::insights(&Paths::get()?.data, &args[1..]),
             _ => run(&args).await,
         }
     });

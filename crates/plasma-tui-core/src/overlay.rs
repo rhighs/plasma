@@ -879,11 +879,6 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
         "ctrl+r",
         "retry the newest rejected prompt",
     ),
-    (
-        Some("session.background"),
-        "ctrl+b",
-        "move running foreground tools to the background",
-    ),
     (None, "ctrl+u", "clear the draft"),
     (
         Some("session.page.up"),

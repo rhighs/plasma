@@ -895,18 +895,6 @@ pub struct CommandInfo {
     pub args: Option<String>,
 }
 
-/// A project reference the `@` popup can insert.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReferenceInfo {
-    pub name: String,
-    pub path: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub hidden: Option<bool>,
-}
-
 /// One model the picker can offer.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

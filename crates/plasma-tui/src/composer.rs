@@ -277,19 +277,6 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
             mode: None,
         });
     }
-    for reference in &state.catalog.references.items {
-        if reference.hidden.unwrap_or(false) || !seen.insert(reference.name.clone()) {
-            continue;
-        }
-        named.push(PopupItem {
-            value: reference.name.clone(),
-            label: format!("@{}", reference.name),
-            detail: Some(reference.path.clone()),
-            known: true,
-            file: None,
-            mode: None,
-        });
-    }
     let mut items = fuzzy::filter(named, query, |item| item.value.as_str());
     // Files answer the exact query typed; an older answer waits for the next.
     let files = &state.catalog.files;

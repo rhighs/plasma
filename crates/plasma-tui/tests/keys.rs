@@ -272,27 +272,6 @@ fn a_form_owns_typing_and_its_navigation_keys() {
 }
 
 #[test]
-fn ctrl_b_backgrounds_the_session_and_rebinds_through_its_id()
--> Result<(), Box<dyn std::error::Error>> {
-    let mut keys = KeyState::default();
-    let ctx = KeyContext {
-        running: true,
-        ..KeyContext::idle()
-    };
-    assert_eq!(
-        keys.dispatch(ctrl('b'), &KeyMap::default(), &ctx),
-        Some(Action::Background)
-    );
-    let cfg =
-        plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"session.background\" = \"none\"")?;
-    assert_ne!(
-        keys.dispatch(ctrl('b'), &KeyMap::from_config(&cfg)?, &ctx),
-        Some(Action::Background)
-    );
-    Ok(())
-}
-
-#[test]
 fn ctrl_c_clears_without_interrupting_or_quitting() {
     for running in [false, true] {
         for draft_empty in [false, true] {

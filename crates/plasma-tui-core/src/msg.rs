@@ -12,7 +12,7 @@ use crate::settings::Settings;
 use plasma_protocol::{
     AgentInfo, CommandInfo, ConfigEntry, Event, FileEntry, FormAnswer, FormInfo, InboxUser,
     IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
-    PermissionRequest, ReferenceInfo, SessionInfo, SessionMessage, SkillInfo, TaskInfo,
+    PermissionRequest, SessionInfo, SessionMessage, SkillInfo, TaskInfo,
 };
 use serde_json::Value;
 
@@ -186,8 +186,6 @@ pub enum Msg {
     AgentsLoaded(Vec<AgentInfo>),
     /// A `command.list` response.
     CommandsLoaded(Vec<CommandInfo>),
-    /// A `reference.list` response.
-    ReferencesLoaded(Vec<ReferenceInfo>),
     /// An `fs.find` answer for the `@` popup.
     FilesFound {
         query: String,
@@ -220,8 +218,6 @@ pub enum Msg {
     },
     /// Interrupt the active session's turn.
     Interrupt,
-    /// Move the active session's running foreground tools to the background.
-    Background,
     /// Switch the active session's model.
     ModelSelected {
         provider_id: String,
@@ -440,7 +436,6 @@ pub enum Effect {
     FetchModels,
     FetchAgents,
     FetchCommands,
-    FetchReferences,
     FetchInput {
         token: u64,
         session_id: String,
@@ -469,9 +464,6 @@ pub enum Effect {
         background: bool,
     },
     Interrupt {
-        session_id: String,
-    },
-    Background {
         session_id: String,
     },
     FetchModelSelection,

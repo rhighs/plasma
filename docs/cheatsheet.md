@@ -5,7 +5,7 @@ Every key and slash command the Rust TUI implements. This page is built from two
 - `crates/plasma-tui/src/keys.rs`: the default chords (`KeyMap::default`), the ids that rebind them (`BINDINGS`), and the fixed keys of each surface.
 - `crates/plasma-tui/keybind-manifest.json`: the committed keybind manifest. The `cheatsheet` tests in `crates/plasma-tui/tests/keys.rs` (`cargo test -p plasma-tui --test keys`) check this page against it.
 
-The manifest lists 250 ids, including ids from earlier clients. The Rust client binds 12 and reads `leader` as a sequence prefix. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
+The manifest lists 250 ids, including ids from earlier clients. The Rust client binds 11 and reads `leader` as a sequence prefix. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
 
 ## Reading this page
 
@@ -32,7 +32,6 @@ The manifest lists 250 ids, including ids from earlier clients. The Rust client 
 |---|---|---|---|
 | `ctrl+x t` | Show or hide reasoning for this session | `session.toggle.thinking` | `<leader>shift+t` |
 | `esc` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` | `esc` |
-| `ctrl+b` | Move the session's running foreground tools to the background | `session.background` | `ctrl+b` |
 | `ctrl+s` | Sessions overlay | `session.list` | `<leader>l` |
 | `ctrl+t` | Models overlay | `model.list` | `<leader>m` |
 | `ctrl+p` | Commands overlay (palette) | `command.palette.show` | `ctrl+p` |
@@ -119,7 +118,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 
 ## Popups
 
-`/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. Names match by letters in order (`/mdl` finds `/models`) and tolerate a typo, one edit up to four characters and two beyond (`/sesions` finds `/sessions`), ranked after the in-order matches. After `/<command> ` the same popup completes that command's argument from state the client already holds, capped at 50: provider/model ids for `/models`, the model's levels for `/effort`, session titles for `/sessions`, skill names for `/skills`, and the fixed values of `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/fast`, `/review`, `/goal`, `/mcp` and `/aclp`. `@` at the start of a word opens the mention popup: agents, configured references and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
+`/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. Names match by letters in order (`/mdl` finds `/models`) and tolerate a typo, one edit up to four characters and two beyond (`/sesions` finds `/sessions`), ranked after the in-order matches. After `/<command> ` the same popup completes that command's argument from state the client already holds, capped at 50: provider/model ids for `/models`, the model's levels for `/effort`, session titles for `/sessions`, skill names for `/skills`, and the fixed values of `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/fast`, `/review`, `/goal`, `/mcp` and `/aclp`. `@` at the start of a word opens the mention popup: agents and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
 
 | Key | Action |
 |---|---|

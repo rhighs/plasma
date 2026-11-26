@@ -128,20 +128,13 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 error: error.to_string(),
             },
         },
-        Effect::FetchReferences => match client.references(location).await {
-            Ok(references) => Msg::ReferencesLoaded(references),
-            Err(error) => Msg::CatalogFailed {
-                part: CatalogPart::References,
-                error: error.to_string(),
-            },
-        },
         Effect::FetchSession { session_id } => client
             .session(&session_id)
             .await
             .map_or_else(reread_failed, |info| Msg::SessionLoaded(Box::new(info))),
         // A best-effort state read: an older server without the route keeps
         // the event-driven state and is not reported as a failed action.
-        // A failed lookup leaves the popup on agents and references; it is
+        // A failed lookup leaves the popup on agents; it is
         // retried on the next keystroke, so it is not reported.
         Effect::FindFiles { query } => client
             .find_files(
@@ -370,10 +363,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .interrupt(&session_id)
             .await
             .map_or_else(|error| failed(error.to_string()), |_| Msg::ActionCompleted),
-        Effect::Background { session_id } => client
-            .background(&session_id)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
         Effect::FetchModelSelection => client
             .model_selection()
             .await
@@ -816,8 +805,7 @@ const FIND_LIMIT: u32 = 1_000;
 /// Whether an effect changes server state and must run in emission order.
 ///
 /// Reads run concurrently; their responses are reconciled by the reducer.
-/// An interrupt is not ordered: it must never wait behind a slow admission,
-/// and neither is a move to the background.
+/// An interrupt is not ordered: it must never wait behind a slow admission.
 /// A shell command is not ordered either: the server answers only when the
 /// command exits, and replies and prompts must not wait behind it.
 /// Reads that answer with the latest state, so a repeat while one is in
@@ -859,10 +847,8 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchModels
             | Effect::FetchAgents
             | Effect::FetchCommands
-            | Effect::FetchReferences
             | Effect::Interrupt { .. }
             | Effect::CancelTasks { .. }
-            | Effect::Background { .. }
             | Effect::RunShell { .. }
             | Effect::SetScreen { .. }
             | Effect::Quit

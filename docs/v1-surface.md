@@ -24,7 +24,6 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `session.shell` |
 | `session.switchModel` |
 | `session.interrupt` |
-| `session.background` |
 | `session.permission.list` |
 | `session.permission.reply` |
 | `session.form.list` |
@@ -34,7 +33,6 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `question.reply` |
 | `question.cancel` |
 | `permission.request.list` |
-| `reference.list` |
 | `model.list` |
 | `model.selection.get` |
 | `model.selection.set` |
@@ -87,7 +85,7 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `skill.settings.set` |
 | `compaction.settings.set` |
 
-Kept: 79 of 81 operations.
+Kept: 77 of 79 operations.
 
 ## Deferred HTTP operations
 
@@ -96,7 +94,7 @@ Kept: 79 of 81 operations.
 | `integration.command.connect` |
 | `integration.command.status` |
 
-Deferred: 2 of 81 operations.
+Deferred: 2 of 79 operations.
 
 ## Kept events
 

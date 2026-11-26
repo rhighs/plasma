@@ -6,8 +6,8 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SECTIONS: [&str; 5] = ["Start:", "Run:", "Inspect:", "Configure:", "Options:"];
 
 const COMMANDS: &[&str] = &[
-    "run", "ask", "doctor", "sessions", "trace", "insights", "init", "trust", "config", "login",
-    "logout", "mcp", "aclp",
+    "run", "ask", "doctor", "sessions", "trace", "init", "trust", "config", "login", "logout",
+    "mcp", "aclp",
 ];
 
 fn home() -> R<PathBuf> {

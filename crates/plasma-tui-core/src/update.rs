@@ -631,18 +631,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             settle(state, Overlay::Palette);
             Vec::new()
         }
-        Msg::ReferencesLoaded(references) => {
-            state.catalog.references.succeed(references);
-            settle(state, Overlay::Palette);
-            Vec::new()
-        }
         Msg::CatalogFailed { part, error } => {
             match part {
                 CatalogPart::Sessions => state.sessions.fail(error.clone()),
                 CatalogPart::Models => state.catalog.models.fail(error.clone()),
                 CatalogPart::Agents => state.catalog.agents.fail(error.clone()),
                 CatalogPart::Commands => state.catalog.commands.fail(error.clone()),
-                CatalogPart::References => state.catalog.references.fail(error.clone()),
                 CatalogPart::Skills => state.catalog.skills.fail(error.clone()),
                 CatalogPart::Mcp => state.catalog.mcp.fail(error.clone()),
                 CatalogPart::Aclp => state.catalog.aclp.fail(error.clone()),
@@ -662,11 +656,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::OpenQuestion { form_id } => open_question(state, &form_id),
         Msg::DismissQuestion { form_id } => dismiss_question(state, &form_id),
         Msg::Interrupt => interrupt(state),
-        Msg::Background => state
-            .active_session
-            .clone()
-            .map(|session_id| vec![Effect::Background { session_id }])
-            .unwrap_or_default(),
         Msg::ModelSelected {
             provider_id,
             model_id,
@@ -1412,10 +1401,6 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                     surface.begin();
                 }
                 effects.push(Effect::FetchCommands);
-            }
-            if !state.catalog.references.loaded {
-                state.catalog.references.begin();
-                effects.push(Effect::FetchReferences);
             }
         }
         Overlay::Skills => {
