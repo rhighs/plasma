@@ -16,8 +16,12 @@ use base64::engine::general_purpose::STANDARD;
 use plasma_tui_core::ScreenMode;
 use ratatui::backend::{Backend, ClearType, CrosstermBackend, WindowSize};
 use ratatui::buffer::Cell;
+use ratatui::crossterm::cursor::{Hide, MoveTo, Show};
+use ratatui::crossterm::queue;
+use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{
-    BeginSynchronizedUpdate, EndSynchronizedUpdate, disable_raw_mode, enable_raw_mode,
+    BeginSynchronizedUpdate, Clear, ClearType as CrosstermClearType, EndSynchronizedUpdate,
+    disable_raw_mode, enable_raw_mode,
 };
 use ratatui::layout::{Position, Size};
 use ratatui::text::Line;
@@ -513,7 +517,7 @@ fn enter(setup: Setup) -> io::Result<()> {
 }
 
 /// The terminal the runtime draws on.
-pub type Screen = Terminal<FrameBackend<io::Stdout>>;
+pub type Screen = Terminal<FrameBackend<io::BufWriter<io::Stdout>>>;
 
 /// Crossterm output that writes nothing for a frame that changes nothing.
 ///
@@ -551,12 +555,14 @@ impl<W: Write> FrameBackend<W> {
         self.batch = Batch::Armed;
     }
 
-    /// Close the frame's synchronized update if one was opened.
+    /// Close the frame's synchronized update if one was opened, flushing the
+    /// buffered frame in one write.
     pub fn end_frame(&mut self) -> io::Result<()> {
         let open = self.batch == Batch::Open;
         self.batch = Batch::Off;
         if open {
-            ratatui::crossterm::execute!(self.inner, EndSynchronizedUpdate)?;
+            queue!(self.inner, EndSynchronizedUpdate)?;
+            Backend::flush(&mut self.inner)?;
         }
         Ok(())
     }
@@ -590,9 +596,19 @@ impl<W: Write> FrameBackend<W> {
     fn open(&mut self) -> io::Result<()> {
         if self.batch == Batch::Armed {
             self.batch = Batch::Open;
-            ratatui::crossterm::execute!(self.inner, BeginSynchronizedUpdate)?;
+            queue!(self.inner, BeginSynchronizedUpdate)?;
         }
         Ok(())
+    }
+}
+
+fn crossterm_clear_type(clear_type: ClearType) -> CrosstermClearType {
+    match clear_type {
+        ClearType::All => CrosstermClearType::All,
+        ClearType::AfterCursor => CrosstermClearType::FromCursorDown,
+        ClearType::BeforeCursor => CrosstermClearType::FromCursorUp,
+        ClearType::CurrentLine => CrosstermClearType::CurrentLine,
+        ClearType::UntilNewLine => CrosstermClearType::UntilNewLine,
     }
 }
 
@@ -616,6 +632,12 @@ impl<W: Write> Backend for FrameBackend<W> {
 
     fn append_lines(&mut self, n: u16) -> io::Result<()> {
         self.open()?;
+        if self.batch == Batch::Open {
+            for _ in 0..n {
+                queue!(self.inner, Print("\n"))?;
+            }
+            return Ok(());
+        }
         self.inner.append_lines(n)
     }
 
@@ -624,7 +646,11 @@ impl<W: Write> Backend for FrameBackend<W> {
             return Ok(());
         }
         self.open()?;
-        self.inner.hide_cursor()?;
+        if self.batch == Batch::Open {
+            queue!(self.inner, Hide)?;
+        } else {
+            self.inner.hide_cursor()?;
+        }
         self.cursor_hidden = true;
         Ok(())
     }
@@ -632,7 +658,11 @@ impl<W: Write> Backend for FrameBackend<W> {
     fn show_cursor(&mut self) -> io::Result<()> {
         if !self.restoring {
             self.open()?;
-            self.inner.show_cursor()?;
+            if self.batch == Batch::Open {
+                queue!(self.inner, Show)?;
+            } else {
+                self.inner.show_cursor()?;
+            }
         }
         self.cursor_hidden = false;
         Ok(())
@@ -640,21 +670,31 @@ impl<W: Write> Backend for FrameBackend<W> {
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
         self.open()?;
+        // Crossterm writes CSI 6 n directly to stdout and flushes it; drain any
+        // buffered output first so the query sees current terminal state.
+        Backend::flush(&mut self.inner)?;
         self.inner.get_cursor_position()
     }
 
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
         self.open()?;
-        self.inner.set_cursor_position(position)
+        let position = position.into();
+        if self.batch == Batch::Open {
+            queue!(self.inner, MoveTo(position.x, position.y))
+        } else {
+            self.inner.set_cursor_position(position)
+        }
     }
 
     fn clear(&mut self) -> io::Result<()> {
-        self.open()?;
-        self.inner.clear()
+        self.clear_region(ClearType::All)
     }
 
     fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
         self.open()?;
+        if self.batch == Batch::Open {
+            return queue!(self.inner, Clear(crossterm_clear_type(clear_type)));
+        }
         self.inner.clear_region(clear_type)
     }
 
@@ -667,6 +707,9 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        if self.batch != Batch::Off {
+            return Ok(());
+        }
         Backend::flush(&mut self.inner)
     }
 
@@ -728,7 +771,7 @@ impl TerminalSession {
         arm_restore()?;
         enable_raw_mode()?;
         let terminal = Terminal::with_options(
-            FrameBackend::new(io::stdout()),
+            FrameBackend::new(io::BufWriter::with_capacity(64 * 1024, io::stdout())),
             TerminalOptions { viewport },
         )
         .inspect_err(|_| {
@@ -770,6 +813,7 @@ impl TerminalSession {
         let viewport = self.terminal.get_frame().area();
         self.terminal
             .set_cursor_position((0, viewport.y + viewport.height.saturating_sub(1)))?;
+        Backend::flush(&mut self.terminal.backend_mut().inner)?;
         let mut stdout = io::stdout();
         stdout.write_all(bottom_row(area.height).as_bytes())?;
         stdout.flush()?;
@@ -802,6 +846,7 @@ impl TerminalSession {
         if self.mode == ScreenMode::Fullscreen {
             return self.terminal.clear();
         }
+        Backend::flush(&mut self.terminal.backend_mut().inner)?;
         let mut stdout = io::stdout();
         stdout.write_all(CLEAR_ALL.as_bytes())?;
         stdout.flush()?;
@@ -844,6 +889,8 @@ impl TerminalSession {
         // without I/O so its destructor won't retry and print to broken stderr.
         self.terminal.backend_mut().restoring = true;
         let _ = self.terminal.show_cursor();
+        let _ = self.terminal.backend_mut().end_frame();
+        let _ = Backend::flush(&mut self.terminal.backend_mut().inner);
         restore_now(self.setup);
         set_active(None);
     }

@@ -230,15 +230,31 @@ fn terminal_teardown_survives_hangup_and_restores_a_healthy_pty() -> Test {
 }
 
 #[derive(Clone, Default)]
-struct Sink(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+struct Sink(
+    std::rc::Rc<std::cell::RefCell<Vec<u8>>>,
+    std::rc::Rc<std::cell::Cell<usize>>,
+    std::rc::Rc<std::cell::Cell<usize>>,
+);
+
+impl Sink {
+    fn writes(&self) -> usize {
+        self.1.get()
+    }
+
+    fn flushes(&self) -> usize {
+        self.2.get()
+    }
+}
 
 impl std::io::Write for Sink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.1.set(self.1.get() + 1);
         self.0.borrow_mut().extend_from_slice(buf);
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        self.2.set(self.2.get() + 1);
         Ok(())
     }
 }
@@ -302,6 +318,76 @@ fn marked_cells_are_written_inside_an_osc_8_hyperlink() -> Test {
         + start;
     assert!(out[start..end].contains("docs"), "{out:?}");
     assert!(!link::marked(&out), "no mark reaches the terminal: {out:?}");
+    Ok(())
+}
+
+#[test]
+fn synchronized_frame_flushes_once_and_unchanged_frame_writes_nothing() -> std::io::Result<()> {
+    let (sink, mut screen) = frame_terminal(30, 4)?;
+    screen.backend_mut().begin_frame();
+    screen.draw(|frame| {
+        frame.render_widget(
+            Paragraph::new("row one\nrow two\nrow three\nrow four"),
+            frame.area(),
+        );
+    })?;
+    screen.backend_mut().end_frame()?;
+
+    assert_eq!(sink.flushes(), 1, "first multi-row frame flushes once");
+    assert!(sink.writes() > 0);
+    let first = String::from_utf8_lossy(&sink.0.borrow()).into_owned();
+    assert!(
+        first.starts_with("\x1b[?2026h") && first.ends_with("\x1b[?2026l"),
+        "frame must be wrapped in synchronized update: {first:?}"
+    );
+
+    let writes_before = sink.writes();
+    let bytes_before = sink.0.borrow().len();
+    screen.backend_mut().begin_frame();
+    screen.draw(|frame| {
+        frame.render_widget(
+            Paragraph::new("row one\nrow two\nrow three\nrow four"),
+            frame.area(),
+        );
+    })?;
+    screen.backend_mut().end_frame()?;
+
+    assert_eq!(
+        sink.writes(),
+        writes_before,
+        "unchanged frame writes 0 times"
+    );
+    assert_eq!(sink.flushes(), 1, "unchanged frame flushes 0 times");
+    assert_eq!(sink.0.borrow().len(), bytes_before);
+
+    // Buffered writer matching Screen emits the entire frame in one write + flush.
+    let buf_sink = Sink::default();
+    let mut buffered = Terminal::with_options(
+        FrameBackend::new(std::io::BufWriter::with_capacity(
+            64 * 1024,
+            buf_sink.clone(),
+        )),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 30, 4)),
+        },
+    )?;
+    buffered.backend_mut().begin_frame();
+    buffered.draw(|frame| {
+        frame.render_widget(
+            Paragraph::new("row one\nrow two\nrow three\nrow four"),
+            frame.area(),
+        );
+        frame.set_cursor_position((3, 2));
+    })?;
+    buffered.backend_mut().end_frame()?;
+    assert_eq!(
+        buf_sink.writes(),
+        1,
+        "buffered frame writes atomically once"
+    );
+    assert_eq!(buf_sink.flushes(), 1, "buffered frame flushes once");
+    let out = String::from_utf8_lossy(&buf_sink.0.borrow()).into_owned();
+    assert!(out.starts_with("\x1b[?2026h") && out.ends_with("\x1b[?2026l"));
     Ok(())
 }
 
