@@ -1790,8 +1790,16 @@ fn call_line(
             ));
         }
     } else if let Some(detail) = &call.detail {
-        // A command is code: it sits on the code surface.
+        // A command is code: it sits on the code surface with a crisp `$` prompt.
         spans.push(Span::raw(" "));
+        if is_shell(&call.name) {
+            spans.push(Span::styled(
+                "$ ",
+                theme
+                    .style(TextRole::CommandPrompt)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
         spans.push(Span::styled(
             if expanded {
                 one_line(&first_line(detail))

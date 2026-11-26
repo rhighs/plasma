@@ -46,7 +46,7 @@ fn every_colour_tier_resolves_the_roles() {
     assert_eq!(ansi16.color_tier(), ColorTier::Ansi16);
     assert_eq!(
         truecolor.fg(TextRole::Running),
-        Some(Color::Rgb(0xe9, 0xa1, 0x3b))
+        Some(Color::Rgb(0xf0, 0xa8, 0x42))
     );
     assert!(matches!(
         ansi256.fg(TextRole::Running),

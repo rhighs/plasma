@@ -48,9 +48,10 @@ fn assert_no_controls(lines: &[ratatui::text::Line<'static>]) {
 
 #[test]
 fn tools_use_the_viewport_but_conversation_keeps_its_prose_width() -> Test {
-    // 110 display cells, but 165 bytes. The marker must not be clipped or
-    // moved to the next row at 140 columns.
-    let wide = format!("{} END", "界".repeat(53));
+    // 130 display cells, but 195 bytes: wider than the prose width, narrower
+    // than the viewport. The marker must not be clipped or moved to the next
+    // row at 160 columns.
+    let wide = format!("{} END", "界".repeat(63));
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -99,7 +100,7 @@ fn tools_use_the_viewport_but_conversation_keeps_its_prose_width() -> Test {
     renderer.set_expand_all(true);
     for block in &blocks {
         let item = transcript::Item::Block(block);
-        let broad = renderer.render_item(item.clone(), 5_000.0, 140);
+        let broad = renderer.render_item(item.clone(), 5_000.0, 160);
         let narrow = renderer.render_item(item, 5_000.0, 40);
         assert!(
             narrow.iter().all(|line| measured(line) <= 40),
@@ -109,7 +110,7 @@ fn tools_use_the_viewport_but_conversation_keeps_its_prose_width() -> Test {
         match block.kind {
             BlockKind::User { .. } | BlockKind::Text { .. } | BlockKind::Reasoning { .. } => {
                 assert!(broad.len() > 1);
-                assert!(broad.iter().all(|line| measured(line) <= 83));
+                assert!(broad.iter().all(|line| measured(line) <= 123));
             }
             BlockKind::ToolRun(_) | BlockKind::Notice { .. } => {
                 let count = if matches!(block.kind, BlockKind::ToolRun(_)) {
@@ -1912,12 +1913,12 @@ fn the_exit_code_line_moves_to_the_row_and_only_a_failure_shows() -> Test {
     assert!(!joined.contains("(no output)"), "{joined}");
     let ok = text
         .iter()
-        .position(|l| l == " ✓ shell git status")
+        .position(|l| l == " ✓ shell $ git status")
         .ok_or(joined.clone())?;
     assert_eq!(text[ok + 1], "   ⎿ M a.rs");
     let bad = text
         .iter()
-        .position(|l| l == " ✗ shell cargo build · exit 101")
+        .position(|l| l == " ✗ shell $ cargo build · exit 101")
         .ok_or(joined.clone())?;
     assert_eq!(text[bad + 1], "   ⎿ error: boom");
     Ok(())
@@ -2341,10 +2342,10 @@ fn streaming_reasoning_renders_markdown_at_every_delta() {
 }
 
 #[test]
-fn prose_wraps_at_eighty_columns_and_code_keeps_its_width() {
+fn prose_wraps_at_the_prose_width_and_code_keeps_its_width() {
     let block = plasma_tui_core::BlockId::new("msg_a", 0);
     let prose = "word ".repeat(60);
-    let code = "x".repeat(120);
+    let code = "x".repeat(160);
     let lines = Renderer::new(theme()).markdown_mut().render(
         &block,
         &format!("{prose}\n\n- {prose}\n\n```\n{code}\n```"),
@@ -2360,7 +2361,7 @@ fn prose_wraps_at_eighty_columns_and_code_keeps_its_width() {
         lines
             .iter()
             .filter(|line| !surface(line))
-            .all(|line| measured(line) <= 80),
+            .all(|line| measured(line) <= 120),
         "{text:#?}"
     );
     assert!(text.iter().any(|line| line.contains(&code)), "{text:#?}");

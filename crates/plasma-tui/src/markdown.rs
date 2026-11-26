@@ -22,8 +22,8 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-/// Prose wraps at this column, like an editor ruler; code and tables do not.
-pub(crate) const PROSE_WIDTH: u16 = 80;
+/// Prose wraps at this column on wide terminals; code and tables use full width.
+pub(crate) const PROSE_WIDTH: u16 = 120;
 
 /// A layout width within a few columns of this keeps prose on one row per paragraph.
 pub const UNWRAPPED: u16 = 4_000;

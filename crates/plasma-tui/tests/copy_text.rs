@@ -55,7 +55,7 @@ fn a_transcript_is_plain_logical_text_without_ids_or_ansi() {
             "",
             &format!("  {long}"),
             "",
-            "x shell make - exit 1",
+            "x shell $ make - exit 1",
             "  cannot open task output",
             "",
             "+ sleep 20 - finished",
