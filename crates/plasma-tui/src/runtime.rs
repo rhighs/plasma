@@ -813,11 +813,10 @@ impl Runtime {
                 }
             }
         });
-        let mut effects = drafts
-            .as_mut()
-            .map(|drafts| drafts.enter(&mut state))
-            .unwrap_or_default();
-        effects.extend([Effect::FetchLocation, Effect::FetchConfig]);
+        if let Some(drafts) = &mut drafts {
+            drafts.enter(&mut state);
+        }
+        let effects = vec![Effect::FetchLocation, Effect::FetchConfig];
         let mut renderer = Renderer::new(theme);
         renderer.set_clickable(mode == ScreenMode::Fullscreen);
         Ok(Self {
@@ -1862,27 +1861,11 @@ impl Runtime {
             }
             _ => BTreeSet::new(),
         };
-        let before = (self.drafts.is_some() && matches!(&msg, Msg::SubmitPrompt))
-            .then(|| self.state.composer.snapshot());
-        let receipt = match &msg {
-            Msg::Event(event) if event.event_type == "session.input.updated" => {
-                event.decode_data().ok().map(Msg::InputReceiptLoaded)
-            }
-            _ => None,
-        };
-        if let Some(drafts) = &mut self.drafts {
-            drafts.acknowledge(&mut self.state, receipt.as_ref().unwrap_or(&msg));
-        }
         let had_invalid_payload = self.state.connection.invalid_known_payload();
-        let mut effects = update_preserving_agent_selection(&mut self.state, msg);
+        let effects = update_preserving_agent_selection(&mut self.state, msg);
         if !had_invalid_payload && self.state.connection.invalid_known_payload() {
             self.log
                 .event("event stream loss: reason=invalid_known_payload");
-        }
-        if let Some(drafts) = &mut self.drafts {
-            for effect in &effects {
-                drafts.stage(&mut self.state, effect, before.as_ref());
-            }
         }
         if !older_ids.is_empty() {
             let ids = self
@@ -1910,7 +1893,7 @@ impl Runtime {
             }
             if let Some(drafts) = &mut self.drafts {
                 drafts.flush(&mut self.state);
-                effects.extend(drafts.enter(&mut self.state));
+                drafts.enter(&mut self.state);
             }
             terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;

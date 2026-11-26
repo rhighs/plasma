@@ -1436,8 +1436,6 @@ pub struct QueuedItem {
 }
 
 pub const CHECKING_SAVED_INPUTS: &str = "Checking saved submissions";
-pub const CHECKING_INPUT_RECOVERY: &str =
-    "Checking submission status; unknown submissions aren't restored";
 
 #[derive(Debug, Clone)]
 pub struct SavedInputNotice {
