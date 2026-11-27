@@ -242,6 +242,15 @@ impl fmt::Debug for Key {
 }
 
 impl Provider {
+    /// Whether synchronous credentials (or `Auth::None`) are available for this provider.
+    pub fn has_credentials(&self, cred_dir: &Path) -> bool {
+        match &self.auth {
+            Auth::None => true,
+            Auth::ChatGpt => crate::credential(cred_dir).is_ok(),
+            Auth::Key { .. } => self.api_key(cred_dir).is_ok(),
+        }
+    }
+
     /// A non-empty env var wins; otherwise `<cred_dir>/<provider name>` holds the
     /// key. The ChatGPT subscription resolves through `crate::key`.
     pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
@@ -349,12 +358,6 @@ impl Provider {
             l.default = l.default.filter(|d| l.efforts.contains(d));
         }
         l
-    }
-
-    /// How long the provider keeps a cached prompt prefix alive between
-    /// requests; only the Anthropic wire has an explicit cache.
-    pub fn cache_ttl(&self) -> Option<std::time::Duration> {
-        (self.wire == Wire::Anthropic).then_some(std::time::Duration::from_secs(300))
     }
 
     /// Sets the output cap and reasoning for `req.model` at `want`, clamped
@@ -614,22 +617,6 @@ pub fn catalog(patches: &Patches, file: &Path) -> Result<Vec<Provider>, Error> {
     Ok(providers.into_values().collect())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawProvider {
-    kind: String,
-    name: Option<String>,
-    wire: Wire,
-    base_url: String,
-    auth: Option<AuthSpec>,
-    #[serde(default)]
-    headers: BTreeMap<String, String>,
-    #[serde(default)]
-    models: Vec<Model>,
-    style: Option<Style>,
-    discovery: Option<Discovery>,
-}
-
 /// API key authentication declared in configuration: an env var name and an
 /// optional header override. Never holds a secret value.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -661,34 +648,6 @@ fn check_url(base_url: &str, fail: &dyn Fn(String) -> Error) -> Result<(), Error
         return Err(fail(format!("`{base_url}` is not an http(s) URL")));
     }
     Ok(())
-}
-
-/// Parses one legacy provider file into `(name, Patch)` for startup migration.
-pub(crate) fn parse_cell_patch(path: &Path) -> Result<(String, Patch), Error> {
-    let fail = |msg: String| Error::Config {
-        path: path.to_owned(),
-        msg,
-    };
-    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    let raw: RawProvider = toml::from_str(&text).map_err(|e| fail(e.to_string()))?;
-    if raw.kind != "provider" {
-        return Err(fail(format!("unknown kind `{}`", raw.kind)));
-    }
-    let name = raw
-        .name
-        .or_else(|| path.parent()?.file_name()?.to_str().map(str::to_owned))
-        .ok_or_else(|| fail("provider has no name".into()))?;
-    let patch = Patch {
-        wire: Some(raw.wire),
-        base_url: Some(raw.base_url.trim_end_matches('/').to_owned()),
-        auth: raw.auth,
-        headers: (!raw.headers.is_empty()).then_some(raw.headers),
-        models: (!raw.models.is_empty()).then_some(raw.models),
-        style: raw.style,
-        discovery: raw.discovery,
-    };
-    patch.apply(&name, None, path)?;
-    Ok((name, patch))
 }
 
 /// How a provider's fields are resolved and validated.

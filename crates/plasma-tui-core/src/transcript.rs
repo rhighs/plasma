@@ -2075,6 +2075,9 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     if tool.name == "board" {
         return board_detail(tool);
     }
+    if tool.name == "image" {
+        return image_detail(tool);
+    }
     let key = detail_key(&tool.name);
     let value = match &tool.input {
         ToolInput::Ready(value) => value
@@ -2344,6 +2347,27 @@ fn board_detail(tool: &ToolPart) -> Option<String> {
         parts.push(format!("· {}", t.lines().next().unwrap_or_default()));
     }
     (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+fn image_detail(tool: &ToolPart) -> Option<String> {
+    match &tool.input {
+        ToolInput::Ready(v) => {
+            let path = v.get("path").and_then(serde_json::Value::as_str);
+            let prompt = v
+                .get("prompt")
+                .and_then(serde_json::Value::as_str)
+                .map(|p| p.lines().next().unwrap_or_default());
+            match (path, prompt) {
+                (Some(path), Some(p)) if !p.is_empty() => Some(format!("{path} · {p}")),
+                (Some(path), _) => Some(path.to_owned()),
+                (None, Some(p)) if !p.is_empty() => Some(p.to_owned()),
+                _ => None,
+            }
+        }
+        ToolInput::Streaming(text) => {
+            partial_string(text, "path").or_else(|| partial_string(text, "prompt"))
+        }
+    }
 }
 
 fn detail_key(name: &str) -> &'static str {

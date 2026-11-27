@@ -6,6 +6,7 @@ mod auth;
 mod config_file;
 mod effort;
 mod error;
+mod image;
 mod models;
 mod provider;
 mod sse;
@@ -17,11 +18,10 @@ pub use auth::{
     Credential, Login, OAuth, access, callback, complete_login, credential, key, login_url, logout,
     save_key,
 };
-pub use config_file::{
-    Migration, delete_provider, migrate_cells, migrated_backups, read_patches, write_provider,
-};
+pub use config_file::{read_patches, write_provider};
 pub use effort::{Levels, Source, TTL, Think};
 pub use error::Error;
+pub use image::{Aspect, Image, generate_image};
 pub use models::{Listed, discover, forget, models, saved};
 pub use provider::{
     Auth, AuthSpec, Discovery, Key, Model, Patch, Patches, Price, Provider, Reasoning, Spec, Wire,
