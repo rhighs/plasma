@@ -2355,7 +2355,7 @@ impl Runtime {
         let panel = agents::panel(&self.state);
         let mut tail_lines = transcript::tail_lines(&plan);
         if tail_lines.is_empty() && crate::home::welcome_visible(&self.state) {
-            tail_lines = crate::home::welcome_lines(
+            let welcome = crate::home::welcome_lines(
                 &self.state,
                 wiring::VERSION
                     .split_once('+')
@@ -2363,41 +2363,19 @@ impl Runtime {
                 width,
                 self.theme,
             );
+            let above = size.height.saturating_sub(inline);
+            if self.emitted.is_none()
+                && plan.commit.is_empty()
+                && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
+            {
+                self.terminal.paint_top(&welcome, size)?;
+            } else {
+                tail_lines = welcome;
+            }
         }
         let (mut screen, _) = self.screen(tail_lines, width, inline, &panel);
-        let inline_rows = if self.state.home_visible()
-            || !self.state.overlays.is_empty()
-            || !screen.request.is_empty()
-            || !screen.popup.is_empty()
-        {
-            inline
-        } else {
-            let tail_need = u16::try_from(screen.tail.len()).unwrap_or(u16::MAX);
-            let todo_need = if screen.todos.is_empty() {
-                0
-            } else {
-                u16::try_from(screen.todos.len())
-                    .unwrap_or(u16::MAX)
-                    .saturating_add(1)
-            };
-            let content_above = tail_need.saturating_add(todo_need);
-            let above = if content_above == 0 {
-                1
-            } else {
-                content_above.saturating_add(layout::TAIL_GAP)
-            };
-            let live_need = if screen.live.is_some() { 2 } else { 0 };
-            let chrome = 3u16
-                .saturating_add(u16::try_from(screen.prompt.len()).unwrap_or(1))
-                .saturating_add(u16::try_from(screen.pending.len()).unwrap_or(0))
-                .saturating_add(u16::try_from(screen.agents.len()).unwrap_or(0))
-                .saturating_add(live_need)
-                .saturating_add(u16::from(screen.breadcrumb.is_some()));
-            above.saturating_add(chrome).clamp(5, inline)
-        };
-        self.terminal.fit_inline(size, inline_rows)?;
         if self.state.home_visible() {
-            screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline_rows));
+            screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline));
         }
         let theme = self.theme;
         self.terminal

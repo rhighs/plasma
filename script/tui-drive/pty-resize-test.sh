@@ -26,6 +26,8 @@ for mode in fullscreen inline ssh-env; do
     drive start --name "$id" --size 100x30 --bin-dir "$bin" "$@" -q
     drive submit '::long 70' -q
     drive wait-for 'END-OF-LONG 70' --history
+    drive submit '::say after-long-answer' -q
+    drive wait-for '^ *after-long-answer *$' --history
     drive type resize-draft -q
 
     for size in 60x30 110x55 48x12 100x30; do
@@ -85,3 +87,10 @@ for mode in fullscreen inline ssh-env; do
     drive stop >/dev/null
     id=
 done
+
+id=pty-resize-tiny-$$
+drive start --name "$id" --size 80x5 --inline --bin-dir "$bin" -q
+drive type tiny-pane-draft -q
+drive wait-for 'tiny-pane-draft'
+drive resize 100x30 -q
+drive wait-for 'tiny-pane-draft'
