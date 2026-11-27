@@ -19,6 +19,8 @@ trap cleanup EXIT
 drive start --name "$id" --size 100x30 --inline --bin-dir "${1:-$here/../../target/debug}" -q >/dev/null
 drive submit '::long 70' -q
 drive wait-for 'END-OF-LONG 70' --history
+drive submit '::say after-long-answer' -q
+drive wait-for '^ *after-long-answer *$' --history
 drive type pinned-inline-draft -q
 test "$(flags)" = 0:0:0:0
 native_history=$(history)

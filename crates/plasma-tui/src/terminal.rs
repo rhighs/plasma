@@ -826,29 +826,9 @@ impl TerminalSession {
         record_inserted(0);
         arm_restore()?;
         enable_raw_mode()?;
-        let inline_height = crate::layout::MIN_VIEWPORT.min(size.height);
-        let cursor_y = if mode == ScreenMode::Inline
-            && should_probe_keyboard(&|name| std::env::var(name).ok())
-        {
-            let _guard = lock_io();
-            ratatui::crossterm::cursor::position().map_or(0, |(_, y)| y.min(size.height - 1))
-        } else {
-            0
-        };
-        let needed_at_start = if mode == ScreenMode::Inline {
-            (cursor_y + inline_height).saturating_sub(size.height)
-        } else {
-            0
-        };
-        let origin_y = cursor_y
-            .saturating_sub(needed_at_start)
-            .min(size.height - inline_height);
-        let terminal =
-            Self::screen(mode, size, inline_height, Some(Position::new(0, origin_y))).inspect_err(
-                |_| {
-                    let _ = disable_raw_mode();
-                },
-            )?;
+        let terminal = Self::screen(mode, size).inspect_err(|_| {
+            let _ = disable_raw_mode();
+        })?;
         let setup = Setup::new(kitty_keyboard && probe_keyboard())
             .with_title(title)
             .with_fullscreen(mode == ScreenMode::Fullscreen);
@@ -860,7 +840,7 @@ impl TerminalSession {
             restored: false,
         };
         if mode == ScreenMode::Inline {
-            session.reserve_inline_rows(size.height, needed_at_start)?;
+            session.reserve_inline_rows(size.height, inline_height(size.height).saturating_sub(1))?;
             record_viewport(session.viewport_top());
         }
         Ok(session)
@@ -870,20 +850,16 @@ impl TerminalSession {
         self.mode
     }
 
-    fn screen(
-        mode: ScreenMode,
-        size: Size,
-        height: u16,
-        origin: Option<Position>,
-    ) -> io::Result<Screen> {
+    fn screen(mode: ScreenMode, size: Size) -> io::Result<Screen> {
         let mut backend = FrameBackend::new(io::BufWriter::with_capacity(64 * 1024, io::stdout()));
         backend.frame_size = Some(size);
         let viewport = match mode {
             ScreenMode::Fullscreen => Viewport::Fullscreen,
             ScreenMode::Inline => {
-                let height = height.clamp(1, size.height);
-                backend.inline_origin =
-                    Some(origin.unwrap_or_else(|| Position::new(0, size.height - height)));
+                let height = inline_height(size.height);
+                // Ratatui can still insert history above this viewport, but
+                // initialization needs neither a cursor reply nor a newline.
+                backend.inline_origin = Some(Position::new(0, size.height - height));
                 Viewport::Inline(height)
             }
         };
@@ -901,41 +877,12 @@ impl TerminalSession {
         self.terminal.backend().frame_size != Some(size)
     }
 
-    fn rebuild_screen(&mut self, size: Size, height: u16, origin: Option<Position>) -> io::Result<()> {
-        let mut next = Self::screen(self.mode, size, height, origin)?;
+    fn rebuild_screen(&mut self, size: Size) -> io::Result<()> {
+        let mut next = Self::screen(self.mode, size)?;
         let old = self.terminal.backend_mut();
         old.restoring = true;
         next.backend_mut().cursor_hidden = old.cursor_hidden;
-        next.backend_mut().batch = old.batch;
         self.terminal = next;
-        Ok(())
-    }
-
-    /// Grow or shrink the inline viewport to fit `wanted` rows (`1..=inline_height`),
-    /// keeping its top anchored under committed history so messages land cleanly
-    /// at the top of the session instead of floating above a large blank tail.
-    pub(crate) fn fit_inline(&mut self, size: Size, wanted: u16) -> io::Result<()> {
-        if self.mode != ScreenMode::Inline {
-            return Ok(());
-        }
-        let wanted = wanted
-            .clamp(1, inline_height(size.height))
-            .min(size.height.max(1));
-        let cur = self.terminal.get_frame().area();
-        if cur.height == wanted && cur.width == size.width {
-            return Ok(());
-        }
-        if wanted < cur.height {
-            self.erase_inline_rows((cur.y + wanted)..cur.bottom())?;
-            self.rebuild_screen(size, wanted, Some(Position::new(0, cur.y)))?;
-            record_viewport(self.viewport_top());
-            return Ok(());
-        }
-        let scroll = (cur.y + wanted).saturating_sub(size.height);
-        self.reserve_inline_rows(size.height, scroll)?;
-        let new_y = cur.y.saturating_sub(scroll).min(size.height - wanted);
-        self.rebuild_screen(size, wanted, Some(Position::new(0, new_y)))?;
-        record_viewport(self.viewport_top());
         Ok(())
     }
 
@@ -955,12 +902,8 @@ impl TerminalSession {
             let pos = self.terminal.backend_mut().get_cursor_position().ok();
             old.y =
                 resolve_inline_origin(pos, old, old_screen, size, INSERTED.load(Ordering::Relaxed));
-            old.height = old.height.min(size.height - old.y);
         }
-        let keep_h = old.height.clamp(1, inline_height(size.height)).min(size.height);
-        let needed = (old.y + keep_h).saturating_sub(size.height);
-        let new_y = old.y.saturating_sub(needed).min(size.height - keep_h);
-        self.rebuild_screen(size, keep_h, Some(Position::new(0, new_y)))?;
+        self.rebuild_screen(size)?;
         self.terminal.backend_mut().begin_frame();
         if self.mode == ScreenMode::Fullscreen {
             return self.terminal.backend_mut().clear();
@@ -968,7 +911,8 @@ impl TerminalSession {
 
         // Clear rows individually: tmux can push an erase-to-end-of-screen
         // into native scrollback. Scroll only if there is not enough room.
-        self.erase_inline_rows(old.y..old.bottom())?;
+        self.erase_inline_rows(old.y..size.height)?;
+        let needed = inline_height(size.height).saturating_sub(size.height - old.y);
         self.reserve_inline_rows(size.height, needed)?;
         record_viewport(self.viewport_top());
         Ok(())
@@ -1042,14 +986,13 @@ impl TerminalSession {
     pub fn clear_scrollback(&mut self) -> io::Result<()> {
         let size = self.read_size()?;
         if self.mode == ScreenMode::Fullscreen {
-            self.rebuild_screen(size, size.height, Some(Position::ORIGIN))?;
+            self.rebuild_screen(size)?;
             return self.terminal.backend_mut().clear();
         }
         let mut stdout = io::stdout();
         stdout.write_all(CLEAR_ALL.as_bytes())?;
         stdout.flush()?;
-        let init_h = crate::layout::MIN_VIEWPORT.min(size.height);
-        self.rebuild_screen(size, init_h, Some(Position::ORIGIN))?;
+        self.rebuild_screen(size)?;
         record_inserted(0);
         record_viewport(self.viewport_top());
         Ok(())
