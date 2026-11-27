@@ -62,9 +62,9 @@ pub use session::{SessionStatus, SessionSummary, Sessions, model_slug, parse_mod
 pub use settings::{COMPACT_AT, Setting, Settings, THEMES, step_compact_at};
 pub use tasks::TaskState;
 pub use transcript::{
-    Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, HookEffect,
-    HookNote, MESSAGE_WINDOW, MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart,
-    SkillLoadStatus, TextPart, ToolCall, ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript,
+    Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, MESSAGE_WINDOW,
+    MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart, SkillLoadStatus,
+    TextPart, ToolCall, ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript,
     TranscriptMessage,
 };
 pub use update::update;

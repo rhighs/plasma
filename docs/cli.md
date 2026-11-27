@@ -9,10 +9,9 @@ plasma
 plasma --inline
 plasma --continue
 plasma --session <id>
-plasma sessions --json
 ```
 
-Use `/sessions` in the UI or `plasma sessions` at the shell to find a saved session. `--continue` (`-c`) selects the latest session; `--session` (`-s`) takes the full ID. Exiting ends active work, but leaves the saved conversation available. Reopening the conversation doesn't reattach to a running process.
+Use `/sessions` in the UI to find a saved session. `--continue` (`-c`) selects the latest session; `--session` (`-s`) takes the full ID. Exiting ends active work, but leaves the saved conversation available. Reopening the conversation doesn't reattach to a running process.
 
 ## Run a prompt
 
@@ -30,10 +29,9 @@ Without the UI, a permission prompt cannot be answered interactively. Use rules 
 | Command | Use |
 |---|---|
 | `plasma login <provider>` / `plasma logout <provider>` | Store or remove a provider credential. Use `chatgpt` for subscription login. |
-| `plasma mcp` / `plasma aclp` | Manage external integrations. See [extensions](extensions.md). |
+| `plasma mcp` | Manage MCP servers. See [extensions](extensions.md). |
 | `plasma init` / `plasma trust` | Set up configuration and trust a project's rules. |
 | `plasma config` / `plasma config --prompt` | Show effective settings or the system prompt. |
 | `plasma doctor` | Inspect paths, providers and local configuration. |
-| `plasma sessions` / `plasma trace <id\|last>` | List sessions or inspect a session's steps and tools. See [insights](insights.md). |
 
 See [settings](settings.md) for configuration paths, `PLASMA_MODEL` and environment overrides. After changing settings in files or the environment, exit Plasma and start it again.

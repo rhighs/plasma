@@ -396,7 +396,6 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     // The session left keeps its scope until the next switch: going back
     // shows its page at once, and a child's parent may not be known yet.
     let mut scope = state.transcript_scope();
-    state.clear_suggestion();
     state.stop_ask = None;
     state.active_session = Some(session_id.to_string());
     state.composer.select_session(session_id);

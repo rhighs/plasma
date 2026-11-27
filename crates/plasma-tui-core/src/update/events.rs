@@ -35,26 +35,6 @@ fn record_step_usage(
 
 pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
-        "session.prompt.suggested" => {
-            if let Some(data) = decode::<SuggestedPrompt>(state, event)
-                && event.durable.is_none()
-                && state.active_session() == Some(&data.session_id)
-                && state
-                    .suggestion_turn
-                    .as_ref()
-                    .is_some_and(|(turn, revision)| {
-                        *turn == data.turn_id && *revision == state.composer.revision()
-                    })
-                && state.suggestion.is_none()
-                && !data.text.trim().is_empty()
-                && data.text.chars().count() <= 120
-                && !data.text.chars().any(char::is_control)
-                && !data.text.trim_start().starts_with(['/', '!', '@'])
-            {
-                state.suggestion = Some(data.text);
-            }
-            Vec::new()
-        }
         "server.connected" => connected(state),
         "stream.reset" => {
             state.connection.lose_event();
@@ -381,9 +361,6 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.inbox.enqueued" => match decode::<InboxEnqueued>(state, event) {
             Some(data) => {
-                if state.active_session() == Some(&data.session_id) {
-                    state.clear_suggestion();
-                }
                 let text = data.item.payload.get("text").and_then(Value::as_str);
                 if let (Some(text), "user" | "synthetic") = (text, data.item.kind.as_str()) {
                     state.queued.insert(
@@ -488,32 +465,6 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             Vec::new()
         }
-        "session.hook.decided" => {
-            if let Some(data) = decode::<HookDecided>(state, event)
-                && in_transcript_scope(state, &data.session_id)
-                && let Ok(message) =
-                    serde_json::from_value::<plasma_protocol::SessionMessage>(data.message)
-            {
-                state
-                    .transcript
-                    .upsert(&data.session_id, TranscriptMessage::from_wire(&message));
-            }
-            Vec::new()
-        }
-        "session.hook.skipped" => {
-            if let Some(data) = decode::<HookSkipped>(state, event)
-                && in_transcript_scope(state, &data.session_id)
-            {
-                state.transcript.hook_failed(
-                    &data.session_id,
-                    event.created,
-                    &data.actor,
-                    &data.method,
-                    &data.reason,
-                );
-            }
-            Vec::new()
-        }
         "session.mcp.failed" => {
             if let Some(data) = decode::<McpFailed>(state, event)
                 && in_transcript_scope(state, &data.session_id)
@@ -547,9 +498,6 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "session.execution.started" => match decode::<SessionRef>(state, event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, None);
-                if state.active_session() == Some(&data.session_id) {
-                    state.clear_suggestion();
-                }
                 live_status(state, &data.session_id, SessionStatus::Running);
                 Vec::new()
             }
@@ -562,13 +510,6 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                 clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Idle);
                 state.transcript.clear_active_retry(&data.session_id);
-                if state.active_session() == Some(&data.session_id) {
-                    state.clear_suggestion();
-                    if event.event_type == "session.execution.succeeded" {
-                        state.suggestion_turn =
-                            data.turn_id.map(|id| (id, state.composer.revision()));
-                    }
-                }
                 if let Some(err) = data.error {
                     let err = err.as_str().map_or_else(|| err.to_string(), str::to_owned);
                     state.transcript.append_notice(
@@ -806,18 +747,7 @@ struct SessionRef {
 }
 
 #[derive(Deserialize)]
-struct SuggestedPrompt {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    #[serde(rename = "turnID")]
-    turn_id: String,
-    text: String,
-}
-
-#[derive(Deserialize)]
 struct TurnEnded {
-    #[serde(rename = "turnID")]
-    turn_id: Option<String>,
     #[serde(rename = "sessionID")]
     session_id: String,
     #[serde(default)]
@@ -832,27 +762,11 @@ struct SessionMetadata {
 }
 
 #[derive(Deserialize)]
-struct HookDecided {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    message: Value,
-}
-
-#[derive(Deserialize)]
 struct McpFailed {
     #[serde(rename = "sessionID")]
     session_id: String,
     server: String,
     error: String,
-}
-
-#[derive(Deserialize)]
-struct HookSkipped {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    actor: String,
-    method: String,
-    reason: String,
 }
 
 #[derive(Deserialize)]

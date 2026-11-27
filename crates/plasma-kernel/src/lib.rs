@@ -4,14 +4,11 @@
 
 pub mod agent;
 mod bgshell;
-pub mod bindings;
 pub mod board;
 mod compact;
-mod context;
 mod ends;
 mod goal;
 mod history;
-mod hooks;
 mod image;
 mod input;
 pub mod mcpcfg;
@@ -22,13 +19,9 @@ mod notify;
 pub mod permission;
 pub mod prompt;
 mod questions;
-mod session_errors;
-mod session_inspect;
-mod session_resume;
 pub mod skill;
 pub mod skills;
 mod step;
-mod suggestion;
 mod task;
 mod turn;
 
@@ -40,26 +33,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aclp::events::{
-    ErrorOccurredParams, Failure, ModelChangedParams, ModelRef, RunCancellationRequestedParams,
-    SessionEndedParams, SessionStartedParams, WorkspaceChange, WorkspaceChangedParams,
-    WorkspaceRef,
-};
 pub use compact::Buffer;
-pub use context::{ContextBreakdown, ContextCategory, ContextItem, ContextLimit};
 use plasma_provider::{Effort, Key};
 use plasma_store::{Event, NewEvent, Reader, SessionRecovery, Store};
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, broadcast, mpsc as queue, oneshot};
+use tokio::sync::{Semaphore, broadcast, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use hooks::{
-    Binding, Delivery, EMITTED, GUARDED, Hook, Lifecycle, OnError, Outcome, Seen, Stats, Title,
-    result_schema,
-};
 pub use plasma_mcp::Status as McpStatus;
-pub use suggestion::PROMPT_SUGGESTED;
 
 /// Opens `url` with `$BROWSER`, else the default browser (`termux-open-url`
 /// under Termux); no answer is waited for.
@@ -110,8 +92,6 @@ pub mod kind {
     pub const REQUEST_OPENED: &str = "request.opened";
     pub const REQUEST_RESOLVED: &str = "request.resolved";
     pub const PART_DELTA: &str = "part.delta";
-    pub const HOOK_DECISION: &str = "hook.decision";
-    pub const HOOK_SKIPPED: &str = "hook.skipped";
     pub const MCP_FAILED: &str = "mcp.failed";
     pub const TASK_UPDATED: &str = "task.updated";
     /// A post on an agent tree's team board, kept on the root session.
@@ -196,14 +176,9 @@ pub struct Config {
     /// Reasoning effort, clamped to what each model takes; a session model
     /// written `<provider>/<model>#<effort>` overrides it.
     pub effort: Effort,
-    /// Global APPEND.md for opt-in prompt suggestions; None disables the extra model call.
-    pub suggestion_preferences: Option<PathBuf>,
     pub queue: usize,
     pub idle: Duration,
     pub bus: usize,
-    /// Native hooks, run before ACLP bindings, in order.
-    pub hooks: Vec<Arc<dyn Hook>>,
-    pub aclp: Vec<Binding>,
     /// MCP servers, connected lazily on first turn or `mcp.list` when
     /// `mcp_lazy` is true, or when the kernel opens otherwise.
     pub mcp: Vec<plasma_mcp::ServerCfg>,
@@ -213,10 +188,6 @@ pub struct Config {
     /// Servers that are configured but do not run, each with the reason, so
     /// `mcp_status` can list them.
     pub mcp_off: Vec<(String, String)>,
-    /// Deadline for a native request hook; ACLP bindings carry their own.
-    pub hook_deadline: Duration,
-    /// Bounded notification queue per hook; overflow is counted and dropped.
-    pub hook_queue: usize,
     pub web: Arc<plasma_tools::Web>,
     /// Learn each ready provider's reasoning levels in the background when the
     /// kernel opens, unless a day-old result is saved.
@@ -251,17 +222,12 @@ impl Config {
             rules: Rules::default(),
             memory: Memory::ReadOnly,
             effort: Effort::HIGH,
-            suggestion_preferences: None,
             queue: 32,
             idle: Duration::from_secs(600),
             bus: 1024,
-            hooks: vec![Arc::new(Title)],
-            aclp: Vec::new(),
             mcp: Vec::new(),
             mcp_lazy: true,
             mcp_off: Vec::new(),
-            hook_deadline: Duration::from_millis(50),
-            hook_queue: 256,
             web: Arc::default(),
             discover: false,
             buffer: Buffer::default(),
@@ -335,22 +301,17 @@ struct Inner {
     asks: Mutex<HashMap<String, Pending>>,
     epoch: String,
     writer: Mutex<Option<thread::JoinHandle<()>>>,
-    hooks: std::sync::RwLock<Arc<Vec<Arc<dyn Hook>>>>,
     mcp: plasma_mcp::Servers,
     mcp_off: std::sync::RwLock<Vec<(String, String)>>,
     mcp_seen: Mutex<HashMap<String, plasma_mcp::Catalog>>,
     #[cfg(unix)]
     memory_seen: Mutex<HashMap<String, String>>,
-    /// One queue per hook that takes notifications; cleared on shutdown.
-    notify: Mutex<Vec<Notifier>>,
-    drops: Arc<AtomicU64>,
     /// Set by `shutdown`; nothing is admitted after it.
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
     /// A child holds one for its whole turn and children never wait on other
     /// children, so a full cap cannot deadlock. Waiters are served in order.
     slots: Arc<Semaphore>,
-    resume: tokio::sync::Mutex<()>,
     snap: tokio::sync::Mutex<()>,
     question_lock: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
@@ -388,18 +349,13 @@ struct Run {
     grants: Vec<Rule>,
     /// The model a skill chose for the turn.
     model: Option<String>,
-    suggestion: Option<CancellationToken>,
     /// Present while a step waits out its retry backoff; notifying it retries now.
     wake: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Run {
     fn idle(&self) -> bool {
-        self.queue.is_empty()
-            && self.task.is_none()
-            && !self.deleting
-            && self.suggestion.is_none()
-            && self.wake.is_none()
+        self.queue.is_empty() && self.task.is_none() && !self.deleting && self.wake.is_none()
     }
 }
 
@@ -568,8 +524,6 @@ impl Kernel {
     }
 
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
-        let drops = Arc::new(AtomicU64::new(0));
-        let hooks = hooks(&cfg)?;
         let mut store = Store::open(dir)?;
         pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
         // Resumed subagents answer their parent's agent call before recover
@@ -581,7 +535,6 @@ impl Kernel {
         let read = store.reader()?;
         let head = Arc::new(AtomicI64::new(read.head()?));
         let (bus, _) = broadcast::channel(cfg.bus.max(1));
-        let notify = notifiers(&hooks, &cfg, &drops, &bus, &head)?;
         let (tx, rx) = mpsc::channel();
         let ends = Arc::new(ends::Ends::default());
         let writer = {
@@ -636,12 +589,8 @@ impl Kernel {
                 asks: Mutex::new(HashMap::new()),
                 epoch: id("epoch"),
                 writer: Mutex::new(Some(writer)),
-                hooks: std::sync::RwLock::new(Arc::new(hooks)),
-                notify: Mutex::new(notify),
-                drops,
                 stopping: AtomicBool::new(false),
                 tasks: Mutex::new(HashMap::new()),
-                resume: tokio::sync::Mutex::new(()),
                 snap: tokio::sync::Mutex::new(()),
                 question_lock: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
@@ -675,58 +624,6 @@ impl Kernel {
             }
         }
         Ok(k)
-    }
-
-    fn hook_list(&self) -> Arc<Vec<Arc<dyn Hook>>> {
-        Arc::clone(
-            &self
-                .inner
-                .hooks
-                .read()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
-    }
-
-    /// Replaces the ACLP bindings for later events; native hooks stay. A
-    /// binding that does not build leaves the current ones in place.
-    pub fn set_aclp(&self, bindings: Vec<Binding>) -> Result<()> {
-        let mut cfg = self.inner.cfg.clone();
-        cfg.aclp = bindings;
-        let hooks = hooks(&cfg)?;
-        for (name, s) in self.aclp_stats() {
-            if let Some(h) = hooks.iter().find(|h| h.actor() == name) {
-                h.restore(s);
-            }
-        }
-        let notify = notifiers(
-            &hooks,
-            &cfg,
-            &self.inner.drops,
-            &self.inner.bus,
-            &self.inner.head,
-        )?;
-        if self.inner.stopping.load(Ordering::Acquire) {
-            return Err(Error::Stopped);
-        }
-        *self
-            .inner
-            .hooks
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Arc::new(hooks);
-        *self
-            .inner
-            .notify
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = notify;
-        Ok(())
-    }
-
-    /// Counters of every ACLP binding, by name, since it was loaded.
-    pub fn aclp_stats(&self) -> Vec<(String, Stats)> {
-        self.hook_list()
-            .iter()
-            .filter_map(|h| h.stats().map(|s| (h.actor().to_owned(), s)))
-            .collect()
     }
 
     /// Starts any configured MCP servers whose startup was deferred by
@@ -862,17 +759,6 @@ impl Kernel {
         });
         self.append(vec![ev(&sid, kind::SESSION_CREATED, data)])
             .await?;
-        self.emit(
-            &sid,
-            Lifecycle::SessionStarted(SessionStartedParams {
-                session_id: sid.clone(),
-                run_id: None,
-                agent_id: None,
-                reason: None,
-                parent_session_id: s.parent_id,
-            }),
-        );
-        self.workspace(&sid, &s.directory, WorkspaceChange::Opened);
         Ok(sid)
     }
 
@@ -886,7 +772,6 @@ impl Kernel {
             let run = runs.entry(sid.to_owned()).or_default();
             run.deleting = true;
             run.queue.clear();
-            run.stop_suggestion();
             if let Some(c) = run.cancel.take() {
                 c.cancel();
             }
@@ -904,15 +789,6 @@ impl Kernel {
         self.runs().remove(sid);
         self.forget(sid, Forget::Deleted);
         deleted?;
-        self.emit(
-            sid,
-            Lifecycle::SessionEnded(SessionEndedParams {
-                session_id: sid.to_owned(),
-                run_id: None,
-                agent_id: None,
-                reason: Some("deleted".into()),
-            }),
-        );
         Ok(())
     }
 
@@ -925,11 +801,10 @@ impl Kernel {
         }
         {
             let mut runs = self.runs();
-            if let Some(run) = runs.get_mut(sid) {
-                run.stop_suggestion();
-                if !run.idle() {
-                    return;
-                }
+            if let Some(run) = runs.get_mut(sid)
+                && !run.idle()
+            {
+                return;
             }
             runs.remove(sid);
         }
@@ -1193,9 +1068,6 @@ impl Kernel {
             version: 1,
             data,
         };
-        if let Some(run) = self.runs().get_mut(sid) {
-            run.stop_suggestion();
-        }
         match self.append(vec![queued]).await {
             Err(Error::Store(plasma_store::Error::Duplicate(_))) => {
                 return Ok(Admission::Duplicate);
@@ -1323,33 +1195,7 @@ impl Kernel {
             json!({ "directory": to }),
         )])
         .await?;
-        self.workspace(sid, &to, WorkspaceChange::Updated);
         Ok(to)
-    }
-
-    /// Tells ACLP servers the project a session works in: its git root, else
-    /// its directory.
-    fn workspace(&self, sid: &str, dir: &str, change: WorkspaceChange) {
-        let place = prompt::place(Path::new(dir));
-        let root = place["root"].as_str().unwrap_or(dir);
-        let name = place["repo"].as_str().map(str::to_owned).or_else(|| {
-            Path::new(dir)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-        });
-        self.emit(
-            sid,
-            Lifecycle::WorkspaceChanged(WorkspaceChangedParams {
-                session_id: Some(sid.to_owned()),
-                run_id: None,
-                agent_id: None,
-                workspace: WorkspaceRef {
-                    uri: format!("file://{root}"),
-                    name,
-                },
-                change,
-            }),
-        );
     }
 
     /// Runs a new turn on the existing history, for a failed or interrupted
@@ -1385,15 +1231,6 @@ impl Kernel {
             return false;
         };
         c.cancel();
-        self.emit(
-            sid,
-            Lifecycle::RunCancellationRequested(RunCancellationRequestedParams {
-                session_id: sid.to_owned(),
-                run_id: None,
-                agent_id: None,
-                reason: Some("user".into()),
-            }),
-        );
         true
     }
 
@@ -1426,9 +1263,6 @@ impl Kernel {
     /// them interrupted, then stops the writer.
     pub async fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::Release);
-        for run in self.runs().values_mut() {
-            run.stop_suggestion();
-        }
         let tasks: Vec<_> = self
             .runs()
             .values_mut()
@@ -1441,11 +1275,6 @@ impl Kernel {
             let _ = t.await;
         }
         self.abort_tasks();
-        self.inner
-            .notify
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
         self.inner.mcp.shutdown().await;
         let _ = self.inner.tx.send(Cmd::Stop);
         let writer = self
@@ -1468,7 +1297,6 @@ impl Kernel {
         if run.deleting {
             return Err(Error::UnknownSession(sid.to_owned()));
         }
-        run.stop_suggestion();
         run.queue.push_back(job);
         if run.task.is_some() {
             return Ok(Admission::Queued(run.queue.len()));
@@ -1497,85 +1325,12 @@ impl Kernel {
         Ok(rx.await.map_err(|_| Error::Stopped)??)
     }
 
-    /// A lifecycle event after the fact: queued to notification hooks and
-    /// sent live under its ACLP method.
-    fn emit(&self, sid: &str, ev: Lifecycle) {
-        let method = ev.method();
-        for (h, tx) in self
-            .inner
-            .notify
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-        {
-            if h.delivery(method) == Some(Delivery::Notification)
-                && tx.try_send(ev.clone()).is_err()
-            {
-                self.inner.drops.fetch_add(1, Ordering::Relaxed);
-                self.live(
-                    sid,
-                    kind::HOOK_SKIPPED,
-                    json!({ "method": method, "actor": h.actor(), "reason": "queue full" }),
-                );
-            }
-        }
-        self.live(sid, method, ev.params());
-    }
-
-    /// A guarded boundary: request hooks decide before the kernel continues.
-    /// Each non-noop decision is durable; a title is a no-op on a titled
-    /// session.
-    async fn guard(
-        &self,
-        sid: &str,
-        run_id: Option<&str>,
-        mut lc: Lifecycle,
-    ) -> Result<hooks::Decision> {
-        let method = lc.method();
-        let hooks = self.hook_list();
-        let (mut d, mut ruled) = hooks::decide(
-            &hooks,
-            &mut lc,
-            self.inner.cfg.hook_deadline,
-            |actor, reason| {
-                self.live(
-                    sid,
-                    kind::HOOK_SKIPPED,
-                    json!({ "method": method, "actor": actor, "reason": reason }),
-                );
-            },
-        )
-        .await;
-        if d.title.is_some() && !self.session(sid)?.title.is_empty() {
-            d.title = None;
-            ruled.retain(|r| !matches!(r.outcome, Outcome::Title(_)));
-        }
-        if !ruled.is_empty() {
-            self.append(
-                ruled
-                    .iter()
-                    .map(|r| ev(sid, kind::HOOK_DECISION, r.json(method, run_id)))
-                    .collect(),
-            )
-            .await?;
-        }
-        self.emit(sid, lc);
-        Ok(d)
-    }
-
     fn error(&self, sid: &str, msg: &str) {
-        self.emit(
+        log::warn!("session {sid}: {msg}");
+        self.live(
             sid,
-            Lifecycle::ErrorOccurred(ErrorOccurredParams {
-                session_id: Some(sid.to_owned()),
-                run_id: None,
-                agent_id: None,
-                error: Failure {
-                    message: msg.to_owned(),
-                    code: None,
-                },
-                operation: None,
-            }),
+            "error.occurred",
+            json!({ "session_id": sid, "error": msg }),
         );
     }
 
@@ -1772,18 +1527,6 @@ impl Kernel {
             ));
         }
         let events = self.append(events).await?;
-        if let Some(sid) = sid {
-            self.emit(
-                sid,
-                Lifecycle::ModelChanged(ModelChangedParams {
-                    session_id: Some(sid.to_owned()),
-                    run_id: None,
-                    agent_id: None,
-                    model: model_ref(&effective),
-                    previous_model: old_model.map(model_ref),
-                }),
-            );
-        }
         Ok((events.first().map_or(0, |e| e.stream_seq), Some(effective)))
     }
 
@@ -2231,87 +1974,8 @@ fn invocation(c: &Value) -> Option<Invocation> {
     })
 }
 
-fn hooks(cfg: &Config) -> Result<Vec<Arc<dyn Hook>>> {
-    let mut out = cfg.hooks.clone();
-    for b in &cfg.aclp {
-        out.push(Arc::new(
-            hooks::Aclp::new(b.clone()).map_err(Error::Config)?,
-        ));
-    }
-    Ok(out)
-}
-
-type Notifier = (Arc<dyn Hook>, queue::Sender<Lifecycle>);
-
-/// Each notification hook drains its own bounded queue on its own task.
-fn notifiers(
-    hooks: &[Arc<dyn Hook>],
-    cfg: &Config,
-    drops: &Arc<AtomicU64>,
-    bus: &broadcast::Sender<Signal>,
-    head: &Arc<AtomicI64>,
-) -> Result<Vec<Notifier>> {
-    let rt = tokio::runtime::Handle::try_current()
-        .map_err(|_| Error::Config("open the kernel inside a tokio runtime".into()))?;
-    Ok(hooks
-        .iter()
-        .filter(|h| {
-            EMITTED
-                .iter()
-                .any(|m| h.delivery(m) == Some(Delivery::Notification))
-        })
-        .map(|h| {
-            let (tx, mut rx) = queue::channel::<Lifecycle>(cfg.hook_queue.max(1));
-            let hook = Arc::clone(h);
-            let drops = Arc::clone(drops);
-            let bus = bus.clone();
-            let head = Arc::clone(head);
-            let wait = hook.deadline().unwrap_or(cfg.hook_deadline);
-            rt.spawn(async move {
-                while let Some(ev) = rx.recv().await {
-                    let t0 = std::time::Instant::now();
-                    let why = match tokio::time::timeout(wait, hook.call(&ev)).await {
-                        Ok(Ok(_)) => {
-                            hook.observe(Seen::Delivered, t0.elapsed());
-                            continue;
-                        }
-                        Ok(Err(e)) => {
-                            hook.observe(Seen::Failed, t0.elapsed());
-                            e
-                        }
-                        Err(_) => {
-                            hook.observe(Seen::Timeout, t0.elapsed());
-                            format!("missed its {}ms deadline", wait.as_millis())
-                        }
-                    };
-                    drops.fetch_add(1, Ordering::Relaxed);
-                    if let Some(sid) = ev.params()["sessionId"].as_str() {
-                        let _ = bus.send(Signal::Live {
-                            after: head.load(Ordering::Acquire),
-                            session_id: sid.to_owned(),
-                            kind: kind::HOOK_SKIPPED,
-                            data: json!({ "method": ev.method(), "actor": hook.actor(), "reason": why }),
-                        });
-                    }
-                }
-            });
-            (Arc::clone(h), tx)
-        })
-        .collect())
-}
-
 fn project_scope(dir: &str) -> String {
     format!("project:{dir}")
-}
-
-fn model_ref(full: &str) -> ModelRef {
-    let (provider, name) = full
-        .split_once('/')
-        .map_or((None, full), |(p, n)| (Some(p.to_owned()), n));
-    ModelRef {
-        name: name.to_owned(),
-        provider,
-    }
 }
 
 fn ev(sid: &str, kind: &str, data: Value) -> NewEvent {

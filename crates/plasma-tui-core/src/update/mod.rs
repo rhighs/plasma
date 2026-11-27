@@ -106,14 +106,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
 
-        Msg::AcceptPromptSuggestion => composer::accept_suggestion(state),
-        Msg::RestoreDraft {
-            session_id,
-            revision,
-            snapshot,
-        } => composer::restore_draft(state, &session_id, revision, snapshot),
         Msg::SubmitPrompt => {
-            state.clear_suggestion();
             follow_transcript(state);
             composer::submit_prompt(state)
         }
@@ -325,7 +318,6 @@ fn apply_connection(state: &mut AppState, status: ConnectionStatus) -> Vec<Effec
     if status == ConnectionStatus::Connected {
         return connected(state);
     }
-    state.clear_suggestion();
     state.connection.disconnect(status);
     Vec::new()
 }
@@ -343,7 +335,6 @@ pub(super) fn connected(state: &mut AppState) -> Vec<Effect> {
 fn resync(state: &mut AppState) -> Vec<Effect> {
     state.requests.invalidate_reads();
     state.retry_notice = None;
-    state.clear_suggestion();
     state.retry_feedback = None;
     let mut effects = session::refetch_active(state);
     effects.push(Effect::FetchModelSelection);

@@ -368,7 +368,7 @@ fn every_tier_keeps_one_layout_and_the_ascii_tier_stays_ascii() -> Test {
 }
 
 #[test]
-fn state_carries_the_colour_of_waiting_and_working_rows() -> Test {
+fn state_carries_the_colour() -> Test {
     let state = busy()?;
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let lines = home::lines(&state, VERSION, 120, 36, theme);

@@ -10,9 +10,7 @@ use plasma_tui::overlays::request_zone;
 use plasma_tui::sanitise::sanitise;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{self, Fold, Renderer};
-use plasma_tui_core::{
-    Block, BlockId, BlockKind, HookEffect, HookNote, Msg, SessionStatus, update,
-};
+use plasma_tui_core::{Block, BlockId, BlockKind, Msg, SessionStatus, update};
 use serde_json::json;
 use std::error::Error;
 
@@ -184,15 +182,6 @@ fn expanded_tool_strips_and_subagent_results_reflow_on_resize() {
             name: "example".into(),
             body: text.clone(),
         },
-        BlockKind::Hook(HookNote {
-            actor: "test".into(),
-            method: "before tool".into(),
-            effect: HookEffect::Context {
-                lines: vec![text.clone(); 7],
-                bytes: 1_000,
-                truncated: true,
-            },
-        }),
         BlockKind::TaskNote {
             text: "task complete".into(),
             status: TaskStatus::Completed,
@@ -237,23 +226,6 @@ fn expanded_tool_strips_and_subagent_results_reflow_on_resize() {
             all_text(&narrow)
         );
         assert!(narrow.len() > broad.len());
-        if all_text(&broad).contains("aclp(test)") {
-            assert_eq!(all_text(&broad).matches(&text).count(), 6);
-            assert!(all_text(&broad).contains("+1 more rows"));
-            assert!(all_text(&narrow).contains("/aclp recent"));
-            let hook_text = narrow
-                .iter()
-                .map(|row| {
-                    row.spans
-                        .iter()
-                        .skip(2)
-                        .map(|span| span.content.as_ref())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            assert!(hook_text.contains("never sent to the model"), "{hook_text}");
-        }
     }
 }
 

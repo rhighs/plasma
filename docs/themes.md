@@ -35,7 +35,7 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | `ModeOn` | `#6fd39a` | light green | A mode that is on in a completion or settings row; bold in mono |
 | `ModeValue` | `#a6adbb` | gray | The current value of a mode that is not a switch, such as the effort |
 | `FormSelected` | `#7aa7ff` | light blue | The highlighted or picked choice and its marker, in forms, the palette and completion popups |
-| `Injection` | `#c084fc` | magenta | The strip of text plasma or an ACLP server injected, and a skill's `skill(name)` strip; `#7e22ce` on a light background, bold in mono |
+| `Injection` | `#c084fc` | magenta | The strip of text plasma injected, and a skill's `skill(name)` strip; `#7e22ce` on a light background, bold in mono |
 
 The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).
 
@@ -59,7 +59,7 @@ The 16-colour fallback is chosen per role, not by RGB distance, because the mute
 
 Under tmux, an unset `COLORTERM` is read from tmux's client features: the `RGB` feature counts as `truecolor`.
 
-The command-line outputs (`plasma doctor`, `sessions`, `trace`, `aclp`) follow the same rule with plain 16-colour codes and no palette; see [CLI colour](cli.md#colour-in-command-output).
+The command-line outputs (`plasma doctor`, `sessions`, `trace`) follow the same rule with plain 16-colour codes and no palette; see [CLI colour](cli.md#colour-in-command-output).
 
 ## Glyph tier
 

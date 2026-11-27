@@ -1,32 +1,12 @@
 //! Prompt submission, outbox admission, input receipts and history filtering.
 
 use crate::app::{AppState, Notice};
-use crate::composer::{Mode, Snapshot};
+use crate::composer::Mode;
 use crate::msg::Effect;
 use crate::overlay::Overlay;
 use crate::slash::{self, tell};
 use crate::transcript::{MessageKind, TranscriptMessage};
 use plasma_protocol::{InboxUser, InputReceipt, InputState, SessionInfo, SessionMessage};
-
-pub(super) fn accept_suggestion(state: &mut AppState) -> Vec<Effect> {
-    if let Some(text) = state.prompt_suggestion().map(str::to_owned) {
-        state.clear_suggestion();
-        state.composer.set_draft(text);
-    }
-    Vec::new()
-}
-
-pub(super) fn restore_draft(
-    state: &mut AppState,
-    session_id: &str,
-    revision: u64,
-    snapshot: Snapshot,
-) -> Vec<Effect> {
-    if state.active_session() == Some(session_id) && state.composer.revision() == revision {
-        state.composer.recover(snapshot);
-    }
-    Vec::new()
-}
 
 pub(super) fn session_create_failed(
     state: &mut AppState,
@@ -133,7 +113,6 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
 /// Time a new prompt. With nothing running it skips the pending stack and
 /// shows in the transcript at once.
 fn stamp_prompt(state: &mut AppState, client_id: &str, now: f64) {
-    state.clear_suggestion();
     let Some(entry) = state.composer.pending_mut(client_id) else {
         return;
     };

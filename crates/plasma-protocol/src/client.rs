@@ -3,13 +3,12 @@
 use crate::error::{Error, Result};
 use crate::location::LocationQuery;
 use crate::types::{
-    AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
-    CompactionSettings, ConfigEntry, ContextBreakdown, FileDiff, FileEntry, FormAnswer, FormInfo,
-    InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, McpCandidate,
-    McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo,
-    ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply,
-    PermissionRequest, RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo,
-    SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
+    AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, CompactionSettings, ConfigEntry,
+    FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse,
+    LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
+    McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
+    OAuthAttempt, PermissionReply, PermissionRequest, RetryResponse, ServerInfo, SessionInfo,
+    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -189,41 +188,6 @@ pub trait Backend: Send + Sync {
         _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, Result<Vec<ModelInfo>>> {
         unimplemented("models")
-    }
-    fn aclp<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<AclpInfo>>> {
-        unimplemented("aclp")
-    }
-    fn aclp_set<'a>(
-        &'a self,
-        _name: &'a str,
-        _enabled: bool,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<AclpInfo>> {
-        unimplemented("aclp_set")
-    }
-    fn aclp_test<'a>(
-        &'a self,
-        _name: &'a str,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<AclpProbe>> {
-        unimplemented("aclp_test")
-    }
-    fn aclp_add<'a>(
-        &'a self,
-        _draft: &'a AclpDraft,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<AclpInfo>> {
-        unimplemented("aclp_add")
-    }
-    fn aclp_remove<'a>(
-        &'a self,
-        _name: &'a str,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("aclp_remove")
     }
     fn mcp_config<'a>(
         &'a self,
@@ -439,15 +403,6 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<AttemptStatus>> {
         unimplemented("command_status")
     }
-    fn context_breakdown<'a>(
-        &'a self,
-        _session_id: &'a str,
-    ) -> BoxFuture<'a, Result<ContextBreakdown>> {
-        unimplemented("context_breakdown")
-    }
-    fn session_tools<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<ToolsInfo>> {
-        unimplemented("session_tools")
-    }
     fn session_diff<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<Vec<FileDiff>>> {
         unimplemented("session_diff")
     }
@@ -585,34 +540,6 @@ impl Client {
     }
     pub async fn models(&self, location: Option<&LocationQuery>) -> Result<Vec<ModelInfo>> {
         self.backend.models(location).await
-    }
-    pub async fn aclp(&self, location: Option<&LocationQuery>) -> Result<Vec<AclpInfo>> {
-        self.backend.aclp(location).await
-    }
-    pub async fn aclp_set(
-        &self,
-        name: &str,
-        enabled: bool,
-        location: Option<&LocationQuery>,
-    ) -> Result<AclpInfo> {
-        self.backend.aclp_set(name, enabled, location).await
-    }
-    pub async fn aclp_test(
-        &self,
-        name: &str,
-        location: Option<&LocationQuery>,
-    ) -> Result<AclpProbe> {
-        self.backend.aclp_test(name, location).await
-    }
-    pub async fn aclp_add(
-        &self,
-        draft: &AclpDraft,
-        location: Option<&LocationQuery>,
-    ) -> Result<AclpInfo> {
-        self.backend.aclp_add(draft, location).await
-    }
-    pub async fn aclp_remove(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
-        self.backend.aclp_remove(name, location).await
     }
     pub async fn mcp_config(
         &self,
@@ -800,12 +727,6 @@ impl Client {
         self.backend
             .command_status(location, integration, attempt)
             .await
-    }
-    pub async fn context_breakdown(&self, session_id: &str) -> Result<ContextBreakdown> {
-        self.backend.context_breakdown(session_id).await
-    }
-    pub async fn session_tools(&self, session_id: &str) -> Result<ToolsInfo> {
-        self.backend.session_tools(session_id).await
     }
     pub async fn session_diff(&self, session_id: &str) -> Result<Vec<FileDiff>> {
         self.backend.session_diff(session_id).await

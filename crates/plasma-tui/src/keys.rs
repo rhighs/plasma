@@ -214,7 +214,7 @@ pub struct KeyContext {
     pub slash_popup: bool,
     /// An overlay is on top of the stack.
     pub overlay: bool,
-    /// The top overlay takes `←` `→`: `/inspect` and `/settings`.
+    /// The top overlay takes `←` `→`: `/settings`.
     pub sideways: bool,
     /// A permission request owns the request zone.
     pub permission: bool,

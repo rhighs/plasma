@@ -1,4 +1,4 @@
-//! Adding, editing, deleting and importing MCP and ACLP servers from their lists.
+//! Adding, editing, deleting and importing MCP servers from their lists.
 
 mod common;
 
@@ -12,14 +12,7 @@ const FAKE: &str = "fake-secret-77";
 
 fn open(state: &mut AppState, overlay: Overlay, servers: serde_json::Value) -> Test {
     update(state, Msg::PushOverlay { overlay });
-    match overlay {
-        Overlay::Mcp => {
-            update(state, Msg::McpLoaded(serde_json::from_value(servers)?));
-        }
-        _ => {
-            update(state, Msg::AclpLoaded(serde_json::from_value(servers)?));
-        }
-    }
+    update(state, Msg::McpLoaded(serde_json::from_value(servers)?));
     Ok(())
 }
 
@@ -218,77 +211,5 @@ fn import_marks_servers_skips_known_ones_and_imports_the_marked() -> Test {
             .as_ref()
             .is_some_and(|n| n.text.contains("imported 1") && n.text.contains("endurance:c: bad"))
     );
-    Ok(())
-}
-
-#[test]
-fn the_aclp_list_adds_deletes_tests_toggles_and_shows_details() -> Test {
-    let mut state = ready();
-    let servers = json!([{
-        "name": "style", "url": "http://h/a", "events": ["input.submitted"], "delivery": "request",
-        "state": "enabled", "file": "/p/c.toml", "stats": null
-    }]);
-    open(&mut state, Overlay::Aclp, servers)?;
-    assert_eq!(
-        key(&mut state, 't'),
-        [Effect::TestAclp {
-            name: "style".into()
-        }]
-    );
-    assert_eq!(
-        key(&mut state, 'e'),
-        [Effect::SetAclp {
-            name: "style".into(),
-            enabled: false
-        }]
-    );
-    assert_eq!(
-        key(&mut state, ' '),
-        [Effect::SetAclp {
-            name: "style".into(),
-            enabled: false
-        }]
-    );
-    assert!(next(&mut state).is_empty());
-    key(&mut state, 'd');
-    assert_eq!(
-        key(&mut state, 'y'),
-        [Effect::RemoveAclp {
-            name: "style".into()
-        }]
-    );
-
-    key(&mut state, 'a');
-    type_in(&mut state, "audit");
-    next(&mut state);
-    type_in(&mut state, "https://a.test/events");
-    next(&mut state);
-    type_in(&mut state, " ");
-    next(&mut state);
-    type_in(&mut state, "input.submitted, tool.finished");
-    next(&mut state);
-    type_in(&mut state, "@file:~/aclp-token");
-    let mut fx = Vec::new();
-    for _ in 0..8 {
-        fx = next(&mut state);
-        if !fx.is_empty() {
-            break;
-        }
-    }
-    let [Effect::AddAclp { save }] = fx.as_slice() else {
-        return Err(format!("{fx:?}").into());
-    };
-    assert_eq!(save.events, ["input.submitted", "tool.finished"]);
-    assert_eq!(save.delivery, "notification");
-    assert_eq!(save.token.as_deref(), Some("@file:~/aclp-token"));
-    assert!(save.global);
-    let fx = update(
-        &mut state,
-        Msg::AclpAdded {
-            name: "audit".into(),
-        },
-    );
-    assert_eq!(fx, [Effect::FetchAclp]);
-    assert_eq!(state.overlays.top(), Some(Overlay::Aclp));
     Ok(())
 }

@@ -191,7 +191,7 @@ pub enum TextRole {
     Hover,
     /// A surface title.
     Title,
-    /// Text plasma or an ACLP server added to the conversation on its own.
+    /// Text plasma added to the conversation on its own.
     Injection,
     /// Shell command `$` prefix in tool call headers.
     CommandPrompt,
@@ -768,7 +768,7 @@ impl Theme {
         }
     }
 
-    /// Where injected text came from: `→ aclp(server)`.
+    /// Where injected text came from: `→ plasma injected: ...`.
     pub fn flow(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "→",

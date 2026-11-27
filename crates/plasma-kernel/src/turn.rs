@@ -5,15 +5,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aclp::events::{
-    ContentBlock, Failure, InputPayload, InputSubmittedParams, Interaction,
-    InteractionRequestedParams, InteractionResolvedParams, ModelCompletion, ModelFinishedParams,
-    ModelOutput, ModelRequestedParams, ObservedToolCall, Operation, PermissionOption,
-    PermissionOptionDecision, PermissionOptionScope, PermissionRequestedParams,
-    PermissionResolvedDecision, PermissionResolvedParams, ProposedToolCall, RunCompletion,
-    RunFinishedParams, RunStartedParams, ToolCompletion, ToolFinishedParams, ToolRequestedParams,
-    ToolStartedParams,
-};
 use futures_util::{StreamExt, stream};
 use plasma_provider::{Delta, Error as ProviderError, Finish, ModelRequest, Part, Tool, Usage};
 use plasma_store::{NewEvent, Session};
@@ -23,9 +14,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, Signal, agent,
-    compact, ev, id, kind, model_ref, prompt, session_errors, session_inspect, session_resume,
-    skill, skills,
+    AgentSpec, Error, Invocation, Job, Kernel, Pending, Resolved, Result, Signal, agent, compact,
+    ev, id, kind, prompt, skill, skills,
 };
 
 /// Retries come from [`crate::step::retry_wait`]. Nothing of a failed
@@ -119,9 +109,6 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         {
             k.error(&sid, &e.to_string());
         }
-        if let Some(turn_id) = out.suggest {
-            k.start_suggestion(&sid, turn_id);
-        }
         if let Some(d) = done {
             let _ = d.send(ack);
         }
@@ -183,7 +170,6 @@ pub(crate) struct Outcome {
     pub text: String,
     pub calls: usize,
     pub cont: bool,
-    suggest: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -239,11 +225,17 @@ use crate::step::{Call, End, Step as Acc};
 
 type ToolRes = std::result::Result<Output, plasma_tools::Error>;
 
+struct ToolCall {
+    id: Option<String>,
+    name: String,
+    arguments: Value,
+}
+
 /// The tool call a permission or question request belongs to.
 struct Owner {
     sid: String,
     turn_id: String,
-    call: ProposedToolCall,
+    call: ToolCall,
     extra: Option<Value>,
 }
 
@@ -268,26 +260,12 @@ impl Kernel {
                 .await
                 .map(|()| Outcome::default());
         }
-        let (mut evs, denied) = self.user_message(sid, turn_id, &job, "nextTurn").await?;
+        let mut evs = self.user_message(sid, turn_id, &job, "nextTurn")?;
         evs.push(ev(
             sid,
             kind::TURN_STARTED,
             json!({ "turn_id": turn_id, "request_id": job.request_id }),
         ));
-        if let Some(r) = denied {
-            evs.push(ev(
-                sid,
-                kind::TURN_FINISHED,
-                json!({ "turn_id": turn_id, "reason": "denied", "message": r }),
-            ));
-            self.append(evs).await?;
-            recorded.started = true;
-            recorded.finished = true;
-            return Ok(Outcome {
-                reason: "denied",
-                ..Outcome::default()
-            });
-        }
         evs.push(ev(
             sid,
             kind::SESSION_UPDATED,
@@ -295,19 +273,6 @@ impl Kernel {
         ));
         self.append(evs).await?;
         recorded.started = true;
-        self.emit(
-            sid,
-            Lifecycle::RunStarted(RunStartedParams {
-                session_id: sid.to_owned(),
-                run_id: Some(turn_id.to_owned()),
-                agent_id: None,
-                input: job.text.clone().map(|t| InputPayload {
-                    content: vec![ContentBlock::Text { text: t }],
-                    structured_content: None,
-                }),
-                resumes_run_id: None,
-            }),
-        );
         let mut out = Outcome::default();
         let res = match (&job.command, &job.agent, &job.text) {
             (Some(c), _, _) => self.invoke(sid, turn_id, c, cancel, &mut out).await,
@@ -348,36 +313,10 @@ impl Kernel {
         ])
         .await?;
         recorded.finished = true;
-        let outcome = match reason {
-            "interrupted" => RunCompletion::Interrupted {
-                reason: "user".into(),
-                output: None,
-            },
-            "failed" => RunCompletion::Failed {
-                error: cause.as_ref().map(|cause| Failure {
-                    message: cause.message.clone(),
-                    code: cause.status.map(|status| status.to_string()),
-                }),
-                output: None,
-            },
-            _ => RunCompletion::Succeeded { output: None },
-        };
-        self.emit(
-            sid,
-            Lifecycle::RunFinished(RunFinishedParams {
-                session_id: sid.to_owned(),
-                run_id: Some(turn_id.to_owned()),
-                agent_id: None,
-                outcome,
-            }),
-        );
         if let Some(e) = err {
             return Err(e);
         }
         out.reason = reason;
-        if reason == "stop" && !out.text.trim().is_empty() && job.synthetic.is_none() {
-            out.suggest = Some(turn_id.to_owned());
-        }
         Ok(out)
     }
 
@@ -449,45 +388,20 @@ impl Kernel {
         }
     }
 
-    /// The events of the user message a prompt becomes, and the reason a
-    /// hook denied it.
-    async fn user_message(
+    /// The events of the user message a prompt becomes.
+    fn user_message(
         &self,
         sid: &str,
         turn_id: &str,
         job: &Job,
         delivery: &str,
-    ) -> Result<(Vec<NewEvent>, Option<String>)> {
+    ) -> Result<Vec<NewEvent>> {
         let mut evs = Vec::new();
         let Some(text) = &job.text else {
-            return Ok((evs, None));
+            return Ok(evs);
         };
-        let mut place = crate::prompt::place(Path::new(&self.session(sid)?.directory));
-        if let Some(s) = &job.synthetic {
-            place["origin"] = json!({
-                "synthetic": true,
-                "source": s.metadata.as_ref().and_then(|m| m.get("source")),
-                "description": s.description,
-            });
-        }
-        let d = self
-            .guard(
-                sid,
-                Some(turn_id),
-                Lifecycle::InputSubmitted(InputSubmittedParams {
-                    session_id: sid.to_owned(),
-                    run_id: Some(turn_id.to_owned()),
-                    agent_id: None,
-                    content: vec![ContentBlock::Text { text: text.clone() }],
-                    structured_content: Some(place),
-                }),
-            )
-            .await?;
         let mid = id("msg");
         let mut created = json!({ "id": mid, "role": "user", "request_id": job.request_id });
-        if d.deny.is_some() {
-            created["denied"] = json!(true);
-        }
         let mut body = json!({ "text": text });
         if let Some(s) = &job.synthetic {
             created["synthetic"] = json!(true);
@@ -497,17 +411,13 @@ impl Kernel {
         }
         evs.push(ev(sid, kind::MESSAGE_CREATED, created));
         if let Some(rid) = &job.request_id {
-            let mut receipt = json!({
-                "request_id": rid, "messageID": mid, "turnID": turn_id,
-                "state": if d.deny.is_some() { "rejected" } else { "delivered" }
+            let receipt = json!({
+                "request_id": rid,
+                "messageID": mid,
+                "turnID": turn_id,
+                "state": "delivered",
+                "actualDelivery": delivery,
             });
-            if d.deny.is_some() {
-                receipt["reason"] = json!({
-                    "type": "policy", "message": "Input was rejected by policy."
-                });
-            } else {
-                receipt["actualDelivery"] = json!(delivery);
-            }
             evs.push(ev(sid, plasma_store::input::UPDATED, receipt));
         }
         evs.push(part(sid, &mid, "text", "text", body));
@@ -520,19 +430,20 @@ impl Kernel {
                 json!({ "path": f.path, "text": f.text }),
             )
         }));
-        evs.extend(d.context.iter().enumerate().map(|(i, c)| {
-            part(
-                sid,
-                &mid,
-                &format!("context:{i}"),
-                "text",
-                json!({ "text": c, "synthetic": true }),
-            )
-        }));
-        if let Some(t) = d.title {
-            evs.push(ev(sid, kind::SESSION_UPDATED, json!({ "title": t })));
+        if self.session(sid)?.title.is_empty() {
+            let title: String = text
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or_default()
+                .trim()
+                .chars()
+                .take(60)
+                .collect();
+            if !title.is_empty() {
+                evs.push(ev(sid, kind::SESSION_UPDATED, json!({ "title": title })));
+            }
         }
-        Ok((evs, d.deny))
+        Ok(evs)
     }
 
     /// `/name args`: the skill's expansion follows the typed text as a
@@ -563,7 +474,7 @@ impl Kernel {
             let mut outs = Vec::new();
             for cmd in skills::commands(&c.name, &c.args, &idx.skills, &vars)? {
                 let ctx = self.quiet(Path::new(&s.directory), rules.clone(), cancel);
-                outs.push(self.skill_shell(sid, turn_id, &ctx, &cmd).await?);
+                outs.push(self.skill_shell(&ctx, &cmd).await?);
             }
             skills::fill(&c.name, &c.args, &idx.skills, &vars, outs)
         };
@@ -642,7 +553,7 @@ impl Kernel {
 
     /// The `skill` tool: the named skill expanded; its inline commands run as
     /// shell calls under this call's permissions and never prompt.
-    async fn skill_tool(&self, sid: &str, turn_id: &str, input: &Value, ctx: &Ctx) -> ToolRes {
+    async fn skill_tool(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolRes {
         let name = input.get("name").and_then(Value::as_str).unwrap_or("");
         let args = input.get("arguments").and_then(Value::as_str).unwrap_or("");
         let fail = |e: String| plasma_tools::Error::Failed(e);
@@ -664,11 +575,7 @@ impl Kernel {
         let mut outs = Vec::new();
         for cmd in skills::commands(name, args, &idx.skills, &vars).map_err(fail)? {
             let quiet = self.quiet(&ctx.root, rules.clone(), &ctx.cancel);
-            outs.push(
-                self.skill_shell(sid, turn_id, &quiet, &cmd)
-                    .await
-                    .map_err(fail)?,
-            );
+            outs.push(self.skill_shell(&quiet, &cmd).await.map_err(fail)?);
         }
         let text = skills::fill(name, args, &idx.skills, &vars, outs).map_err(fail)?;
         Ok(Output {
@@ -678,12 +585,12 @@ impl Kernel {
     }
 
     /// Steering prompts queued while the turn ran join it as user messages.
-    /// Returns whether any did and whether a hook denied one.
-    async fn steer(&self, sid: &str, turn_id: &str) -> Result<(bool, bool)> {
+    /// Returns whether any did.
+    async fn steer(&self, sid: &str, turn_id: &str) -> Result<bool> {
         let jobs: VecDeque<Job> = {
             let mut runs = self.runs();
             let Some(run) = runs.get_mut(sid) else {
-                return Ok((false, false));
+                return Ok(false);
             };
             let (steer, keep) = std::mem::take(&mut run.queue)
                 .into_iter()
@@ -691,27 +598,27 @@ impl Kernel {
             run.queue = keep;
             steer
         };
-        let mut denied = false;
         for (i, j) in jobs.iter().enumerate() {
+            #[cfg(test)]
+            if let Ok(Some(k)) = tests::SHUTDOWN_ON_SECOND_STEER.try_with(|k| (i == 1).then(|| k.clone())) {
+                k.shutdown().await;
+            }
             let wrote = async {
-                let (evs, deny) = self.user_message(sid, turn_id, j, "steer").await?;
+                let evs = self.user_message(sid, turn_id, j, "steer")?;
                 self.append(evs).await?;
-                Ok::<_, Error>(deny)
+                Ok::<_, Error>(())
             }
             .await;
-            match wrote {
-                Ok(deny) => denied |= deny.is_some(),
-                Err(e) => {
-                    if let Some(run) = self.runs().get_mut(sid) {
-                        for j in jobs.into_iter().skip(i).rev() {
-                            run.queue.push_front(j);
-                        }
+            if let Err(e) = wrote {
+                if let Some(run) = self.runs().get_mut(sid) {
+                    for j in jobs.into_iter().skip(i).rev() {
+                        run.queue.push_front(j);
                     }
-                    return Err(e);
                 }
+                return Err(e);
             }
         }
-        Ok((!jobs.is_empty(), denied))
+        Ok(!jobs.is_empty())
     }
 
     async fn stamps(&self, sid: &str) -> Result<BTreeMap<PathBuf, u64>> {
@@ -837,9 +744,6 @@ impl Kernel {
                 schema: t.schema,
             })
             .collect();
-        if allows(session_errors::NAME) {
-            tools.push(session_errors::spec());
-        }
         tools.extend(
             self.inner
                 .mcp
@@ -859,12 +763,6 @@ impl Kernel {
                 description,
                 schema,
             });
-        }
-        if s0.parent_id.is_none() && allows(session_resume::NAME) {
-            tools.push(session_resume::spec());
-        }
-        if allows(session_inspect::NAME) {
-            tools.push(session_inspect::spec());
         }
         if allows(crate::board::NAME) {
             tools.push(crate::board::spec());
@@ -974,36 +872,6 @@ impl Kernel {
             .await?;
             let started = Instant::now();
             log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.start", "turn_id": turn_id, "step": step}));
-            let d = self
-                .guard(
-                    sid,
-                    Some(turn_id),
-                    Lifecycle::ModelRequested(ModelRequestedParams {
-                        session_id: sid.to_owned(),
-                        run_id: Some(turn_id.to_owned()),
-                        agent_id: None,
-                        model: Some(model_ref(&m.full)),
-                        input: None,
-                        tools: None,
-                        model_call_id: Some(mid.clone()),
-                    }),
-                )
-                .await?;
-            if let Some(r) = d.deny {
-                let error = Error::Config(format!("model request denied: {r}"));
-                self.fail(sid, turn_id, step, None, None, &error).await?;
-                return Err(error);
-            }
-            if !d.context.is_empty() {
-                req.system = Some(
-                    req.system
-                        .iter()
-                        .chain(&d.context)
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n\n"),
-                );
-            }
             if cancel.is_cancelled() {
                 return Ok("interrupted");
             }
@@ -1080,7 +948,6 @@ impl Kernel {
                 End::Cancelled => "cancelled",
             };
             log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.finish", "turn_id": turn_id, "step": step, "outcome": outcome, "elapsed_ms": started.elapsed().as_millis(), "tool_calls": acc.calls.len(), "input_tokens": acc.usage.map(|u| u.input), "output_tokens": acc.usage.map(|u| u.output)}));
-            self.emit(sid, model_finished(sid, turn_id, &mid, &m.full, &acc, &end));
             let calls: Vec<(&Call, Value)> = acc.calls.iter().map(|c| (c, c.input())).collect();
             out.text.clone_from(&acc.text);
             out.calls += calls.len();
@@ -1140,62 +1007,29 @@ impl Kernel {
             };
             let root = PathBuf::from(&s.directory);
             let exec = async |c: &Call, input: &Value| -> Result<(Value, ToolRes)> {
-                let mut input = input.clone();
+                let input = input.clone();
                 let res = if cancel.is_cancelled() {
                     Err(plasma_tools::Error::Cancelled)
                 } else if !tools.iter().any(|t| t.name == c.name) {
                     Err(plasma_tools::Error::Unknown(c.name.clone()))
                 } else if input.is_object() {
-                    let d = self
-                        .guard(
-                            sid,
-                            Some(turn_id),
-                            Lifecycle::ToolRequested(ToolRequestedParams {
-                                session_id: sid.to_owned(),
-                                run_id: Some(turn_id.to_owned()),
-                                agent_id: None,
-                                call: ProposedToolCall {
-                                    id: Some(c.id.clone()),
-                                    name: c.name.clone(),
-                                    arguments: input.clone(),
-                                },
-                            }),
-                        )
+                    self.append(vec![tool_part(sid, &mid, c, &input, "running", None)])
                         .await?;
-                    if let Some(a) = d.args {
-                        input = a;
-                    }
-                    match d.deny {
-                        Some(r) => Err(plasma_tools::Error::Denied(r)),
-                        None => {
-                            self.append(vec![tool_part(sid, &mid, c, &input, "running", None)])
-                                .await?;
-                            self.emit(
-                                sid,
-                                Lifecycle::ToolStarted(ToolStartedParams {
-                                    session_id: sid.to_owned(),
-                                    run_id: Some(turn_id.to_owned()),
-                                    agent_id: None,
-                                    call: observed(c, &input),
-                                }),
-                            );
-                            let owner = Owner {
-                                sid: sid.to_owned(),
-                                turn_id: turn_id.to_owned(),
-                                call: ProposedToolCall {
-                                    id: Some(c.id.clone()),
-                                    name: c.name.clone(),
-                                    arguments: input.clone(),
-                                },
-                                extra: c.extra.clone(),
-                            };
-                            if c.name == agent::NAME {
-                                self.agent_tool(sid, &c.id, &input, cancel).await
-                            } else {
-                                let rules = self.rules(sid, &s.directory)?;
-                                self.run_tool(&mid, &root, owner, rules, cancel, None).await
-                            }
-                        }
+                    let owner = Owner {
+                        sid: sid.to_owned(),
+                        turn_id: turn_id.to_owned(),
+                        call: ToolCall {
+                            id: Some(c.id.clone()),
+                            name: c.name.clone(),
+                            arguments: input.clone(),
+                        },
+                        extra: c.extra.clone(),
+                    };
+                    if c.name == agent::NAME {
+                        self.agent_tool(sid, &c.id, &input, cancel).await
+                    } else {
+                        let rules = self.rules(sid, &s.directory)?;
+                        self.run_tool(&mid, &root, owner, rules, cancel, None).await
                     }
                 } else if finish == Finish::Length {
                     Err(plasma_tools::Error::Failed(
@@ -1243,16 +1077,6 @@ impl Kernel {
                             &plasma_tools::Error::Cancelled,
                         )])
                         .await?;
-                        self.emit(
-                            sid,
-                            tool_finished(
-                                sid,
-                                turn_id,
-                                c,
-                                &input,
-                                &Err(plasma_tools::Error::Cancelled),
-                            ),
-                        );
                         continue;
                     }
                     let mut done = match &res {
@@ -1261,7 +1085,6 @@ impl Kernel {
                     };
                     done.data["data"]["elapsed_ms"] = json!(took.as_millis());
                     self.append(vec![done]).await?;
-                    self.emit(sid, tool_finished(sid, turn_id, c, &input, &res));
                 }
                 if cancel.is_cancelled() {
                     self.aborted(sid, turn_id, step, &mid, acc.usage.as_ref())
@@ -1292,10 +1115,7 @@ impl Kernel {
             if cancel.is_cancelled() {
                 return Ok("interrupted");
             }
-            let (steered, denied) = self.steer(sid, turn_id).await?;
-            if denied {
-                return Ok("denied");
-            }
+            let steered = self.steer(sid, turn_id).await?;
             if !calls.is_empty() || steered {
                 continue;
             }
@@ -1384,19 +1204,12 @@ impl Kernel {
     /// MCP tools ask under the tool name `mcp` with the full tool name as the
     /// subject, so `pattern = "mcp__github__*"` covers one server.
     async fn dispatch(&self, owner: &Owner, ctx: &Ctx, operator: Option<bool>) -> ToolRes {
-        let (sid, turn_id) = (owner.sid.as_str(), owner.turn_id.as_str());
+        let (sid, _) = (owner.sid.as_str(), owner.turn_id.as_str());
         let name = owner.call.name.as_str();
-        let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
-        let part_id = part_id.as_str();
         let input = owner.call.arguments.clone();
         #[cfg(unix)]
         if name == crate::memory::NAME {
             return crate::memory::run(self, sid, ctx, input).await;
-        }
-        if name == session_resume::NAME {
-            return self
-                .session_resume_tool(sid, part_id.trim_start_matches("tool:"), &input, ctx)
-                .await;
         }
         if name == crate::board::NAME {
             return self.board_tool(sid, input).await;
@@ -1428,50 +1241,7 @@ impl Kernel {
             return self.shell_interactive(sid, input, ctx, grace).await;
         }
         if name == skills::TOOL {
-            return self.skill_tool(sid, turn_id, &input, ctx).await;
-        }
-        if name == session_errors::NAME {
-            let session = self
-                .session(sid)
-                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
-            let defs = self.agent_defs(Path::new(&session.directory));
-            let def = self
-                .session_agent(&defs, &session)
-                .map_err(|e| plasma_tools::Error::Denied(e.to_string()))?;
-            if def.is_some_and(|d| !d.allows(session_errors::NAME)) {
-                return Err(plasma_tools::Error::Denied(
-                    "tool not available to this agent".into(),
-                ));
-            }
-            if !input.as_object().is_some_and(|o| o.is_empty()) {
-                return Err(plasma_tools::Error::Args("expected an empty object".into()));
-            }
-            plasma_tools::permit(ctx, session_errors::NAME, "*").await?;
-            let reader = self
-                .reader()
-                .await
-                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
-            let events = reader
-                .aggregate(sid)
-                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
-            return Ok(Output {
-                text: session_errors::collect(events).to_string(),
-                ..Output::default()
-            });
-        }
-        if name == session_inspect::NAME {
-            if !input.as_object().is_some_and(|o| o.is_empty()) {
-                return Err(plasma_tools::Error::Args("expected an empty object".into()));
-            }
-            plasma_tools::permit(ctx, session_inspect::NAME, "*").await?;
-            let snapshot = self
-                .inspect_snapshot(sid)
-                .await
-                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
-            return Ok(Output {
-                text: snapshot.to_string(),
-                ..Output::default()
-            });
+            return self.skill_tool(sid, &input, ctx).await;
         }
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;
@@ -1532,34 +1302,6 @@ impl Kernel {
         let sid = o.sid.clone();
         let call_id = o.call.id.clone().unwrap_or_default();
         let rid = id("req");
-        if matches!(req, Request::Permission { .. }) {
-            let asked = self
-                .guard(
-                    &sid,
-                    Some(&o.turn_id),
-                    Lifecycle::PermissionRequested(PermissionRequestedParams {
-                        session_id: sid.clone(),
-                        run_id: Some(o.turn_id.clone()),
-                        agent_id: None,
-                        request_id: Some(rid.clone()),
-                        operation: Operation::Tool {
-                            call: o.call.clone(),
-                        },
-                        options: options(),
-                    }),
-                )
-                .await;
-            let hooked = match asked {
-                Err(_) => Some(Reply::Cancel),
-                Ok(d) if d.deny.is_some() => Some(Reply::Deny(d.deny)),
-                Ok(d) if d.allow => Some(Reply::Allow),
-                Ok(_) => None,
-            };
-            if let Some(reply) = hooked {
-                self.resolved(&o, &rid, &req, &reply);
-                return reply;
-            }
-        }
         let blocking = match &req {
             Request::Question(q) => q.get("blocking").and_then(Value::as_bool).unwrap_or(true),
             Request::Permission { .. } => true,
@@ -1620,18 +1362,6 @@ impl Kernel {
             return Reply::Cancel;
         }
         drop(cap);
-        if let Request::Question(q) = &req {
-            self.emit(
-                &sid,
-                Lifecycle::InteractionRequested(InteractionRequestedParams {
-                    session_id: sid.clone(),
-                    run_id: Some(o.turn_id.clone()),
-                    agent_id: None,
-                    request_id: Some(rid.clone()),
-                    interaction: question(q),
-                }),
-            );
-        }
         if !blocking {
             return Reply::Posted(rid);
         }
@@ -1656,49 +1386,7 @@ impl Kernel {
                 json!({ "request_id": rid, "reply": reply_json(&reply) }),
             )])
             .await;
-        self.resolved(&o, &rid, &req, &reply);
         reply
-    }
-
-    fn resolved(&self, o: &Owner, rid: &str, req: &Request, reply: &Reply) {
-        let lc = match req {
-            Request::Permission { .. } => Lifecycle::PermissionResolved(PermissionResolvedParams {
-                session_id: o.sid.clone(),
-                run_id: Some(o.turn_id.clone()),
-                agent_id: None,
-                request_id: Some(rid.to_owned()),
-                operation: Operation::Tool {
-                    call: o.call.clone(),
-                },
-                decision: match reply {
-                    Reply::Allow => PermissionResolvedDecision::Allowed,
-                    Reply::Deny(_) => PermissionResolvedDecision::Denied,
-                    Reply::Answer(_) | Reply::Cancel | Reply::Posted(_) => {
-                        PermissionResolvedDecision::Cancelled
-                    }
-                },
-                option_id: None,
-                reason: match reply {
-                    Reply::Deny(r) => r.clone(),
-                    _ => None,
-                },
-            }),
-            Request::Question(q) => Lifecycle::InteractionResolved(InteractionResolvedParams {
-                session_id: o.sid.clone(),
-                run_id: Some(o.turn_id.clone()),
-                agent_id: None,
-                request_id: Some(rid.to_owned()),
-                interaction: question(q),
-                response: match reply {
-                    Reply::Answer(v) => json!({ "status": "accepted", "value": v }),
-                    Reply::Deny(_) => json!({ "status": "declined" }),
-                    Reply::Allow | Reply::Cancel | Reply::Posted(_) => {
-                        json!({ "status": "cancelled" })
-                    }
-                },
-            }),
-        };
-        self.emit(&o.sid, lc);
     }
 
     /// A `!command`: one assistant step holding a shell tool part, so the
@@ -1752,7 +1440,7 @@ impl Kernel {
         let owner = Owner {
             sid: sid.to_owned(),
             turn_id: turn_id.clone(),
-            call: ProposedToolCall {
+            call: ToolCall {
                 id: Some(call.id.clone()),
                 name: call.name.clone(),
                 arguments: input.clone(),
@@ -2007,58 +1695,9 @@ impl Kernel {
 }
 
 impl Kernel {
-    /// One inline command of a skill, as a shell call: request hooks may deny
-    /// or change it, and notification hooks see it start and finish.
-    async fn skill_shell(
-        &self,
-        sid: &str,
-        turn_id: &str,
-        ctx: &Ctx,
-        cmd: &str,
-    ) -> std::result::Result<String, String> {
-        let call = Call {
-            id: id("call"),
-            name: "shell".to_owned(),
-            args: json!({ "command": cmd }).to_string(),
-            extra: None,
-        };
-        let mut input = json!({ "command": cmd });
-        let d = self
-            .guard(
-                sid,
-                Some(turn_id),
-                Lifecycle::ToolRequested(ToolRequestedParams {
-                    session_id: sid.to_owned(),
-                    run_id: Some(turn_id.to_owned()),
-                    agent_id: None,
-                    call: ProposedToolCall {
-                        id: Some(call.id.clone()),
-                        name: call.name.clone(),
-                        arguments: input.clone(),
-                    },
-                }),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Some(a) = d.args {
-            input = a;
-        }
-        let res = match d.deny {
-            Some(r) => Err(plasma_tools::Error::Denied(r)),
-            None => {
-                self.emit(
-                    sid,
-                    Lifecycle::ToolStarted(ToolStartedParams {
-                        session_id: sid.to_owned(),
-                        run_id: Some(turn_id.to_owned()),
-                        agent_id: None,
-                        call: observed(&call, &input),
-                    }),
-                );
-                plasma_tools::run("shell", input.clone(), ctx).await
-            }
-        };
-        self.emit(sid, tool_finished(sid, turn_id, &call, &input, &res));
+    /// One inline command of a skill, as a shell call.
+    async fn skill_shell(&self, ctx: &Ctx, cmd: &str) -> std::result::Result<String, String> {
+        let res = plasma_tools::run("shell", json!({ "command": cmd }), ctx).await;
         skill_output(cmd, res)
     }
 }
@@ -2143,133 +1782,6 @@ fn finds_nothing(cmd: &str) -> bool {
         Some("git") => words.find(|w| !w.starts_with('-')) == Some("diff"),
         _ => false,
     }
-}
-
-fn options() -> Vec<PermissionOption> {
-    let opt = |id: &str, label: &str, decision| PermissionOption {
-        id: id.into(),
-        label: label.into(),
-        decision,
-        scope: Some(PermissionOptionScope::Once),
-    };
-    vec![
-        opt("allow", "Allow", PermissionOptionDecision::Allow),
-        opt("deny", "Deny", PermissionOptionDecision::Deny),
-    ]
-}
-
-fn question(q: &Value) -> Interaction {
-    Interaction::Question {
-        message: q.get("questions").unwrap_or(q).to_string(),
-    }
-}
-
-fn observed(c: &Call, input: &Value) -> ObservedToolCall {
-    ObservedToolCall {
-        id: Some(c.id.clone()),
-        name: c.name.clone(),
-        arguments: Some(input.clone()),
-    }
-}
-
-fn tool_finished(sid: &str, turn_id: &str, c: &Call, input: &Value, res: &ToolRes) -> Lifecycle {
-    let outcome = match res {
-        Ok(o) => match shell_failure(&c.name, o) {
-            Some(message) => ToolCompletion::Failed {
-                error: Some(Failure {
-                    message,
-                    code: None,
-                }),
-                output: None,
-            },
-            None => ToolCompletion::Succeeded { output: None },
-        },
-        Err(plasma_tools::Error::Denied(r)) => ToolCompletion::Denied {
-            reason: Some(r.clone()),
-        },
-        Err(plasma_tools::Error::Cancelled) => ToolCompletion::Cancelled {
-            reason: None,
-            output: None,
-        },
-        Err(e) => ToolCompletion::Failed {
-            error: Some(Failure {
-                message: e.to_string(),
-                code: None,
-            }),
-            output: None,
-        },
-    };
-    Lifecycle::ToolFinished(ToolFinishedParams {
-        session_id: sid.to_owned(),
-        run_id: Some(turn_id.to_owned()),
-        agent_id: None,
-        call: observed(c, input),
-        outcome,
-    })
-}
-
-fn model_finished(
-    sid: &str,
-    turn_id: &str,
-    mid: &str,
-    model: &str,
-    acc: &Acc,
-    end: &End,
-) -> Lifecycle {
-    let outcome = match end {
-        End::Done(_) => {
-            let calls: Vec<ProposedToolCall> = acc
-                .calls
-                .iter()
-                .map(|c| ProposedToolCall {
-                    id: Some(c.id.clone()),
-                    name: c.name.clone(),
-                    arguments: c.input(),
-                })
-                .collect();
-            let content = if acc.text.is_empty() {
-                Vec::new()
-            } else {
-                vec![ContentBlock::Text {
-                    text: acc.text.clone(),
-                }]
-            };
-            ModelCompletion::Succeeded {
-                output: Some(ModelOutput {
-                    content,
-                    structured_content: None,
-                    calls: (!calls.is_empty()).then_some(calls),
-                }),
-            }
-        }
-        End::Failed(e) => {
-            let cause = FailureCause::from(e);
-            ModelCompletion::Failed {
-                error: Some(Failure {
-                    message: cause.message,
-                    code: cause.status.map(|status| status.to_string()),
-                }),
-                output: None,
-            }
-        }
-        End::Cancelled => ModelCompletion::Cancelled {
-            reason: Some("interrupted".into()),
-            output: None,
-        },
-    };
-    Lifecycle::ModelFinished(ModelFinishedParams {
-        session_id: sid.to_owned(),
-        run_id: Some(turn_id.to_owned()),
-        agent_id: None,
-        model: Some(model_ref(model)),
-        model_call_id: Some(mid.to_owned()),
-        outcome,
-        usage: acc.usage.map(|u| aclp::events::Usage {
-            input_tokens: Some(u.input.into()),
-            output_tokens: Some(u.output.into()),
-            cached_input_tokens: Some(u.cache_read.into()),
-        }),
-    })
 }
 
 /// Arguments that are not a JSON object fail the call instead of running it.
@@ -2436,54 +1948,16 @@ mod tests {
         assert!(unrecorded(&unnamed, "child", None, Some("r1")).is_none());
     }
 
-    #[derive(Debug, Default)]
-    struct StopOnSecond {
-        kernel: std::sync::Mutex<Option<Kernel>>,
-        calls: std::sync::atomic::AtomicUsize,
-    }
-
-    impl crate::Hook for StopOnSecond {
-        fn actor(&self) -> &str {
-            "stop-on-second"
-        }
-        fn revision(&self) -> &str {
-            "1"
-        }
-        fn delivery(&self, method: &str) -> Option<crate::Delivery> {
-            (method == "input.submitted").then_some(crate::Delivery::Request)
-        }
-        fn call<'a>(
-            &'a self,
-            _: &'a crate::Lifecycle,
-        ) -> futures_util::future::BoxFuture<'a, std::result::Result<crate::hooks::Outcome, String>>
-        {
-            Box::pin(async move {
-                let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let k = self
-                    .kernel
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone();
-                if let (1, Some(k)) = (n, k) {
-                    k.shutdown().await;
-                }
-                Ok(crate::hooks::Outcome::Noop)
-            })
-        }
+    tokio::task_local! {
+        pub(super) static SHUTDOWN_ON_SECOND_STEER: Kernel;
     }
 
     #[tokio::test]
     async fn a_failed_steer_write_keeps_the_unwritten_jobs_queued()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
-        let hook = Arc::new(StopOnSecond::default());
-        let mut cfg = crate::Config::new(Vec::new(), dir.path().join("creds"));
-        cfg.hooks.push(hook.clone());
+        let cfg = crate::Config::new(Vec::new(), dir.path().join("creds"));
         let k = Kernel::open(dir.path(), cfg)?;
-        *hook
-            .kernel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(k.clone());
         let sid = k
             .create(crate::NewSession {
                 directory: dir.path().display().to_string(),
@@ -2498,7 +1972,12 @@ mod tests {
         };
         k.runs().entry(sid.clone()).or_default().queue =
             ["a", "b", "c"].into_iter().map(job).collect();
-        assert!(k.steer(&sid, "turn").await.is_err());
+        assert!(
+            SHUTDOWN_ON_SECOND_STEER
+                .scope(k.clone(), k.steer(&sid, "turn"))
+                .await
+                .is_err()
+        );
         let left: Vec<Option<String>> = k
             .runs()
             .get(&sid)

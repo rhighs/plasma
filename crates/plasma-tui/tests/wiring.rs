@@ -380,19 +380,6 @@ async fn a_picked_question_answer_posts_a_form_reply_with_selected_values() -> T
 async fn session_effects_reach_their_routes_and_answer() -> Test {
     let (client, recording) = backend(vec![
         Value::Null,
-        json!({ "data": {
-            "model": { "id": "m", "providerID": "p" },
-            "limit": { "context": 200000 },
-            "measured": 1000,
-            "total": 50000,
-            "estimated": false,
-            "categories": [
-                { "category": "tool_results", "tokens": 30000 },
-                { "category": "system", "tokens": 20000 }
-            ],
-            "items": [],
-            "omitted": 0
-        } }),
         json!({ "data": [
             { "file": "src/lib.rs", "patch": "", "additions": 3, "deletions": 1, "status": "modified" }
         ] }),
@@ -405,7 +392,6 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
             title: None,
             metadata: Some(json!({ "goal": { "text": "ship", "status": "active" } })),
         },
-        Effect::FetchContext { session_id: ses() },
         Effect::FetchDiff { session_id: ses() },
     ] {
         msgs.push(execute(&client, None, effect).await);
@@ -418,19 +404,10 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        notices,
-        [
-            "context 50.0k 50.0k/200.0k (25%) ███░░░░░░░\n  tool results 30.0k\n  system 20.0k",
-            "1 file changed, +3 -1\n  M src/lib.rs +3 -1"
-        ]
-    );
+    assert_eq!(notices, ["1 file changed, +3 -1\n  M src/lib.rs +3 -1"]);
     let requests = recording.finish();
     let operations: Vec<_> = requests.iter().map(|call| call.operation).collect();
-    assert_eq!(
-        operations,
-        ["session.update", "session.contextBreakdown", "session.diff",]
-    );
+    assert_eq!(operations, ["session.update", "session.diff"]);
     assert!(
         requests
             .iter()
@@ -538,68 +515,6 @@ fn cd_expands_a_leading_tilde_and_shell_variables() {
         assert_eq!(expand_dir(input, var).as_deref(), Ok(expanded), "{input}");
     }
     assert!(expand_dir("$NOPE/x", var).is_err_and(|e| e.contains("$NOPE")));
-}
-
-#[tokio::test]
-async fn inspect_context_returns_typed_items_instead_of_a_notice() -> Test {
-    let data = json!({
-        "limit": { "context": 10_000 },
-        "total": 2_000,
-        "estimated": true,
-        "categories": [{
-            "category": "instructions", "tokens": 2_000,
-            "items": [{ "label": "AGENTS.md", "tokens": 2_000 }]
-        }]
-    });
-    let (client, recording) = backend(vec![json!({ "data": data })]);
-    let msg = execute(
-        &client,
-        None,
-        Effect::FetchInspectContext {
-            session_id: "ses_1".into(),
-        },
-    )
-    .await;
-    match msg {
-        Msg::InspectContextLoaded {
-            session_id,
-            result: Ok(context),
-        } => {
-            assert_eq!(session_id, "ses_1");
-            assert_eq!(
-                context,
-                serde_json::from_value::<plasma_protocol::ContextBreakdown>(data)?
-            );
-            assert_eq!(context.categories[0].items[0].label, "AGENTS.md");
-            assert_eq!(context.categories[0].items[0].tokens, 2_000);
-        }
-        msg => return Err(format!("expected typed inspect context, got {msg:?}").into()),
-    }
-    let requests = recording.finish();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].operation, "session.contextBreakdown");
-    assert_eq!(requests[0].params, ["ses_1"]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn inspect_context_decode_failure_is_scoped_to_the_session() -> Test {
-    let (client, recording) = backend(vec![json!({ "data": { "total": "invalid" } })]);
-    let msg = execute(
-        &client,
-        None,
-        Effect::FetchInspectContext {
-            session_id: "ses_1".into(),
-        },
-    )
-    .await;
-    assert!(
-        matches!(&msg, Msg::InspectContextLoaded { session_id, result: Err(error) }
-        if session_id == "ses_1" && !error.is_empty()),
-        "{msg:?}"
-    );
-    assert_eq!(recording.finish().len(), 1);
-    Ok(())
 }
 
 enum Want {

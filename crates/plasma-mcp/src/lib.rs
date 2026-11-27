@@ -62,7 +62,7 @@ fn speaks() -> String {
 }
 
 enum Wire {
-    Stdio(stdio::Link),
+    Stdio(Box<stdio::Link>),
     Http(Arc<http::Link>),
 }
 
@@ -797,7 +797,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
             own.as_deref().unwrap_or(&cwd),
             tx.clone(),
         )
-        .map(Wire::Stdio),
+        .map(|l| Wire::Stdio(Box::new(l))),
         Transport::Http { url, headers } => Ok(Wire::Http(Arc::new(http::Link::open(
             http,
             url,

@@ -503,31 +503,11 @@ pub(crate) fn delivery_rule(
     width: u16,
     theme: Theme,
     show_intent: bool,
-    suggestion: Option<&str>,
 ) -> Line<'static> {
     use crate::layout::{rule_line, titled_rule};
 
     if width == 0 {
         return Line::default();
-    }
-    if let Some(text) = suggestion.filter(|_| width >= 20) {
-        // Only trade the short label for the full one if the preview still fits.
-        let hint = crate::sanitise::one_line(text);
-        let reserve = (crate::layout::measure(&hint) + 8).min(usize::from(width - 10)) as u16;
-        let label = show_intent
-            .then(|| delivery_label(state, width - reserve, theme))
-            .flatten();
-        let title = label.map_or_else(
-            || format!("Tab: {hint}"),
-            |label| format!("{label} {} Tab: {hint}", theme.separator()),
-        );
-        let fitted = clip_line(Line::raw(title), width - 5, theme);
-        let title: String = fitted
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect();
-        return titled_rule(&title, width, theme);
     }
     if show_intent && let Some(label) = delivery_label(state, width, theme) {
         return titled_rule(&label, width, theme);
@@ -916,7 +896,7 @@ mod completion_tests {
     use plasma_tui_core::{Msg, Overlay, update};
 
     #[test]
-    fn delivery_and_suggestion_stay_visible_as_the_border_widens() {
+    fn delivery_stays_visible_as_the_border_widens() {
         use super::delivery_rule;
         use crate::layout::measured;
         use crate::theme::{ColorTier, GlyphTier, Theme};
@@ -926,7 +906,7 @@ mod completion_tests {
         let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
         state.composer.set_delivery(InputIntent::Steer);
         for width in [0, 10, 20, 63, 80] {
-            let line = delivery_rule(&state, width, theme, true, None);
+            let line = delivery_rule(&state, width, theme, true);
             let text: String = line
                 .spans
                 .iter()
@@ -937,7 +917,7 @@ mod completion_tests {
         }
         state.composer.set_delivery(InputIntent::Queue);
         for width in [0, 9, 10, 19, 20, 34, 35, 44, 45, 62, 63, 80] {
-            let line = delivery_rule(&state, width, theme, true, Some("continue the work"));
+            let line = delivery_rule(&state, width, theme, true);
             let text: String = line
                 .spans
                 .iter()
@@ -945,26 +925,19 @@ mod completion_tests {
                 .collect();
             assert!(measured(&line) <= usize::from(width), "{width}: {text}");
             assert_eq!(text.contains("queue"), width >= 10, "{width}: {text}");
-            assert_eq!(text.contains("Tab:"), width >= 20, "{width}: {text}");
-            assert_eq!(
-                text.contains("continue the work"),
-                width >= 35,
-                "{width}: {text}"
-            );
             assert_eq!(
                 text.contains("Delivery: queue"),
-                width >= 45,
+                width >= 20,
                 "{width}: {text}"
             );
         }
 
-        let line = delivery_rule(&state, 40, theme, false, Some("continue the work"));
+        let line = delivery_rule(&state, 40, theme, false);
         let text: String = line
             .spans
             .iter()
             .map(|span| span.content.as_ref())
             .collect();
-        assert!(text.contains("Tab: continue the work"));
         assert!(!text.contains("queue"));
 
         for draft in ["/", "//path", "/unregistered example"] {

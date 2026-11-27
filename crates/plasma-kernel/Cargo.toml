@@ -9,7 +9,6 @@ description = "Plasma's durable session kernel: turns, steps, permissions and to
 
 [dependencies]
 log = "0.4"
-aclp = "0.1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.3"
 plasma-mcp = { path = "../plasma-mcp", version = "=0.2.0" }
@@ -25,9 +24,6 @@ toml = { version = "1", default-features = false, features = ["display", "parse"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["fs"] }
-
-[target.'cfg(windows)'.dependencies]
-fs4 = { version = "1", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
 tempfile = "3"

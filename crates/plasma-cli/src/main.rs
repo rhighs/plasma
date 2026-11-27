@@ -13,10 +13,8 @@ use plasma_server::Opts;
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-mod aclp;
 mod diagnostics;
 mod help;
-mod insights;
 mod keys;
 mod mcp;
 mod paint;
@@ -61,10 +59,7 @@ fn main() -> ExitCode {
             }
             Some("config") => config(args.get(1).map(String::as_str)),
             Some("trust") => trust(args.get(1).map(String::as_str)),
-            Some("aclp") => aclp::run(&args[1..]).await,
             Some("mcp") => mcp::run(&args[1..]).await,
-            Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
-            Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
             _ => run(&args).await,
         }
     });
@@ -90,7 +85,6 @@ struct FileCfg {
     effort: Option<Effort>,
     yolo: Option<bool>,
     memory: Option<bool>,
-    prompt_suggestions: Option<bool>,
     compaction: Option<CompactionCfg>,
     agents: Option<AgentsCfg>,
     #[serde(default)]
@@ -103,9 +97,6 @@ struct FileCfg {
     /// Read and validated by `plasma_kernel::mcpcfg`.
     #[serde(default, rename = "mcp")]
     _mcp: serde::de::IgnoredAny,
-    /// Read and validated by `plasma_kernel::bindings`.
-    #[serde(default, rename = "aclp")]
-    _aclp: Vec<serde::de::IgnoredAny>,
     /// Read by the terminal client.
     #[serde(default, rename = "tui")]
     _tui: serde::de::IgnoredAny,
@@ -211,14 +202,12 @@ struct Loaded {
     image_model: Option<String>,
     yolo: bool,
     memory: bool,
-    suggestion_preferences: Option<PathBuf>,
     skills: plasma_kernel::skills::Settings,
     rules: Rules,
     rule_count: usize,
     web: Arc<Web>,
     mcp: Vec<plasma_mcp::ServerCfg>,
     mcp_off: Vec<(String, String)>,
-    aclp: Vec<plasma_kernel::bindings::Found>,
     dir: String,
     /// Every `.plasma` layer, outermost first.
     layers: Vec<Layer>,
@@ -253,7 +242,6 @@ fn load() -> Result<Loaded, String> {
     let mut strong_model = None;
     let mut yolo = false;
     let mut memory = true;
-    let mut suggestion_preferences = None;
     let mut skills = plasma_kernel::skills::Settings::default();
     let mut rules = Rules::default();
     let mut rule_count = 0;
@@ -341,21 +329,12 @@ fn load() -> Result<Loaded, String> {
             if global.as_ref() == Some(&dir) {
                 yolo = cfg.yolo.unwrap_or(false);
                 memory = cfg.memory.unwrap_or(true);
-                suggestion_preferences = cfg
-                    .prompt_suggestions
-                    .unwrap_or(false)
-                    .then(|| dir.join("APPEND.md"));
                 if let Some(p) = cfg.providers {
                     providers = p;
                 }
             } else if cfg.memory.is_some() {
                 return Err(format!(
                     "{}: memory is only allowed in ~/.plasma/config.toml",
-                    file.display()
-                ));
-            } else if cfg.prompt_suggestions.is_some() {
-                return Err(format!(
-                    "{}: prompt_suggestions is only allowed in ~/.plasma/config.toml",
                     file.display()
                 ));
             } else if cfg.yolo.is_some() {
@@ -413,14 +392,12 @@ fn load() -> Result<Loaded, String> {
         image_model,
         yolo,
         memory,
-        suggestion_preferences,
         skills,
         rules,
         rule_count,
         web,
         mcp,
         mcp_off,
-        aclp: plasma_kernel::bindings::find(&cwd, &list)?,
         dir: cwd.to_string_lossy().into_owned(),
         layers,
     })
@@ -698,7 +675,6 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
     if let Some(e) = &l.effort {
         cfg.effort = e.clone();
     }
-    cfg.suggestion_preferences = l.suggestion_preferences.clone();
     cfg.buffer = l.buffer;
     cfg.max_agents = l.max_agents;
     cfg.fast_model = l.fast_model.clone();
@@ -710,7 +686,6 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
     cfg.web = Arc::clone(&l.web);
     cfg.mcp = l.mcp.clone();
     cfg.mcp_off = l.mcp_off.clone();
-    cfg.aclp = plasma_kernel::bindings::resolve(&l.aclp, |v| std::env::var(v).ok())?;
     cfg.rules.set_yolo(yolo);
     cfg.memory = if l.memory {
         memory
@@ -874,15 +849,6 @@ async fn doctor() -> Result<u8, String> {
         row("layer", format!("{} ({trust})", x.dir.display()));
     }
     row("rules", format!("{} from config.toml", l.rule_count));
-    let applied = l
-        .aclp
-        .iter()
-        .filter(|f| f.entry.enabled && f.trusted)
-        .count();
-    row(
-        "aclp",
-        format!("{} configured, {applied} apply", l.aclp.len()),
-    );
     row("web", web_text(&l));
     row("agents", agents_text(&l));
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;

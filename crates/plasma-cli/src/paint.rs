@@ -49,8 +49,4 @@ impl Paint {
     pub fn yellow(self, s: &str) -> String {
         self.sgr("33", s)
     }
-
-    pub fn cyan(self, s: &str) -> String {
-        self.sgr("36", s)
-    }
 }

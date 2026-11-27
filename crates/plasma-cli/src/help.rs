@@ -1,5 +1,5 @@
 use crate::paint::Paint;
-use crate::{aclp, keys, mcp, run};
+use crate::{keys, mcp, run};
 
 const WIDTH: usize = 80;
 const COL: usize = 26;
@@ -39,11 +39,7 @@ const TOP: &[(&str, Rows)] = &[
     ),
     (
         "Inspect",
-        &[
-            ("doctor", "Show version, paths and providers"),
-            ("sessions", "List past sessions"),
-            ("trace", "Show one session's steps and tool calls"),
-        ],
+        &[("doctor", "Show version, paths and providers")],
     ),
     (
         "Configure",
@@ -54,7 +50,6 @@ const TOP: &[(&str, Rows)] = &[
             ("login", "Log in to a provider"),
             ("logout", "Remove a provider login"),
             ("mcp", "Manage MCP servers"),
-            ("aclp", "Manage ACLP servers"),
         ],
     ),
     (
@@ -120,25 +115,6 @@ fn page(name: &str) -> Option<Page> {
             about: "Print version, paths, providers and their credential state, the default model, rule count and the first-request token estimate.",
             sections: &[("Options", &[HELP])],
             example: None,
-        },
-        "sessions" => Page {
-            usage: vec!["plasma sessions [--limit <n>] [--json]"],
-            about: "List past sessions. Read-only, safe while plasma runs.",
-            sections: &[(
-                "Options",
-                &[
-                    ("--limit <n>", "Show at most n sessions"),
-                    ("--json", "Print JSON"),
-                    HELP,
-                ],
-            )],
-            example: None,
-        },
-        "trace" => Page {
-            usage: vec!["plasma trace <id|last> [--json]"],
-            about: "Show one session's steps and tool calls. Takes a unique id prefix. Read-only.",
-            sections: &[("Options", &[("--json", "Print JSON"), HELP])],
-            example: Some("plasma trace last"),
         },
         "init" => Page {
             usage: vec!["plasma init"],
@@ -211,36 +187,6 @@ fn page(name: &str) -> Option<Page> {
                 ),
             ],
             example: Some("plasma mcp add docs --url https://example.com/mcp"),
-        },
-        "aclp" => Page {
-            usage: vec![aclp::USAGE],
-            about: "Manage ACLP servers in config.toml. A project's servers apply after `plasma trust`.",
-            sections: &[
-                (
-                    "Commands",
-                    &[
-                        ("list [--json]", "List servers"),
-                        ("add <name> <url>", "Add a server and register with it"),
-                        ("endurance [--person]", "Add this machine's Endurance"),
-                        ("remove <name>", "Remove a server"),
-                        ("enable|disable <name>", "Turn a server on or off"),
-                        ("test <name>", "Run the handshake, print latency"),
-                    ],
-                ),
-                (
-                    "Options",
-                    &[
-                        ("--event <e>", "Event to bind, repeatable"),
-                        ("--delivery <mode>", "request or notification"),
-                        ("--deadline-ms <n>", "Request deadline"),
-                        ("--token-env <VAR>", "Bearer token from a variable"),
-                        ("--token-file <path>", "Bearer token from a 0600 file"),
-                        ("--global", "Write to ~/.plasma"),
-                        HELP,
-                    ],
-                ),
-            ],
-            example: None,
         },
         _ => return None,
     })

@@ -1,42 +1,15 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::future::BoxFuture;
-use plasma_kernel::{Config, Delivery, Hook, Kernel, Lifecycle, NewSession, Outcome, Signal, kind};
+use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
 use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::broadcast;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
-
-#[derive(Debug)]
-struct Capture(mpsc::UnboundedSender<Lifecycle>);
-
-impl Hook for Capture {
-    fn actor(&self) -> &str {
-        "capture"
-    }
-
-    fn revision(&self) -> &str {
-        "1"
-    }
-
-    fn delivery(&self, method: &str) -> Option<Delivery> {
-        matches!(method, "model.finished" | "run.finished" | "error.occurred")
-            .then_some(Delivery::Notification)
-    }
-
-    fn call<'a>(&'a self, event: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
-        Box::pin(async move {
-            self.0.send(event.clone()).map_err(|e| e.to_string())?;
-            Ok(Outcome::Noop)
-        })
-    }
-}
 
 async fn serve(
     status: u16,
@@ -87,7 +60,7 @@ async fn serve(
 async fn open(
     tmp: &tempfile::TempDir,
     url: &str,
-) -> Result<(Kernel, String, mpsc::UnboundedReceiver<Lifecycle>), Box<dyn std::error::Error>> {
+) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
     open_wire(tmp, url, Wire::OpenaiChat).await
 }
 
@@ -95,7 +68,7 @@ async fn open_wire(
     tmp: &tempfile::TempDir,
     url: &str,
     wire: Wire,
-) -> Result<(Kernel, String, mpsc::UnboundedReceiver<Lifecycle>), Box<dyn std::error::Error>> {
+) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
     open_wire_with_rules(tmp, url, wire, plasma_kernel::Rules::default()).await
 }
 
@@ -104,7 +77,7 @@ async fn open_wire_with_rules(
     url: &str,
     wire: Wire,
     rules: plasma_kernel::Rules,
-) -> Result<(Kernel, String, mpsc::UnboundedReceiver<Lifecycle>), Box<dyn std::error::Error>> {
+) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
     plasma_provider::save_key(
         &tmp.path().join("credentials"),
         "local",
@@ -128,8 +101,6 @@ async fn open_wire_with_rules(
     let mut cfg = Config::new(vec![provider], tmp.path().join("credentials"));
     cfg.model = Some("local/m".into());
     cfg.rules = rules;
-    let (tx, rx) = mpsc::unbounded_channel();
-    cfg.hooks.push(Arc::new(Capture(tx)));
     let k = Kernel::open(&tmp.path().join("data"), cfg)?;
     let sid = k
         .create(NewSession {
@@ -137,7 +108,7 @@ async fn open_wire_with_rules(
             ..NewSession::default()
         })
         .await?;
-    Ok((k, sid, rx))
+    Ok((k, sid))
 }
 
 async fn until(
@@ -163,7 +134,7 @@ async fn http_failures_keep_the_same_safe_cause_and_retryability_through_turn_co
     for (status, requests, retryable) in [(400, 1, false), (429, 9, true)] {
         let tmp = tempfile::tempdir()?;
         let (url, server) = serve(status, requests, 0).await?;
-        let (k, sid, mut hooks) = open(&tmp, &url).await?;
+        let (k, sid) = open(&tmp, &url).await?;
         let mut rx = k.subscribe();
         k.prompt(&sid, "request", "go").await?;
         let done = until(&mut rx, kind::TURN_FINISHED).await?;
@@ -213,20 +184,9 @@ async fn http_failures_keep_the_same_safe_cause_and_retryability_through_turn_co
         ] {
             assert!(!text.contains(secret), "{secret} leaked");
         }
-        for _ in 0..3 {
-            let event = tokio::time::timeout(Duration::from_secs(10), hooks.recv())
-                .await?
-                .ok_or("missing lifecycle event")?;
-            let value = event.params().to_string();
-            assert!(value.contains(&message), "{value}");
-            assert!(!value.contains("-secret"), "{value}");
-            if let Lifecycle::RunFinished(_) = event {
-                assert!(value.contains("failed"), "{value}");
-            }
-        }
         k.shutdown().await;
         drop(k);
-        let (k, _, _) = open(&tmp, &url).await?;
+        let (k, _) = open(&tmp, &url).await?;
         let recovered = k.reader().await?.aggregate(&sid)?;
         assert_eq!(
             recovered
@@ -290,7 +250,7 @@ async fn responses_transient_failures_retry_before_output_but_permanent_failures
             }
             Ok::<_, std::io::Error>(count)
         });
-        let (k, sid, _) = open_wire(&tmp, &url, Wire::OpenaiResponses).await?;
+        let (k, sid) = open_wire(&tmp, &url, Wire::OpenaiResponses).await?;
         let mut rx = k.subscribe();
         k.prompt(&sid, "request", "go").await?;
         let done = until(&mut rx, kind::TURN_FINISHED).await?;
@@ -335,7 +295,7 @@ async fn responses_retry_replays_a_committed_tool_result_without_rerunning_it() 
     let rules = Rules::new(vec![Rule::exact("shell", command, Action::Allow)?]);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
-    let (k, sid, _capture) = open_wire_with_rules(&tmp, &url, Wire::OpenaiResponses, rules).await?;
+    let (k, sid) = open_wire_with_rules(&tmp, &url, Wire::OpenaiResponses, rules).await?;
 
     let call_id = "call_committed_shell";
     let args = json!({"command": command});
@@ -559,7 +519,7 @@ async fn responses_retry_replays_a_committed_tool_result_without_rerunning_it() 
 #[tokio::test]
 async fn credential_failure_keeps_its_provider_type_at_admission() -> Test {
     let tmp = tempfile::tempdir()?;
-    let (k, sid, _) = open(&tmp, "http://127.0.0.1:1/v1").await?;
+    let (k, sid) = open(&tmp, "http://127.0.0.1:1/v1").await?;
     std::fs::write(tmp.path().join("credentials/local"), [0xff])?;
     assert!(matches!(
         k.prompt(&sid, "request", "go").await,
@@ -583,7 +543,7 @@ async fn credential_failure_keeps_its_provider_type_at_admission() -> Test {
 async fn cancellation_during_provider_retry_stays_interrupted() -> Test {
     let tmp = tempfile::tempdir()?;
     let (url, server) = serve(429, 1, 60).await?;
-    let (k, sid, _) = open(&tmp, &url).await?;
+    let (k, sid) = open(&tmp, &url).await?;
     let mut rx = k.subscribe();
     k.prompt(&sid, "request", "go").await?;
     until(&mut rx, kind::STEP_RETRYING).await?;
@@ -668,7 +628,7 @@ async fn usage_spent_by_a_failed_attempt_counts_toward_the_retried_step() -> Tes
         }
         Ok::<_, std::io::Error>(())
     });
-    let (k, sid, _) = open_wire(&tmp, &url, Wire::Anthropic).await?;
+    let (k, sid) = open_wire(&tmp, &url, Wire::Anthropic).await?;
     let mut rx = k.subscribe();
     k.prompt(&sid, "request", "go").await?;
     until(&mut rx, kind::TURN_FINISHED).await?;

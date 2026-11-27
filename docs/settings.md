@@ -18,7 +18,6 @@ Plasma reads TOML configuration and provider tables at launch. The terminal UI r
 ```toml
 model = "anthropic/claude-sonnet-5-5"   # default <provider>/<model>; PLASMA_MODEL wins
 effort = "high"                         # a level of your model (default high); /effort lists them
-prompt_suggestions = false              # opt into a separate model call after a reply
 
 [compaction]
 buffer = 33000                          # context kept free before compacting: tokens, or "20%" of the window
@@ -36,12 +35,6 @@ action = "allow"                        # allow, ask or deny
 tool = "write"
 pattern = "secrets/**"
 action = "deny"
-
-[[aclp]]                                # an ACLP server; see below
-name = "style"
-url = "http://127.0.0.1:8787/events"
-events = ["input.submitted"]
-delivery = "request"                    # request (blocks, may inject or deny) or notification
 ```
 
 `effort` is the reasoning effort of every model call. It is a label, not a fixed set: each model has its own levels (see [Providers](#providers)), and a label the model lacks is clamped to the nearest lower one it has; a model with no levels gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<provider>/<model>#<effort>`). Unknown keys are an error.
@@ -58,8 +51,6 @@ A deny or ask rule on `shell` also matches each command a line may run, not only
 Each part is tried whole and again with its leading `VAR=value` assignments, redirects (`>log`, `2>&1`) and keywords such as `then` and `{` dropped. After a wrapper (`sudo`, `doas`, `env`, `time`, `command`, `exec`, `builtin`, `nohup`, `timeout`, `nice`, `ionice`, `setsid`, `stdbuf`, `xargs`, `watch`, `find ... -exec`) each of the next 8 words (32 after `find`) may start the command, so `sudo -u root git push`, `timeout 5 git push` and `env FOO=1 git push` match `git push*`, and `xargs rm` matches `rm *`. The string a shell runs (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `eval`, `su -c`, `watch`) is unquoted and checked as a command line of its own, up to 4 levels deep, so `bash -lc 'git push'` and `eval "ls; git push"` match. A command name is also tried without its directory, quotes and backslashes (`/usr/bin/git`, `\git`, `'git'`, `g\it`), and the line is tried again with `\`-newline joins removed and runs of spaces and tabs collapsed, so `git  push` and `git \<newline> push` match `git push*`. `deny shell "git push*"` therefore denies all of these, in YOLO mode too, and `ask shell "git push*"` asks for them even when `allow shell *` matches the whole command (a deny in any part still beats an ask). YOLO skips asks as before. A line over 1 MiB, with more than 64 skipped words in one part, nested more than 4 levels, or too long to scan within a fixed budget, is not skipped: it takes the strictest deny or ask rule that exists for `shell`, so a deny rule refuses it.
 
 This is a guardrail, not a sandbox. Matching is textual. A rule can match text that only looks like a command: a quoted separator still splits (`echo "ok; git push"` matches `git push*`) and after a wrapper any of the next words may be taken for the command (`timeout 5 echo git push` matches too); text that merely mentions a command after `echo`, `grep` or `git commit -m` does not. Not looked into: a string piped to a shell (`echo git push | sh`), scripts, aliases, variables and substitutions that build a command, `ssh host cmd`, a quoted subcommand (`git "push"`), and options between a command and its subcommand, so `git -C dir push` needs its own pattern such as `git * push*` next to `git push*`. A rule without a trailing `*` does not match a command with extra arguments or redirects. An allow rule still matches only the whole command, and one other than `*` asks for a chained command. A command you type yourself with `!` (or `&` for a background task) in shell mode runs on your authority: it is not checked against any rule, deny rules included.
-
-`prompt_suggestions` is off by default and can only be enabled in `~/.plasma/config.toml`. When enabled, after a successful top-level reply Plasma asks the session's model for one short next prompt. The extra call may cost money and sends recent conversation text, up to 12 snippets of actual prompts from other sessions, and the first 4 KiB of your global `~/.plasma/APPEND.md`. It does not include attachment bodies, tool results, or synthetic prompts. Press Tab on the suggestion to fill an empty draft; edit it or clear it before sending as usual. Suggestions aren't saved or replayed, and no suggestion is shown if the model declines or fails.
 
 ### Checkout memory
 
@@ -99,11 +90,11 @@ Launch `plasma --yolo` to bypass tool permission prompts, including access outsi
 
 Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory. That root still governs trust and tool permissions, independent of how `AGENTS.md` is discovered. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
 
-A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers apply only from `~/.plasma` and from trusted layers (an ACLP server sees every prompt and tool call); deny and ask rules always apply. `plasma trust` adds the project root to `~/.plasma/trusted` (one absolute directory per line), which trusts the `.plasma/` in that directory; `plasma trust --list` prints the list.
+A cloned repository can ship a `.plasma/`, so allow rules and `[mcp.<name>]` servers apply only from `~/.plasma` and from trusted layers; deny and ask rules always apply. `plasma trust` adds the project root to `~/.plasma/trusted` (one absolute directory per line), which trusts the `.plasma/` in that directory; `plasma trust --list` prints the list.
 
 | File in a layer | Effect |
 |---|---|
-| `config.toml` | `model` and `effort`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. `[mcp.<name>]`: servers from `~/.plasma` and trusted layers; a trusted inner table replaces an outer one of the same name. `[[aclp]]`: servers from `~/.plasma` and trusted layers; a trusted inner one replaces an outer one of the same `name`. Untrusted entries stay visible but cannot replace trusted servers, even with `enabled = false`. When both have the same name, name-only config commands refuse to guess; edit the intended file shown by `plasma aclp list --json` or `plasma mcp list --json`. |
+| `config.toml` | `model` and `effort`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. `[mcp.<name>]`: servers from `~/.plasma` and trusted layers; a trusted inner table replaces an outer one of the same name. Untrusted entries stay visible but cannot replace trusted servers, even with `enabled = false`. When both have the same name, name-only config commands refuse to guess; edit the intended file shown by `plasma mcp list --json`. |
 | `SYSTEM.md` | Replaces the built-in system prompt; the innermost wins. |
 | `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
@@ -113,35 +104,6 @@ The system prompt starts with the innermost `SYSTEM.md` or the built-in prompt, 
 Each canonical `AGENTS.md` is included at most once. Symlink targets must stay in the global `.plasma/` directory, the checkout, or the directory being checked outside Git. Each candidate read is bounded to 16 KiB plus one byte to detect overflow. Only accepted, nonblank UTF-8 text counts toward the shared 16 KiB budget. Files that do not fit are skipped, not cut off. `AGENTS.md` does not grant trust or change tool permissions. For narrower rules, use `AGENTS.md` to tell the agent which files to read and when; Plasma only loads the fixed filename. Prompt files are re-read on every turn.
 
 `plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the system prompt with each loaded `AGENTS.md` identified by its path.
-
-## ACLP servers
-
-An `[[aclp]]` entry binds one [ACLP](https://github.com/superaligned-to/aclp) server to the kernel's lifecycle events. Keys:
-
-| Key | Meaning |
-|---|---|
-| `name` | Required. Letters, digits, `-`, `_`, `.`; names the server in the transcript, `/aclp` and decisions. |
-| `url` | Required. `http://` on loopback, or `https://`. No credentials in the URL. |
-| `event` / `events` | The events it takes: `input.submitted`, `model.requested`, `tool.requested`, `permission.requested` (guarded), plus any other event plasma emits (`tool.finished`, `run.finished`, `session.started`, ...). |
-| `delivery` | `request` (default): the kernel waits, up to `deadline_ms`, and the reply may deny, rewrite tool arguments, append context or answer a permission. Only guarded events. `notification`: fire and forget. |
-| `deadline_ms` | Default `2000`. A request that fails or misses it follows `on_error`. |
-| `on_error` | `allow` or `deny`: what a request that fails, errors or misses `deadline_ms` does to the event. Unset, `tool.requested` and `permission.requested` deny and every other event (`input.submitted`, `model.requested`) goes on as if the server said nothing, so a crashed server never blocks a prompt. The failure still counts in `/aclp` and shows as a dim strip. `plasma aclp add --on-error` writes it. |
-| `version` | The endpoint's contract version, recorded on decisions. Default `"1"`. |
-| `enabled` | Default `true`. |
-| `token_env` | Name of an environment variable holding the bearer token. ACLP forbids keeping credentials in configuration, so there is no token key. A missing variable is a startup error: a request hook that silently went away would stop guarding. |
-| `token_file` | Path of a mode 0600 file holding the bearer token (`~/` is your home), instead of `token_env`. The file holds the token; the config holds only its path. |
-
-One entry has one `delivery`, so a server that answers some events as requests and takes others as notifications, such as a local memory server on loopback (no token needed), is registered twice:
-
-```sh
-plasma aclp add memory http://127.0.0.1:8788/aclp --event input.submitted --delivery request --global
-plasma aclp add memory-observe http://127.0.0.1:8788/aclp --event session.started --event session.ended --event tool.finished --delivery notification --global
-plasma aclp test memory
-```
-
-`memory` is a request entry: the kernel waits for its reply to `input.submitted`, and the context it returns reaches the model for that prompt. `memory-observe` is a notification entry for events the server only takes as notifications; asking for `--delivery request` on one of those (for example `session.started`) is refused with `request delivery needs a blocking boundary`. Notifications are acknowledged on admission only (HTTP 202), which does not say the server stored anything. `plasma aclp test <name>` reads `/.well-known/aclp` and checks the configured ACLP endpoint.
-
-A malformed entry is an error naming the file. `plasma aclp` edits the file without touching other text, and `/aclp enable|disable` applies changes within the current invocation; restart Plasma to pick up file edits. See [extensions](extensions.md#aclp-servers) and the [CLI reference](cli.md).
 
 ## MCP servers
 
@@ -343,34 +305,3 @@ The client log is `$XDG_DATA_HOME/plasma/log/tui.log`, else `$HOME/.local/share/
 - At 2 MiB the file rotates once, to `tui.log.1`.
 - Transcript bodies are not logged unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). Those lines are redacted too.
 - After a panic, the client restores the terminal, then prints the path to the diagnostic log.
-
-### Composer drafts
-
-On Unix, reopening a session restores its unsent composer draft locally. It
-never submits it. Drafts for sessions live in `plasma/drafts/` under
-`$XDG_STATE_HOME` (or `~/.local/state`), in an owner-only directory (`0700`)
-with owner-only files (`0600`). A fresh prompt without a session isn't stored,
-and inline `/connect` and `/login` credentials aren't saved.
-
-Saving is best-effort and never holds back a prompt. A failure shows one notice
-per run and sending continues.
-
-- A changed draft is written at most once a second, and when the client exits
-  or switches session. A killed client can lose the last second of typing.
-  Moving the cursor alone writes nothing.
-- The store keeps up to 64 session files and removes the least recently
-  written ones to make room.
-- A session file holds at most 1 MiB and eight unresolved submissions. Past
-  either limit the oldest submissions are dropped, then the draft.
-- Unreadable, malformed, or unsupported-version draft files are preserved.
-  Close the client before moving a file aside for manual recovery.
-- Only one client holds the store at a time. Other clients start normally and
-  keep their drafts in memory.
-
-The client checks uncertain submissions by request ID. Only a successful
-lookup with no receipt can trigger a resend under the same ID. After a client
-restart, that result makes the submission recoverable instead of sending it.
-If the session is missing or the lookup fails, the submission stays saved
-without being sent or restored. Use `/recover-draft` from an empty composer
-to put a rejected or never-received submission back in the editor. Retrying
-a rejected prompt removes its saved copy.

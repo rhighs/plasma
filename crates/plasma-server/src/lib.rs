@@ -1,6 +1,5 @@
 //! Local adapter from Plasma operations and events to a foreground kernel.
 
-mod aclp;
 mod events;
 mod login;
 mod mcp;
@@ -20,14 +19,13 @@ use plasma_protocol::client::{
     SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest,
 };
 use plasma_protocol::{
-    AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, Client, CommandInfo,
-    CompactionSettings, ConfigEntry, ContextBreakdown, Error as ProtocolError, EventClient,
-    FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo,
-    InterruptResponse, LocationInfo, LocationList, LocationQuery, McpCandidate, McpConfig,
-    McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
-    ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest,
-    RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
+    AgentInfo, AttemptStatus, Client, CommandInfo, CompactionSettings, ConfigEntry,
+    Error as ProtocolError, EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser,
+    InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery,
+    McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage,
+    ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply,
+    PermissionRequest, RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo,
+    SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -246,7 +244,6 @@ impl Backend for Local {
             for c in self.0.k.providers() {
                 plasma_provider::forget(&self.0.k.discovery_dir(), &c);
             }
-            aclp::reload(&self.0, &d)?;
             mcp::reload(&self.0, &d).await?;
             Ok(())
         })
@@ -709,105 +706,6 @@ impl Backend for Local {
         _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<ModelInfo>>> {
         Box::pin(async move { decode(Value::Array(models(&self.0).await)) })
-    }
-
-    fn aclp<'a>(
-        &'a self,
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<AclpInfo>>> {
-        Box::pin(async move {
-            decode_data(
-                aclp::handle(
-                    &self.0,
-                    "aclp.server.list",
-                    &[],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
-    }
-
-    fn aclp_set<'a>(
-        &'a self,
-        name: &'a str,
-        enabled: bool,
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<AclpInfo>> {
-        Box::pin(async move {
-            decode_data(
-                aclp::handle(
-                    &self.0,
-                    if enabled {
-                        "aclp.server.enable"
-                    } else {
-                        "aclp.server.disable"
-                    },
-                    &[name],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
-    }
-
-    fn aclp_test<'a>(
-        &'a self,
-        name: &'a str,
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<AclpProbe>> {
-        Box::pin(async move {
-            decode_data(
-                aclp::handle(
-                    &self.0,
-                    "aclp.server.test",
-                    &[name],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
-    }
-
-    fn aclp_add<'a>(
-        &'a self,
-        draft: &'a AclpDraft,
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<AclpInfo>> {
-        Box::pin(async move {
-            let body = serde_json::to_value(draft).unwrap_or(Value::Null);
-            decode_data(
-                aclp::handle(
-                    &self.0,
-                    "aclp.server.add",
-                    &[],
-                    &dir_of(&self.0, location),
-                    &body,
-                )
-                .await?,
-            )
-        })
-    }
-
-    fn aclp_remove<'a>(
-        &'a self,
-        name: &'a str,
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            aclp::handle(
-                &self.0,
-                "aclp.server.remove",
-                &[name],
-                &dir_of(&self.0, location),
-                &Value::Null,
-            )
-            .await?;
-            Ok(())
-        })
     }
 
     fn mcp_config<'a>(
@@ -1341,31 +1239,6 @@ impl Backend for Local {
             )
             .await?;
             Ok(())
-        })
-    }
-
-    fn context_breakdown<'a>(
-        &'a self,
-        session_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<ContextBreakdown>> {
-        Box::pin(async move {
-            let ctx = self.0.k.context(session_id).await.map_err(ApiErr::from)?;
-            decode(serde_json::to_value(ctx).unwrap_or(Value::Null))
-        })
-    }
-
-    fn session_tools<'a>(
-        &'a self,
-        session_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<ToolsInfo>> {
-        Box::pin(async move {
-            let tools = self
-                .0
-                .k
-                .inspect_tools(session_id)
-                .await
-                .map_err(ApiErr::from)?;
-            decode(serde_json::to_value(tools).unwrap_or(Value::Null))
         })
     }
 

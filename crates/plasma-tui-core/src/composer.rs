@@ -763,27 +763,6 @@ impl Snapshot {
 }
 
 impl Composer {
-    pub fn saved_snapshot(&self, session: &str) -> Snapshot {
-        self.drafts
-            .get(session)
-            .map(|(snapshot, _)| snapshot.clone())
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn recover(&mut self, snapshot: Snapshot) -> bool {
-        if !self.snapshot().is_empty()
-            || !snapshot.valid_editor()
-            || snapshot
-                .pastes
-                .iter()
-                .any(|(id, text)| self.pastes.get(id).is_some_and(|live| live != text))
-        {
-            return false;
-        }
-        self.restore_snapshot(snapshot);
-        true
-    }
-
     pub fn delivery(&self) -> plasma_protocol::InputIntent {
         self.delivery.unwrap_or(plasma_protocol::InputIntent::Steer)
     }

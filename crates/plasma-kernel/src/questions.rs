@@ -1,9 +1,8 @@
-use aclp::events::{Interaction, InteractionResolvedParams};
 use plasma_store::{Event, NewEvent, Reader};
 use plasma_tools::Reply;
 use serde_json::{Value, json};
 
-use crate::{Error, Kernel, Lifecycle, Result, kind};
+use crate::{Error, Kernel, Result, kind};
 
 pub(crate) const MAX_POSTED: usize = 16;
 const MAX_ANSWER: usize = 2000;
@@ -356,10 +355,6 @@ impl Kernel {
 
     async fn close_question(&self, a: &Asked, reason: &str, reply: Value) -> Result<()> {
         let q = &a.question;
-        let response = match reason {
-            "answered" => json!({ "status": "accepted", "value": reply["value"] }),
-            _ => json!({ "status": "cancelled" }),
-        };
         let closed = NewEvent {
             id: format!("question:{}:closed", q.id),
             aggregate_id: q.session_id.clone(),
@@ -375,19 +370,6 @@ impl Kernel {
             }
             r => r?,
         };
-        self.emit(
-            &q.session_id,
-            Lifecycle::InteractionResolved(InteractionResolvedParams {
-                session_id: q.session_id.clone(),
-                run_id: q.turn_id.clone(),
-                agent_id: None,
-                request_id: Some(q.id.clone()),
-                interaction: Interaction::Question {
-                    message: q.questions.to_string(),
-                },
-                response,
-            }),
-        );
         Ok(())
     }
 }

@@ -149,8 +149,6 @@ pub struct Message {
     pub parts: Vec<Part>,
 }
 
-pub type SuggestionContext = (Vec<(String, String)>, Vec<String>);
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessagePage {
     pub messages: Vec<Message>,
@@ -1238,48 +1236,6 @@ impl Reader {
         })
     }
 
-    /// A bounded text-only sample. The second list contains only prompts actually
-    /// promoted in other sessions, not queued inputs or injected text.
-    pub fn suggestion_context(&self, sid: &str) -> Result<SuggestionContext> {
-        self.read_with(
-            |s| !s.loaded_all,
-            |s| s.ensure_all_loaded(),
-            |s| {
-                let mut recent: Vec<(String, String)> = s
-                    .messages
-                    .get(sid)
-                    .into_iter()
-                    .flat_map(|msgs| msgs.iter().rev())
-                    .filter(|m| is_promoted_user(&m.message) || m.message.role == "assistant")
-                    .filter_map(|m| {
-                        let text = primary_text(&m.message)?;
-                        Some((m.message.role.clone(), take_chars(text, 1200)))
-                    })
-                    .take(10)
-                    .collect();
-                recent.reverse();
-
-                let mut other: Vec<(i64, String)> = Vec::new();
-                for (other_sid, msgs) in &s.messages {
-                    if other_sid == sid {
-                        continue;
-                    }
-                    for m in msgs {
-                        if is_promoted_user(&m.message)
-                            && let Some(text) = primary_text(&m.message)
-                        {
-                            other.push((m.ord, take_chars(text, 400)));
-                        }
-                    }
-                }
-                other.sort_by(|a, b| b.0.cmp(&a.0));
-                other.truncate(12);
-                let examples = other.into_iter().map(|(_, text)| text).collect();
-                Ok((recent, examples))
-            },
-        )
-    }
-
     /// Select transcript ids before loading parts and step payloads; None means an unknown cursor.
     pub fn message_page(
         &self,
@@ -1715,24 +1671,6 @@ fn load_messages(s: &State, session_id: &str, after: i64) -> Vec<Message> {
 
 pub(crate) fn is_truthy(v: &Value) -> bool {
     v == &Value::Bool(true) || v.as_i64() == Some(1)
-}
-
-fn is_promoted_user(m: &Message) -> bool {
-    m.role == "user"
-        && m.data["request_id"].is_string()
-        && !is_truthy(&m.data["synthetic"])
-        && !is_truthy(&m.data["denied"])
-}
-
-fn primary_text(m: &Message) -> Option<&str> {
-    m.parts
-        .iter()
-        .find(|p| p.id == "text" && p.kind == "text")
-        .and_then(|p| p.data["text"].as_str())
-}
-
-fn take_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
 }
 
 fn json_path<'a>(mut val: &'a Value, path: &str) -> Option<&'a Value> {

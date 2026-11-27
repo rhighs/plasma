@@ -51,12 +51,7 @@ impl Env {
         let layers = layers(cwd);
         let resolved = cwd.canonicalize().ok();
         let checkout = resolved.as_deref().and_then(checkout);
-        let agents = agents(
-            cwd,
-            &root,
-            resolved.as_deref(),
-            checkout.as_ref().map(|c| c.root),
-        );
+        let agents = agents(cwd, &root, resolved.as_deref(), checkout);
         Ok(Self {
             cwd: cwd.to_owned(),
             platform: std::env::consts::OS.to_owned(),
@@ -320,39 +315,13 @@ pub fn estimate(s: &str) -> usize {
     s.len().div_ceil(4)
 }
 
-/// Where a session works, as ACLP servers see it on every prompt: the
-/// directory, its git root, repo name and branch, and the date. The git facts
-/// are absent outside a repository. A detached head has no branch.
-pub fn place(cwd: &Path) -> serde_json::Value {
-    let mut v = serde_json::json!({ "cwd": cwd, "date": today() });
-    let Some(resolved) = cwd.canonicalize().ok() else {
-        return v;
-    };
-    let Some(Checkout { root, branch }) = checkout(&resolved) else {
-        return v;
-    };
-    v["root"] = serde_json::json!(root);
-    if let Some(name) = root.file_name() {
-        v["repo"] = serde_json::json!(name.to_string_lossy());
-    }
-    if let Some(b) = branch {
-        v["branch"] = serde_json::json!(b);
-    }
-    v
-}
-
 #[cfg(unix)]
 pub(crate) fn checkout_root(cwd: &Path) -> Option<PathBuf> {
     let cwd = cwd.canonicalize().ok()?;
-    checkout(&cwd).map(|checkout| checkout.root.to_owned())
+    checkout(&cwd).map(Path::to_owned)
 }
 
-struct Checkout<'a> {
-    root: &'a Path,
-    branch: Option<String>,
-}
-
-fn checkout(cwd: &Path) -> Option<Checkout<'_>> {
+fn checkout(cwd: &Path) -> Option<&Path> {
     cwd.ancestors().find_map(|root| {
         let marker = root.join(".git");
         let dir = match marker.symlink_metadata().ok()?.file_type() {
@@ -373,7 +342,7 @@ fn checkout(cwd: &Path) -> Option<Checkout<'_>> {
         }
         let head = git_text(&dir.join("HEAD"))?;
         let head = head.trim_end_matches(['\r', '\n']);
-        let branch = if let Some(reference) = head.strip_prefix("ref: ") {
+        if let Some(reference) = head.strip_prefix("ref: ") {
             let name = reference.strip_prefix("refs/")?;
             if name.contains("..")
                 || name.contains("@{")
@@ -387,13 +356,10 @@ fn checkout(cwd: &Path) -> Option<Checkout<'_>> {
             {
                 return None;
             }
-            name.strip_prefix("heads/").map(str::to_owned)
-        } else if matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit()) {
-            None
-        } else {
+        } else if !(matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit())) {
             return None;
-        };
-        Some(Checkout { root, branch })
+        }
+        Some(root)
     })
 }
 

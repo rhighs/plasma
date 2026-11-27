@@ -366,9 +366,6 @@ fn worktree_rules_start_at_the_checkout_not_the_gitdir() -> Test {
     fs::write(cwd.join("AGENTS.md"), "Linked cwd rules.")?;
     let env = Env::detect(&cwd)?;
     assert!(env.git);
-    let place = plasma_kernel::prompt::place(&cwd);
-    assert_eq!(place["root"], serde_json::json!(checkout));
-    assert_eq!(place["branch"], "linked");
     #[cfg(unix)]
     {
         let local: Vec<_> = env
@@ -399,9 +396,6 @@ fn bogus_nested_git_markers_do_not_hide_the_checkout() -> Test {
     fs::write(middle.join("AGENTS.md"), "Nested rules.")?;
     let env = Env::detect(&cwd)?;
     assert!(env.git);
-    let place = plasma_kernel::prompt::place(&cwd);
-    assert_eq!(place["root"], serde_json::json!(repo));
-    assert!(place.get("branch").is_none());
     #[cfg(unix)]
     assert_eq!(
         env.instructions

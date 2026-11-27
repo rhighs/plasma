@@ -188,10 +188,7 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
         popup: popup && !permission && !form,
         slash_popup: false,
         overlay,
-        sideways: matches!(
-            state.overlays.top(),
-            Some(Overlay::Inspect | Overlay::Settings)
-        ),
+        sideways: state.overlays.top() == Some(Overlay::Settings),
         permission: permission && !overlay,
         form: form && !overlay,
         guard: false,
@@ -717,7 +714,6 @@ pub(crate) struct Runtime {
     reasoning_default: bool,
     reasoning_touched: BTreeSet<String>,
     log: Logger,
-    drafts: Option<crate::drafts::Drafts>,
     started_at: Option<Instant>,
 }
 
@@ -803,18 +799,6 @@ impl Runtime {
                 .overlays
                 .set_reasoning_visible(&session_id, reasoning_default);
         }
-        let mut drafts = crate::state::path().and_then(|path| {
-            match crate::drafts::Drafts::open(path.with_file_name("drafts")) {
-                Ok(drafts) => drafts,
-                Err(msg) => {
-                    state.notice = Some(plasma_tui_core::Notice::error(msg));
-                    None
-                }
-            }
-        });
-        if let Some(drafts) = &mut drafts {
-            drafts.enter(&mut state);
-        }
         let effects = vec![Effect::FetchLocation, Effect::FetchConfig];
         let mut renderer = Renderer::new(theme);
         renderer.set_clickable(mode == ScreenMode::Fullscreen);
@@ -866,7 +850,6 @@ impl Runtime {
             reasoning_default,
             reasoning_touched: BTreeSet::new(),
             log,
-            drafts,
             started_at: Some(started_at),
         })
     }
@@ -943,11 +926,6 @@ impl Runtime {
             } else if self.dirty && !frame {
                 next_tick = next_tick.min(now + draw_wait(now.duration_since(self.drawn)));
             }
-            if let Some(drafts) = &mut self.drafts
-                && drafts.checkpoint(&mut self.state, now.into_std())
-            {
-                self.dirty = true;
-            }
             self.spawn_effects();
             if frame && (self.dirty || ticked.is_some()) {
                 let size = match self.terminal.read_size() {
@@ -973,9 +951,6 @@ impl Runtime {
                 break Ok(());
             }
         };
-        if let Some(drafts) = &mut self.drafts {
-            drafts.flush(&mut self.state);
-        }
         update(&mut self.state, Msg::Shutdown);
         self.terminal.restore();
         if result.is_ok()
@@ -1081,18 +1056,6 @@ impl Runtime {
                     self.context()
                 };
                 let action = self.keys.dispatch(key, &self.keymap, &context);
-                if self.last_width >= 20
-                    && !self.history_view
-                    && !context.popup
-                    && action == Some(Action::Insert('\t'))
-                    && self.state.prompt_suggestion().is_some()
-                    && (self.view.agent_focus.is_none()
-                        || self.view.agent_index(&agents::panel(&self.state)).is_none())
-                {
-                    self.view.agent_focus = None;
-                    self.send(Msg::AcceptPromptSuggestion);
-                    return;
-                }
                 if let Some(action) = action {
                     self.apply(action);
                 }
@@ -1520,14 +1483,8 @@ impl Runtime {
     fn filter_push(&mut self, value: char) {
         use plasma_tui_core::Overlay;
         match self.state.overlays.top() {
-            Some(Overlay::Inspect) => {
-                if value == 'r' {
-                    self.send(Msg::InspectRefresh);
-                }
-                return;
-            }
             Some(Overlay::Form) => return self.send(Msg::FormInsert { value }),
-            Some(Overlay::Mcp | Overlay::Aclp | Overlay::Import | Overlay::Questions) => {
+            Some(Overlay::Mcp | Overlay::Import | Overlay::Questions) => {
                 return self.send(Msg::OverlayKey { key: value });
             }
             _ => {}
@@ -1547,7 +1504,6 @@ impl Runtime {
             Some(plasma_tui_core::Overlay::Form) => return self.send(Msg::FormBackspace),
             Some(
                 plasma_tui_core::Overlay::Mcp
-                | plasma_tui_core::Overlay::Aclp
                 | plasma_tui_core::Overlay::Import
                 | plasma_tui_core::Overlay::Questions,
             ) => return,
@@ -1625,10 +1581,6 @@ impl Runtime {
     }
 
     fn scroll(&mut self, delta: isize) {
-        if self.state.overlays.top() == Some(Overlay::Inspect) {
-            self.send(Msg::InspectScroll { delta });
-            return;
-        }
         if !self.state.overlays.is_empty() {
             self.send(Msg::OverlayMove { delta });
             return;
@@ -1905,10 +1857,6 @@ impl Runtime {
             self.view.agent_scroll = None;
             if active_after.is_none() {
                 self.view.trail = Trail::default();
-            }
-            if let Some(drafts) = &mut self.drafts {
-                drafts.flush(&mut self.state);
-                drafts.enter(&mut self.state);
             }
             terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;
@@ -2452,12 +2400,6 @@ impl Runtime {
                         && !self.history_view
                         && self.view.popup.is_none()
                         && self.view.agent_focus.is_none(),
-                    self.state.prompt_suggestion().filter(|_| {
-                        width >= 20
-                            && !self.history_view
-                            && agent_index.is_none()
-                            && self.view.popup.is_none()
-                    }),
                 ),
             ),
         };
@@ -2557,11 +2499,9 @@ impl Runtime {
         layout::border_notice(notice, width.saturating_sub(4) / 2, self.theme)
     }
 
-    /// The filter typed into the top list dialog; `None` for a dialog that
-    /// takes no filter, such as `/inspect`.
+    /// The filter typed into the top list dialog.
     fn dialog_filter(&self) -> Option<&str> {
-        let surface = self.state.overlays.top_surface()?;
-        (surface.kind() != Overlay::Inspect).then(|| surface.filter())
+        Some(self.state.overlays.top_surface()?.filter())
     }
 
     fn overlay(&self, width: u16, rows: usize) -> Option<OverlayView> {

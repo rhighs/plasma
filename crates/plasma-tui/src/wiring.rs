@@ -417,21 +417,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| failed(error.to_string()),
             |s| Msg::CompactionAtSaved(s.at),
         ),
-        Effect::FetchAclp => client.aclp(location).await.map_or_else(
-            |error| catalog_failed(CatalogPart::Aclp, error),
-            Msg::AclpLoaded,
-        ),
-        Effect::SetAclp { name, enabled } => client
-            .aclp_set(&name, enabled, location)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |_| Msg::AclpChanged),
-        Effect::TestAclp { name } => {
-            let result = client
-                .aclp_test(&name, location)
-                .await
-                .map_err(|error| error.to_string());
-            Msg::AclpTested { name, result }
-        }
         Effect::FetchIntegrations => client.integrations(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Integrations, error),
             Msg::IntegrationsLoaded,
@@ -504,32 +489,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 message: error.to_string(),
             },
             Msg::McpImported,
-        ),
-        Effect::AddAclp { save } => {
-            let draft = plasma_protocol::AclpDraft {
-                name: save.name.clone(),
-                url: save.url.clone(),
-                events: save.events.clone(),
-                preset: save.preset.clone(),
-                delivery: Some(save.delivery.clone()).filter(|d| !d.is_empty()),
-                deadline_ms: None,
-                token: save.token.clone(),
-                global: save.global,
-            };
-            client.aclp_add(&draft, location).await.map_or_else(
-                |error| Msg::ManageFailed {
-                    message: error.to_string(),
-                },
-                |_| Msg::AclpAdded {
-                    name: save.name.clone(),
-                },
-            )
-        }
-        Effect::RemoveAclp { name } => client.aclp_remove(&name, location).await.map_or_else(
-            |error| Msg::ManageFailed {
-                message: error.to_string(),
-            },
-            |()| Msg::AclpChanged,
         ),
         Effect::ToggleMcp { name, connect } => client
             .mcp_connect(location, &name, connect)
@@ -629,29 +588,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             }
             Err(error) => failed(error.to_string()),
         },
-        Effect::FetchInspectContext { session_id } => Msg::InspectContextLoaded {
-            result: client
-                .context_breakdown(&session_id)
-                .await
-                .map_err(|error| error.to_string()),
-            session_id,
-        },
-        Effect::FetchInspectTools { session_id } => Msg::InspectToolsLoaded {
-            result: client
-                .session_tools(&session_id)
-                .await
-                .map_err(|error| error.to_string()),
-            session_id,
-        },
-        Effect::FetchContext { session_id } => {
-            client.context_breakdown(&session_id).await.map_or_else(
-                |error| failed(error.to_string()),
-                |breakdown| Msg::Notice {
-                    text: plasma_tui_core::report::context(&breakdown),
-                    error: false,
-                },
-            )
-        }
         Effect::FetchDiff { session_id } => client.session_diff(&session_id).await.map_or_else(
             |error| failed(error.to_string()),
             |files| Msg::Notice {
@@ -659,22 +595,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 error: false,
             },
         ),
-        Effect::FetchStatus => match client.server_info().await {
-            Ok(info) => {
-                let servers = client
-                    .mcp_servers(location)
-                    .await
-                    .map_err(|error| error.to_string());
-                Msg::Notice {
-                    text: plasma_tui_core::report::status(
-                        &info,
-                        servers.as_deref().map_err(String::as_str),
-                    ),
-                    error: false,
-                }
-            }
-            Err(error) => failed(error.to_string()),
-        },
         Effect::MoveSession {
             session_id,
             directory,
@@ -801,19 +721,12 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchSkills
             | Effect::FetchSkillSettings
             | Effect::FetchMcp
-            | Effect::FetchAclp
             | Effect::FetchMcpConfig { .. }
             | Effect::FetchMcpCandidates
-            | Effect::SetAclp { .. }
-            | Effect::TestAclp { .. }
             | Effect::FetchIntegrations
             | Effect::AwaitOAuth { .. }
             | Effect::ConnectCommand { .. }
-            | Effect::FetchContext { .. }
-            | Effect::FetchInspectContext { .. }
-            | Effect::FetchInspectTools { .. }
             | Effect::FetchDiff { .. }
-            | Effect::FetchStatus
     )
 }
 

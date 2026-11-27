@@ -3,14 +3,13 @@ use plasma_protocol::client::{
     SessionListQuery, SessionUpdate, SyntheticRequest,
 };
 use plasma_protocol::{
-    AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
-    CompactionSettings, ConfigEntry, ContextBreakdown, Error, FileDiff, FileEntry, FormAnswer,
-    FormInfo, InboxUser, InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo,
-    LocationList, LocationQuery, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin,
-    McpSaved, McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, PermissionReply, PermissionRequest, Result, RetryResponse, ServerInfo,
-    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo,
-    VcsFileStatus, VcsInfo,
+    AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, CompactionSettings, ConfigEntry, Error,
+    FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo,
+    InterruptResponse, LocationInfo, LocationList, LocationQuery, McpCandidate, McpConfig,
+    McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
+    ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest, Result,
+    RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -314,52 +313,6 @@ impl Backend for RecordingBackend {
     fn models<'a>(&'a self, l: Option<&'a LocationQuery>) -> BoxFuture<'a, Result<Vec<ModelInfo>>> {
         self.record("model.list", &[], loc_q(l), Value::Null)
     }
-    fn aclp<'a>(&'a self, l: Option<&'a LocationQuery>) -> BoxFuture<'a, Result<Vec<AclpInfo>>> {
-        self.record("aclp.server.list", &[], loc_q(l), Value::Null)
-    }
-    fn aclp_set<'a>(
-        &'a self,
-        n: &'a str,
-        enabled: bool,
-        l: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<AclpInfo>> {
-        self.record(
-            if enabled {
-                "aclp.server.enable"
-            } else {
-                "aclp.server.disable"
-            },
-            &[n],
-            loc_q(l),
-            Value::Null,
-        )
-    }
-    fn aclp_test<'a>(
-        &'a self,
-        n: &'a str,
-        l: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<AclpProbe>> {
-        self.record("aclp.server.test", &[n], loc_q(l), Value::Null)
-    }
-    fn aclp_add<'a>(
-        &'a self,
-        d: &'a AclpDraft,
-        l: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<AclpInfo>> {
-        self.record(
-            "aclp.server.add",
-            &[],
-            loc_q(l),
-            serde_json::to_value(d).unwrap_or(Value::Null),
-        )
-    }
-    fn aclp_remove<'a>(
-        &'a self,
-        n: &'a str,
-        l: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.record_unit("aclp.server.remove", &[n], loc_q(l), Value::Null)
-    }
     fn mcp_config<'a>(
         &'a self,
         n: &'a str,
@@ -612,12 +565,6 @@ impl Backend for RecordingBackend {
         a: &'a str,
     ) -> BoxFuture<'a, Result<AttemptStatus>> {
         self.record("integration.command.status", &[i, a], loc_q(l), Value::Null)
-    }
-    fn context_breakdown<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<ContextBreakdown>> {
-        self.record("session.contextBreakdown", &[id], vec![], Value::Null)
-    }
-    fn session_tools<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<ToolsInfo>> {
-        self.record("session.tools", &[id], vec![], Value::Null)
     }
     fn session_diff<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Vec<FileDiff>>> {
         self.record("session.diff", &[id], vec![], Value::Null)

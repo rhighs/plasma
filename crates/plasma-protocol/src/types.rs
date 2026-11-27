@@ -1124,77 +1124,6 @@ pub enum VcsFileState {
     Modified,
 }
 
-/// One configured ACLP server and what it did this session.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct AclpInfo {
-    pub name: String,
-    pub url: String,
-    #[serde(default)]
-    pub events: Vec<String>,
-    pub delivery: String,
-    /// `enabled`, `disabled`, or `untrusted` for a project layer
-    /// `plasma trust` has not listed.
-    pub state: String,
-    pub file: String,
-    #[serde(default)]
-    pub stats: Option<AclpStats>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AclpStats {
-    #[serde(default)]
-    pub allows: u64,
-    #[serde(default)]
-    pub denies: u64,
-    #[serde(default)]
-    pub contexts: u64,
-    #[serde(default)]
-    pub rewrites: u64,
-    #[serde(default)]
-    pub delivered: u64,
-    #[serde(default)]
-    pub failures: u64,
-    #[serde(default)]
-    pub timeouts: u64,
-    pub last_ms: Option<u64>,
-    pub last: Option<String>,
-}
-
-/// The result of `aclp.test`; an error string is a failed step.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct AclpProbe {
-    pub name: Option<String>,
-    #[serde(default)]
-    pub ms: u64,
-    #[serde(default)]
-    pub missing: Vec<String>,
-    pub discovery: Option<String>,
-    pub handshake: Option<String>,
-}
-
-/// An ACLP server to add. Empty `events` asks the server to read them from
-/// its `/.well-known/aclp` discovery.
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AclpDraft {
-    pub name: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub url: String,
-    /// `endurance` fills the url and token from this machine's Endurance login.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preset: Option<String>,
-    pub events: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delivery: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub deadline_ms: Option<u64>,
-    /// An environment variable name, or `@file:PATH` for a token file.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub token: Option<String>,
-    pub global: bool,
-}
-
 /// One environment variable or header of a configured MCP server. `reference`
 /// is its `${VAR}` or `${file:PATH}` value; a literal is never sent back.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1552,59 +1481,6 @@ pub struct AttemptStatus {
     pub status: String,
     #[serde(default)]
     pub message: Option<String>,
-}
-
-/// `SessionContextBreakdown.Info`: what the next request carries.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct ContextBreakdown {
-    pub limit: ContextLimit,
-    #[serde(default)]
-    pub total: u64,
-    #[serde(default)]
-    pub estimated: bool,
-    #[serde(default)]
-    pub categories: Vec<ContextCategory>,
-}
-
-/// A model's context limits; zero means unknown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub struct ContextLimit {
-    #[serde(default)]
-    pub context: u64,
-}
-
-/// One category's share of the next request.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ContextCategory {
-    pub category: String,
-    #[serde(default)]
-    pub tokens: u64,
-    #[serde(default)]
-    pub items: Vec<ContextItem>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ContextItem {
-    pub label: String,
-    #[serde(default)]
-    pub tokens: u64,
-}
-
-/// `SessionTools.Info`: what the Tools tab of the `/inspect` dashboard shows.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ToolsInfo {
-    #[serde(default)]
-    pub tools: Vec<ToolInfo>,
-}
-
-/// One tool visible to the model: where it comes from and what it needs to run.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ToolInfo {
-    pub name: String,
-    /// `builtin`, `session` or `mcp`.
-    pub source: String,
-    /// `allow`, `ask` or `deny`; what a call takes when no rule overrides it.
-    pub permission: String,
 }
 
 /// `FileDiff.Info`: one file a session changed.

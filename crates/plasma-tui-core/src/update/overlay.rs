@@ -1,4 +1,4 @@
-//! Overlays, inspect views, settings, and MCP/ACLP/integration management.
+//! Overlays, settings, and MCP/integration management.
 
 use super::session::{fetch_active, open_question, select_session, switch_model};
 use crate::app::{AppState, CatalogPart, Notice};
@@ -33,7 +33,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 CatalogPart::Commands => state.catalog.commands.fail(error.clone()),
                 CatalogPart::Skills => state.catalog.skills.fail(error.clone()),
                 CatalogPart::Mcp => state.catalog.mcp.fail(error.clone()),
-                CatalogPart::Aclp => state.catalog.aclp.fail(error.clone()),
                 CatalogPart::Integrations => state.catalog.integrations.fail(error.clone()),
             }
             if let Some(surface) = state.overlays.surface_mut(part.overlay()) {
@@ -58,8 +57,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Msg::InspectRefresh => inspect_refresh(state),
-        Msg::InspectScroll { delta } => inspect_scroll(state, delta),
         Msg::OverlayMove { delta } => overlay_move(state, delta),
         Msg::OverlayAccept => overlay_accept(state, false),
         Msg::OverlaySideways { delta } => overlay_sideways(state, delta),
@@ -86,11 +83,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             settle(state, Overlay::Skills);
             Vec::new()
         }
-        Msg::AclpLoaded(servers) => {
-            state.catalog.aclp.succeed(servers);
-            settle(state, Overlay::Aclp);
-            Vec::new()
-        }
         Msg::CompactionAtSaved(at) => {
             let mut c = state.location.config.compaction.unwrap_or_default();
             c.at = Some(at);
@@ -115,14 +107,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.catalog.commands.begin();
             vec![Effect::FetchCommands]
         }
-        Msg::AclpChanged => {
-            if let Some(surface) = state.overlays.surface_mut(Overlay::Aclp) {
-                surface.begin();
-            }
-            state.catalog.aclp.begin();
-            vec![Effect::FetchAclp]
-        }
-        Msg::AclpTested { name, result } => aclp_tested(state, &name, result),
         Msg::McpLoaded(servers) => {
             state.catalog.mcp.succeed(servers);
             settle(state, Overlay::Mcp);
@@ -141,7 +125,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::McpImported(done) => mcp_imported(state, done),
         Msg::McpSaved { name, edit } => mcp_saved(state, &name, edit),
-        Msg::AclpAdded { name } => aclp_added(state, &name),
         Msg::ManageFailed { message } => {
             settle(state, Overlay::Import);
             crate::manage::failed(state, message)
@@ -217,104 +200,18 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.catalog.models.loaded = false;
             vec![Effect::FetchIntegrations, Effect::FetchModels]
         }
-        Msg::InspectContextLoaded { session_id, result } => {
-            if state.active_session() == Some(session_id.as_str()) {
-                state.inspect_context = Some((session_id, result));
-            }
-            Vec::new()
-        }
-        Msg::InspectToolsLoaded { session_id, result } => {
-            if state.active_session() == Some(session_id.as_str()) {
-                state.inspect_tools = Some((session_id, result));
-            }
-            Vec::new()
-        }
         _ => Vec::new(),
     }
-}
-
-fn inspect_refresh(state: &mut AppState) -> Vec<Effect> {
-    if state.overlays.top() != Some(Overlay::Inspect) {
-        return Vec::new();
-    }
-    state.catalog.mcp.begin();
-    let mut effects = vec![Effect::FetchMcp];
-    if let Some(session_id) = state.active_session.clone() {
-        state.inspect_context = None;
-        state.inspect_tools = None;
-        effects.push(Effect::FetchInspectContext {
-            session_id: session_id.clone(),
-        });
-        effects.push(Effect::FetchInspectTools { session_id });
-    }
-    effects
-}
-
-fn inspect_scroll(state: &mut AppState, delta: isize) -> Vec<Effect> {
-    let Some(surface) = state
-        .overlays
-        .top_surface()
-        .filter(|surface| surface.kind() == Overlay::Inspect && surface.inspect_tab() == 1)
-    else {
-        return Vec::new();
-    };
-    let items = state
-        .inspect_context
-        .as_ref()
-        .filter(|(id, _)| Some(id.as_str()) == state.active_session())
-        .and_then(|(_, result)| result.as_ref().ok())
-        .and_then(|context| {
-            context
-                .categories
-                .iter()
-                .filter(|category| category.tokens > 0)
-                .nth(surface.selected())
-        })
-        .map_or(0, |category| category.items.len());
-    if let Some(surface) = state.overlays.top_surface_mut() {
-        surface.scroll_inspect_items(delta, items);
-    }
-    Vec::new()
 }
 
 fn overlay_move(state: &mut AppState, delta: isize) -> Vec<Effect> {
     let rows = state
         .overlays
         .top_surface()
-        .map(|surface| {
-            if surface.kind() == Overlay::Inspect {
-                match surface.inspect_tab() {
-                    1 => state
-                        .inspect_context
-                        .as_ref()
-                        .filter(|(id, _)| Some(id.as_str()) == state.active_session())
-                        .and_then(|(_, result)| result.as_ref().ok())
-                        .map_or(0, |context| {
-                            context
-                                .categories
-                                .iter()
-                                .filter(|category| category.tokens > 0)
-                                .count()
-                        }),
-                    2 => state
-                        .inspect_tools
-                        .as_ref()
-                        .filter(|(id, _)| Some(id.as_str()) == state.active_session())
-                        .and_then(|(_, result)| result.as_ref().ok())
-                        .map_or(0, |tools| tools.tools.len()),
-                    3 => state.catalog.mcp.items.len(),
-                    _ => 0,
-                }
-            } else {
-                surface_rows(state, surface).len()
-            }
-        })
+        .map(|surface| surface_rows(state, surface).len())
         .unwrap_or(0);
     if let Some(surface) = state.overlays.top_surface_mut() {
         surface.move_selection(delta, rows);
-        if surface.kind() == Overlay::Inspect {
-            surface.scroll_inspect_items(0, 0);
-        }
     }
     skip_titles(state, delta, rows);
     Vec::new()
@@ -322,12 +219,6 @@ fn overlay_move(state: &mut AppState, delta: isize) -> Vec<Effect> {
 
 fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
     match state.overlays.top() {
-        Some(Overlay::Inspect) => {
-            if let Some(surface) = state.overlays.top_surface_mut() {
-                surface.move_inspect_tab(delta);
-            }
-            Vec::new()
-        }
         Some(Overlay::Settings) => {
             let setting = state
                 .overlays
@@ -355,39 +246,6 @@ fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
         }
         _ => Vec::new(),
     }
-}
-
-fn aclp_tested(
-    state: &mut AppState,
-    name: &str,
-    result: Result<plasma_protocol::AclpProbe, String>,
-) -> Vec<Effect> {
-    let text = match result {
-        Ok(p) => {
-            let mut lines = vec![format!(
-                "{name}: handshake {}",
-                p.handshake
-                    .map_or_else(|| format!("ok, {} ms", p.ms), |e| format!("failed: {e}"))
-            )];
-            lines.push(match p.discovery {
-                None => format!(
-                    "discovery ok{}",
-                    p.name.map_or(String::new(), |n| format!(" ({n})"))
-                ),
-                Some(e) => format!("no discovery document ({e})"),
-            });
-            if !p.missing.is_empty() {
-                lines.push(format!(
-                    "the server does not list: {}",
-                    p.missing.join(", ")
-                ));
-            }
-            lines.join("\n")
-        }
-        Err(e) => format!("{name}: {e}"),
-    };
-    tell(state, &text);
-    Vec::new()
 }
 
 fn mcp_imported(state: &mut AppState, done: Vec<plasma_protocol::McpImported>) -> Vec<Effect> {
@@ -422,17 +280,6 @@ fn mcp_saved(state: &mut AppState, name: &str, edit: bool) -> Vec<Effect> {
     }
     state.catalog.mcp.begin();
     vec![Effect::FetchMcp]
-}
-
-fn aclp_added(state: &mut AppState, name: &str) -> Vec<Effect> {
-    state.overlays.close(Overlay::Form);
-    state.manage.form = None;
-    tell(state, &format!("added {name}"));
-    if let Some(surface) = state.overlays.surface_mut(Overlay::Aclp) {
-        surface.begin();
-    }
-    state.catalog.aclp.begin();
-    vec![Effect::FetchAclp]
 }
 
 /// Store a theme choice; the runtime applies it with the save.
@@ -621,32 +468,12 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             state.catalog.commands.begin();
             effects.push(Effect::FetchCommands);
         }
-        Overlay::Inspect => {
-            state.inspect_context = None;
-            state.inspect_tools = None;
-            if let Some(session_id) = state.active_session.clone() {
-                effects.push(Effect::FetchInspectContext {
-                    session_id: session_id.clone(),
-                });
-                effects.push(Effect::FetchInspectTools { session_id });
-            }
-            state.catalog.mcp.begin();
-            effects.push(Effect::FetchMcp);
-        }
         Overlay::Mcp => {
             state.catalog.mcp.begin();
             if let Some(surface) = state.overlays.surface_mut(overlay) {
                 surface.begin();
             }
             effects.push(Effect::FetchMcp);
-            effects.push(Effect::FetchMcpCandidates);
-        }
-        Overlay::Aclp => {
-            state.catalog.aclp.begin();
-            if let Some(surface) = state.overlays.surface_mut(overlay) {
-                surface.begin();
-            }
-            effects.push(Effect::FetchAclp);
             effects.push(Effect::FetchMcpCandidates);
         }
         Overlay::Connect => {
@@ -686,7 +513,6 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
         return Vec::new();
     };
     match kind {
-        Overlay::Inspect => Vec::new(),
         Overlay::Sessions if row.missing => {
             state.set_notice(Notice::error(
                 "that session's directory no longer exists; /cd to another directory first"
@@ -750,21 +576,6 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
                 }]
             }
         },
-        Overlay::Aclp if row.id == "@endurance" => {
-            tell(state, "connecting Endurance");
-            vec![Effect::AddAclp {
-                save: crate::manage::AclpSave {
-                    name: "endurance".to_owned(),
-                    url: String::new(),
-                    events: Vec::new(),
-                    delivery: String::new(),
-                    token: None,
-                    global: true,
-                    preset: Some("endurance".to_owned()),
-                },
-            }]
-        }
-        Overlay::Aclp if row.id.starts_with('@') => crate::manage::open_aclp(state),
         Overlay::Mcp => {
             let Some(server) = state
                 .catalog
@@ -789,26 +600,6 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
                 ),
             );
             vec![Effect::ToggleMcp { name, connect }]
-        }
-        Overlay::Aclp => {
-            let Some(server) = state
-                .catalog
-                .aclp
-                .items
-                .iter()
-                .find(|server| server.name == row.id)
-            else {
-                return Vec::new();
-            };
-            let name = server.name.clone();
-            let head = format!(
-                "{name}: {} {} {}",
-                server.state,
-                server.delivery,
-                server.events.join(", ")
-            );
-            crate::slash::aclp_recent(state, Some(&name), &head);
-            Vec::new()
         }
         Overlay::Connect => {
             state.overlays.pop();

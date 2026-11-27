@@ -292,14 +292,6 @@ impl Translator {
                 e.kind.as_str(),
                 json!({ "sessionID": sid, "name": d["name"], "turnID": d["turn_id"] }),
             )],
-            kind::HOOK_DECISION => view::hook_message(e)
-                .map(|m| {
-                    vec![(
-                        "session.hook.decided",
-                        json!({ "sessionID": sid, "message": m }),
-                    )]
-                })
-                .unwrap_or_default(),
             kind::SESSION_UPDATED if d["model"].is_string() => {
                 vec![("session.model.updated", json!({ "sessionID": sid }))]
             }
@@ -406,24 +398,6 @@ impl Translator {
     }
 
     fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Out> {
-        if k == plasma_kernel::PROMPT_SUGGESTED {
-            return vec![Out {
-                seq: None,
-                event: envelope(&unique("live"), k, now(), d.clone(), None),
-            }];
-        }
-        if k == kind::HOOK_SKIPPED {
-            let data = json!({
-                "sessionID": sid,
-                "method": d.get("method"),
-                "actor": d.get("actor"),
-                "reason": d.get("reason"),
-            });
-            return vec![Out {
-                seq: None,
-                event: envelope(&unique("live"), "session.hook.skipped", now(), data, None),
-            }];
-        }
         if k == kind::MCP_FAILED {
             let data = json!({
                 "sessionID": sid,

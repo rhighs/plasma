@@ -172,11 +172,6 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
     all.extend(
         evs.iter()
             .rev()
-            .filter_map(|e| Some((e.created, hook_message(e)?))),
-    );
-    all.extend(
-        evs.iter()
-            .rev()
             .filter(|e| e.kind == kind::STEP_FAILED)
             .filter(|e| e.data.get("message_id").and_then(Value::as_str).is_none())
             .map(|e| (e.created, turn_failure(e))),
@@ -197,47 +192,6 @@ fn turn_failure(e: &Event) -> Value {
         "description": "turn failed",
         "metadata": { "source": "turn-failed" },
     })
-}
-
-/// A decision a configured ACLP endpoint made, as a synthetic message. Native
-/// policies and no-ops are not shown.
-pub fn hook_message(e: &Event) -> Option<Value> {
-    if e.kind != kind::HOOK_DECISION || e.data.get("source").and_then(Value::as_str) != Some("aclp")
-    {
-        return None;
-    }
-    let d = &e.data;
-    let o = d.get("outcome")?;
-    let actor = d.get("actor").and_then(Value::as_str).unwrap_or("aclp");
-    let what = match o.get("type").and_then(Value::as_str)? {
-        "deny" => format!(
-            "denied {}: {}",
-            d.get("method").and_then(Value::as_str).unwrap_or(""),
-            o.get("reason").and_then(Value::as_str).unwrap_or("")
-        ),
-        "allow" => "allowed the permission".to_owned(),
-        "rewrite" => "rewrote the tool arguments".to_owned(),
-        "context" => format!(
-            "injected {} bytes of context",
-            o.get("bytes").and_then(Value::as_u64).unwrap_or(0)
-        ),
-        _ => return None,
-    };
-    Some(json!({
-        "type": "synthetic",
-        "id": format!("msg_aclp_{}", e.id),
-        "time": { "created": e.created },
-        "text": format!("aclp {actor}: {what}"),
-        "description": "aclp",
-        "metadata": {
-            "source": "aclp",
-            "actor": actor,
-            "method": d.get("method"),
-            "revision": d.get("revision"),
-            "subject": d.get("subject"),
-            "outcome": o,
-        },
-    }))
 }
 
 pub fn message_id(m: &Message) -> &str {

@@ -12,9 +12,9 @@ use crate::session::Sessions;
 use crate::tasks::{TaskState, is_resumed_attachment};
 use crate::transcript::{Block, Emission, Shape, Transcript};
 use plasma_protocol::{
-    AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
-    FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply,
-    PermissionRequest, SkillInfo,
+    AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption, FormValue,
+    IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply, PermissionRequest,
+    SkillInfo,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -1124,7 +1124,6 @@ pub enum CatalogPart {
     Commands,
     Skills,
     Mcp,
-    Aclp,
     Integrations,
 }
 
@@ -1136,7 +1135,6 @@ impl CatalogPart {
             Self::Models => crate::overlay::Overlay::Models,
             Self::Skills => crate::overlay::Overlay::Skills,
             Self::Mcp => crate::overlay::Overlay::Mcp,
-            Self::Aclp => crate::overlay::Overlay::Aclp,
             Self::Integrations => crate::overlay::Overlay::Connect,
             Self::Commands | Self::Agents => crate::overlay::Overlay::Palette,
         }
@@ -1151,7 +1149,6 @@ pub struct Catalog {
     pub commands: Loaded<CommandInfo>,
     pub skills: Loaded<SkillInfo>,
     pub mcp: Loaded<McpServer>,
-    pub aclp: Loaded<AclpInfo>,
     pub integrations: Loaded<IntegrationInfo>,
     pub files: FileMatches,
 }
@@ -1179,13 +1176,9 @@ pub struct AppState {
     /// `/home` asked for the home; a fresh launch shows the plain new session.
     pub home_on: bool,
     pub home_sel: Option<crate::home::Selected>,
-    pub suggestion_turn: Option<(String, u64)>,
-    pub suggestion: Option<String>,
     pub transcript: Transcript,
     pub composer: Composer,
     pub catalog: Catalog,
-    pub inspect_context: Option<(String, Result<plasma_protocol::ContextBreakdown, String>)>,
-    pub inspect_tools: Option<(String, Result<plasma_protocol::ToolsInfo, String>)>,
     /// `[skills]` as the server runs it, once `/settings` has read it.
     pub skill_settings: Option<plasma_protocol::SkillSettings>,
     pub overlays: Overlays,
@@ -1240,7 +1233,7 @@ pub struct AppState {
     /// An OAuth attempt waiting for the code the provider showed;
     /// `/connect <integration> <code>` finishes it until it expires.
     pub oauth: Option<OAuthCode>,
-    /// The `/mcp` and `/aclp` forms, the delete question and the import picks.
+    /// The `/mcp` forms, the delete question and the import picks.
     pub manage: crate::manage::Manage,
     /// A stop of subagents that waits for the next key: `y` confirms.
     pub stop_ask: Option<StopAsk>,
@@ -1459,31 +1452,6 @@ impl AppState {
         } else {
             self.transcript.blocks(session_id, visible)
         }
-    }
-
-    /// Accepted inputs stay here until a receipt names the consuming step.
-    pub fn prompt_suggestion(&self) -> Option<&str> {
-        let (_, revision) = self.suggestion_turn.as_ref()?;
-        let sid = self.active_session()?;
-        let text = self.suggestion.as_deref()?;
-        if *revision != self.composer.revision()
-            || self.sessions.is_running(sid)
-            || !self.composer.draft().is_empty()
-            || self.composer.mode() != crate::composer::Mode::Prompt
-            || !self.overlays.is_empty()
-            || self.queued.values().any(|entry| entry.session_id == sid)
-            || self.composer.pending().any(|entry| entry.session_id == sid)
-        {
-            return None;
-        }
-        let scope = self.request_scope();
-        (self.requests.permission_in(&scope).is_none() && self.requests.form_in(&scope).is_none())
-            .then_some(text)
-    }
-
-    pub(crate) fn clear_suggestion(&mut self) {
-        self.suggestion_turn = None;
-        self.suggestion = None;
     }
 
     /// Local feedback before the server reports an executing turn. It does not

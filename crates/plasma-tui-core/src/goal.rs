@@ -1,8 +1,8 @@
 //! The `/goal` command.
 //!
-//! A goal lives under the session metadata key `goal` as
-//! `{ text, status, acceptance?, evidence? }`. This crate only edits it; the
-//! kernel starts, continues and ends the work when the metadata changes.
+//! A goal lives under the session metadata key `goal` as `{ text, status }`.
+//! This crate only edits it; the kernel starts, continues and ends the work
+//! when the metadata changes.
 
 use serde_json::{Map, Value, json};
 
@@ -107,18 +107,6 @@ pub fn summary(metadata: Option<&Value>) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let mut notes = Vec::new();
-    let criteria: Vec<&str> = goal
-        .get("acceptance")
-        .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    if !criteria.is_empty() {
-        let met = criteria
-            .iter()
-            .filter(|criterion| criterion_met(goal, criterion))
-            .count();
-        notes.push(format!("{met}/{} criteria met", criteria.len()));
-    }
     let used = goal
         .get("loop")
         .and_then(|l| l.get("n"))
@@ -160,17 +148,9 @@ pub fn new_goal(text: &str) -> Value {
     json!({ "text": text, "status": "active" })
 }
 
-/// The existing goal with another status, keeping its criteria and evidence.
+/// The existing goal with another status.
 pub fn with_status(metadata: Option<&Value>, status: &str) -> Option<Value> {
     let mut goal = goal(metadata)?.clone();
     goal.insert("status".to_string(), Value::String(status.to_string()));
     Some(Value::Object(goal))
-}
-
-fn criterion_met(goal: &Map<String, Value>, criterion: &str) -> bool {
-    goal.get("evidence")
-        .and_then(|evidence| evidence.get(criterion))
-        .and_then(|entry| entry.get("status"))
-        .and_then(Value::as_str)
-        == Some("met")
 }

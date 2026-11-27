@@ -22,8 +22,7 @@ use crate::sanitise::sanitise;
 use crate::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
-    AppState, Block, BlockId, BlockKind, HookEffect, HookNote, TaskState, ToolCall, ToolRunBlock,
-    ToolStatus,
+    AppState, Block, BlockId, BlockKind, TaskState, ToolCall, ToolRunBlock, ToolStatus,
 };
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -757,7 +756,6 @@ impl Renderer {
                     block.kind,
                     BlockKind::ToolRun(_)
                         | BlockKind::TaskNote { .. }
-                        | BlockKind::Hook(_)
                         | BlockKind::Injection { .. }
                         | BlockKind::Skill { .. }
                 )
@@ -791,7 +789,6 @@ impl Renderer {
                         }
                     }
                     BlockKind::TaskNote { .. } => self.render_task_note(block, inner),
-                    BlockKind::Hook(note) => self.render_hook(&block.id, note, inner),
                     BlockKind::Injection { .. } => self.render_injection(block, inner),
                     BlockKind::Skill { .. } => self.render_skill(block, inner),
                     _ => (self.render_block(block, now, inner), Vec::new()),
@@ -1027,7 +1024,6 @@ impl Renderer {
                 }
                 lines
             }
-            BlockKind::Hook(note) => self.render_hook(&block.id, note, width).0,
             BlockKind::Injection { .. } => self.render_injection(block, width).0,
             BlockKind::Skill { .. } => self.render_skill(block, width).0,
             BlockKind::TaskNote { .. } => self.render_task_note(block, width).0,
@@ -1119,124 +1115,6 @@ impl Renderer {
         }
         let targets = vec![(0..lines.len(), Fold::Item(id.clone()))];
         (lines, targets)
-    }
-
-    /// An ACLP server's decision, as a strip naming it `aclp(<server>)`; what it
-    /// injected or changed is bounded so a long context never swamps the
-    /// conversation.
-    fn render_hook(
-        &self,
-        id: &BlockId,
-        note: &HookNote,
-        width: u16,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
-        let theme = self.theme;
-        let inner = width.saturating_sub(INDENT + 2);
-        let plural = |n: usize| if n == 1 { "" } else { "s" };
-        let (tone, head) = match &note.effect {
-            HookEffect::Deny { reason } => (
-                TextRole::Failed,
-                format!("denied {}: {reason}", note.method),
-            ),
-            HookEffect::Allow => (TextRole::Dim, format!("allowed {}", note.method)),
-            HookEffect::Rewrite { tool, .. } => (
-                TextRole::Dim,
-                format!(
-                    "rewrote {} arguments",
-                    tool.as_deref().unwrap_or("the tool")
-                ),
-            ),
-            HookEffect::Context { lines, bytes, .. } => (
-                TextRole::Injection,
-                format!(
-                    "injected {} line{} ({bytes} bytes) at {}",
-                    lines.len(),
-                    plural(lines.len()),
-                    note.method
-                ),
-            ),
-            HookEffect::Failed { reason, count } => (
-                TextRole::Faint,
-                format!(
-                    "{count} failed deliver{} at {}: {reason}",
-                    if *count == 1 { "y" } else { "ies" },
-                    note.method
-                ),
-            ),
-        };
-        let mut body: Vec<Line<'static>> = Vec::new();
-        let note_row =
-            |text: &str| Line::from(Span::styled(text.to_owned(), theme.style(TextRole::Faint)));
-        match &note.effect {
-            HookEffect::Context { lines, .. } if lines.is_empty() => {
-                body.push(note_row("the server returned no context"));
-            }
-            HookEffect::Context { lines, .. } => {
-                for text in lines {
-                    body.extend(wrap_text(text, inner, theme.style(TextRole::Dim)));
-                }
-            }
-            HookEffect::Rewrite { before, after, .. } => {
-                if let Some(before) = before {
-                    body.extend(wrap_text(
-                        &format!("- {before}"),
-                        inner,
-                        theme.style(TextRole::DiffRemoved),
-                    ));
-                }
-                body.extend(wrap_text(
-                    &format!("+ {after}"),
-                    inner,
-                    theme.style(TextRole::DiffAdded),
-                ));
-            }
-            HookEffect::Deny { reason } => {
-                body.extend(wrap_text(reason, inner, theme.style(TextRole::Failed)));
-            }
-            HookEffect::Failed { reason, .. } => {
-                body.extend(wrap_text(reason, inner, theme.style(TextRole::Dim)));
-            }
-            HookEffect::Allow => body.push(note_row("the request continued unchanged")),
-        }
-        if cap_rows(&mut body, HOOK_BODY_ROWS, theme)
-            && let Some(mut last) = body.pop()
-        {
-            last.spans.push(Span::styled(
-                "; /aclp recent prints the latest 12 loaded decisions whole",
-                theme.style(TextRole::Faint),
-            ));
-            body.extend(wrap_spans(&last.spans, inner));
-        }
-        if matches!(
-            &note.effect,
-            HookEffect::Context {
-                truncated: true,
-                ..
-            }
-        ) {
-            body.extend(wrap_text(
-                &format!(
-                    "{} the kernel cut the rest (16 KiB, 64 items); never sent to the model",
-                    theme.ellipsis()
-                ),
-                inner,
-                theme.style(TextRole::Faint),
-            ));
-        }
-        let head = vec![
-            Span::styled(
-                format!("{} ", theme.flow()),
-                theme.style(TextRole::Injection),
-            ),
-            Span::styled(
-                format!("aclp({}) ", sanitise(&note.actor)),
-                theme
-                    .style(TextRole::Injection)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(one_line(&head), theme.style(tone)),
-        ];
-        self.render_strip(id, head, body, width)
     }
 
     /// Text plasma added on its own, as a strip; the text itself once opened.
@@ -1668,8 +1546,6 @@ const GUTTER: u16 = 1;
 /// two-cell mark such as the prompt's or a tool row's.
 const INDENT: u16 = 2;
 
-/// Rows of injected text or rewritten arguments an ACLP line shows.
-const HOOK_BODY_ROWS: usize = 6;
 /// Rows a call's key argument, such as a long command, may wrap over.
 const CALL_LINES: usize = 3;
 /// Calls a run lists one per row before the rest fold into `+N more`.

@@ -205,22 +205,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         "browse skills; enter starts its /name in the draft",
     ),
     client(
-        "inspect",
-        Group::Tools,
-        "",
-        "inspect session usage, context and integrations",
-    ),
-    client(
         "mcp",
         Group::Tools,
         "[add|import|remove|login|logout <name>]",
         "MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out",
-    ),
-    client(
-        "aclp",
-        Group::Tools,
-        "[add|remove <name>|enable|disable|test <name>|recent]",
-        "ACLP servers: a adds, d deletes, t tests, e toggles, enter shows what one did this session",
     ),
     client(
         "connect",

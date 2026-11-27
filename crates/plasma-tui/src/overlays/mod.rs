@@ -8,7 +8,6 @@ pub mod agents;
 pub mod answer;
 pub mod form;
 pub mod help;
-mod inspect;
 pub mod manage;
 pub mod models;
 pub mod permission;
@@ -49,15 +48,6 @@ pub fn view_in(
     theme: Theme,
 ) -> Option<OverlayView> {
     let surface = state.overlays.top_surface()?;
-    if surface.kind() == plasma_tui_core::Overlay::Inspect {
-        return Some(inspect::view(
-            state,
-            surface.inspect_tab(),
-            width,
-            rows,
-            theme,
-        ));
-    }
     let mut lines = match surface_rows(state, surface) {
         Rows::Loading => status("loading", TextRole::Faint, width, theme),
         Rows::Error(error) => status(&format!("error: {error}"), TextRole::Failed, width, theme),
@@ -81,10 +71,8 @@ pub fn view_in(
                 plasma_tui_core::Overlay::Goal => {
                     answer::lines(&items, surface.selected(), width, theme)
                 }
-                plasma_tui_core::Overlay::Inspect
-                | plasma_tui_core::Overlay::Skills
+                plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
-                | plasma_tui_core::Overlay::Aclp
                 | plasma_tui_core::Overlay::Connect => {
                     models::lines(visible, selected, width, theme)
                 }
@@ -125,7 +113,6 @@ pub fn view_in(
         plasma_tui_core::Overlay::Form => match state.manage.form.as_ref().map(|f| f.kind) {
             Some(plasma_tui_core::manage::Kind::McpAdd) => "add mcp server".to_string(),
             Some(plasma_tui_core::manage::Kind::McpEdit) => "edit mcp server".to_string(),
-            Some(plasma_tui_core::manage::Kind::AclpAdd) => "add aclp server".to_string(),
             None => "server".to_string(),
         },
         kind => kind.title().to_string(),
@@ -157,13 +144,12 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Help => Some("use"),
         Overlay::Skills => Some("insert"),
         Overlay::Mcp => Some("connect or disconnect"),
-        Overlay::Aclp => Some("details"),
         Overlay::Form => Some("next or confirm"),
         Overlay::Import => Some("import"),
         Overlay::Connect => Some("connect"),
         Overlay::Effort => Some("set effort"),
         Overlay::Settings => Some("change"),
-        Overlay::Inspect | Overlay::Goal => None,
+        Overlay::Goal => None,
     };
     let mut parts: Vec<String> = Vec::new();
     if let Some(accept) = accept {
@@ -179,7 +165,6 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         parts.push(format!("{}{} move", theme.up(), theme.down()));
         let keys = match kind {
             Overlay::Mcp => Some("a add, e edit, d delete, i import, l login, x logout, r reload"),
-            Overlay::Aclp => Some("a add, d delete, t test, e toggle, r reload"),
             Overlay::Questions => Some("d dismiss"),
             Overlay::Settings => Some("type to filter"),
             Overlay::Form => Some("type to fill, space changes a choice"),

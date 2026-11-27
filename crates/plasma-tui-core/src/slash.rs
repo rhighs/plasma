@@ -103,9 +103,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         }
         "models" => models(state, arguments),
         "skills" => open_filtered(state, Overlay::Skills, arguments),
-        "inspect" => push_overlay(state, Overlay::Inspect),
         "mcp" => mcp(state, arguments),
-        "aclp" => aclp(state, arguments),
         "connect" => connect(state, arguments),
         "diff" => session(state, "diff")
             .map(|session_id| vec![Effect::FetchDiff { session_id }])
@@ -290,14 +288,6 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
             ("remove", ""),
             ("login", ""),
             ("logout", ""),
-        ]),
-        "aclp" => fixed(&[
-            ("add", ""),
-            ("remove", ""),
-            ("enable", ""),
-            ("disable", ""),
-            ("test", ""),
-            ("recent", ""),
         ]),
         _ => Vec::new(),
     }
@@ -599,127 +589,4 @@ fn mcp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             Vec::new()
         }
     }
-}
-
-fn aclp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    let (verb, name) = arguments
-        .split_once(char::is_whitespace)
-        .map_or((arguments, ""), |(v, n)| (v, n.trim()));
-    match (verb, name) {
-        ("", "") => push_overlay(state, Overlay::Aclp),
-        ("add", "") => crate::manage::open_aclp(state),
-        ("remove", n) if !n.is_empty() => {
-            tell(state, &format!("removing {n}"));
-            vec![Effect::RemoveAclp {
-                name: n.to_string(),
-            }]
-        }
-        ("recent", "") => {
-            aclp_recent(state, None, "");
-            Vec::new()
-        }
-        ("enable" | "disable", n) if !n.is_empty() => {
-            let enabled = verb == "enable";
-            tell(
-                state,
-                &format!("{} {n}", if enabled { "enabling" } else { "disabling" }),
-            );
-            vec![Effect::SetAclp {
-                name: n.to_string(),
-                enabled,
-            }]
-        }
-        ("test", n) if !n.is_empty() => {
-            tell(state, &format!("testing {n}"));
-            vec![Effect::TestAclp {
-                name: n.to_string(),
-            }]
-        }
-        _ => {
-            warn(
-                state,
-                "usage: /aclp [add|remove <name>|enable <name>|disable <name>|test <name>|recent]",
-            );
-            Vec::new()
-        }
-    }
-}
-
-/// The newest decisions of this session, of one server or of all, under
-/// `head` when it is not empty.
-pub(crate) fn aclp_recent(state: &mut AppState, only: Option<&str>, head: &str) {
-    let notes: Vec<_> = state
-        .active_session
-        .as_deref()
-        .map(|sid| state.transcript.hooks(sid))
-        .unwrap_or_default()
-        .into_iter()
-        .rev()
-        .filter(|note| only.is_none_or(|n| note.actor == n))
-        .collect();
-    let lines: Vec<String> = notes.iter().take(12).map(|note| hook_line(note)).collect();
-    let skipped = notes.len().saturating_sub(12);
-    let older = state
-        .active_session
-        .as_deref()
-        .is_some_and(|sid| state.transcript.truncated(sid));
-    let body = match (lines.is_empty(), older) {
-        (true, false) => "no ACLP decisions in this session".to_string(),
-        (true, true) => "no ACLP decisions in the loaded messages; older messages are not loaded, scroll up to load them".to_string(),
-        (false, false) => lines.join("\n"),
-        (false, true) => format!(
-            "{}\nolder messages are not loaded; scroll up to load them",
-            lines.join("\n")
-        ),
-    };
-    let body = if skipped > 0 {
-        format!("{body}\n{skipped} older loaded decisions not shown (latest 12 only)")
-    } else {
-        body
-    };
-    let text = if head.is_empty() {
-        body
-    } else {
-        format!("{head}\n{body}")
-    };
-    match state.active_session.clone() {
-        Some(sid) => {
-            let now = state.connection.now();
-            state.transcript.append_notice(&sid, now, &text);
-        }
-        None => tell(state, &text),
-    }
-}
-
-/// One line per decision, for `/aclp recent`; the transcript shows the body.
-pub(crate) fn hook_line(note: &crate::transcript::HookNote) -> String {
-    use crate::transcript::HookEffect;
-    let what = match &note.effect {
-        HookEffect::Deny { reason } => format!("denied {}: {reason}", note.method),
-        HookEffect::Allow => format!("allowed {}", note.method),
-        HookEffect::Rewrite { tool, .. } => format!(
-            "rewrote {} arguments",
-            tool.as_deref().unwrap_or("the tool")
-        ),
-        HookEffect::Context {
-            lines,
-            bytes,
-            truncated,
-        } => format!(
-            "injected {} line{} ({bytes} bytes) at {}: {}{}",
-            lines.len(),
-            if lines.len() == 1 { "" } else { "s" },
-            note.method,
-            lines.join(" / "),
-            if *truncated {
-                " [the kernel cut the rest; it was never sent]"
-            } else {
-                ""
-            }
-        ),
-        HookEffect::Failed { reason, count } => {
-            format!("{count} failed deliveries at {}: {reason}", note.method)
-        }
-    };
-    format!("{}: {what}", note.actor)
 }

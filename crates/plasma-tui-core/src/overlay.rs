@@ -31,7 +31,6 @@ pub enum RowState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Overlay {
     Sessions,
-    Inspect,
     Models,
     Help,
     Agents,
@@ -39,8 +38,7 @@ pub enum Overlay {
     Palette,
     Skills,
     Mcp,
-    Aclp,
-    /// The form `/mcp` and `/aclp` open to add or edit a server.
+    /// The form `/mcp` opens to add or edit a server.
     Form,
     /// The servers other harnesses configure, to import.
     Import,
@@ -57,7 +55,6 @@ impl Overlay {
     pub fn title(self) -> &'static str {
         match self {
             Self::Sessions => "sessions",
-            Self::Inspect => "inspect",
             Self::Models => "models",
             Self::Help => "help",
             Self::Agents => "tasks",
@@ -65,7 +62,6 @@ impl Overlay {
             Self::Palette => "commands",
             Self::Skills => "skills",
             Self::Mcp => "mcp servers",
-            Self::Aclp => "aclp servers",
             Self::Form => "server",
             Self::Import => "import mcp servers",
             Self::Connect => "integrations",
@@ -84,7 +80,6 @@ impl Overlay {
     pub fn empty_message(self) -> &'static str {
         match self {
             Self::Sessions => "no sessions",
-            Self::Inspect => "no inspection data",
             Self::Models => "no models",
             Self::Help => "no help",
             Self::Agents => "no child sessions",
@@ -92,7 +87,6 @@ impl Overlay {
             Self::Palette => "no commands",
             Self::Skills => "no skills installed",
             Self::Mcp => "no mcp servers; a adds one, i imports from Codex or opencode",
-            Self::Aclp => "no aclp servers; a adds one",
             Self::Form => "no form",
             Self::Import => "no servers found in Codex, opencode or Endurance",
             Self::Connect => "no integrations",
@@ -108,7 +102,6 @@ impl Overlay {
     pub fn no_match_message(self) -> &'static str {
         match self {
             Self::Sessions => "no matching sessions",
-            Self::Inspect => "no matching inspection data",
             Self::Models => "no matching models",
             Self::Help => "no matching help",
             Self::Agents => "no matching agents",
@@ -116,7 +109,6 @@ impl Overlay {
             Self::Palette => "no matching commands",
             Self::Skills => "no matching skills",
             Self::Mcp => "no matching mcp servers",
-            Self::Aclp => "no matching aclp servers",
             Self::Form => "no matching fields",
             Self::Import => "no matching servers",
             Self::Connect => "no matching integrations",
@@ -230,8 +222,6 @@ impl Rows {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Surface {
     kind: Overlay,
-    inspect_tab: usize,
-    inspect_item_offset: usize,
     filter: String,
     selected: usize,
     loading: bool,
@@ -242,34 +232,11 @@ impl Surface {
     fn new(kind: Overlay) -> Self {
         Self {
             kind,
-            inspect_tab: 0,
-            inspect_item_offset: 0,
             filter: String::new(),
             selected: 0,
             loading: false,
             error: None,
         }
-    }
-
-    pub fn inspect_tab(&self) -> usize {
-        self.inspect_tab
-    }
-
-    pub fn move_inspect_tab(&mut self, delta: isize) {
-        self.inspect_tab = (self.inspect_tab as isize + delta).rem_euclid(4) as usize;
-        self.selected = 0;
-        self.inspect_item_offset = 0;
-    }
-
-    pub fn inspect_item_offset(&self) -> usize {
-        self.inspect_item_offset
-    }
-
-    pub fn scroll_inspect_items(&mut self, delta: isize, items: usize) {
-        self.inspect_item_offset = self
-            .inspect_item_offset
-            .saturating_add_signed(delta)
-            .min(items.saturating_sub(1));
     }
 
     pub fn kind(&self) -> Overlay {
@@ -442,7 +409,6 @@ impl Overlays {
 pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     let needle = filter.trim().to_ascii_lowercase();
     let mut items = match overlay {
-        Overlay::Inspect => Vec::new(),
         Overlay::Sessions => session_tree(state, &needle),
         Overlay::Models => model_rows(state),
         Overlay::Agents => agent_rows(state),
@@ -451,7 +417,6 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Help => help_rows(state),
         Overlay::Skills => skill_rows(state),
         Overlay::Mcp => mcp_rows(state),
-        Overlay::Aclp => aclp_rows(state),
         Overlay::Form => form_rows(state),
         Overlay::Import => import_rows(state),
         Overlay::Connect => integration_rows(state),
@@ -998,64 +963,6 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
             }
             Row::new(server.name.clone(), server.name.clone())
                 .detail(parts.join(" · "))
-                .state(row_state)
-        })
-        .collect()
-}
-
-/// Every configured ACLP server, its state and what it did this session.
-pub fn aclp_rows(state: &AppState) -> Vec<Row> {
-    if state.catalog.aclp.items.is_empty() {
-        let mut rows = vec![
-            Row::new("@add", "add a server").detail("a: its URL; events are read from the server"),
-        ];
-        if state.manage.endurance() {
-            rows.push(
-                Row::new("@endurance", "connect Endurance")
-                    .detail("enter: sends session and tool events to Endurance"),
-            );
-        }
-        return rows;
-    }
-    state
-        .catalog
-        .aclp
-        .items
-        .iter()
-        .map(|server| {
-            let row_state = match server.state.as_str() {
-                "enabled" => RowState::Ready,
-                "untrusted" => RowState::Waiting,
-                _ => RowState::Idle,
-            };
-            let mut detail = format!(
-                "{} · {} · {}",
-                server.state,
-                server.delivery,
-                server.events.join(", ")
-            );
-            if let Some(s) = &server.stats {
-                let counts: Vec<String> = [
-                    (s.allows, "allowed"),
-                    (s.denies, "denied"),
-                    (s.contexts, "injected"),
-                    (s.rewrites, "rewritten"),
-                    (s.failures + s.timeouts, "failed"),
-                ]
-                .into_iter()
-                .filter(|(n, _)| *n > 0)
-                .map(|(n, w)| format!("{n} {w}"))
-                .collect();
-                if !counts.is_empty() {
-                    detail.push_str(&format!(" · {}", counts.join(", ")));
-                }
-                if let Some(ms) = s.last_ms {
-                    detail.push_str(&format!(" · last {ms} ms"));
-                }
-            }
-            detail.push_str(&format!(" · {}", server.url));
-            Row::new(server.name.clone(), server.name.clone())
-                .detail(detail)
                 .state(row_state)
         })
         .collect()

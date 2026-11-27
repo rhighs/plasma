@@ -16,8 +16,6 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `session.create` |
 | `session.active` |
 | `session.get` |
-| `session.contextBreakdown` |
-| `session.tools` |
 | `session.message.list` |
 | `session.prompt` |
 | `session.input.get` |
@@ -63,11 +61,6 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `integration.oauth.connect` |
 | `integration.oauth.status` |
 | `integration.oauth.complete` |
-| `aclp.server.list` |
-| `aclp.server.set` |
-| `aclp.server.test` |
-| `aclp.server.add` |
-| `aclp.server.remove` |
 | `mcp.list` |
 | `mcp.server.get` |
 | `mcp.server.set` |
@@ -85,7 +78,7 @@ counts match the test parser; operation IDs are internal, not network routes.
 | `skill.settings.set` |
 | `compaction.settings.set` |
 
-Kept: 77 of 79 operations.
+Kept: 70 of 72 operations.
 
 ## Deferred HTTP operations
 
@@ -94,7 +87,7 @@ Kept: 77 of 79 operations.
 | `integration.command.connect` |
 | `integration.command.status` |
 
-Deferred: 2 of 79 operations.
+Deferred: 2 of 72 operations.
 
 ## Kept events
 
@@ -111,15 +104,12 @@ Deferred: 2 of 79 operations.
 | `session.execution.interrupted` |
 | `session.execution.started` |
 | `session.execution.succeeded` |
-| `session.hook.decided` |
-| `session.hook.skipped` |
 | `session.idle` |
 | `session.input.updated` |
 | `session.inbox.cancelled` |
 | `session.inbox.delivered` |
 | `session.inbox.enqueued` |
 | `session.mcp.failed` |
-| `session.prompt.suggested` |
 | `session.reasoning.delta` |
 | `session.reasoning.ended` |
 | `session.reasoning.started` |
@@ -145,7 +135,7 @@ Deferred: 2 of 79 operations.
 | `skill.loading` |
 | `task.updated` |
 
-Kept: 44 events.
+Kept: 41 events.
 
 ## Deferred events
 
@@ -168,14 +158,12 @@ Kept: 44 events.
 | `models` |
 | `effort` |
 | `connect` |
-| `aclp` |
 | `mcp` |
-| `inspect` |
 | `review` |
 | `init` |
 | `skills` |
 
-Kept: 21 fixed commands.
+Kept: 19 fixed commands.
 
 ## Deferred TUI commands
 

@@ -32,11 +32,6 @@ pub enum Msg {
     /// The operator is quitting; freeze timers without reporting a lost stream.
     Shutdown,
 
-    RestoreDraft {
-        session_id: String,
-        revision: u64,
-        snapshot: crate::composer::Snapshot,
-    },
     /// Submit the current draft.
     SubmitPrompt,
     /// Move the home's selection; the first move lands on an end.
@@ -47,7 +42,6 @@ pub enum Msg {
     HomeOpen,
     /// Drop the home's selection.
     HomeClear,
-    AcceptPromptSuggestion,
     /// The server admitted one optimistic prompt.
     PromptAdmitted {
         client_id: String,
@@ -237,14 +231,9 @@ pub enum Msg {
     OverlayMove {
         delta: isize,
     },
-    InspectScroll {
-        delta: isize,
-    },
-    InspectRefresh,
     /// Activate the selected row of the top overlay.
     OverlayAccept,
-    /// `←` `→` in the top overlay: the `/inspect` tab or the selected
-    /// `/settings` value.
+    /// `←` `→` in the top overlay: the selected `/settings` value.
     OverlaySideways {
         delta: isize,
     },
@@ -276,10 +265,6 @@ pub enum Msg {
     SkillsLoaded(Vec<SkillInfo>),
     /// An `mcp.list` response.
     McpLoaded(Vec<McpServer>),
-    /// An `aclp.server.list` response.
-    AclpLoaded(Vec<plasma_protocol::AclpInfo>),
-    /// An ACLP server was enabled or disabled; reread the list.
-    AclpChanged,
     /// The `[skills]` settings the server runs with; `saved` after a change.
     SkillSettingsLoaded {
         settings: plasma_protocol::SkillSettings,
@@ -287,11 +272,6 @@ pub enum Msg {
     },
     /// `[compaction] at` as the server now runs it.
     CompactionAtSaved(u8),
-    /// An `aclp.server.test` answer, or why it failed.
-    AclpTested {
-        name: String,
-        result: Result<plasma_protocol::AclpProbe, String>,
-    },
     /// An `integration.list` response.
     IntegrationsLoaded(Vec<IntegrationInfo>),
     /// `session.update` succeeded; reread the session.
@@ -310,10 +290,6 @@ pub enum Msg {
     McpSaved {
         name: String,
         edit: bool,
-    },
-    /// `aclp.server.add` wrote the server and started it.
-    AclpAdded {
-        name: String,
     },
     /// An add, edit, remove or import the server refused, in one line.
     ManageFailed {
@@ -345,14 +321,6 @@ pub enum Msg {
     RetryFinished {
         session_id: String,
         result: Result<bool, String>,
-    },
-    InspectContextLoaded {
-        session_id: String,
-        result: Result<plasma_protocol::ContextBreakdown, String>,
-    },
-    InspectToolsLoaded {
-        session_id: String,
-        result: Result<plasma_protocol::ToolsInfo, String>,
     },
 }
 
@@ -480,7 +448,6 @@ pub enum Effect {
     SetSkillSettings(plasma_protocol::SkillSettingsPatch),
     SetCompactionAt(u8),
     FetchMcp,
-    FetchAclp,
     FetchMcpConfig {
         name: String,
     },
@@ -499,19 +466,6 @@ pub enum Effect {
     },
     ImportMcp {
         ids: Vec<String>,
-    },
-    AddAclp {
-        save: crate::manage::AclpSave,
-    },
-    RemoveAclp {
-        name: String,
-    },
-    SetAclp {
-        name: String,
-        enabled: bool,
-    },
-    TestAclp {
-        name: String,
     },
     FetchIntegrations,
     ToggleMcp {
@@ -549,23 +503,10 @@ pub enum Effect {
         integration: String,
         method: String,
     },
-    /// Read what the session's next request carries, for `/context`.
-    FetchContext {
-        session_id: String,
-    },
-    FetchInspectContext {
-        session_id: String,
-    },
-    /// Read the model-visible tools, for the Tools tab of `/inspect`.
-    FetchInspectTools {
-        session_id: String,
-    },
     /// Read the files the session changed, for `/diff`.
     FetchDiff {
         session_id: String,
     },
-    /// Read the server and MCP state, for `/status`.
-    FetchStatus,
     /// `session.move`: move the session to `directory`, which the server
     /// resolves against the session's directory.
     MoveSession {

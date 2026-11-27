@@ -20,48 +20,16 @@ fn field<'a>(g: &'a Goal, k: &str) -> &'a str {
     g.get(k).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn pending(g: &Goal) -> Vec<&str> {
-    g.get("acceptance")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|c| {
-            g.get("evidence")
-                .and_then(|e| e.get(*c)?.get("status")?.as_str())
-                != Some("met")
-        })
-        .collect()
-}
-
 fn start_text(g: &Goal) -> String {
-    let mut out = format!("Session goal: {}", field(g, "text"));
-    let todo = pending(g);
-    if !todo.is_empty() {
-        out.push_str("\n\nAcceptance criteria:");
-        for c in todo {
-            out.push_str("\n- ");
-            out.push_str(c);
-        }
-    }
-    out.push_str(&format!(
-        "\n\nWork toward it until it is achieved and verified. Then say so and end your reply with a line containing only {COMPLETE}."
-    ));
-    out
+    format!(
+        "Session goal: {}\n\nWork toward it until it is achieved and verified. Then say so and end your reply with a line containing only {COMPLETE}.",
+        field(g, "text")
+    )
 }
 
 fn continue_text(g: &Goal) -> String {
-    let todo = pending(g);
-    let left = if todo.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " Acceptance criteria still without met evidence: {}.",
-            todo.join("; ")
-        )
-    };
     format!(
-        "Continue working toward the session goal: {}.{left} If it is achieved and verified, say so and end your reply with a line containing only {COMPLETE}.",
+        "Continue working toward the session goal: {}. If it is achieved and verified, say so and end your reply with a line containing only {COMPLETE}.",
         field(g, "text")
     )
 }
@@ -92,7 +60,6 @@ fn why(reason: &str) -> &str {
     match reason {
         "interrupted" => "interrupted",
         "failed" => "the turn failed",
-        "denied" => "a hook denied the prompt",
         r => r,
     }
 }

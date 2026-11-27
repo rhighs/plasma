@@ -1,4 +1,4 @@
-//! The rows of the `/mcp` and `/aclp` add and edit form and of the import checklist.
+//! The rows of the `/mcp` add and edit form and of the import checklist.
 
 use crate::layout::clip_line;
 use crate::overlays::marker;

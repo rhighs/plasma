@@ -1,4 +1,4 @@
-//! What `/mcp` and `/aclp` open to change the config: the add and edit forms,
+//! What `/mcp` opens to change the config: the add and edit forms,
 //! the delete confirmation and the import checklist. Pure state; the server
 //! owns every file write, and a typed secret leaves only inside an effect.
 
@@ -36,22 +36,10 @@ pub struct McpSave {
     pub headers: Vec<(String, Option<Secret>)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AclpSave {
-    pub name: String,
-    pub url: String,
-    pub events: Vec<String>,
-    pub delivery: String,
-    pub token: Option<String>,
-    pub global: bool,
-    pub preset: Option<String>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     McpAdd,
     McpEdit,
-    AclpAdd,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -83,7 +71,6 @@ pub struct Form {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirm {
     Mcp(String),
-    Aclp(String),
     Dismiss(String),
 }
 
@@ -207,32 +194,6 @@ impl Form {
         }
     }
 
-    pub fn aclp() -> Self {
-        let mut token = field(
-            "token",
-            "token",
-            "an environment variable name or @file:PATH; blank for none",
-        );
-        token.secret = false;
-        Self {
-            kind: Kind::AclpAdd,
-            fields: vec![
-                field("name", "name", "letters, digits, - _ and ."),
-                field("url", "url", "https://host/events"),
-                choice("delivery", "delivery", &["request", "notification"]),
-                field(
-                    "events",
-                    "events",
-                    "comma list; blank reads them from the server",
-                ),
-                token,
-                choice("where", "where", WHERE),
-            ],
-            error: None,
-            busy: false,
-        }
-    }
-
     fn val(&self, key: &str) -> &str {
         self.fields
             .iter()
@@ -273,7 +234,6 @@ impl Form {
         match self.kind {
             Kind::McpAdd => format!("will write [mcp.{name}] to {at}"),
             Kind::McpEdit => format!("will update [mcp.{name}]"),
-            Kind::AclpAdd => format!("will write [[aclp]] {name} to {at}"),
         }
     }
 
@@ -376,37 +336,10 @@ impl Form {
             },
         })
     }
-
-    pub fn save_aclp(&self) -> Result<AclpSave, String> {
-        let (name, url) = (self.val("name"), self.val("url"));
-        if name.is_empty() || url.is_empty() {
-            return Err("name and url are required".into());
-        }
-        Ok(AclpSave {
-            name: name.to_owned(),
-            url: url.to_owned(),
-            events: self
-                .val("events")
-                .split(',')
-                .map(str::trim)
-                .filter(|e| !e.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            delivery: self.val("delivery").to_owned(),
-            token: Some(self.val("token").to_owned()).filter(|t| !t.is_empty()),
-            global: self.val("where") != "project",
-            preset: None,
-        })
-    }
 }
 
 pub(crate) fn open_mcp(state: &mut AppState, edit: Option<&McpConfig>) -> Vec<Effect> {
     state.manage.form = Some(Form::mcp(edit));
-    push_overlay(state, Overlay::Form)
-}
-
-pub(crate) fn open_aclp(state: &mut AppState) -> Vec<Effect> {
-    state.manage.form = Some(Form::aclp());
     push_overlay(state, Overlay::Form)
 }
 
@@ -441,10 +374,6 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
                 tell(state, &format!("removing {name}"));
                 vec![Effect::RemoveMcp { name }]
             }
-            Confirm::Aclp(name) => {
-                tell(state, &format!("removing {name}"));
-                vec![Effect::RemoveAclp { name }]
-            }
             Confirm::Dismiss(form_id) => {
                 crate::update::update(state, Msg::DismissQuestion { form_id })
             }
@@ -456,10 +385,6 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
         (Overlay::Mcp, 'r') => {
             state.catalog.mcp.begin();
             vec![Effect::FetchMcp]
-        }
-        (Overlay::Aclp, 'r') => {
-            state.catalog.aclp.begin();
-            vec![Effect::FetchAclp]
         }
         (Overlay::Mcp, 'e') => selected(state, overlay)
             .map(|name| vec![Effect::FetchMcpConfig { name }])
@@ -478,23 +403,6 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
             })
             .unwrap_or_default(),
         (Overlay::Questions, 'd') => dismiss(state, overlay),
-        (Overlay::Aclp, 'a') => open_aclp(state),
-        (Overlay::Aclp, 'd') => ask(state, overlay, Confirm::Aclp),
-        (Overlay::Aclp, 't') => selected(state, overlay)
-            .map(|name| {
-                tell(state, &format!("testing {name}"));
-                vec![Effect::TestAclp { name }]
-            })
-            .unwrap_or_default(),
-        (Overlay::Aclp, 'e' | ' ') => selected(state, overlay)
-            .and_then(|name| {
-                let server = state.catalog.aclp.items.iter().find(|s| s.name == name)?;
-                Some(vec![Effect::SetAclp {
-                    enabled: server.state == "disabled",
-                    name,
-                }])
-            })
-            .unwrap_or_default(),
         (Overlay::Import, ' ') => {
             if let Some(id) = selected(state, overlay)
                 && state.manage.cands.iter().any(|c| c.id == id && !c.skip)
@@ -573,7 +481,6 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
     }
     let effect = match form.kind {
         Kind::McpAdd | Kind::McpEdit => form.save_mcp().map(|s| Effect::SaveMcp { save: s }),
-        Kind::AclpAdd => form.save_aclp().map(|s| Effect::AddAclp { save: s }),
     };
     match effect {
         Ok(e) => {

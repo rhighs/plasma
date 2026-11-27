@@ -100,21 +100,6 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
                 json!({"message_id":format!("m{i}"),"usage":{"input":i,"output":3},"cost":0.25,"error":{"message":"stopped"}})));
         }
     }
-    for (i, outcome) in ["allow", "deny", "rewrite", "context", "ignored"]
-        .iter()
-        .enumerate()
-    {
-        events.push(event(
-            format!("hook{i}"),
-            "hook.decision",
-            json!({"source":"aclp","point":"prompt","outcome":{"type":outcome,"text":"hook text"}}),
-        ));
-        events.push(event(
-            format!("non-aclp{i}"),
-            "hook.decision",
-            json!({"source":"other","outcome":{"type":outcome}}),
-        ));
-    }
     for i in 0..3 {
         events.push(event(
             format!("failure{i}"),
@@ -173,12 +158,7 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
     store.append(events)?;
     let reader = store.reader()?;
     let expected = view::messages(&reader.messages("s")?.val, &reader.aggregate("s")?);
-    assert_eq!(expected.len(), 247);
-    let hooks: Vec<_> = expected
-        .iter()
-        .filter_map(|m| m["id"].as_str()?.strip_prefix("msg_aclp_"))
-        .collect();
-    assert_eq!(hooks, ["hook3", "hook2", "hook1", "hook0"]);
+    assert_eq!(expected.len(), 243);
     assert!(
         expected
             .iter()
@@ -221,7 +201,7 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
         assert!(page.data.is_empty());
         assert!(page.cursor.next.is_none());
     }
-    for cursor in ["unknown", "m0", "msg_aclp_hook4", "msg_aclp_non-aclp0"] {
+    for cursor in ["unknown", "m0"] {
         assert!(matches!(
             page(&local, "s", "desc", None, Some(cursor)).await,
             Err(plasma_protocol::Error::Rejected { status: 400, .. })

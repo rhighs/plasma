@@ -42,6 +42,17 @@ fn state(f: &mcpcfg::Found) -> &'static str {
     }
 }
 
+fn redact_url(url: &str) -> String {
+    let (rest, scheme) = url.split_once("://").map_or((url, ""), |(s, r)| (r, s));
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, h)| h);
+    if scheme.is_empty() {
+        rest.to_owned()
+    } else {
+        format!("{scheme}://{rest}")
+    }
+}
+
 async fn list(args: &[String]) -> Result<u8, String> {
     let json = match args {
         [] => false,
@@ -55,7 +66,7 @@ async fn list(args: &[String]) -> Result<u8, String> {
             .flatten()
             .map(|s| s.transport.label())
             .or_else(|| f.cfg.command.as_ref().map(|c| format!("stdio {c}")))
-            .or_else(|| f.cfg.url.as_deref().map(plasma_kernel::bindings::redact))
+            .or_else(|| f.cfg.url.as_deref().map(redact_url))
             .unwrap_or_default()
     };
     if json {

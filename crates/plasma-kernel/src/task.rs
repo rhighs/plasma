@@ -249,9 +249,7 @@ impl Kernel {
             return Err(Error::Agent("a shell task cannot be restarted".into()));
         }
         if t.kind == "resumed" {
-            return Err(Error::Agent(
-                "use session_resume to attach this session again".into(),
-            ));
+            return Err(Error::Agent("a resumed task cannot be restarted".into()));
         }
         if !t.done() {
             return Err(Error::Busy(t.session_id));

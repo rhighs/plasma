@@ -27,7 +27,6 @@ tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-th
 toml = { version = "1", default-features = false, features = ["display", "parse", "serde"] }
 
 [dev-dependencies]
-aclp = "0.1"
 tempfile = "3"
 tokio = { version = "1", features = ["net"] }
 

@@ -461,26 +461,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                 .or_default()
                 .insert((d.tool, d.pattern));
         }
-        "hook.decision" => {
-            if ev.data["source"].as_str() == Some("aclp")
-                && matches!(
-                    ev.data["outcome"]["type"].as_str(),
-                    Some("allow" | "deny" | "rewrite" | "context")
-                )
-            {
-                let rows = state.transcript.entry(sid.clone()).or_default();
-                if !rows.iter().any(|r| r.kind == "hook" && r.id == ev.id) {
-                    rows.push(TranscriptRow {
-                        kind: "hook",
-                        id: ev.id.clone(),
-                        rev: -ev.created,
-                        synthetic: 1,
-                        tie: -ev.aggregate_seq,
-                        public_id: format!("msg_aclp_{}", ev.id),
-                    });
-                }
-            }
-        }
         "step.failed" => {
             if ev.data["message_id"].is_null() && !is_truthy(&ev.data["aborted"]) {
                 let rows = state.transcript.entry(sid.clone()).or_default();

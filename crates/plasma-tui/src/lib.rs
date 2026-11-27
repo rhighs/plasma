@@ -6,7 +6,6 @@ mod cards;
 pub mod composer;
 pub mod config;
 pub mod diff;
-mod drafts;
 pub mod highlight;
 pub mod home;
 mod internals;
