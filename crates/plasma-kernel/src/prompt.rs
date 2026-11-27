@@ -26,7 +26,8 @@ You are Plasma, a coding agent working in the user's terminal. Complete the user
 - Never commit or push unless asked.
 
 # Output
-- Lead with the result; no preamble.
+- Lead with the result; no preamble. Use plain everyday words, not jargon.
+- Routine replies: at most 3 short sentences—what works and what's left. Skip file/test lists unless needed or asked. No repeated recap.
 - In design, recommend the simplest complete option and name what it removes. Ask only about decisions the user needs to make.
 
 Project instructions below override these defaults.";
@@ -40,7 +41,6 @@ pub struct Env {
     /// `SYSTEM.md` text that replaces the built-in prompt.
     pub base: Option<(PathBuf, String)>,
     pub instructions: Vec<(PathBuf, String)>,
-    pub wording: crate::wording::Wording,
 }
 
 impl Env {
@@ -57,7 +57,6 @@ impl Env {
             resolved.as_deref(),
             checkout.as_ref().map(|c| c.root),
         );
-        let wording = crate::wording::Wording::load(&layers)?;
         Ok(Self {
             cwd: cwd.to_owned(),
             platform: std::env::consts::OS.to_owned(),
@@ -68,7 +67,6 @@ impl Env {
                 .into_iter()
                 .chain(layers.iter().filter_map(|l| read(l.join("APPEND.md"))))
                 .collect(),
-            wording,
         })
     }
 }
@@ -273,9 +271,8 @@ fn bounded_text(file: File, limit: u64) -> Option<String> {
 /// everything before it stays a byte-stable, cacheable prefix.
 pub fn build(env: &Env) -> String {
     let mut s = format!(
-        "{}\n\n{}\n\n<env>\ncwd: {}\nplatform: {}\ngit: {}\n</env>",
+        "{}\n\n<env>\ncwd: {}\nplatform: {}\ngit: {}\n</env>",
         env.base.as_ref().map_or(BASE, |(_, t)| t.trim_end()),
-        env.wording.instructions(),
         env.cwd.display(),
         env.platform,
         if env.git { "yes" } else { "no" },

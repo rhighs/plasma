@@ -8,9 +8,9 @@ use plasma_protocol::{
     FormInfo, InboxUser, InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo,
     LocationList, LocationQuery, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin,
     McpSaved, McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, PermissionReply, PermissionRequest, ProviderInfo, ProviderPatch, Result,
-    RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
+    OAuthAttempt, PermissionReply, PermissionRequest, Result, RetryResponse, ServerInfo,
+    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo,
+    VcsFileStatus, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -542,52 +542,6 @@ impl Backend for RecordingBackend {
             loc_q(l),
             json!({ "key": k }),
         )
-    }
-    fn providers<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<ProviderInfo>>> {
-        self.record("provider.list", &[], loc_q(l), Value::Null)
-    }
-    fn provider<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        p: &'a str,
-    ) -> BoxFuture<'a, Result<ProviderInfo>> {
-        self.record("provider.get", &[p], loc_q(l), Value::Null)
-    }
-    fn create_provider<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        p: &'a str,
-        b: &'a ProviderPatch,
-    ) -> BoxFuture<'a, Result<ProviderInfo>> {
-        self.record(
-            "provider.create",
-            &[p],
-            loc_q(l),
-            serde_json::to_value(b).unwrap_or(Value::Null),
-        )
-    }
-    fn update_provider<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        p: &'a str,
-        b: &'a ProviderPatch,
-    ) -> BoxFuture<'a, Result<ProviderInfo>> {
-        self.record(
-            "provider.update",
-            &[p],
-            loc_q(l),
-            serde_json::to_value(b).unwrap_or(Value::Null),
-        )
-    }
-    fn delete_provider<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-        p: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.record_unit("provider.delete", &[p], loc_q(l), Value::Null)
     }
     fn connect_custom<'a>(
         &'a self,

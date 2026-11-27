@@ -6,13 +6,13 @@ pub mod agent;
 mod bgshell;
 pub mod bindings;
 pub mod board;
-pub mod cache;
 mod compact;
 mod context;
 mod ends;
 mod goal;
 mod history;
 mod hooks;
+mod image;
 mod input;
 pub mod mcpcfg;
 pub mod mcpimport;
@@ -22,18 +22,16 @@ mod notify;
 pub mod permission;
 pub mod prompt;
 mod questions;
-mod readers;
 pub mod resources;
 mod session_errors;
 mod session_inspect;
 mod session_resume;
 pub mod skill;
 pub mod skills;
+mod step;
 mod suggestion;
 mod task;
 mod turn;
-mod warm;
-pub mod wording;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -226,7 +224,6 @@ pub struct Config {
     /// Learn each ready provider's reasoning levels in the background when the
     /// kernel opens, unless a day-old result is saved.
     pub discover: bool,
-    pub cache: cache::Cache,
     /// Context kept free before a step compacts.
     pub buffer: Buffer,
     pub skills: skills::Settings,
@@ -239,6 +236,9 @@ pub struct Config {
     /// when the model asks for that tier. Unset tiers inherit the parent.
     pub fast_model: Option<String>,
     pub strong_model: Option<String>,
+    /// `image_model`: the `<provider>/<model>` the `image` tool generates
+    /// with, an OpenAI or Gemini image model. Unset hides the tool.
+    pub image_model: Option<String>,
     /// `[resources]`; off here so an embedded kernel never samples the host
     /// unless asked, while `plasma` turns it on by default.
     pub resources: resources::Settings,
@@ -270,13 +270,13 @@ impl Config {
             hook_queue: 256,
             web: Arc::default(),
             discover: false,
-            cache: cache::Cache::default(),
             buffer: Buffer::default(),
             skills: skills::Settings::default(),
             skill_load: skills::discover,
             max_agents: None,
             fast_model: None,
             strong_model: None,
+            image_model: None,
             resources: resources::Settings {
                 enabled: false,
                 ..resources::Settings::default()
@@ -336,7 +336,7 @@ struct Inner {
     dir: PathBuf,
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
-    readers: readers::Readers,
+    reader: Reader,
     model_selection: tokio::sync::Mutex<()>,
     bus: broadcast::Sender<Signal>,
     head: Arc<AtomicI64>,
@@ -400,8 +400,6 @@ struct Run {
     grants: Vec<Rule>,
     /// The model a skill chose for the turn.
     model: Option<String>,
-    /// Cancels the idle cache-warming pings.
-    warm: Option<CancellationToken>,
     suggestion: Option<CancellationToken>,
     /// Present while a step waits out its retry backoff; notifying it retries now.
     wake: Option<Arc<tokio::sync::Notify>>,
@@ -412,7 +410,6 @@ impl Run {
         self.queue.is_empty()
             && self.task.is_none()
             && !self.deleting
-            && self.warm.is_none()
             && self.suggestion.is_none()
             && self.wake.is_none()
     }
@@ -642,7 +639,7 @@ impl Kernel {
                 cfg,
                 dir: dir.to_owned(),
                 tx,
-                readers: readers::Readers::new(dir, read),
+                reader: read,
                 model_selection: tokio::sync::Mutex::new(()),
                 bus,
                 head,
@@ -904,9 +901,6 @@ impl Kernel {
             run.deleting = true;
             run.queue.clear();
             run.stop_suggestion();
-            if let Some(c) = run.warm.take() {
-                c.cancel();
-            }
             if let Some(c) = run.cancel.take() {
                 c.cancel();
             }
@@ -1449,9 +1443,6 @@ impl Kernel {
         self.inner.stopping.store(true, Ordering::Release);
         for run in self.runs().values_mut() {
             run.stop_suggestion();
-            if let Some(c) = run.warm.take() {
-                c.cancel();
-            }
         }
         let tasks: Vec<_> = self
             .runs()
@@ -1491,9 +1482,6 @@ impl Kernel {
         }
         if run.deleting {
             return Err(Error::UnknownSession(sid.to_owned()));
-        }
-        if let Some(c) = run.warm.take() {
-            c.cancel();
         }
         run.stop_suggestion();
         run.queue.push_back(job);
@@ -1640,10 +1628,8 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `f` on a pooled reader: an idle one at once, a new one while the
-    /// pool is under its cap, else the next one returned.
     fn read<T>(&self, f: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
-        self.inner.readers.with(f)
+        f(&self.inner.reader)
     }
 
     /// Configured rules plus the allow grants kept for the session, the

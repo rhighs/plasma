@@ -457,14 +457,6 @@ impl Theme {
         self.light
     }
 
-    /// The palette `[tui]` selects. v1 ships one semantic palette, so every
-    /// theme name resolves to Console; the name is accepted, not rejected.
-    pub fn from_config(name: Option<&str>, get: impl Fn(&str) -> Option<String>) -> Self {
-        // Only the tiers vary; the palette itself is always Console.
-        let _ = name;
-        Self::detect(get)
-    }
-
     /// Detect tiers from the environment, honouring every documented override.
     pub fn detect(get: impl Fn(&str) -> Option<String>) -> Self {
         Self {

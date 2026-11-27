@@ -8,9 +8,8 @@ use crate::types::{
     InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, McpCandidate,
     McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo,
     ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply,
-    PermissionRequest, ProviderInfo, ProviderPatch, RetryResponse, ServerInfo, SessionInfo,
-    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus,
-    VcsInfo,
+    PermissionRequest, RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo,
+    SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -390,42 +389,6 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         unimplemented("connect_key")
     }
-    fn providers<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<ProviderInfo>>> {
-        unimplemented("providers")
-    }
-    fn provider<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _provider: &'a str,
-    ) -> BoxFuture<'a, Result<ProviderInfo>> {
-        unimplemented("provider")
-    }
-    fn create_provider<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _provider: &'a str,
-        _body: &'a ProviderPatch,
-    ) -> BoxFuture<'a, Result<ProviderInfo>> {
-        unimplemented("create_provider")
-    }
-    fn update_provider<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _provider: &'a str,
-        _body: &'a ProviderPatch,
-    ) -> BoxFuture<'a, Result<ProviderInfo>> {
-        unimplemented("update_provider")
-    }
-    fn delete_provider<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-        _provider: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("delete_provider")
-    }
     fn connect_custom<'a>(
         &'a self,
         _location: Option<&'a LocationQuery>,
@@ -775,39 +738,6 @@ impl Client {
         key: &str,
     ) -> Result<()> {
         self.backend.connect_key(location, integration, key).await
-    }
-    pub async fn providers(&self, location: Option<&LocationQuery>) -> Result<Vec<ProviderInfo>> {
-        self.backend.providers(location).await
-    }
-    pub async fn provider(
-        &self,
-        location: Option<&LocationQuery>,
-        provider: &str,
-    ) -> Result<ProviderInfo> {
-        self.backend.provider(location, provider).await
-    }
-    pub async fn create_provider(
-        &self,
-        location: Option<&LocationQuery>,
-        provider: &str,
-        body: &ProviderPatch,
-    ) -> Result<ProviderInfo> {
-        self.backend.create_provider(location, provider, body).await
-    }
-    pub async fn update_provider(
-        &self,
-        location: Option<&LocationQuery>,
-        provider: &str,
-        body: &ProviderPatch,
-    ) -> Result<ProviderInfo> {
-        self.backend.update_provider(location, provider, body).await
-    }
-    pub async fn delete_provider(
-        &self,
-        location: Option<&LocationQuery>,
-        provider: &str,
-    ) -> Result<()> {
-        self.backend.delete_provider(location, provider).await
     }
     pub async fn connect_custom(
         &self,

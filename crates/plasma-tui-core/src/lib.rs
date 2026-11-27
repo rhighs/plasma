@@ -44,8 +44,7 @@ pub use composer::{
     slash_command,
 };
 pub use config::{
-    CliConfig, Config, CopyMode, Grouping, KeybindValue, Markdown, ScreenMode, SessionPreferences,
-    TerminalPreferences, Verbosity,
+    CliConfig, Config, KeybindValue, ScreenMode, SessionPreferences, TerminalPreferences,
 };
 pub use footer::{
     CONTEXT_CRITICAL, CONTEXT_WARNING, ContextUsage, Footer, UsageLevel, context_tokens,

@@ -28,10 +28,10 @@ use crate::{
     skill, skills,
 };
 
-/// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
+/// Retries come from [`crate::step::retry_wait`]. Nothing of a failed
 /// attempt is stored or run: its parts are written and its tools called only
 /// after the retry loop, so a stream cut off midway is requested again whole.
-use plasma_agent::RETRIES;
+use crate::step::RETRIES;
 
 /// Read-only calls and foreground agents running at once within one step.
 const PARALLEL: usize = 10;
@@ -184,7 +184,6 @@ pub(crate) struct Outcome {
     pub calls: usize,
     pub cont: bool,
     suggest: Option<String>,
-    pub warm: Option<crate::warm::Warm>,
 }
 
 #[derive(serde::Serialize)]
@@ -236,7 +235,7 @@ impl From<&ProviderError> for FailureCause {
     }
 }
 
-use plasma_agent::{Call, End, Step as Acc};
+use crate::step::{Call, End, Step as Acc};
 
 type ToolRes = std::result::Result<Output, plasma_tools::Error>;
 
@@ -257,7 +256,6 @@ impl Kernel {
         cancel: &CancellationToken,
         recorded: &mut Recorded,
     ) -> Result<Outcome> {
-        self.stop_warm(sid);
         if let Some((cmd, background)) = &job.shell {
             return self
                 .run_shell(sid, cmd, *background, cancel)
@@ -379,9 +377,6 @@ impl Kernel {
         out.reason = reason;
         if reason == "stop" && !out.text.trim().is_empty() && job.synthetic.is_none() {
             out.suggest = Some(turn_id.to_owned());
-        }
-        if let ("stop", Some(w)) = (reason, out.warm.take()) {
-            self.start_warm(sid, w);
         }
         Ok(out)
     }
@@ -894,6 +889,9 @@ impl Kernel {
         if allows(crate::board::NAME) {
             tools.push(crate::board::spec());
         }
+        if self.default_image_model(Some(s0)).is_some() && allows(crate::image::NAME) {
+            tools.push(crate::image::spec());
+        }
         #[cfg(unix)]
         if allows(crate::memory::NAME)
             && self.inner.cfg.memory != crate::Memory::Off
@@ -1059,7 +1057,7 @@ impl Kernel {
                 let End::Failed(e) = &end else {
                     break (acc, end);
                 };
-                let Some(wait) = plasma_agent::retry_wait(e, tries) else {
+                let Some(wait) = crate::step::retry_wait(e, tries) else {
                     break (acc, end);
                 };
                 tries += 1;
@@ -1309,11 +1307,6 @@ impl Kernel {
                 }),
             )])
             .await?;
-            if self.inner.cfg.cache.warm {
-                out.warm = u
-                    .as_ref()
-                    .and_then(|u| crate::warm::Warm::of(&req, &m, turn_id, u));
-            }
             if let Some(u) = u {
                 self.compact_after(sid, turn_id, step, &m, &req, at, &u, cancel)
                     .await?;
@@ -1429,6 +1422,9 @@ impl Kernel {
         }
         if name == crate::board::NAME {
             return self.board_tool(sid, input).await;
+        }
+        if name == crate::image::NAME {
+            return self.image_tool(sid, ctx, input).await;
         }
         if matches!(name, "shell" | "bash") {
             let command = input
@@ -2007,7 +2003,7 @@ impl Kernel {
             Err(e) => return (Acc::default(), End::Failed(e)),
         };
         let mut visible = 0u64;
-        plasma_agent::collect_with_step(s, cancel, |acc, d| {
+        crate::step::collect_with_step(s, cancel, |acc, d| {
             let data = match d {
                 Delta::Text(t) => json!({ "message_id": mid, "part_id": "text", "delta": t }),
                 Delta::Reasoning(t) if !t.is_empty() => {

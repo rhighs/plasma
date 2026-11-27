@@ -26,8 +26,8 @@ use plasma_protocol::{
     InterruptResponse, LocationInfo, LocationList, LocationQuery, McpCandidate, McpConfig,
     McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
     ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest,
-    ProviderInfo, ProviderPatch, RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo,
-    SkillSettings, SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
+    RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -58,7 +58,6 @@ struct App {
     resources: Option<JoinHandle<()>>,
     login: Mutex<Option<login::Attempt>>,
     provider_lock: Mutex<()>,
-    api_providers: Mutex<HashSet<String>>,
 }
 
 impl Local {
@@ -80,7 +79,6 @@ impl Local {
             resources,
             login: Mutex::new(None),
             provider_lock: Mutex::new(()),
-            api_providers: Mutex::new(HashSet::new()),
         }))
     }
 
@@ -1280,103 +1278,6 @@ impl Backend for Local {
                 &[integration],
                 &dir_of(&self.0, location),
                 &json!({ "key": key }),
-            )
-            .await?;
-            Ok(())
-        })
-    }
-
-    fn providers<'a>(
-        &'a self,
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<ProviderInfo>>> {
-        Box::pin(async move {
-            decode_data(
-                providers::handle(
-                    &self.0,
-                    "provider.list",
-                    &[],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
-    }
-
-    fn provider<'a>(
-        &'a self,
-        location: Option<&'a LocationQuery>,
-        provider: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<ProviderInfo>> {
-        Box::pin(async move {
-            decode_data(
-                providers::handle(
-                    &self.0,
-                    "provider.get",
-                    &[provider],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
-    }
-
-    fn create_provider<'a>(
-        &'a self,
-        location: Option<&'a LocationQuery>,
-        provider: &'a str,
-        body: &'a ProviderPatch,
-    ) -> BoxFuture<'a, plasma_protocol::Result<ProviderInfo>> {
-        Box::pin(async move {
-            let body = serde_json::to_value(body).unwrap_or(Value::Null);
-            decode_data(
-                providers::handle(
-                    &self.0,
-                    "provider.create",
-                    &[provider],
-                    &dir_of(&self.0, location),
-                    &body,
-                )
-                .await?,
-            )
-        })
-    }
-
-    fn update_provider<'a>(
-        &'a self,
-        location: Option<&'a LocationQuery>,
-        provider: &'a str,
-        body: &'a ProviderPatch,
-    ) -> BoxFuture<'a, plasma_protocol::Result<ProviderInfo>> {
-        Box::pin(async move {
-            let body = serde_json::to_value(body).unwrap_or(Value::Null);
-            decode_data(
-                providers::handle(
-                    &self.0,
-                    "provider.update",
-                    &[provider],
-                    &dir_of(&self.0, location),
-                    &body,
-                )
-                .await?,
-            )
-        })
-    }
-
-    fn delete_provider<'a>(
-        &'a self,
-        location: Option<&'a LocationQuery>,
-        provider: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            providers::handle(
-                &self.0,
-                "provider.delete",
-                &[provider],
-                &dir_of(&self.0, location),
-                &Value::Null,
             )
             .await?;
             Ok(())

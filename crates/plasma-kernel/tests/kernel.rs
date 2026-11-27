@@ -5462,75 +5462,8 @@ async fn explicit_background_shell_reports_log_setup_failure() -> Test {
     Ok(())
 }
 
-fn cached_reply(text: &str, write: u64, read: u64) -> Script {
-    anthropic(
-        &[
-            json!({"type":"message_start","message":{"usage":{"input_tokens":5,"output_tokens":1,"cache_creation_input_tokens":write,"cache_read_input_tokens":read}}}),
-            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}),
-            json!({"type":"content_block_stop","index":0}),
-            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
-            json!({"type":"message_stop"}),
-        ],
-        false,
-    )
-}
-
-fn warm_cfg(dir: &Path, url: &str) -> Config {
-    let mut c = cfg(dir, url);
-    c.providers[0].wire = Wire::Anthropic;
-    c.cache = plasma_kernel::cache::Cache {
-        warm: true,
-        interval: plasma_kernel::cache::Interval::Every(Duration::from_millis(100)),
-        duration: Duration::from_secs(3600),
-    };
-    c
-}
-
 fn seen(bodies: &Arc<Mutex<Vec<Value>>>) -> usize {
     bodies.lock().map_or(0, |b| b.len())
-}
-
-async fn count_reaches(bodies: &Arc<Mutex<Vec<Value>>>, n: usize) -> bool {
-    for _ in 0..100 {
-        if seen(bodies) >= n {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    false
-}
-
-#[tokio::test]
-async fn an_idle_session_replays_its_last_request_to_keep_the_cache_warm() -> Test {
-    let e = env()?;
-    let mut scripts = vec![cached_reply("hi", 900, 0)];
-    scripts.extend((0..30).map(|_| cached_reply("x", 0, 900)));
-    let (url, bodies) = serve(scripts).await?;
-    let (k, sid, mut rx) = open(&e, warm_cfg(&e.data, &url)).await?;
-    turn(&k, &mut rx, &sid, "r1", "go").await?;
-    let before = k.reader().await?.messages(&sid)?.val.len();
-    assert!(count_reaches(&bodies, 3).await, "no warming pings");
-
-    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    assert_eq!(b[1], b[0]);
-    assert_eq!(b[2], b[0]);
-
-    let evs = events(&k, &sid).await?;
-    let warming: Vec<_> = of(&evs, kind::STEP_FINISHED)
-        .into_iter()
-        .filter(|e| e.data["warming"] == true)
-        .collect();
-    assert!(!warming.is_empty());
-    assert_eq!(warming[0].data["usage"]["cache_read"], 900);
-    assert!(
-        of(&evs, kind::STEP_FINISHED)
-            .iter()
-            .any(|e| e.data["warming"].is_null())
-    );
-    assert_eq!(k.reader().await?.messages(&sid)?.val.len(), before);
-    k.shutdown().await;
-    Ok(())
 }
 
 async fn bodies_len(bodies: &Arc<Mutex<Vec<Value>>>, n: usize) -> Test {

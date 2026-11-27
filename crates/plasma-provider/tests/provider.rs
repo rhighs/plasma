@@ -1,9 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use plasma_provider::{
     Auth, AuthSpec, Discovery, Error, Key, Patch, Patches, Provider, Style, Wire, builtins,
-    catalog, delete_provider, http_client, key, migrate_cells, migrated_backups, models,
-    read_patches, save_key,
+    catalog, http_client, key, models, read_patches, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -13,13 +12,6 @@ fn tmp(name: &str) -> std::io::Result<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
-}
-
-fn write_legacy(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
-    let p = dir.join(name).join("cell.toml");
-    std::fs::create_dir_all(dir.join(name))?;
-    std::fs::write(&p, body)?;
-    Ok(p)
 }
 
 #[test]
@@ -505,118 +497,10 @@ fn a_config_provider_validates_fields_at_the_boundary() -> Test {
 }
 
 #[test]
-fn migrate_cells_folds_varco_like_provider_preserving_comments_and_is_idempotent() -> Test {
-    let dir = tmp("migrate-varco")?;
-    let cfg_dir = dir.join("config/plasma");
-    let legacy_dir = cfg_dir.join("cells");
-    let cfg_file = dir.join("home/.plasma/config.toml");
-    std::fs::create_dir_all(cfg_file.parent().ok_or("no parent")?)?;
-    let seed = "# user settings\nmodel = \"varco/gpt-6.1-sol\" # keep inline comment\n\n[wording]\nregister = \"casual\"\n";
-    std::fs::write(&cfg_file, seed)?;
-    write_legacy(
-        &legacy_dir,
-        "varco",
-        r#"
-kind = "provider"
-wire = "openai-responses"
-base_url = "https://varco.example/v1/"
-auth = { env = "VARCO_API_KEY", header = "x-varco-key" }
-style = "openrouter"
-discovery = "litellm"
-
-[headers]
-x-org = "acme"
-
-[[models]]
-id = "gpt-6.1-sol"
-price = { input = 1.25, output = 5.0, cache_read = 0.25 }
-max_output = 32000
-context = 400000
-efforts = ["low", "high", "max"]
-default = "high"
-mandatory = true
-wire = "openai-chat"
-
-[[models]]
-id = "no-think"
-reasoning = false
-"#,
-    )?;
-
-    let m1 = migrate_cells(&legacy_dir, &cfg_file)?;
-    assert_eq!(m1.moved, vec!["varco".to_owned()]);
-    let backup = m1.backup.ok_or("backup missing")?;
-    assert!(backup.is_dir());
-    assert!(backup.join("varco/cell.toml").is_file());
-    assert!(!legacy_dir.exists());
-    assert_eq!(migrated_backups(&cfg_dir), vec![backup]);
-
-    let after_text = std::fs::read_to_string(&cfg_file)?;
-    assert!(after_text.starts_with(seed), "{after_text}");
-    assert!(after_text.contains("[providers.varco]"), "{after_text}");
-    assert!(
-        after_text.contains("[[providers.varco.models]]"),
-        "{after_text}"
-    );
-
-    let patches = read_patches(&cfg_file)?;
-    let after = catalog(&patches, &cfg_file)?
-        .into_iter()
-        .find(|p| p.name == "varco")
-        .ok_or("varco after")?;
-    assert_eq!(after.wire, Wire::OpenaiResponses);
-    assert_eq!(after.base_url, "https://varco.example/v1");
-    assert!(
-        matches!(&after.auth, Auth::Key { env, header } if env == "VARCO_API_KEY" && header.as_deref() == Some("x-varco-key"))
-    );
-    assert_eq!(after.headers, vec![("x-org".into(), "acme".into())]);
-    assert_eq!(after.reasoning.style, Style::Openrouter);
-    assert_eq!(after.reasoning.discovery, Discovery::Litellm);
-    assert_eq!(after.wire_of("gpt-6.1-sol"), Wire::OpenaiChat);
-    assert_eq!(after.spec("gpt-6.1-sol").context, Some(400_000));
-    assert_eq!(after.spec("gpt-6.1-sol").output, Some(32_000));
-    assert!(after.levels("gpt-6.1-sol").mandatory);
-    assert!(after.levels("no-think").efforts.is_empty());
-
-    // Running migration a second time is a no-op.
-    let m2 = migrate_cells(&legacy_dir, &cfg_file)?;
-    assert!(m2.moved.is_empty());
-    assert!(m2.backup.is_none());
-    assert_eq!(std::fs::read_to_string(&cfg_file)?, after_text);
-    Ok(())
-}
-
-#[test]
-fn migrate_cells_reports_conflict_and_leaves_both_untouched() -> Test {
-    let dir = tmp("migrate-conflict")?;
-    let legacy_dir = dir.join("config/plasma/cells");
-    let cfg_file = dir.join("home/.plasma/config.toml");
-    std::fs::create_dir_all(cfg_file.parent().ok_or("no parent")?)?;
-    let seed = "# keep me\n[providers.box]\nwire = \"openai-chat\"\nbase_url = \"http://one/v1\"\n";
-    std::fs::write(&cfg_file, seed)?;
-    let legacy_file = write_legacy(
-        &legacy_dir,
-        "box",
-        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"http://two/v1\"\n",
-    )?;
-    match migrate_cells(&legacy_dir, &cfg_file) {
-        Err(Error::Config { msg, .. }) => {
-            assert!(msg.contains(&legacy_file.display().to_string()), "{msg}");
-            assert!(msg.contains(&cfg_file.display().to_string()), "{msg}");
-        }
-        other => return Err(format!("expected conflict error, got {other:?}").into()),
-    }
-    assert!(legacy_file.is_file());
-    assert_eq!(std::fs::read_to_string(&cfg_file)?, seed);
-    Ok(())
-}
-
-#[test]
-fn write_and_delete_provider_preserve_comments_and_round_trip() -> Test {
+fn write_provider_preserves_comments_and_round_trips() -> Test {
     let dir = tmp("edit-config")?;
     let cfg_file = dir.join("config.toml");
-    let seed =
-        "# top comment\nmodel = \"openai/gpt-5\" # inline\n\n[wording]\nregister = \"casual\"\n";
+    let seed = "# top comment\nmodel = \"openai/gpt-5\" # inline\n";
     std::fs::write(&cfg_file, seed)?;
 
     let patch = Patch {
@@ -646,12 +530,5 @@ fn write_and_delete_provider_preserve_comments_and_round_trip() -> Test {
     assert!(text.contains("9090"), "{text}");
     assert!(!text.contains("8080"), "{text}");
     assert_eq!(read_patches(&cfg_file)?.get("box"), Some(&updated));
-
-    assert!(delete_provider(&cfg_file, "box")?);
-    assert!(!delete_provider(&cfg_file, "box")?);
-    let text = std::fs::read_to_string(&cfg_file)?;
-    assert!(text.contains("# top comment"), "{text}");
-    assert!(text.contains("[wording]"), "{text}");
-    assert!(!read_patches(&cfg_file)?.contains_key("box"));
     Ok(())
 }

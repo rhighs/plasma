@@ -75,34 +75,6 @@ impl KeybindValue {
 pub struct SessionPreferences {
     /// `session.thinking`: show or hide reasoning by default.
     pub thinking: Option<bool>,
-    /// `session.grouping`: group related tool calls (`auto`) or not (`none`).
-    pub grouping: Option<Grouping>,
-    /// `session.verbosity`.
-    pub verbosity: Option<Verbosity>,
-    /// `session.markdown`: rendered or source.
-    pub markdown: Option<Markdown>,
-}
-
-/// How related transcript items are grouped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Grouping {
-    Auto,
-    None,
-}
-
-/// Transcript detail level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verbosity {
-    Low,
-    Medium,
-    High,
-}
-
-/// Whether Markdown markers are concealed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Markdown {
-    Source,
-    Rendered,
 }
 
 /// Terminal integration preferences carried by `terminal` in `[tui]`.
@@ -110,8 +82,6 @@ pub enum Markdown {
 pub struct TerminalPreferences {
     /// `terminal.title`: update the window title.
     pub title: Option<bool>,
-    /// `terminal.copy`: copy manually or immediately after selecting.
-    pub copy: Option<CopyMode>,
     /// `terminal.kitty_keyboard`: request the Kitty keyboard protocol.
     pub kitty_keyboard: Option<bool>,
     /// `terminal.screen`: the alternate screen or the inline viewport.
@@ -138,20 +108,9 @@ impl ScreenMode {
     }
 }
 
-/// What a selection does with the clipboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CopyMode {
-    Manual,
-    Select,
-}
-
 /// The subset of `[tui]` in `config.toml` the client honours.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfig {
-    /// `theme.name`. v1 ships one palette, so any name maps to Console.
-    pub theme: Option<String>,
-    /// A model preference a user may write under `[tui]`.
-    pub model: Option<String>,
     pub keybinds: BTreeMap<String, KeybindValue>,
     pub session: SessionPreferences,
     pub terminal: TerminalPreferences,
@@ -169,15 +128,6 @@ impl CliConfig {
             .as_object()
             .ok_or_else(|| "`tui` in config.toml is not a table".to_string())?;
         Ok(Self {
-            theme: object
-                .get("theme")
-                .and_then(|theme| theme.get("name"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-            model: object
-                .get("model")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
             keybinds: object
                 .get("keybinds")
                 .and_then(serde_json::Value::as_object)
@@ -215,22 +165,6 @@ fn parse_session(value: Option<&serde_json::Value>) -> SessionPreferences {
             Some("hide") => Some(false),
             _ => None,
         },
-        grouping: match session.get("grouping").and_then(serde_json::Value::as_str) {
-            Some("auto") => Some(Grouping::Auto),
-            Some("none") => Some(Grouping::None),
-            _ => None,
-        },
-        verbosity: match session.get("verbosity").and_then(serde_json::Value::as_str) {
-            Some("low") => Some(Verbosity::Low),
-            Some("medium") => Some(Verbosity::Medium),
-            Some("high") => Some(Verbosity::High),
-            _ => None,
-        },
-        markdown: match session.get("markdown").and_then(serde_json::Value::as_str) {
-            Some("source") => Some(Markdown::Source),
-            Some("rendered") => Some(Markdown::Rendered),
-            _ => None,
-        },
     }
 }
 
@@ -240,11 +174,6 @@ fn parse_terminal(value: Option<&serde_json::Value>) -> TerminalPreferences {
     };
     TerminalPreferences {
         title: terminal.get("title").and_then(serde_json::Value::as_bool),
-        copy: match terminal.get("copy").and_then(serde_json::Value::as_str) {
-            Some("manual") => Some(CopyMode::Manual),
-            Some("select") => Some(CopyMode::Select),
-            _ => None,
-        },
         kitty_keyboard: terminal
             .get("kitty_keyboard")
             .and_then(serde_json::Value::as_bool),

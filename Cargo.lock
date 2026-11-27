@@ -1771,18 +1771,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
-name = "plasma-agent"
-version = "0.2.0"
-dependencies = [
- "futures-util",
- "plasma-provider",
- "reqwest",
- "serde_json",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
 name = "plasma-cli"
 version = "0.2.0"
 dependencies = [
@@ -1796,7 +1784,6 @@ dependencies = [
  "plasma-server",
  "plasma-store",
  "plasma-tui",
- "plasma-version",
  "serde",
  "serde_json",
  "tempfile",
@@ -1814,7 +1801,6 @@ dependencies = [
  "getrandom 0.3.4",
  "log",
  "nix 0.31.3",
- "plasma-agent",
  "plasma-mcp",
  "plasma-provider",
  "plasma-store",
@@ -1940,7 +1926,6 @@ dependencies = [
  "plasma-provider",
  "plasma-server",
  "plasma-tui-core",
- "plasma-version",
  "pulldown-cmark",
  "ratatui",
  "rustix",
@@ -1965,13 +1950,6 @@ dependencies = [
  "serde_json",
  "toml",
  "unicode-segmentation",
-]
-
-[[package]]
-name = "plasma-version"
-version = "0.2.0"
-dependencies = [
- "tempfile",
 ]
 
 [[package]]

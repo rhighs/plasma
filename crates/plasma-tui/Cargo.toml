@@ -51,8 +51,5 @@ plasma-provider = { path = "../plasma-provider", version = "=0.2.0" }
 plasma-server = { path = "../plasma-server", version = "=0.2.0" }
 tempfile = "3"
 
-[build-dependencies]
-plasma-version = { path = "../plasma-version", version = "=0.2.0" }
-
 [lints]
 workspace = true

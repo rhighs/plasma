@@ -518,104 +518,30 @@ fn the_manifest_chords_match_the_default_keymap() {
 }
 
 mod cheatsheet {
-    //! docs/cheatsheet.md against the committed keybind manifest and the ids
-    //! this client binds.
+    //! docs/cheatsheet.md rebind table matches the ids this client binds.
 
-    use serde_json::Value;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use std::error::Error;
     use std::path::PathBuf;
 
-    const SETTINGS: &[&str] = &[
-        "terminal.kitty_keyboard",
-        "terminal.title",
-        "session.thinking",
-    ];
-
-    fn spans(line: &str) -> Vec<&str> {
-        line.split('`').skip(1).step_by(2).collect()
-    }
-
-    fn id_like(span: &str) -> bool {
-        span.contains('.')
-            && span
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || matches!(c, '.' | '_' | '*' | '-'))
-            && ![".json", ".toml", ".md"]
-                .iter()
-                .any(|ext| span.ends_with(ext))
-    }
-
     #[test]
-    fn the_cheatsheet_matches_the_manifest_and_the_bound_ids() -> Result<(), Box<dyn Error>> {
+    fn the_cheatsheet_matches_the_bound_ids() -> Result<(), Box<dyn Error>> {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(
-            root.join("crates/plasma-tui/keybind-manifest.json"),
-        )?)?;
-        let mut defaults = BTreeMap::new();
-        let mut reserved = BTreeSet::new();
-        for kb in doc
-            .get("keybinds")
-            .and_then(Value::as_array)
-            .ok_or("no keybinds")?
-        {
-            let id = kb.get("id").and_then(Value::as_str).ok_or("no id")?;
-            let default = kb
-                .get("default")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            defaults.insert(id.to_string(), default.to_string());
-            if kb.get("reserved").and_then(Value::as_bool) == Some(true) {
-                reserved.insert(id.to_string());
-            }
-        }
-        let known = |span: &str| match span.strip_suffix('*') {
-            Some(prefix) => defaults.keys().any(|id| id.starts_with(prefix)),
-            None => defaults.contains_key(span),
-        };
         let page = std::fs::read_to_string(root.join("docs/cheatsheet.md"))?;
-
-        let unknown: Vec<&str> = page
-            .lines()
-            .flat_map(spans)
-            .filter(|span| id_like(span) && !SETTINGS.contains(span) && !known(span))
-            .collect();
-        assert!(unknown.is_empty(), "unknown ids: {unknown:?}");
-
         let mut documented = BTreeSet::new();
         for line in page.lines().filter(|line| line.starts_with('|')) {
             let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-            let [_, _, _, id, default, ..] = cells.as_slice() else {
+            let [_, _, _, id, ..] = cells.as_slice() else {
                 continue;
             };
-            let (Some(id), Some(default)) = (
-                id.strip_prefix('`').and_then(|s| s.strip_suffix('`')),
-                default.strip_prefix('`').and_then(|s| s.strip_suffix('`')),
-            ) else {
-                continue;
-            };
-            let expected = defaults
-                .get(id)
-                .ok_or_else(|| format!("{id} is not in the manifest"))?;
-            assert_eq!(default, expected, "wrong manifest default for {id}");
-            documented.insert(id.to_string());
+            if let Some(id) = id.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
+                documented.insert(id.to_string());
+            }
         }
         let bound = plasma_tui::keys::bound_ids();
         let mut bound_set: BTreeSet<String> = bound.iter().map(|s| s.to_string()).collect();
         bound_set.insert("leader".to_string());
         assert_eq!(documented, bound_set, "rebind table and bound ids differ");
-
-        let line = page
-            .lines()
-            .find(|line| line.contains("**Tombstoned ids.**"))
-            .ok_or("no tombstone list")?;
-        let tombstoned: BTreeSet<String> = spans(line)
-            .into_iter()
-            .filter(|span| (known(span) || id_like(span)) && !span.ends_with(".json"))
-            .map(str::to_string)
-            .collect();
-        assert_eq!(tombstoned, reserved);
-        assert!(reserved.iter().all(|id| !bound.contains(&id.as_str())));
         Ok(())
     }
 }

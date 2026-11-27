@@ -12,14 +12,7 @@ use std::path::{Path, PathBuf};
 /// Preferences the client owns.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
-    /// Unused since the shared model selection moved to the server; kept so
-    /// older `state.toml` files parse.
-    #[serde(default)]
-    pub model: Option<String>,
-    /// Unused with `model`.
-    #[serde(default)]
-    pub recent_models: Vec<String>,
-    /// What `/settings` and `/theme` changed.
+    /// What `/settings` changed.
     #[serde(default)]
     pub settings: Settings,
 }
@@ -65,12 +58,6 @@ pub fn load_preferences_from(path: &Path) -> Result<Preferences, String> {
     Ok(read_document(path)?.preferences)
 }
 
-pub fn save_preferences_to(path: &Path, preferences: &Preferences) -> Result<(), String> {
-    let mut document = read_document(path).unwrap_or_default();
-    document.preferences = preferences.clone();
-    write_document(path, &document)
-}
-
 /// Write the settings, preserving every other preference.
 pub fn save_settings(settings: &Settings) -> Result<(), String> {
     let path = path().ok_or_else(|| "no state directory is known".to_string())?;
@@ -80,17 +67,6 @@ pub fn save_settings(settings: &Settings) -> Result<(), String> {
 pub fn save_settings_to(path: &Path, settings: &Settings) -> Result<(), String> {
     let mut document = read_document(path).unwrap_or_default();
     document.preferences.settings = settings.clone();
-    write_document(path, &document)
-}
-
-/// Remember the model last picked and keep a short history, newest first.
-pub fn save_model_to(path: &Path, slug: &str) -> Result<(), String> {
-    let mut document = read_document(path).unwrap_or_default();
-    let prefs = &mut document.preferences;
-    prefs.model = Some(slug.to_string());
-    prefs.recent_models.retain(|m| m != slug);
-    prefs.recent_models.insert(0, slug.to_string());
-    prefs.recent_models.truncate(10);
     write_document(path, &document)
 }
 

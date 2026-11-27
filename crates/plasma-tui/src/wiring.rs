@@ -7,7 +7,7 @@ use plasma_protocol::client::{
 use plasma_protocol::{AttemptStatus, LocationQuery};
 use plasma_tui_core::{CatalogPart, Effect, Msg};
 
-pub(crate) const VERSION: &str = env!("PLASMA_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The tag that keeps this process's prompt ids apart from another client's:
 /// the outbox counter restarts at 1 in every process.

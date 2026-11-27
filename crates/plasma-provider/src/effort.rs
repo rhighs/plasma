@@ -19,7 +19,6 @@ use crate::types::Effort;
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Api,
-    #[serde(rename = "config", alias = "cell")]
     Config,
     #[default]
     Table,

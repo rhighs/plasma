@@ -41,7 +41,6 @@ fn empty(cwd: PathBuf) -> Env {
         git: false,
         base: None,
         instructions: Vec::new(),
-        wording: Default::default(),
     }
 }
 
@@ -477,50 +476,4 @@ fn the_fixed_text_of_the_skill_tool_stays_short() {
         "the fixed text is {} tokens",
         estimate(&bare)
     );
-}
-
-#[test]
-fn wording_layers_merge_reload_and_reject_invalid_values() -> Result<(), Box<dyn std::error::Error>>
-{
-    use plasma_kernel::wording::{Detail, Register, Wording};
-    let dir = tempfile::tempdir()?;
-    let global = dir.path().join("global");
-    let project = dir.path().join("project");
-    std::fs::create_dir_all(&global)?;
-    std::fs::create_dir_all(&project)?;
-    let layers = vec![global.clone(), project.clone()];
-    assert_eq!(Wording::load(&layers)?, Wording::default());
-    std::fs::write(
-        global.join("config.toml"),
-        "[wording]\nregister = \"formal\"\ndetail = \"normal\"\n",
-    )?;
-    std::fs::write(
-        project.join("config.toml"),
-        "[wording]\ndetail = \"detailed\"\n",
-    )?;
-    let wording = Wording::load(&layers)?;
-    assert_eq!(wording.register, Register::Formal);
-    assert_eq!(wording.detail, Detail::Detailed);
-    let mut env = empty(dir.path().to_owned());
-    env.wording = wording;
-    let text = build(&env);
-    assert!(text.contains("# Wording"));
-    assert!(text.contains("professional, measured"));
-    assert!(text.contains("implementation and verification details"));
-    assert!(!text.contains("End every turn with a short recap"));
-    std::fs::write(
-        project.join("config.toml"),
-        "[wording]\ndetail = \"short\"\n",
-    )?;
-    assert_eq!(Wording::load(&layers)?.detail, Detail::Short);
-    std::fs::write(
-        project.join("config.toml"),
-        "[wording]\ndetail = \"shrot\"\n",
-    )?;
-    let error = Wording::load(&layers)
-        .err()
-        .ok_or("invalid detail must fail")?;
-    assert!(error.contains("shrot"));
-    assert!(error.contains(&project.join("config.toml").display().to_string()));
-    Ok(())
 }

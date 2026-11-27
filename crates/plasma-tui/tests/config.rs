@@ -5,7 +5,7 @@ use plasma_tui::config;
 use plasma_tui::keys::{Chord, KeyMap};
 use plasma_tui::state::{self, Preferences};
 use plasma_tui_core::CliConfig;
-use plasma_tui_core::config::{KeybindValue, Markdown};
+use plasma_tui_core::config::KeybindValue;
 use ratatui::crossterm::event::KeyCode;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -41,9 +41,7 @@ fn a_config_with_unknown_and_retired_keys_loads() -> R {
       "app.exit" = ["ctrl+d", "<leader>q"]
     "#,
     )?;
-    assert_eq!(cfg.theme.as_deref(), Some("brightened"));
     assert_eq!(cfg.session.thinking, Some(false));
-    assert_eq!(cfg.session.markdown, Some(Markdown::Source));
     assert_eq!(cfg.terminal.screen, None);
     assert_eq!(
         cfg.keybind("session.interrupt"),
@@ -86,18 +84,14 @@ fn config_toml_is_never_modified_and_state_writes_are_owner_only() -> R {
     let original = "[tui.theme]\nname = \"console\"\n";
     std::fs::write(&cli, original)?;
     let before = std::fs::metadata(&cli)?.modified()?;
-    assert_eq!(
-        config::load_from(&cli).config.theme.as_deref(),
-        Some("console")
-    );
+    assert_eq!(config::load_from(&cli).config, CliConfig::default());
 
     let state_file = dir.join("state.toml");
-    let prefs = Preferences {
-        model: Some("anthropic/claude-sonnet-4-6".to_string()),
-        recent_models: vec!["anthropic/claude-sonnet-4-6".to_string()],
-        settings: plasma_tui_core::Settings::default(),
+    let settings = plasma_tui_core::Settings {
+        thinking: Some(false),
+        ..plasma_tui_core::Settings::default()
     };
-    state::save_preferences_to(&state_file, &prefs)?;
+    state::save_settings_to(&state_file, &settings)?;
     assert_eq!(std::fs::read_to_string(&cli)?, original);
     assert_eq!(std::fs::metadata(&cli)?.modified()?, before);
     #[cfg(unix)]
@@ -105,16 +99,9 @@ fn config_toml_is_never_modified_and_state_writes_are_owner_only() -> R {
         std::fs::metadata(&state_file)?.permissions().mode() & 0o777,
         0o600
     );
-    assert_eq!(state::load_preferences_from(&state_file)?, prefs);
-
-    for slug in ["a/one", "b/two#high", "a/one"] {
-        state::save_model_to(&state_file, slug)?;
-    }
-    let prefs = state::load_preferences_from(&state_file)?;
-    assert_eq!(prefs.model.as_deref(), Some("a/one"));
     assert_eq!(
-        prefs.recent_models,
-        ["a/one", "b/two#high", "anthropic/claude-sonnet-4-6"]
+        state::load_preferences_from(&state_file)?,
+        Preferences { settings }
     );
     let _ = std::fs::remove_dir_all(dir);
     Ok(())

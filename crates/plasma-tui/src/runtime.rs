@@ -737,7 +737,7 @@ impl Runtime {
             log.event(&format!("config warning: {warning}"));
         }
         let config = loaded.config;
-        let theme = Theme::from_config(config.theme.as_deref(), terminal::environment);
+        let theme = Theme::detect(terminal::environment);
         let keymap = KeyMap::from_config(&config).map_err(|error| error.to_string())?;
         let settings = crate::state::load_preferences().settings;
         events

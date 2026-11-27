@@ -1,16 +1,14 @@
 //! Format-preserving, atomic editing of `[providers.<name>]` tables in user
-//! `config.toml`, plus one-time migration from legacy `cells/<name>/cell.toml`.
+//! `config.toml`.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
 use crate::effort::Think;
 use crate::error::Error;
-use crate::provider::{AuthSpec, Model, Patch, Patches, Price, parse_cell_patch};
+use crate::provider::{AuthSpec, Model, Patch, Patches, Price};
 use crate::types::Style;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -19,13 +17,6 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 struct ProvidersDoc {
     #[serde(default)]
     providers: Patches,
-}
-
-/// Result of folding legacy `<cells>/<name>/cell.toml` files into `config.toml`.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Migration {
-    pub moved: Vec<String>,
-    pub backup: Option<PathBuf>,
 }
 
 /// Reads the `[providers]` tables from `file`. Returns an empty map when the
@@ -92,164 +83,6 @@ pub fn write_provider(file: &Path, name: &str, patch: &Patch) -> Result<(), Erro
     save_atomic(file, &out)
 }
 
-/// Removes `[providers.<name>]` from `file` while preserving every other line
-/// and comment. Returns `Ok(false)` when `name` is not defined in `file`.
-pub fn delete_provider(file: &Path, name: &str) -> Result<bool, Error> {
-    let text = read_or_empty(file)?;
-    let existing = parse_patches(&text, file)?;
-    if !existing.contains_key(name) {
-        return Ok(false);
-    }
-    let ranges = section_ranges(&text, name);
-    if ranges.is_empty() {
-        return Err(Error::Config {
-            path: file.to_owned(),
-            msg: format!("edit providers.{name} by hand"),
-        });
-    }
-    let out = remove_ranges(&text, &ranges);
-    let check: toml::Table = toml::from_str(&out).map_err(|e| Error::Config {
-        path: file.to_owned(),
-        msg: e.to_string(),
-    })?;
-    let still_present = check
-        .get("providers")
-        .and_then(toml::Value::as_table)
-        .is_some_and(|t| t.contains_key(name));
-    if still_present {
-        return Err(Error::Config {
-            path: file.to_owned(),
-            msg: format!("edit providers.{name} by hand"),
-        });
-    }
-    save_atomic(file, &out)?;
-    Ok(true)
-}
-
-/// Folds every `<cells_dir>/<name>/cell.toml` into `config_file` as a
-/// `[providers.<name>]` table, preserving existing comments and keys, then
-/// moves `cells_dir` to a sibling `cells.migrated-<timestamp>` backup directory.
-///
-/// Idempotent: a missing or empty `cells_dir` is a no-op. If any provider in
-/// `cells_dir` is already defined in `config_file`, returns an error naming
-/// both paths and leaves both untouched.
-pub fn migrate_cells(cells_dir: &Path, config_file: &Path) -> Result<Migration, Error> {
-    let Ok(entries) = std::fs::read_dir(cells_dir) else {
-        return Ok(Migration::default());
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path().join("cell.toml"))
-        .filter(|p| p.is_file())
-        .collect();
-    paths.sort();
-    if paths.is_empty() {
-        return Ok(Migration::default());
-    }
-
-    let mut pending: Vec<(String, Patch, PathBuf)> = Vec::with_capacity(paths.len());
-    let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for p in paths {
-        let (name, patch) = parse_cell_patch(&p)?;
-        if let Some(prev) = seen.insert(name.clone(), p.clone()) {
-            return Err(Error::Config {
-                path: p.clone(),
-                msg: format!(
-                    "provider `{name}` is defined in both {} and {}",
-                    prev.display(),
-                    p.display()
-                ),
-            });
-        }
-        pending.push((name, patch, p));
-    }
-
-    let text = read_or_empty(config_file)?;
-    let existing = parse_patches(&text, config_file)?;
-    for (name, _, cell_path) in &pending {
-        if existing.contains_key(name) {
-            return Err(Error::Config {
-                path: config_file.to_owned(),
-                msg: format!(
-                    "provider `{name}` is defined in both {} and {}",
-                    cell_path.display(),
-                    config_file.display()
-                ),
-            });
-        }
-    }
-
-    let mut out = text;
-    let mut moved = Vec::with_capacity(pending.len());
-    for (name, patch, _) in &pending {
-        let block = render_patch(name, patch);
-        out = append_block(&out, &block);
-        moved.push(name.clone());
-    }
-
-    // Validate the resulting config parses cleanly and every migrated provider resolves.
-    let parsed = parse_patches(&out, config_file)?;
-    let builtins: BTreeMap<_, _> = crate::provider::builtins()
-        .into_iter()
-        .map(|p| (p.name.clone(), p))
-        .collect();
-    for name in &moved {
-        let patch = parsed.get(name).ok_or_else(|| Error::Config {
-            path: config_file.to_owned(),
-            msg: format!("could not write providers.{name}"),
-        })?;
-        patch.apply(name, builtins.get(name), config_file)?;
-    }
-
-    save_atomic(config_file, &out)?;
-    let backup = backup_path(cells_dir);
-    std::fs::rename(cells_dir, &backup).map_err(|e| Error::Config {
-        path: cells_dir.to_owned(),
-        msg: format!("could not move to {}: {e}", backup.display()),
-    })?;
-
-    Ok(Migration {
-        moved,
-        backup: Some(backup),
-    })
-}
-
-/// Lists any `cells.migrated-*` backup directories under `config_dir`, sorted.
-pub fn migrated_backups(config_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(config_dir) else {
-        return Vec::new();
-    };
-    let mut out: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_dir()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("cells.migrated-"))
-        })
-        .collect();
-    out.sort();
-    out
-}
-
-fn backup_path(cells_dir: &Path) -> PathBuf {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let base = cells_dir.with_file_name(format!("cells.migrated-{secs}"));
-    if !base.exists() {
-        return base;
-    }
-    for n in 1u32.. {
-        let candidate = cells_dir.with_file_name(format!("cells.migrated-{secs}-{n}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    base
-}
-
 fn validate_written(out: &str, name: &str, file: &Path) -> Result<(), Error> {
     let _: toml::Table = toml::from_str(out).map_err(|e| Error::Config {
         path: file.to_owned(),
@@ -313,29 +146,6 @@ fn splice_patch(
     let mut out = lines.join("\n");
     out.push('\n');
     Ok(out)
-}
-
-fn remove_ranges(text: &str, ranges: &[(usize, usize)]) -> String {
-    let mut lines: Vec<&str> = text.lines().collect();
-    for &(a, b) in ranges.iter().rev() {
-        lines.drain(a..b);
-        if a > 0
-            && lines.get(a - 1).is_some_and(|l| l.trim().is_empty())
-            && lines.get(a).is_none_or(|l| l.trim().is_empty())
-        {
-            lines.remove(a - 1);
-        }
-    }
-    while lines.first().is_some_and(|l| l.trim().is_empty())
-        && ranges.first().is_some_and(|r| r.0 == 0)
-    {
-        lines.remove(0);
-    }
-    let mut out = lines.join("\n");
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    out
 }
 
 /// Parses a TOML table header line (`[a.b]` or `[[a.b]]`) into its key path,

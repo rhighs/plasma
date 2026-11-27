@@ -104,16 +104,3 @@ fn doctor_succeeds_without_mcp_servers() -> R {
     assert!(!text.contains("providers dir"), "{text}");
     Ok(())
 }
-
-#[test]
-fn doctor_notes_migrated_backup_directory() -> R {
-    let home = tempfile::tempdir()?;
-    let root = home.path().canonicalize()?;
-    let backup = root.join(".config/plasma/cells.migrated-123");
-    std::fs::create_dir_all(&backup)?;
-    let out = doctor(&root, "")?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{out:?}");
-    assert!(text.contains(&backup.display().to_string()), "{text}");
-    Ok(())
-}

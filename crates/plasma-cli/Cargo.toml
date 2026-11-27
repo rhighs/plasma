@@ -31,8 +31,5 @@ aclp = "0.1"
 tempfile = "3"
 tokio = { version = "1", features = ["net"] }
 
-[build-dependencies]
-plasma-version = { path = "../plasma-version", version = "=0.2.0" }
-
 [lints]
 workspace = true

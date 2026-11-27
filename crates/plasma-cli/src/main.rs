@@ -6,7 +6,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use plasma_kernel::cache::{Cache, Interval};
 use plasma_kernel::permission::Entry as RuleCfg;
 use plasma_kernel::{Buffer, Kernel, Provider as SearchProvider, Rules, Search, Web};
 use plasma_provider::{Effort, Provider};
@@ -85,15 +84,13 @@ fn fail(msg: &str) -> ExitCode {
 #[serde(deny_unknown_fields)]
 struct FileCfg {
     model: Option<String>,
+    /// `<provider>/<model>` for the `image` tool.
+    image_model: Option<String>,
     #[serde(alias = "reasoning")]
     effort: Option<Effort>,
-    // Keep old config files readable without accepting other unknown keys.
-    #[serde(default, rename = "fast")]
-    _legacy_fast: serde::de::IgnoredAny,
     yolo: Option<bool>,
     memory: Option<bool>,
     prompt_suggestions: Option<bool>,
-    cache: Option<CacheCfg>,
     compaction: Option<CompactionCfg>,
     agents: Option<AgentsCfg>,
     resources: Option<ResourcesCfg>,
@@ -101,8 +98,6 @@ struct FileCfg {
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
     skills: Option<SkillsCfg>,
-    #[serde(rename = "wording")]
-    _wording: Option<plasma_kernel::wording::Patch>,
     /// Only the user-level layer (`~/.plasma/config.toml`) may define
     /// `[providers]`; project layers are rejected below.
     providers: Option<plasma_provider::Patches>,
@@ -115,14 +110,6 @@ struct FileCfg {
     /// Read by the terminal client.
     #[serde(default, rename = "tui")]
     _tui: serde::de::IgnoredAny,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CacheCfg {
-    warm: Option<bool>,
-    interval: Option<String>,
-    duration: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,11 +229,11 @@ struct Loaded {
     configured_providers: std::collections::HashSet<String>,
     model: Option<String>,
     effort: Option<Effort>,
-    cache: Cache,
     buffer: Buffer,
     max_agents: Option<usize>,
     fast_model: Option<String>,
     strong_model: Option<String>,
+    image_model: Option<String>,
     resources: plasma_kernel::resources::Settings,
     yolo: bool,
     memory: bool,
@@ -278,15 +265,6 @@ struct Layer {
 /// cloned repository cannot grant itself tools.
 fn load() -> Result<Loaded, String> {
     let paths = Paths::get()?;
-    let legacy_dir = paths.config.join("cells");
-    let migrated =
-        plasma_provider::migrate_cells(&legacy_dir, &paths.file()).map_err(|e| e.to_string())?;
-    for name in &migrated.moved {
-        eprintln!(
-            "plasma: migrated provider `{name}` into {}",
-            paths.file().display()
-        );
-    }
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
     let list = trusted();
@@ -294,9 +272,9 @@ fn load() -> Result<Loaded, String> {
     let mut layers = Vec::new();
     let mut model = None;
     let mut effort = None;
-    let mut cache = Cache::default();
     let mut buffer = Buffer::default();
     let mut max_agents = None;
+    let mut image_model = None;
     let mut fast_model = None;
     let mut strong_model = None;
     let mut resources = plasma_kernel::resources::Settings::default();
@@ -344,17 +322,17 @@ fn load() -> Result<Loaded, String> {
                 web.search = w.search.or(web.search);
             }
             model = cfg.model.or(model);
+            if let Some(m) = cfg.image_model {
+                if !m.contains('/') {
+                    return Err(format!(
+                        "{}: image_model must be <provider>/<model>",
+                        file.display()
+                    ));
+                }
+                image_model = Some(m);
+            }
             effort = cfg.effort.or(effort);
             let at = |e: plasma_kernel::Error| format!("{}: {e}", file.display());
-            if let Some(c) = cfg.cache {
-                cache.warm = c.warm.unwrap_or(cache.warm);
-                if let Some(i) = c.interval {
-                    cache.interval = Interval::parse(&i).map_err(at)?;
-                }
-                if let Some(d) = c.duration {
-                    cache.duration = plasma_kernel::cache::duration(&d).map_err(at)?;
-                }
-            }
             if let Some(s) = cfg.skills {
                 skills.enabled = s.enabled.unwrap_or(skills.enabled);
                 skills.model = s.model.unwrap_or(skills.model);
@@ -467,11 +445,11 @@ fn load() -> Result<Loaded, String> {
         configured_providers,
         model,
         effort,
-        cache,
         buffer,
         max_agents,
         fast_model,
         strong_model,
+        image_model,
         resources,
         yolo,
         memory,
@@ -619,11 +597,8 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 
 # model = "anthropic/claude-sonnet-5-5"
 # effort = "high"                    # a level of your model; /effort lists them
+# image_model = "openai/gpt-image-1" # enables the image tool; or "gemini/gemini-2.5-flash-image", "gemini/imagen-4.0-generate-001"
 
-# [cache]                             # Anthropic prompt-cache warming: idle pings that refresh the cached prefix
-# warm = false
-# interval = "auto"                   # "auto" (4m for the 5m cache) or 45s, 4m, 1h
-# duration = "30m"                    # stop warming after this much idle time
 # [compaction]
 # buffer = "20%"                      # context kept free before compacting: tokens or a percentage; default 33000
 # at = "80%"                          # or compact once this much of the window is filled, 50% to 95%; wins over buffer
@@ -698,7 +673,6 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
             .as_deref()
             .unwrap_or("none (set `model` in config.toml)")
     );
-    println!("wording    {}", env.wording.label());
     println!("rules      {}", l.rule_count);
     if !l.mcp.is_empty() {
         let names: Vec<&str> = l.mcp.iter().map(|s| s.name.as_str()).collect();
@@ -768,12 +742,12 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
     if let Some(e) = &l.effort {
         cfg.effort = e.clone();
     }
-    cfg.cache = l.cache;
     cfg.suggestion_preferences = l.suggestion_preferences.clone();
     cfg.buffer = l.buffer;
     cfg.max_agents = l.max_agents;
     cfg.fast_model = l.fast_model.clone();
     cfg.strong_model = l.strong_model.clone();
+    cfg.image_model = l.image_model.clone();
     cfg.resources = l.resources.clone();
     #[cfg(debug_assertions)]
     {
@@ -940,15 +914,6 @@ async fn doctor() -> Result<u8, String> {
     row("plasma", VERSION.to_owned());
     row("data", l.paths.data.display().to_string());
     row("config", l.paths.file().display().to_string());
-    for backup in plasma_provider::migrated_backups(&l.paths.config) {
-        row(
-            "migration",
-            p.yellow(&format!(
-                "backup of legacy providers at {} (safe to delete once verified)",
-                backup.display()
-            )),
-        );
-    }
     row(
         "model",
         l.model
@@ -977,7 +942,6 @@ async fn doctor() -> Result<u8, String> {
     row("agents", agents_text(&l));
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
     let system = plasma_kernel::prompt::build(&env);
-    row("wording", env.wording.label());
     row(
         "system",
         format!(
@@ -1140,33 +1104,15 @@ mod config_tests {
     }
 
     #[test]
-    fn legacy_fast_keys_do_not_prevent_loading_valid_configs() -> Result<(), toml::de::Error> {
-        for value in [true, false] {
-            let cfg: FileCfg = toml::from_str(&format!(
-                "model = \"openai/gpt-5\"\nfast = {value}\nreasoning = \"high\"\nyolo = true"
-            ))?;
-            assert_eq!(cfg.model.as_deref(), Some("openai/gpt-5"));
-            assert!(cfg.effort.is_some());
-            assert_eq!(cfg.yolo, Some(true));
-        }
-        assert!(toml::from_str::<FileCfg>("fats = true").is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn cache_and_compaction_tables_parse_and_reject_unknown_keys() -> Result<(), toml::de::Error> {
-        let c = toml::from_str::<FileCfg>(
-            "[cache]\nwarm = true\ninterval = \"4m\"\nduration = \"1h\"\n[compaction]\nbuffer = \"20%\"\n",
-        )?;
-        assert_eq!(c.cache.and_then(|c| c.warm), Some(true));
+    fn compaction_table_parses_and_rejects_unknown_keys() -> Result<(), toml::de::Error> {
         let n = toml::from_str::<FileCfg>("[compaction]\nbuffer = 30000\n")?;
         let b = n
             .compaction
             .and_then(|c| c.buffer)
             .ok_or_else(|| serde::de::Error::custom("no buffer"))?;
         assert_eq!(b.parse().ok(), Some(Buffer::Tokens(30_000)));
-        assert!(toml::from_str::<FileCfg>("[cache]\nwarmth = 1\n").is_err());
         assert!(toml::from_str::<FileCfg>("[compaction]\nbuffer = 1.5\n").is_err());
+        assert!(toml::from_str::<FileCfg>("fats = true").is_err());
         Ok(())
     }
 
