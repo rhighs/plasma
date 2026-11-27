@@ -3,6 +3,7 @@
 //! durable event is broadcast after it commits.
 
 pub mod agent;
+mod activity;
 mod bgshell;
 pub mod board;
 mod compact;
@@ -23,6 +24,7 @@ pub mod skill;
 pub mod skills;
 mod step;
 mod task;
+pub mod todo;
 mod turn;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -31,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use compact::Buffer;
 use plasma_provider::{Effort, Key};
@@ -42,6 +44,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub use plasma_mcp::Status as McpStatus;
+pub use activity::ACTIVITY;
 
 /// Opens `url` with `$BROWSER`, else the default browser (`termux-open-url`
 /// under Termux); no answer is waited for.
@@ -96,6 +99,8 @@ pub mod kind {
     pub const TASK_UPDATED: &str = "task.updated";
     /// A post on an agent tree's team board, kept on the root session.
     pub const BOARD_POSTED: &str = "board.posted";
+    /// A checklist snapshot on an agent tree's root session.
+    pub const TODO_UPDATED: &str = "todo.updated";
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -210,6 +215,9 @@ pub struct Config {
     /// How long a model's shell call waits before it detaches as a background
     /// task; an operator's `!` command detaches after 2 s.
     pub shell_grace: Duration,
+    /// Writes a few words on what each running agent is doing, from its tool
+    /// calls, for the status strip. One short model call every few seconds.
+    pub activity: bool,
 }
 
 impl Config {
@@ -238,6 +246,7 @@ impl Config {
             strong_model: None,
             image_model: None,
             shell_grace: Duration::from_secs(30),
+            activity: false,
         }
     }
 }
@@ -314,6 +323,7 @@ struct Inner {
     slots: Arc<Semaphore>,
     snap: tokio::sync::Mutex<()>,
     question_lock: tokio::sync::Mutex<()>,
+    todo_lock: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
@@ -349,6 +359,10 @@ struct Run {
     grants: Vec<Rule>,
     /// The model a skill chose for the turn.
     model: Option<String>,
+    /// A model call writing the activity strip is in flight.
+    activity_busy: bool,
+    /// When the last activity call started.
+    activity_at: Option<Instant>,
     /// Present while a step waits out its retry backoff; notifying it retries now.
     wake: Option<Arc<tokio::sync::Notify>>,
 }
@@ -593,6 +607,7 @@ impl Kernel {
                 tasks: Mutex::new(HashMap::new()),
                 snap: tokio::sync::Mutex::new(()),
                 question_lock: tokio::sync::Mutex::new(()),
+                todo_lock: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
             }),
         };

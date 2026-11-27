@@ -564,7 +564,7 @@ pub fn pending_lines(
         }
         let mut head = format!("{mark} ");
         if !details.is_empty() {
-            head.push_str(&details.join(&format!(" {} ", theme.separator())));
+            head.push_str(&details.join("  "));
             head.push_str(": ");
         }
         let text = crate::sanitise::sanitise(&item.text)
@@ -574,7 +574,7 @@ pub fn pending_lines(
         let text = crate::layout::fit_end(
             &text,
             usize::from(width).saturating_sub(crate::layout::measure(&head)),
-            theme.ellipsis(),
+            theme.overflow(),
         );
         lines.push(clip_line(
             Line::from(vec![
@@ -673,7 +673,7 @@ fn placeholder(state: &AppState, room: u16, theme: Theme) -> Option<String> {
     if room < 4 {
         return Some(head.to_string());
     }
-    let dir = crate::overlays::sessions::short_dir(dir, room, theme.ellipsis());
+    let dir = crate::overlays::sessions::short_dir(dir, room, theme.overflow());
     Some(format!("{head} in {dir}"))
 }
 
@@ -866,11 +866,7 @@ pub fn popup_lines(popup: &Popup, width: u16, theme: Theme) -> Vec<Line<'static>
             }
             if let Some(detail) = &item.detail {
                 spans.push(Span::styled(
-                    format!(
-                        " {} {}",
-                        theme.separator(),
-                        crate::sanitise::one_line(detail)
-                    ),
+                    format!("  {}", crate::sanitise::one_line(detail)),
                     theme.style(if item.known {
                         TextRole::Faint
                     } else {

@@ -101,9 +101,8 @@ pub fn view_in(
     lines.resize(rows, Line::default());
     let title = match surface.kind() {
         plasma_tui_core::Overlay::Sessions => format!(
-            "{} {} {}",
+            "{}  {}",
             surface.kind().title(),
-            theme.separator(),
             if state.sessions.here_only {
                 "this directory"
             } else {
@@ -124,10 +123,9 @@ pub fn view_in(
     })
 }
 
-/// The one format of every key hint row: `key action` parts joined by the
-/// theme separator.
-pub(crate) fn key_hints(parts: &[String], theme: Theme) -> String {
-    parts.join(&format!(" {} ", theme.separator()))
+/// The one format of every key hint row: `key action` parts spaced cleanly.
+pub(crate) fn key_hints(parts: &[String], _theme: Theme) -> String {
+    parts.join("   ")
 }
 
 /// The key hint under a list overlay: what enter does, then moving,
@@ -333,7 +331,8 @@ pub fn state_label(state: RowState) -> (&'static str, TextRole) {
     }
 }
 
-/// One list row: marker, title, detail, state and an optional trailing fact.
+/// Fixed column tracks so state and detail stay aligned across every row
+/// regardless of title width.
 pub fn row_line(
     row: &Row,
     selected: bool,
@@ -342,15 +341,71 @@ pub fn row_line(
     theme: Theme,
 ) -> Line<'static> {
     let (label, role) = state_label(row.state);
-    let mut spans = vec![
-        Span::styled(marker(selected, theme), theme.style(TextRole::Primary)),
-        Span::styled(
-            crate::sanitise::sanitise(&row.title),
-            theme
+    let title_style = theme
+        .style(if selected {
+            TextRole::Primary
+        } else if row.missing {
+            TextRole::Faint
+        } else {
+            TextRole::Dim
+        })
+        .add_modifier(if selected {
+            Modifier::BOLD
+        } else {
+            Modifier::empty()
+        });
+    let title = crate::sanitise::sanitise(&row.title);
+    let mut spans = vec![Span::styled(
+        marker(selected, theme),
+        theme.style(TextRole::Primary),
+    )];
+    let inner = usize::from(width).saturating_sub(2);
+    if inner >= 36 {
+        let title_w = (inner * 42 / 100).clamp(16, 36);
+        let state_w = 10usize;
+        let fitted = crate::layout::fit_end(&title, title_w, theme.overflow());
+        let pad_title = title_w.saturating_sub(crate::layout::measure(&fitted));
+        spans.push(Span::styled(fitted, title_style));
+        spans.push(Span::raw(" ".repeat(pad_title + 2)));
+        let pad_state = state_w.saturating_sub(crate::layout::measure(label));
+        spans.push(Span::styled(label, theme.style(role)));
+        spans.push(Span::raw(" ".repeat(pad_state + 2)));
+        if let Some(detail) = &row.detail {
+            spans.push(Span::styled(
+                crate::sanitise::one_line(detail),
+                theme.style(TextRole::Faint),
+            ));
+        }
+        if let Some(trailing) = trailing {
+            spans.push(Span::styled(trailing, theme.style(TextRole::Faint)));
+        }
+    } else {
+        spans.push(Span::styled(title, title_style));
+        spans.push(Span::styled("  ", theme.style(TextRole::Faint)));
+        spans.push(Span::styled(label, theme.style(role)));
+        if let Some(detail) = &row.detail {
+            spans.push(Span::styled(
+                format!("  {}", crate::sanitise::one_line(detail)),
+                theme.style(TextRole::Faint),
+            ));
+        }
+        if let Some(trailing) = trailing {
+            spans.push(Span::styled(trailing, theme.style(TextRole::Faint)));
+        }
+    }
+    clip_line(Line::from(spans), width, theme)
+}
+
+fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    const TITLE_COL: usize = 24;
+    let fixed = usize::from(width) >= TITLE_COL + 12;
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let selected = index == selected;
+            let title_style = theme
                 .style(if selected {
-                    TextRole::Primary
-                } else if row.missing {
-                    TextRole::Faint
+                    TextRole::FormSelected
                 } else {
                     TextRole::Dim
                 })
@@ -358,61 +413,31 @@ pub fn row_line(
                     Modifier::BOLD
                 } else {
                     Modifier::empty()
-                }),
-        ),
-        Span::styled(
-            format!(" {} ", theme.separator()),
-            theme.style(TextRole::Faint),
-        ),
-        Span::styled(label, theme.style(role)),
-    ];
-    if let Some(detail) = &row.detail {
-        spans.push(Span::styled(
-            format!(
-                " {} {}",
-                theme.separator(),
-                crate::sanitise::one_line(detail)
-            ),
-            theme.style(TextRole::Faint),
-        ));
-    }
-    if let Some(trailing) = trailing {
-        spans.push(Span::styled(trailing, theme.style(TextRole::Faint)));
-    }
-    clip_line(Line::from(spans), width, theme)
-}
-
-fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
-    rows.iter()
-        .enumerate()
-        .map(|(index, row)| {
-            let selected = index == selected;
-            let mut spans = vec![
-                Span::styled(marker(selected, theme), theme.style(TextRole::Primary)),
-                Span::styled(
-                    crate::sanitise::sanitise(&row.title),
-                    theme
-                        .style(if selected {
-                            TextRole::FormSelected
-                        } else {
-                            TextRole::Dim
-                        })
-                        .add_modifier(if selected {
-                            Modifier::BOLD
-                        } else {
-                            Modifier::empty()
-                        }),
-                ),
-            ];
-            if let Some(detail) = &row.detail {
-                spans.push(Span::styled(
-                    format!(
-                        " {} {}",
-                        theme.separator(),
-                        crate::sanitise::one_line(detail)
-                    ),
-                    theme.style(TextRole::Faint),
-                ));
+                });
+            let title = crate::sanitise::sanitise(&row.title);
+            let mut spans = vec![Span::styled(
+                marker(selected, theme),
+                theme.style(TextRole::Primary),
+            )];
+            if fixed {
+                let fitted = crate::layout::fit_end(&title, TITLE_COL, theme.overflow());
+                let pad = TITLE_COL.saturating_sub(crate::layout::measure(&fitted));
+                spans.push(Span::styled(fitted, title_style));
+                spans.push(Span::raw(" ".repeat(pad + 2)));
+                if let Some(detail) = &row.detail {
+                    spans.push(Span::styled(
+                        crate::sanitise::one_line(detail),
+                        theme.style(TextRole::Faint),
+                    ));
+                }
+            } else {
+                spans.push(Span::styled(title, title_style));
+                if let Some(detail) = &row.detail {
+                    spans.push(Span::styled(
+                        format!("  {}", crate::sanitise::one_line(detail)),
+                        theme.style(TextRole::Faint),
+                    ));
+                }
             }
             clip_line(Line::from(spans), width, theme)
         })

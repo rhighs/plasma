@@ -7,10 +7,10 @@
 //! until it closes.
 
 use crate::highlight::Highlighter;
-use crate::layout::{blank, clip_line, measure, measured, wrap_spans};
+use crate::layout::{blank, clip_line, expand_tabs, measure, measured, wrap_spans};
 use crate::link;
 use crate::sanitise::{is_clean, sanitise};
-use crate::theme::{TextRole, Theme};
+use crate::theme::{GlyphTier, TextRole, Theme};
 use plasma_tui_core::BlockId;
 use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
@@ -806,6 +806,11 @@ impl Emitter<'_> {
             }
             TagEnd::TableCell => {
                 let mut cell = std::mem::take(&mut self.inline);
+                for span in &mut cell {
+                    if span.content.contains('\t') {
+                        span.content = expand_tabs(&span.content).into();
+                    }
+                }
                 trim_cell_spans(&mut cell);
                 if let Some(table) = &mut self.table {
                     table.current.push(cell);
@@ -996,11 +1001,9 @@ impl Emitter<'_> {
             .saturating_sub(self.container_prefix_width())
             .max(1);
         let available = usize::from(block_width);
-        let gap = if columns > 1 && columns * 3 + 2 * (columns - 1) > available {
-            1usize
-        } else {
-            2usize
-        };
+        let pad = usize::from(available > columns * 4);
+        let chrome = 1 + columns * (1 + 2 * pad);
+        let budget = available.saturating_sub(chrome);
         let mut widths: Vec<usize> = (0..columns)
             .map(|column| {
                 table
@@ -1009,40 +1012,79 @@ impl Emitter<'_> {
                     .map(|row| row.get(column).map_or(0, |cell| cell_width(cell)))
                     .max()
                     .unwrap_or(0)
+                    .max(1)
             })
             .collect();
-        let total =
-            |widths: &[usize]| widths.iter().sum::<usize>() + gap * columns.saturating_sub(1);
-        for floor in [3usize, 1usize] {
-            while total(&widths) > available && widths.iter().any(|width| *width > floor) {
+        // Protect narrow label/value columns while shrinking long prose columns first.
+        for floor in [12usize, 3usize, 1usize] {
+            while widths.iter().sum::<usize>() > budget && widths.iter().any(|w| *w > floor) {
                 if let Some(widest) = widths
                     .iter()
                     .enumerate()
-                    .max_by_key(|(_, width)| **width)
+                    .max_by_key(|(_, w)| **w)
                     .map(|(index, _)| index)
                 {
                     widths[widest] = widths[widest].saturating_sub(1);
                 }
             }
         }
-        let mut lines: Vec<Line<'static>> = Vec::new();
-        for (index, row) in table.rows.iter().enumerate() {
-            let header = index < table.header_rows;
-            let cells: Vec<Vec<Line<'static>>> = (0..columns)
-                .map(|column| {
-                    let cell_spans = row.get(column).map_or(&[][..], Vec::as_slice);
-                    wrap_cell_spans(cell_spans, widths[column], header, block_width, self.theme)
+        let border_style = self.theme.style(TextRole::Faint);
+        let (tl, tm, tr, ml, mm, mr, bl, bm, br, v) = match self.theme.glyph_tier() {
+            GlyphTier::Blocks => ("╭", "┬", "╮", "├", "┼", "┤", "╰", "┴", "╯", "│"),
+            GlyphTier::Ascii => ("+", "+", "+", "+", "+", "+", "+", "+", "+", "|"),
+        };
+        let border_line = |left: &str, mid: &str, right: &str| {
+            let inner = widths
+                .iter()
+                .map(|w| {
+                    let cells = u16::try_from(w + 2 * pad).unwrap_or(u16::MAX);
+                    self.theme.rule(cells)
                 })
-                .collect();
+                .collect::<Vec<_>>()
+                .join(mid);
+            clip_line(
+                Line::from(Span::styled(format!("{left}{inner}{right}"), border_style)),
+                block_width,
+                self.theme,
+            )
+        };
+        let rendered_rows: Vec<(bool, Vec<Vec<Line<'static>>>)> = table
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let header = index < table.header_rows;
+                let cells = (0..columns)
+                    .map(|column| {
+                        let cell_spans = row.get(column).map_or(&[][..], Vec::as_slice);
+                        wrap_cell_spans(
+                            cell_spans,
+                            widths[column],
+                            header,
+                            block_width,
+                            self.theme,
+                        )
+                    })
+                    .collect();
+                (header, cells)
+            })
+            .collect();
+        let multiline_body = rendered_rows
+            .iter()
+            .any(|(header, cells)| !header && cells.iter().any(|c| c.len() > 1));
+        let side_pad = " ".repeat(pad);
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        lines.push(border_line(tl, tm, tr));
+        for (index, (header, cells)) in rendered_rows.iter().enumerate() {
             let height = cells.iter().map(Vec::len).max().unwrap_or(1);
             for line_index in 0..height {
-                let mut spans = Vec::new();
+                let mut spans = vec![Span::styled(v, border_style)];
                 for (column, cell) in cells.iter().enumerate() {
-                    if column > 0 {
-                        spans.push(Span::raw(" ".repeat(gap)));
+                    if !side_pad.is_empty() {
+                        spans.push(Span::raw(side_pad.clone()));
                     }
                     let line = cell.get(line_index);
-                    let used = line.map_or(0, measured);
+                    let used = line.map_or(0, measured).min(widths[column]);
                     let padding = widths[column].saturating_sub(used);
                     let alignment = table
                         .alignments
@@ -1063,22 +1105,20 @@ impl Emitter<'_> {
                     if trail > 0 {
                         spans.push(Span::raw(" ".repeat(trail)));
                     }
+                    if !side_pad.is_empty() {
+                        spans.push(Span::raw(side_pad.clone()));
+                    }
+                    spans.push(Span::styled(v, border_style));
                 }
                 lines.push(clip_line(Line::from(spans), block_width, self.theme));
             }
-            if header && index + 1 == table.header_rows {
-                let rule = widths
-                    .iter()
-                    .map(|width| self.theme.rule(u16::try_from(*width).unwrap_or(u16::MAX)))
-                    .collect::<Vec<_>>()
-                    .join(&" ".repeat(gap));
-                lines.push(clip_line(
-                    Line::from(Span::styled(rule, self.theme.style(TextRole::Faint))),
-                    block_width,
-                    self.theme,
-                ));
+            if index + 1 < rendered_rows.len()
+                && ((*header && index + 1 == table.header_rows) || (!*header && multiline_body))
+            {
+                lines.push(border_line(ml, mm, mr));
             }
         }
+        lines.push(border_line(bl, bm, br));
         let lines = self.wrap_fixed_block(lines);
         self.raw.push(Raw::Fixed(lines));
     }

@@ -116,7 +116,7 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
         "{shown:#?}"
     );
     assert!(
-        shown.iter().any(|l| l.contains("shell · 3.1s")),
+        shown.iter().any(|l| l.contains("shell  3.1s")),
         "{shown:#?}"
     );
     assert!(

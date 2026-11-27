@@ -83,6 +83,8 @@ struct FileCfg {
     image_model: Option<String>,
     #[serde(alias = "reasoning")]
     effort: Option<Effort>,
+    /// `false` turns off the model-written activity strip.
+    activity: Option<bool>,
     yolo: Option<bool>,
     memory: Option<bool>,
     compaction: Option<CompactionCfg>,
@@ -200,6 +202,7 @@ struct Loaded {
     fast_model: Option<String>,
     strong_model: Option<String>,
     image_model: Option<String>,
+    activity: bool,
     yolo: bool,
     memory: bool,
     skills: plasma_kernel::skills::Settings,
@@ -238,6 +241,7 @@ fn load() -> Result<Loaded, String> {
     let mut buffer = Buffer::default();
     let mut max_agents = None;
     let mut image_model = None;
+    let mut activity = true;
     let mut fast_model = None;
     let mut strong_model = None;
     let mut yolo = false;
@@ -293,6 +297,7 @@ fn load() -> Result<Loaded, String> {
                 image_model = Some(m);
             }
             effort = cfg.effort.or(effort);
+            activity = cfg.activity.unwrap_or(activity);
             let at = |e: plasma_kernel::Error| format!("{}: {e}", file.display());
             if let Some(s) = cfg.skills {
                 skills.enabled = s.enabled.unwrap_or(skills.enabled);
@@ -390,6 +395,7 @@ fn load() -> Result<Loaded, String> {
         fast_model,
         strong_model,
         image_model,
+        activity,
         yolo,
         memory,
         skills,
@@ -534,6 +540,7 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 
 # model = "openai/gpt-5.4"
 # effort = "high"                    # a level of your model; /effort lists them
+# activity = true                    # false turns off the short model-written strip that says what the agent is doing
 # image_model = "openai/gpt-image-1" # enables the image tool
 
 # [compaction]
@@ -680,6 +687,7 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
     cfg.fast_model = l.fast_model.clone();
     cfg.strong_model = l.strong_model.clone();
     cfg.image_model = l.image_model.clone();
+    cfg.activity = l.activity;
     cfg.skills = l.skills;
     cfg.rules = l.rules.clone();
     cfg.discover = true;

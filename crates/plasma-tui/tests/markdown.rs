@@ -242,6 +242,41 @@ fn tables_preserve_inline_styles_br_breaks_and_fit_narrow_widths() {
         "narrow table must never exceed viewport width: {:?}",
         plain_rows(&narrow)
     );
+
+    // Every row in a structured box table aligns its borders identically, even with wrapping.
+    let multi = "| Key | Description | Count |\n| --- | --- | ---: |\n| short | A longer cell value that wraps across multiple lines inside its column | 42 |\n| longer-key | Compact | 7 |";
+    for (glyphs, sep) in [(GlyphTier::Blocks, '│'), (GlyphTier::Ascii, '|')] {
+        let t = Theme::new(ColorTier::TrueColor, glyphs);
+        let rendered = Markdown::new().render(&block, multi, true, 54, t, true);
+        let rows = plain_rows(&rendered);
+        assert!(rows.len() >= 7, "{rows:?}");
+        let expected_w = plasma_tui::layout::measure(&rows[0]);
+        assert!(expected_w <= 54, "{rows:?}");
+        for r in &rows {
+            assert_eq!(
+                plasma_tui::layout::measure(r),
+                expected_w,
+                "every table row keeps identical width: {rows:?}"
+            );
+        }
+        let col_positions: Vec<Vec<usize>> = rows
+            .iter()
+            .filter(|r| r.starts_with(sep))
+            .map(|r| {
+                r.chars()
+                    .enumerate()
+                    .filter_map(|(i, c)| (c == sep).then_some(i))
+                    .collect()
+            })
+            .collect();
+        assert!(!col_positions.is_empty(), "{rows:?}");
+        for pos in &col_positions[1..] {
+            assert_eq!(
+                pos, &col_positions[0],
+                "vertical borders never shift with cell text width: {rows:?}"
+            );
+        }
+    }
 }
 
 #[test]

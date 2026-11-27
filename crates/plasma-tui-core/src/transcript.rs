@@ -1820,7 +1820,7 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
         MessageKind::SkillLoad { name, status } => {
             let kind = match status {
                 SkillLoadStatus::Loading => BlockKind::Notice {
-                    text: format!("Loading skill /{name}…"),
+                    text: format!("Loading skill /{name}"),
                 },
                 SkillLoadStatus::Loaded => BlockKind::Notice {
                     text: format!("Loaded skill /{name}"),
@@ -1905,6 +1905,9 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     }
     if tool.name == "board" {
         return board_detail(tool);
+    }
+    if tool.name == "todo" {
+        return todo_detail(tool);
     }
     if tool.name == "image" {
         return image_detail(tool);
@@ -2147,13 +2150,13 @@ pub fn task_notification(text: &str) -> Option<String> {
     Some(summary.to_string())
 }
 
-/// A team board call as one line: `→ @lead #api · text` for a post, `read
+/// A team board call as one line: `→ @lead #api  text` for a post, `read
 /// #api` for a read. Streaming input shows the text as it arrives.
 fn board_detail(tool: &ToolPart) -> Option<String> {
     let input = match &tool.input {
         ToolInput::Ready(v) => v.clone(),
         ToolInput::Streaming(text) => {
-            return partial_string(text, "text").map(|t| format!("· {t}"));
+            return partial_string(text, "text");
         }
     };
     let s = |k: &str| input.get(k).and_then(serde_json::Value::as_str);
@@ -2175,9 +2178,87 @@ fn board_detail(tool: &ToolPart) -> Option<String> {
     }
     parts.extend(channel);
     if let Some(t) = s("text") {
-        parts.push(format!("· {}", t.lines().next().unwrap_or_default()));
+        parts.push(t.lines().next().unwrap_or_default().to_owned());
     }
-    (!parts.is_empty()).then(|| parts.join(" "))
+    (!parts.is_empty()).then(|| parts.join("  "))
+}
+
+fn todo_detail(tool: &ToolPart) -> Option<String> {
+    let input = match &tool.input {
+        ToolInput::Ready(v) => v,
+        ToolInput::Streaming(text) => {
+            return partial_string(text, "title").or_else(|| partial_string(text, "step"));
+        }
+    };
+    let s = |k: &str| input.get(k).and_then(serde_json::Value::as_str);
+    match s("action") {
+        Some("read") => return Some("read".to_owned()),
+        Some("clear") => return Some("clear".to_owned()),
+        _ => {}
+    }
+    if let Some(steps) = input.get("steps").and_then(serde_json::Value::as_array) {
+        let total = steps.len();
+        if total == 0 {
+            return Some("clear".to_owned());
+        }
+        let done = steps
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.get("status").and_then(serde_json::Value::as_str),
+                    Some("done" | "skipped")
+                )
+            })
+            .count();
+        let active = steps
+            .iter()
+            .find(|item| item.get("status").and_then(serde_json::Value::as_str) == Some("in_progress"))
+            .or_else(|| steps.first())
+            .and_then(|item| item.get("title").and_then(serde_json::Value::as_str))
+            .unwrap_or_default();
+        let count = if done > 0 {
+            format!("{done}/{total} done")
+        } else {
+            format!("{total} step{}", if total == 1 { "" } else { "s" })
+        };
+        return Some(if active.is_empty() {
+            count
+        } else {
+            format!("{count}  {active}")
+        });
+    }
+    if let Some(updates) = input
+        .get("updates")
+        .and_then(serde_json::Value::as_array)
+        .filter(|u| !u.is_empty())
+    {
+        let first = &updates[0];
+        let label = first
+            .get("title")
+            .or_else(|| first.get("step"))
+            .or_else(|| first.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let status = first
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .map(|st| st.replace('_', " "));
+        return match (status, updates.len()) {
+            (Some(st), 1) if !label.is_empty() => Some(format!("{st}  {label}")),
+            (Some(st), n) if n > 1 => Some(format!("{n} updated  {st}")),
+            (_, n) if n > 1 => Some(format!("{n} updated")),
+            _ if !label.is_empty() => Some(label.to_owned()),
+            _ => Some("update".to_owned()),
+        };
+    }
+    let target = s("title").or_else(|| s("step")).or_else(|| s("id"));
+    let status = s("status").map(|st| st.replace('_', " "));
+    match (status, target) {
+        (Some(st), Some(t)) => Some(format!("{st}  {t}")),
+        (Some(st), None) => Some(st),
+        (None, Some(t)) => Some(t.to_owned()),
+        (None, None) => None,
+    }
 }
 
 fn image_detail(tool: &ToolPart) -> Option<String> {
@@ -2189,7 +2270,7 @@ fn image_detail(tool: &ToolPart) -> Option<String> {
                 .and_then(serde_json::Value::as_str)
                 .map(|p| p.lines().next().unwrap_or_default());
             match (path, prompt) {
-                (Some(path), Some(p)) if !p.is_empty() => Some(format!("{path} · {p}")),
+                (Some(path), Some(p)) if !p.is_empty() => Some(format!("{path}  {p}")),
                 (Some(path), _) => Some(path.to_owned()),
                 (None, Some(p)) if !p.is_empty() => Some(p.to_owned()),
                 _ => None,

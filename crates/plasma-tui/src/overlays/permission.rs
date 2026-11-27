@@ -27,7 +27,7 @@ pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<
     ];
     if let Some(message) = &request.message {
         header.push(Span::styled(
-            format!(" {} {}", theme.separator(), one_line(message)),
+            format!("  {}", one_line(message)),
             theme.style(TextRole::Dim),
         ));
     }

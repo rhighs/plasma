@@ -34,10 +34,7 @@ pub fn form_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Ve
                                 Modifier::empty()
                             }),
                     ),
-                    Span::styled(
-                        format!(" {} ", theme.separator()),
-                        theme.style(TextRole::Faint),
-                    ),
+                    Span::styled("  ", theme.style(TextRole::Faint)),
                     Span::styled(crate::sanitise::one_line(&detail), theme.style(role)),
                 ]
             } else {
@@ -94,7 +91,7 @@ pub fn import_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> 
             ];
             if let Some(d) = &row.detail {
                 spans.push(Span::styled(
-                    format!(" {} {}", theme.separator(), crate::sanitise::one_line(d)),
+                    format!("  {}", crate::sanitise::one_line(d)),
                     theme.style(TextRole::Faint),
                 ));
             }

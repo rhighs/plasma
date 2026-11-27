@@ -35,6 +35,29 @@ fn record_step_usage(
 
 pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
+        "session.activity" => {
+            if let Some(data) = decode::<ActivityNote>(state, event)
+                && event.durable.is_none()
+            {
+                let text = data.text.trim();
+                if text.is_empty() {
+                    state.activity.remove(&data.session_id);
+                } else {
+                    state.activity.insert(data.session_id, text.to_owned());
+                }
+            }
+            Vec::new()
+        }
+        "session.todo" => {
+            if let Some(data) = decode::<TodoNote>(state, event) {
+                if data.todos.is_empty() {
+                    state.todos.remove(&data.session_id);
+                } else {
+                    state.todos.insert(data.session_id, data.todos);
+                }
+            }
+            Vec::new()
+        }
         "server.connected" => connected(state),
         "stream.reset" => {
             state.connection.lose_event();
@@ -747,6 +770,13 @@ struct SessionRef {
 }
 
 #[derive(Deserialize)]
+struct ActivityNote {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
 struct TurnEnded {
     #[serde(rename = "sessionID")]
     session_id: String,
@@ -1025,4 +1055,12 @@ struct FormRef {
 #[serde(rename_all = "camelCase")]
 struct TaskUpdated {
     task: TaskInfo,
+}
+
+#[derive(Deserialize)]
+struct TodoNote {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    #[serde(default)]
+    todos: Vec<crate::todo::TodoItem>,
 }

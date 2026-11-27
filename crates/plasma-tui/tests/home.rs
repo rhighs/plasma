@@ -230,15 +230,29 @@ fn the_busy_home_lists_every_panel_in_one_row_format() -> Test {
     let theme = plain();
     let rows = draw(&state, 120, 40, theme)?;
     let all = rows.join("\n");
-    let sep = theme.separator();
     for fact in [
-        format!("running session number 1 {sep} needs you"),
+        "running session number 1".to_string(),
+        "needs you".to_string(),
         "running session number 0".to_string(),
         "task subagent".to_string(),
         "older session 1".to_string(),
     ] {
         assert!(all.contains(&fact), "{fact}\n{all}");
     }
+    let waiting = rows
+        .iter()
+        .find(|r| r.contains("running session number 1"))
+        .ok_or("waiting row")?;
+    let working = rows
+        .iter()
+        .find(|r| r.contains("running session number 0"))
+        .ok_or("working row")?;
+    assert!(waiting.contains("needs you"), "{waiting}");
+    assert_eq!(
+        waiting.find("needs you"),
+        working.find("working"),
+        "state column stays fixed regardless of title width:\n{waiting}\n{working}"
+    );
     assert!(all.contains("+3 more"), "overflow rows are capped: {all}");
     let title = rows
         .iter()

@@ -681,7 +681,7 @@ fn a_click_expands_one_call_in_place_and_a_second_click_collapses_it() -> Test {
     assert_eq!(
         collapsed
             .iter()
-            .filter(|row| row.ends_with("… 5 more lines · click to expand"))
+            .filter(|row| row.ends_with("+5 more lines  click to expand"))
             .count(),
         2,
         "{collapsed:?}"
@@ -738,7 +738,7 @@ fn a_long_run_of_one_kind_compacts_into_a_count_and_a_short_one_lists_each_call(
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>()
     };
-    assert_eq!(reads(12), [" ✓ 12 reads · 2.1s"]);
+    assert_eq!(reads(12), [" ✓ 12 reads  2.1s"]);
     let few = reads(3);
     assert_eq!(few.len(), 3, "{few:?}");
     assert!(few.iter().all(|l| l.contains("read src/file_")), "{few:?}");
@@ -813,14 +813,14 @@ fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
     assert_eq!(running.style, theme().style(TextRole::Running));
     let text = all_text(&plan.tail[0].lines);
     assert!(
-        text.contains("explore (a) · auth routes · running · 4.0s"),
+        text.contains("explore (a)  auth routes  running  4.0s"),
         "{text}"
     );
 
     let panel = plasma_tui::agents::panel(&state);
     let rows = plasma_tui::agents::panel_lines(&panel, None, None, 5_000.0, 80, theme());
     let text = all_text(&rows);
-    assert!(text.contains("explore · auth routes"), "{text}");
+    assert!(text.contains("explore  auth routes"), "{text}");
     assert!(text.contains("4.0s"), "{text}");
 
     let next = renderer.plan(&state.blocks(), &blocks, false, 5_100.0, 100);
@@ -1239,8 +1239,8 @@ fn a_finished_subagent_commits_once_without_a_following_answer() -> Test {
     assert!(plan.tail.is_empty(), "a completed sub must not stay pinned");
     let output = all_text(&transcript::commit_lines(&plan));
     assert!(output.contains("review the patch"), "{output}");
-    assert!(!output.contains("sub ·"), "{output}");
-    assert!(output.contains("explore · review the patch"), "{output}");
+    assert!(!output.contains("sub  "), "{output}");
+    assert!(output.contains("explore  review the patch"), "{output}");
     assert!(!output.contains("0.3s"), "no completion time: {output}");
     renderer.mark_committed(&plan.commit_ids());
     let next = renderer.plan(&blocks, &subs, false, 500.0, 80);
@@ -1792,7 +1792,7 @@ fn a_completed_write_names_its_file_and_counts_the_lines_it_changed() -> Test {
     let lines = render_all(&state);
     let text: Vec<String> = lines.iter().map(line_text).collect();
     assert!(
-        text.contains(&" ✓ write src/new.rs:1-2 +2 −0 · 0.4s".to_string()),
+        text.contains(&" ✓ write src/new.rs:1-2 +2 −0  0.4s".to_string()),
         "{text:?}"
     );
     assert!(text.contains(&"   + fn a() {}".to_string()), "{text:?}");
@@ -1890,7 +1890,7 @@ fn the_exit_code_line_moves_to_the_row_and_only_a_failure_shows() -> Test {
     assert_eq!(text[ok + 1], "   ⎿ M a.rs");
     let bad = text
         .iter()
-        .position(|l| l == " ✗ shell $ cargo build · exit 101")
+        .position(|l| l == " ✗ shell $ cargo build  exit 101")
         .ok_or(joined.clone())?;
     assert_eq!(text[bad + 1], "   ⎿ error: boom");
     Ok(())
@@ -1910,7 +1910,7 @@ fn tool_part(id: &str, state: plasma_protocol::ToolState) -> plasma_protocol::As
 }
 
 #[test]
-fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
+fn the_working_line_shimmers_activity_words_without_phase_names_or_ellipses() -> Test {
     let running = |id: &str| {
         tool_part(
             id,
@@ -1949,27 +1949,30 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
         (ColorTier::Mono, GlyphTier::Ascii),
     ] {
         let theme = Theme::new(colors, glyphs);
-        let label = |parts: Vec<plasma_protocol::AssistantPart>| -> Result<String, Box<dyn Error>> {
-            let mut state = fixture::ready();
-            fixture::load(&mut state, vec![open(parts)]);
-            state.sessions.set_status("ses_1", SessionStatus::Running);
-            let line = plasma_tui::agents::working(&state, 4_700.0, "ctrl+c", 100, theme)
-                .ok_or("a working line")?;
-            Ok(line_text(&line))
-        };
-        let word = |word: &str| format!("{word}{}", theme.ellipsis());
-        let tail = format!(
-            "{sep}3.7s{sep}ctrl+c to interrupt",
-            sep = format_args!(" {} ", theme.separator())
-        );
-        let thinking = label(vec![done("t1")])?;
-        assert!(
-            thinking.contains(&format!("{}{tail}", word("thinking"))),
-            "{thinking}"
-        );
         let mut state = fixture::ready();
-        fixture::load(&mut state, vec![open(vec![done("t1")])]);
+        fixture::load(&mut state, vec![open(vec![done("t1"), running("t2")])]);
         state.sessions.set_status("ses_1", SessionStatus::Running);
+        let bare = line_text(
+            &plasma_tui::agents::working(&state, 4_700.0, "ctrl+c", 100, theme)
+                .ok_or("a working line")?,
+        );
+        assert!(bare.contains("3.7s  ctrl+c to interrupt"), "{bare}");
+        for banned in ["thinking", "working", "writing", "cargo", "shell", "…", "·"] {
+            assert!(!bare.contains(banned), "{banned} in {bare:?}");
+        }
+
+        state
+            .activity
+            .insert("ses_1".to_string(), "fixing the parser".to_string());
+        let active = line_text(
+            &plasma_tui::agents::working(&state, 4_700.0, "ctrl+c", 100, theme)
+                .ok_or("a working line")?,
+        );
+        assert!(
+            active.contains("fixing the parser  3.7s  ctrl+c to interrupt"),
+            "{active}"
+        );
+
         let highlight = |now| -> Option<String> {
             plasma_tui::agents::working(&state, now, "ctrl+c", 100, theme)?
                 .spans
@@ -1982,23 +1985,7 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
                 })
                 .map(|span| span.content.into_owned())
         };
-        assert_eq!(highlight(1_360.0).as_deref(), Some("hi"));
-        assert_eq!(highlight(1_600.0).as_deref(), Some("nk"));
-        let working = label(vec![done("t1"), running("t2")])?;
-        assert!(working.contains(&word("working")), "{working}");
-        assert!(!working.contains("cargo") && !working.contains("shell"));
-        let streaming_args = label(vec![tool_part(
-            "t1",
-            plasma_protocol::ToolState::Streaming {
-                input: "{\"command\":\"ca".to_string(),
-            },
-        )])?;
-        assert!(
-            streaming_args.contains(&word("thinking")),
-            "{streaming_args}"
-        );
-        let writing = label(vec![done("t1"), fixture::text("All done.")])?;
-        assert!(writing.contains(&word("writing")), "{writing}");
+        assert_ne!(highlight(250.0), highlight(550.0));
     }
     Ok(())
 }
@@ -2044,167 +2031,6 @@ fn the_working_line_counts_down_a_provider_retry_in_every_tier() -> Test {
         let later = row(&state, 7_000.0)?;
         assert!(later.contains("retrying in 3s · attempt 2 of 8"), "{later}");
     }
-    Ok(())
-}
-
-fn spawn_part(id: &str) -> plasma_protocol::AssistantPart {
-    plasma_protocol::AssistantPart::Tool {
-        id: id.to_string(),
-        name: "agent".to_string(),
-        executed: None,
-        state: plasma_protocol::ToolState::Running {
-            input: json!({ "description": "explore the flaky test" }),
-            metadata: None,
-        },
-        time: plasma_protocol::MessageTime {
-            created: 1_200.0,
-            completed: None,
-        },
-    }
-}
-
-fn open_turn(parts: Vec<plasma_protocol::AssistantPart>) -> plasma_protocol::SessionMessage {
-    let mut message = fixture::assistant("msg_a", 1_000.0, 2_000.0, parts);
-    if let plasma_protocol::SessionMessage::Assistant(assistant) = &mut message {
-        assistant.time.completed = None;
-        assistant.time.streamed = None;
-        assistant.finish = None;
-    }
-    message
-}
-
-fn child_of(call: &str, id: &str, status: TaskStatus) -> plasma_protocol::TaskInfo {
-    let mut task = fixture::task(
-        id,
-        "ses_1",
-        &format!("ses_{id}"),
-        "explore the flaky test",
-        status,
-        1_300.0,
-        1_400.0,
-    );
-    task.call_id = Some(call.to_string());
-    task
-}
-
-fn phase_word(
-    parts: Vec<plasma_protocol::AssistantPart>,
-    tasks: Vec<plasma_protocol::TaskInfo>,
-) -> Result<&'static str, Box<dyn Error>> {
-    let mut state = fixture::ready();
-    fixture::load(&mut state, vec![open_turn(parts)]);
-    state.sessions.set_status("ses_1", SessionStatus::Running);
-    update(
-        &mut state,
-        Msg::TasksLoaded {
-            session_id: "ses_1".to_string(),
-            tasks,
-        },
-    );
-    let line = plasma_tui::agents::working(&state, 4_700.0, "ctrl+c", 100, theme())
-        .ok_or("a working line")?;
-    let text = line_text(&line);
-    ["thinking", "working"]
-        .into_iter()
-        .find(|word| text.contains(word))
-        .ok_or_else(|| format!("no phase in {text:?}").into())
-}
-
-#[test]
-fn settled_children_read_as_thinking_not_working() -> Test {
-    for status in [
-        TaskStatus::Completed,
-        TaskStatus::Failed,
-        TaskStatus::Cancelled,
-        TaskStatus::TimedOut,
-    ] {
-        let word = phase_word(
-            vec![spawn_part("t1")],
-            vec![
-                child_of("t1", "task_a", status),
-                child_of("t1", "task_b", TaskStatus::Completed),
-            ],
-        )?;
-        assert_eq!(word, "thinking", "{status:?}");
-    }
-    let both = vec![
-        child_of("t1", "task_a", TaskStatus::Completed),
-        child_of("t2", "task_b", TaskStatus::Completed),
-    ];
-    let spawns = || vec![spawn_part("t1"), spawn_part("t2")];
-    assert_eq!(phase_word(spawns(), both)?, "thinking");
-    for status in [
-        TaskStatus::Running,
-        TaskStatus::Waiting,
-        TaskStatus::Pending,
-    ] {
-        let word = phase_word(
-            spawns(),
-            vec![
-                child_of("t1", "task_a", TaskStatus::Completed),
-                child_of("t2", "task_b", status),
-            ],
-        )?;
-        assert_eq!(word, "working", "{status:?}");
-    }
-    let word = phase_word(
-        spawns(),
-        vec![child_of("t1", "task_a", TaskStatus::Completed)],
-    )?;
-    assert_eq!(word, "working");
-    let shell = tool_part(
-        "t3",
-        plasma_protocol::ToolState::Running {
-            input: json!({ "command": "cargo test --workspace" }),
-            metadata: None,
-        },
-    );
-    let word = phase_word(
-        vec![spawn_part("t1"), shell],
-        vec![child_of("t1", "task_a", TaskStatus::Completed)],
-    )?;
-    assert_eq!(word, "working");
-    Ok(())
-}
-
-#[test]
-fn earlier_children_do_not_settle_a_new_spawn() -> Test {
-    let earlier = vec![
-        child_of("t1", "task_a", TaskStatus::Completed),
-        child_of("t1", "task_b", TaskStatus::Failed),
-    ];
-    assert_eq!(
-        phase_word(vec![spawn_part("t2")], earlier.clone())?,
-        "working"
-    );
-
-    let mut own = earlier;
-    own.push(child_of("t2", "task_c", TaskStatus::Completed));
-    assert_eq!(phase_word(vec![spawn_part("t2")], own)?, "thinking");
-
-    let mut foreign = child_of("t2", "task_d", TaskStatus::Completed);
-    foreign.parent_id = "ses_other".to_string();
-    assert_eq!(
-        phase_word(vec![spawn_part("t2")], vec![foreign])?,
-        "working"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_reused_call_id_does_not_settle_a_new_spawn() -> Test {
-    let mut old = child_of("t1", "task_a", TaskStatus::Completed);
-    old.time.created = 125.0;
-    assert_eq!(
-        phase_word(vec![spawn_part("t1")], vec![old.clone()])?,
-        "working"
-    );
-
-    let own = child_of("t1", "task_b", TaskStatus::Completed);
-    assert_eq!(
-        phase_word(vec![spawn_part("t1")], vec![old, own])?,
-        "thinking"
-    );
     Ok(())
 }
 

@@ -481,7 +481,9 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
         eprintln!("plasma: worktree {}", dir.display());
     }
     std::env::set_current_dir(&dir).map_err(|e| format!("cannot enter {}: {e}", dir.display()))?;
-    let l = crate::load()?;
+    let mut l = crate::load()?;
+    // Headless runs have no TUI activity strip, so skip extra status calls.
+    l.activity = false;
     let memory = if o.private {
         plasma_kernel::Memory::Off
     } else {

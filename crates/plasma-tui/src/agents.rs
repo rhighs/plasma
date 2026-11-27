@@ -9,10 +9,10 @@
 use crate::layout::{AGENT_ROWS, clip_line, compact, duration, measure};
 use crate::sanitise::sanitise;
 use crate::theme::{GlyphTier, TextRole, Theme};
-use crate::transcript::{SPAWNING_TOOLS, elapsed_between, finished, pending_tool_label};
+use crate::transcript::{elapsed_between, finished, pending_tool_label};
 use plasma_protocol::{TaskInfo, TaskStatus, TokenUsage};
 use plasma_tui_core::footer::{count, input_tokens};
-use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolPart, ToolStatus};
+use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
@@ -396,7 +396,7 @@ pub fn panel_lines(
         return Vec::new();
     }
     let shown = window(panel, focus, scroll);
-    let separator = format!(" {} ", theme.separator());
+    let separator = "   ";
     let hidden = panel.agents.len() - shown.len();
     let mut lines: Vec<_> = panel.agents[shown.clone()]
         .iter()
@@ -422,7 +422,7 @@ pub fn panel_lines(
     if width >= 2 * MARGIN {
         lines.push(clip_line(
             Line::from(Span::styled(
-                format!("  {}", summary.join(&separator)),
+                format!("  {}", summary.join(separator)),
                 theme.style(TextRole::Faint),
             )),
             width - MARGIN,
@@ -438,7 +438,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     if width < MARGIN {
         return Line::default();
     }
-    let separator = format!(" {} ", theme.separator());
+    let separator = "  ";
     let branch = if agent.branch.is_empty() {
         String::new()
     } else {
@@ -465,7 +465,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         TaskStatus::Failed | TaskStatus::TimedOut => (theme.cross(), TextRole::Failed),
         TaskStatus::Cancelled => (theme.cross(), TextRole::Faint),
         TaskStatus::Pending | TaskStatus::Blocked | TaskStatus::Ready => {
-            (theme.separator(), TextRole::Queued)
+            (theme.dotted(), TextRole::Queued)
         }
     };
     let mut spans = vec![
@@ -503,10 +503,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     .into_iter()
     .flatten()
     {
-        spans.push(Span::styled(
-            separator.clone(),
-            theme.style(TextRole::Faint),
-        ));
+        spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
         spans.push(Span::styled(sanitise(label), theme.style(TextRole::Dim)));
     }
     if agent.status == TaskStatus::Waiting {
@@ -584,8 +581,10 @@ pub fn spinner(now: f64, theme: Theme) -> &'static str {
     }
 }
 
-/// The line above the composer while the active session works: a spinner,
-/// what it is doing, how long the turn has run and how to stop it.
+/// The line above the composer while the active session works: a spinner, a
+/// shimmering strip of model-written words on what it is doing, how long the
+/// turn has run and how to stop it. Before the first words arrive, or with
+/// `activity = false`, the strip is empty: the line never names a phase.
 pub fn working(
     state: &AppState,
     now: f64,
@@ -593,8 +592,8 @@ pub fn working(
     width: u16,
     theme: Theme,
 ) -> Option<Line<'static>> {
-    let (text, role, since, hint) = if let Some(since) = state.starting_turn() {
-        ("starting turn", TextRole::Thinking, since, String::new())
+    let (label, waiting, since, hint) = if let Some(since) = state.starting_turn() {
+        (String::new(), false, since, String::new())
     } else {
         let session_id = state.active_session()?;
         if !state.sessions.is_running(session_id) {
@@ -607,119 +606,85 @@ pub fn working(
             .find(|message| matches!(message.kind, MessageKind::User { .. }))
             .or_else(|| messages.last())
             .map_or(now, |message| message.created);
-        let (text, role) = match (&state.retry_notice, turn_phase(state, session_id)) {
-            (Some((_, notice, _)), _) => (notice.text.as_str(), TextRole::Waiting),
-            (None, Phase::Working) => ("working", TextRole::Running),
-            (None, Phase::Writing) => ("writing", TextRole::Primary),
-            (None, Phase::Thinking) => ("thinking", TextRole::Thinking),
+        let (label, waiting) = match &state.retry_notice {
+            Some((_, notice, _)) => (notice.text.clone(), true),
+            None => (
+                state.activity.get(session_id).cloned().unwrap_or_default(),
+                false,
+            ),
         };
         (
-            text,
-            role,
+            label,
+            waiting,
             since,
-            format!(" {} {interrupt} to interrupt", theme.separator()),
+            format!("  {interrupt} to interrupt"),
         )
     };
-    let separator = format!(" {} ", theme.separator());
     let age = (now - since).max(0.0);
     let mut spans = vec![Span::styled(
         format!(" {} ", spinner(now, theme)),
-        theme.style(role),
+        theme.style(if waiting {
+            TextRole::Waiting
+        } else {
+            TextRole::Running
+        }),
     )];
-    let label = sanitise(text);
-    let style = theme.style(role);
-    if role == TextRole::Waiting || !label.is_ascii() {
-        spans.push(Span::styled(label, style));
+    let label = sanitise(&label);
+    let tail = if label.is_empty() {
+        format!("{}{hint}", duration(age))
     } else {
-        // Sweep the phase label without changing its width or replacing any letters.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let head = (age / 120.0) as usize % (label.len() + 4);
-        let start = head.saturating_sub(2).min(label.len());
-        let end = head.min(label.len());
-        // The animated phase names above are all ASCII; retry messages use the static path.
-        spans.extend([
-            Span::styled(label[..start].to_owned(), style),
-            Span::styled(
-                label[start..end].to_owned(),
-                style.add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(label[end..].to_owned(), style),
-        ]);
-    }
-    spans.push(Span::styled(theme.ellipsis(), style));
-    spans.push(Span::styled(
-        format!("{separator}{}{hint}", duration(age)),
-        theme.style(TextRole::Faint),
-    ));
+        if waiting {
+            spans.push(Span::styled(label, theme.style(TextRole::Waiting)));
+        } else {
+            spans.extend(shimmer(&label, now, theme));
+        }
+        format!("  {}{hint}", duration(age))
+    };
+    spans.push(Span::styled(tail, theme.style(TextRole::Faint)));
     Some(clip_line(Line::from(spans), width, theme))
 }
 
-enum Phase {
-    Working,
-    Writing,
-    Thinking,
-}
-
-fn only_spawning_calls_are_running<'a>(
-    state: &AppState,
-    session_id: &str,
-    mut running: impl Iterator<Item = &'a ToolPart>,
-) -> bool {
-    running.all(|tool| {
-        if !SPAWNING_TOOLS.contains(&tool.name.as_str()) {
-            return false;
-        }
-        let since = tool.started.unwrap_or(tool.created);
-        let mut children = state
-            .tasks
-            .tasks()
-            .filter(|task| {
-                task.parent_id == session_id
-                    && task.call_id.as_deref() == Some(tool.id.as_str())
-                    && task.time.created >= since
-            })
-            .peekable();
-        children.peek().is_some() && children.all(|task| finished(task.status))
-    })
-}
-
-/// What the status row says. The transcript already shows a running tool, so
-/// the row only says that one is running, never which.
-fn turn_phase(state: &AppState, session_id: &str) -> Phase {
-    let messages = state.transcript.messages(session_id);
-    let turn = messages
-        .iter()
-        .rposition(|message| matches!(message.kind, MessageKind::User { .. }))
-        .map_or(messages, |at| &messages[at..]);
-    let mut parts = turn.iter().filter_map(|message| match &message.kind {
-        MessageKind::Assistant(assistant) => Some(&assistant.content),
-        _ => None,
-    });
-    let mut running = parts
-        .clone()
-        .flatten()
-        .filter_map(|part| match part {
-            AssistantPart::Tool(tool) if tool.status == ToolStatus::Running => Some(tool),
-            _ => None,
-        })
-        .peekable();
-    if running.peek().is_some() {
-        return if only_spawning_calls_are_running(state, session_id, running) {
-            Phase::Thinking
-        } else {
-            Phase::Working
+/// `text` dim with a bright band sweeping across it, so the strip reads as
+/// alive without changing its width or its letters. Without colour the band
+/// is bold.
+fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
+    const SPEED: f64 = 55.0;
+    const LEAD: usize = 4;
+    let chars: Vec<char> = text.chars().collect();
+    let cycle = chars.len() + 2 * LEAD;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let head = (now.max(0.0) / SPEED) as usize % cycle;
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut run = String::new();
+    let mut run_style = None;
+    for (index, ch) in chars.iter().enumerate() {
+        let from_head = (index + LEAD).abs_diff(head);
+        let style = match from_head {
+            0 | 1 => theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
+            2 | 3 => theme.style(TextRole::Primary),
+            _ => theme.style(TextRole::Dim),
         };
+        if run_style != Some(style) {
+            if let Some(done) = run_style.take() {
+                spans.push(Span::styled(std::mem::take(&mut run), done));
+            }
+            run_style = Some(style);
+        }
+        run.push(*ch);
     }
-    match parts.next_back().and_then(|content| content.last()) {
-        Some(AssistantPart::Text(_)) => Phase::Writing,
-        _ => Phase::Thinking,
+    if let Some(style) = run_style {
+        spans.push(Span::styled(run, style));
     }
+    spans
 }
 
-/// The child's newest activity: the tool it is calling, or whether it is
-/// thinking or writing. `None` before the child's first step reaches the
-/// stream.
+/// The child's newest activity: the model's words on it, else the tool it
+/// is calling. `None` while it only thinks or writes, and before the child's
+/// first step reaches the stream.
 fn activity(state: &AppState, session_id: &str) -> Option<String> {
+    if let Some(words) = state.activity.get(session_id) {
+        return Some(words.clone());
+    }
     let assistant = state
         .transcript
         .messages(session_id)
@@ -741,7 +706,6 @@ fn activity(state: &AppState, session_id: &str) -> Option<String> {
     }
     match assistant.content.last()? {
         AssistantPart::Tool(_) => None,
-        AssistantPart::Reasoning(_) => Some("thinking".to_string()),
-        AssistantPart::Text(_) => Some("writing".to_string()),
+        AssistantPart::Reasoning(_) | AssistantPart::Text(_) => None,
     }
 }

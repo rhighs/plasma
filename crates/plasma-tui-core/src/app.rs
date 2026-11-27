@@ -1176,6 +1176,10 @@ pub struct AppState {
     /// `/home` asked for the home; a fresh launch shows the plain new session.
     pub home_on: bool,
     pub home_sel: Option<crate::home::Selected>,
+    /// The model-written words on what each session's agent is doing now.
+    pub activity: std::collections::HashMap<String, String>,
+    /// The shared checklist per root session.
+    pub todos: std::collections::HashMap<String, Vec<crate::todo::TodoItem>>,
     pub transcript: Transcript,
     pub composer: Composer,
     pub catalog: Catalog,

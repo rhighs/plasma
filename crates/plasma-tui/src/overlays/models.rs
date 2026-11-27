@@ -17,34 +17,50 @@ pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Lin
 }
 
 /// A pick-one list such as `/effort` or `/theme`: the current choice carries
-/// a check instead of a state word.
+/// a check instead of a state word, with a fixed label column so details align.
 pub fn choice_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    const LABEL_COL: usize = 16;
+    let fixed = usize::from(width) >= LABEL_COL + 10;
     rows.iter()
         .enumerate()
         .map(|(index, row)| {
             let chosen = index == selected;
-            let mut spans = vec![
-                Span::styled(marker(chosen, theme), theme.style(TextRole::Primary)),
-                Span::styled(
-                    sanitise(&row.title),
-                    theme.style(TextRole::Primary).add_modifier(if chosen {
-                        Modifier::BOLD
-                    } else {
-                        Modifier::empty()
-                    }),
-                ),
-            ];
-            if row.state == RowState::Running {
-                spans.push(Span::styled(
-                    format!(" {}", theme.check()),
-                    theme.style(TextRole::Done),
-                ));
-            }
-            if let Some(detail) = &row.detail {
-                spans.push(Span::styled(
-                    format!(" {} {}", theme.separator(), one_line(detail)),
-                    theme.style(TextRole::Faint),
-                ));
+            let title = sanitise(&row.title);
+            let check = (row.state == RowState::Running).then(|| format!(" {}", theme.check()));
+            let check_w = check.as_deref().map_or(0, crate::layout::measure);
+            let mut spans = vec![Span::styled(
+                marker(chosen, theme),
+                theme.style(TextRole::Primary),
+            )];
+            let title_style = theme.style(TextRole::Primary).add_modifier(if chosen {
+                Modifier::BOLD
+            } else {
+                Modifier::empty()
+            });
+            if fixed {
+                let room = LABEL_COL.saturating_sub(check_w);
+                let fitted = crate::layout::fit_end(&title, room, theme.overflow());
+                let used = crate::layout::measure(&fitted) + check_w;
+                spans.push(Span::styled(fitted, title_style));
+                if let Some(check) = check {
+                    spans.push(Span::styled(check, theme.style(TextRole::Done)));
+                }
+                if let Some(detail) = &row.detail {
+                    let pad = LABEL_COL.saturating_sub(used);
+                    spans.push(Span::raw(" ".repeat(pad + 2)));
+                    spans.push(Span::styled(one_line(detail), theme.style(TextRole::Faint)));
+                }
+            } else {
+                spans.push(Span::styled(title, title_style));
+                if let Some(check) = check {
+                    spans.push(Span::styled(check, theme.style(TextRole::Done)));
+                }
+                if let Some(detail) = &row.detail {
+                    spans.push(Span::styled(
+                        format!("  {}", one_line(detail)),
+                        theme.style(TextRole::Faint),
+                    ));
+                }
             }
             clip_line(Line::from(spans), width, theme)
         })

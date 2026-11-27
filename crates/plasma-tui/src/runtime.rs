@@ -82,6 +82,7 @@ fn is_interactive_input(input: &Input) -> bool {
 pub struct Screen {
     pub breadcrumb: Option<Line<'static>>,
     pub tail: Vec<Line<'static>>,
+    pub todos: Vec<Line<'static>>,
     pub request: Vec<Line<'static>>,
     pub popup: Vec<Line<'static>>,
     pub live: Option<Line<'static>>,
@@ -281,13 +282,34 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
         );
     }
     if view.tail.height > breadcrumb_height {
-        let tail = Rect::new(
-            view.tail.x,
-            view.tail.y + breadcrumb_height,
-            view.tail.width,
-            view.tail.height - breadcrumb_height,
-        );
-        frame.render_widget(Paragraph::new(tail_rows(&screen.tail, tail.height)), tail);
+        let avail = view.tail.height - breadcrumb_height;
+        let todo_rows = if screen.todos.is_empty() || avail <= 2 {
+            0
+        } else {
+            u16::try_from(screen.todos.len())
+                .unwrap_or(u16::MAX)
+                .min(avail.saturating_sub(1))
+        };
+        let todo_gap = u16::from(todo_rows > 0 && avail > todo_rows + 1);
+        let tail_h = avail - todo_rows - todo_gap;
+        if tail_h > 0 {
+            let tail = Rect::new(
+                view.tail.x,
+                view.tail.y + breadcrumb_height,
+                view.tail.width,
+                tail_h,
+            );
+            frame.render_widget(Paragraph::new(tail_rows(&screen.tail, tail.height)), tail);
+        }
+        if todo_rows > 0 {
+            let todos = Rect::new(
+                view.tail.x,
+                view.tail.y + breadcrumb_height + tail_h + todo_gap,
+                view.tail.width,
+                todo_rows,
+            );
+            frame.render_widget(Paragraph::new(head_rows(&screen.todos, todo_rows)), todos);
+        }
     }
     if view.request.height > 0 {
         frame.render_widget(
@@ -2140,11 +2162,19 @@ impl Runtime {
             u16::try_from(screen.agents.len()).unwrap_or(0),
             u16::try_from(screen.pending.len()).unwrap_or(0),
         );
-        let height = usize::from(
-            view.tail
-                .height
-                .saturating_sub(u16::from(screen.breadcrumb.is_some())),
-        );
+        let avail_tail = view
+            .tail
+            .height
+            .saturating_sub(u16::from(screen.breadcrumb.is_some()));
+        let todo_take = if screen.todos.is_empty() || avail_tail <= 2 {
+            0
+        } else {
+            let r = u16::try_from(screen.todos.len())
+                .unwrap_or(u16::MAX)
+                .min(avail_tail.saturating_sub(1));
+            r + u16::from(avail_tail > r + 1)
+        };
+        let height = usize::from(avail_tail.saturating_sub(todo_take));
         let theme = self.theme;
         let tail = fullscreen_tail(
             &mut self.renderer,
@@ -2174,6 +2204,15 @@ impl Runtime {
         screen.tail = tail.lines;
         if self.state.home_visible() {
             screen.tail = self.home_tail(&screen, area);
+        } else if screen.tail.is_empty() && crate::home::welcome_visible(&self.state) {
+            screen.tail = crate::home::welcome_lines(
+                &self.state,
+                wiring::VERSION
+                    .split_once('+')
+                    .map_or(wiring::VERSION, |(v, _)| v),
+                area.width,
+                self.theme,
+            );
         }
         if !self.state.scroll.following() {
             screen.rule = Some(layout::latest_rule(
@@ -2237,7 +2276,7 @@ impl Runtime {
             let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
             self.note_output(grew, self.state.scroll.following() && self.focused);
             self.tail_rows = (width, tail.rows);
-            let hint = Line::from("history · wheel/PgUp/PgDn to read · Esc to return")
+            let hint = Line::from("history   wheel/PgUp/PgDn to read   Esc to return")
                 .style(self.theme.style(TextRole::Dim));
             let mut history_body = None;
             self.terminal.terminal_mut().draw(|frame| {
@@ -2314,9 +2353,51 @@ impl Runtime {
         }
 
         let panel = agents::panel(&self.state);
-        let (mut screen, _) = self.screen(transcript::tail_lines(&plan), width, inline, &panel);
+        let mut tail_lines = transcript::tail_lines(&plan);
+        if tail_lines.is_empty() && crate::home::welcome_visible(&self.state) {
+            tail_lines = crate::home::welcome_lines(
+                &self.state,
+                wiring::VERSION
+                    .split_once('+')
+                    .map_or(wiring::VERSION, |(v, _)| v),
+                width,
+                self.theme,
+            );
+        }
+        let (mut screen, _) = self.screen(tail_lines, width, inline, &panel);
+        let inline_rows = if self.state.home_visible()
+            || !self.state.overlays.is_empty()
+            || !screen.request.is_empty()
+            || !screen.popup.is_empty()
+        {
+            inline
+        } else {
+            let tail_need = u16::try_from(screen.tail.len()).unwrap_or(u16::MAX);
+            let todo_need = if screen.todos.is_empty() {
+                0
+            } else {
+                u16::try_from(screen.todos.len())
+                    .unwrap_or(u16::MAX)
+                    .saturating_add(1)
+            };
+            let content_above = tail_need.saturating_add(todo_need);
+            let above = if content_above == 0 {
+                1
+            } else {
+                content_above.saturating_add(layout::TAIL_GAP)
+            };
+            let live_need = if screen.live.is_some() { 2 } else { 0 };
+            let chrome = 3u16
+                .saturating_add(u16::try_from(screen.prompt.len()).unwrap_or(1))
+                .saturating_add(u16::try_from(screen.pending.len()).unwrap_or(0))
+                .saturating_add(u16::try_from(screen.agents.len()).unwrap_or(0))
+                .saturating_add(live_need)
+                .saturating_add(u16::from(screen.breadcrumb.is_some()));
+            above.saturating_add(chrome).clamp(5, inline)
+        };
+        self.terminal.fit_inline(size, inline_rows)?;
         if self.state.home_visible() {
-            screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline));
+            screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline_rows));
         }
         let theme = self.theme;
         self.terminal
@@ -2425,6 +2506,7 @@ impl Runtime {
         let screen = Screen {
             breadcrumb: self.breadcrumb(width),
             tail,
+            todos: crate::todo::lines(&self.state, width, self.theme),
             request: Vec::new(),
             popup,
             live,

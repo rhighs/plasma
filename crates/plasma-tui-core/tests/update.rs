@@ -1599,7 +1599,7 @@ fn skill_load_outcomes_replace_the_loading_line() -> Test {
             return Err("expected one loading row".into());
         };
         assert!(
-            matches!(&row.kind, BlockKind::Notice { text } if text == "Loading skill /review…")
+            matches!(&row.kind, BlockKind::Notice { text } if text == "Loading skill /review")
         );
         assert!(!row.complete);
         let id = row.id.clone();
@@ -1645,7 +1645,7 @@ fn an_idle_snapshot_settles_a_skill_row_whose_end_event_was_lost() -> Test {
     send(&mut state, loading);
     let running = state.blocks();
     assert!(
-        matches!(&running[0].kind, BlockKind::Notice { text } if text == "Loading skill /slow…")
+        matches!(&running[0].kind, BlockKind::Notice { text } if text == "Loading skill /slow")
     );
     update(
         &mut state,
