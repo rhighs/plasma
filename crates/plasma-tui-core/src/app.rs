@@ -1173,8 +1173,6 @@ pub struct FileMatches {
 pub struct AppState {
     pub connection: Connection,
     pub location: LocationState,
-    /// What the server reports as low, such as `disk low: 3.1 GiB free`.
-    pub resources: Vec<String>,
     pub sessions: Sessions,
     pub active_session: Option<String>,
     /// The home row Enter opens; shown only while the draft is empty.

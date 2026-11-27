@@ -33,7 +33,6 @@ use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
 
 const ATTACHMENT_CAP: u64 = 256 * 1024;
 const MAX_PAGE: usize = 1000;
@@ -55,7 +54,6 @@ pub struct Local(Arc<App>);
 struct App {
     k: Kernel,
     opts: Opts,
-    resources: Option<JoinHandle<()>>,
     login: Mutex<Option<login::Attempt>>,
     provider_lock: Mutex<()>,
 }
@@ -64,19 +62,9 @@ impl Local {
     pub fn new(kernel: Kernel, opts: Opts) -> Self {
         let (k, dir) = (kernel.clone(), opts.dir.clone());
         tokio::task::spawn_blocking(move || k.skills(Path::new(&dir)));
-        let resources = kernel.resources_interval().map(|every| {
-            let k = kernel.clone();
-            tokio::spawn(async move {
-                loop {
-                    k.resources_tick().await;
-                    tokio::time::sleep(every).await;
-                }
-            })
-        });
         Self(Arc::new(App {
             k: kernel,
             opts,
-            resources,
             login: Mutex::new(None),
             provider_lock: Mutex::new(()),
         }))
@@ -89,14 +77,6 @@ impl Local {
     pub fn events(&self) -> EventClient {
         let app = Arc::clone(&self.0);
         EventClient::new(move |after| events::subscribe(Arc::clone(&app), after))
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        if let Some(resources) = &self.resources {
-            resources.abort();
-        }
     }
 }
 

@@ -168,7 +168,6 @@ fn status_input(model: &str) -> StatusInput<'_> {
         questions: 0,
         subagents: 0,
         connection: None,
-        resources: &[],
         attention: false,
         focused: true,
         expanded: false,

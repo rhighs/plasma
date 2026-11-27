@@ -22,7 +22,6 @@ mod notify;
 pub mod permission;
 pub mod prompt;
 mod questions;
-pub mod resources;
 mod session_errors;
 mod session_inspect;
 mod session_resume;
@@ -114,8 +113,6 @@ pub mod kind {
     pub const HOOK_DECISION: &str = "hook.decision";
     pub const HOOK_SKIPPED: &str = "hook.skipped";
     pub const MCP_FAILED: &str = "mcp.failed";
-    pub const RESOURCES: &str = "resources.updated";
-    pub const RESOURCES_NOTED: &str = "resources.noted";
     pub const TASK_UPDATED: &str = "task.updated";
     /// A post on an agent tree's team board, kept on the root session.
     pub const BOARD_POSTED: &str = "board.posted";
@@ -239,9 +236,6 @@ pub struct Config {
     /// `image_model`: the `<provider>/<model>` the `image` tool generates
     /// with, an OpenAI or Gemini image model. Unset hides the tool.
     pub image_model: Option<String>,
-    /// `[resources]`; off here so an embedded kernel never samples the host
-    /// unless asked, while `plasma` turns it on by default.
-    pub resources: resources::Settings,
     /// How long a model's shell call waits before it detaches as a background
     /// task; an operator's `!` command detaches after 2 s.
     pub shell_grace: Duration,
@@ -277,10 +271,6 @@ impl Config {
             fast_model: None,
             strong_model: None,
             image_model: None,
-            resources: resources::Settings {
-                enabled: false,
-                ..resources::Settings::default()
-            },
             shell_grace: Duration::from_secs(30),
         }
     }
@@ -364,8 +354,6 @@ struct Inner {
     snap: tokio::sync::Mutex<()>,
     question_lock: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
-    resources: Mutex<resources::State>,
-    resource_low: AtomicBool,
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
     /// The skill index per session directory, rebuilt when a file it read
@@ -657,8 +645,6 @@ impl Kernel {
                 snap: tokio::sync::Mutex::new(()),
                 question_lock: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
-                resources: Mutex::default(),
-                resource_low: AtomicBool::new(false),
             }),
         };
         for (sid, job) in queued {
@@ -962,7 +948,6 @@ impl Kernel {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(sid);
-        self.resource_state().forget(sid);
         let mut notes = self.notes();
         if why == Forget::Deleted || notes.get(sid).is_some_and(notify::Notes::idle) {
             notes.remove(sid);

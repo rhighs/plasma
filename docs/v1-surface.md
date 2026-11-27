@@ -107,7 +107,6 @@ Deferred: 2 of 79 operations.
 | `permission.replied` |
 | `model.selected` |
 | `server.connected` |
-| `server.resources` |
 | `session.execution.failed` |
 | `session.execution.interrupted` |
 | `session.execution.started` |
@@ -146,7 +145,7 @@ Deferred: 2 of 79 operations.
 | `skill.loading` |
 | `task.updated` |
 
-Kept: 45 events.
+Kept: 44 events.
 
 ## Deferred events
 

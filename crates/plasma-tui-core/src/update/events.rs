@@ -55,16 +55,7 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             Vec::new()
         }
-        "server.connected" => {
-            state.resources.clear();
-            connected(state)
-        }
-        "server.resources" => {
-            if let Some(data) = decode::<ResourcesLow>(state, event) {
-                state.resources = data.low.into_iter().map(|l| l.text).collect();
-            }
-            Vec::new()
-        }
+        "server.connected" => connected(state),
         "stream.reset" => {
             state.connection.lose_event();
             Vec::new()
@@ -820,16 +811,6 @@ struct SuggestedPrompt {
     session_id: String,
     #[serde(rename = "turnID")]
     turn_id: String,
-    text: String,
-}
-
-#[derive(Deserialize)]
-struct ResourcesLow {
-    low: Vec<ResourceLow>,
-}
-
-#[derive(Deserialize)]
-struct ResourceLow {
     text: String,
 }
 

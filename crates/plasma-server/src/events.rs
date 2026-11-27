@@ -424,12 +424,6 @@ impl Translator {
                 event: envelope(&unique("live"), "session.hook.skipped", now(), data, None),
             }];
         }
-        if k == kind::RESOURCES {
-            return vec![Out {
-                seq: None,
-                event: envelope(&unique("live"), "server.resources", now(), d.clone(), None),
-            }];
-        }
         if k == kind::MCP_FAILED {
             let data = json!({
                 "sessionID": sid,
@@ -605,13 +599,6 @@ async fn follow(
     let connected = envelope("connected", "server.connected", 0, json!({}), None);
     if tx.send((connected, None)).await.is_err() {
         return;
-    }
-    let low = app.k.resources_low();
-    if low["low"].as_array().is_some_and(|l| !l.is_empty()) {
-        let event = envelope(&unique("live"), "server.resources", now(), low, None);
-        if tx.send((event, None)).await.is_err() {
-            return;
-        }
     }
     if replay && !stream.catch_up(app, tx).await {
         return;

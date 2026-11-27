@@ -810,26 +810,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// Warns the model that disk or memory is low, once per episode, as a
-    /// synthetic message ahead of the next request.
-    async fn resource_note(&self, sid: &str, turn_id: &str, dir: &str) -> Result<()> {
-        if !self.resources_alert() {
-            return Ok(());
-        }
-        self.resources_restore(sid).await;
-        let Some((text, notes)) = self.resource_note_for(sid, dir) else {
-            return Ok(());
-        };
-        let facts: Vec<Value> = notes
-            .iter()
-            .map(|(key, free)| json!({ "key": key, "free": free }))
-            .collect();
-        let mut evs = synthetic_msg(sid, turn_id, "resources:0", &text);
-        evs.push(ev(sid, kind::RESOURCES_NOTED, json!({ "notes": facts })));
-        self.append(evs).await?;
-        Ok(())
-    }
-
     /// Characters the skill listing may take: 1% of the model's context
     /// window in tokens, four characters each.
     fn skill_budget(&self, s: &Session) -> usize {
@@ -949,7 +929,6 @@ impl Kernel {
             );
         }
         self.warm_index(Path::new(&s0.directory)).await;
-        self.resources_sight(&s0.directory).await;
         self.memory_note(sid, turn_id, &s0.directory).await?;
         let (system, tools) = self.prefix(&s0)?;
         let shown =
@@ -960,7 +939,6 @@ impl Kernel {
             step += 1;
             self.remind(sid, turn_id, &shown).await?;
             let s = self.session(sid)?;
-            self.resource_note(sid, turn_id, &s.directory).await?;
             let m = match self.model_for(&s).await {
                 Ok(m) => m,
                 Err(e) => {

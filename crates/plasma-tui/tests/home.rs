@@ -368,9 +368,8 @@ fn every_tier_keeps_one_layout_and_the_ascii_tier_stays_ascii() -> Test {
 }
 
 #[test]
-fn state_carries_the_colour_and_a_low_resource_the_warning_role() -> Test {
-    let mut state = busy()?;
-    state.resources = vec!["disk low: 3.1 GiB free".to_string()];
+fn state_carries_the_colour_of_waiting_and_working_rows() -> Test {
+    let state = busy()?;
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let lines = home::lines(&state, VERSION, 120, 36, theme);
     let span = |needle: &str| {
@@ -380,10 +379,6 @@ fn state_carries_the_colour_and_a_low_resource_the_warning_role() -> Test {
             .find(|s| s.content.contains(needle))
             .map(|s| s.style)
     };
-    assert_eq!(
-        span("disk low: 3.1 GiB free"),
-        Some(theme.style(TextRole::Warning))
-    );
     assert_eq!(span("needs you"), Some(theme.style(TextRole::Waiting)));
     assert_eq!(span("working"), Some(theme.style(TextRole::Running)));
     Ok(())

@@ -257,7 +257,6 @@ fn injection(parts: &[&plasma_store::Part]) -> (&'static str, String) {
             format!("{n} file{} changed on disk", if n == 1 { "" } else { "s" }),
         ),
         Some("mcp") => ("mcp", "the MCP tools changed".to_owned()),
-        Some("resources") => ("resources", "disk or memory is low".to_owned()),
         _ => ("continue", "continue after the output limit".to_owned()),
     }
 }
@@ -724,10 +723,6 @@ mod tests {
         assert_eq!(
             user(&msg(&[("mcp:0", "x", true)]))["metadata"]["kind"],
             "mcp"
-        );
-        assert_eq!(
-            user(&msg(&[("resources:0", "x", true)]))["metadata"]["kind"],
-            "resources"
         );
         assert_eq!(
             user(&msg(&[("text", "go on", true)]))["metadata"]["kind"],

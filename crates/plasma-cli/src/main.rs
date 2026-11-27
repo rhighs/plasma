@@ -93,7 +93,6 @@ struct FileCfg {
     prompt_suggestions: Option<bool>,
     compaction: Option<CompactionCfg>,
     agents: Option<AgentsCfg>,
-    resources: Option<ResourcesCfg>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
@@ -118,30 +117,6 @@ struct AgentsCfg {
     max_concurrent: Option<usize>,
     fast: Option<String>,
     strong: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ResourcesCfg {
-    enabled: Option<bool>,
-    disk_min_free: Option<SizeCfg>,
-    memory_min_available: Option<SizeCfg>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum SizeCfg {
-    Bytes(u64),
-    Text(String),
-}
-
-impl SizeCfg {
-    fn parse(&self) -> Result<plasma_kernel::resources::Min, plasma_kernel::Error> {
-        match self {
-            Self::Bytes(n) => n.to_string().parse(),
-            Self::Text(s) => s.parse(),
-        }
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -234,7 +209,6 @@ struct Loaded {
     fast_model: Option<String>,
     strong_model: Option<String>,
     image_model: Option<String>,
-    resources: plasma_kernel::resources::Settings,
     yolo: bool,
     memory: bool,
     suggestion_preferences: Option<PathBuf>,
@@ -277,7 +251,6 @@ fn load() -> Result<Loaded, String> {
     let mut image_model = None;
     let mut fast_model = None;
     let mut strong_model = None;
-    let mut resources = plasma_kernel::resources::Settings::default();
     let mut yolo = false;
     let mut memory = true;
     let mut suggestion_preferences = None;
@@ -365,18 +338,6 @@ fn load() -> Result<Loaded, String> {
                 }
                 max_agents = Some(n);
             }
-            if let Some(r) = cfg.resources {
-                let key = |k: &str, e: plasma_kernel::Error| {
-                    format!("{}: resources.{k}: {e}", file.display())
-                };
-                resources.enabled = r.enabled.unwrap_or(resources.enabled);
-                if let Some(d) = r.disk_min_free {
-                    resources.disk = Some(d.parse().map_err(|e| key("disk_min_free", e))?);
-                }
-                if let Some(m) = r.memory_min_available {
-                    resources.memory = Some(m.parse().map_err(|e| key("memory_min_available", e))?);
-                }
-            }
             if global.as_ref() == Some(&dir) {
                 yolo = cfg.yolo.unwrap_or(false);
                 memory = cfg.memory.unwrap_or(true);
@@ -450,7 +411,6 @@ fn load() -> Result<Loaded, String> {
         fast_model,
         strong_model,
         image_model,
-        resources,
         yolo,
         memory,
         suggestion_preferences,
@@ -606,10 +566,6 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # max_concurrent = 16                 # subagents running at once across all sessions; the rest wait; default unlimited
 # fast = "gemini/gemini-3-flash"      # model for subagents spawned with model = "fast" (search, triage, reads)
 # strong = "anthropic/claude-opus-5"  # model for subagents spawned with model = "strong"; unset tiers inherit
-# [resources]                         # warn the agent and the status line when disk or memory runs low
-# enabled = true
-# disk_min_free = "10GiB"             # a size or a percentage; default 10GiB or 5% of the volume, the smaller
-# memory_min_available = "10%"        # default 10% of physical memory
 
 # [[rule]]
 # tool = "shell"
@@ -748,17 +704,6 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
     cfg.fast_model = l.fast_model.clone();
     cfg.strong_model = l.strong_model.clone();
     cfg.image_model = l.image_model.clone();
-    cfg.resources = l.resources.clone();
-    #[cfg(debug_assertions)]
-    {
-        cfg.resources.fake = std::env::var_os("PLASMA_TEST_RESOURCES_FILE").map(PathBuf::from);
-        if let Ok(v) = std::env::var("PLASMA_TEST_RESOURCES_INTERVAL_MS") {
-            let ms = v
-                .parse()
-                .map_err(|e| format!("PLASMA_TEST_RESOURCES_INTERVAL_MS: {e}"))?;
-            cfg.resources.interval = Duration::from_millis(ms);
-        }
-    }
     cfg.skills = l.skills;
     cfg.rules = l.rules.clone();
     cfg.discover = true;

@@ -20,26 +20,12 @@ model = "anthropic/claude-sonnet-5-5"   # default <provider>/<model>; PLASMA_MOD
 effort = "high"                         # a level of your model (default high); /effort lists them
 prompt_suggestions = false              # opt into a separate model call after a reply
 
-[wording]
-register = "casual"                      # casual, neutral or formal; tone, not accuracy
-detail = "short"                         # short, normal or detailed; amount of explanation
-
-[cache]
-warm = false                            # keep an idle session's Anthropic prompt cache alive with cheap pings
-interval = "auto"                       # "auto" (4m for the 5m cache) or 45s, 4m, 1h
-duration = "30m"                        # stop pinging after this much idle time
-
 [compaction]
 buffer = 33000                          # context kept free before compacting: tokens, or "20%" of the window
 # at = "80%"                            # or compact once this much of the window is filled, 50% to 95%; wins over buffer
 
 [agents]
 max_concurrent = 16                     # subagents running at once across all sessions; default unlimited
-
-[resources]
-enabled = true                          # false turns the low disk and memory warnings off
-disk_min_free = "10GiB"                 # a size with a unit or a percentage; default 10GiB or 5% of the volume, whichever is smaller
-memory_min_available = "10%"            # default 10% of physical memory
 
 [[rule]]
 tool = "shell"
@@ -81,19 +67,6 @@ On Unix, the model can list and read notes from the current Git checkout, and ea
 
 Set `memory = false` in `~/.plasma/config.toml`, or pass `--private` for one launch, to disable both reading and changing notes. `--private` only disables checkout memory; it does not disable session history. Forgetting a note does not remove its earlier appearances in a session or any backups.
 
-### Wording
-
-`[wording]` controls chat language, not code or exact quotations. The default is casual and short: everyday words, the result and what is left, without routine test inventories or repeated recaps. Formal still uses plain words; detailed adds explanation. Facts, warnings and unfinished work must stay visible. A request in chat can ask for a different style.
-
-Set it without editing a file:
-
-```sh
-plasma config set wording.register casual
-plasma config set wording.detail short
-```
-
-These commands write your global `~/.plasma/config.toml`. A project can override them in its `.plasma/config.toml`. Layers merge each field separately, so a project can change detail without changing tone. Changes apply on the next turn, without restarting Plasma. Invalid values fail with the file name instead of silently using a default. `plasma config` shows the active pair; `plasma config --prompt` shows the small `# Wording` section sent to the model. This is prompt guidance, not a second model rewriting answers. `APPEND.md` and explicit project instructions can still override it.
-
 ### Web
 
 `web_fetch` is always available and asks once per host (the rule subject is the host, for example `tool = "web_fetch"`, `pattern = "docs.rs"`). It sends `Accept: text/markdown`, converts HTML to markdown, returns at most `max_chars` (default 20,000) of the page and wraps it as untrusted content. `selector` (tag, `.class`, `#id`, descendants, commas), `grep` (regex, case-insensitive, 2 lines of context) and `offset` read part of a page; pages are cached for 15 minutes. `github.com` blob, issue, pull request and repository URLs are read through `raw.githubusercontent.com` and the GitHub API (`GITHUB_TOKEN` is used when set). Loopback, private, link-local and metadata addresses are refused after DNS resolution on every redirect hop, redirects are followed by hand (10 at most), and the download stops at 5 MB.
@@ -112,27 +85,7 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 
 `[web]` is read only from `~/.plasma` and trusted layers, so a cloned repository cannot point search at its own server or open the private network. The innermost layer's `allow_private` and `[web.search]` win. A missing key (brave, tavily), an unknown provider or a searxng without `url` is an error at startup. `plasma config` and `plasma doctor` print a `web` line with the active search.
 
-`[cache] warm = true` keeps an idle session's prompt cache alive. After a turn whose last request hit the Anthropic cache, Plasma replays that exact request every `interval` (`auto` is the 5-minute cache's TTL minus a minute, so 4 minutes) until `duration` of idle time has passed, reading only until the provider reports its cached input and then dropping the stream. A ping is a step of its own marked `warming`: its cost counts in the session totals and `plasma sessions`, but it never reaches the transcript or the history, and a new prompt, deleting the session or shutting the server down cancels it. It applies only to the Anthropic wire (other wires cache automatically), never to a request that did not use the cache, and is off when the cache outlasts `duration`. Each ping bills the cached prefix at the cache-read rate, so leave it off unless idle gaps are shorter than the TTL and the prefix is large. Layers merge key by key; the innermost wins.
-
 `[agents] max_concurrent` caps the subagents that run at once across every session; the default is no limit. A positive integer; the innermost layer wins, `0` fails at startup naming the file, and it applies when Plasma starts. A child past the cap waits in order of start, its task reads `pending`, and it begins as soon as another child ends. It never fails, and cancelling it ends it without a turn. Foreground, detached and `run_in_background` children all count. `plasma config` shows the active limit.
-
-`[resources]` warns the agent and you when disk space or memory runs low. The foreground process samples every 30 seconds.
-
-- It samples free space on the volume of its data dir and on each distinct volume of a running session's directory.
-- It samples available memory (`MemAvailable` on Linux; free, inactive and speculative pages from `vm_stat` on macOS; other systems report none).
-- A reading that fails is skipped.
-- A resource is low when it falls below its threshold and stays low until it recovers above the threshold times 1.2.
-
-`disk_min_free` and `memory_min_available` take a byte size with a unit (`"5GiB"`, `"500MB"`) or a percentage of the volume or of physical memory (`"5%"`). `B` is one byte; `KB`, `MB`, `GB`, `TB` are powers of 1000 and `KiB`, `MiB`, `GiB`, `TiB` powers of 1024. Layers merge key by key, the innermost wins, and a bad value fails at startup naming the file and the key. Settings apply when Plasma starts.
-
-When a resource enters low, every session before its next model call, and every turn that starts while it is low, reads one short synthetic message. It says what is low with its numbers, then tells the agent to stop parallel builds and spawning agents, delete regenerable artifacts it created, and ask you before deleting anything else.
-
-- A session reads it once per episode. It is told again only if the free amount falls to half of what it was at the last warning, or after the resource recovers and drops again.
-- Subagents get it too.
-- It is recorded in the session log like any other synthetic message, so history and replay keep it, and the transcript shows it as a `plasma injected` strip.
-- The base system prompt does not change.
-
-The status line shows the low resource; see [TUI interfaces](tui-interfaces.md).
 
 `[compaction] buffer` is the context that must stay free below the model's window: a step whose input would leave less than that compacts. It is a token count (`30000`) or a percentage of the window (`"20%"`, 1% to 90%), so one setting fits small and large windows. The default is 33,000 tokens (a 20,000-token output reserve plus a 13,000 margin). A value that is neither a count nor a percentage fails at startup naming the file.
 
@@ -155,7 +108,7 @@ A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers
 | `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
 
-The system prompt starts with the innermost `SYSTEM.md` or the built-in prompt, then adds the configured wording and environment. On Unix it loads `~/.plasma/AGENTS.md` first, then `AGENTS.md` in each directory from the canonical Git checkout root to the session directory, outermost first. A linked worktree uses its own checkout. Outside Git, it checks only the recognized project root and the session directory, in that order. Windows skips direct `AGENTS.md` files because it lacks a safe scoped open in Plasma. Layer `APPEND.md` files still load outermost first, after any direct rules.
+The system prompt starts with the innermost `SYSTEM.md` or the built-in prompt, then adds the environment. On Unix it loads `~/.plasma/AGENTS.md` first, then `AGENTS.md` in each directory from the canonical Git checkout root to the session directory, outermost first. A linked worktree uses its own checkout. Outside Git, it checks only the recognized project root and the session directory, in that order. Windows skips direct `AGENTS.md` files because it lacks a safe scoped open in Plasma. Layer `APPEND.md` files still load outermost first, after any direct rules.
 
 Each canonical `AGENTS.md` is included at most once. Symlink targets must stay in the global `.plasma/` directory, the checkout, or the directory being checked outside Git. Each candidate read is bounded to 16 KiB plus one byte to detect overflow. Only accepted, nonblank UTF-8 text counts toward the shared 16 KiB budget. Files that do not fit are skipped, not cut off. `AGENTS.md` does not grant trust or change tool permissions. For narrower rules, use `AGENTS.md` to tell the agent which files to read and when; Plasma only loads the fixed filename. Prompt files are re-read on every turn.
 

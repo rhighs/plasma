@@ -127,9 +127,6 @@ fn header(state: &AppState, version: &str, inner: u16, theme: Theme) -> Line<'st
         let dir = short_dir(dir, usize::from(inner / 3).max(16), theme.ellipsis());
         parts.push((span(dir, TextRole::Faint), 3));
     }
-    for text in &state.resources {
-        parts.push((span(one_line(text), TextRole::Warning), 0));
-    }
     let sep = format!(" {} ", theme.separator());
     let join = |parts: &[(Vec<Span<'static>>, u8)]| {
         let mut spans = Vec::new();

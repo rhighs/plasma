@@ -422,7 +422,6 @@ pub enum SegmentKind {
     Subagents,
     Keyword,
     Connection,
-    Resources,
 }
 
 impl SegmentKind {
@@ -437,7 +436,6 @@ impl SegmentKind {
                 | Self::Questions
                 | Self::Subagents
                 | Self::Connection
-                | Self::Resources
         )
     }
 
@@ -454,8 +452,7 @@ impl SegmentKind {
             | Self::Waiting
             | Self::Questions
             | Self::Subagents
-            | Self::Connection
-            | Self::Resources => 3,
+            | Self::Connection => 3,
         }
     }
 }
@@ -475,8 +472,6 @@ pub struct StatusInput<'a> {
     pub subagents: usize,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
-    /// The server's low disk or memory warnings, such as `disk low: 3.1 GiB free`.
-    pub resources: &'a [String],
     /// The footer's `new output` marker: output arrived while the view was
     /// scrolled away from the tail or the terminal was unfocused, and the
     /// view has not caught up yet.
@@ -655,13 +650,6 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
             SegmentKind::Connection,
             "new output",
             TextRole::Attention,
-        ));
-    }
-    if !input.resources.is_empty() {
-        segments.push(Segment::plain(
-            SegmentKind::Resources,
-            sanitise(&input.resources.join(", ")),
-            TextRole::Warning,
         ));
     }
     if input.expanded {
