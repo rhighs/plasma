@@ -48,14 +48,19 @@ fn streamed_text_and_progress_reach_the_inline_screen_before_completion()
             );
             let mut renderer = Renderer::new(theme);
             let mut terminal = Terminal::new(TestBackend::new(80, layout::inline_height(24)))?;
-            for (index, (delta, expected)) in [
-                ("", "thinking"),
-                ("Hello", "writing"),
-                (" world", "writing"),
+            for (index, (delta, activity_words)) in [
+                ("", ""),
+                ("Hello", "drafting the greeting"),
+                (" world", "drafting the greeting"),
             ]
             .iter()
             .enumerate()
             {
+                if !activity_words.is_empty() {
+                    state
+                        .activity
+                        .insert("ses_1".to_string(), (*activity_words).to_string());
+                }
                 if index == 1 {
                     update(
                         &mut state,
@@ -100,6 +105,11 @@ fn streamed_text_and_progress_reach_the_inline_screen_before_completion()
                             .collect::<String>()
                     })
                     .collect::<Vec<_>>();
+                let expected = if activity_words.is_empty() {
+                    "esc to interrupt"
+                } else {
+                    activity_words
+                };
                 let live_row = rows.iter().position(|row| row.contains(expected));
                 let prompt_row = rows.iter().position(|row| row.contains("prompt"));
                 assert!(live_row.is_some() && live_row < prompt_row, "{rows:?}");

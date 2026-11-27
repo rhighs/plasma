@@ -32,6 +32,97 @@ struct Block<'a> {
     panel: &'a Panel,
 }
 
+/// True when the active screen has no messages yet and should show the welcome
+/// landing above the composer (unless `/home` or an overlay owns the screen).
+pub fn welcome_visible(state: &AppState) -> bool {
+    !state.home_visible()
+        && state.overlays.is_empty()
+        && state.starting_turn().is_none()
+        && state.blocks().is_empty()
+        && state
+            .active_session()
+            .is_none_or(|sid| !state.sessions.is_running(sid))
+}
+
+/// Grounded empty-transcript welcome header inspired by Codex, `agy` CLI, and
+/// Claude Code: brand + version, active model + directory/branch, and concise
+/// prompt shortcuts without blank dead-space padding.
+pub fn welcome_lines(
+    state: &AppState,
+    version: &str,
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    if width < 10 {
+        return Vec::new();
+    }
+    let inner = width.saturating_sub(2 * MARGIN).max(1);
+    let indent = |line: Line<'static>| {
+        let mut spans = vec![Span::raw(" ".repeat(usize::from(MARGIN)))];
+        spans.extend(line.spans);
+        clip_line(Line::from(spans), width, theme)
+    };
+
+    let mark = match theme.glyph_tier() {
+        crate::theme::GlyphTier::Blocks => "◈ ",
+        crate::theme::GlyphTier::Ascii => "> ",
+    };
+    let title = Line::from(vec![
+        Span::styled(
+            mark,
+            theme.style(TextRole::Running).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            "plasma",
+            theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!(" {version}"), theme.style(TextRole::Faint)),
+    ]);
+
+    let footer = state.footer();
+    let mut meta: Vec<Span<'static>> = vec![Span::raw("  ")];
+    if let Some(model) = &footer.model {
+        let model = model.split_once('/').map_or(model.as_str(), |(_, m)| m);
+        meta.push(Span::styled(one_line(model), theme.style(TextRole::Dim)));
+    } else {
+        meta.push(Span::styled("no model selected", theme.style(TextRole::Warning)));
+    }
+    if let Some(dir) = state.location.directory() {
+        let dir = short_dir(dir, usize::from(inner / 2).max(16), theme.overflow());
+        meta.push(Span::raw("   "));
+        meta.push(Span::styled(dir, theme.style(TextRole::Faint)));
+    }
+    if let Some(branch) = state.location.branch.as_deref() {
+        meta.push(Span::raw("  "));
+        meta.push(Span::styled(one_line(branch), theme.style(TextRole::Info)));
+    }
+
+    let mut shortcuts = vec![
+        "/ commands".to_owned(),
+        "@ files".to_owned(),
+        "! shell".to_owned(),
+    ];
+    if let Some(chord) = chord_label(state, "session.list", "ctrl+s") {
+        shortcuts.push(format!("{chord} sessions"));
+    }
+    while shortcuts.len() > 1
+        && measure(&format!("  {}", shortcuts.join("   "))) > usize::from(inner)
+    {
+        shortcuts.pop();
+    }
+    let hints = Line::from(Span::styled(
+        format!("  {}", shortcuts.join("   ")),
+        theme.style(TextRole::Faint),
+    ));
+
+    vec![
+        Line::default(),
+        indent(title),
+        indent(Line::from(meta)),
+        indent(hints),
+    ]
+}
+
 /// The home in `height` rows: never more, so the composer keeps its place.
 pub fn lines(
     state: &AppState,
@@ -124,15 +215,15 @@ fn header(state: &AppState, version: &str, inner: u16, theme: Theme) -> Line<'st
         parts.push((span(one_line(model), TextRole::Dim), 0));
     }
     if let Some(dir) = state.location.directory() {
-        let dir = short_dir(dir, usize::from(inner / 3).max(16), theme.ellipsis());
+        let dir = short_dir(dir, usize::from(inner / 3).max(16), theme.overflow());
         parts.push((span(dir, TextRole::Faint), 3));
     }
-    let sep = format!(" {} ", theme.separator());
+    let sep = "   ";
     let join = |parts: &[(Vec<Span<'static>>, u8)]| {
         let mut spans = Vec::new();
         for (i, (part, _)) in parts.iter().enumerate() {
             if i > 0 {
-                spans.push(Span::styled(sep.clone(), theme.style(TextRole::Faint)));
+                spans.push(Span::styled(sep, theme.style(TextRole::Faint)));
             }
             spans.extend(part.iter().cloned());
         }
@@ -265,12 +356,12 @@ fn render(
         .position(|item| all.is_selected(block.id, item, sel));
     let start = at.map_or(0, |i| (i + 1).saturating_sub(shown));
     let rows = &panel.rows[start..(start + shown).min(panel.rows.len())];
-    let sep = format!(" {} ", theme.separator());
+    let sep = "  ";
     let tag = |item: &Item| match item.kind {
         Kind::Task if block.id == PanelId::Now => "task ",
         _ => "",
     };
-    let whens: Vec<String> = rows.iter().map(|i| i.when.join(&sep)).collect();
+    let whens: Vec<String> = rows.iter().map(|i| i.when.join(sep)).collect();
     let label_w = rows
         .iter()
         .map(|i| measure(&i.label))
@@ -279,7 +370,7 @@ fn render(
         .min(LABEL_MAX);
     let when_w = whens.iter().map(|w| measure(w)).max().unwrap_or(0);
     let room = usize::from(col).saturating_sub(MARKER);
-    let sep_w = measure(&sep);
+    let sep_w = measure(sep);
     let mut with_when = when_w > 0;
     let mut with_label = true;
     let name_room = |with_label: bool, with_when: bool| {
@@ -344,14 +435,14 @@ fn render(
             } else {
                 role
             };
-            spans.push(Span::styled(sep.clone(), theme.style(TextRole::Faint)));
+            spans.push(Span::styled(sep, theme.style(TextRole::Faint)));
             spans.push(Span::styled(
                 pad(&fit(&one_line(&item.label), label_w, theme), label_w),
                 theme.style(role),
             ));
         }
         if with_when && !when.is_empty() {
-            spans.push(Span::styled(sep.clone(), theme.style(TextRole::Faint)));
+            spans.push(Span::styled(sep, theme.style(TextRole::Faint)));
             spans.push(Span::styled(
                 fit(when, when_w, theme),
                 theme.style(TextRole::Faint),
@@ -397,13 +488,13 @@ fn side_by_side(
         .collect()
 }
 
-/// `text` cut to `width` cells with the theme's ellipsis.
+/// `text` cut to `width` cells with the theme's overflow mark.
 fn fit(text: &str, width: usize, theme: Theme) -> String {
     if measure(text) <= width {
         return text.to_string();
     }
-    let ellipsis = theme.ellipsis();
-    let keep = width.saturating_sub(grapheme_width(ellipsis));
+    let mark = theme.overflow();
+    let keep = width.saturating_sub(grapheme_width(mark));
     let mut out = String::new();
     let mut used = 0;
     for g in text.graphemes(true) {
@@ -415,7 +506,7 @@ fn fit(text: &str, width: usize, theme: Theme) -> String {
         used += w;
     }
     if width > 0 {
-        out.push_str(ellipsis);
+        out.push_str(mark);
     }
     out
 }

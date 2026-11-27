@@ -1215,10 +1215,7 @@ impl Renderer {
             }
         ) {
             body.extend(wrap_text(
-                &format!(
-                    "{} the kernel cut the rest (16 KiB, 64 items); never sent to the model",
-                    theme.ellipsis()
-                ),
+                "the kernel cut the rest (16 KiB, 64 items); never sent to the model",
                 inner,
                 theme.style(TextRole::Faint),
             ));
@@ -1381,7 +1378,7 @@ impl Renderer {
             ];
             if let Some(elapsed) = run.duration().filter(|elapsed| *elapsed >= SHOWN_DURATION) {
                 spans.push(Span::styled(
-                    format!(" {} {}", theme.separator(), duration(elapsed)),
+                    format!("  {}", duration(elapsed)),
                     theme.style(TextRole::Faint),
                 ));
             }
@@ -1410,24 +1407,20 @@ impl Renderer {
             lines.extend(self.render_call(call, expanded, now, width, header));
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
-        let separator = theme.separator();
         let footer = if header || run.calls.len() <= CALL_ROWS {
             None
         } else if open {
             Some(format!(
-                "  {} {separator} click to collapse",
+                "  {}  click to collapse",
                 plural("call", run.calls.len())
             ))
         } else {
             let hidden = run.calls[CALL_ROWS..].iter().filter(|call| !running(call));
             let count = hidden.clone().count();
             (count > 0).then(|| {
-                let more = format!(
-                    "  +{count} more {separator} {}",
-                    one_line(&kinds_text(hidden))
-                );
+                let more = format!("  +{count} more  {}", one_line(&kinds_text(hidden)));
                 if self.clickable {
-                    format!("{more} {separator} {}", diff::EXPAND_HINT)
+                    format!("{more}  {}", diff::EXPAND_HINT)
                 } else {
                     more
                 }
@@ -1566,7 +1559,7 @@ impl Renderer {
             TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => theme.cross(),
             _ => theme.arrow(),
         };
-        let separator = format!(" {} ", theme.separator());
+        let separator = "  ";
         let mut header = vec![
             Span::styled(format!("{glyph} "), theme.style(tone)),
             Span::styled(
@@ -1575,17 +1568,11 @@ impl Renderer {
             ),
         ];
         if resumed {
-            header.push(Span::styled(
-                separator.clone(),
-                theme.style(TextRole::Faint),
-            ));
+            header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled("resumed", theme.style(TextRole::Dim)));
         }
         if !task.title.trim().is_empty() && block.name != task.title.trim() {
-            header.push(Span::styled(
-                separator.clone(),
-                theme.style(TextRole::Faint),
-            ));
+            header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled(
                 one_line(&task.title),
                 theme.style(TextRole::Dim),
@@ -1597,20 +1584,20 @@ impl Renderer {
         }
         if resumed && let Some(error) = &task.error {
             header.push(Span::styled(
-                format!(" {} {}", theme.separator(), one_line(error)),
+                format!("  {}", one_line(error)),
                 theme.style(TextRole::Dim),
             ));
         }
         if let Some(elapsed) = elapsed_between(task.time.started, end) {
             header.push(Span::styled(
-                format!(" {} {}", theme.separator(), duration(elapsed)),
+                format!("  {}", duration(elapsed)),
                 theme.style(TextRole::Faint),
             ));
         }
         let open = self.expand_all || self.open_items.contains(&block.id);
         if block.complete() && self.clickable && !open {
             header.push(Span::styled(
-                format!(" {} click to expand", theme.separator()),
+                "  click to expand",
                 theme.style(TextRole::Faint),
             ));
         }
@@ -1691,7 +1678,7 @@ fn cap_rows(rows: &mut Vec<Line<'static>>, limit: usize, theme: Theme) -> bool {
     };
     rows.truncate(limit);
     rows.push(Line::from(Span::styled(
-        format!("{} +{more} more rows", theme.ellipsis()),
+        format!("+{more} more rows"),
         theme.style(TextRole::Faint),
     )));
     true
@@ -1785,7 +1772,7 @@ fn call_line(
     if pending {
         if let Some(elapsed) = elapsed_between(call.started, Some(now)) {
             spans.push(Span::styled(
-                format!(" {} {}", theme.separator(), duration(elapsed)),
+                format!("  {}", duration(elapsed)),
                 theme.style(TextRole::Faint),
             ));
         }
@@ -1832,23 +1819,20 @@ fn call_line(
             elapsed_between(call.started, call.completed).filter(|ms| *ms >= SHOWN_DURATION)
     {
         spans.push(Span::styled(
-            format!(" {} {}", theme.separator(), duration(elapsed)),
+            format!("  {}", duration(elapsed)),
             theme.style(TextRole::Faint),
         ));
     }
     let result_start = spans.len();
     if !pending && let Some(code) = exit {
         spans.push(Span::styled(
-            format!(" {} exit {code}", theme.separator()),
+            format!("  exit {code}"),
             theme.style(TextRole::Failed),
         ));
     }
     if !pending {
         for (tag, role) in fact_tags(call) {
-            spans.push(Span::styled(
-                format!(" {} {tag}", theme.separator()),
-                theme.style(role),
-            ));
+            spans.push(Span::styled(format!("  {tag}"), theme.style(role)));
         }
     }
     if compact {
@@ -1864,10 +1848,8 @@ fn call_line(
     if !pending && !expanded && rows.len() > CALL_LINES {
         rows.truncate(CALL_LINES);
         if let Some(last) = rows.last_mut() {
-            let room = width.saturating_sub(3);
+            let room = width.saturating_sub(2);
             *last = clip_line(std::mem::take(last), room, theme);
-            last.spans
-                .push(Span::styled(theme.ellipsis(), theme.style(TextRole::Faint)));
         }
     }
     let count = rows.len();
@@ -2105,13 +2087,12 @@ fn call_body(
     if !compact && logical.len() > limit {
         let hidden = logical.len() - limit;
         let mut text = format!(
-            "{}{} {hidden} more line{}",
+            "{}+{hidden} more line{}",
             " ".repeat(usize::from(HANG)),
-            theme.ellipsis(),
             if hidden == 1 { "" } else { "s" }
         );
         if hint {
-            text.push_str(&format!(" {} {}", theme.separator(), diff::EXPAND_HINT));
+            text.push_str(&format!("  {}", diff::EXPAND_HINT));
         }
         lines.push(clip_line(
             Line::from(Span::styled(text, theme.style(TextRole::Faint))),
@@ -2167,7 +2148,16 @@ fn exit_code(output: &str) -> (&str, Option<&str>) {
 fn shows_output(name: &str) -> bool {
     !matches!(
         name,
-        "read" | "write" | "edit" | "patch" | "agent" | "subagent" | "task" | "question" | "skill"
+        "read"
+            | "write"
+            | "edit"
+            | "patch"
+            | "agent"
+            | "subagent"
+            | "task"
+            | "question"
+            | "skill"
+            | "todo"
     )
 }
 
@@ -2268,16 +2258,15 @@ fn summary_line(run: &ToolRunBlock, width: u16, theme: Theme) -> Option<Line<'st
             theme.style(TextRole::DiffRemoved),
         ));
     }
-    let separator = theme.separator();
     if failed > 0 {
         spans.push(Span::styled(
-            format!(" {separator} {failed} failed"),
+            format!("  {failed} failed"),
             theme.style(TextRole::Failed),
         ));
     }
     if let Some(elapsed) = run.duration().filter(|e| *e >= SHOWN_DURATION && !run.live) {
         spans.push(Span::styled(
-            format!(" {separator} {}", duration(elapsed)),
+            format!("  {}", duration(elapsed)),
             theme.style(TextRole::Faint),
         ));
     }

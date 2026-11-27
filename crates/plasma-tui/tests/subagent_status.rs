@@ -976,7 +976,7 @@ fn rows_read_their_task_state_and_stop_only_reaches_unfinished_subagents() {
     assert!(
         focused
             .iter()
-            .any(|line| line.contains("asks") && line.contains("needs you - enter"))
+            .any(|line| line.contains("asks") && line.contains("needs you  enter"))
     );
     assert!(row("ran").is_some_and(|line| !line.contains("queued")));
     assert!(row("done").is_none());

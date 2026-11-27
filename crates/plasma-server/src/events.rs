@@ -312,6 +312,10 @@ impl Translator {
                 .and_then(|t| serde_json::from_value::<plasma_kernel::Task>(t.clone()).ok())
                 .map(|t| vec![("task.updated", json!({ "task": view::task(&t, None) }))])
                 .unwrap_or_default(),
+            kind::TODO_UPDATED => vec![(
+                "session.todo",
+                json!({ "sessionID": sid, "todos": d.get("todos").cloned().unwrap_or_else(|| json!([])) }),
+            )],
             _ => Vec::new(),
         };
         let n = out.len();
@@ -406,7 +410,7 @@ impl Translator {
     }
 
     fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Out> {
-        if k == plasma_kernel::PROMPT_SUGGESTED {
+        if k == plasma_kernel::PROMPT_SUGGESTED || k == plasma_kernel::ACTIVITY {
             return vec![Out {
                 seq: None,
                 event: envelope(&unique("live"), k, now(), d.clone(), None),

@@ -62,7 +62,7 @@ fn short_viewports_give_each_bottom_region_its_own_rows() -> Res<()> {
             let live = at("LIVE").ok_or(msg.clone())?;
             assert!(live < pending && pending < input - 1, "{msg}");
             assert!(
-                lines[pending].trim_end().ends_with('~') || lines[pending].contains("tests for it"),
+                lines[pending].trim_end().ends_with('>') || lines[pending].contains("tests for it"),
                 "{msg}"
             );
             assert!(lines[input - 1].starts_with('+'), "{msg}");

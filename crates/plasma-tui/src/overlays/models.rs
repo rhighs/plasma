@@ -42,7 +42,7 @@ pub fn choice_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> 
             }
             if let Some(detail) = &row.detail {
                 spans.push(Span::styled(
-                    format!(" {} {}", theme.separator(), one_line(detail)),
+                    format!("  {}", one_line(detail)),
                     theme.style(TextRole::Faint),
                 ));
             }

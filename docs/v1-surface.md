@@ -107,6 +107,7 @@ Deferred: 2 of 79 operations.
 | `permission.replied` |
 | `model.selected` |
 | `server.connected` |
+| `session.activity` |
 | `session.execution.failed` |
 | `session.execution.interrupted` |
 | `session.execution.started` |
@@ -132,6 +133,7 @@ Deferred: 2 of 79 operations.
 | `session.text.delta` |
 | `session.text.ended` |
 | `session.text.started` |
+| `session.todo` |
 | `session.tool.called` |
 | `session.tool.failed` |
 | `session.tool.input.ended` |
@@ -145,7 +147,7 @@ Deferred: 2 of 79 operations.
 | `skill.loading` |
 | `task.updated` |
 
-Kept: 44 events.
+Kept: 46 events.
 
 ## Deferred events
 

@@ -1181,6 +1181,10 @@ pub struct AppState {
     pub home_sel: Option<crate::home::Selected>,
     pub suggestion_turn: Option<(String, u64)>,
     pub suggestion: Option<String>,
+    /// The model-written words on what each session's agent is doing now.
+    pub activity: std::collections::HashMap<String, String>,
+    /// The shared checklist per root session.
+    pub todos: std::collections::HashMap<String, Vec<crate::todo::TodoItem>>,
     pub transcript: Transcript,
     pub composer: Composer,
     pub catalog: Catalog,

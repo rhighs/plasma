@@ -86,15 +86,14 @@ pub fn render(
     lines
 }
 
-/// The `… N more lines` hint, with `· click to expand` when `hint` is set.
+/// The `+N more lines` hint, with `  click to expand` when `hint` is set.
 pub fn omitted(count: usize, hint: bool, width: u16, theme: Theme) -> Line<'static> {
     let mut text = format!(
-        "  {} {count} more line{}",
-        theme.ellipsis(),
+        "  +{count} more line{}",
         if count == 1 { "" } else { "s" }
     );
     if hint {
-        text.push_str(&format!(" {} {EXPAND_HINT}", theme.separator()));
+        text.push_str(&format!("  {EXPAND_HINT}"));
     }
     clip_line(
         Line::from(Span::styled(text, theme.style(TextRole::Faint))),
@@ -121,7 +120,7 @@ fn row_line(
         DiffLine::Context(text) => (" ", text, TextRole::Dim, TextRole::Dim),
         DiffLine::Hunk(text) => {
             let label = if compact {
-                format!("  {}", theme.ellipsis())
+                format!("  {}", theme.rule(3))
             } else {
                 format!("  {}", sanitise(text))
             };
@@ -242,7 +241,7 @@ mod tests {
             vec![
                 "  -     let x = 1;",
                 "  +     let x = 42;",
-                "  …",
+                "  ───",
                 "  + // tail"
             ]
         );
@@ -273,6 +272,6 @@ mod tests {
         );
         let lines = render(&patch, true, 8, true, 80, theme);
         assert_eq!(lines.len(), 9);
-        assert_eq!(text(&lines[8]), "  … 4 more lines · click to expand");
+        assert_eq!(text(&lines[8]), "  +4 more lines  click to expand");
     }
 }

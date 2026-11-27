@@ -308,12 +308,21 @@ impl Kernel {
                 resumes_run_id: None,
             }),
         );
+        self.clear_activity(sid);
+        if let Some(text) = job.text.as_deref()
+            && job.command.is_none()
+            && job.agent.is_none()
+        {
+            let ask: String = text.chars().take(400).collect();
+            self.note_activity(sid, format!("user request: {ask}"));
+        }
         let mut out = Outcome::default();
         let res = match (&job.command, &job.agent, &job.text) {
             (Some(c), _, _) => self.invoke(sid, turn_id, c, cancel, &mut out).await,
             (None, Some(a), Some(t)) => self.mentioned_agent(sid, turn_id, a, t, cancel).await,
             _ => self.steps(sid, turn_id, cancel, &mut out).await,
         };
+        self.clear_activity(sid);
         let (reason, err) = match res {
             Ok(r) => (r, None),
             Err(e) => ("failed", Some(e)),
@@ -869,6 +878,9 @@ impl Kernel {
         if allows(crate::board::NAME) {
             tools.push(crate::board::spec());
         }
+        if allows(crate::todo::NAME) {
+            tools.push(crate::todo::spec());
+        }
         if self.default_image_model(Some(s0)).is_some() && allows(crate::image::NAME) {
             tools.push(crate::image::spec());
         }
@@ -1084,6 +1096,15 @@ impl Kernel {
             let calls: Vec<(&Call, Value)> = acc.calls.iter().map(|c| (c, c.input())).collect();
             out.text.clone_from(&acc.text);
             out.calls += calls.len();
+            if !calls.is_empty() {
+                let said: String = acc.text.chars().take(300).collect();
+                let doing: Vec<String> = calls
+                    .iter()
+                    .take(6)
+                    .map(|(c, input)| crate::activity::call_brief(&c.name, input))
+                    .collect();
+                self.note_activity(sid, format!("{said}\ncalls: {}", doing.join("; ")));
+            }
             let mut ordinal = 0u64;
             let mut parts: Vec<NewEvent> = acc
                 .thoughts
@@ -1214,6 +1235,8 @@ impl Kernel {
             let together = |n: &str| {
                 matches!(n, "read" | "glob" | "grep" | "web_fetch" | "web_search")
                     || n == agent::NAME
+                    || n == crate::board::NAME
+                    || n == crate::todo::NAME
                     || n.starts_with(plasma_mcp::PREFIX)
             };
             for batch in calls.chunk_by(|a, b| together(&a.0.name) && together(&b.0.name)) {
@@ -1400,6 +1423,9 @@ impl Kernel {
         }
         if name == crate::board::NAME {
             return self.board_tool(sid, input).await;
+        }
+        if name == crate::todo::NAME {
+            return self.todo_tool(sid, input).await;
         }
         if name == crate::image::NAME {
             return self.image_tool(sid, ctx, input).await;

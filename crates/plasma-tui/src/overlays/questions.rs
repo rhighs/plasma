@@ -42,15 +42,12 @@ pub fn lines(
                 _ => None,
             };
             if let Some((label, role)) = badge {
-                spans.push(Span::styled(
-                    format!(" {} ", theme.separator()),
-                    theme.style(TextRole::Faint),
-                ));
+                spans.push(Span::styled("  ", theme.style(TextRole::Faint)));
                 spans.push(Span::styled(label, theme.style(role)));
             }
             if let Some(detail) = &row.detail {
                 spans.push(Span::styled(
-                    format!(" {} {}", theme.separator(), one_line(detail)),
+                    format!("  {}", one_line(detail)),
                     theme.style(TextRole::Faint),
                 ));
             }
@@ -60,7 +57,7 @@ pub fn lines(
                 .filter(|age| !age.is_empty())
             {
                 spans.push(Span::styled(
-                    format!(" {} {age}", theme.separator()),
+                    format!("  {age}"),
                     theme.style(TextRole::Faint),
                 ));
             }

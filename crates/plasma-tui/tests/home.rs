@@ -230,9 +230,8 @@ fn the_busy_home_lists_every_panel_in_one_row_format() -> Test {
     let theme = plain();
     let rows = draw(&state, 120, 40, theme)?;
     let all = rows.join("\n");
-    let sep = theme.separator();
     for fact in [
-        format!("running session number 1 {sep} needs you"),
+        "running session number 1  needs you".to_string(),
         "running session number 0".to_string(),
         "task subagent".to_string(),
         "older session 1".to_string(),

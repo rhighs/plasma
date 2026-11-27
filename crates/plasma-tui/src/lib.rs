@@ -22,6 +22,7 @@ pub mod select;
 pub mod state;
 pub mod terminal;
 pub mod theme;
+pub mod todo;
 pub mod transcript;
 pub mod wiring;
 

@@ -771,10 +771,7 @@ fn render_segments(segments: &[Segment], theme: Theme) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled(
-                format!(" {} ", theme.separator()),
-                theme.style(TextRole::Faint),
-            ));
+            spans.push(Span::styled("  ", theme.style(TextRole::Faint)));
         }
         for part in &segment.parts {
             spans.push(Span::styled(part.text.clone(), theme.style(part.role)));
@@ -813,7 +810,7 @@ pub fn shorten(directory: &str, room: usize) -> String {
         }
         best = candidate;
     }
-    format!("…/{best}")
+    best
 }
 
 /// Format a duration from milliseconds.
@@ -994,12 +991,8 @@ pub fn latest_area(rule: Rect, below: usize, theme: Theme) -> Option<Rect> {
 
 fn latest_label(below: usize, width: u16, theme: Theme) -> Option<String> {
     [
-        format!(
-            " {} {below} rows below {} latest (end) ",
-            theme.down(),
-            theme.separator()
-        ),
-        format!(" {below} rows below {} latest ", theme.separator()),
+        format!(" {} {below} rows below  latest (end) ", theme.down()),
+        format!(" {below} rows below  latest "),
         " latest (end) ".to_string(),
         " latest ".to_string(),
         "end".to_string(),

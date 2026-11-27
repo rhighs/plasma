@@ -557,7 +557,7 @@ impl Theme {
             TextRole::DiffAddedEmphasis | TextRole::DiffRemovedEmphasis => {
                 style.add_modifier(Modifier::REVERSED)
             }
-            TextRole::Thinking | TextRole::ComposerPaste => style.add_modifier(Modifier::ITALIC),
+            TextRole::ComposerPaste => style.add_modifier(Modifier::ITALIC),
             // Without colour the selection still stands out.
             TextRole::Selected
             | TextRole::ComposerCommand
@@ -622,9 +622,9 @@ impl Theme {
         }
     }
 
-    /// Reasoning is dim italic and never carries a glyph.
+    /// Reasoning is plain dim text and never carries a glyph.
     pub fn reasoning_style(self) -> Style {
-        self.style(TextRole::Dim).add_modifier(Modifier::ITALIC)
+        self.style(TextRole::Dim)
     }
 
     pub fn check(self) -> &'static str {
@@ -754,10 +754,7 @@ impl Theme {
     }
 
     pub fn ellipsis(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "…",
-            GlyphTier::Ascii => "~",
-        }
+        self.overflow()
     }
 
     /// Points at rows below the view.

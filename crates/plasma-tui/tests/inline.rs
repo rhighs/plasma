@@ -375,11 +375,11 @@ fn live_phases_stay_above_the_inline_composer_in_every_theme() -> Test {
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyph);
-            for (phase, parts) in [
-                ("thinking", vec![common::reasoning("hmm", 1001.0, 1002.0)]),
-                ("writing", vec![common::text("answer")]),
+            for (activity_words, parts) in [
+                ("", vec![common::reasoning("hmm", 1001.0, 1002.0)]),
+                ("writing the answer", vec![common::text("answer")]),
                 (
-                    "working",
+                    "running shell checks",
                     vec![common::tool_running(
                         "tool",
                         "shell",
@@ -397,6 +397,16 @@ fn live_phases_stay_above_the_inline_composer_in_every_theme() -> Test {
                     ],
                 );
                 state.sessions.set_status("ses_1", SessionStatus::Running);
+                if !activity_words.is_empty() {
+                    state
+                        .activity
+                        .insert("ses_1".to_string(), activity_words.to_string());
+                }
+                let expected = if activity_words.is_empty() {
+                    "esc to interrupt"
+                } else {
+                    activity_words
+                };
                 for height in [8, 9, 10, 21, 24, 27, 30] {
                     let inline = inline_height(height);
                     for (prompt, agents, request) in [(1, 0, 0), (1, 20, 20), (30, 20, 20)] {
@@ -415,8 +425,8 @@ fn live_phases_stay_above_the_inline_composer_in_every_theme() -> Test {
                         assert_eq!(rows.len(), usize::from(inline));
                         let live = rows
                             .iter()
-                            .position(|row| row.contains(phase))
-                            .ok_or("missing live phase")?;
+                            .position(|row| row.contains(expected))
+                            .ok_or("missing live strip")?;
                         let prompt = rows
                             .iter()
                             .position(|row| row.contains("draft"))

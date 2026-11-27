@@ -132,7 +132,7 @@ fn context(
         .as_ref()
         .filter(|(id, _)| id == session_id);
     let Some((_, result)) = result else {
-        lines.push(text("loading context…", TextRole::Dim, theme));
+        lines.push(text("loading context", TextRole::Dim, theme));
         return;
     };
     let context = match result {
@@ -208,13 +208,12 @@ fn context(
     }
     lines.push(text(
         format!(
-            "{} / {}  {}  {sep}  {} tokens  {sep}  {:.0}% of used",
+            "{} / {}  {}   {} tokens   {:.0}% of used",
             selected + 1,
             categories.len(),
             category_name(&category.category),
             number(category.tokens),
             category.tokens as f64 / context.total as f64 * 100.0,
-            sep = theme.separator(),
         ),
         TextRole::Selected,
         theme,
@@ -250,10 +249,7 @@ fn context(
         ));
     }
     lines.push(text(
-        format!(
-            "snapshot {0} category sizes estimated {0} excludes hooks",
-            theme.separator()
-        ),
+        "snapshot  category sizes estimated  excludes hooks",
         TextRole::Faint,
         theme,
     ));
@@ -272,8 +268,7 @@ fn capacity(
         if compact {
             lines.push(text(
                 format!(
-                    "context {percent:.0}% used {} {} / {} tokens",
-                    theme.separator(),
+                    "context {percent:.0}% used  {} / {} tokens",
                     number(context.total),
                     number(limit)
                 ),
@@ -286,9 +281,9 @@ fn capacity(
             format!(
                 "context  {percent:.0}% used{}",
                 if context.estimated {
-                    format!(" {} estimated", theme.separator())
+                    "  estimated"
                 } else {
-                    String::new()
+                    ""
                 }
             ),
             TextRole::Title,
@@ -307,21 +302,13 @@ fn capacity(
             format!("{} available", number(limit - context.total))
         };
         lines.push(text(
-            format!(
-                "{} used {} {remaining}",
-                number(context.total),
-                theme.separator()
-            ),
+            format!("{} used  {remaining}", number(context.total)),
             TextRole::Dim,
             theme,
         ));
     } else {
         lines.push(text(
-            format!(
-                "context  {} tokens {} limit unknown",
-                number(context.total),
-                theme.separator()
-            ),
+            format!("context  {} tokens  limit unknown", number(context.total)),
             TextRole::Title,
             theme,
         ));
@@ -478,7 +465,7 @@ fn tools(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme: T
         .as_ref()
         .filter(|(id, _)| id == session_id)
     else {
-        lines.push(text("loading tools…", TextRole::Dim, theme));
+        lines.push(text("loading tools", TextRole::Dim, theme));
         return;
     };
     let tools = match result {
@@ -540,9 +527,8 @@ fn tools(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme: T
     lines.push(pair(
         "permission",
         &format!(
-            "{} {} {}",
+            "{}  {}",
             tool.permission,
-            theme.separator(),
             if tool.permission == "allow" {
                 "runs without asking"
             } else if tool.permission == "deny" {
@@ -559,7 +545,7 @@ fn servers(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme:
     let mcp = &state.catalog.mcp;
     lines.push(text("MCP servers", TextRole::Faint, theme));
     if mcp.loading {
-        lines.push(text("loading servers…", TextRole::Dim, theme));
+        lines.push(text("loading servers", TextRole::Dim, theme));
     }
     if let Some(error) = &mcp.error {
         lines.push(text(error, TextRole::FeedbackError, theme));

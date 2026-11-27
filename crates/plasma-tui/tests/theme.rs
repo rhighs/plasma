@@ -92,7 +92,7 @@ fn mono_and_no_color_emit_no_colour_and_keep_emphasis() {
             |role: TextRole, modifier: Modifier| theme.style(role).add_modifier.contains(modifier);
         assert!(theme.user_style().add_modifier.contains(Modifier::BOLD));
         assert!(
-            theme
+            !theme
                 .reasoning_style()
                 .add_modifier
                 .contains(Modifier::ITALIC)

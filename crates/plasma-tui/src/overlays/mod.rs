@@ -113,9 +113,8 @@ pub fn view_in(
     lines.resize(rows, Line::default());
     let title = match surface.kind() {
         plasma_tui_core::Overlay::Sessions => format!(
-            "{} {} {}",
+            "{}  {}",
             surface.kind().title(),
-            theme.separator(),
             if state.sessions.here_only {
                 "this directory"
             } else {
@@ -137,10 +136,9 @@ pub fn view_in(
     })
 }
 
-/// The one format of every key hint row: `key action` parts joined by the
-/// theme separator.
-pub(crate) fn key_hints(parts: &[String], theme: Theme) -> String {
-    parts.join(&format!(" {} ", theme.separator()))
+/// The one format of every key hint row: `key action` parts spaced cleanly.
+pub(crate) fn key_hints(parts: &[String], _theme: Theme) -> String {
+    parts.join("   ")
 }
 
 /// The key hint under a list overlay: what enter does, then moving,
@@ -375,19 +373,12 @@ pub fn row_line(
                     Modifier::empty()
                 }),
         ),
-        Span::styled(
-            format!(" {} ", theme.separator()),
-            theme.style(TextRole::Faint),
-        ),
+        Span::styled("  ", theme.style(TextRole::Faint)),
         Span::styled(label, theme.style(role)),
     ];
     if let Some(detail) = &row.detail {
         spans.push(Span::styled(
-            format!(
-                " {} {}",
-                theme.separator(),
-                crate::sanitise::one_line(detail)
-            ),
+            format!("  {}", crate::sanitise::one_line(detail)),
             theme.style(TextRole::Faint),
         ));
     }
@@ -421,11 +412,7 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
             ];
             if let Some(detail) = &row.detail {
                 spans.push(Span::styled(
-                    format!(
-                        " {} {}",
-                        theme.separator(),
-                        crate::sanitise::one_line(detail)
-                    ),
+                    format!("  {}", crate::sanitise::one_line(detail)),
                     theme.style(TextRole::Faint),
                 ));
             }

@@ -504,9 +504,9 @@ fn context_handles_loading_errors_empty_and_unknown_limits() -> R {
     context.estimated = false;
     load_context(&mut state, context);
     let shown = body(&state, theme())?;
-    assert!(shown.contains("4,000 tokens · limit unknown"), "{shown}");
+    assert!(shown.contains("4,000 tokens  limit unknown"), "{shown}");
     assert!(
-        shown.contains("snapshot · category sizes estimated · excludes hooks")
+        shown.contains("snapshot  category sizes estimated  excludes hooks")
             && !shown.contains("Next request preview"),
         "{shown}"
     );

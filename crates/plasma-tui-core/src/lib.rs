@@ -28,6 +28,7 @@ pub mod session;
 pub mod settings;
 pub mod slash;
 pub mod tasks;
+pub mod todo;
 pub mod transcript;
 pub mod update;
 
@@ -61,6 +62,7 @@ pub use scroll::TranscriptScroll;
 pub use session::{SessionStatus, SessionSummary, Sessions, model_slug, parse_model_slug};
 pub use settings::{COMPACT_AT, Setting, Settings, THEMES, step_compact_at};
 pub use tasks::TaskState;
+pub use todo::{TodoItem, TodoStatus};
 pub use transcript::{
     Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, HookEffect,
     HookNote, MESSAGE_WINDOW, MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart,

@@ -81,7 +81,7 @@ fn pending_user_row_keeps_the_attachment_count_when_the_preview_is_clipped() {
     let mut prompt = pending(PendingPhase::Steer, "Keep the public API");
     prompt.attachments = 2;
     let lines = composer::pending_lines(&[prompt], 18, 1, 0.0, theme);
-    assert_eq!(text(&lines), "> 2 attached: Kee~");
+    assert_eq!(text(&lines), "> 2 attached: Kee>");
 }
 
 #[test]

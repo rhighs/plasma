@@ -127,7 +127,7 @@ impl Kernel {
     }
 
     /// Every agent task in the tree under `root`, newest snapshot each.
-    async fn team(&self, root: &str) -> crate::Result<Vec<Task>> {
+    pub(crate) async fn team(&self, root: &str) -> crate::Result<Vec<Task>> {
         let reader = self.reader().await?;
         let mut out = Vec::new();
         let mut frontier = vec![root.to_owned()];
