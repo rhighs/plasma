@@ -87,14 +87,6 @@ fn calls(cs: &[(&str, &str, Value)]) -> Script {
     }
 }
 
-fn anthropic(frames: &[Value], hang: bool) -> Script {
-    Script {
-        head: SSE_HEAD,
-        chunks: frames.iter().map(|f| chunk(f.clone())).collect(),
-        hang,
-    }
-}
-
 /// Serves one script per connection, in order, and records each request body.
 async fn serve(scripts: Vec<Script>) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
     serve_gated(scripts, None).await
@@ -2596,17 +2588,23 @@ async fn a_restart_answers_the_call_with_the_prompt_for_a_task_without_a_call_id
 #[tokio::test]
 async fn a_step_that_fails_mid_stream_records_the_usage_seen_so_far() -> Test {
     let e = env()?;
-    let (url, _) = serve(vec![anthropic(
-        &[
-            json!({"type":"message_start","message":{"usage":{"input_tokens":50,"output_tokens":1,"cache_read_input_tokens":7,"cache_creation_input_tokens":3}}}),
-            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}),
+    let (url, _) = serve(vec![Script {
+        head: SSE_HEAD,
+        chunks: vec![
+            chunk(json!({
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 60,
+                    "completion_tokens": 1,
+                    "prompt_tokens_details": { "cached_tokens": 7, "cache_write_tokens": 3 }
+                }
+            })),
+            chunk(json!({"choices":[{"index":0,"delta":{"content":"partial"}}]})),
         ],
-        true,
-    )])
+        hang: true,
+    }])
     .await?;
     let mut c = cfg(&e.data, &url);
-    c.providers[0].wire = Wire::Anthropic;
     c.idle = Duration::from_millis(200);
     let (k, sid, mut rx) = open(&e, c).await?;
     turn(&k, &mut rx, &sid, "r1", "go").await?;
@@ -2626,34 +2624,19 @@ async fn a_step_that_fails_mid_stream_records_the_usage_seen_so_far() -> Test {
 #[tokio::test]
 async fn an_interrupted_partial_tool_call_is_sent_with_an_object_input() -> Test {
     let e = env()?;
-    let start =
-        json!({"type":"message_start","message":{"usage":{"input_tokens":1,"output_tokens":0}}});
     let (url, bodies) = serve(vec![
-        anthropic(
-            &[
-                start.clone(),
-                json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read","input":{}}}),
-                json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\": \"a"}}),
-                json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
-                json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"x"}}),
+        Script {
+            head: SSE_HEAD,
+            chunks: vec![
+                chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\": \"a"}}]}}]})),
+                chunk(json!({"choices":[{"index":0,"delta":{"content":"x"}}]})),
             ],
-            true,
-        ),
-        anthropic(
-            &[
-                start,
-                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}),
-                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
-                json!({"type":"message_stop"}),
-            ],
-            false,
-        ),
+            hang: true,
+        },
+        text("ok"),
     ])
     .await?;
-    let mut c = cfg(&e.data, &url);
-    c.providers[0].wire = Wire::Anthropic;
-    let (k, sid, mut rx) = open(&e, c).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "go").await?;
     until(&mut rx, kind::PART_DELTA).await?;
     assert!(k.interrupt(&sid));
@@ -2661,15 +2644,14 @@ async fn an_interrupted_partial_tool_call_is_sent_with_an_object_input() -> Test
     turn(&k, &mut rx, &sid, "r2", "again").await?;
 
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    let uses: Vec<&Value> = b[1]["messages"]
+    let calls: Vec<&Value> = b[1]["messages"]
         .as_array()
         .ok_or("no messages")?
         .iter()
-        .flat_map(|m| m["content"].as_array().into_iter().flatten())
-        .filter(|c| c["type"] == "tool_use")
+        .flat_map(|m| m["tool_calls"].as_array().into_iter().flatten())
         .collect();
-    assert_eq!(uses.len(), 1, "{}", b[1]);
-    assert_eq!(uses[0]["input"], json!({}));
+    assert_eq!(calls.len(), 1, "{}", b[1]);
+    assert_eq!(calls[0]["function"]["arguments"], "{}");
     k.shutdown().await;
     Ok(())
 }
@@ -3035,8 +3017,6 @@ async fn a_steering_prompt_joins_the_running_turn_and_a_queued_one_waits() -> Te
 
 const LIB_RS: &str = "pub fn parse(n: &str) -> Option<u32> {\n    n.trim().parse().ok()\n}\n";
 
-const SIG: &str = "EqQBCkgIARABGAIiQL3m5yWb3r0dQ9mGJ0x3Jx0Qv7oAq1k0n5p8wQyZ8k1d2Vb3R9sX4e7T6u5i4o3p2a1s0d9f8g7h6j5k4l3z2x1c0vBhIM0lB1Q2w3e4r5t6y7uGgwqI1o2p3a4s5d6f7g8h9j0k1l2z3x4c5v6b7n8m9==";
-
 fn workspace(e: &Env) -> std::io::Result<()> {
     std::fs::create_dir_all(e.work.join("src"))?;
     std::fs::create_dir_all(e.work.join(".git/objects"))?;
@@ -3053,179 +3033,63 @@ fn workspace(e: &Env) -> std::io::Result<()> {
     std::fs::write(e.work.join("src/lib.rs"), LIB_RS)
 }
 
-/// One Anthropic step: optional thinking, optional text, optional tool call.
-fn step(thinking: &str, say: &str, call: Option<(&str, &str, Value)>) -> Script {
-    let mut frames = vec![
-        json!({"type":"message_start","message":{"usage":{"input_tokens":900,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}),
-    ];
-    let mut i = 0;
-    if !thinking.is_empty() {
-        frames.extend([
-            json!({"type":"content_block_start","index":i,"content_block":{"type":"thinking","thinking":""}}),
-            json!({"type":"content_block_delta","index":i,"delta":{"type":"thinking_delta","thinking":thinking}}),
-            json!({"type":"content_block_delta","index":i,"delta":{"type":"signature_delta","signature":SIG}}),
-            json!({"type":"content_block_stop","index":i}),
-        ]);
-        i += 1;
-    }
-    if !say.is_empty() {
-        frames.extend([
-            json!({"type":"content_block_start","index":i,"content_block":{"type":"text","text":""}}),
-            json!({"type":"content_block_delta","index":i,"delta":{"type":"text_delta","text":say}}),
-            json!({"type":"content_block_stop","index":i}),
-        ]);
-        i += 1;
-    }
-    let stop = match &call {
-        Some((id, name, args)) => {
-            frames.extend([
-                json!({"type":"content_block_start","index":i,"content_block":{"type":"tool_use","id":id,"name":name,"input":{}}}),
-                json!({"type":"content_block_delta","index":i,"delta":{"type":"input_json_delta","partial_json":args.to_string()}}),
-                json!({"type":"content_block_stop","index":i}),
-            ]);
-            "tool_use"
-        }
-        None => "end_turn",
-    };
-    frames.extend([
-        json!({"type":"message_delta","delta":{"stop_reason":stop},"usage":{"output_tokens":40}}),
-        json!({"type":"message_stop"}),
-    ]);
-    anthropic(&frames, false)
-}
-
-fn anthropic_cfg(dir: &Path, url: &str) -> Result<Config, Box<dyn std::error::Error>> {
-    let mut c = cfg(dir, url);
-    c.providers[0].wire = Wire::Anthropic;
-    c.rules = plasma_kernel::Rules::new(vec![plasma_kernel::Rule::new(
-        "*",
-        "*",
-        plasma_kernel::Action::Allow,
-    )?]);
-    Ok(c)
-}
-
 #[tokio::test]
-async fn interleaved_thinking_blocks_replay_in_order_across_tool_results_and_restart() -> Test {
+async fn encrypted_reasoning_items_replay_in_order_across_tool_results() -> Test {
     let e = env()?;
-    let start =
-        json!({"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":1}}});
-    let think = |i: u32, t: &str, sig: &str| {
-        [
-            json!({"type":"content_block_start","index":i,"content_block":{"type":"thinking","thinking":""}}),
-            json!({"type":"content_block_delta","index":i,"delta":{"type":"thinking_delta","thinking":t}}),
-            json!({"type":"content_block_delta","index":i,"delta":{"type":"signature_delta","signature":sig}}),
-            json!({"type":"content_block_stop","index":i}),
-        ]
+    let responses = |frames: &[Value]| Script {
+        head: SSE_HEAD,
+        chunks: frames.iter().map(|f| chunk(f.clone())).collect(),
+        hang: false,
     };
-    let mut frames = vec![start.clone()];
-    frames.extend(think(0, "first", "sig-a"));
-    frames.extend([
-        json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"opaque"}}),
-        json!({"type":"content_block_stop","index":1}),
-    ]);
-    frames.extend(think(2, "second", "sig-b"));
-    frames.extend([
-        json!({"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu_1","name":"shell","input":{}}}),
-        json!({"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"true\"}"}}),
-        json!({"type":"content_block_stop","index":3}),
-        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}),
-        json!({"type":"message_stop"}),
-    ]);
-    let done = |say: &str| {
-        anthropic(
-            &[
-                start.clone(),
-                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":say}}),
-                json!({"type":"content_block_stop","index":0}),
-                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
-                json!({"type":"message_stop"}),
-            ],
-            false,
-        )
+    let step = |thought: &str, enc: &str, call_id: &str| {
+        responses(&[
+            json!({"type":"response.reasoning_summary_text.delta","delta":thought}),
+            json!({"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":enc,"summary":[{"type":"summary_text","text":thought}]}}),
+            json!({"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":call_id,"name":"shell"}}),
+            json!({"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"command\":\"true\"}"}),
+            json!({"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":call_id,"name":"shell","arguments":"{\"command\":\"true\"}"}}),
+            json!({"type":"response.completed","response":{"usage":{"input_tokens":9,"output_tokens":5}}}),
+        ])
     };
-    let want = json!([
-        {"type":"thinking","thinking":"first","signature":"sig-a"},
-        {"type":"redacted_thinking","data":"opaque"},
-        {"type":"thinking","thinking":"second","signature":"sig-b"},
+    let done = responses(&[
+        json!({"type":"response.output_text.delta","delta":"ok"}),
+        json!({"type":"response.completed","response":{"usage":{"input_tokens":9,"output_tokens":1}}}),
     ]);
-    let thoughts = |body: &Value| -> Value {
-        body["messages"]
+
+    let (url, bodies) = serve(vec![
+        step("first", "enc-a", "call_1"),
+        step("second", "enc-b", "call_2"),
+        done,
+    ])
+    .await?;
+    let mut c = allow_all(&e.data, &url)?;
+    c.providers[0].wire = Wire::OpenaiResponses;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 3);
+    let thoughts = |body: &Value| -> Vec<Value> {
+        body["input"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|m| m["role"] == "assistant")
-            .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
-            .filter(|c| c["type"] == "thinking" || c["type"] == "redacted_thinking")
-            .map(|mut c| {
-                c.as_object_mut().map(|o| o.remove("cache_control"));
-                c
-            })
+            .filter(|i| i["type"] == "reasoning")
+            .cloned()
             .collect()
     };
-
-    let (url, bodies) = serve(vec![anthropic(&frames, false), done("ok")]).await?;
-    let (k, sid, mut rx) = open(&e, anthropic_cfg(&e.data, &url)?).await?;
-    turn(&k, &mut rx, &sid, "r1", "go").await?;
-    let b = bodies_of(&bodies)?;
-    assert_eq!(b.len(), 2);
-    assert_eq!(thoughts(&b[1]), want);
-    k.shutdown().await;
-    drop(k);
-
-    let (url, bodies) = serve(vec![done("again")]).await?;
-    let k = Kernel::open(&e.data, anthropic_cfg(&e.data, &url)?)?;
-    let mut rx = k.subscribe();
-    turn(&k, &mut rx, &sid, "r2", "more").await?;
-    assert_eq!(thoughts(&bodies_of(&bodies)?[0]), want);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_thinking_block_hidden_after_display_still_replays_in_place() -> Test {
-    let e = env()?;
-    let call = Some(("toolu_1", "shell", json!({"command": "true"})));
-    let (url, _) = serve(vec![step("first", "", call), step("", "ok", None)]).await?;
-    let (k, sid, mut rx) = open(&e, anthropic_cfg(&e.data, &url)?).await?;
-    turn(&k, &mut rx, &sid, "r1", "go").await?;
-    let evs = events(&k, &sid).await?;
-    let shown = of(&evs, kind::MESSAGE_PART_UPDATED)
-        .into_iter()
-        .find(|ev| ev.data["kind"] == "reasoning")
-        .ok_or("no reasoning part")?;
-    let (mid, pid) = (shown.data["message_id"].clone(), shown.data["id"].clone());
-    k.shutdown().await;
-    drop(k);
-
-    plasma_store::Store::open(&e.data)?.append(vec![plasma_store::NewEvent {
-        id: "hide".into(),
-        aggregate_id: sid.clone(),
-        kind: kind::MESSAGE_PART_UPDATED.into(),
-        version: 1,
-        data: json!({
-            "message_id": mid, "id": pid, "kind": "reasoning",
-            "data": {"text": "", "redacted": "opaque"},
-        }),
-    }])?;
-
-    let (url, bodies) = serve(vec![step("", "again", None)]).await?;
-    let k = Kernel::open(&e.data, anthropic_cfg(&e.data, &url)?)?;
-    let mut rx = k.subscribe();
-    turn(&k, &mut rx, &sid, "r2", "more").await?;
-    let b = bodies_of(&bodies)?;
-    let blocks: Vec<&Value> = b[0]["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|m| m["role"] == "assistant")
-        .flat_map(|m| m["content"].as_array().into_iter().flatten())
-        .map(|c| &c["type"])
-        .collect();
-    assert_eq!(blocks, ["redacted_thinking", "tool_use", "text"]);
-    assert!(b[0].to_string().contains("\"data\":\"opaque\""));
-    assert!(!b[0].to_string().contains("\"hidden\""));
+    assert_eq!(
+        thoughts(&b[1]),
+        vec![
+            json!({"type":"reasoning","encrypted_content":"enc-a","summary":[{"type":"summary_text","text":"first"}]}),
+        ]
+    );
+    assert_eq!(
+        thoughts(&b[2]),
+        vec![
+            json!({"type":"reasoning","encrypted_content":"enc-a","summary":[{"type":"summary_text","text":"first"}]}),
+            json!({"type":"reasoning","encrypted_content":"enc-b","summary":[{"type":"summary_text","text":"second"}]}),
+        ]
+    );
     k.shutdown().await;
     Ok(())
 }
@@ -3306,47 +3170,35 @@ async fn a_tool_call_keeps_its_extra_content_when_its_permission_restarts_it() -
 }
 
 #[tokio::test]
-async fn cache_marks_and_the_system_prompt_stay_stable_across_a_four_step_turn() -> Test {
+async fn the_system_prompt_stays_stable_across_a_four_step_turn() -> Test {
     let e = env()?;
     workspace(&e)?;
     let calls = [
-        ("toolu_1", "read", json!({"path": "src/lib.rs"})),
+        ("call_1", "read", json!({"path": "src/lib.rs"})),
         (
-            "toolu_2",
+            "call_2",
             "grep",
             json!({"pattern": "parse", "path": "src"}),
         ),
         (
-            "toolu_3",
+            "call_3",
             "edit",
             json!({"path": "src/lib.rs", "old": "parse().ok()", "new": "parse().ok().or(Some(0))"}),
         ),
-        ("toolu_4", "shell", json!({"command": "true"})),
+        ("call_4", "shell", json!({"command": "true"})),
     ];
     let mut scripts: Vec<Script> = calls
         .into_iter()
-        .map(|c| step("Read, search, edit, then test.", "", Some(c)))
+        .map(|(id, name, args)| tool(id, name, args))
         .collect();
-    scripts.push(step("", "Done.", None));
+    scripts.push(text("Done."));
     let (url, bodies) = serve(scripts).await?;
-    let (k, sid, mut rx) = open(&e, anthropic_cfg(&e.data, &url)?).await?;
+    let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
     turn(&k, &mut rx, &sid, "r1", "default parse to 0 and test").await?;
     let b = bodies_of(&bodies)?;
     assert_eq!(b.len(), 5);
-    let eph = json!({ "type": "ephemeral" });
-    let marked = |body: &Value| -> usize {
-        body["messages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .flat_map(|m| m["content"].as_array().into_iter().flatten())
-            .filter(|c| c["cache_control"] == eph)
-            .count()
-    };
-    assert!(b.iter().all(|x| x["system"][0]["cache_control"] == eph));
-    assert_eq!(b.iter().map(marked).collect::<Vec<_>>(), [1, 2, 2, 2, 2]);
-    let system = b[0]["system"][0]["text"].as_str().unwrap_or_default();
-    assert!(b.iter().all(|x| x["system"][0]["text"] == system));
+    let system = b[0]["messages"][0]["content"].as_str().unwrap_or_default();
+    assert!(b.iter().all(|x| x["messages"][0]["content"] == system));
     #[cfg(unix)]
     assert!(system.contains("\n\n# AGENTS.md\n"), "{system}");
     #[cfg(not(unix))]
@@ -3504,26 +3356,6 @@ async fn old_tool_results_are_cleared_in_batches_beyond_the_newest_twelve() -> T
 }
 
 #[tokio::test]
-async fn claude_on_the_anthropic_wire_clears_server_side() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![step("", "ok", None)]).await?;
-    let mut c = anthropic_cfg(&e.data, &url)?;
-    c.providers[0].models[1].id = "claude-test".into();
-    c.model = Some("fake/claude-test".into());
-    let (k, sid, mut rx) = open(&e, c).await?;
-    turn(&k, &mut rx, &sid, "r1", "go").await?;
-    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    let edits = &b[0]["context_management"]["edits"];
-    assert_eq!(edits[0]["type"], "clear_thinking_20251015");
-    let edit = &edits[1];
-    assert_eq!(edit["type"], "clear_tool_uses_20250919");
-    assert_eq!(edit["keep"]["value"], 12);
-    assert_eq!(edit["exclude_tools"], json!(["agent", "question"]));
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_second_full_read_of_an_unchanged_file_points_at_the_first() -> Test {
     let e = env()?;
     std::fs::write(e.work.join("a.txt"), "one\n")?;
@@ -3541,9 +3373,7 @@ async fn a_second_full_read_of_an_unchanged_file_points_at_the_first() -> Test {
         text("done"),
     ])
     .await?;
-    let mut c = anthropic_cfg(&e.data, &url)?;
-    c.providers[0].wire = Wire::OpenaiChat;
-    let (k, sid, mut rx) = open(&e, c).await?;
+    let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
     turn(&k, &mut rx, &sid, "r1", "go").await?;
     let outs: Vec<String> = k
         .reader()
@@ -3571,8 +3401,12 @@ async fn a_second_full_read_of_an_unchanged_file_points_at_the_first() -> Test {
 }
 
 fn allow_all(dir: &Path, url: &str) -> Result<Config, Box<dyn std::error::Error>> {
-    let mut c = anthropic_cfg(dir, url)?;
-    c.providers[0].wire = Wire::OpenaiChat;
+    let mut c = cfg(dir, url);
+    c.rules = plasma_kernel::Rules::new(vec![plasma_kernel::Rule::new(
+        "*",
+        "*",
+        plasma_kernel::Action::Allow,
+    )?]);
     Ok(c)
 }
 

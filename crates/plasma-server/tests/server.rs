@@ -418,17 +418,10 @@ async fn signed_reasoning_stream_matches_retained_history() -> Test {
     use futures_util::FutureExt;
     use std::panic::{AssertUnwindSafe, resume_unwind};
 
-    const SIG_A: &str = "sig-a";
-    const SIG_B: &str = "sig-b";
-    const REDACTED: &str = "opaque";
+    const SIG_A: &str = "enc-a";
+    const SIG_B: &str = "enc-b";
     let assert_public = |surface: &str, wire: &[u8]| {
-        for private in [
-            SIG_A,
-            SIG_B,
-            REDACTED,
-            "\"signature\"",
-            "\"redacted_thinking\"",
-        ] {
+        for private in [SIG_A, SIG_B, "\"signature\"", "\"encrypted_content\""] {
             let marker = private.as_bytes();
             assert!(
                 !wire.windows(marker.len()).any(|bytes| bytes == marker),
@@ -437,31 +430,14 @@ async fn signed_reasoning_stream_matches_retained_history() -> Test {
         }
     };
 
-    // Same signed/redacted/signed sequence as the kernel provider replay test.
-    let think = |index: u32, text: &str, signature: &str| {
-        [
-            json!({"type":"content_block_start","index":index,"content_block":{"type":"thinking","thinking":""}}),
-            json!({"type":"content_block_delta","index":index,"delta":{"type":"thinking_delta","thinking":text}}),
-            json!({"type":"content_block_delta","index":index,"delta":{"type":"signature_delta","signature":signature}}),
-            json!({"type":"content_block_stop","index":index}),
-        ]
-    };
-    let mut frames = vec![
-        json!({"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":1}}}),
+    let frames = vec![
+        json!({"type":"response.reasoning_summary_text.delta","delta":"first"}),
+        json!({"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":SIG_A,"summary":[{"type":"summary_text","text":"first"}]}}),
+        json!({"type":"response.reasoning_summary_text.delta","delta":"second"}),
+        json!({"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":SIG_B,"summary":[{"type":"summary_text","text":"second"}]}}),
+        json!({"type":"response.output_text.delta","delta":"done"}),
+        json!({"type":"response.completed","response":{"usage":{"input_tokens":9,"output_tokens":5}}}),
     ];
-    frames.extend(think(0, "first", SIG_A));
-    frames.extend([
-        json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":REDACTED}}),
-        json!({"type":"content_block_stop","index":1}),
-    ]);
-    frames.extend(think(2, "second", SIG_B));
-    frames.extend([
-        json!({"type":"content_block_start","index":3,"content_block":{"type":"text","text":""}}),
-        json!({"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"done"}}),
-        json!({"type":"content_block_stop","index":3}),
-        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}),
-        json!({"type":"message_stop"}),
-    ]);
     let script = Script {
         head: None,
         chunks: frames.into_iter().map(chunk).collect(),
@@ -470,7 +446,7 @@ async fn signed_reasoning_stream_matches_retained_history() -> Test {
     let bodies = Bodies::default();
     let provider = Provider {
         name: "fake".into(),
-        wire: Wire::Anthropic,
+        wire: Wire::OpenaiResponses,
         base_url: provider(vec![script], Arc::clone(&bodies)).await?,
         auth: Auth::None,
         headers: Vec::new(),
@@ -1742,7 +1718,7 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
             header: None,
         },
     );
-    let providers = vec![keyed, provider("ollama", Auth::None)];
+    let providers = vec![keyed, provider("local", Auth::None)];
     let h = Harness::boot(
         providers,
         None,
@@ -1776,12 +1752,12 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     );
     assert_eq!(
         slugs().await?,
-        ["ollama/m1"],
+        ["local/m1"],
         "a keyed provider lists once it has a key"
     );
     client.connect_key(None, "keyed", "sk-k").await?;
     assert_eq!(std::fs::read_to_string(creds.join("keyed"))?, "sk-k");
-    assert!(client.connect_key(None, "ollama", "k").await.is_err());
+    assert!(client.connect_key(None, "local", "k").await.is_err());
 
     let bad = client.connect_custom(None, "Bad Name", &base, None).await;
     assert!(bad.is_err());
@@ -1795,7 +1771,7 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
         "secret must never reach config.toml"
     );
     assert_eq!(std::fs::read_to_string(creds.join("box"))?, "sk-box");
-    assert_eq!(slugs().await?, ["keyed/m1", "ollama/m1", "box/m1"]);
+    assert_eq!(slugs().await?, ["keyed/m1", "local/m1", "box/m1"]);
     h.shutdown().await;
     Ok(())
 }

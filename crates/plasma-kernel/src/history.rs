@@ -6,9 +6,9 @@ use crate::agent;
 /// The newest tool results kept whole. Older ones are cleared in batches of
 /// `BATCH`, so the cached request prefix changes once per batch.
 pub(crate) const KEEP: usize = 12;
-pub(crate) const BATCH: usize = 8;
+const BATCH: usize = 8;
 /// Re-running these would ask the user again or rerun a subagent.
-pub(crate) const KEPT_TOOLS: [&str; 2] = [agent::NAME, "question"];
+const KEPT_TOOLS: [&str; 2] = [agent::NAME, "question"];
 pub(crate) const UNCHANGED: &str = "File unchanged since your read at step";
 
 /// Projected history as model input, from the latest compaction summary on.
@@ -79,9 +79,6 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
                     s("text").unwrap_or_default()
                 ))),
                 "reasoning" if !own => {}
-                "reasoning" if s("redacted").is_some() => {
-                    parts.extend(s("redacted").map(Part::Redacted));
-                }
                 "reasoning" => parts.push(Part::Reasoning {
                     text: s("text").unwrap_or_default(),
                     signature: s("signature").filter(|x| !x.is_empty()),
@@ -140,7 +137,7 @@ pub(crate) fn retained(msgs: &[Message]) -> u64 {
                 crate::prompt::estimate(name) as u64
                     + crate::prompt::estimate(&input.to_string()) as u64
             }
-            Part::Reasoning { .. } | Part::Redacted(_) => 0,
+            Part::Reasoning { .. } => 0,
         })
         .sum()
 }
@@ -291,9 +288,9 @@ mod tests {
     fn reasoning_goes_back_only_to_the_model_that_wrote_it() {
         let msgs = [
             assistant("chatgpt/gpt", "enc"),
-            assistant("anthropic/claude", "sig"),
+            assistant("openrouter/claude", "sig"),
         ];
-        let kept: Vec<_> = request(&msgs, false, "anthropic/claude")
+        let kept: Vec<_> = request(&msgs, false, "openrouter/claude")
             .into_iter()
             .flat_map(|m| m.parts)
             .filter_map(|p| match p {

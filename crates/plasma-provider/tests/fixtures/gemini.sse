@@ -1,8 +1,0 @@
-data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Checking the file.","thought":true}]}}]}
-
-data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Reading it now.","thoughtSignature":"sig-text"}]}}]}
-
-data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"src/main.rs"}},"thoughtSignature":"sig-call"}]}}]}
-
-data: {"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":120,"cachedContentTokenCount":20,"candidatesTokenCount":30,"thoughtsTokenCount":8}}
-

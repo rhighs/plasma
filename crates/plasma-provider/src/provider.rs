@@ -6,13 +6,9 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::effort::{self, Levels, Source, Think};
+use crate::effort::{self, Levels, Source};
 use crate::error::Error;
 use crate::types::{Effort, ModelRequest, Style};
-
-/// The output cap sent to an Anthropic model plasma has no limits for; the
-/// wire requires one.
-pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
 
 /// Providers whose `/responses` answered as missing, by name.
 static NO_RESPONSES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -28,20 +24,15 @@ fn openai_model(model: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Wire {
-    Anthropic,
     OpenaiChat,
     OpenaiResponses,
-    /// Google's native `generateContent` API.
-    Gemini,
 }
 
 impl Wire {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Anthropic => "anthropic",
             Self::OpenaiChat => "openai-chat",
             Self::OpenaiResponses => "openai-responses",
-            Self::Gemini => "gemini",
         }
     }
 }
@@ -49,7 +40,7 @@ impl Wire {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Auth {
     None,
-    /// `header` overrides the wire's default (`x-api-key` or bearer).
+    /// `header` overrides the default bearer header.
     Key {
         env: String,
         header: Option<String>,
@@ -93,8 +84,6 @@ pub struct Model {
     pub mandatory: bool,
     /// `false` says the model takes no reasoning effort.
     pub reasoning: Option<bool>,
-    /// How an Anthropic-wire model thinks: `adaptive`, `budget` or `both`.
-    pub thinking: Option<Think>,
     /// Sends this model over the other OpenAI wire than the provider's, for a
     /// gateway that serves it better there.
     pub wire: Option<Wire>,
@@ -103,7 +92,6 @@ pub struct Model {
 impl Model {
     /// What the provider file says about this model's reasoning, if anything.
     fn declared(&self) -> Option<Levels> {
-        let think = self.thinking.or_else(|| effort::family(&self.id)?.think);
         let efforts = match (&self.efforts, &self.effort, self.reasoning) {
             (_, _, Some(false)) => Vec::new(),
             (Some(list), _, _) => list.clone(),
@@ -114,7 +102,6 @@ impl Model {
             default: self.default.clone().filter(|d| efforts.contains(d)),
             efforts,
             mandatory: self.mandatory,
-            think,
             source: Source::Config,
         })
     }
@@ -314,12 +301,11 @@ impl Provider {
     }
 
     pub fn spec(&self, model: &str) -> Spec {
-        let table = match self.wire_of(model) {
-            Wire::Anthropic | Wire::OpenaiChat | Wire::Gemini => ANTHROPIC,
-            Wire::OpenaiResponses => OPENAI,
-        };
         let id = model.rsplit('/').next().unwrap_or(model);
-        let known = table.iter().find(|k| id.starts_with(k.0));
+        let known = OPENAI
+            .iter()
+            .chain(ANTHROPIC.iter())
+            .find(|k| id.starts_with(k.0));
         let m = self.models.iter().find(|m| m.id == model);
         let (context, output) = effort::limits(self, model);
         Spec {
@@ -364,19 +350,8 @@ impl Provider {
     /// to what the model takes.
     pub fn tune(&self, req: &mut ModelRequest, want: &Effort) {
         let s = self.spec(&req.model);
-        req.max_tokens = s
-            .output
-            .or((self.wire == Wire::Anthropic).then_some(DEFAULT_OUTPUT));
-        let label = s.levels.resolve(want);
-        let think = s.levels.think.unwrap_or_default();
-        let anthropic = self.wire == Wire::Anthropic;
-        req.effort = label
-            .clone()
-            .filter(|l| !(anthropic && (l.is_none() || think == Think::Budget)));
-        req.budget = label
-            .as_ref()
-            .filter(|_| anthropic && think != Think::Adaptive)
-            .and_then(budget);
+        req.max_tokens = s.output;
+        req.effort = s.levels.resolve(want);
     }
 
     pub fn price(&self, model: &str) -> Option<Price> {
@@ -403,22 +378,10 @@ const PRESETS: &[Preset] = &[
         By::ChatGpt,
     ),
     Preset(
-        "anthropic",
-        Wire::Anthropic,
-        "https://api.anthropic.com/v1",
-        By::Env("ANTHROPIC_API_KEY"),
-    ),
-    Preset(
         "openai",
         Wire::OpenaiResponses,
         "https://api.openai.com/v1",
         By::Env("OPENAI_API_KEY"),
-    ),
-    Preset(
-        "opencode-go",
-        Wire::OpenaiChat,
-        "https://opencode.ai/inference/go/openai/v1",
-        By::Env("OPENCODE_API_KEY"),
     ),
     Preset(
         "openai-compatible",
@@ -427,66 +390,12 @@ const PRESETS: &[Preset] = &[
         By::None,
     ),
     Preset(
-        "gemini",
-        Wire::Gemini,
-        "https://generativelanguage.googleapis.com/v1beta",
-        By::Env("GEMINI_API_KEY"),
-    ),
-    Preset(
         "openrouter",
         Wire::OpenaiChat,
         "https://openrouter.ai/api/v1",
         By::Env("OPENROUTER_API_KEY"),
     ),
-    Preset(
-        "groq",
-        Wire::OpenaiChat,
-        "https://api.groq.com/openai/v1",
-        By::Env("GROQ_API_KEY"),
-    ),
-    Preset(
-        "deepseek",
-        Wire::OpenaiChat,
-        "https://api.deepseek.com/v1",
-        By::Env("DEEPSEEK_API_KEY"),
-    ),
-    Preset(
-        "mistral",
-        Wire::OpenaiChat,
-        "https://api.mistral.ai/v1",
-        By::Env("MISTRAL_API_KEY"),
-    ),
-    Preset(
-        "xai",
-        Wire::OpenaiChat,
-        "https://api.x.ai/v1",
-        By::Env("XAI_API_KEY"),
-    ),
-    Preset(
-        "ollama",
-        Wire::OpenaiChat,
-        "http://localhost:11434/v1",
-        By::None,
-    ),
-    Preset(
-        "lmstudio",
-        Wire::OpenaiChat,
-        "http://localhost:1234/v1",
-        By::None,
-    ),
 ];
-
-/// The thinking token budget an Anthropic model without adaptive thinking
-/// gets for `effort`; none switches thinking off.
-fn budget(effort: &Effort) -> Option<u32> {
-    match effort.as_str() {
-        "none" => None,
-        "minimal" | "low" => Some(1024),
-        "high" => Some(16_384),
-        "xhigh" | "max" => Some(32_000),
-        _ => Some(4096),
-    }
-}
 
 pub fn builtins() -> Vec<Provider> {
     PRESETS
@@ -508,7 +417,6 @@ pub fn builtins() -> Vec<Provider> {
             reasoning: Reasoning {
                 style: match p.0 {
                     "openrouter" => Style::Openrouter,
-                    "deepseek" => Style::Deepseek,
                     _ => Style::Default,
                 },
                 discovery: Discovery::Auto,
@@ -665,7 +573,7 @@ fn build(
 ) -> Result<Provider, Error> {
     check_name(name, fail)?;
     for m in &models {
-        check_model(wire, m, fail)?;
+        check_model(m, fail)?;
     }
     check_url(base_url, fail)?;
     let base_url = base_url.trim_end_matches('/');
@@ -696,16 +604,7 @@ fn build(
     })
 }
 
-fn check_model(wire: Wire, m: &Model, fail: &dyn Fn(String) -> Error) -> Result<(), Error> {
-    if let Some(w) = m.wire
-        && (w == Wire::Anthropic || wire == Wire::Anthropic)
-        && w != wire
-    {
-        return Err(fail(format!(
-            "model `{}`: `wire` switches only between openai-chat and openai-responses",
-            m.id
-        )));
-    }
+fn check_model(m: &Model, fail: &dyn Fn(String) -> Error) -> Result<(), Error> {
     match (&m.default, &m.efforts) {
         (Some(d), Some(list)) if !list.contains(d) => Err(fail(format!(
             "model `{}`: default `{d}` is not one of its efforts",

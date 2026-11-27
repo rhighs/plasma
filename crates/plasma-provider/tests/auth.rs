@@ -305,8 +305,6 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
         tools: Vec::new(),
         max_tokens: Some(1000),
         effort: None,
-        budget: None,
-        clear: None,
     };
     let out: Vec<_> = stream(&http, &provider, Some(&k), &req, Duration::from_secs(5))
         .await?

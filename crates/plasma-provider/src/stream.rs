@@ -12,18 +12,6 @@ use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
 use crate::wire;
 
-/// https://platform.claude.com/docs/en/api/versioning
-/// Plasma sends no temperature, top_p or top_k, which 2026-10-21 rejects.
-/// Other hosts may not accept the newer version.
-pub(crate) fn anthropic_version(host: &str) -> &'static str {
-    let host = host.split(':').next().unwrap_or(host);
-    if host == "anthropic.com" || host.ends_with(".anthropic.com") {
-        "2026-10-21"
-    } else {
-        "2023-06-01"
-    }
-}
-
 /// Ends after `Finish` or the first error.
 pub type DeltaStream = Pin<Box<dyn Stream<Item = Result<Delta, Error>> + Send>>;
 
@@ -105,16 +93,6 @@ async fn open(
         .post(format!("{}{path}", provider.base_url))
         .header("accept", "text/event-stream")
         .json(&body);
-    if provider.wire == Wire::Anthropic {
-        let host = url::Url::parse(&provider.base_url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .unwrap_or_default();
-        rb = rb.header("anthropic-version", anthropic_version(&host));
-        if body.get("context_management").is_some() {
-            rb = rb.header("anthropic-beta", "context-management-2025-06-27");
-        }
-    }
     rb = authorize(rb, provider, key);
     let res = match tokio::time::timeout(idle, rb.send()).await {
         Ok(Ok(res)) => res,
@@ -186,8 +164,6 @@ pub(crate) fn authorize(
             Auth::Key {
                 header: Some(h), ..
             } => rb.header(h.as_str(), k.secret.as_str()),
-            _ if provider.wire == Wire::Anthropic => rb.header("x-api-key", k.secret.as_str()),
-            _ if provider.wire == Wire::Gemini => rb.header("x-goog-api-key", k.secret.as_str()),
             _ => rb.bearer_auth(&k.secret),
         };
     }
@@ -264,18 +240,5 @@ impl Run {
             }
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod version_tests {
-    use super::anthropic_version;
-
-    #[test]
-    fn anthropic_com_hosts_get_the_current_api_version() {
-        assert_eq!(anthropic_version("api.anthropic.com"), "2026-10-21");
-        assert_eq!(anthropic_version("gw.eu.anthropic.com"), "2026-10-21");
-        assert_eq!(anthropic_version("openrouter.ai"), "2023-06-01");
-        assert_eq!(anthropic_version("notanthropic.com"), "2023-06-01");
     }
 }

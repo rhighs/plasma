@@ -532,17 +532,17 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # the innermost `model` wins and rules add up (deny > ask > allow).
 # Allow rules outside ~/.plasma apply only after `plasma trust` in the project.
 
-# model = "anthropic/claude-sonnet-5-5"
+# model = "openai/gpt-5.4"
 # effort = "high"                    # a level of your model; /effort lists them
-# image_model = "openai/gpt-image-1" # enables the image tool; or "gemini/gemini-2.5-flash-image", "gemini/imagen-4.0-generate-001"
+# image_model = "openai/gpt-image-1" # enables the image tool
 
 # [compaction]
 # buffer = "20%"                      # context kept free before compacting: tokens or a percentage; default 33000
 # at = "80%"                          # or compact once this much of the window is filled, 50% to 95%; wins over buffer
 # [agents]
 # max_concurrent = 16                 # subagents running at once across all sessions; the rest wait; default unlimited
-# fast = "gemini/gemini-3-flash"      # model for subagents spawned with model = "fast" (search, triage, reads)
-# strong = "anthropic/claude-opus-5"  # model for subagents spawned with model = "strong"; unset tiers inherit
+# fast = "openai/gpt-5.4-mini"        # model for subagents spawned with model = "fast" (search, triage, reads)
+# strong = "openai/gpt-5.4-pro"       # model for subagents spawned with model = "strong"; unset tiers inherit
 
 # [[rule]]
 # tool = "shell"

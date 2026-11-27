@@ -3,13 +3,12 @@
 
 use std::path::Path;
 
-use futures_util::future::join_all;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::effort::{self, Levels};
 use crate::error::Error;
-use crate::provider::{Auth, Key, Provider, Wire};
-use crate::stream::{anthropic_version, authorize};
+use crate::provider::{Auth, Key, Provider};
+use crate::stream::authorize;
 
 /// A model a provider lists, with the limits it reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -74,18 +73,7 @@ async fn fetch(
 ) -> Result<Vec<Listed>, Error> {
     let base = provider.base_url.trim_end_matches('/');
     let get = |url: String| async move {
-        let rb = http.get(url);
-        let rb = match (host, key) {
-            ("generativelanguage.googleapis.com", Some(k)) => {
-                rb.header("x-goog-api-key", k.secret.as_str())
-            }
-            _ if provider.wire == Wire::Anthropic => authorize(
-                rb.header("anthropic-version", anthropic_version(host)),
-                provider,
-                key,
-            ),
-            _ => authorize(rb, provider, key),
-        };
+        let rb = authorize(http.get(url), provider, key);
         let res = rb.send().await?;
         if !res.status().is_success() {
             return Err(Error::Http {
@@ -119,28 +107,6 @@ async fn fetch(
                 })
                 .collect()
         }
-        "generativelanguage.googleapis.com" => {
-            // The OpenAI-compatible list documents no fields; the native one
-            // names generation methods and token limits.
-            let root = base.trim_end_matches("/openai");
-            let mut out = Vec::new();
-            let mut token = String::new();
-            loop {
-                let v = get(format!("{root}/models?pageSize=1000&pageToken={token}")).await?;
-                out.extend(
-                    list(&v, "models")
-                        .filter(|m| has(&m["supportedGenerationMethods"], "generateContent"))
-                        .filter_map(|m| {
-                            let id = m["name"].as_str()?.trim_start_matches("models/");
-                            listed(&json!(id), &m["inputTokenLimit"], &m["outputTokenLimit"])
-                        }),
-                );
-                match v["nextPageToken"].as_str().filter(|t| !t.is_empty()) {
-                    Some(t) => token = t.to_owned(),
-                    None => break out,
-                }
-            }
-        }
         "openrouter.ai" => {
             let (mut out, mut offset) = (Vec::new(), 0);
             loop {
@@ -166,137 +132,6 @@ async fn fetch(
                 );
                 if n == 0 || offset as u64 >= v["total_count"].as_u64().unwrap_or(0) {
                     break out;
-                }
-            }
-        }
-        "api.groq.com" => list(&get(format!("{base}/models")).await?, "data")
-            .filter(|m| m["active"].as_bool() != Some(false) && chat_id(&m["id"]))
-            .filter_map(|m| listed(&m["id"], &m["context_window"], &m["max_completion_tokens"]))
-            .collect(),
-        "api.deepseek.com" => {
-            let root = base.trim_end_matches("/v1");
-            list(&get(format!("{root}/models")).await?, "data")
-                .filter(|m| {
-                    m["output_modalities"].is_null() || has(&m["output_modalities"], "text")
-                })
-                .filter_map(|m| {
-                    let mut l = listed(&m["id"], &m["context_window"], &m["max_output_tokens"])?;
-                    l.levels = effort::deepseek(m);
-                    Some(l)
-                })
-                .collect()
-        }
-        "api.mistral.ai" => list(&get(format!("{base}/models")).await?, "data")
-            .filter(|m| {
-                m["capabilities"]["completion_chat"].as_bool() == Some(true)
-                    && m["capabilities"]["function_calling"].as_bool() == Some(true)
-                    && m["archived"].as_bool() != Some(true)
-            })
-            .filter_map(|m| listed(&m["id"], &m["max_context_length"], &Value::Null))
-            .collect(),
-        "api.x.ai" => {
-            // `/language-models` holds only chat models; `/models` adds the
-            // context length.
-            let all = get(format!("{base}/models")).await.unwrap_or(Value::Null);
-            let v = get(format!("{base}/language-models")).await?;
-            list(&v, "models")
-                .filter(|m| {
-                    m["output_modalities"].is_null() || has(&m["output_modalities"], "text")
-                })
-                .filter_map(|m| {
-                    let ctx = list(&all, "data")
-                        .find(|a| a["id"] == m["id"])
-                        .map_or(Value::Null, |a| a["context_length"].clone());
-                    let mut l = listed(&m["id"], &ctx, &Value::Null)?;
-                    l.levels = effort::xai(m);
-                    Some(l)
-                })
-                .collect()
-        }
-        "opencode.ai" => {
-            // Each model names the protocols it serves; an `openai-chat`
-            // provider takes the chat-completions ones.
-            let root = base.trim_end_matches("/v1").trim_end_matches("/openai");
-            list(&get(format!("{root}/v1/models")).await?, "data")
-                .filter(|m| {
-                    m["type"].as_str().is_none_or(|t| t == "chat")
-                        && m["capabilities"]["tools"]["supported"].as_bool() != Some(false)
-                        && match provider.wire {
-                            Wire::OpenaiChat => !m["api"]["chat-completions"].is_null(),
-                            Wire::OpenaiResponses => !m["api"]["responses"].is_null(),
-                            Wire::Anthropic => !m["api"]["messages"].is_null(),
-                            Wire::Gemini => false,
-                        }
-                })
-                .filter_map(|m| listed(&m["id"], &m["limit"]["context"], &m["limit"]["output"]))
-                .collect()
-        }
-        _ if host.ends_with(":11434") => {
-            // `/api/show` is the only place Ollama names capabilities.
-            let root = base.trim_end_matches("/v1");
-            let tags = get(format!("{root}/api/tags")).await?;
-            let names: Vec<String> = list(&tags, "models")
-                .filter_map(|m| m["name"].as_str().map(str::to_owned))
-                .collect();
-            let shown = join_all(names.iter().map(|name| async move {
-                let res = authorize(http.post(format!("{root}/api/show")), provider, key)
-                    .json(&json!({ "model": name }))
-                    .send()
-                    .await
-                    .ok()?;
-                res.json::<Value>().await.ok()
-            }))
-            .await;
-            names
-                .iter()
-                .zip(shown)
-                .filter_map(|(name, show)| {
-                    let show = show?;
-                    if !has(&show["capabilities"], "completion")
-                        || !has(&show["capabilities"], "tools")
-                    {
-                        return None;
-                    }
-                    let ctx = show["model_info"]
-                        .as_object()
-                        .and_then(|info| {
-                            info.iter()
-                                .find(|(k, _)| k.ends_with(".context_length"))
-                                .map(|(_, v)| v.clone())
-                        })
-                        .unwrap_or(Value::Null);
-                    let mut l = listed(&json!(name), &ctx, &Value::Null)?;
-                    l.levels = effort::ollama(&show);
-                    Some(l)
-                })
-                .collect()
-        }
-        _ if host.ends_with(":1234") => {
-            let root = base.trim_end_matches("/v1");
-            list(&get(format!("{root}/api/v1/models")).await?, "models")
-                .filter(|m| m["type"].as_str() == Some("llm"))
-                .filter_map(|m| {
-                    let mut l = listed(&m["key"], &m["max_context_length"], &Value::Null)?;
-                    l.levels = effort::lmstudio(m);
-                    Some(l)
-                })
-                .collect()
-        }
-        _ if provider.wire == Wire::Anthropic => {
-            let mut out = Vec::new();
-            let mut after = String::new();
-            loop {
-                let v = get(format!("{base}/models?limit=1000{after}")).await?;
-                out.extend(list(&v, "data").filter_map(|m| {
-                    let mut l = listed(&m["id"], &m["max_input_tokens"], &m["max_tokens"])?;
-                    l.levels = effort::anthropic(m);
-                    Some(l)
-                }));
-                match v["last_id"].as_str() {
-                    Some(last) if v["has_more"].as_bool() == Some(true) => {
-                        after = format!("&after_id={last}");
-                    }
-                    _ => break out,
                 }
             }
         }
@@ -378,8 +213,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::fetch;
-    use crate::effort::Source;
-    use crate::provider::{Auth, Key, Provider, Wire};
+    use crate::provider::{Auth, Provider, Wire};
 
     /// Answers each request with the body of the first route whose prefix
     /// matches `METHOD path?query`.
@@ -442,115 +276,6 @@ mod tests {
                 ("c", None, None)
             ]
         );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn anthropic_pages_with_after_id_and_reads_its_limits()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let url = serve(vec![
-            (
-                "GET /v1/models?limit=1000&after_id=b",
-                json!({ "data": [{ "id": "c", "max_input_tokens": 1000000, "max_tokens": 128000 }], "has_more": false, "last_id": "c" }),
-            ),
-            (
-                "GET /v1/models?limit=1000",
-                json!({ "data": [{ "id": "a" }, { "id": "b" }], "has_more": true, "last_id": "b" }),
-            ),
-        ])
-        .await?;
-        let c = Provider {
-            name: "c".into(),
-            wire: Wire::Anthropic,
-            base_url: format!("{url}/v1"),
-            auth: Auth::None,
-            headers: Vec::new(),
-            models: Vec::new(),
-            reasoning: crate::Reasoning::default(),
-        };
-        let http = crate::http_client()?;
-        let got = fetch(&http, &c, Some(&Key::new("sk")), "api.anthropic.com").await?;
-        let ids: Vec<&str> = got.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["a", "b", "c"]);
-        assert_eq!(
-            (got[2].context, got[2].output),
-            (Some(1_000_000), Some(128_000))
-        );
-        Ok(())
-    }
-
-    fn provider(wire: Wire, url: &str) -> Provider {
-        Provider {
-            name: "c".into(),
-            wire,
-            base_url: format!("{url}/v1"),
-            auth: Auth::None,
-            headers: Vec::new(),
-            models: Vec::new(),
-            reasoning: crate::Reasoning::default(),
-        }
-    }
-
-    #[tokio::test]
-    async fn deepseek_reads_effort_levels() -> Result<(), Box<dyn std::error::Error>> {
-        let url = serve(vec![(
-            "GET /models",
-            json!({ "data": [{
-                "id": "deepseek-v4-pro",
-                "context_window": 1048576,
-                "max_output_tokens": 393216,
-                "effort": { "supported_levels": ["low", "high", "max"], "default_level": "high" },
-            }] }),
-        )])
-        .await?;
-        let http = crate::http_client()?;
-        let got = fetch(
-            &http,
-            &provider(Wire::OpenaiChat, &url),
-            None,
-            "api.deepseek.com",
-        )
-        .await?;
-        let l = got[0].levels.as_ref().ok_or("no levels")?;
-        assert_eq!(l.source, Source::Api);
-        assert_eq!(
-            l.efforts,
-            ["low", "high", "max"].map(|e| e.parse().unwrap_or_default())
-        );
-        assert_eq!(l.default, "high".parse().ok());
-        assert_eq!(l.resolve(&"medium".parse()?), "low".parse().ok());
-        assert_eq!(l.resolve(&"max".parse()?), "max".parse().ok());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn xai_reads_effort_levels() -> Result<(), Box<dyn std::error::Error>> {
-        let url = serve(vec![
-            (
-                "GET /v1/language-models",
-                json!({ "models": [{
-                    "id": "grok-x",
-                    "capabilities": {
-                        "reasoning_effort": ["low", "medium", "high", "xhigh"],
-                        "default_reasoning_effort": "high",
-                    },
-                }] }),
-            ),
-            (
-                "GET /v1/models",
-                json!({ "data": [{ "id": "grok-x", "context_length": 256000 }] }),
-            ),
-        ])
-        .await?;
-        let http = crate::http_client()?;
-        let got = fetch(&http, &provider(Wire::OpenaiChat, &url), None, "api.x.ai").await?;
-        assert_eq!(got[0].context, Some(256_000));
-        let l = got[0].levels.as_ref().ok_or("no levels")?;
-        assert_eq!(l.source, Source::Api);
-        assert_eq!(l.efforts.len(), 4);
-        assert_eq!(l.default, "high".parse().ok());
-        assert_eq!(l.resolve(&"xhigh".parse()?), "xhigh".parse().ok());
-        assert_eq!(l.resolve(&"max".parse()?), "xhigh".parse().ok());
         Ok(())
     }
 }

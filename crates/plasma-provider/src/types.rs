@@ -13,12 +13,6 @@ pub struct ModelRequest {
     pub tools: Vec<Tool>,
     pub max_tokens: Option<u32>,
     pub effort: Option<Effort>,
-    /// A thinking token budget, for Anthropic models without adaptive
-    /// thinking.
-    pub budget: Option<u32>,
-    /// Server-side clearing of old tool results, sent only by the Anthropic
-    /// wire; the caller clears history itself for the others.
-    pub clear: Option<Clear>,
 }
 
 /// How an OpenAI-compatible chat provider spells its reasoning and output cap.
@@ -30,8 +24,6 @@ pub enum Style {
     Default,
     /// `reasoning: { effort: <label> }`.
     Openrouter,
-    /// `thinking: { type: enabled | disabled }` with `reasoning_effort`.
-    Deepseek,
     /// First-party Chat Completions: `reasoning_effort` and `max_completion_tokens`.
     Openai,
 }
@@ -41,19 +33,9 @@ impl Style {
         match self {
             Self::Default => "default",
             Self::Openrouter => "openrouter",
-            Self::Deepseek => "deepseek",
             Self::Openai => "openai",
         }
     }
-}
-
-/// Keep the newest `keep` tool results and clear older ones once `batch`
-/// more have accumulated. Results of `exclude` tools are never cleared.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Clear {
-    pub keep: u32,
-    pub batch: u32,
-    pub exclude: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,8 +72,6 @@ pub enum Part {
         output: String,
         is_error: bool,
     },
-    /// An Anthropic `redacted_thinking` block's opaque `data`.
-    Redacted(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -193,7 +173,6 @@ pub enum Delta {
     Text(String),
     Reasoning(String),
     Signature(String),
-    Redacted(String),
     ToolStart { idx: u32, id: String, name: String },
     ToolArgs { idx: u32, fragment: String },
     ToolExtra { idx: u32, extra: Value },
@@ -203,9 +182,7 @@ pub enum Delta {
 }
 
 /// `input` excludes cached tokens on every wire; `reasoning` is a subset of
-/// `output`. A wire may send usage more than once, each a running total: the
-/// Anthropic wire sends input and cache counts when the message starts, the
-/// OpenAI wires only at the end.
+/// `output`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input: u64,

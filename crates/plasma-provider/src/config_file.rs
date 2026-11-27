@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 
-use crate::effort::Think;
 use crate::error::Error;
 use crate::provider::{AuthSpec, Model, Patch, Patches, Price};
 use crate::types::Style;
@@ -374,9 +373,6 @@ fn render_model(o: &mut String, m: &Model) {
     if let Some(r) = m.reasoning {
         o.push_str(&format!("reasoning = {r}\n"));
     }
-    if let Some(t) = m.thinking {
-        o.push_str(&format!("thinking = {}\n", toml_str(think_str(t))));
-    }
     if let Some(w) = m.wire {
         o.push_str(&format!("wire = {}\n", toml_str(w.as_str())));
     }
@@ -409,16 +405,7 @@ fn style_str(s: Style) -> &'static str {
     match s {
         Style::Default => "default",
         Style::Openrouter => "openrouter",
-        Style::Deepseek => "deepseek",
         Style::Openai => "openai",
-    }
-}
-
-fn think_str(t: Think) -> &'static str {
-    match t {
-        Think::Adaptive => "adaptive",
-        Think::Budget => "budget",
-        Think::Both => "both",
     }
 }
 

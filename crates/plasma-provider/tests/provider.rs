@@ -76,21 +76,24 @@ async fn key_resolution() -> Test {
     let dir = tmp("keys")?;
     let mut provider = builtins()
         .into_iter()
-        .find(|c| c.name == "groq")
-        .ok_or("groq")?;
+        .find(|c| c.name == "openrouter")
+        .ok_or("openrouter")?;
     provider.auth = Auth::Key {
-        env: "PLASMA_TEST_UNSET_GROQ".into(),
+        env: "PLASMA_TEST_UNSET_OPENROUTER".into(),
         header: None,
     };
     assert!(
-        matches!(key(&http, &provider, &dir).await, Err(Error::MissingKey { env, .. }) if env == "PLASMA_TEST_UNSET_GROQ")
+        matches!(key(&http, &provider, &dir).await, Err(Error::MissingKey { env, .. }) if env == "PLASMA_TEST_UNSET_OPENROUTER")
     );
-    std::fs::write(dir.join("groq"), "gsk-secret\n")?;
+    std::fs::write(dir.join("openrouter"), "sk-or-secret\n")?;
     assert_eq!(
         key(&http, &provider, &dir).await?,
-        Some(Key::new("gsk-secret"))
+        Some(Key::new("sk-or-secret"))
     );
-    assert_eq!(format!("{:?}", Key::new("gsk-secret")), "Key(<redacted>)");
+    assert_eq!(
+        format!("{:?}", Key::new("sk-or-secret")),
+        "Key(<redacted>)"
+    );
     provider.auth = Auth::ChatGpt;
     assert!(
         matches!(key(&http, &provider, &dir).await, Err(Error::Auth(m)) if m.contains("not logged in"))
@@ -301,9 +304,15 @@ fn openai_reasoning_levels_follow_the_models_guide() -> Test {
 fn a_bad_provider_names_the_file_and_the_problem() -> Test {
     let dir = tmp("bad-provider")?;
     let file = dir.join("config.toml");
-    assert!(
-        patches("[providers.c]\nwire = \"carrier-pigeon\"\nbase_url = \"http://x/v1\"\n").is_err()
-    );
+    for bad_wire in ["carrier-pigeon", "anthropic", "gemini"] {
+        assert!(
+            patches(&format!(
+                "[providers.c]\nwire = \"{bad_wire}\"\nbase_url = \"http://x/v1\"\n"
+            ))
+            .is_err(),
+            "{bad_wire}"
+        );
+    }
     assert!(
         patches(
             "[providers.c]\nwire = \"openai-chat\"\nbase_url = \"http://x/v1\"\n[[providers.c.models]]\nid = \"m\"\nefforts = [\"very high\"]\n"
@@ -321,11 +330,6 @@ fn a_bad_provider_names_the_file_and_the_problem() -> Test {
             "lonely",
             format!("{model}default = \"high\""),
             "`default` needs `efforts`",
-        ),
-        (
-            "anthropic-switch",
-            format!("{model}wire = \"anthropic\""),
-            "switches only between openai-chat and openai-responses",
         ),
     ] {
         let p = patches(&body)?;
@@ -374,11 +378,11 @@ fn a_config_table_overrides_a_preset_field_by_field() -> Test {
 [providers.openai]
 base_url = "https://proxy.example/v1/"
 
-[providers.groq]
-[[providers.groq.models]]
-id = "llama-3.3-70b-versatile"
+[providers.openrouter]
+[[providers.openrouter.models]]
+id = "meta-llama/llama-3.3-70b-instruct"
 price = { input = 0.59, output = 0.79 }
-[[providers.groq.models]]
+[[providers.openrouter.models]]
 id = "local-only"
 "#,
     )?;
@@ -390,17 +394,19 @@ id = "local-only"
     assert_eq!(openai.wire, Wire::OpenaiResponses);
     assert_eq!(openai.base_url, "https://proxy.example/v1");
     assert!(matches!(&openai.auth, Auth::Key { env, .. } if env == "OPENAI_API_KEY"));
-    let groq = providers
+    let openrouter = providers
         .iter()
-        .find(|c| c.name == "groq")
-        .ok_or("groq missing")?;
-    assert_eq!(groq.base_url, "https://api.groq.com/openai/v1");
-    assert!(matches!(&groq.auth, Auth::Key { env, .. } if env == "GROQ_API_KEY"));
+        .find(|c| c.name == "openrouter")
+        .ok_or("openrouter missing")?;
+    assert_eq!(openrouter.base_url, "https://openrouter.ai/api/v1");
+    assert!(matches!(&openrouter.auth, Auth::Key { env, .. } if env == "OPENROUTER_API_KEY"));
     assert_eq!(
-        groq.price("llama-3.3-70b-versatile").map(|p| p.input),
+        openrouter
+            .price("meta-llama/llama-3.3-70b-instruct")
+            .map(|p| p.input),
         Some(0.59)
     );
-    assert_eq!(groq.price("local-only").map(|p| p.input), None);
+    assert_eq!(openrouter.price("local-only").map(|p| p.input), None);
     assert_eq!(providers.len(), builtins().len());
     Ok(())
 }
@@ -474,10 +480,6 @@ fn a_config_provider_validates_fields_at_the_boundary() -> Test {
         (
             "[providers.gateway]\nwire = \"openai-chat\"\nbase_url = \"ftp://gw/v1\"\n",
             "http(s) URL",
-        ),
-        (
-            "[providers.gateway]\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[providers.gateway.models]]\nid = \"m\"\nwire = \"anthropic\"\n",
-            "switches only between openai-chat and openai-responses",
         ),
         (
             "[providers.gateway]\nwire = \"openai-chat\"\nbase_url = \"http://gw/v1\"\n[[providers.gateway.models]]\nid = \"m\"\ndefault = \"high\"\n",

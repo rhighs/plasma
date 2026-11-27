@@ -76,7 +76,6 @@ impl Step {
                     signature: Some(s),
                 }),
             },
-            Delta::Redacted(d) => self.thoughts.push(Part::Redacted(d)),
             Delta::ToolStart { id, name, .. } => self.calls.push(Call {
                 id,
                 name,

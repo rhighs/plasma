@@ -4,7 +4,7 @@ Providers are configured in user-level `~/.plasma/config.toml`. MCP remains a na
 
 ## Providers
 
-Built-in providers are compiled into the binary (`anthropic`, `openai`, `openai-compatible`, `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio`, `chatgpt`). Custom providers and preset overrides live under `[providers.<name>]` in `~/.plasma/config.toml` and name a wire (`openai-chat`, `openai-responses` or `anthropic`), a base URL, an auth source and optional models, prices and headers. A malformed entry is an error that names the file. See [settings](settings.md#providers) and [architecture](architecture.md#providers-rust).
+Built-in providers are compiled into the binary (`chatgpt`, `openai`, `openai-compatible`, `openrouter`). Custom OpenAI-compatible gateways and preset overrides live under `[providers.<name>]` in `~/.plasma/config.toml` and name a wire (`openai-chat` or `openai-responses`), a base URL, an auth source and optional models, prices and headers. A malformed entry is an error that names the file. See [settings](settings.md#providers) and [architecture](architecture.md#providers-rust).
 
 ## MCP servers
 

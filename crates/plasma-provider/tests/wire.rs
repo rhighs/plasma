@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use plasma_provider::{
-    Auth, Clear, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Provider,
-    Reasoning, Role, Style, Tool, Usage, Wire, catalog, http_client, read_patches, stream,
+    Auth, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Provider, Reasoning, Role,
+    Style, Tool, Usage, Wire, catalog, http_client, read_patches, stream,
 };
 use serde_json::{Value, json};
 mod common;
@@ -79,65 +79,14 @@ fn request() -> ModelRequest {
         }],
         max_tokens: Some(1000),
         effort: None,
-        budget: None,
-        clear: None,
     }
 }
 
 fn fixture_for(wire: Wire) -> &'static str {
     match wire {
-        Wire::Anthropic => "anthropic.sse",
         Wire::OpenaiChat => "openai_chat.sse",
         Wire::OpenaiResponses => "openai_responses.sse",
-        Wire::Gemini => "gemini.sse",
     }
-}
-
-#[tokio::test]
-async fn gemini_streams_natively_with_its_own_key_header_and_path() -> Test {
-    let (out, raw) = run(Wire::Gemini, "gemini.sse").await?;
-    let head = raw.split("\r\n\r\n").next().ok_or("no head")?.to_lowercase();
-    assert!(
-        head.starts_with("post /v1/models/m:streamgeneratecontent?alt=sse "),
-        "{head}"
-    );
-    assert!(head.contains("x-goog-api-key: sk-test"), "{head}");
-    assert!(!head.contains("authorization:"), "{head}");
-    let deltas: Vec<Delta> = out.into_iter().collect::<Result<_, _>>()?;
-    assert_eq!(
-        deltas,
-        vec![
-            Delta::Reasoning("Checking the file.".into()),
-            Delta::Signature("sig-text".into()),
-            Delta::Text("Reading it now.".into()),
-            Delta::ToolStart {
-                idx: 0,
-                id: "gemini_call_0".into(),
-                name: "read".into(),
-            },
-            Delta::ToolArgs {
-                idx: 0,
-                fragment: r#"{"path":"src/main.rs"}"#.into(),
-            },
-            Delta::ToolExtra {
-                idx: 0,
-                extra: json!({ "thoughtSignature": "sig-call" }),
-            },
-            Delta::ToolEnd { idx: 0 },
-            Delta::Usage(Usage {
-                input: 100,
-                output: 38,
-                cache_read: 20,
-                cache_write: 0,
-                reasoning: 8,
-            }),
-            Delta::Finish(Finish::ToolUse),
-        ]
-    );
-    let body = sent(Wire::Gemini, &request()).await?;
-    assert!(body.get("contents").is_some(), "{body}");
-    assert!(body.get("model").is_none(), "{body}");
-    Ok(())
 }
 
 type Sent = (Vec<Result<Delta, Error>>, String);
@@ -149,19 +98,9 @@ async fn replay(
     chunks: Vec<Vec<u8>>,
     req: &ModelRequest,
 ) -> Result<Sent, Box<dyn std::error::Error>> {
-    replay_styled(wire, Style::Default, chunks, req).await
-}
-
-async fn replay_styled(
-    wire: Wire,
-    style: Style,
-    chunks: Vec<Vec<u8>>,
-    req: &ModelRequest,
-) -> Result<Sent, Box<dyn std::error::Error>> {
     let (url, server) = serve(SSE_HEAD, chunks, Duration::ZERO).await?;
     let key = Key::new("sk-test");
-    let mut provider = provider(wire, &format!("{url}/v1"));
-    provider.reasoning.style = style;
+    let provider = provider(wire, &format!("{url}/v1"));
     let s = stream(&http_client()?, &provider, Some(&key), req, IDLE).await?;
     let out = s.collect().await;
     Ok((out, server.await??))
@@ -313,11 +252,6 @@ async fn missing_usage_is_not_a_reported_zero() -> Test {
             "",
             r#"data: {"type":"response.completed","response":{"usage":{"input_tokens":0,"output_tokens":0}}}"#,
         ),
-        (
-            Wire::Anthropic,
-            "data: {\"type\":\"message_stop\"}\n\n",
-            r#"data: {"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0}}}"#,
-        ),
     ] {
         let without = if matches!(wire, Wire::OpenaiResponses) {
             "data: {\"type\":\"response.completed\",\"response\":{}}\n\n"
@@ -349,83 +283,16 @@ async fn missing_usage_is_not_a_reported_zero() -> Test {
 
 #[tokio::test]
 async fn every_wire_yields_the_same_deltas() -> Test {
-    let (a, _) = run(Wire::Anthropic, fixture_for(Wire::Anthropic)).await?;
     let (c, _) = run(Wire::OpenaiChat, fixture_for(Wire::OpenaiChat)).await?;
     let (r, _) = run(Wire::OpenaiResponses, fixture_for(Wire::OpenaiResponses)).await?;
-    let started = Delta::Usage(Usage {
-        input: 10,
-        output: 1,
-        cache_read: 2,
-        cache_write: 0,
-        reasoning: 0,
-    });
-    assert_eq!(
-        ok(a)?,
-        std::iter::once(started)
-            .chain(expected())
-            .collect::<Vec<_>>()
-    );
     assert_eq!(ok(c)?, expected());
     assert_eq!(ok(r)?, expected());
     Ok(())
 }
 
 #[tokio::test]
-async fn anthropic_request_shape() -> Test {
-    let (_, req) = run(Wire::Anthropic, "anthropic.sse").await?;
-    assert!(req.starts_with("POST /v1/messages "));
-    let lower = req.to_ascii_lowercase();
-    assert!(lower.contains("x-api-key: sk-test"));
-    assert!(lower.contains("anthropic-version: 2023-06-01"));
-    assert!(lower.contains("x-extra: 1"));
-    assert!(!lower.contains("context_management") && !lower.contains("anthropic-beta"));
-    let body: Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
-    let eph = json!({ "type": "ephemeral" });
-    assert_eq!(
-        body["system"],
-        json!([{ "type": "text", "text": "be brief", "cache_control": eph }])
-    );
-    let msgs = &body["messages"];
-    assert_eq!(
-        msgs[2]["content"][0],
-        json!({ "type": "tool_result", "tool_use_id": "c0", "content": "data" })
-    );
-    assert_eq!(msgs[2]["content"][1]["cache_control"], eph);
-    assert_eq!(msgs[0]["content"][0]["cache_control"], eph);
-    assert!(msgs[1]["content"][1].get("cache_control").is_none());
-    Ok(())
-}
-
-#[tokio::test]
-async fn anthropic_clearing_is_a_context_management_edit() -> Test {
-    let req = ModelRequest {
-        clear: Some(Clear {
-            keep: 12,
-            batch: 8,
-            exclude: vec!["agent".into()],
-        }),
-        effort: Some(Effort::LOW),
-        ..request()
-    };
-    let body = sent(Wire::Anthropic, &req).await?;
-    assert_eq!(
-        body["context_management"],
-        json!({ "edits": [
-            { "type": "clear_thinking_20251015", "keep": "all" },
-            {
-                "type": "clear_tool_uses_20250919",
-                "trigger": { "type": "tool_uses", "value": 20 },
-                "keep": { "type": "tool_uses", "value": 12 },
-                "exclude_tools": ["agent"],
-            },
-        ] })
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn idle_stream_times_out() -> Test {
-    let first = b"event: ping\ndata: {\"type\":\"ping\"}\n\n".to_vec();
+    let first = b"data: {\"choices\":[{\"delta\":{}}]}\n\n".to_vec();
     let (url, _server) = serve(
         SSE_HEAD,
         vec![first, b"\n".to_vec()],
@@ -433,7 +300,7 @@ async fn idle_stream_times_out() -> Test {
     )
     .await?;
     let idle = Duration::from_millis(200);
-    let provider = provider(Wire::Anthropic, &format!("{url}/v1"));
+    let provider = provider(Wire::OpenaiChat, &format!("{url}/v1"));
     let out: Vec<_> = stream(&http_client()?, &provider, None, &request(), idle)
         .await?
         .collect()
@@ -509,7 +376,7 @@ async fn http_errors_retry_only_when_the_status_says_so() -> Test {
 #[tokio::test]
 async fn a_request_that_cannot_be_built_is_not_retried() -> Test {
     let (url, server) = serve("", Vec::new(), Duration::ZERO).await?;
-    for wire in [Wire::Anthropic, Wire::OpenaiChat, Wire::OpenaiResponses] {
+    for wire in [Wire::OpenaiChat, Wire::OpenaiResponses] {
         let res = stream(
             &http_client()?,
             &provider(wire, &url),
@@ -530,50 +397,25 @@ async fn a_request_that_cannot_be_built_is_not_retried() -> Test {
 
 #[tokio::test]
 async fn error_frames_and_truncation_are_classified() -> Test {
-    let overloaded = b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n".to_vec();
-    let (out, _) = replay(Wire::Anthropic, vec![overloaded], &request()).await?;
-    assert!(
-        matches!(out.as_slice(), [Err(e @ Error::Overloaded(m))] if m == "Overloaded (overloaded_error)" && e.retryable()),
-        "{out:?}"
-    );
-
-    let mut cut = fixture("anthropic.sse")?.concat();
+    let mut cut = fixture("openai_responses.sse")?.concat();
     let end = String::from_utf8_lossy(&cut)
-        .find("event: message_delta")
+        .find("event: response.completed")
         .ok_or("fixture")?;
     cut.truncate(end);
-    let (out, _) = replay(Wire::Anthropic, vec![cut], &request()).await?;
+    let (out, _) = replay(Wire::OpenaiResponses, vec![cut], &request()).await?;
     assert!(matches!(out.last(), Some(Err(Error::Truncated))), "{out:?}");
 
     // Cut inside the last frame's JSON, so the final `data:` line does not parse.
-    let mut cut = fixture("anthropic.sse")?.concat();
+    let mut cut = fixture("openai_responses.sse")?.concat();
     let end = String::from_utf8_lossy(&cut)
-        .find("event: message_delta")
+        .find("event: response.completed")
         .ok_or("fixture")?;
-    cut.truncate(end + 30);
-    let (out, _) = replay(Wire::Anthropic, vec![cut], &request()).await?;
+    cut.truncate(end + 35);
+    let (out, _) = replay(Wire::OpenaiResponses, vec![cut], &request()).await?;
     assert!(
         matches!(out.last(), Some(Err(e @ Error::Truncated)) if e.retryable()),
         "{out:?}"
     );
-
-    for (kind, retry) in [
-        ("api_error", true),
-        ("timeout_error", true),
-        ("server_error", true),
-        ("overloaded_error", true),
-        ("invalid_request_error", false),
-        ("authentication_error", false),
-    ] {
-        let frame = format!(
-            "event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"{kind}\",\"message\":\"Internal\"}}}}\n\n"
-        );
-        let (out, _) = replay(Wire::Anthropic, vec![frame.into_bytes()], &request()).await?;
-        assert!(
-            matches!(out.as_slice(), [Err(e)] if e.retryable() == retry),
-            "{kind}: {out:?}"
-        );
-    }
 
     for (code, retry) in [
         ("408", true),
@@ -674,7 +516,7 @@ fn texts(out: &[Result<Delta, Error>]) -> (String, String) {
 
 #[tokio::test]
 async fn stalled_http_error_bodies_preserve_status_and_retry_after() -> Test {
-    for wire in [Wire::Anthropic, Wire::OpenaiChat, Wire::OpenaiResponses] {
+    for wire in [Wire::OpenaiChat, Wire::OpenaiResponses] {
         for prefix in ["", "4\r\nbusy\r\n"] {
             let (url, server) = serve(
                 "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\ntransfer-encoding: chunked\r\n\r\n",
@@ -843,13 +685,11 @@ fn a_chat_gateway_takes_the_built_in_levels_of_known_families_capped_at_high() {
             ..request()
         };
         c.tune(&mut req, &want);
-        assert_eq!(req.budget, None, "{model}");
         req.effort
     };
     for (model, want) in [
         ("anthropic/claude-opus-4-5", Some(Effort::HIGH)),
         ("openai/gpt-5.6-terra", Some(Effort::HIGH)),
-        ("deepseek-v4.1-flash", Some(Effort::MAX)),
         ("llama-3.3-70b", None),
     ] {
         assert_eq!(tuned(&gateway, model, Effort::MAX), want, "{model}");
@@ -990,47 +830,6 @@ async fn the_latest_steps_reasoning_goes_back_to_a_chat_model() -> Test {
 }
 
 #[tokio::test]
-async fn deepseek_thinking_with_tools_gets_every_assistant_steps_reasoning_back() -> Test {
-    let mut messages = vec![said("do it")];
-    messages.extend(step("plan one", None, "c0"));
-    messages.extend(step("plan two", None, "c1"));
-    messages.push(said("and again"));
-    messages.extend(step("plan three", None, "c2"));
-    let mut req = ModelRequest {
-        messages,
-        tools: vec![Tool {
-            name: "read".into(),
-            description: "read".into(),
-            schema: json!({ "type": "object" }),
-        }],
-        ..request()
-    };
-    let carried = |raw: String| -> Result<Vec<Value>, Box<dyn std::error::Error>> {
-        let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
-        Ok(body["messages"]
-            .as_array()
-            .ok_or("no messages")?
-            .iter()
-            .filter_map(|m| m.get("reasoning_content").cloned())
-            .collect())
-    };
-    let chunks = || fixture("openai_chat.sse");
-    let (_, raw) = replay_styled(Wire::OpenaiChat, Style::Deepseek, chunks()?, &req).await?;
-    assert_eq!(
-        carried(raw)?,
-        [json!("plan one"), json!("plan two"), json!("plan three")]
-    );
-
-    let (_, raw) = replay_styled(Wire::OpenaiChat, Style::Default, chunks()?, &req).await?;
-    assert_eq!(carried(raw)?, [json!("plan three")]);
-
-    req.tools.clear();
-    let (_, raw) = replay_styled(Wire::OpenaiChat, Style::Deepseek, chunks()?, &req).await?;
-    assert_eq!(carried(raw)?, [json!("plan three")]);
-    Ok(())
-}
-
-#[tokio::test]
 async fn responses_request_summaries_without_overriding_default_effort() -> Test {
     for model in ["gpt-5", "gpt-5.5", "o3"] {
         let req = ModelRequest {
@@ -1162,20 +961,6 @@ async fn responses_refusal_deltas_are_visible_once() -> Test {
 }
 
 #[tokio::test]
-async fn anthropic_preserves_the_refusal_stop_reason() -> Test {
-    let data = concat!(
-        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":3}}\n\n",
-        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
-    );
-    let (out, _) = replay(Wire::Anthropic, vec![data.as_bytes().to_vec()], &request()).await?;
-    assert_eq!(
-        ok(out)?.last(),
-        Some(&Delta::Finish(Finish::Other("refusal".into())))
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn chat_interleaved_tool_calls_keep_their_arguments() -> Test {
     let data = concat!(
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"A\"}},{\"index\":1,\"id\":\"b\",\"function\":{\"name\":\"read\",\"arguments\":\"B\"}}]}}]}\n\n",
@@ -1252,13 +1037,11 @@ async fn chat_tool_call_extra_content_comes_back_verbatim_on_the_next_request() 
         .collect();
     assert_eq!(calls.len(), 1, "{body}");
     assert_eq!(calls[0]["extra_content"], extra, "{body}");
-    for wire in [Wire::Anthropic, Wire::OpenaiResponses] {
-        let body = sent(wire, &req).await?;
-        assert!(
-            !body.to_string().contains("thought_signature"),
-            "{wire:?}: {body}"
-        );
-    }
+    let body = sent(Wire::OpenaiResponses, &req).await?;
+    assert!(
+        !body.to_string().contains("thought_signature"),
+        "OpenaiResponses: {body}"
+    );
     Ok(())
 }
 
@@ -1349,17 +1132,6 @@ async fn openai_cache_writes_are_reported_apart_from_uncached_input() -> Test {
             "{wire:?}"
         );
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn anthropic_context_window_stop_is_truncation() -> Test {
-    let data = concat!(
-        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\"},\"usage\":{\"output_tokens\":3}}\n\n",
-        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
-    );
-    let (out, _) = replay(Wire::Anthropic, vec![data.as_bytes().to_vec()], &request()).await?;
-    assert_eq!(ok(out)?.last(), Some(&Delta::Finish(Finish::Length)));
     Ok(())
 }
 
@@ -1613,13 +1385,9 @@ async fn an_explicit_model_wire_keeps_gpt_on_chat() -> Test {
 
 #[tokio::test]
 async fn providers_that_are_not_plain_openai_chat_are_untouched() -> Test {
-    for style in [Style::Openrouter, Style::Deepseek] {
-        let mut c = provider(Wire::OpenaiChat, "http://x/v1");
-        c.reasoning.style = style;
-        assert_eq!(c.wire_of("openai/gpt-5.4"), Wire::OpenaiChat);
-    }
-    let c = provider(Wire::Anthropic, "http://x/v1");
-    assert_eq!(c.wire_of("gpt-6"), Wire::Anthropic);
+    let mut c = provider(Wire::OpenaiChat, "http://x/v1");
+    c.reasoning.style = Style::Openrouter;
+    assert_eq!(c.wire_of("openai/gpt-5.4"), Wire::OpenaiChat);
     Ok(())
 }
 

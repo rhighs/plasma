@@ -16,7 +16,7 @@ Plasma reads TOML configuration and provider tables at launch. The terminal UI r
 ## `config.toml`
 
 ```toml
-model = "anthropic/claude-sonnet-5-5"   # default <provider>/<model>; PLASMA_MODEL wins
+model = "openai/gpt-5.4"                # default <provider>/<model>; PLASMA_MODEL wins
 effort = "high"                         # a level of your model (default high); /effort lists them
 
 [compaction]
@@ -137,16 +137,16 @@ A turn waits at most 2 seconds for servers that are still connecting, so quick o
 
 ## Providers
 
-Providers built into the binary: `anthropic`, `openai`, `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio` and `chatgpt` (subscription). Custom providers and preset overrides live under `[providers.<name>]` in user-level `~/.plasma/config.toml` (or are created, updated and deleted through the provider admin API without a restart):
+Providers built into the binary: `chatgpt` (subscription), `openai`, `openai-compatible` (`localhost:8000`) and `openrouter`. Custom OpenAI-compatible gateways and preset overrides live under `[providers.<name>]` in user-level `~/.plasma/config.toml` (or are created, updated and deleted through the provider admin API without a restart):
 
 ```toml
 # ~/.plasma/config.toml
 [providers.together]
-wire = "openai-chat"                    # or "openai-responses", "anthropic"
+wire = "openai-chat"                    # or "openai-responses"
 base_url = "https://api.together.xyz/v1"
-auth = { env = "TOGETHER_API_KEY" }     # optional header = "x-api-key"
+auth = { env = "TOGETHER_API_KEY" }     # optional header = "api-key"
 headers = {}
-style = "default"                       # "default", "openai", "openrouter", or "deepseek"
+style = "default"                       # "default", "openai", or "openrouter"
 discovery = "auto"                      # "auto", "litellm", or "none"
 
 [[providers.together.models]]
@@ -158,7 +158,6 @@ efforts = ["none", "low", "high", "xhigh"]  # optional: the levels this model ta
 default = "high"                        # optional: level used when none is chosen; must be in efforts
 mandatory = false                       # optional: the model always reasons (no "none")
 reasoning = false                       # optional: this model takes no effort at all
-thinking = "budget"                     # optional, anthropic wire: "adaptive", "budget" or "both"
 effort = "high"                         # legacy: the ladder low..max up to this level
 wire = "openai-responses"               # optional: override the wire this model goes over (openai-chat or openai-responses)
 ```
@@ -170,25 +169,24 @@ An `openai-chat` provider with a base URL on the `https://api.openai.com` origin
 | Wire | Request field for `max_output` |
 | --- | --- |
 | `openai-chat` with `style = "openai"` | `max_completion_tokens` (includes reasoning tokens) |
-| `openai-chat` with `style = "default"`, `"openrouter"`, or `"deepseek"` | `max_tokens` |
+| `openai-chat` with `style = "default"` or `"openrouter"` | `max_tokens` |
 | `openai-responses` | `max_output_tokens` |
-| `anthropic` | `max_tokens` |
 
 Set `discovery = "litellm"` to use LiteLLM discovery or `discovery = "none"` to disable discovery for the provider.
 
 Reasoning levels. A level is an opaque label (`[a-z0-9_-]`, up to 32; `off` is `none`). A model's levels come from the first source that knows them:
 
 1. `[[providers.<name>.models]]` in `~/.plasma/config.toml` (`efforts`, `default`, `reasoning = false`, legacy `effort`).
-2. What the provider reports, fetched in the background and cached for 24 hours under `~/.local/share/plasma/discovery/<provider>.json`: OpenRouter (`reasoning.supported_efforts`), Anthropic (`/v1/models` capabilities), ChatGPT (`supported_reasoning_levels`), xAI (`/language-models` `capabilities`), DeepSeek (`effort`), Ollama (`/api/show` thinking values), LM Studio (reasoning capability), and LiteLLM gateways (`GET <base>/model/info`, then `/v1/model/info`, 5 s timeout, auto-detected on hosts that are not a known provider). Restarting Plasma drops the cache. Discovery never blocks a request.
-3. A built-in table by model-name prefix (Claude, GPT-5/6, o-series, gpt-oss, Gemini 2.5/3, Grok 4.6/4.7, DeepSeek V4). An unknown model has no levels.
+2. What the provider reports, fetched in the background and cached for 24 hours under `~/.local/share/plasma/discovery/<provider>.json`: OpenRouter (`reasoning.supported_efforts`), ChatGPT (`supported_reasoning_levels`), and LiteLLM gateways (`GET <base>/model/info`, then `/v1/model/info`, 5 s timeout, auto-detected on hosts that are not a known provider). Restarting Plasma drops the cache. Discovery never blocks a request.
+3. A built-in table by model-name prefix (GPT-5/6, o-series, gpt-oss, Claude, Grok 4.6/4.7). An unknown model has no levels.
 
-`plasma doctor` shows the source and the levels of the selected model. `/effort` lists the available levels. `/effort <label>` changes the current session’s effort and remembers that choice for new sessions. Existing sessions keep their own choice. A request spells the label per wire: `reasoning_effort` on chat providers, `reasoning.effort` on OpenRouter and the Responses wire, `thinking` plus `output_config.effort` on Anthropic (a token budget on the 4.5 models), and `thinking` enabled or disabled with `reasoning_effort` on DeepSeek. A label the model lacks is rejected when you pick it explicitly (`#<label>`) and clamped when it comes from `effort`.
+`plasma doctor` shows the source and the levels of the selected model. `/effort` lists the available levels. `/effort <label>` changes the current session’s effort and remembers that choice for new sessions. Existing sessions keep their own choice. A request spells the label per wire: `reasoning_effort` on chat providers, and `reasoning.effort` on OpenRouter and the Responses wire. A label the model lacks is rejected when you pick it explicitly (`#<label>`) and clamped when it comes from `effort`.
 
-Built-in limits cover current Anthropic models (128K output, adaptive thinking; 64K and a thinking budget for the 4.5 models) and OpenAI `gpt-5*` and `gpt-6*` on the Responses wire. An unknown Anthropic model gets `max_tokens` 32000 and no thinking; an unknown OpenAI model, and every OpenAI-compatible chat model the table and the provider do not know, gets neither an output cap nor reasoning effort. On a chat-wire gateway the built-in levels of `claude-*` and `gpt-*` models stop at `high` until the gateway reports its own. Reasoning shows in the transcript only when the provider returns it: the Responses wire asks for `summary = "auto"` summaries, the chat wire reads `reasoning_content` and `reasoning`, and the `reasoning` setting in `/settings` shows or hides it.
+Built-in limits cover OpenAI `gpt-5*` and `gpt-6*` models and gateway-served Claude models. An unknown model gets neither an output cap nor reasoning effort. On a chat-wire gateway the built-in levels of `claude-*` and `gpt-*` models stop at `high` until the gateway reports its own. Reasoning shows in the transcript only when the provider returns it: the Responses wire asks for `summary = "auto"` summaries, the chat wire reads `reasoning_content` and `reasoning`, and the `reasoning` setting in `/settings` shows or hides it.
 
-A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. So on an `openai-chat` provider, models whose id is `gpt-*`, `o1*`, `o3*` or `o4*` (also behind a prefix such as `openai/`) go to `/responses` by default, with no config; `gpt-oss*` and every other model stay on chat. Providers with the `openrouter` or `deepseek` style are left alone. If `/responses` answers 404 or 405, or a 400 that says the endpoint is unsupported, the request is retried once on chat and the provider stays on chat until Plasma exits; auth errors, 429 and 5xx are not retried. A `wire` in a `[[providers.<name>.models]]` entry overrides the default either way: `wire = "openai-chat"` keeps a `gpt-*` model on chat, `wire = "openai-responses"` sends a model to `/responses` without the fallback. Summaries still depend on the model: a short question may return none.
+A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. So on an `openai-chat` provider, models whose id is `gpt-*`, `o1*`, `o3*` or `o4*` (also behind a prefix such as `openai/`) go to `/responses` by default, with no config; `gpt-oss*` and every other model stay on chat. Providers with the `openrouter` style are left alone. If `/responses` answers 404 or 405, or a 400 that says the endpoint is unsupported, the request is retried once on chat and the provider stays on chat until Plasma exits; auth errors, 429 and 5xx are not retried. A `wire` in a `[[providers.<name>.models]]` entry overrides the default either way: `wire = "openai-chat"` keeps a `gpt-*` model on chat, `wire = "openai-responses"` sends a model to `/responses` without the fallback. Summaries still depend on the model: a short question may return none.
 
-A provider's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<provider>`. Keys are never logged. `plasma login chatgpt` or `/connect chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/connect <provider> <key>` writes `credentials/<provider>` (mode 0600); `/connect custom <name> <base-url> [key]` adds `[providers.<name>]` to `~/.plasma/config.toml`. Anthropic is API-key only. `plasma doctor` lists each provider, its source, wire, `base_url`, and whether a key is present.
+A provider's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<provider>`. Keys are never logged. `plasma login chatgpt` or `/connect chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/connect <provider> <key>` writes `credentials/<provider>` (mode 0600); `/connect custom <name> <base-url> [key]` adds `[providers.<name>]` to `~/.plasma/config.toml`. `plasma doctor` lists each provider, its source, wire, `base_url`, and whether a key is present.
 
 ## Skills
 

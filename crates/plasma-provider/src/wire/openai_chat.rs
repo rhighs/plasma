@@ -11,8 +11,7 @@ use crate::types::{Delta, Finish, ModelRequest, Part, Role, Style, Usage};
 /// the last one, when it follows the last user text and has reasoning. A
 /// model that thinks before each tool call otherwise plans every step from
 /// scratch; older steps stay without it so the input does not grow with
-/// every step's thinking. DeepSeek is the exception: with tools in the
-/// request it rejects the call unless every earlier reasoning comes back.
+/// every step's thinking.
 fn carried_reasoning(req: &ModelRequest, style: Style) -> Option<usize> {
     if style == Style::Openrouter {
         return None;
@@ -38,7 +37,6 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
         .map(|s| json!({ "role": "system", "content": s }))
         .collect();
     let carried = carried_reasoning(req, style);
-    let every = style == Style::Deepseek && !req.tools.is_empty();
     for (i, m) in req.messages.iter().enumerate() {
         let text = joined_text(&m.parts);
         match m.role {
@@ -91,7 +89,7 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                         _ => None,
                     })
                     .collect();
-                if !thought.is_empty() && (every || carried == Some(i)) {
+                if !thought.is_empty() && carried == Some(i) {
                     msg.insert("reasoning_content".into(), json!(thought));
                 }
                 if !calls.is_empty() {
@@ -135,13 +133,6 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
             }
             Style::Openrouter => {
                 b.insert("reasoning".into(), json!({ "effort": e.as_str() }));
-            }
-            Style::Deepseek if e.is_none() => {
-                b.insert("thinking".into(), json!({ "type": "disabled" }));
-            }
-            Style::Deepseek => {
-                b.insert("thinking".into(), json!({ "type": "enabled" }));
-                b.insert("reasoning_effort".into(), json!(e.as_str()));
             }
         }
     }

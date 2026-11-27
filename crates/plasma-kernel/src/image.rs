@@ -1,11 +1,11 @@
-//! The `image` tool: generates one image via OpenAI (`/images/generations`) or
-//! Gemini (`generateContent` / Imagen `:predict`) and saves it in the working
-//! tree. Available automatically when `image_model` is set or when `gemini` or
-//! `openai` credentials are present. Saving asks under the `write` tool's rules.
+//! The `image` tool: generates one image via OpenAI (`/images/generations`)
+//! and saves it in the working tree. Available automatically when `image_model`
+//! is set or when `openai` credentials are present. Saving asks under the
+//! `write` tool's rules.
 
 use std::path::{Component, Path, PathBuf};
 
-use plasma_provider::{Aspect, Auth, Tool, Wire};
+use plasma_provider::{Aspect, Auth, Tool};
 use plasma_tools::{Ctx, Error, Output};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,14 +17,14 @@ pub(crate) const NAME: &str = "image";
 pub(crate) fn spec() -> Tool {
     Tool {
         name: NAME.into(),
-        description: "Generate an image via OpenAI or Gemini and save it to `path` (relative to the working directory).".into(),
+        description: "Generate an image via an OpenAI-compatible image endpoint and save it to `path` (relative to the working directory).".into(),
         schema: json!({
             "type": "object",
             "properties": {
                 "prompt": { "type": "string" },
                 "path": { "type": "string", "description": "e.g. assets/hero.png" },
                 "aspect": { "enum": ["square", "landscape", "portrait"] },
-                "model": { "type": "string", "description": "Optional <provider>/<model>, e.g. openai/gpt-image-1 or gemini/gemini-2.5-flash-image" }
+                "model": { "type": "string", "description": "Optional <provider>/<model>, e.g. openai/gpt-image-1" }
             },
             "required": ["prompt", "path"],
             "additionalProperties": false
@@ -58,8 +58,7 @@ fn target(cwd: &Path, path: &str) -> Result<PathBuf, Error> {
 
 impl Kernel {
     /// Resolves the default `<provider>/<model>` for image generation:
-    /// `cfg.image_model` first, else matches the session's active provider when
-    /// it supports images, else falls back to `gemini` or `openai` when keyed.
+    /// `cfg.image_model` first, else `openai/gpt-image-1` when `openai` is keyed.
     pub(crate) fn default_image_model(&self, s0: Option<&Session>) -> Option<String> {
         if let Some(m) = &self.inner.cfg.image_model {
             return Some(m.clone());
@@ -70,13 +69,7 @@ impl Kernel {
             if p.auth == Auth::ChatGpt || !p.has_credentials(cred) {
                 return None;
             }
-            match p.wire {
-                Wire::Gemini => Some(format!("{}/gemini-2.5-flash-image", p.name)),
-                Wire::OpenaiChat | Wire::OpenaiResponses if p.name == "openai" => {
-                    Some(format!("{}/gpt-image-1", p.name))
-                }
-                _ => None,
-            }
+            (p.name == "openai").then(|| format!("{}/gpt-image-1", p.name))
         };
         if let Some(active_prov) = s0
             .and_then(|s| self.selected_for(s).ok().flatten())
@@ -85,13 +78,6 @@ impl Kernel {
             && let Some(m) = default_for(p)
         {
             return Some(m);
-        }
-        for preferred in ["gemini", "openai"] {
-            if let Some(p) = providers.iter().find(|p| p.name == preferred)
-                && let Some(m) = default_for(p)
-            {
-                return Some(m);
-            }
         }
         providers.iter().find_map(default_for)
     }
@@ -119,7 +105,7 @@ impl Kernel {
             .or_else(|| self.default_image_model(session.as_ref()))
             .ok_or_else(|| {
                 Error::Denied(
-                    "no image provider configured; set OPENAI_API_KEY, GEMINI_API_KEY, or image_model in config.toml".into(),
+                    "no image provider configured; set OPENAI_API_KEY or image_model in config.toml".into(),
                 )
             })?;
         let (name, id) = model.split_once('/').ok_or_else(|| {

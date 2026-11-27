@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::Listed;
-use crate::provider::{Auth, Discovery, Key, Provider, Wire};
+use crate::provider::{Auth, Discovery, Key, Provider};
 use crate::stream::authorize;
 use crate::types::Effort;
 
@@ -34,17 +34,6 @@ impl Source {
     }
 }
 
-/// How an Anthropic model takes reasoning: adaptive thinking with an effort,
-/// a thinking token budget, or both.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Think {
-    #[default]
-    Adaptive,
-    Budget,
-    Both,
-}
-
 /// What one model takes. No `efforts` means it takes none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,7 +43,6 @@ pub struct Levels {
     pub default: Option<Effort>,
     /// Reasoning cannot be switched off.
     pub mandatory: bool,
-    pub think: Option<Think>,
     pub source: Source,
 }
 
@@ -89,12 +77,7 @@ impl Levels {
 }
 
 /// Ordered, deduplicated; unknown labels keep their place after the known.
-fn levels(
-    labels: Vec<Effort>,
-    default: Option<&str>,
-    mandatory: bool,
-    think: Option<Think>,
-) -> Levels {
+fn levels(labels: Vec<Effort>, default: Option<&str>, mandatory: bool) -> Levels {
     let mut efforts: Vec<Effort> = Vec::new();
     for l in labels {
         if !efforts.contains(&l) {
@@ -109,7 +92,6 @@ fn levels(
         efforts,
         default,
         mandatory,
-        think,
         source: Source::Api,
     }
 }
@@ -120,12 +102,7 @@ fn labels<'a>(it: impl IntoIterator<Item = &'a Value>) -> Vec<Effort> {
         .collect()
 }
 
-struct Fam(
-    &'static str,
-    &'static [&'static str],
-    Option<&'static str>,
-    Think,
-);
+struct Fam(&'static str, &'static [&'static str], Option<&'static str>);
 
 const LMH: &[&str] = &["low", "medium", "high"];
 const CLAUDE_OLD: &[&str] = &["low", "medium", "high", "max"];
@@ -136,75 +113,43 @@ const GPT_PRO: &[&str] = &["medium", "high", "xhigh"];
 const GPT5_6: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
 const GPT6: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const GPT5: &[&str] = &["minimal", "low", "medium", "high"];
-const GEMINI: &[&str] = &["minimal", "low", "medium", "high"];
-const DEEPSEEK: &[&str] = &["none", "low", "high", "max"];
 
 /// Prefix-matched, most specific first, on the last path segment of the id so
-/// a gateway's `anthropic/claude-sonnet-5-5` matches. Facts from the
-/// providers' reasoning docs; a model not listed takes none until its provider
-/// declares levels.
+/// a gateway's `anthropic/claude-sonnet-5-5` matches.
 const FAMILIES: &[Fam] = &[
-    Fam("claude-opus-4-5", LMH, Some("high"), Think::Both),
-    Fam("claude-opus-4-1", LMH, Some("high"), Think::Budget),
-    Fam("claude-opus-4-0", LMH, Some("high"), Think::Budget),
-    Fam("claude-opus-4-2025", LMH, Some("high"), Think::Budget),
-    Fam("claude-sonnet-4-0", CLAUDE_OLD, Some("high"), Think::Budget),
-    Fam(
-        "claude-sonnet-4-2025",
-        CLAUDE_OLD,
-        Some("high"),
-        Think::Budget,
-    ),
-    Fam("claude-sonnet-4-5", CLAUDE_OLD, Some("high"), Think::Budget),
-    Fam("claude-haiku-4-5", CLAUDE_OLD, Some("high"), Think::Budget),
-    Fam("claude-opus-4-6", CLAUDE_OLD, Some("high"), Think::Adaptive),
-    Fam(
-        "claude-sonnet-4-6",
-        CLAUDE_OLD,
-        Some("high"),
-        Think::Adaptive,
-    ),
-    Fam("claude-opus-5-5", CLAUDE, Some("medium"), Think::Adaptive),
-    Fam("claude-haiku-5-5", CLAUDE, Some("medium"), Think::Adaptive),
-    Fam("claude-3", &[], None, Think::Adaptive),
-    Fam("claude-", CLAUDE, Some("high"), Think::Adaptive),
-    Fam("gpt-5.4-pro", GPT_PRO, Some("medium"), Think::Adaptive),
-    Fam("gpt-5.4", GPT_NONE, Some("none"), Think::Adaptive),
-    Fam("gpt-5.5-pro", GPT_PRO, Some("high"), Think::Adaptive),
-    Fam("gpt-5.5", GPT_NONE, Some("medium"), Think::Adaptive),
-    Fam("gpt-5.6", GPT5_6, Some("medium"), Think::Adaptive),
-    Fam("gpt-6", GPT6, Some("medium"), Think::Adaptive),
-    Fam(
-        "gpt-5.1",
-        &["none", "low", "medium", "high"],
-        Some("none"),
-        Think::Adaptive,
-    ),
-    Fam(
-        "gpt-5.2-pro",
-        &["medium", "high", "xhigh"],
-        Some("medium"),
-        Think::Adaptive,
-    ),
-    Fam(
-        "gpt-5.2",
-        &["none", "low", "medium", "high", "xhigh"],
-        Some("none"),
-        Think::Adaptive,
-    ),
-    Fam("gpt-5", GPT5, Some("medium"), Think::Adaptive),
-    Fam("gpt-oss", LMH, Some("medium"), Think::Adaptive),
-    Fam("o1-mini", &[], None, Think::Adaptive),
-    Fam("o1-preview", &[], None, Think::Adaptive),
-    Fam("o1", LMH, Some("medium"), Think::Adaptive),
-    Fam("o3", LMH, Some("medium"), Think::Adaptive),
-    Fam("o4", LMH, Some("medium"), Think::Adaptive),
-    Fam("gemini-2.5", GEMINI, None, Think::Adaptive),
-    Fam("gemini-3", GEMINI, None, Think::Adaptive),
-    Fam("grok-4.6", GPT, None, Think::Adaptive),
-    Fam("grok-4.7", GPT, None, Think::Adaptive),
-    Fam("deepseek-v4", DEEPSEEK, Some("high"), Think::Adaptive),
-    Fam("glm-", LMH, None, Think::Adaptive),
+    Fam("claude-opus-4-5", LMH, Some("high")),
+    Fam("claude-opus-4-1", LMH, Some("high")),
+    Fam("claude-opus-4-0", LMH, Some("high")),
+    Fam("claude-opus-4-2025", LMH, Some("high")),
+    Fam("claude-sonnet-4-0", CLAUDE_OLD, Some("high")),
+    Fam("claude-sonnet-4-2025", CLAUDE_OLD, Some("high")),
+    Fam("claude-sonnet-4-5", CLAUDE_OLD, Some("high")),
+    Fam("claude-haiku-4-5", CLAUDE_OLD, Some("high")),
+    Fam("claude-opus-4-6", CLAUDE_OLD, Some("high")),
+    Fam("claude-sonnet-4-6", CLAUDE_OLD, Some("high")),
+    Fam("claude-opus-5-5", CLAUDE, Some("medium")),
+    Fam("claude-haiku-5-5", CLAUDE, Some("medium")),
+    Fam("claude-3", &[], None),
+    Fam("claude-", CLAUDE, Some("high")),
+    Fam("gpt-5.4-pro", GPT_PRO, Some("medium")),
+    Fam("gpt-5.4", GPT_NONE, Some("none")),
+    Fam("gpt-5.5-pro", GPT_PRO, Some("high")),
+    Fam("gpt-5.5", GPT_NONE, Some("medium")),
+    Fam("gpt-5.6", GPT5_6, Some("medium")),
+    Fam("gpt-6", GPT6, Some("medium")),
+    Fam("gpt-5.1", &["none", "low", "medium", "high"], Some("none")),
+    Fam("gpt-5.2-pro", GPT_PRO, Some("medium")),
+    Fam("gpt-5.2", GPT_NONE, Some("none")),
+    Fam("gpt-5", GPT5, Some("medium")),
+    Fam("gpt-oss", LMH, Some("medium")),
+    Fam("o1-mini", &[], None),
+    Fam("o1-preview", &[], None),
+    Fam("o1", LMH, Some("medium")),
+    Fam("o3", LMH, Some("medium")),
+    Fam("o4", LMH, Some("medium")),
+    Fam("grok-4.6", GPT, None),
+    Fam("grok-4.7", GPT, None),
+    Fam("glm-", LMH, None),
 ];
 
 pub(crate) fn family(id: &str) -> Option<Levels> {
@@ -220,7 +165,6 @@ pub(crate) fn family(id: &str) -> Option<Levels> {
         efforts: f.1.iter().filter_map(|l| l.parse().ok()).collect(),
         default: f.2.and_then(|d| d.parse().ok()),
         mandatory: false,
-        think: Some(f.3),
         source: Source::Table,
     })
 }
@@ -236,43 +180,11 @@ pub(crate) fn openrouter(m: &Value) -> Option<Levels> {
             list,
             r["default_effort"].as_str(),
             r["mandatory"].as_bool() == Some(true),
-            None,
         ));
     }
     let p = m["supported_parameters"].as_array()?;
     let has = |w: &str| p.iter().any(|x| x.as_str() == Some(w));
     (!has("reasoning") && !has("include_reasoning")).then(|| Levels::none(Source::Api))
-}
-
-pub(crate) fn anthropic(m: &Value) -> Option<Levels> {
-    let c = &m["capabilities"];
-    if !c.is_object() {
-        return None;
-    }
-    let ok = |v: &Value| v["supported"].as_bool() == Some(true);
-    let list: Vec<Effort> = ["low", "medium", "high", "xhigh", "max"]
-        .iter()
-        .filter(|l| ok(&c["effort"][**l]))
-        .filter_map(|l| l.parse().ok())
-        .collect();
-    let think = match (
-        ok(&c["thinking"]["types"]["adaptive"]),
-        ok(&c["thinking"]["types"]["enabled"]),
-    ) {
-        (true, _) => Think::Adaptive,
-        (false, true) if list.is_empty() => Think::Budget,
-        (false, true) => Think::Both,
-        (false, false) => return Some(Levels::none(Source::Api)),
-    };
-    let list = if list.is_empty() && think == Think::Budget {
-        ["low", "medium", "high", "max"]
-            .iter()
-            .filter_map(|l| l.parse().ok())
-            .collect()
-    } else {
-        list
-    };
-    Some(levels(list, None, false, Some(think)))
 }
 
 pub(crate) fn codex(m: &Value) -> Option<Levels> {
@@ -281,43 +193,7 @@ pub(crate) fn codex(m: &Value) -> Option<Levels> {
         .iter()
         .filter_map(|l| l["effort"].as_str()?.parse().ok())
         .collect();
-    Some(levels(
-        list,
-        m["default_reasoning_level"].as_str(),
-        false,
-        None,
-    ))
-}
-
-pub(crate) fn xai(m: &Value) -> Option<Levels> {
-    let c = &m["capabilities"];
-    let list = labels(c["reasoning_effort"].as_array()?);
-    (!list.is_empty()).then(|| levels(list, c["default_reasoning_effort"].as_str(), false, None))
-}
-
-pub(crate) fn deepseek(m: &Value) -> Option<Levels> {
-    let e = &m["effort"];
-    let list = labels(e["supported_levels"].as_array()?);
-    (!list.is_empty()).then(|| levels(list, e["default_level"].as_str(), false, None))
-}
-
-pub(crate) fn ollama(show: &Value) -> Option<Levels> {
-    let t = &show["thinking"];
-    let list = labels(t["values"].as_array()?);
-    (!list.is_empty()).then(|| levels(list, t["default"].as_str(), false, None))
-}
-
-pub(crate) fn lmstudio(m: &Value) -> Option<Levels> {
-    let r = &m["capabilities"]["reasoning"];
-    if !r.is_object() {
-        return None;
-    }
-    Some(levels(
-        labels(r["allowed_options"].as_array()?),
-        r["default"].as_str(),
-        false,
-        None,
-    ))
+    Some(levels(list, m["default_reasoning_level"].as_str(), false))
 }
 
 /// A LiteLLM `/model/info` entry's `model_info`.
@@ -334,7 +210,7 @@ pub(crate) fn litellm(mi: &Value) -> Option<Levels> {
     {
         let list = labels(list);
         if !list.is_empty() {
-            return Some(levels(list, default, false, None));
+            return Some(levels(list, default, false));
         }
     }
     let mut list: Vec<Effort> = ["low", "medium", "high"]
@@ -348,7 +224,7 @@ pub(crate) fn litellm(mi: &Value) -> Option<Levels> {
             list.push(e);
         }
     }
-    Some(levels(list, default, false, None))
+    Some(levels(list, default, false))
 }
 
 type Table = HashMap<String, Levels>;
@@ -478,18 +354,7 @@ pub(crate) fn drop_saved(dir: &Path, provider: &Provider) {
 
 /// Hosts whose own model list says what reasoning each model takes; a provider on
 /// any other host may be a LiteLLM gateway.
-const KNOWN: &[&str] = &[
-    "api.openai.com",
-    "api.anthropic.com",
-    "chatgpt.com",
-    "generativelanguage.googleapis.com",
-    "openrouter.ai",
-    "api.groq.com",
-    "api.deepseek.com",
-    "api.mistral.ai",
-    "api.x.ai",
-    "opencode.ai",
-];
+const KNOWN: &[&str] = &["api.openai.com", "chatgpt.com", "openrouter.ai"];
 
 fn probes_gateway(provider: &Provider) -> bool {
     match provider.reasoning.discovery {
@@ -502,11 +367,7 @@ fn probes_gateway(provider: &Provider) -> bool {
                 .nth(1)
                 .and_then(|r| r.split('/').next())
                 .unwrap_or("");
-            provider.wire != Wire::Anthropic
-                && provider.auth != Auth::ChatGpt
-                && !KNOWN.contains(&host)
-                && !host.ends_with(":11434")
-                && !host.ends_with(":1234")
+            provider.auth != Auth::ChatGpt && !KNOWN.contains(&host)
         }
     }
 }
@@ -559,7 +420,6 @@ async fn gateway(http: &reqwest::Client, provider: &Provider, key: Option<&Key>)
                 l = Levels {
                     default: l.default.or(f.default),
                     efforts: f.efforts,
-                    think: f.think,
                     ..l
                 };
             }
@@ -611,7 +471,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::provider::{Auth, Model, Reasoning};
+    use crate::provider::{Auth, Model, Reasoning, Wire};
     use crate::types::{ModelRequest, Style};
 
     fn labels(l: &Levels) -> Vec<&str> {
@@ -638,8 +498,6 @@ mod tests {
             tools: Vec::new(),
             max_tokens: None,
             effort: None,
-            budget: None,
-            clear: None,
         };
         c.tune(&mut req, &want.parse().expect("label"));
         crate::wire::body(c.wire, c.reasoning.style, &req).1
@@ -662,7 +520,6 @@ mod tests {
             vec!["low".parse().expect("label"), "max".parse().expect("label")],
             None,
             false,
-            None,
         );
         assert_eq!(
             capped.resolve(&ultra).as_ref().map(Effort::as_str),
@@ -865,15 +722,6 @@ mod tests {
         assert_eq!(or.source, Source::Api);
         let plain = openrouter(&json!({ "supported_parameters": ["tools"] })).expect("levels");
         assert!(plain.efforts.is_empty());
-
-        let an = anthropic(&json!({ "capabilities": {
-            "effort": { "low": { "supported": true }, "high": { "supported": true },
-                        "max": { "supported": true }, "xhigh": { "supported": false } },
-            "thinking": { "types": { "adaptive": { "supported": true },
-                                      "enabled": { "supported": false } } } } }))
-        .expect("levels");
-        assert_eq!(labels(&an), ["low", "high", "max"]);
-        assert_eq!(an.think, Some(Think::Adaptive));
     }
 
     #[test]
@@ -941,65 +789,11 @@ mod tests {
         );
         assert!(body(&chat, "m", "low").get("reasoning_effort").is_none());
 
-        chat.reasoning.style = Style::Deepseek;
-        assert_eq!(
-            body(&chat, "m", "none")["thinking"],
-            json!({ "type": "disabled" })
-        );
-        assert!(body(&chat, "m", "none").get("reasoning_effort").is_none());
-        let b = body(&chat, "m", "high");
-        assert_eq!(
-            (b["thinking"].clone(), b["reasoning_effort"].clone()),
-            (json!({ "type": "enabled" }), json!("high"))
-        );
-
         let resp = provider("w-resp", "http://w-resp.test", Wire::OpenaiResponses);
         assert_eq!(
             body(&resp, "gpt-5.5", "max")["reasoning"]["effort"],
             "xhigh"
         );
-
-        let mut an = provider("w-an", "http://w-an.test", Wire::Anthropic);
-        an.models.push(Model {
-            id: "claude-off".into(),
-            efforts: Some(
-                ["none", "low"]
-                    .iter()
-                    .filter_map(|x| x.parse().ok())
-                    .collect(),
-            ),
-            ..Model::default()
-        });
-        let b = body(&an, "claude-sonnet-5-5", "xhigh");
-        assert_eq!(b["output_config"], json!({ "effort": "xhigh" }));
-        assert_eq!(b["thinking"]["type"], "adaptive");
-        let b = body(&an, "claude-off", "none");
-        assert!(b.get("thinking").is_none() && b.get("output_config").is_none());
-        let b = body(&an, "claude-sonnet-4-5", "high");
-        assert_eq!(
-            b["thinking"],
-            json!({ "type": "enabled", "budget_tokens": 16_384 })
-        );
-        assert!(b.get("output_config").is_none());
-        assert!(b["max_tokens"].as_u64() > Some(16_384));
-        for (model, cap) in [
-            ("claude-opus-4-1-20250805", 32_000),
-            ("claude-opus-4-20250514", 32_000),
-            ("claude-opus-4-0", 32_000),
-            ("claude-sonnet-4-20250514", 64_000),
-            ("claude-sonnet-4-0", 64_000),
-        ] {
-            for want in ["high", "max"] {
-                let b = body(&an, model, want);
-                assert_eq!(b["thinking"]["type"], "enabled", "{model} {want}");
-                assert!(b.get("output_config").is_none(), "{model} {want}");
-                let budget = b["thinking"]["budget_tokens"].as_u64();
-                assert!(
-                    budget < b["max_tokens"].as_u64() && b["max_tokens"].as_u64() <= Some(cap),
-                    "{model} {want}: {b}"
-                );
-            }
-        }
     }
 
     async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<String> {

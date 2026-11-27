@@ -603,17 +603,20 @@ async fn usage_spent_by_a_failed_attempt_counts_toward_the_retried_step() -> Tes
                     }
                 }
             }
-            let frames: Vec<Value> = if index == 0 {
+            let frames: Vec<String> = if index == 0 {
                 vec![
-                    json!({"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1}}}),
-                    json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
+                    json!({"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":1}})
+                        .to_string(),
+                    json!({"error":{"message":"Overloaded","type":"server_error","code":"503"}})
+                        .to_string(),
                 ]
             } else {
                 vec![
-                    json!({"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1}}}),
-                    json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}),
-                    json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}),
-                    json!({"type":"message_stop"}),
+                    json!({"choices":[{"index":0,"delta":{"content":"ok"}}]}).to_string(),
+                    json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}).to_string(),
+                    json!({"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5}})
+                        .to_string(),
+                    "[DONE]".to_owned(),
                 ]
             };
             socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").await?;
@@ -628,7 +631,7 @@ async fn usage_spent_by_a_failed_attempt_counts_toward_the_retried_step() -> Tes
         }
         Ok::<_, std::io::Error>(())
     });
-    let (k, sid) = open_wire(&tmp, &url, Wire::Anthropic).await?;
+    let (k, sid) = open_wire(&tmp, &url, Wire::OpenaiChat).await?;
     let mut rx = k.subscribe();
     k.prompt(&sid, "request", "go").await?;
     until(&mut rx, kind::TURN_FINISHED).await?;

@@ -1,5 +1,3 @@
-mod anthropic;
-mod gemini;
 mod openai_chat;
 mod openai_responses;
 
@@ -15,45 +13,36 @@ use crate::types::{Delta, ModelRequest, Part, Style};
 
 pub(crate) fn body(w: Wire, style: Style, req: &ModelRequest) -> (Cow<'static, str>, Value) {
     match w {
-        Wire::Anthropic => ("/messages".into(), anthropic::body(req)),
         Wire::OpenaiChat => ("/chat/completions".into(), openai_chat::body(req, style)),
         Wire::OpenaiResponses => ("/responses".into(), openai_responses::body(req)),
-        Wire::Gemini => (gemini::path(&req.model).into(), gemini::body(req)),
     }
 }
 
 pub(crate) enum State {
-    Anthropic(anthropic::State),
     Chat(openai_chat::State),
     Responses(openai_responses::State),
-    Gemini(gemini::State),
 }
 
 impl State {
     pub fn new(w: Wire) -> Self {
         match w {
-            Wire::Anthropic => Self::Anthropic(Default::default()),
             Wire::OpenaiChat => Self::Chat(Default::default()),
             Wire::OpenaiResponses => Self::Responses(Default::default()),
-            Wire::Gemini => Self::Gemini(Default::default()),
         }
     }
 
     /// Returns true once the response is finished.
     pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
         match self {
-            Self::Anthropic(s) => s.frame(f, out),
             Self::Chat(s) => s.frame(f, out),
             Self::Responses(s) => s.frame(f, out),
-            Self::Gemini(s) => s.frame(f, out),
         }
     }
 
     pub fn eof(&mut self, out: &mut VecDeque<Delta>) -> Result<(), Error> {
         match self {
             Self::Chat(s) => s.eof(out),
-            Self::Gemini(s) => s.eof(out),
-            Self::Anthropic(_) | Self::Responses(_) => Err(Error::Truncated),
+            Self::Responses(_) => Err(Error::Truncated),
         }
     }
 }
