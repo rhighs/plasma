@@ -1,6 +1,6 @@
 //! Key bindings, the chord prefix and paste sanitisation.
 
-use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState, paste_text};
+use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -185,15 +185,6 @@ fn the_fixed_keys_map_to_their_actions_and_releases_are_ignored() {
     let mut repeat = key(KeyCode::Enter);
     repeat.kind = KeyEventKind::Repeat;
     assert_eq!(keys.handle(repeat, &map), None);
-}
-
-#[test]
-fn paste_strips_the_terminator_controls_and_arrows() {
-    assert_eq!(
-        paste_text("\u{1b}[201~\u{1b}[Ahello\r\nworld\u{1b}[31m!\u{1b}[0m"),
-        "hello\nworld!"
-    );
-    assert_eq!(paste_text("\u{1b}[201~\u{01}"), "");
 }
 
 #[test]

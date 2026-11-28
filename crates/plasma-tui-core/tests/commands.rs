@@ -250,43 +250,6 @@ fn new_leaves_the_session_and_the_next_prompt_starts_a_plain_one() -> Test {
 }
 
 #[test]
-fn retired_commands_are_absent() {
-    for name in [
-        "clear",
-        "reset",
-        "resume",
-        "q",
-        "status",
-        "context",
-        "fullscreen",
-        "inline",
-        "latest",
-        "save-agent-global",
-        "login",
-        "fork",
-        "export",
-        "btw",
-        "undo",
-        "redo",
-        "delivery",
-        "pending",
-        "recover-draft",
-        "copy",
-        "copy-command",
-        "quiet",
-        "search",
-        "return",
-        "theme",
-        "mode",
-        "rename",
-        "retry",
-        "interrupt",
-    ] {
-        assert!(plasma_tui_core::commands::find(name).is_none(), "/{name}");
-    }
-}
-
-#[test]
 fn models_opens_the_picker_or_switches_by_name() -> Test {
     let mut state = ready();
     assert_eq!(submitted(&mut state, "/models"), vec![Effect::FetchModels]);

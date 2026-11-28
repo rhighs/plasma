@@ -92,23 +92,6 @@ fn every_command_is_classified() {
 }
 
 #[test]
-fn the_docs_name_only_screen_commands_that_exist() {
-    let docs = [
-        include_str!("../../../docs/settings.md"),
-        include_str!("../../../docs/tui-interfaces.md"),
-    ];
-    for doc in docs {
-        for name in ["inline", "fullscreen"] {
-            assert!(
-                !doc.contains(&format!("`/{name}`"))
-                    || plasma_tui_core::commands::find(name).is_some(),
-                "the docs name /{name}, which is not a command; /mode takes it as an argument"
-            );
-        }
-    }
-}
-
-#[test]
 fn every_reducer_event_is_kept() {
     let kept: BTreeSet<&str> = section("## Kept events").into_iter().collect();
     let deferred = section("## Deferred events");

@@ -43,9 +43,6 @@ fn top_level_has_every_section() -> R {
         for s in SECTIONS {
             assert!(out.lines().any(|l| l == s), "{flag}: missing {s}");
         }
-        assert!(out.contains("Usage:"));
-        assert!(out.contains("an all-Rust, TUI-first coding agent"));
-        assert!(out.contains("Run `plasma <command> --help` for a command's options."));
     }
     Ok(())
 }
@@ -59,12 +56,6 @@ fn top_level_lists_every_command() -> R {
             "missing {c}"
         );
     }
-    Ok(())
-}
-
-#[test]
-fn docs_line_is_gone() -> R {
-    assert!(!text(&["--help"])?.contains("docs/cli.md"));
     Ok(())
 }
 

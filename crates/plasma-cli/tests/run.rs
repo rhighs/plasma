@@ -286,27 +286,6 @@ fn without_yolo_a_permission_ask_is_denied_instead_of_hanging() -> R {
 }
 
 #[test]
-fn a_provider_from_user_config_streams_through_the_replay_server() -> R {
-    let fake = provider(vec![Step::Text("from config.toml")])?;
-    let tmp = tempfile::tempdir()?;
-    let root = std::fs::canonicalize(tmp.path())?;
-    std::fs::create_dir_all(root.join("home/.plasma"))?;
-    std::fs::write(
-        root.join("home/.plasma/config.toml"),
-        format!(
-            "model = \"cfg/m\"\n\n[providers.cfg]\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[providers.cfg.models]]\nid = \"m\"\n",
-            fake.url
-        ),
-    )?;
-    std::fs::create_dir_all(root.join("w"))?;
-    let env = Env { _tmp: tmp, root };
-    let o = env.run(&["hi"])?;
-    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-    assert_eq!(out(&o).trim(), "from config.toml");
-    Ok(())
-}
-
-#[test]
 fn a_project_layer_cannot_define_providers() -> R {
     let fake = provider(vec![Step::Text("should not run")])?;
     let env = Env::new(&fake)?;

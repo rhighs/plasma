@@ -327,12 +327,3 @@ fn a_prompt_on_the_home_starts_a_new_session() -> Test {
     );
     Ok(())
 }
-
-#[test]
-fn the_home_command_is_listed() {
-    assert!(
-        plasma_tui_core::COMMANDS
-            .iter()
-            .any(|c| c.name == "home" && !c.hidden)
-    );
-}

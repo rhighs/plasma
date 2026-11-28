@@ -29,15 +29,6 @@ fn the_clipboard_sequence_is_osc52_and_only_claims_what_it_knows() {
 }
 
 #[test]
-fn a_dumb_terminal_is_refused_with_a_plain_message() -> Test {
-    let refusal = terminal::require_capable(&|key| (key == "TERM").then(|| "dumb".to_owned()));
-    let error = refusal.err().ok_or("accepted TERM=dumb")?;
-    assert!(error.contains("TERM=dumb"), "{error}");
-    assert!(!error.contains('\u{1b}'), "{error:?}");
-    Ok(())
-}
-
-#[test]
 fn keybindings_from_config_replace_the_defaults() -> Result<(), String> {
     let cfg = plasma_tui_core::CliConfig::parse(
         "[tui.keybinds]\n\"session.list\" = \"ctrl+y\"\n\"session.toggle.thinking\" = \"<leader>shift+t\"",

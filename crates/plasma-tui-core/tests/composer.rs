@@ -120,7 +120,7 @@ fn arrows_recall_history_on_one_line_and_move_on_many() {
 
 #[test]
 fn paste_strips_the_terminator_controls_and_normalises_cr() {
-    let pasted = "\u{1b}[201~one\r\ntwo\rthree\u{1b}[31m!\u{1b}[0m\u{1}";
+    let pasted = "\u{1b}[201~\u{1b}[Aone\r\ntwo\rthree\u{1b}[31m!\u{1b}[0m\u{1}";
     assert_eq!(prepare_paste(pasted), "one\ntwo\nthree!");
     assert_eq!(prepare_paste("\u{1b}[200~safe\u{1b}[201~"), "safe");
     assert_eq!(

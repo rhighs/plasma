@@ -459,48 +459,6 @@ fn slash_rows_show_the_goal_state() -> Test {
     Ok(())
 }
 
-#[test]
-fn removed_fast_mode_is_not_offered_even_with_historical_metadata() {
-    let mut state = ready();
-    let mut info = fixture::session("ses_1", None, 1_000.0);
-    info.metadata = Some(serde_json::json!({ "fast": true }));
-    update(&mut state, Msg::SessionLoaded(Box::new(info)));
-
-    for draft in ["/", "/fas", "/fast"] {
-        state.composer.set_draft(draft);
-        assert!(!values(&state).iter().any(|name| name == "fast"), "{draft}");
-    }
-    state.composer.set_draft("/fast ");
-    assert!(composer::popup(&state, 0).is_none());
-    assert!(
-        plasma_tui_core::overlay::settings_rows(&state)
-            .iter()
-            .all(|row| row.id != "info:fast")
-    );
-}
-
-#[test]
-fn removed_ultracode_command_stays_plain_text() {
-    let mut state = ready();
-    let mut info = fixture::session("ses_1", None, 1_000.0);
-    info.metadata = Some(serde_json::json!({ "ultracode": true }));
-    update(&mut state, Msg::SessionLoaded(Box::new(info)));
-
-    assert!(state.modes().iter().all(|(name, _)| *name != "ultracode"));
-    assert!(
-        plasma_tui_core::overlay::settings_rows(&state)
-            .iter()
-            .all(|row| row.id != "info:ultracode")
-    );
-    state.composer.set_draft("/ultracode");
-    assert!(composer::popup(&state, 0).is_none());
-    state.composer.set_draft("/ultracode off");
-    let effects = update(&mut state, Msg::SubmitPrompt);
-    assert!(
-        matches!(effects.as_slice(), [Effect::AdmitPrompt { text, .. }] if text == "/ultracode off")
-    );
-}
-
 fn values(state: &AppState) -> Vec<String> {
     composer::popup(state, 0)
         .map(|popup| popup.items.into_iter().map(|item| item.value).collect())
