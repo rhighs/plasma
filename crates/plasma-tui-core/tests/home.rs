@@ -327,3 +327,110 @@ fn a_prompt_on_the_home_starts_a_new_session() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn escape_from_slash_home_returns_to_prior_session_or_welcome() -> Test {
+    // 1. Entering /home from an active session and pressing Esc returns to that session.
+    let mut state = start()?;
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_here".into(),
+        },
+    );
+    assert_eq!(state.active_session(), Some("ses_here"));
+
+    state.composer.set_draft("/home");
+    update(&mut state, Msg::SubmitPrompt);
+    assert!(state.home_visible());
+    assert_eq!(state.active_session(), None);
+
+    let effects = update(&mut state, Msg::HomeClear);
+    assert!(!state.home_visible());
+    assert_eq!(state.active_session(), Some("ses_here"));
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::FetchSession { session_id } if session_id == "ses_here"))
+    );
+
+    // 2. Entering /home with no active session and pressing Esc stays on welcome (no session).
+    let mut empty = AppState::default();
+    empty.composer.set_draft("/home");
+    update(&mut empty, Msg::SubmitPrompt);
+    assert!(empty.home_visible());
+    assert_eq!(empty.active_session(), None);
+    let effects = update(&mut empty, Msg::HomeClear);
+    assert!(!empty.home_visible());
+    assert_eq!(empty.active_session(), None);
+    assert!(effects.is_empty());
+
+    // 3. Running /new from /home clears home_return.
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_here".into(),
+        },
+    );
+    state.composer.set_draft("/home");
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.home_return.as_deref(), Some("ses_here"));
+    state.composer.set_draft("/new");
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.home_return, None);
+    assert_eq!(state.active_session(), None);
+    update(&mut state, Msg::HomeClear);
+    assert_eq!(state.active_session(), None);
+    Ok(())
+}
+
+#[test]
+fn composer_mutations_on_home_invalidate_home_return() -> Test {
+    // 1. ses_1 -> /home -> set_draft("hello") -> /home -> Msg::HomeClear => active_session == None
+    let mut state = start()?;
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_here".into(),
+        },
+    );
+    state.composer.set_draft("/home");
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.home_return.as_deref(), Some("ses_here"));
+    state.composer.set_draft("hello");
+    state.composer.set_draft("/home");
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.home_return, None);
+    update(&mut state, Msg::HomeClear);
+    assert_eq!(state.active_session(), None);
+
+    // 2. ses_1 -> /home -> set_draft("hello") -> clear_draft() -> Msg::HomeClear => active_session == None
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_here".into(),
+        },
+    );
+    state.composer.set_draft("/home");
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.home_return.as_deref(), Some("ses_here"));
+    state.composer.set_draft("hello");
+    state.composer.clear_draft();
+    update(&mut state, Msg::HomeClear);
+    assert_eq!(state.active_session(), None);
+
+    // 3. ses_1 -> /home -> editor_mut().toggle_shell() -> Msg::HomeClear => active_session == None
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_here".into(),
+        },
+    );
+    state.composer.set_draft("/home");
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.home_return.as_deref(), Some("ses_here"));
+    state.composer.editor_mut().toggle_shell();
+    update(&mut state, Msg::HomeClear);
+    assert_eq!(state.active_session(), None);
+    Ok(())
+}

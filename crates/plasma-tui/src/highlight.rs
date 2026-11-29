@@ -1,7 +1,7 @@
 //! Syntax highlighting for visible code blocks only.
 //!
 //! Highlighting is expensive, so a block is highlighted only while it is being
-//! drawn, and the result is cached by `(block, fence, revision, width, theme)`.
+//! drawn, and the result is cached by `(block, fence, language, revision, width, theme)`.
 //! A committed block is drawn once when it is committed and never highlighted
 //! again. Streaming (unclosed) fences are never highlighted.
 
@@ -61,6 +61,7 @@ pub fn warm_async() {
 struct Key {
     block: BlockId,
     fence: usize,
+    language: Option<String>,
     revision: u64,
     width: u16,
     theme: Theme,
@@ -132,6 +133,7 @@ impl Highlighter {
         let key = Key {
             block: code.block.clone(),
             fence: code.fence,
+            language: code.language.map(str::to_owned),
             revision,
             width,
             theme,
@@ -199,9 +201,6 @@ fn highlight_with(
             spans.push(Span::styled(text, convert(style, plain_text, theme)));
         }
         lines.push(clip_line(Line::from(spans), width, theme));
-    }
-    if code.is_empty() {
-        lines.push(Line::default());
     }
     lines
 }
@@ -294,5 +293,89 @@ mod tests {
         assert_eq!(hl.computed(), 1);
         assert!(ASSETS.get().is_some());
         assert!(!lines.is_empty());
+    }
+
+    #[test]
+    fn empty_and_post_sanitise_empty_inputs_emit_single_line() {
+        let mut hl = Highlighter::new();
+        let block = BlockId::new("msg_empty", 0);
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+
+        for (fence, text) in [(0, ""), (1, "\x1b[31m\x1b[0m")] {
+            let lines = hl.highlight(
+                Code {
+                    block: &block,
+                    fence,
+                    language: Some("rust"),
+                    text,
+                },
+                80,
+                theme,
+                true,
+            );
+            assert_eq!(lines.len(), 1, "fence={fence} should produce 1 empty line");
+            assert!(lines[0].spans.is_empty());
+        }
+    }
+
+    #[test]
+    fn differing_language_tags_do_not_collide_in_cache() {
+        let mut hl = Highlighter::new();
+        let block = BlockId::new("msg_lang", 0);
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+        let text = "def fn(x): return x";
+
+        let rust_lines = hl.highlight(
+            Code {
+                block: &block,
+                fence: 0,
+                language: Some("rust"),
+                text,
+            },
+            80,
+            theme,
+            true,
+        );
+        let python_lines = hl.highlight(
+            Code {
+                block: &block,
+                fence: 0,
+                language: Some("python"),
+                text,
+            },
+            80,
+            theme,
+            true,
+        );
+        let plain_lines = hl.highlight(
+            Code {
+                block: &block,
+                fence: 0,
+                language: None,
+                text,
+            },
+            80,
+            theme,
+            true,
+        );
+
+        assert_eq!(hl.computed(), 3);
+        assert_eq!(hl.cached(), 3);
+        assert_ne!(rust_lines, python_lines);
+        assert_ne!(python_lines, plain_lines);
+
+        let python_cached = hl.highlight(
+            Code {
+                block: &block,
+                fence: 0,
+                language: Some("python"),
+                text,
+            },
+            80,
+            theme,
+            true,
+        );
+        assert_eq!(python_cached, python_lines);
+        assert_eq!(hl.computed(), 3);
     }
 }

@@ -2222,3 +2222,195 @@ fn settings_compact_at_steps_and_applies() -> Test {
     assert_eq!(plasma_tui_core::step_compact_at(None, 1), 85);
     Ok(())
 }
+
+#[test]
+fn step_failed_and_execution_end_settle_open_streaming_and_running_tools() -> Test {
+    use plasma_tui_core::{ToolInput, ToolStatus};
+
+    for (ty, data) in [
+        (
+            "session.step.failed",
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a",
+                "error": { "type": "provider", "message": "stream broke" },
+                "finish": "error",
+                "cost": 0.0
+            }),
+        ),
+        (
+            "session.execution.failed",
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "error": "worker crashed"
+            }),
+        ),
+        (
+            "session.execution.interrupted",
+            serde_json::json!({
+                "sessionID": "ses_1"
+            }),
+        ),
+    ] {
+        let mut state = ready();
+        start_assistant(&mut state)?;
+        send_json(
+            &mut state,
+            "evt_tool_stream",
+            "session.tool.input.started",
+            1001.0,
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a",
+                "id": "call_stream",
+                "name": "read"
+            }),
+        )?;
+        send_json(
+            &mut state,
+            "evt_tool_run_start",
+            "session.tool.input.started",
+            1002.0,
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a",
+                "id": "call_run",
+                "name": "bash"
+            }),
+        )?;
+        send_json(
+            &mut state,
+            "evt_tool_run_call",
+            "session.tool.called",
+            1003.0,
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a",
+                "id": "call_run",
+                "input": { "command": "sleep 5" },
+                "executed": true
+            }),
+        )?;
+
+        send_json(&mut state, "evt_fail", ty, 1004.0, data)?;
+
+        let blocks = state.blocks();
+        let run = blocks
+            .iter()
+            .find_map(|b| match &b.kind {
+                BlockKind::ToolRun(run) => Some(run),
+                _ => None,
+            })
+            .ok_or("expected ToolRun block")?;
+        assert!(!run.live, "{ty}: ToolRun.live must be false");
+        assert!(run.complete, "{ty}: ToolRun.complete must be true");
+        assert_eq!(run.calls.len(), 2);
+        for call in &run.calls {
+            assert_eq!(call.status, ToolStatus::Error, "{ty}: {:?}", call.id);
+        }
+        let assistant = state
+            .transcript
+            .messages("ses_1")
+            .iter()
+            .find_map(|m| match &m.kind {
+                plasma_tui_core::MessageKind::Assistant(a) => Some(a),
+                _ => None,
+            })
+            .ok_or("expected assistant message")?;
+        for part in &assistant.content {
+            if let plasma_tui_core::AssistantPart::Tool(tool) = part {
+                assert_eq!(tool.status, ToolStatus::Error, "{ty}: {:?}", tool.id);
+                assert!(
+                    matches!(tool.input, ToolInput::Ready(_)),
+                    "{ty}: streaming input should settle to Ready"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn late_tool_called_does_not_resurrect_settled_or_failed_tools() -> Test {
+    for (label, end_type, end_data) in [
+        (
+            "interrupted",
+            "session.execution.interrupted",
+            serde_json::json!({ "sessionID": "ses_1" }),
+        ),
+        (
+            "step_failed",
+            "session.step.failed",
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a",
+                "error": { "type": "provider", "message": "boom" },
+                "finish": "error",
+                "cost": 0.0
+            }),
+        ),
+        (
+            "tool_failed",
+            "session.tool.failed",
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a",
+                "id": "call_1",
+                "error": { "type": "tool", "message": "failed" },
+                "executed": true
+            }),
+        ),
+    ] {
+        let mut state = ready();
+        start_assistant(&mut state)?;
+        send_json(
+            &mut state,
+            "evt_tool_start",
+            "session.tool.input.started",
+            1001.0,
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a",
+                "id": "call_1",
+                "name": "bash"
+            }),
+        )?;
+        send_json(&mut state, "evt_end", end_type, 1002.0, end_data)?;
+        send_json(
+            &mut state,
+            "evt_late_called",
+            "session.tool.called",
+            1003.0,
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a",
+                "id": "call_1",
+                "input": { "command": "echo hi" },
+                "executed": true
+            }),
+        )?;
+        let assistant = state
+            .transcript
+            .messages("ses_1")
+            .iter()
+            .find_map(|m| match &m.kind {
+                plasma_tui_core::MessageKind::Assistant(a) => Some(a),
+                _ => None,
+            })
+            .ok_or("expected assistant message")?;
+        let tool = assistant
+            .content
+            .iter()
+            .find_map(|part| match part {
+                plasma_tui_core::AssistantPart::Tool(tool) if tool.id == "call_1" => Some(tool),
+                _ => None,
+            })
+            .ok_or("expected call_1")?;
+        assert_eq!(
+            tool.status,
+            plasma_tui_core::ToolStatus::Error,
+            "{label}: late session.tool.called must not resurrect Error tool"
+        );
+    }
+    Ok(())
+}

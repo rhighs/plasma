@@ -62,6 +62,10 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
             return Vec::new();
         }
         state.composer.clear_draft();
+        state.home_on = false;
+        state.home_sel = None;
+        state.home_return = None;
+        state.home_return_rev = None;
         state.creating = Some(draft.clone());
         state.creating_intent = Some(state.composer.delivery());
         state.creating_since = Some(state.connection.now());

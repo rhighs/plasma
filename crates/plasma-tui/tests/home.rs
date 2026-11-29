@@ -475,3 +475,276 @@ fn the_home_gives_the_keys_back_in_a_session_and_while_an_overlay_is_open() -> T
     assert!(!key_context(&open, false).home);
     Ok(())
 }
+
+#[test]
+fn home_and_welcome_align_to_gutter_across_narrow_and_wide_widths() -> Test {
+    for glyphs in GLYPHS {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut welcome_state = connected()?;
+        welcome_state.home_on = false;
+        welcome_state.location.branch = Some("main".to_string());
+
+        for width in [40u16, 160u16] {
+            let welcome = home::welcome_lines(&welcome_state, VERSION, 0.0, width, theme);
+            let expected_rows = if width == 40 { 4 } else { plasma_tui::orb::ORB_HEIGHT };
+            assert_eq!(welcome.len(), expected_rows, "w={width}: {welcome:?}");
+            for line in &welcome {
+                let s = text(line);
+                assert!(
+                    layout::measure(&s) <= usize::from(width),
+                    "w={width} overflow: {s:?}"
+                );
+                assert!(
+                    s.starts_with(' '),
+                    "w={width} welcome preserves col-0 gutter: {s:?}"
+                );
+            }
+            let min_lead = welcome
+                .iter()
+                .map(|l| text(l).chars().take_while(|&c| c == ' ').count())
+                .min();
+            assert_eq!(
+                min_lead,
+                Some(1),
+                "w={width} welcome orb leftmost edge must align to col 1 rail: {welcome:?}"
+            );
+            if width == 40 {
+                // At 40 cols, meta_line fits model cleanly without overflowing into mid-token overflow clip.
+                let meta_row = text(&welcome[1]);
+                assert!(
+                    meta_row.contains("claude-opus-4#high"),
+                    "model stays intact at 40 cols: {meta_row:?}"
+                );
+                assert!(
+                    !meta_row.ends_with(theme.overflow()),
+                    "40-col welcome meta_line must not hard-clip mid-token: {meta_row:?}"
+                );
+            }
+
+            // Busy /home view with item 0 selected: header/hint/arrow at col 1, panel titles/names at col 3.
+            let mut home_state = busy()?;
+            update(&mut home_state, Msg::HomeMove { delta: 1 });
+            let lines = home::lines(&home_state, VERSION, width, 24, theme);
+            let rows: Vec<String> = lines.iter().map(text).collect();
+            for row in &rows {
+                assert!(
+                    layout::measure(row) <= usize::from(width),
+                    "w={width} home row overflow: {row:?}"
+                );
+            }
+            assert!(
+                rows[0].starts_with(" plasma "),
+                "w={width} header starts at col 1: {:?}",
+                rows[0]
+            );
+            let now_title = rows
+                .iter()
+                .find(|r| r.contains("now"))
+                .ok_or("now title")?;
+            assert!(
+                now_title.starts_with("   now"),
+                "w={width} panel title starts at col 3: {now_title:?}"
+            );
+            let selected_row = rows
+                .iter()
+                .find(|r| r.starts_with(&format!(" {} running session", theme.arrow())))
+                .ok_or("selected row")?;
+            assert!(
+                selected_row.starts_with(&format!(" {} running session", theme.arrow())),
+                "w={width} selected row arrow at col 1 and name at col 3: {selected_row:?}"
+            );
+            let hint_row = rows.last().ok_or("hint row")?;
+            assert!(
+                hint_row.starts_with(' ') && !hint_row.starts_with("  "),
+                "w={width} hint starts at col 1: {hint_row:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn home_and_welcome_stay_bounded_at_narrow_widths_and_strip_raw_tabs() -> Test {
+    for glyphs in GLYPHS {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut welcome_state = connected()?;
+        welcome_state.home_on = false;
+        welcome_state.location.branch = Some("feat/tab\tbranch".to_string());
+        welcome_state.location.config.model = Some("anthropic/claude\topus".to_string());
+        update(
+            &mut welcome_state,
+            Msg::LocationLoaded(Box::new(serde_json::from_value(json!({
+                "directory": "/tmp/repo\twith\ttab",
+                "project": { "id": "prj_1", "directory": "/tmp/repo\twith\ttab", "canonical": "/tmp/repo\twith\ttab" }
+            }))?)),
+        );
+
+        let mut home_state = busy()?;
+        home_state.location.config.model = Some("anthropic/claude\topus".to_string());
+        update(
+            &mut home_state,
+            Msg::LocationLoaded(Box::new(serde_json::from_value(json!({
+                "directory": "/tmp/repo\twith\ttab",
+                "project": { "id": "prj_1", "directory": "/tmp/repo\twith\ttab", "canonical": "/tmp/repo\twith\ttab" }
+            }))?)),
+        );
+        update(
+            &mut home_state,
+            Msg::SessionsLoaded(vec![session(
+                "run_tab",
+                "tabbed\tsession\ttitle",
+                100_000_000.0,
+                "/tmp/repo\twith\ttab",
+            )?]),
+        );
+
+        for width in [10u16, 18u16, 30u16, 39u16] {
+            let welcome = home::welcome_lines(&welcome_state, "0.2\t0", 0.0, width, theme);
+            for line in &welcome {
+                let s = text(line);
+                assert!(
+                    layout::measure(&s) <= usize::from(width),
+                    "w={width} welcome overflow: {s:?}"
+                );
+                assert!(!s.contains('\t'), "w={width} welcome leaked tab: {s:?}");
+            }
+
+            let lines = home::lines(&home_state, "0.2\t0", width, 16, theme);
+            for line in &lines {
+                let s = text(line);
+                assert!(
+                    layout::measure(&s) <= usize::from(width),
+                    "w={width} home overflow: {s:?}"
+                );
+                assert!(!s.contains('\t'), "w={width} home leaked tab: {s:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn home_in_shell_mode_exits_shell_on_escape_instead_of_home_clear() -> Test {
+    let mut state = busy()?;
+    state.home_return = Some("run_0".to_string());
+    state.composer.editor_mut().toggle_shell();
+    assert!(state.home_visible());
+    assert!(state.composer.draft().is_empty());
+    let ctx = key_context(&state, false);
+    assert!(ctx.shell);
+    assert!(ctx.draft_empty);
+    assert!(!ctx.home_shown);
+    assert!(!ctx.home);
+    assert_eq!(press(KeyCode::Esc, &ctx), Some(Action::ToggleShell));
+    Ok(())
+}
+
+#[test]
+fn narrow_welcome_and_home_handle_wide_unicode_and_height_one() -> Test {
+    for glyphs in GLYPHS {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut welcome_state = connected()?;
+        welcome_state.home_on = false;
+        welcome_state.location.branch = Some("日本語🚀ブランチ名".to_string());
+        welcome_state.location.config.model = Some("anthropic/モデル🔥テスト".to_string());
+        update(
+            &mut welcome_state,
+            Msg::LocationLoaded(Box::new(serde_json::from_value(json!({
+                "directory": "/tmp/開発/プロジェクト🌟作業場所",
+                "project": {
+                    "id": "prj_1",
+                    "directory": "/tmp/開発/プロジェクト🌟作業場所",
+                    "canonical": "/tmp/開発/プロジェクト🌟作業場所"
+                }
+            }))?)),
+        );
+
+        let mut home_state = busy()?;
+        home_state.location.branch = Some("日本語🚀ブランチ名".to_string());
+        update(
+            &mut home_state,
+            Msg::LocationLoaded(Box::new(serde_json::from_value(json!({
+                "directory": "/tmp/開発/プロジェクト🌟作業場所",
+                "project": {
+                    "id": "prj_1",
+                    "directory": "/tmp/開発/プロジェクト🌟作業場所",
+                    "canonical": "/tmp/開発/プロジェクト🌟作業場所"
+                }
+            }))?)),
+        );
+        update(
+            &mut home_state,
+            Msg::SessionsLoaded(vec![session(
+                "run_uni",
+                "全角タイトル🧪テスト",
+                100_000_000.0,
+                "/tmp/開発/プロジェクト🌟作業場所",
+            )?]),
+        );
+
+        for width in 10u16..=15 {
+            let welcome = home::welcome_lines(&welcome_state, "0.2.0", 0.0, width, theme);
+            for line in &welcome {
+                let s = text(line);
+                assert!(
+                    layout::measure(&s) <= usize::from(width),
+                    "w={width} welcome overflow: {s:?}"
+                );
+            }
+
+            for height in [1u16, 16u16] {
+                let lines = home::lines(&home_state, "0.2.0", width, height, theme);
+                assert!(lines.len() <= usize::from(height));
+                for line in &lines {
+                    let s = text(line);
+                    assert!(
+                        layout::measure(&s) <= usize::from(width),
+                        "w={width} h={height} home overflow: {s:?}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn welcome_retains_truncated_long_cjk_directory_at_80x24() -> Test {
+    for glyphs in GLYPHS {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut state = AppState {
+            home_on: false,
+            ..AppState::default()
+        };
+        state.location.branch = Some("main".to_string());
+        let long_cjk = "/tmp/日本語ディレクトリ名テストテストテスト";
+        update(
+            &mut state,
+            Msg::LocationLoaded(Box::new(serde_json::from_value(json!({
+                "directory": long_cjk,
+                "project": { "id": "prj_1", "directory": long_cjk, "canonical": long_cjk }
+            }))?)),
+        );
+
+        let welcome = home::welcome_lines(&state, "0.2.0", 1000.0, 80, theme);
+        let rows: Vec<String> = welcome.iter().map(text).collect();
+        for row in &rows {
+            assert!(
+                layout::measure(row) <= 80,
+                "welcome row overflowed 80 cols: {row:?}"
+            );
+        }
+        let meta = &rows[2];
+        assert!(
+            meta.contains("no model selected"),
+            "missing model status: {meta:?}"
+        );
+        assert!(
+            meta.contains(theme.overflow())
+                && (meta.contains("日本") || meta.contains("テスト")),
+            "long CJK directory should be truncated, not dropped: {meta:?}"
+        );
+        assert!(meta.contains("main"), "branch should remain visible: {meta:?}");
+    }
+    Ok(())
+}

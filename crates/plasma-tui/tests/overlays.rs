@@ -760,3 +760,207 @@ fn the_settings_cursor_skips_titles() -> Test {
     assert_eq!(state.settings.theme_name(), "mono");
     Ok(())
 }
+
+#[test]
+fn form_free_text_external_and_narrow_descriptions_normalize_tabs_and_bound_width() -> Test {
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let t = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut requests = plasma_tui_core::Requests::default();
+        requests.queue_form(fixture::form("frm_text", "Release name", "name"));
+        for ch in "hello\tworld\nmore\r\nend ".chars() {
+            requests.insert_form("frm_text", ch);
+        }
+        let scope = ["ses_1".to_string()];
+        let wide = plasma_tui::overlays::request_zone_in(&requests, &scope, 80, 12, t);
+        let wide_text = text(&wide);
+        assert!(
+            wide_text.contains(&format!("hello world more end {}", t.cursor())),
+            "{glyphs:?}: {wide_text:?}"
+        );
+        for line in &wide {
+            let s = text(std::slice::from_ref(line));
+            assert!(!s.contains('\t'), "raw tab leaked: {s:?}");
+            assert!(!s.contains('\n'), "raw newline leaked: {s:?}");
+        }
+
+        for width in [1u16, 4, 10, 20, 40] {
+            let narrow = plasma_tui::overlays::request_zone_in(&requests, &scope, width, 12, t);
+            for line in &narrow {
+                let s = text(std::slice::from_ref(line));
+                assert!(!s.contains('\t'), "w={width} raw tab leaked: {s:?}");
+                assert!(!s.contains('\n'), "w={width} raw newline leaked: {s:?}");
+                assert!(
+                    layout::measured(line) <= usize::from(width),
+                    "w={width} form text overflow ({}): {s:?}",
+                    layout::measured(line)
+                );
+            }
+        }
+
+        let mut ext_requests = plasma_tui_core::Requests::default();
+        ext_requests.queue_form(serde_json::from_value(serde_json::json!({
+            "id": "frm_ext",
+            "sessionID": "ses_1",
+            "title": "Auth",
+            "fields": [{
+                "type": "external",
+                "key": "login",
+                "title": "Authorize",
+                "url": "https://example.com/oauth/authorize\tclient=1\nscope=all_long_url_exceeding_width"
+            }]
+        }))?);
+        for width in [1u16, 6, 20, 40] {
+            let zone = plasma_tui::overlays::request_zone_in(&ext_requests, &scope, width, 12, t);
+            for line in &zone {
+                let s = text(std::slice::from_ref(line));
+                assert!(!s.contains('\t'), "w={width} ext tab leaked: {s:?}");
+                assert!(!s.contains('\n'), "w={width} ext newline leaked: {s:?}");
+                assert!(
+                    layout::measured(line) <= usize::from(width),
+                    "w={width} ext overflow ({}): {s:?}",
+                    layout::measured(line)
+                );
+            }
+        }
+
+        let mut desc_requests = plasma_tui_core::Requests::default();
+        desc_requests.queue_form(serde_json::from_value(serde_json::json!({
+            "id": "frm_desc",
+            "sessionID": "ses_1",
+            "title": "Options",
+            "fields": [{
+                "type": "string",
+                "key": "mode",
+                "title": "Pick mode",
+                "options": [{
+                    "value": "a",
+                    "label": "Alpha\tOption",
+                    "description": "日本語説明\tline\nnext_detail_text"
+                }]
+            }]
+        }))?);
+        for width in 1u16..=12 {
+            let zone = plasma_tui::overlays::request_zone_in(&desc_requests, &scope, width, 12, t);
+            for line in &zone {
+                let s = text(std::slice::from_ref(line));
+                assert!(!s.contains('\t'), "w={width} desc tab leaked: {s:?}");
+                assert!(!s.contains('\n'), "w={width} desc newline leaked: {s:?}");
+                assert!(
+                    layout::measured(line) <= usize::from(width),
+                    "w={width} desc overflow ({}): {s:?}",
+                    layout::measured(line)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn single_line_overlays_and_permission_preserve_word_separation_on_newlines_and_tabs() -> Test {
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let t = Theme::new(ColorTier::TrueColor, glyphs);
+
+        // Questions inbox: row.title and detail with \n / \t preserve space separation.
+        let mut q_state = fixture::ready();
+        let q: plasma_protocol::FormInfo = serde_json::from_value(serde_json::json!({
+            "id": "q_nl",
+            "sessionID": "ses_1",
+            "title": "Question",
+            "metadata": {
+                "kind": "question", "blocking": true, "asked": 1_000.0, "status": "open",
+                "sessionTitle": "Refactor\nauth", "agent": "explore\t1"
+            },
+            "fields": [{
+                "type": "string", "key": "q0",
+                "title": "first_line\nsecond_line\tcol",
+                "required": true, "custom": true,
+                "options": [{ "value": "pg", "label": "pg" }]
+            }]
+        }))?;
+        update(&mut q_state, Msg::QuestionsLoaded(vec![q]));
+        update(
+            &mut q_state,
+            Msg::PushOverlay {
+                overlay: Overlay::Questions,
+            },
+        );
+        let q_view = view(&q_state, 600_000.0, 100, t).ok_or("questions is open")?;
+        let q_rendered = text(&q_view.lines);
+        assert!(
+            q_rendered.contains("first_line second_line col"),
+            "{glyphs:?}: {q_rendered:?}"
+        );
+        assert!(
+            q_rendered.contains("explore 1 in Refactor auth"),
+            "{glyphs:?}: {q_rendered:?}"
+        );
+        for line in &q_view.lines {
+            let s = text(std::slice::from_ref(line));
+            assert!(!s.contains('\t') && !s.contains('\n'), "{s:?}");
+        }
+
+        // Row-based overlays (Models -> row_line, Palette -> palette_lines).
+        let mut m_state = fixture::ready();
+        let mut m = fixture::model("model\nname\tv2");
+        m.name = "first_word\nsecond_word\tthird".to_string();
+        update(&mut m_state, Msg::ModelsLoaded(vec![m]));
+        update(
+            &mut m_state,
+            Msg::PushOverlay {
+                overlay: Overlay::Models,
+            },
+        );
+        let m_view = view(&m_state, 5_000.0, 100, t).ok_or("models is open")?;
+        let m_rendered = text(&m_view.lines);
+        assert!(
+            m_rendered.contains("first_word second_word third"),
+            "{glyphs:?}: {m_rendered:?}"
+        );
+
+        let mut cmd = fixture::command("cmd\none\ttwo");
+        cmd.description = Some("desc\nline\tinfo".to_string());
+        update(&mut m_state, Msg::CommandsLoaded(vec![cmd]));
+        update(
+            &mut m_state,
+            Msg::PushOverlay {
+                overlay: Overlay::Palette,
+            },
+        );
+        let p_view = view(&m_state, 5_000.0, 100, t).ok_or("palette is open")?;
+        let p_rendered = text(&p_view.lines);
+        assert!(
+            p_rendered.contains("/cmd one two"),
+            "{glyphs:?}: {p_rendered:?}"
+        );
+        assert!(
+            p_rendered.contains("desc line info"),
+            "{glyphs:?}: {p_rendered:?}"
+        );
+
+        // Permission prompt: action, message, and resources normalize \t and \n to spaces.
+        let mut requests = plasma_tui_core::Requests::default();
+        let mut perm = fixture::permission("per_nl", "bash\trm\n-rf", "src/\nlib.rs\tmod.rs");
+        perm.message = Some("run\tcarefully\nnow".to_string());
+        requests.queue_permission(perm);
+        let p_zone = request_zone(&requests, &["ses_1".to_string()], 100, t);
+        let perm_rendered = text(&p_zone);
+        assert!(
+            perm_rendered.contains("bash rm -rf"),
+            "{glyphs:?}: {perm_rendered:?}"
+        );
+        assert!(
+            perm_rendered.contains("run carefully now"),
+            "{glyphs:?}: {perm_rendered:?}"
+        );
+        assert!(
+            perm_rendered.contains("src/ lib.rs mod.rs"),
+            "{glyphs:?}: {perm_rendered:?}"
+        );
+        for line in &p_zone {
+            let s = text(std::slice::from_ref(line));
+            assert!(!s.contains('\t') && !s.contains('\n'), "{s:?}");
+        }
+    }
+    Ok(())
+}

@@ -7,8 +7,8 @@
 //! transcript for the newest activity.
 
 use crate::layout::{AGENT_ROWS, clip_line, compact, duration, measure};
-use crate::sanitise::sanitise;
-use crate::theme::{GlyphTier, TextRole, Theme};
+use crate::sanitise::{one_line, sanitise};
+use crate::theme::{TextRole, Theme};
 use crate::transcript::{elapsed_between, finished, pending_tool_label};
 use plasma_protocol::{TaskInfo, TaskStatus, TokenUsage};
 use plasma_tui_core::footer::{count, input_tokens};
@@ -294,7 +294,7 @@ fn collect(
             task_id: Some(task.id.clone()),
             current: task.session_id.as_deref() == state.active_session(),
             branch: indent.map_or_else(String::new, |indent| {
-                format!("{indent}{}", if last { "└─ " } else { "├─ " })
+                format!("{indent}{}", Theme::default().tree_branch(!last, true))
             }),
         });
         if let Some(session_id) = task
@@ -303,7 +303,7 @@ fn collect(
             .filter(|id| !cyclic.contains(id.as_str()))
         {
             let nested = indent.map_or_else(String::new, |indent| {
-                format!("{indent}{}", if last { "   " } else { "│  " })
+                format!("{indent}{}", Theme::default().tree_branch(!last, false))
             });
             collect(
                 state,
@@ -396,7 +396,6 @@ pub fn panel_lines(
         return Vec::new();
     }
     let shown = window(panel, focus, scroll);
-    let separator = "   ";
     let hidden = panel.agents.len() - shown.len();
     let mut lines: Vec<_> = panel.agents[shown.clone()]
         .iter()
@@ -407,17 +406,50 @@ pub fn panel_lines(
     if hidden > 0 {
         summary.push(format!("+{hidden} more"));
     }
-    if width >= 40 {
-        summary.push("in: latest step, out: all steps".to_string());
-    }
+    let move_hint = format!("{}{} move", theme.up(), theme.down());
     if let Some(idx) = focus {
-        summary.push(format!("{}{} move", theme.up(), theme.down()));
+        summary.push(move_hint.clone());
         if panel.agents[idx].session_id.is_some() {
             summary.push("enter open".to_string());
         }
         summary.push("esc back".to_string());
     } else {
         summary.push(format!("{} select", theme.down()));
+    }
+    let room = usize::from(width.saturating_sub(MARGIN));
+    let join_width = |parts: &[String], sep: &str| {
+        2 + sep.len() * parts.len().saturating_sub(1)
+            + parts.iter().map(|part| measure(part)).sum::<usize>()
+    };
+    let legend = "in: latest step, out: all steps";
+    if width >= crate::layout::NARROW_WIDTH {
+        let with_legend = 2
+            + measure(legend)
+            + 3 * summary.len()
+            + summary.iter().map(|part| measure(part)).sum::<usize>();
+        if with_legend <= room {
+            summary.insert(usize::from(hidden > 0), legend.to_string());
+        }
+    }
+    let mut separator = "   ";
+    for candidate in ["   ", "  ", " "] {
+        separator = candidate;
+        if join_width(&summary, separator) <= room {
+            break;
+        }
+    }
+    if join_width(&summary, separator) > room {
+        for drop_label in [move_hint.as_str(), "enter open"] {
+            if join_width(&summary, separator) <= room {
+                break;
+            }
+            if let Some(pos) = summary.iter().position(|part| part == drop_label) {
+                summary.remove(pos);
+            }
+        }
+        if join_width(&summary, separator) > room && hidden > 0 && summary.len() > 1 {
+            summary.remove(0);
+        }
     }
     if width >= 2 * MARGIN {
         lines.push(clip_line(
@@ -442,24 +474,15 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     let branch = if agent.branch.is_empty() {
         String::new()
     } else {
-        let branch = format!("  {}", agent.branch);
-        match theme.glyph_tier() {
-            GlyphTier::Blocks => branch,
-            GlyphTier::Ascii => branch
-                .chars()
-                .map(|ch| match ch {
-                    '│' | '├' => '|',
-                    '└' => '`',
-                    '─' => '-',
-                    other => other,
-                })
-                .collect(),
-        }
+        theme.tree_prefix(&format!(
+            "  {}",
+            sanitise(&agent.branch).replace(['\n', '\t'], " ")
+        ))
     };
     let running = live(agent.status);
     let (mark, role) = match agent.status {
-        TaskStatus::Running if agent.resumed => (spinner(now, theme), TextRole::ResumedRunning),
-        TaskStatus::Running => (spinner(now, theme), TextRole::Running),
+        TaskStatus::Running if agent.resumed => (theme.spinner(now), TextRole::ResumedRunning),
+        TaskStatus::Running => (theme.spinner(now), TextRole::Running),
         TaskStatus::Waiting => (theme.bullet(), TextRole::Waiting),
         TaskStatus::Completed => (theme.check(), TextRole::Done),
         TaskStatus::Failed | TaskStatus::TimedOut => (theme.cross(), TextRole::Failed),
@@ -486,7 +509,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         Span::styled(branch, theme.style(TextRole::Faint)),
         Span::styled(format!("{mark} "), theme.style(role)),
         Span::styled(
-            sanitise(&agent.name),
+            one_line(&agent.name).replace('\t', " "),
             if agent.current {
                 theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
             } else if running {
@@ -504,7 +527,10 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     .flatten()
     {
         spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
-        spans.push(Span::styled(sanitise(label), theme.style(TextRole::Dim)));
+        spans.push(Span::styled(
+            one_line(label).replace('\t', " "),
+            theme.style(TextRole::Dim),
+        ));
     }
     if agent.status == TaskStatus::Waiting {
         let hint = if focused {
@@ -535,7 +561,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         spans.push(Span::styled(
             format!(
                 "{separator}{}",
-                sanitise(&pending_tool_label(activity, theme))
+                one_line(&pending_tool_label(activity, theme)).replace('\t', " ")
             ),
             theme.style(TextRole::Faint),
         ));
@@ -571,14 +597,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
 }
 
 pub fn spinner(now: f64, theme: Theme) -> &'static str {
-    const BLOCKS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-    const ASCII: [&str; 4] = ["|", "/", "-", "\\"];
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let frame = (now.max(0.0) / 100.0) as usize;
-    match theme.glyph_tier() {
-        GlyphTier::Blocks => BLOCKS[frame % BLOCKS.len()],
-        GlyphTier::Ascii => ASCII[frame % ASCII.len()],
-    }
+    theme.spinner(now)
 }
 
 /// The line above the composer while the active session works: a spinner, a
@@ -617,19 +636,25 @@ pub fn working(
             label,
             waiting,
             since,
-            format!("  {interrupt} to interrupt"),
+            format!("  {} to interrupt", one_line(interrupt).replace('\t', " ")),
         )
     };
     let age = (now - since).max(0.0);
+    let spinner_style = if waiting {
+        theme.style(TextRole::Waiting)
+    } else if let Some(color) = theme.plasma_color(((now.max(0.0) / 2800.0) % 1.0) as f32, 0.80)
+    {
+        ratatui::style::Style::default()
+            .fg(color)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        theme.style(TextRole::Running).add_modifier(Modifier::BOLD)
+    };
     let mut spans = vec![Span::styled(
-        format!(" {} ", spinner(now, theme)),
-        theme.style(if waiting {
-            TextRole::Waiting
-        } else {
-            TextRole::Running
-        }),
+        format!(" {} ", theme.spinner(now)),
+        spinner_style,
     )];
-    let label = sanitise(&label);
+    let label = one_line(&label).replace('\t', " ");
     let tail = if label.is_empty() {
         format!("{}{hint}", duration(age))
     } else {
@@ -644,24 +669,33 @@ pub fn working(
     Some(clip_line(Line::from(spans), width, theme))
 }
 
-/// `text` dim with a bright band sweeping across it, so the strip reads as
-/// alive without changing its width or its letters. Without colour the band
-/// is bold.
+/// `text` dim with a bright plasma-tinted band sweeping across it, so the
+/// strip reads as alive without changing its width or its letters. Without
+/// colour the band is bold.
 fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
     const SPEED: f64 = 55.0;
     const LEAD: usize = 4;
     let chars: Vec<char> = text.chars().collect();
     let cycle = chars.len() + 2 * LEAD;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let head = (now.max(0.0) / SPEED) as usize % cycle;
+    let head = ((now.max(0.0) / SPEED) % (cycle as f64)) as usize;
+    let base_phase = ((now.max(0.0) / 3600.0) % 1.0) as f32;
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
     let mut run_style = None;
     for (index, ch) in chars.iter().enumerate() {
         let from_head = (index + LEAD).abs_diff(head);
         let style = match from_head {
-            0 | 1 => theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
-            2 | 3 => theme.style(TextRole::Primary),
+            0 | 1 => match theme.plasma_color(base_phase + index as f32 * 0.03, 0.85) {
+                Some(color) => ratatui::style::Style::default()
+                    .fg(color)
+                    .add_modifier(Modifier::BOLD),
+                None => theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
+            },
+            2 | 3 => match theme.plasma_color(base_phase + index as f32 * 0.03, 0.55) {
+                Some(color) => ratatui::style::Style::default().fg(color),
+                None => theme.style(TextRole::Primary),
+            },
             _ => theme.style(TextRole::Dim),
         };
         if run_style != Some(style) {

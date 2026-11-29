@@ -552,3 +552,109 @@ fn command_typos_find_the_command_and_unrelated_queries_do_not() {
     state.composer.set_draft("/xq");
     assert!(composer::popup(&state, 0).is_none());
 }
+
+#[test]
+fn home_placeholder_truncates_cjk_directory_once_within_composer_width() -> Test {
+    use plasma_tui::layout::{self, COMPOSER_INSET, composer_row, measured};
+
+    let long_cjk = "/private/var/folders/jx/p0000YvyQ/日本語ディレクトリ名テストテストテスト";
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut state = AppState {
+            home_on: true,
+            ..AppState::default()
+        };
+        assert!(state.home_visible());
+        update(
+            &mut state,
+            Msg::LocationLoaded(Box::new(serde_json::from_value(serde_json::json!({
+                "directory": long_cjk,
+                "project": { "id": "prj_1", "directory": long_cjk, "canonical": long_cjk }
+            }))?)),
+        );
+
+        for term_width in [60u16, 80u16] {
+            let inner = term_width.saturating_sub(COMPOSER_INSET);
+            let lines = composer::prompt_lines_focused(&state, inner, theme, true, true);
+            assert_eq!(lines.len(), 1);
+            assert!(
+                measured(&lines[0]) <= usize::from(inner),
+                "w={term_width} inner={inner} prompt exceeded inner width: {:?}",
+                line_text(&lines[0])
+            );
+            let prompt = line_text(&lines[0]);
+            let (_, dir_part) = prompt
+                .split_once("start a new session in ")
+                .ok_or("missing home placeholder prefix")?;
+            assert_eq!(
+                dir_part.matches(theme.overflow()).count(),
+                1,
+                "w={term_width} expected single ellipsis in placeholder dir: {prompt:?}"
+            );
+
+            let boxed = composer_row(&lines[0], term_width, theme);
+            let boxed_text = line_text(&boxed);
+            assert!(
+                layout::measure(&boxed_text) <= usize::from(term_width),
+                "w={term_width} boxed overflow: {boxed_text:?}"
+            );
+            assert!(
+                boxed_text.contains(dir_part),
+                "w={term_width} composer_row double-truncated placeholder: {boxed_text:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn home_placeholder_sanitises_unclean_directory() -> Test {
+    use plasma_tui::layout::{self, COMPOSER_INSET, composer_row, measured};
+    use plasma_tui::sanitise::is_clean;
+
+    let dirty_dir = "/tmp/\x1b[31mred\x1b[0m/dir\tname\nline";
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut state = AppState {
+            home_on: true,
+            ..AppState::default()
+        };
+        update(
+            &mut state,
+            Msg::LocationLoaded(Box::new(serde_json::from_value(serde_json::json!({
+                "directory": dirty_dir,
+                "project": { "id": "prj_1", "directory": dirty_dir, "canonical": dirty_dir }
+            }))?)),
+        );
+
+        for term_width in [60u16, 80u16] {
+            let inner = term_width.saturating_sub(COMPOSER_INSET);
+            let lines = composer::prompt_lines_focused(&state, inner, theme, true, true);
+            assert_eq!(lines.len(), 1);
+            let prompt = line_text(&lines[0]);
+            assert!(is_clean(&prompt), "{glyphs:?} w={term_width}: {prompt:?}");
+            assert!(!prompt.contains('\u{1b}'), "{prompt:?}");
+            assert!(!prompt.contains('\n'), "{prompt:?}");
+            assert!(!prompt.contains('\t'), "{prompt:?}");
+            assert!(
+                measured(&lines[0]) <= usize::from(inner),
+                "{glyphs:?} w={term_width}: {prompt:?}"
+            );
+
+            let boxed = composer_row(&lines[0], term_width, theme);
+            let boxed_text = line_text(&boxed);
+            assert!(
+                is_clean(&boxed_text)
+                    && !boxed_text.contains('\u{1b}')
+                    && !boxed_text.contains('\n')
+                    && !boxed_text.contains('\t'),
+                "{glyphs:?} w={term_width}: {boxed_text:?}"
+            );
+            assert!(
+                layout::measure(&boxed_text) <= usize::from(term_width),
+                "{glyphs:?} w={term_width}: {boxed_text:?}"
+            );
+        }
+    }
+    Ok(())
+}

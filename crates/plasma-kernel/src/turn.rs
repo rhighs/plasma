@@ -1001,11 +1001,36 @@ impl Kernel {
             if !acc.text.is_empty() {
                 parts.push(part(sid, &mid, "text", "text", json!({ "text": acc.text })));
             }
-            parts.extend(
-                calls
-                    .iter()
-                    .map(|(c, input)| tool_part(sid, &mid, c, input, "pending", None)),
-            );
+            match &end {
+                End::Cancelled => {
+                    parts.extend(calls.iter().map(|(c, input)| {
+                        tool_error_part(
+                            sid,
+                            &mid,
+                            c,
+                            input,
+                            "interrupted",
+                            &plasma_tools::Error::Cancelled,
+                        )
+                    }));
+                }
+                End::Failed(e) => {
+                    let msg = FailureCause::from(e).message;
+                    let err = plasma_tools::Error::Failed(msg.clone());
+                    parts.extend(
+                        calls
+                            .iter()
+                            .map(|(c, input)| tool_error_part(sid, &mid, c, input, &msg, &err)),
+                    );
+                }
+                End::Done(_) => {
+                    parts.extend(
+                        calls
+                            .iter()
+                            .map(|(c, input)| tool_part(sid, &mid, c, input, "pending", None)),
+                    );
+                }
+            }
             if !parts.is_empty() {
                 self.append(parts).await?;
             }
@@ -1070,7 +1095,8 @@ impl Kernel {
                     || n == crate::todo::NAME
                     || n.starts_with(plasma_mcp::PREFIX)
             };
-            for batch in calls.chunk_by(|a, b| together(&a.0.name) && together(&b.0.name)) {
+            let mut batches = calls.chunk_by(|a, b| together(&a.0.name) && together(&b.0.name));
+            while let Some(batch) = batches.next() {
                 let futs: Vec<_> = batch
                     .iter()
                     .map(|(c, input)| {
@@ -1107,6 +1133,22 @@ impl Kernel {
                     self.append(vec![done]).await?;
                 }
                 if cancel.is_cancelled() {
+                    let rest: Vec<NewEvent> = batches
+                        .flatten()
+                        .map(|(c, input)| {
+                            tool_error_part(
+                                sid,
+                                &mid,
+                                c,
+                                input,
+                                "interrupted",
+                                &plasma_tools::Error::Cancelled,
+                            )
+                        })
+                        .collect();
+                    if !rest.is_empty() {
+                        self.append(rest).await?;
+                    }
                     self.aborted(sid, turn_id, step, &mid, acc.usage.as_ref())
                         .await?;
                     return Ok("interrupted");
@@ -1707,6 +1749,25 @@ impl Kernel {
                     json!({
                         "message_id": mid, "part_id": "reasoning", "delta": t,
                         "ordinal": visible - 1,
+                    })
+                }
+                Delta::ToolStart { id, name, .. } => json!({
+                    "message_id": mid,
+                    "part_id": format!("tool_input:{id}"),
+                    "id": id,
+                    "name": name,
+                    "delta": "",
+                }),
+                Delta::ToolArgs { idx, fragment } => {
+                    let Some(call) = usize::try_from(*idx).ok().and_then(|i| acc.calls.get(i))
+                    else {
+                        return;
+                    };
+                    json!({
+                        "message_id": mid,
+                        "part_id": format!("tool_input:{}", call.id),
+                        "id": call.id,
+                        "delta": fragment,
                     })
                 }
                 _ => return,

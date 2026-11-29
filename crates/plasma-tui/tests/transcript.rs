@@ -2950,3 +2950,1079 @@ fn inline_compact_commits_each_step_once_and_keeps_user_shell_output() -> Test {
     assert!(all_text(&transcript::commit_lines(&next)).contains("user-shell-output"));
     Ok(())
 }
+
+#[test]
+fn wrapped_user_prompt_keeps_hanging_indent_and_compact_calls_stack_tightly() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::user(
+                "u1",
+                "first line of a longer user prompt that wraps onto another line",
+                900.0,
+            ),
+            fixture::assistant(
+                "a1",
+                1_000.0,
+                2_000.0,
+                vec![
+                    fixture::tool_completed(
+                        "c1",
+                        "shell",
+                        json!({"command": "cargo check"}),
+                        "line 1\nline 2\nline 3",
+                        1_000.0,
+                        1_200.0,
+                    ),
+                    fixture::tool_completed(
+                        "c2",
+                        "grep",
+                        json!({"pattern": "PROSE_WIDTH"}),
+                        "a.rs:1\nb.rs:2\nc.rs:3",
+                        1_200.0,
+                        1_400.0,
+                    ),
+                    fixture::tool_running("c3", "shell", json!({"command": "cargo test"}), 1_500.0),
+                ],
+            ),
+        ],
+    );
+    let mut renderer = Renderer::new(theme());
+    renderer.set_compact(true);
+    let blocks = state.blocks();
+
+    let user_rows = renderer.render_item(transcript::Item::Block(&blocks[0]), 2_000.0, 32);
+    assert!(user_rows.len() > 1, "{user_rows:?}");
+    let first = line_text(&user_rows[0]);
+    let second = line_text(&user_rows[1]);
+    assert!(first.starts_with(" ✦ "), "{first:?}");
+    assert!(second.starts_with("   "), "continuation aligns under text: {second:?}");
+
+    let run_a = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_000.0, 80);
+    let run_b = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_080.0, 80);
+    // All 3 compact/pending calls sit on 3 tightly stacked rows with no blank lines between them.
+    assert_eq!(run_a.len(), 3, "{run_a:?}");
+    assert!(run_a.iter().all(|l| !line_text(l).trim().is_empty()), "{run_a:?}");
+    // Running tool call animates its spinner between ticks.
+    assert_ne!(line_text(&run_a[2]), line_text(&run_b[2]), "running tool spins");
+    assert!(line_text(&run_a[2]).contains(theme().spinner(2_000.0)));
+    assert!(line_text(&run_b[2]).contains(theme().spinner(2_080.0)));
+    Ok(())
+}
+
+#[test]
+fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
+    use plasma_protocol::CompactionState;
+    use plasma_tui_core::{FileChange, ToolCall, ToolRunBlock, ToolStatus};
+
+    let long_prose = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega ".repeat(3);
+    let long_prose = long_prose.trim_end();
+
+    for color in [ColorTier::TrueColor, ColorTier::Mono] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let t = Theme::new(color, glyphs);
+            for width in [40u16, 160u16] {
+            let mut renderer = Renderer::new(t);
+            let render_one = |renderer: &mut Renderer, item: transcript::Item<'_>| {
+                renderer.render_item(item, 2_000.0, width)
+            };
+            let check_bounds = |lines: &[ratatui::text::Line<'static>], max_w: usize, label: &str| {
+                for line in lines {
+                    let w = measured(line);
+                    assert!(
+                        w <= max_w,
+                        "{glyphs:?} w={width} {label}: width {w} > {max_w}: {:?}",
+                        line_text(line)
+                    );
+                }
+            };
+
+            // 1. User: col 1 glyph, col 3 text on all wrapped lines, <= 123 at 160 cols.
+            let user_block = Block {
+                id: BlockId::new("u", 0),
+                kind: BlockKind::User {
+                    text: long_prose.to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let user_lines = render_one(&mut renderer, transcript::Item::Block(&user_block));
+            assert!(user_lines.len() >= 2, "{user_lines:?}");
+            check_bounds(&user_lines, usize::from(width).min(123), "User");
+            let first_u = line_text(&user_lines[0]);
+            assert!(first_u.starts_with(&format!(" {} ", t.user_mark())), "{first_u:?}");
+            for cont in &user_lines[1..] {
+                let s = line_text(cont);
+                assert!(s.starts_with("   ") && !s.starts_with("    "), "{s:?}");
+            }
+
+            // 2. Text (paragraph + # H1 + ## H2 + code fence + table): col 3 rail.
+            let md_text = format!(
+                "# Top Heading\n\n## Sub Heading\n\n{long_prose}\n\n```rust\nlet x = 1;\n```\n\n| ColA | ColB |\n| --- | --- |\n| one | two |"
+            );
+            let text_block = Block {
+                id: BlockId::new("txt", 0),
+                kind: BlockKind::Text {
+                    text: md_text,
+                    streaming: false,
+                },
+                complete: true,
+                version: 1,
+            };
+            let text_lines = render_one(&mut renderer, transcript::Item::Block(&text_block));
+            check_bounds(&text_lines, usize::from(width), "Text");
+            for line in &text_lines {
+                let s = line_text(line);
+                if s.trim().is_empty() {
+                    continue;
+                }
+                assert!(s.starts_with("   "), "Text at least col 3: {s:?}");
+                if s.contains("Top Heading") || s.contains("Sub Heading") || s.contains("alpha") {
+                    assert!(!s.starts_with("    "), "Text prose/heading exact col 3: {s:?}");
+                    assert!(
+                        measured(line) <= usize::from(width).min(123),
+                        "Text prose/heading <= 123: {s:?}"
+                    );
+                }
+            }
+            assert!(text_lines.iter().any(|l| line_text(l).starts_with("   Top Heading")));
+            assert!(text_lines.iter().any(|l| line_text(l).starts_with("   Sub Heading")));
+
+            // 3. Reasoning: col 3 rail on all lines, <= 123 at 160 cols.
+            let reasoning_block = Block {
+                id: BlockId::new("rsn", 0),
+                kind: BlockKind::Reasoning {
+                    text: long_prose.to_string(),
+                    streaming: false,
+                },
+                complete: true,
+                version: 1,
+            };
+            let rsn_lines = render_one(&mut renderer, transcript::Item::Block(&reasoning_block));
+            assert!(rsn_lines.len() >= 2);
+            check_bounds(&rsn_lines, usize::from(width).min(123), "Reasoning");
+            for line in &rsn_lines {
+                let s = line_text(line);
+                assert!(s.starts_with("   ") && !s.starts_with("    "), "Reasoning col 3: {s:?}");
+            }
+
+            // 4. System & Notice: col 3 rail on all lines.
+            let sys_block = Block {
+                id: BlockId::new("sys", 0),
+                kind: BlockKind::System {
+                    text: long_prose.to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let sys_lines = render_one(&mut renderer, transcript::Item::Block(&sys_block));
+            check_bounds(&sys_lines, usize::from(width), "System");
+            for line in &sys_lines {
+                let s = line_text(line);
+                assert!(s.starts_with("   ") && !s.starts_with("    "), "System col 3: {s:?}");
+            }
+
+            let notice_block = Block {
+                id: BlockId::new("not", 0),
+                kind: BlockKind::Notice {
+                    text: long_prose.to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let notice_lines = render_one(&mut renderer, transcript::Item::Block(&notice_block));
+            check_bounds(&notice_lines, usize::from(width), "Notice");
+            for line in &notice_lines {
+                let s = line_text(line);
+                assert!(s.starts_with("   ") && !s.starts_with("    "), "Notice col 3: {s:?}");
+            }
+
+            // 5. Failed: col 1 cross, col 3 text on line 0 and ALL wrapped lines, <= 123 at 160 cols.
+            let failed_block = Block {
+                id: BlockId::new("fail", 0),
+                kind: BlockKind::Failed {
+                    text: long_prose.to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let failed_lines = render_one(&mut renderer, transcript::Item::Block(&failed_block));
+            assert!(failed_lines.len() >= 2, "{failed_lines:?}");
+            check_bounds(&failed_lines, usize::from(width).min(123), "Failed");
+            let f0 = line_text(&failed_lines[0]);
+            assert!(
+                f0.starts_with(&format!(" {} ", t.cross())) && !f0.starts_with(&format!(" {}  ", t.cross())),
+                "Failed line 0 col 1 glyph / col 3 text: {f0:?}"
+            );
+            for cont in &failed_lines[1..] {
+                let s = line_text(cont);
+                assert!(s.starts_with("   ") && !s.starts_with("    "), "Failed wrap col 3: {s:?}");
+            }
+
+            // 6. Rejected: user col 1/3 + reason col 1 cross / col 3 wrapped text, <= 123.
+            let rejected_block = Block {
+                id: BlockId::new("rej", 0),
+                kind: BlockKind::Rejected {
+                    text: long_prose.to_string(),
+                    reason: long_prose.to_string(),
+                    retry_id: "r1".to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let rej_lines = render_one(&mut renderer, transcript::Item::Block(&rejected_block));
+            check_bounds(&rej_lines, usize::from(width).min(123), "Rejected");
+            let reason_idx = rej_lines
+                .iter()
+                .position(|l| line_text(l).starts_with(&format!(" {} ", t.cross())))
+                .ok_or("Rejected cross line")?;
+            for cont in &rej_lines[reason_idx + 1..] {
+                let s = line_text(cont);
+                assert!(s.starts_with("   ") && !s.starts_with("    "), "Rejected wrap col 3: {s:?}");
+            }
+
+            // 7. Compaction (with summary): col 1 bullet + col 3 header, col 3 summary.
+            let comp_block = Block {
+                id: BlockId::new("cmp", 0),
+                kind: BlockKind::Compaction {
+                    status: CompactionState::Completed,
+                    summary: Some(long_prose.to_string()),
+                },
+                complete: true,
+                version: 1,
+            };
+            let cmp_lines = render_one(&mut renderer, transcript::Item::Block(&comp_block));
+            assert!(cmp_lines.len() >= 2);
+            check_bounds(&cmp_lines, usize::from(width).min(123), "Compaction");
+            let cmp0 = line_text(&cmp_lines[0]);
+            assert!(cmp0.starts_with(&format!(" {} compaction done", t.bullet())), "{cmp0:?}");
+            for cont in &cmp_lines[1..] {
+                let s = line_text(cont);
+                assert!(s.starts_with("   ") && !s.starts_with("    "), "Compaction summary col 3: {s:?}");
+            }
+
+            // 8. McpFailed: col 1 bullet + col 3 text on line 0 and all wrapped lines.
+            let mcp_block = Block {
+                id: BlockId::new("mcp", 0),
+                kind: BlockKind::McpFailed {
+                    server: "files".to_string(),
+                    reason: long_prose.to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let mcp_lines = render_one(&mut renderer, transcript::Item::Block(&mcp_block));
+            if width == 40 {
+                assert!(mcp_lines.len() >= 2, "{mcp_lines:?}");
+            }
+            check_bounds(&mcp_lines, usize::from(width), "McpFailed");
+            let m0 = line_text(&mcp_lines[0]);
+            assert!(m0.starts_with(&format!(" {} mcp ", t.bullet())), "{m0:?}");
+            for cont in &mcp_lines[1..] {
+                let s = line_text(cont);
+                assert!(s.starts_with("   ") && !s.starts_with("    "), "McpFailed wrap col 3: {s:?}");
+            }
+
+            // 9. Other fallback: col 3 rail + bounded.
+            let other_block = Block {
+                id: BlockId::new("oth", 0),
+                kind: BlockKind::Other {
+                    kind: "custom-event-with-a-very-long-identifier-exceeding-forty-cols".to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let other_lines = render_one(&mut renderer, transcript::Item::Block(&other_block));
+            check_bounds(&other_lines, usize::from(width), "Other");
+            let oth0 = line_text(&other_lines[0]);
+            assert!(oth0.starts_with("   custom"), "Other col 3: {oth0:?}");
+
+            // 10. TaskNote, Injection, Skill (collapsed & expanded).
+            let task_note = Block {
+                id: BlockId::new("tn", 0),
+                kind: BlockKind::TaskNote {
+                    text: "background job".to_string(),
+                    status: TaskStatus::Completed,
+                    body: long_prose.to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let inj = Block {
+                id: BlockId::new("inj", 0),
+                kind: BlockKind::Injection {
+                    text: "file changed".to_string(),
+                    body: long_prose.to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let skill = Block {
+                id: BlockId::new("skl", 0),
+                kind: BlockKind::Skill {
+                    name: "rust".to_string(),
+                    body: long_prose.to_string(),
+                },
+                complete: true,
+                version: 1,
+            };
+            let tn_collapsed = render_one(&mut renderer, transcript::Item::Block(&task_note));
+            check_bounds(&tn_collapsed, usize::from(width), "TaskNote collapsed");
+            assert!(line_text(&tn_collapsed[0]).starts_with(&format!(" {} ", t.check())));
+
+            let mut expanded_renderer = Renderer::new(t);
+            expanded_renderer.set_expand_all(true);
+            let tn_open = expanded_renderer.render_item(transcript::Item::Block(&task_note), 2_000.0, width);
+            check_bounds(&tn_open, usize::from(width), "TaskNote expanded");
+            for cont in &tn_open[1..] {
+                assert!(line_text(cont).starts_with("   "), "TaskNote body col 3: {:?}", line_text(cont));
+            }
+            for (name, blk) in [("Injection", &inj), ("Skill", &skill)] {
+                let rows = expanded_renderer.render_item(transcript::Item::Block(blk), 2_000.0, width);
+                check_bounds(&rows, usize::from(width), name);
+                assert!(
+                    line_text(&rows[0]).starts_with(&format!(" {} {}", t.vertical(), t.flow())),
+                    "{name} header rail: {:?}",
+                    line_text(&rows[0])
+                );
+                for body_row in &rows[1..] {
+                    assert!(
+                        line_text(body_row).starts_with(&format!(" {}   ", t.vertical())),
+                        "{name} body rail: {:?}",
+                        line_text(body_row)
+                    );
+                }
+            }
+
+            // 11. ToolRun: single-line stacking density, diff, command output, grouped open, and done.is_empty().
+            let single_stack = Block {
+                id: BlockId::new("tr_stack", 0),
+                kind: BlockKind::ToolRun(ToolRunBlock {
+                    calls: vec![
+                        ToolCall {
+                            id: "c1".into(),
+                            name: "read".into(),
+                            part_index: 0,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_000.0),
+                            completed: Some(1_050.0),
+                            detail: Some("src/a.rs".into()),
+                            files: Vec::new(),
+                            output: Some("fn a() {}".into()),
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                        ToolCall {
+                            id: "c2".into(),
+                            name: "grep".into(),
+                            part_index: 1,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_050.0),
+                            completed: Some(1_080.0),
+                            detail: Some("PROSE_WIDTH".into()),
+                            files: Vec::new(),
+                            output: Some("src/markdown.rs:1".into()),
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                        ToolCall {
+                            id: "c3".into(),
+                            name: "bash".into(),
+                            part_index: 2,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_080.0),
+                            completed: Some(1_090.0),
+                            detail: Some("pwd".into()),
+                            files: Vec::new(),
+                            output: Some("ok".into()),
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                    ],
+                    live: false,
+                    complete: true,
+                    started: Some(1_000.0),
+                    completed: Some(1_090.0),
+                }),
+                complete: true,
+                version: 1,
+            };
+            let mut compact_r = Renderer::new(t);
+            compact_r.set_compact(true);
+            let stack_lines = compact_r.render_item(transcript::Item::Block(&single_stack), 2_000.0, width);
+            assert_eq!(stack_lines.len(), 3, "END-3720 single-line stacking: {stack_lines:?}");
+            check_bounds(&stack_lines, usize::from(width), "ToolRun stack");
+            for line in &stack_lines {
+                let s = line_text(line);
+                assert!(s.starts_with(&format!(" {} ", t.check())), "ToolRun col 1/3: {s:?}");
+            }
+
+            // Grouped open ToolRun: summary at col 1/3, nested calls at col 3/5, zero blank lines.
+            let mut grouped_r = Renderer::new(t);
+            grouped_r.set_compact(true);
+            grouped_r.set_clickable(true);
+            grouped_r.toggle(Fold::Item(single_stack.id.clone()));
+            let grouped_open = grouped_r.render_item(transcript::Item::Block(&single_stack), 2_000.0, width);
+            assert_eq!(grouped_open.len(), 4, "summary + 3 stacked calls: {grouped_open:?}");
+            check_bounds(&grouped_open, usize::from(width), "ToolRun grouped open");
+            assert!(line_text(&grouped_open[0]).starts_with(&format!(" {} ", t.check())));
+            for nested in &grouped_open[1..] {
+                assert!(
+                    line_text(nested).starts_with(&format!("   {} ", t.check())),
+                    "nested call col 3/5: {:?}",
+                    line_text(nested)
+                );
+            }
+
+            // Grouped ToolRun with done.is_empty(): running call must sit unnested at col 1/3!
+            let all_running = Block {
+                id: BlockId::new("tr_run", 0),
+                kind: BlockKind::ToolRun(ToolRunBlock {
+                    calls: vec![
+                        ToolCall {
+                            id: "r1".into(),
+                            name: "bash".into(),
+                            part_index: 0,
+                            status: ToolStatus::Running,
+                            executed: true,
+                            started: Some(1_000.0),
+                            completed: None,
+                            detail: Some("cargo check".into()),
+                            files: Vec::new(),
+                            output: None,
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                        ToolCall {
+                            id: "r2".into(),
+                            name: "read".into(),
+                            part_index: 1,
+                            status: ToolStatus::Streaming,
+                            executed: true,
+                            started: Some(1_100.0),
+                            completed: None,
+                            detail: Some("src/lib.rs".into()),
+                            files: Vec::new(),
+                            output: None,
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                    ],
+                    live: true,
+                    complete: false,
+                    started: Some(1_000.0),
+                    completed: None,
+                }),
+                complete: false,
+                version: 1,
+            };
+            let run_only = grouped_r.render_item(transcript::Item::Block(&all_running), 2_000.0, width);
+            assert_eq!(run_only.len(), 2, "{run_only:?}");
+            check_bounds(&run_only, usize::from(width), "ToolRun done.is_empty()");
+            for line in &run_only {
+                let s = line_text(line);
+                assert!(
+                    s.starts_with(&format!(" {} ", t.spinner(2_000.0))),
+                    "done.is_empty() running call must stay at col 1/3: {s:?}"
+                );
+            }
+
+            // Diff + command output ToolRun: col 1/3 header, col 3 diff sign / elbow, col 5 diff code / output.
+            let diff_and_out = Block {
+                id: BlockId::new("tr_diff", 0),
+                kind: BlockKind::ToolRun(ToolRunBlock {
+                    calls: vec![
+                        ToolCall {
+                            id: "d1".into(),
+                            name: "edit".into(),
+                            part_index: 0,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_000.0),
+                            completed: Some(1_200.0),
+                            detail: Some("src/lib.rs".into()),
+                            files: vec![FileChange {
+                                file: "src/lib.rs".into(),
+                                status: Some("modified".into()),
+                                additions: 1,
+                                deletions: 1,
+                                patch: Some("@@ -1,2 +1,2 @@\n-old_call();\n+new_call();\n".into()),
+                                omitted: None,
+                            }],
+                            output: None,
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                        ToolCall {
+                            id: "o1".into(),
+                            name: "bash".into(),
+                            part_index: 1,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_200.0),
+                            completed: Some(1_400.0),
+                            detail: Some("echo hi".into()),
+                            files: Vec::new(),
+                            output: Some("row 1\nrow 2".into()),
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                    ],
+                    live: false,
+                    complete: true,
+                    started: Some(1_000.0),
+                    completed: Some(1_400.0),
+                }),
+                complete: true,
+                version: 1,
+            };
+            let mut non_compact = Renderer::new(t);
+            non_compact.set_compact(false);
+            let diff_lines = non_compact.render_item(transcript::Item::Block(&diff_and_out), 2_000.0, width);
+            check_bounds(&diff_lines, usize::from(width), "ToolRun diff+out");
+            assert!(diff_lines.iter().any(|l| line_text(l).starts_with("   - old_call")));
+            assert!(diff_lines.iter().any(|l| line_text(l).starts_with("   + new_call")));
+            assert!(diff_lines.iter().any(|l| line_text(l).starts_with(&format!("   {} row 1", t.elbow()))));
+            assert!(diff_lines.iter().any(|l| line_text(l).starts_with("     row 2")));
+
+            // 12. Subagent (>3 result lines): col 1/3 header, col 3 elbow, col 5 result & +N more lines.
+            let mut sub_task = fixture::task(
+                "sub_1",
+                "ses_1",
+                "ses_sub",
+                "check rails",
+                TaskStatus::Completed,
+                1_000.0,
+                2_000.0,
+            );
+            sub_task.result = Some("line one\n\nline two\n\nline three\n\nline four\n\nline five".into());
+            let sub = transcript::SubagentBlock {
+                id: BlockId::new("sub_1", 0),
+                name: "explore".into(),
+                task: &sub_task,
+            };
+            let sub_lines = render_one(&mut renderer, transcript::Item::Subagent(&sub));
+            check_bounds(&sub_lines, usize::from(width), "Subagent");
+            assert!(line_text(&sub_lines[0]).starts_with(&format!(" {} explore", t.check())));
+            assert!(line_text(&sub_lines[1]).starts_with(&format!("   {} line one", t.elbow())));
+            assert!(line_text(&sub_lines[2]).starts_with("     line two"));
+            assert!(line_text(&sub_lines[3]).starts_with("     line three"));
+            let omitted_row = line_text(&sub_lines[4]);
+            assert!(
+                omitted_row.starts_with("     +2 more lines"),
+                "Subagent omitted hint must align to col 5: {omitted_row:?}"
+            );
+        }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
+    use plasma_protocol::CompactionState;
+    use plasma_tui_core::{FileChange, ToolCall, ToolRunBlock, ToolStatus};
+
+    for color in [ColorTier::TrueColor, ColorTier::Mono] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let t = Theme::new(color, glyphs);
+
+            // 1. Mixed single + diff + single + single ToolRun call stacking & target() on blank rows.
+            let mixed = Block {
+                id: BlockId::new("tr_mixed", 0),
+                kind: BlockKind::ToolRun(ToolRunBlock {
+                    calls: vec![
+                        ToolCall {
+                            id: "m1".into(),
+                            name: "read".into(),
+                            part_index: 0,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_000.0),
+                            completed: Some(1_050.0),
+                            detail: Some("src/a.rs".into()),
+                            files: Vec::new(),
+                            output: None,
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                        ToolCall {
+                            id: "m2".into(),
+                            name: "edit".into(),
+                            part_index: 1,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_050.0),
+                            completed: Some(1_100.0),
+                            detail: Some("src/b.rs".into()),
+                            files: vec![FileChange {
+                                file: "src/b.rs".into(),
+                                status: Some("modified".into()),
+                                additions: 1,
+                                deletions: 1,
+                                patch: Some("@@ -1,1 +1,1 @@\n-old\n+new\n".into()),
+                                omitted: None,
+                            }],
+                            output: None,
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                        ToolCall {
+                            id: "m3".into(),
+                            name: "grep".into(),
+                            part_index: 2,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_100.0),
+                            completed: Some(1_120.0),
+                            detail: Some("foo".into()),
+                            files: Vec::new(),
+                            output: None,
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                        ToolCall {
+                            id: "m4".into(),
+                            name: "bash".into(),
+                            part_index: 3,
+                            status: ToolStatus::Completed,
+                            executed: true,
+                            started: Some(1_120.0),
+                            completed: Some(1_140.0),
+                            detail: Some("true".into()),
+                            files: Vec::new(),
+                            output: None,
+                            endurance_ticket: None,
+                            error: None,
+                            facts: Default::default(),
+                        },
+                    ],
+                    live: false,
+                    complete: true,
+                    started: Some(1_000.0),
+                    completed: Some(1_140.0),
+                }),
+                complete: true,
+                version: 1,
+            };
+            let mut compact_r = Renderer::new(t);
+            compact_r.set_compact(true);
+            let mixed_lines = compact_r.render_item(transcript::Item::Block(&mixed), 2_000.0, 80);
+            let mixed_rows: Vec<String> = mixed_lines.iter().map(line_text).collect();
+            assert_eq!(mixed_rows.len(), 8, "mixed stack rows: {mixed_rows:?}");
+            assert!(mixed_rows[1].is_empty(), "{mixed_rows:?}");
+            assert!(mixed_rows[5].is_empty(), "{mixed_rows:?}");
+            assert!(!mixed_rows[0].is_empty() && !mixed_rows[6].is_empty() && !mixed_rows[7].is_empty());
+            let targets =
+                compact_r.targets(&[transcript::Item::Block(&mixed)], 0..mixed_rows.len());
+            assert_eq!(targets[1], None);
+            assert_eq!(targets[5], None);
+            assert!(targets[0].is_some() && targets[6].is_some() && targets[7].is_some());
+
+            // 2. Subagent result: None ("returned to parent") stays bounded at w=10, 20.
+            let sub_none_task = fixture::task(
+                "sub_none",
+                "ses_1",
+                "ses_sub_none",
+                "check\treturned",
+                TaskStatus::Completed,
+                1_000.0,
+                2_000.0,
+            );
+            let sub_none = transcript::SubagentBlock {
+                id: BlockId::new("sub_none", 0),
+                name: "explore\tagent".into(),
+                task: &sub_none_task,
+            };
+            let mut r = Renderer::new(t);
+            for width in [10u16, 20u16] {
+                let lines = r.render_item(transcript::Item::Subagent(&sub_none), 2_000.0, width);
+                assert_no_controls(&lines);
+                for line in &lines {
+                    assert!(
+                        measured(line) <= usize::from(width),
+                        "{color:?} {glyphs:?} w={width} subagent None overflow: {:?}",
+                        line_text(line)
+                    );
+                }
+            }
+
+            // 3. Expanded >200-line TaskNote / Injection / Skill stay bounded at w=10.
+            let long_body = (0..205)
+                .map(|i| format!("row\t{i}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let blocks_205 = [
+                Block {
+                    id: BlockId::new("tn205", 0),
+                    kind: BlockKind::TaskNote {
+                        text: "bg\ttask".into(),
+                        status: TaskStatus::Completed,
+                        body: long_body.clone(),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("inj205", 0),
+                    kind: BlockKind::Injection {
+                        text: "inj\tfile".into(),
+                        body: long_body.clone(),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("skl205", 0),
+                    kind: BlockKind::Skill {
+                        name: "skill\tname".into(),
+                        body: long_body,
+                    },
+                    complete: true,
+                    version: 1,
+                },
+            ];
+            let mut exp_r = Renderer::new(t);
+            exp_r.set_expand_all(true);
+            for blk in &blocks_205 {
+                let lines = exp_r.render_item(transcript::Item::Block(blk), 2_000.0, 10);
+                assert_no_controls(&lines);
+                for line in &lines {
+                    assert!(
+                        measured(line) <= 10,
+                        "{color:?} {glyphs:?} expanded >200 overflow at w=10: {:?}",
+                        line_text(line)
+                    );
+                }
+            }
+
+            // 4. Raw '\t' across BlockKinds, ToolRun, DiffLine::Hunk, and Subagent emits zero '\t'.
+            let tabbed_blocks = vec![
+                Block {
+                    id: BlockId::new("tb_txt", 0),
+                    kind: BlockKind::Text {
+                        text: "# H1\tTab\n\nBody\tprose `code\tbit`".into(),
+                        streaming: false,
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_rsn", 0),
+                    kind: BlockKind::Reasoning {
+                        text: "think\tdeep".into(),
+                        streaming: false,
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_sys", 0),
+                    kind: BlockKind::System {
+                        text: "sys\tmsg".into(),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_not", 0),
+                    kind: BlockKind::Notice {
+                        text: "note\tline".into(),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_fail", 0),
+                    kind: BlockKind::Failed {
+                        text: "err\tmsg".into(),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_rej", 0),
+                    kind: BlockKind::Rejected {
+                        text: "cmd\targ".into(),
+                        reason: "nope\treason".into(),
+                        retry_id: "r1".into(),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_cmp", 0),
+                    kind: BlockKind::Compaction {
+                        status: CompactionState::Completed,
+                        summary: Some("sum\tmary".into()),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_mcp", 0),
+                    kind: BlockKind::McpFailed {
+                        server: "srv\t1".into(),
+                        reason: "bad\tstart".into(),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_oth", 0),
+                    kind: BlockKind::Other {
+                        kind: "other\tkind".into(),
+                    },
+                    complete: true,
+                    version: 1,
+                },
+                Block {
+                    id: BlockId::new("tb_run", 0),
+                    kind: BlockKind::ToolRun(ToolRunBlock {
+                        calls: vec![ToolCall {
+                            id: "t1".into(),
+                            name: "mcp__srv\t1__tool\t2".into(),
+                            part_index: 0,
+                            status: ToolStatus::Error,
+                            executed: true,
+                            started: Some(1_000.0),
+                            completed: Some(1_200.0),
+                            detail: Some("arg\tval".into()),
+                            files: vec![FileChange {
+                                file: "src/file\tname.rs".into(),
+                                status: Some("modified".into()),
+                                additions: 1,
+                                deletions: 1,
+                                patch: Some("@@ -1,1 +1,1 @@ fn\thdr\n-a\tb\n+c\td\n".into()),
+                                omitted: None,
+                            }],
+                            output: Some("out\tput\nExit code: 1\t2".into()),
+                            endurance_ticket: None,
+                            error: Some("boom\terr".into()),
+                            facts: Default::default(),
+                        }],
+                        live: false,
+                        complete: true,
+                        started: Some(1_000.0),
+                        completed: Some(1_200.0),
+                    }),
+                    complete: true,
+                    version: 1,
+                },
+            ];
+            for width in [10u16, 40u16] {
+                for blk in &tabbed_blocks {
+                    let lines = exp_r.render_item(transcript::Item::Block(blk), 2_000.0, width);
+                    assert_no_controls(&lines);
+                    for line in &lines {
+                        assert!(
+                            measured(line) <= usize::from(width),
+                            "{color:?} {glyphs:?} w={width} tabbed overflow: {:?}",
+                            line_text(line)
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_mode_collapses_all_settled_non_diff_model_tools_to_one_row() -> Test {
+    let ticket_meta = json!({
+        "endurance_ticket": {
+            "key": "END-42",
+            "ticket": { "status": "in_progress", "title": "Compact tool calls" },
+            "openBlockers": 0
+        }
+    });
+    let tools = [
+        ("shell", json!({"command": "cargo check --all-targets"}), None),
+        ("bash", json!({"command": "git status --short"}), None),
+        ("mcp__docs__get", json!({"id": "guide"}), None),
+        (
+            "mcp__endurance__ticket_get",
+            json!({"ref": "END-42"}),
+            Some(ticket_meta),
+        ),
+        ("grep", json!({"pattern": "render_call_rows"}), None),
+        ("glob", json!({"pattern": "crates/**/*.rs"}), None),
+        ("list", json!({"path": "crates/plasma-tui"}), None),
+        ("read", json!({"path": "crates/plasma-tui/src/transcript.rs"}), None),
+        ("web_search", json!({"query": "ratatui buffer lines"}), None),
+        ("web_fetch", json!({"url": "https://example.com/docs"}), None),
+        ("fetch", json!({"url": "https://example.com/spec"}), None),
+    ];
+
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let t = Theme::new(ColorTier::TrueColor, glyphs);
+        for (name, input, metadata) in &tools {
+            let mut part = fixture::tool_completed(
+                "call_1",
+                name,
+                input.clone(),
+                "first line of output\nsecond line of output\nthird line of output",
+                1_000.0,
+                1_050.0,
+            );
+            if let (
+                Some(meta),
+                plasma_protocol::AssistantPart::Tool {
+                    state: plasma_protocol::ToolState::Completed { metadata: slot, .. },
+                    ..
+                },
+            ) = (metadata, &mut part)
+            {
+                *slot = Some(meta.clone());
+            }
+            let mut state = fixture::ready();
+            fixture::load(
+                &mut state,
+                vec![fixture::assistant("a1", 1_000.0, 1_100.0, vec![part])],
+            );
+            let blocks = state.blocks();
+            let items = transcript::sequence(&blocks, &[]);
+
+            for clickable in [false, true] {
+                let mut renderer = Renderer::new(t);
+                renderer.set_compact(true);
+                renderer.set_clickable(clickable);
+
+                let total = renderer.measure(&items, 2_000.0, 60);
+                assert_eq!(total, 1, "{name} {glyphs:?} clickable={clickable}");
+                let rows = renderer.rows(&items, 0..total);
+                let row = line_text(&rows[0]);
+                assert!(measured(&rows[0]) <= 60, "{name}: {row:?}");
+                assert!(
+                    !row.contains("first line of output") && !row.contains("Compact tool calls"),
+                    "{name} leaked body/card in compact mode: {row:?}"
+                );
+
+                if clickable {
+                    let fold = renderer.targets(&items, 0..total)[0]
+                        .clone()
+                        .ok_or("compact call row should be clickable")?;
+                    renderer.toggle(fold.clone());
+                    let open_total = renderer.measure(&items, 2_000.0, 60);
+                    assert!(open_total > 1, "{name} failed to expand on click");
+                    renderer.toggle(fold);
+                    assert_eq!(renderer.measure(&items, 2_000.0, 60), 1);
+                }
+
+                renderer.set_expand_all(true);
+                assert!(
+                    renderer.measure(&items, 2_000.0, 60) > 1,
+                    "{name} failed to expand under expand_all"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn runtime_toggle_fold_and_toggle_expand_all_keep_scroll_anchor_valid() -> Test {
+    use plasma_tui::runtime::{fullscreen_tail, toggle_expand_all, toggle_fold};
+    use plasma_tui_core::ScreenMode;
+
+    let mut state = fixture::ready();
+    state.screen = ScreenMode::Fullscreen;
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::user("u1", "inspect files", 900.0),
+            fixture::assistant(
+                "a1",
+                1_000.0,
+                1_200.0,
+                vec![
+                    fixture::tool_completed(
+                        "c1",
+                        "read",
+                        json!({"path": "a.rs"}),
+                        "line a1\nline a2",
+                        1_000.0,
+                        1_050.0,
+                    ),
+                    fixture::tool_completed(
+                        "c2",
+                        "shell",
+                        json!({"command": "echo ok"}),
+                        "ok\ndone",
+                        1_060.0,
+                        1_100.0,
+                    ),
+                ],
+            ),
+            fixture::assistant(
+                "a2",
+                1_300.0,
+                1_400.0,
+                vec![fixture::tool_completed(
+                    "c3",
+                    "grep",
+                    json!({"pattern": "fn main"}),
+                    "src/main.rs:1",
+                    1_300.0,
+                    1_350.0,
+                )],
+            ),
+        ],
+    );
+
+    let t = theme();
+    let mut renderer = Renderer::new(t);
+    renderer.set_compact(true);
+    renderer.set_clickable(true);
+
+    let collapsed = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    let fold = collapsed
+        .targets
+        .iter()
+        .flatten()
+        .next()
+        .cloned()
+        .ok_or("expected fold target")?;
+    toggle_fold(&mut renderer, &mut state, fold.clone(), 2_000.0, 80, 24, t);
+    let opened = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    assert!(opened.rows > collapsed.rows, "{opened:?}");
+    assert!(state.scroll.following());
+
+    toggle_fold(&mut renderer, &mut state, fold, 2_000.0, 80, 24, t);
+    let refolded = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    assert_eq!(refolded.rows, collapsed.rows);
+
+    toggle_expand_all(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    assert!(renderer.expand_all());
+    let expanded_all = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    assert!(expanded_all.rows > collapsed.rows);
+    assert!(
+        expanded_all
+            .lines
+            .iter()
+            .any(|l| line_text(l).contains("src/main.rs:1")),
+        "{:?}",
+        expanded_all.lines.iter().map(line_text).collect::<Vec<_>>()
+    );
+
+    toggle_expand_all(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    assert!(!renderer.expand_all());
+    let collapsed_again = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    assert_eq!(collapsed_again.rows, collapsed.rows);
+    Ok(())
+}

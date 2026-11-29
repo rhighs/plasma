@@ -66,7 +66,8 @@ class Sess:
     def env(self, extra=None):
         d = self.dir
         e = {"PATH": f"/usr/bin:/bin:/usr/sbin:/sbin:{Path(TMUX).parent}", "TERM": "xterm-256color",
-             "LANG": "en_US.UTF-8", "SHELL": "/bin/sh", **self.meta["env"], **(extra or {}),
+             "LANG": "en_US.UTF-8", "SHELL": "/bin/sh", "PYTHONDONTWRITEBYTECODE": "1",
+             **self.meta["env"], **(extra or {}),
              "HOME": str(d / "home"), "XDG_CONFIG_HOME": str(d / "config"), "XDG_DATA_HOME": str(d / "data"),
              "XDG_STATE_HOME": str(d / "state"), "XDG_CACHE_HOME": str(d / "cache"),
              "XDG_RUNTIME_DIR": str(d / "runtime"), "TMPDIR": str(d / "tmp"), MARK: str(d)}
@@ -300,8 +301,18 @@ def launch(s, a):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(content.replace("\\n", "\n"))
     if a.git:
-        for c in ("init -q", "add -A", "commit -qm init --allow-empty"):
-            subprocess.run(["git", *c.split()], cwd=s.work, env=s.env(), capture_output=True)
+        for c in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init", "--allow-empty"]):
+            subprocess.run(["git", *c], cwd=s.work, env=s.env(), capture_output=True)
+        if getattr(a, "git_branch", None):
+            p = subprocess.run(
+                ["git", "checkout", "-qb", a.git_branch],
+                cwd=s.work,
+                env=s.env(),
+                capture_output=True,
+                text=True,
+            )
+            if p.returncode != 0:
+                die(f"git checkout -qb {a.git_branch!r} failed: {p.stderr.strip()}")
     start_tui(s, a.plasma_args)
     ms = first_paint(s, a.timeout)
     print(f"session {s.id}  (export DRIVE_SESSION={s.id})\ndir {s.dir}\nwork {s.work}\nfirst paint after {ms}ms")
@@ -568,6 +579,7 @@ def main():
     p.add_argument("--config", help="extra TOML appended to ~/.plasma/config.toml")
     p.add_argument("--file", action="append", default=[], help="PATH=CONTENT created in the work dir")
     p.add_argument("--git", action="store_true", help="git init and commit the work dir")
+    p.add_argument("--git-branch", help="checkout/create branch when --git is set")
     p.add_argument("--scenario", help="python file defining plan(req), see replay.py")
     p.add_argument("--plasma-args", nargs="*", default=[], help="extra args for `plasma`")
     p.add_argument("--timeout", type=float, default=25, help="seconds to wait for the first paint")

@@ -803,6 +803,8 @@ pub struct TerminalSession {
     restored: bool,
     /// Last inline top-of-screen welcome banner painted above the viewport.
     welcome_top: Option<(u16, u16, Vec<Line<'static>>)>,
+    /// Number of top rows currently occupied by the painted welcome banner.
+    welcome_rows: u16,
 }
 
 impl TerminalSession {
@@ -838,6 +840,7 @@ impl TerminalSession {
             mode,
             restored: false,
             welcome_top: None,
+            welcome_rows: 0,
         };
         if mode == ScreenMode::Inline {
             // Clear the visible screen (preserving scrollback) so the top-anchored
@@ -845,7 +848,6 @@ impl TerminalSession {
             let mut stdout = io::stdout();
             stdout.write_all(b"\x1b[2J\x1b[H")?;
             stdout.flush()?;
-            session.reserve_inline_rows(size.height, inline_height(size.height).saturating_sub(1))?;
             record_viewport(session.viewport_top());
         }
         Ok(session)
@@ -900,19 +902,28 @@ impl TerminalSession {
         self.welcome_top = None;
         let mut old = self.terminal.get_frame().area();
         let old_screen = self.terminal.backend().frame_size;
-        if self.mode == ScreenMode::Inline {
+        let inserted = INSERTED.load(Ordering::Relaxed);
+        if self.mode == ScreenMode::Inline && inserted > 0 {
             // Terminals can move screen rows into or out of scrollback before
             // delivering the resize. Locate the parked cursor before opening
             // the synchronized update so we erase the viewport, not history.
             let _guard = lock_io();
             let pos = self.terminal.backend_mut().get_cursor_position().ok();
-            old.y =
-                resolve_inline_origin(pos, old, old_screen, size, INSERTED.load(Ordering::Relaxed));
+            old.y = resolve_inline_origin(pos, old, old_screen, size, inserted);
         }
         self.rebuild_screen(size)?;
         self.terminal.backend_mut().begin_frame();
         if self.mode == ScreenMode::Fullscreen {
             return self.terminal.backend_mut().clear();
+        }
+
+        self.welcome_rows = 0;
+        if inserted == 0 {
+            // Zero committed history: erase visible rows in place so resize
+            // never appends blank lines into terminal scrollback.
+            self.erase_inline_rows(0..size.height)?;
+            record_viewport(self.viewport_top());
+            return Ok(());
         }
 
         // Clear rows individually: tmux can push an erase-to-end-of-screen
@@ -948,9 +959,14 @@ impl TerminalSession {
 
     pub fn end_frame(&mut self) -> io::Result<()> {
         let top = self.terminal.get_frame().area().y;
+        let park_y = if INSERTED.load(Ordering::Relaxed) == 0 {
+            0
+        } else {
+            top
+        };
         let backend = self.terminal.backend_mut();
         let parked = if self.mode == ScreenMode::Inline && backend.batch == Batch::Open {
-            backend.set_cursor_position((0, top))
+            backend.set_cursor_position((0, park_y))
         } else {
             Ok(())
         };
@@ -1000,6 +1016,7 @@ impl TerminalSession {
         stdout.flush()?;
         self.rebuild_screen(size)?;
         self.welcome_top = None;
+        self.welcome_rows = 0;
         record_inserted(0);
         record_viewport(self.viewport_top());
         Ok(())
@@ -1008,31 +1025,40 @@ impl TerminalSession {
     /// Paint `lines` at row 0 above the inline viewport, updating only when the
     /// content or terminal geometry changes.
     pub fn paint_top(&mut self, lines: &[Line<'static>], size: Size) -> io::Result<()> {
-        if self.mode != ScreenMode::Inline || lines.is_empty() {
+        if self.mode != ScreenMode::Inline {
             return Ok(());
         }
         let top = self.terminal.get_frame().area().y;
         let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).min(top);
         if height == 0 {
-            return Ok(());
+            return self.clear_top();
         }
         let key = (size.width, size.height, lines.to_vec());
-        if self.welcome_top.as_ref() == Some(&key) {
+        if self.welcome_top.as_ref() == Some(&key) && self.welcome_rows == height {
             return Ok(());
         }
-        let area = Rect::new(0, 0, size.width, height);
-        let mut buf = ratatui::buffer::Buffer::empty(area);
-        for (index, line) in lines.iter().take(usize::from(height)).enumerate() {
-            buf.set_line(0, index as u16, line, size.width);
+        if self.welcome_rows > height {
+            self.erase_inline_rows(height..self.welcome_rows)?;
         }
+        let buf = render_top_buffer(lines, size.width, height);
+        let cells = top_draw_cells(&buf);
         let backend = self.terminal.backend_mut();
-        let cells: Vec<(u16, u16, &Cell)> = (0..height)
-            .flat_map(|y| (0..size.width).map(move |x| (x, y)))
-            .map(|(x, y)| (x, y, &buf[(x, y)]))
-            .collect();
         backend.draw(cells.into_iter())?;
         self.welcome_top = Some(key);
+        self.welcome_rows = height;
         Ok(())
+    }
+
+    /// Erase any previously painted top-of-screen welcome banner rows.
+    pub fn clear_top(&mut self) -> io::Result<()> {
+        self.welcome_top = None;
+        if self.mode != ScreenMode::Inline || self.welcome_rows == 0 {
+            self.welcome_rows = 0;
+            return Ok(());
+        }
+        let rows = self.welcome_rows;
+        self.welcome_rows = 0;
+        self.erase_inline_rows(0..rows)
     }
 
     /// Write rows above the viewport, once, as committed history.
@@ -1069,6 +1095,7 @@ impl TerminalSession {
         // The restore sequence shows the cursor. Clear Ratatui's hidden flag
         // without I/O so its destructor won't retry and print to broken stderr.
         self.terminal.backend_mut().restoring = true;
+        let _ = self.clear_top();
         let _ = self.terminal.show_cursor();
         let _ = self.terminal.backend_mut().end_frame();
         let _ = Backend::flush(&mut self.terminal.backend_mut().inner);
@@ -1080,6 +1107,41 @@ impl TerminalSession {
     pub fn viewport_top(&mut self) -> Option<u16> {
         (self.mode == ScreenMode::Inline).then(|| self.terminal.get_frame().area().y)
     }
+}
+
+fn render_top_buffer(
+    lines: &[Line<'static>],
+    width: u16,
+    height: u16,
+) -> ratatui::buffer::Buffer {
+    let area = Rect::new(0, 0, width, height);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    for (index, line) in lines.iter().take(usize::from(height)).enumerate() {
+        let Ok(y) = u16::try_from(index) else {
+            break;
+        };
+        buf.set_line(0, y, line, width);
+    }
+    buf
+}
+
+fn top_draw_cells(buf: &ratatui::buffer::Buffer) -> Vec<(u16, u16, &Cell)> {
+    let mut cells = Vec::with_capacity(usize::from(buf.area.width) * usize::from(buf.area.height));
+    for y in 0..buf.area.height {
+        let mut x = 0u16;
+        while x < buf.area.width {
+            let cell = &buf[(x, y)];
+            if !matches!(cell.diff_option, ratatui::buffer::CellDiffOption::Skip) {
+                cells.push((x, y, cell));
+            }
+            let width = match cell.diff_option {
+                ratatui::buffer::CellDiffOption::ForcedWidth(w) => w.get(),
+                _ => u16::try_from(crate::layout::grapheme_width(cell.symbol())).unwrap_or(1),
+            };
+            x = x.saturating_add(width.max(1));
+        }
+    }
+    cells
 }
 
 /// Choose the old inline viewport's top row on the resized terminal.
@@ -1281,5 +1343,81 @@ mod tests {
             ),
             2
         );
+    }
+
+    #[test]
+    fn paint_top_cells_skip_wide_grapheme_trailing_placeholders()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use ratatui::backend::{Backend, CrosstermBackend};
+        use ratatui::text::Line;
+
+        let lines = vec![Line::from("feat/日本語ブランチ 🚀")];
+        let buf = super::render_top_buffer(&lines, 30, 1);
+        let cells = super::top_draw_cells(&buf);
+
+        // Trailing placeholder columns of 2-column CJK/emoji graphemes (6, 8, 10, 12,
+        // 14, 16, 18, 21) must not be passed to backend.draw, or CrosstermBackend
+        // overwrites column x+1 with ' '.
+        let emitted_x: Vec<u16> = cells.iter().map(|(x, _, _)| *x).collect();
+        for skipped_col in [6, 8, 10, 12, 14, 16, 18, 21] {
+            assert!(
+                !emitted_x.contains(&skipped_col),
+                "trailing placeholder column {skipped_col} should be skipped: {emitted_x:?}"
+            );
+        }
+        let non_space: Vec<(u16, &str)> = cells
+            .iter()
+            .filter(|(_, _, cell)| cell.symbol() != " ")
+            .map(|(x, _, cell)| (*x, cell.symbol()))
+            .collect();
+        assert_eq!(
+            non_space,
+            vec![
+                (0, "f"),
+                (1, "e"),
+                (2, "a"),
+                (3, "t"),
+                (4, "/"),
+                (5, "日"),
+                (7, "本"),
+                (9, "語"),
+                (11, "ブ"),
+                (13, "ラ"),
+                (15, "ン"),
+                (17, "チ"),
+                (20, "🚀"),
+            ]
+        );
+
+        let mut out = Vec::<u8>::new();
+        {
+            let mut backend = CrosstermBackend::new(&mut out);
+            backend.draw(cells.into_iter())?;
+        }
+        let raw = String::from_utf8(out)?;
+        // Strip CSI cursor-positioning/SGR escapes to verify emitted characters in order.
+        let mut plain = String::new();
+        let mut chars = raw.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                for esc in chars.by_ref() {
+                    if ('@'..='~').contains(&esc) {
+                        break;
+                    }
+                }
+            } else {
+                plain.push(ch);
+            }
+        }
+        assert!(
+            plain.starts_with("feat/日本語ブランチ 🚀"),
+            "expected intact wide CJK/emoji text in CrosstermBackend stream, got {plain:?} (raw={raw:?})"
+        );
+        assert!(
+            !plain.contains("日 本"),
+            "unexpected space injected between wide graphemes: {plain:?}"
+        );
+        Ok(())
     }
 }

@@ -18,7 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// Width from which the panels sit in two columns.
 pub const TWO_COLUMNS: u16 = 100;
-const MARGIN: u16 = 2;
+const MARGIN: u16 = 1;
 const GAP: u16 = 4;
 const MARKER: usize = 2;
 const LABEL_MAX: usize = 12;
@@ -44,12 +44,12 @@ pub fn welcome_visible(state: &AppState) -> bool {
             .is_none_or(|sid| !state.sessions.is_running(sid))
 }
 
-/// Grounded empty-transcript welcome header inspired by Codex, `agy` CLI, and
-/// Claude Code: brand + version, active model + directory/branch, and concise
-/// prompt shortcuts without blank dead-space padding.
+/// Grounded empty-transcript welcome intro with a morphing plasma orb beside
+/// the wordmark, active model, directory/branch, and prompt shortcuts.
 pub fn welcome_lines(
     state: &AppState,
     version: &str,
+    now: f64,
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
@@ -63,59 +63,144 @@ pub fn welcome_lines(
         clip_line(Line::from(spans), width, theme)
     };
 
-    let mark = match theme.glyph_tier() {
-        crate::theme::GlyphTier::Blocks => "◈ ",
-        crate::theme::GlyphTier::Ascii => "> ",
-    };
-    let title = Line::from(vec![
-        Span::styled(
-            mark,
-            theme.style(TextRole::Running).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            "plasma",
-            theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(format!(" {version}"), theme.style(TextRole::Faint)),
-    ]);
+    let mut title_spans = crate::orb::wordmark(now, theme);
+    title_spans.push(Span::styled(
+        format!(" {}", clean_line(version)),
+        theme.style(TextRole::Faint),
+    ));
 
     let footer = state.footer();
-    let mut meta: Vec<Span<'static>> = vec![Span::raw("  ")];
-    if let Some(model) = &footer.model {
-        let model = model.split_once('/').map_or(model.as_str(), |(_, m)| m);
-        meta.push(Span::styled(one_line(model), theme.style(TextRole::Dim)));
-    } else {
-        meta.push(Span::styled("no model selected", theme.style(TextRole::Warning)));
-    }
-    if let Some(dir) = state.location.directory() {
-        let dir = short_dir(dir, usize::from(inner / 2).max(16), theme.overflow());
-        meta.push(Span::raw("   "));
-        meta.push(Span::styled(dir, theme.style(TextRole::Faint)));
-    }
-    if let Some(branch) = state.location.branch.as_deref() {
-        meta.push(Span::raw("  "));
-        meta.push(Span::styled(one_line(branch), theme.style(TextRole::Info)));
-    }
+    let meta_line = |room: u16| {
+        let room = usize::from(room);
+        let (model_text, model_role) = if let Some(model) = &footer.model {
+            let model = model.split_once('/').map_or(model.as_str(), |(_, m)| m);
+            (clean_line(model), TextRole::Dim)
+        } else {
+            ("no model selected".to_string(), TextRole::Warning)
+        };
+        let mut used = measure(&model_text);
+        let mut meta = vec![Span::styled(model_text, theme.style(model_role))];
+        if let Some(dir) = state.location.directory()
+            && let Some(avail) = room.checked_sub(used + 2)
+        {
+            let clean_dir = clean_line(dir);
+            let full = short_dir(&clean_dir, usize::MAX, theme.overflow());
+            let cap = (room / 2).max(14).min(avail);
+            let dir = if measure(&full) <= avail {
+                Some(full)
+            } else if avail >= 10 {
+                Some(short_dir(&clean_dir, cap, theme.overflow()))
+            } else {
+                None
+            };
+            if let Some(dir) = dir
+                && measure(&dir) <= avail
+            {
+                used += 2 + measure(&dir);
+                meta.push(Span::raw("  "));
+                meta.push(Span::styled(dir, theme.style(TextRole::Faint)));
+            }
+        }
+        if let Some(branch) = state.location.branch.as_deref() {
+            let branch = clean_line(branch);
+            if !branch.is_empty() && used + 2 + measure(&branch) <= room {
+                meta.push(Span::raw("  "));
+                meta.push(Span::styled(branch, theme.style(TextRole::Info)));
+            }
+        }
+        Line::from(meta)
+    };
 
-    let mut shortcuts = vec![
+    let fit_shortcuts = |items: Vec<String>, room: u16| {
+        let mut shortcuts = items;
+        while shortcuts.len() > 1 && measure(&shortcuts.join("   ")) > usize::from(room) {
+            shortcuts.pop();
+        }
+        Line::from(Span::styled(
+            shortcuts.join("   "),
+            theme.style(TextRole::Faint),
+        ))
+    };
+
+    let primary_shortcuts = vec![
         "/ commands".to_owned(),
         "@ files".to_owned(),
         "! shell".to_owned(),
     ];
+    let mut secondary_shortcuts = Vec::new();
     if let Some(chord) = chord_label(state, "session.list", "ctrl+s") {
-        shortcuts.push(format!("{chord} sessions"));
+        secondary_shortcuts.push(format!("{chord} sessions"));
     }
-    while shortcuts.len() > 1
-        && measure(&format!("  {}", shortcuts.join("   "))) > usize::from(inner)
-    {
-        shortcuts.pop();
+    if let Some(chord) = chord_label(state, "command.palette", "ctrl+p") {
+        secondary_shortcuts.push(format!("{chord} palette"));
     }
-    let hints = Line::from(Span::styled(
-        format!("  {}", shortcuts.join("   ")),
-        theme.style(TextRole::Faint),
-    ));
+    if let Some(chord) = chord_label(state, "help.show", "ctrl+g") {
+        secondary_shortcuts.push(format!("{chord} help"));
+    }
 
-    vec![indent(title), indent(Line::from(meta)), indent(hints)]
+    // Wide terminal: full 14x7 morphing plasma orb beside structured intro copy.
+    if inner >= 50 {
+        let orb = crate::orb::orb_lines(now, theme);
+        let gap = 3usize;
+        let info_room = inner.saturating_sub((crate::orb::ORB_WIDTH + gap) as u16);
+        let right: [Option<Line<'static>>; crate::orb::ORB_HEIGHT] = [
+            None,
+            Some(Line::from(title_spans)),
+            Some(meta_line(info_room)),
+            None,
+            Some(fit_shortcuts(primary_shortcuts, info_room)),
+            (!secondary_shortcuts.is_empty())
+                .then(|| fit_shortcuts(secondary_shortcuts, info_room)),
+            None,
+        ];
+        return orb
+            .into_iter()
+            .zip(right)
+            .map(|(art, info)| {
+                let mut spans = art.spans;
+                if let Some(info) = info {
+                    spans.push(Span::raw(" ".repeat(gap)));
+                    spans.extend(info.spans);
+                }
+                indent(Line::from(spans))
+            })
+            .collect();
+    }
+
+    // Medium terminal: compact 8x4 morphing plasma orb beside intro copy.
+    if inner >= 32 {
+        let orb = crate::orb::mini_orb_lines(now, theme);
+        let gap = 2usize;
+        let info_room = inner.saturating_sub((8 + gap) as u16);
+        let right = [
+            Some(Line::from(title_spans)),
+            Some(meta_line(info_room)),
+            Some(fit_shortcuts(primary_shortcuts, info_room)),
+            (!secondary_shortcuts.is_empty())
+                .then(|| fit_shortcuts(secondary_shortcuts, info_room)),
+        ];
+        return orb
+            .into_iter()
+            .zip(right)
+            .map(|(art, info)| {
+                let mut spans = art.spans;
+                if let Some(info) = info {
+                    spans.push(Span::raw(" ".repeat(gap)));
+                    spans.extend(info.spans);
+                }
+                indent(Line::from(spans))
+            })
+            .collect();
+    }
+
+    // Ultra-narrow terminal: animated inline plasma glyph + compact lines.
+    let mut head = vec![crate::orb::inline_mark(now, theme), Span::raw(" ")];
+    head.extend(title_spans);
+    vec![
+        indent(Line::from(head)),
+        indent(meta_line(inner)),
+        indent(fit_shortcuts(primary_shortcuts, inner)),
+    ]
 }
 
 /// The home in `height` rows: never more, so the composer keeps its place.
@@ -201,16 +286,19 @@ fn header(state: &AppState, version: &str, inner: u16, theme: Theme) -> Line<'st
                 "plasma",
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!(" {version}"), theme.style(TextRole::Faint)),
+            Span::styled(
+                format!(" {}", clean_line(version)),
+                theme.style(TextRole::Faint),
+            ),
         ],
         0,
     )];
     if let Some(model) = &footer.model {
         let model = model.split_once('/').map_or(model.as_str(), |(_, m)| m);
-        parts.push((span(one_line(model), TextRole::Dim), 0));
+        parts.push((span(clean_line(model), TextRole::Dim), 0));
     }
     if let Some(dir) = state.location.directory() {
-        let dir = short_dir(dir, usize::from(inner / 3).max(16), theme.overflow());
+        let dir = short_dir(&clean_line(dir), usize::from(inner / 3).max(16), theme.overflow());
         parts.push((span(dir, TextRole::Faint), 3));
     }
     let sep = "   ";
@@ -356,7 +444,7 @@ fn render(
         Kind::Task if block.id == PanelId::Now => "task ",
         _ => "",
     };
-    let whens: Vec<String> = rows.iter().map(|i| i.when.join(sep)).collect();
+    let whens: Vec<String> = rows.iter().map(|i| clean_line(&i.when.join(sep))).collect();
     let has_when = whens.iter().any(|w| !w.is_empty());
     let label_w = LABEL_MAX;
     let when_w = if has_when { 14 } else { 0 };
@@ -390,7 +478,7 @@ fn render(
         };
         let tag = tag(item);
         let name = fit(
-            &one_line(&item.name),
+            &clean_line(&item.name),
             name_w.saturating_sub(tag.len()),
             theme,
         );
@@ -422,7 +510,7 @@ fn render(
             };
             spans.push(Span::styled(sep, theme.style(TextRole::Faint)));
             spans.push(Span::styled(
-                pad(&fit(&one_line(&item.label), label_w, theme), label_w),
+                pad(&fit(&clean_line(&item.label), label_w, theme), label_w),
                 theme.style(role),
             ));
         }
@@ -494,6 +582,10 @@ fn fit(text: &str, width: usize, theme: Theme) -> String {
         out.push_str(mark);
     }
     out
+}
+
+fn clean_line(input: &str) -> String {
+    one_line(input).replace('\t', " ")
 }
 
 fn pad(text: &str, width: usize) -> String {

@@ -1,6 +1,6 @@
 use crate::layout::clip_line;
 use crate::overlays::marker;
-use crate::sanitise::{one_line, sanitise};
+use crate::sanitise::one_line;
 use crate::theme::{TextRole, Theme};
 use plasma_protocol::FormInfo;
 use plasma_tui_core::RowState;
@@ -22,7 +22,7 @@ pub fn lines(
             let mut spans = vec![
                 Span::styled(marker(selected, theme), theme.style(TextRole::Primary)),
                 Span::styled(
-                    sanitise(&row.title),
+                    one_line(&row.title).replace('\t', " "),
                     theme
                         .style(if selected {
                             TextRole::Primary
@@ -47,7 +47,7 @@ pub fn lines(
             }
             if let Some(detail) = &row.detail {
                 spans.push(Span::styled(
-                    format!("  {}", one_line(detail)),
+                    format!("  {}", one_line(detail).replace('\t', " ")),
                     theme.style(TextRole::Faint),
                 ));
             }
@@ -79,7 +79,11 @@ pub fn origin(form: &FormInfo, theme: Theme) -> Line<'static> {
         None => session.to_string(),
     };
     Line::from(Span::styled(
-        format!("{} question from {}", theme.arrow(), one_line(&who)),
+        format!(
+            "{} question from {}",
+            theme.arrow(),
+            one_line(&who).replace('\t', " ")
+        ),
         theme.style(TextRole::Faint),
     ))
 }

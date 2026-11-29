@@ -385,6 +385,11 @@ impl Emitter<'_> {
                 } else {
                     sanitise(&text)
                 };
+                let clean = if clean.contains('\t') {
+                    clean.replace('\t', " ")
+                } else {
+                    clean
+                };
                 self.inline.push(Span::styled(clean, style));
             }
             Event::SoftBreak => {
@@ -652,7 +657,7 @@ impl Emitter<'_> {
             Tag::Strikethrough => self.modifiers.insert(Modifier::CROSSED_OUT),
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                 self.modifiers.insert(Modifier::UNDERLINED);
-                self.link = Some((sanitise(&dest_url), self.inline.len()));
+                self.link = Some((sanitise(&dest_url).replace('\t', " "), self.inline.len()));
             }
             Tag::HtmlBlock
             | Tag::FootnoteDefinition(_)
@@ -730,17 +735,21 @@ impl Emitter<'_> {
                         self.push_gap();
                         return;
                     }
-                    let lines = self.highlighter.highlight(
-                        crate::highlight::Code {
-                            block: self.block,
-                            fence: self.code_start,
-                            language: language.as_deref(),
-                            text: &code,
-                        },
-                        block_width.saturating_sub(2),
-                        self.theme,
-                        self.highlight && closed,
-                    );
+                    let lines = if code.is_empty() {
+                        Vec::new()
+                    } else {
+                        self.highlighter.highlight(
+                            crate::highlight::Code {
+                                block: self.block,
+                                fence: self.code_start,
+                                language: language.as_deref(),
+                                text: &code,
+                            },
+                            block_width.saturating_sub(2),
+                            self.theme,
+                            self.highlight && closed,
+                        )
+                    };
                     let lines = self.wrap_fixed_block(panel(
                         lines,
                         language.as_deref(),
@@ -880,6 +889,11 @@ impl Emitter<'_> {
         if text.is_empty() {
             return;
         }
+        let text: Cow<'_, str> = if self.table.is_none() && text.contains('\t') {
+            Cow::Owned(text.replace('\t', " "))
+        } else {
+            Cow::Borrowed(text)
+        };
         let role = if self.strong > 0 {
             TextRole::ProseStrong
         } else {
@@ -892,10 +906,10 @@ impl Emitter<'_> {
             && last.style == style
             && !link::marked(&last.content)
         {
-            last.content.to_mut().push_str(text);
+            last.content.to_mut().push_str(&text);
             return;
         }
-        self.inline.push(Span::styled(text.to_string(), style));
+        self.inline.push(Span::styled(text.into_owned(), style));
     }
 
     /// Make a link's text clickable where the terminal allows it, and show
@@ -1069,9 +1083,6 @@ impl Emitter<'_> {
                 (header, cells)
             })
             .collect();
-        let multiline_body = rendered_rows
-            .iter()
-            .any(|(header, cells)| !header && cells.iter().any(|c| c.len() > 1));
         let side_pad = " ".repeat(pad);
         let mut lines: Vec<Line<'static>> = Vec::new();
         lines.push(border_line(tl, tm, tr));
@@ -1112,9 +1123,7 @@ impl Emitter<'_> {
                 }
                 lines.push(clip_line(Line::from(spans), block_width, self.theme));
             }
-            if index + 1 < rendered_rows.len()
-                && ((*header && index + 1 == table.header_rows) || (!*header && multiline_body))
-            {
+            if index + 1 < rendered_rows.len() && *header && index + 1 == table.header_rows {
                 lines.push(border_line(ml, mm, mr));
             }
         }
@@ -1183,12 +1192,15 @@ fn panel(
 ) -> Vec<Line<'static>> {
     let Some(color) = theme.style(TextRole::InlineCode).bg else {
         let bar = Span::styled(format!("{} ", theme.pipe()), theme.style(TextRole::Faint));
+        if lines.is_empty() {
+            return vec![clip_line(Line::from(bar), width, theme)];
+        }
         return lines
             .into_iter()
             .map(|line| {
                 let mut spans = vec![bar.clone()];
                 spans.extend(line.spans);
-                Line::from(spans)
+                clip_line(Line::from(spans), width, theme)
             })
             .collect();
     };
@@ -1198,13 +1210,30 @@ fn panel(
         .max(usize::from(width.min(PROSE_WIDTH)).saturating_sub(2))
         .min(total.saturating_sub(2));
     let row = |spans: Vec<Span<'static>>| {
-        let used: usize = spans
+        let clipped = if inner == 0 {
+            Vec::new()
+        } else if spans
+            .iter()
+            .map(|span| measure(span.content.as_ref()))
+            .sum::<usize>()
+            > inner
+        {
+            clip_line(
+                Line::from(spans),
+                u16::try_from(inner).unwrap_or(u16::MAX),
+                theme,
+            )
+            .spans
+        } else {
+            spans
+        };
+        let used: usize = clipped
             .iter()
             .map(|span| measure(span.content.as_ref()))
             .sum();
         let mut out = vec![Span::styled(" ", Style::default().bg(color))];
         out.extend(
-            spans
+            clipped
                 .into_iter()
                 .map(|span| Span::styled(span.content, span.style.bg(color))),
         );
@@ -1212,21 +1241,26 @@ fn panel(
             " ".repeat(inner.saturating_sub(used) + 1),
             Style::default().bg(color),
         ));
-        Line::from(out)
+        clip_line(Line::from(out), width, theme)
     };
     let label = language
-        .map(|language| sanitise(language.split_whitespace().next().unwrap_or_default()))
-        .filter(|language| !language.is_empty());
-    let top = match label {
-        Some(label) => row(vec![
-            Span::raw(" ".repeat(inner.saturating_sub(measure(&label)))),
+        .map(|language| {
+            sanitise(language.split_whitespace().next().unwrap_or_default()).replace('\t', " ")
+        })
+        .filter(|language| !language.is_empty() && inner > 0);
+    let mut out = Vec::with_capacity(lines.len() + usize::from(label.is_some()));
+    if let Some(label) = label {
+        let pad = inner.saturating_sub(measure(&label));
+        out.push(row(vec![
+            Span::raw(" ".repeat(pad)),
             Span::styled(label, theme.style(TextRole::Faint)),
-        ]),
-        None => row(Vec::new()),
-    };
-    let mut out = vec![top];
-    out.extend(lines.into_iter().map(|line| row(line.spans)));
-    out.push(row(Vec::new()));
+        ]));
+    }
+    if lines.is_empty() {
+        out.push(row(Vec::new()));
+    } else {
+        out.extend(lines.into_iter().map(|line| row(line.spans)));
+    }
     out
 }
 
@@ -1265,8 +1299,8 @@ fn hanging(
         .collect()
 }
 
-/// A top-level heading, centred between rules that span the prose column.
-/// A title too long for one line is wrapped, centred, and underlined by a rule.
+/// A top-level heading, left-aligned on the prose rail with a trailing rule.
+/// A title too long for one line wraps left-aligned and ends with a rule.
 fn heading(spans: Vec<Span<'static>>, heavy: bool, width: u16, theme: Theme) -> Vec<Line<'static>> {
     let rule = |cells: usize| {
         let cells = u16::try_from(cells).unwrap_or(u16::MAX);
@@ -1282,24 +1316,14 @@ fn heading(spans: Vec<Span<'static>>, heavy: bool, width: u16, theme: Theme) -> 
         .iter()
         .map(|span| measure(span.content.as_ref()))
         .sum();
-    if title + 8 <= total {
-        let side = total - title - 2;
-        let mut line = vec![rule(side / 2), Span::raw(" ")];
-        line.extend(spans);
+    if title + 4 <= total {
+        let tail = total - title - 1;
+        let mut line = spans;
         line.push(Span::raw(" "));
-        line.push(rule(side - side / 2));
+        line.push(rule(tail));
         return vec![Line::from(line)];
     }
-    let mut lines: Vec<Line<'static>> = wrap_spans(&spans, width)
-        .into_iter()
-        .map(|line| {
-            let mut centred = vec![Span::raw(
-                " ".repeat(total.saturating_sub(measured(&line)) / 2),
-            )];
-            centred.extend(line.spans);
-            Line::from(centred)
-        })
-        .collect();
+    let mut lines = wrap_spans(&spans, width);
     lines.push(Line::from(rule(total)));
     lines
 }

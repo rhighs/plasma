@@ -19,6 +19,13 @@ pub(crate) use session::{fetch_active, select_session, switch_model};
 
 /// Apply one message and return the work the I/O edge must perform.
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
+    if state
+        .home_return_rev
+        .is_some_and(|rev| rev != state.composer.revision())
+    {
+        state.home_return = None;
+        state.home_return_rev = None;
+    }
     let mut effects = reduce(state, msg);
     effects.retain(|effect| {
         let (pending, session_id, generation) = match effect {
@@ -234,6 +241,10 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::HomeClear => {
             state.home_sel = None;
             state.home_on = false;
+            state.home_return_rev = None;
+            if let Some(session_id) = state.home_return.take() {
+                return session::select_session(state, &session_id);
+            }
             Vec::new()
         }
         Msg::ActionCompleted => Vec::new(),

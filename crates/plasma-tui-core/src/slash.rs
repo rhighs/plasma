@@ -53,6 +53,8 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     let (name, arguments) = slash_command(&draft)
         .map(|(name, arguments)| (name.to_string(), arguments.trim().to_string()))?;
     let target = command_target(state, &name)?;
+    state.home_return = None;
+    state.home_return_rev = None;
     if let CommandTarget::Builtin(spec) = target {
         if spec.name == "connect" && !arguments.is_empty() {
             // An API key never enters the prompt history.
@@ -164,6 +166,8 @@ fn session(state: &mut AppState, name: &str) -> Option<String> {
 
 pub(crate) fn leave_session(state: &mut AppState) {
     state.home_on = false;
+    state.home_return = None;
+    state.home_return_rev = None;
     state.retry_notice = None;
     if state.active_session.take().is_some() {
         state.composer.deselect();

@@ -233,6 +233,30 @@ impl Assistant {
             _ => None,
         })
     }
+
+    pub(crate) fn settle_open_tools(&mut self, completed: f64, error: &StructuredError) -> bool {
+        let mut changed = false;
+        for part in &mut self.content {
+            let AssistantPart::Tool(tool) = part else {
+                continue;
+            };
+            if !matches!(tool.status, ToolStatus::Streaming | ToolStatus::Running) {
+                continue;
+            }
+            if matches!(tool.input, ToolInput::Streaming(_)) {
+                tool.input = ToolInput::Ready(serde_json::Value::Object(serde_json::Map::new()));
+            }
+            tool.status = ToolStatus::Error;
+            if tool.error.is_none() {
+                tool.error = Some(error.clone());
+            }
+            if tool.completed.is_none() {
+                tool.completed = Some(completed);
+            }
+            changed = true;
+        }
+        changed
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1505,6 +1529,34 @@ impl Transcript {
             assistant.retry = None;
             message.revision = revision;
             session.invalidate_cache();
+        }
+    }
+
+    /// Settle any open streaming or running tools when a step fails or an
+    /// execution terminates without individual `session.tool.failed` events.
+    pub fn settle_open_tools(
+        &mut self,
+        session_id: &str,
+        completed: f64,
+        error: &StructuredError,
+    ) {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        let revision = self.next_revision.saturating_add(1);
+        let mut changed = false;
+        for message in &mut session.messages {
+            let MessageKind::Assistant(assistant) = &mut message.kind else {
+                continue;
+            };
+            if assistant.settle_open_tools(completed, error) {
+                message.revision = revision;
+                changed = true;
+            }
+        }
+        if changed {
+            session.invalidate_cache();
+            self.bump();
         }
     }
 

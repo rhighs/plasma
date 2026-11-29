@@ -1,6 +1,6 @@
 //! Grapheme-safe wrapping: every line fits, no grapheme splits, code never wraps.
 
-use plasma_tui::layout::{blank, clip_line, expand_tabs, measure, measured, wrap_text};
+use plasma_tui::layout::{blank, clip_line, expand_tabs, measure, measured, shorten, wrap_text};
 use plasma_tui::sanitise::{is_clean, sanitise};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use ratatui::style::Style;
@@ -105,4 +105,32 @@ fn measure_counts_the_cells_of_the_sanitised_text() {
         ]);
         assert_eq!(blank(&line), measured(&line) == 0, "{src:?}");
     }
+}
+
+#[test]
+fn shorten_bounds_single_long_component_and_zero_room() {
+    let cases = [
+        "/",
+        "/日本語ディレクトリ名テストテストテストテストテスト",
+        "/a_very_long_directory_component_exceeding_32_columns",
+        "/tmp/\x1b[31mred\x1b[0m/dir\tname\nline",
+    ];
+    for dir in cases {
+        for room in [0usize, 1, 2, 3, 5, 20, 32, 40] {
+            let out = shorten(dir, room);
+            assert!(
+                measure(&out) <= room,
+                "dir={dir:?} room={room} out={out:?} width={}",
+                measure(&out)
+            );
+            assert!(is_clean(&out), "dir={dir:?} room={room} out={out:?}");
+            assert!(!out.contains('\n'), "dir={dir:?} room={room} out={out:?}");
+            assert!(!out.contains('\t'), "dir={dir:?} room={room} out={out:?}");
+        }
+    }
+    assert_eq!(shorten("/tmp/abc", 0), "");
+    assert_eq!(
+        shorten("/日本語ディレクトリ名テストテストテストテストテスト", 20),
+        "日本語ディレクトリ…"
+    );
 }

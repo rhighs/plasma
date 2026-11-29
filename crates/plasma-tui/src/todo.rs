@@ -7,14 +7,14 @@
 
 use crate::layout::{clip_line, measure};
 use crate::sanitise::one_line;
-use crate::theme::{GlyphTier, TextRole, Theme};
+use crate::theme::{TextRole, Theme};
 use plasma_tui_core::{AppState, TodoItem, TodoStatus};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 const MAX_VISIBLE: usize = 5;
 
-pub fn lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
+pub fn lines(state: &AppState, now: f64, width: u16, theme: Theme) -> Vec<Line<'static>> {
     let items = state.active_todos();
     if width < 8 || items.is_empty() {
         return Vec::new();
@@ -68,7 +68,7 @@ pub fn lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
     let window = visible_window(items);
     let hidden = items.len().saturating_sub(window.len());
     for item in &items[window] {
-        out.push(item_line(item, show_owners, width, theme));
+        out.push(item_line(item, show_owners, now, width, theme));
     }
     if hidden > 0 {
         out.push(clip_line(
@@ -99,22 +99,11 @@ fn visible_window(items: &[TodoItem]) -> std::ops::Range<usize> {
     start..(start + MAX_VISIBLE)
 }
 
-fn item_line(item: &TodoItem, show_owners: bool, width: u16, theme: Theme) -> Line<'static> {
-    let blocks = theme.glyph_tier() == GlyphTier::Blocks;
+fn item_line(item: &TodoItem, show_owners: bool, now: f64, width: u16, theme: Theme) -> Line<'static> {
     let (glyph, glyph_role, title_role, bold) = match item.status {
         TodoStatus::Done => (theme.check(), TextRole::Done, TextRole::Faint, false),
-        TodoStatus::InProgress => (
-            if blocks { "▸" } else { ">" },
-            TextRole::Running,
-            TextRole::Primary,
-            true,
-        ),
-        TodoStatus::Pending => (
-            if blocks { "○" } else { "o" },
-            TextRole::Faint,
-            TextRole::Dim,
-            false,
-        ),
+        TodoStatus::InProgress => (theme.spinner(now), TextRole::Running, TextRole::Primary, true),
+        TodoStatus::Pending => (theme.pending_circle(), TextRole::Faint, TextRole::Dim, false),
         TodoStatus::Skipped => (theme.range(), TextRole::Faint, TextRole::Faint, false),
         TodoStatus::Failed => (theme.cross(), TextRole::Failed, TextRole::Failed, false),
     };
@@ -130,14 +119,15 @@ fn item_line(item: &TodoItem, show_owners: bool, width: u16, theme: Theme) -> Li
         format!("   {glyph} "),
         theme.style(glyph_role),
     )];
+    let clean = |input: &str| one_line(input).replace('\t', " ");
     if show_owners && usize::from(width) >= 40 {
         let title_col = usize::from(width).saturating_sub(5 + 2 + OWNER_COL).max(8);
-        let title = crate::layout::fit_end(&one_line(&item.title), title_col, theme.overflow());
+        let title = crate::layout::fit_end(&clean(&item.title), title_col, theme.overflow());
         let used = measure(&title);
         spans.push(Span::styled(title, title_style));
         if let Some(owner) = owner {
             let tag = crate::layout::fit_end(
-                &format!("@{}", one_line(owner)),
+                &format!("@{}", clean(owner)),
                 OWNER_COL,
                 theme.overflow(),
             );
@@ -146,10 +136,10 @@ fn item_line(item: &TodoItem, show_owners: bool, width: u16, theme: Theme) -> Li
             spans.push(Span::styled(tag, theme.style(TextRole::AgentName)));
         }
     } else {
-        let owner_tag = owner.map(|o| format!("  @{}", one_line(o)));
+        let owner_tag = owner.map(|o| format!("  @{}", clean(o)));
         let owner_w = owner_tag.as_deref().map_or(0, measure);
         let title_room = usize::from(width).saturating_sub(5 + owner_w).max(4);
-        let title = crate::layout::fit_end(&one_line(&item.title), title_room, theme.overflow());
+        let title = crate::layout::fit_end(&clean(&item.title), title_room, theme.overflow());
         spans.push(Span::styled(title, title_style));
         if let Some(tag) = owner_tag {
             spans.push(Span::styled(tag, theme.style(TextRole::AgentName)));

@@ -397,6 +397,10 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     // shows its page at once, and a child's parent may not be known yet.
     let mut scope = state.transcript_scope();
     state.stop_ask = None;
+    state.home_on = false;
+    state.home_sel = None;
+    state.home_return = None;
+    state.home_return_rev = None;
     state.active_session = Some(session_id.to_string());
     state.composer.select_session(session_id);
     scope.extend(state.transcript_scope());

@@ -136,27 +136,46 @@ pub fn selectable(screen: &Screen, prompt: &Prompt, area: Rect) -> Map {
         u16::try_from(screen.pending.len()).unwrap_or(0),
     );
     let mut map = Map::default();
-    let top = view.tail.y + u16::from(screen.breadcrumb.is_some()).min(view.tail.height);
-    let height = view.tail.bottom().saturating_sub(top);
-    let start = screen.tail.len().saturating_sub(usize::from(height));
-    for (index, line) in screen.tail[start..].iter().enumerate() {
-        let row = top + u16::try_from(index).unwrap_or(u16::MAX);
-        let from = lead(line).min(area.width);
-        let cells = Cells {
-            region: TAIL,
-            from,
-            to: area.width,
-            used: u16::try_from(line.width())
+    let breadcrumb_height = u16::from(screen.breadcrumb.is_some()).min(view.tail.height);
+    let top = (view.tail.y - area.y) + breadcrumb_height;
+    if view.tail.height > breadcrumb_height {
+        let avail = view.tail.height - breadcrumb_height;
+        let todo_rows = if screen.todos.is_empty() || avail <= 2 {
+            0
+        } else {
+            u16::try_from(screen.todos.len())
                 .unwrap_or(u16::MAX)
-                .min(area.width),
+                .min(avail.saturating_sub(1))
         };
-        map.set(row, cells, None);
+        let todo_gap = u16::from(todo_rows > 0 && avail > todo_rows + 1);
+        let tail_h = avail - todo_rows - todo_gap;
+        if tail_h > 0 {
+            let limit = usize::from(tail_h);
+            let rows = if screen.tail_from_top {
+                &screen.tail[..screen.tail.len().min(limit)]
+            } else {
+                &screen.tail[screen.tail.len().saturating_sub(limit)..]
+            };
+            for (index, line) in rows.iter().enumerate() {
+                let row = top + u16::try_from(index).unwrap_or(u16::MAX);
+                let from = lead(line).min(area.width);
+                let cells = Cells {
+                    region: TAIL,
+                    from,
+                    to: area.width,
+                    used: u16::try_from(line.width())
+                        .unwrap_or(u16::MAX)
+                        .min(area.width),
+                };
+                map.set(row, cells, None);
+            }
+        }
     }
     let shown = screen.prompt.len().min(usize::from(view.prompt.height));
     let first = screen.prompt.len() - shown;
     let inner_end = area.width.saturating_sub(COMPOSER_INSET / 2);
     for index in 0..shown {
-        let row = view.prompt.y + u16::try_from(index).unwrap_or(u16::MAX);
+        let row = (view.prompt.y - area.y) + u16::try_from(index).unwrap_or(u16::MAX);
         let (used, gap) = match prompt {
             Prompt::Chrome => continue,
             Prompt::Text => (
@@ -187,7 +206,7 @@ pub fn selectable(screen: &Screen, prompt: &Prompt, area: Rect) -> Map {
         let popup = u16::try_from(screen.popup.len())
             .unwrap_or(1)
             .min(area.height.saturating_sub(2).max(1));
-        let y = view.rule.y.saturating_sub(popup).max(area.y);
+        let y = view.rule.y.saturating_sub(popup).max(area.y) - area.y;
         for row in y..y + popup {
             map.clear(row);
         }

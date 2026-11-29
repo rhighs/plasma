@@ -101,7 +101,7 @@ fn the_viewport_is_bounded_and_its_stack_never_overlaps() {
     let v = viewport_layout(area, 1, 3, true, 2);
     assert_eq!(v.status, Rect::new(0, 23, 80, 1));
     assert_eq!(v.agents, Rect::new(0, 21, 80, 2));
-    assert_eq!(v.tail, Rect::new(0, 0, 80, 11));
+    assert_eq!(v.tail, Rect::new(0, 0, 80, 12));
     assert_eq!(v.request.bottom() + 1, v.live.top());
     let stack = [
         v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.agents, v.status,
@@ -553,12 +553,11 @@ fn the_thinking_strip_has_a_blank_row_after_transcript_and_requests() -> Test {
             .ok_or("live")?;
         assert!(rows[live - 1].is_empty(), "{rows:#?}");
         if screen.request.is_empty() {
-            assert!(rows[live - 2].is_empty(), "{rows:#?}");
-            assert_eq!(rows[live - 3], "transcript row 29");
+            assert_eq!(rows[live - 2], "transcript row 29");
         } else {
             assert_eq!(rows[live - 2], "permission requested");
-            assert!(rows[live - 3].is_empty() && rows[live - 4].is_empty());
-            assert_eq!(rows[live - 5], "transcript row 29");
+            assert!(rows[live - 3].is_empty());
+            assert_eq!(rows[live - 4], "transcript row 29");
         }
     }
     Ok(())
@@ -654,4 +653,529 @@ fn durations_and_counts_carry_instead_of_showing_sixty_or_a_thousand() {
     assert_eq!(layout::duration(59_600.0), "1m00s");
     assert_eq!(layout::compact(999_950), "1M");
     assert_eq!(layout::compact(999_949), "999.9k");
+}
+
+#[test]
+fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Test {
+    use plasma_protocol::TaskStatus;
+    use plasma_tui::agents::{AgentPanel, AgentRow};
+
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let t = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut state = common::ready();
+        state.sessions.set_status("ses_1", SessionStatus::Running);
+        state
+            .activity
+            .insert("ses_1".into(), "scanning transcript rails".into());
+
+        let panel = AgentPanel {
+            agents: vec![
+                AgentRow {
+                    name: "lead".into(),
+                    resumed: false,
+                    title: String::new(),
+                    status: TaskStatus::Running,
+                    started: Some(1_000.0),
+                    completed: None,
+                    input: Some(12_000),
+                    output: Some(3_000),
+                    activity: Some("reviewing".into()),
+                    session_id: Some("ses_1".into()),
+                    task_id: None,
+                    branch: String::new(),
+                    current: true,
+                },
+                AgentRow {
+                    name: "explore".into(),
+                    resumed: false,
+                    title: "audit rails".into(),
+                    status: TaskStatus::Running,
+                    started: Some(1_500.0),
+                    completed: None,
+                    input: Some(4_000),
+                    output: Some(900),
+                    activity: Some("grep".into()),
+                    session_id: Some("ses_child".into()),
+                    task_id: Some("tsk_1".into()),
+                    branch: "└─ ".into(),
+                    current: false,
+                },
+            ],
+        };
+
+        for width in [40u16, 160u16] {
+            let work = agents::working(&state, 2_000.0, "esc", width, t).ok_or("working line")?;
+            let work_text = text(&work);
+            assert!(
+                measure(&work_text) <= usize::from(width),
+                "w={width} working overflow: {work_text:?}"
+            );
+            assert!(
+                work_text.starts_with(&format!(" {} ", agents::spinner(2_000.0, t))),
+                "w={width} working spinner at col 1 and text at col 3: {work_text:?}"
+            );
+
+            let unfocused = agents::panel_lines(&panel, None, None, 2_000.0, width, t);
+            let unfocused_rows: Vec<String> = unfocused.iter().map(text).collect();
+            for row in &unfocused_rows {
+                assert!(
+                    measure(row) <= usize::from(width),
+                    "w={width} unfocused row overflow: {row:?}"
+                );
+            }
+            assert!(
+                unfocused_rows[0].starts_with(&format!("{} ", t.arrow())),
+                "w={width} current marker at col 0: {:?}",
+                unfocused_rows[0]
+            );
+            assert!(
+                unfocused_rows[2].contains("select"),
+                "w={width} unfocused panel keeps select hint: {:?}",
+                unfocused_rows[2]
+            );
+
+            let focused = agents::panel_lines(&panel, Some(1), None, 2_000.0, width, t);
+            let focused_rows: Vec<String> = focused.iter().map(text).collect();
+            for row in &focused_rows {
+                assert!(
+                    measure(row) <= usize::from(width),
+                    "w={width} focused row overflow: {row:?}"
+                );
+            }
+            assert!(
+                focused_rows[1].starts_with(&format!("{} ", t.bullet())),
+                "w={width} focused marker at col 0: {:?}",
+                focused_rows[1]
+            );
+            assert!(
+                focused_rows[2].contains("esc back") && focused_rows[2].contains("enter open"),
+                "w={width} focused panel keeps navigation hints: {:?}",
+                focused_rows[2]
+            );
+        }
+
+        // 12 agents (hidden = 4) focused at narrow widths 39 and 40 keeps all hints intact,
+        // and tabbed fields never emit raw '\t' into rendered spans.
+        let many = AgentPanel {
+            agents: (0..12)
+                .map(|i| AgentRow {
+                    name: format!("agent\t{i}"),
+                    resumed: false,
+                    title: format!("task\t{i}"),
+                    status: TaskStatus::Running,
+                    started: Some(1_000.0 + f64::from(i)),
+                    completed: None,
+                    input: Some(1_000),
+                    output: Some(500),
+                    activity: Some("grep\tsrc".into()),
+                    session_id: Some(format!("ses_{i}")),
+                    task_id: Some(format!("tsk_{i}")),
+                    branch: if i == 0 {
+                        String::new()
+                    } else {
+                        "└─\t".into()
+                    },
+                    current: i == 0,
+                })
+                .collect(),
+        };
+        let mut tabbed_state = common::ready();
+        tabbed_state.sessions.set_status("ses_1", SessionStatus::Running);
+        tabbed_state
+            .activity
+            .insert("ses_1".into(), "scanning\trail\tinputs".into());
+        for width in [39u16, 40u16] {
+            let work = agents::working(&tabbed_state, 2_000.0, "esc", width, t)
+                .ok_or("tabbed working")?;
+            let work_text = text(&work);
+            assert!(
+                measure(&work_text) <= usize::from(width),
+                "w={width} tabbed working overflow: {work_text:?}"
+            );
+            assert!(
+                !work_text.contains('\t'),
+                "w={width} working leaked raw tab: {work_text:?}"
+            );
+
+            let focused = agents::panel_lines(&many, Some(1), None, 2_000.0, width, t);
+            let rows: Vec<String> = focused.iter().map(text).collect();
+            for row in &rows {
+                assert!(
+                    measure(row) <= usize::from(width),
+                    "w={width} 12-agent row overflow: {row:?}"
+                );
+                assert!(
+                    !row.contains('\t'),
+                    "w={width} 12-agent row leaked raw tab: {row:?}"
+                );
+            }
+            let summary = rows
+                .iter()
+                .find(|r| r.contains("esc back"))
+                .ok_or("summary hint line missing esc back")?;
+            let move_hint = format!("{}{} move", t.up(), t.down());
+            for expected in ["+4 more", move_hint.as_str(), "enter open", "esc back"] {
+                assert!(
+                    summary.contains(expected),
+                    "w={width} {glyphs:?} missing {expected:?} in {summary:?}"
+                );
+            }
+        }
+    }
+
+    // Multi-line + tab inputs in working strip and agent panel preserve word separation.
+    let t = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut nl_state = common::ready();
+    nl_state.sessions.set_status("ses_1", SessionStatus::Running);
+    nl_state
+        .activity
+        .insert("ses_1".into(), "checking\nauth\r\nlogic\tnow".into());
+    let work = agents::working(&nl_state, 2_000.0, "esc", 100, t).ok_or("nl working")?;
+    let work_text = text(&work);
+    assert!(
+        work_text.contains("checking auth logic now"),
+        "working strip joined words across newline/tab: {work_text:?}"
+    );
+    assert!(!work_text.contains('\t') && !work_text.contains('\n'));
+
+    let nl_panel = AgentPanel {
+        agents: vec![AgentRow {
+            name: "worker\none\ttwo".into(),
+            resumed: false,
+            title: "audit\ncode\tbase".into(),
+            status: TaskStatus::Running,
+            started: Some(1_000.0),
+            completed: None,
+            input: Some(1_000),
+            output: Some(500),
+            activity: Some("grep\npattern\tsrc".into()),
+            session_id: Some("ses_nl".into()),
+            task_id: Some("tsk_nl".into()),
+            branch: String::new(),
+            current: false,
+        }],
+    };
+    let nl_rows: Vec<String> = agents::panel_lines(&nl_panel, None, None, 2_000.0, 120, t)
+        .iter()
+        .map(text)
+        .collect();
+    assert!(
+        nl_rows[0].contains("worker one two"),
+        "agent name joined words: {:?}",
+        nl_rows[0]
+    );
+    assert!(
+        nl_rows[0].contains("audit code base"),
+        "agent title joined words: {:?}",
+        nl_rows[0]
+    );
+    assert!(
+        nl_rows[0].contains("grep pattern src"),
+        "agent activity joined words: {:?}",
+        nl_rows[0]
+    );
+    assert!(!nl_rows[0].contains('\t') && !nl_rows[0].contains('\n'));
+    Ok(())
+}
+
+#[test]
+fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user_shells() -> Test {
+    use plasma_protocol::{AssistantPart, MessageTime, ToolContent, ToolState};
+    use plasma_tui::transcript::{self, Renderer};
+    use serde_json::json;
+
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let t = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut state = common::ready();
+        let edit_part = AssistantPart::Tool {
+            id: "edit_1".into(),
+            name: "edit".into(),
+            executed: Some(true),
+            state: ToolState::Completed {
+                input: json!({"path": "src/lib.rs"}),
+                content: vec![ToolContent::Text { text: "ok".into() }],
+                metadata: Some(json!({
+                    "files": [{
+                        "file": "src/lib.rs",
+                        "status": "modified",
+                        "additions": 1,
+                        "deletions": 1,
+                        "patch": "@@ -1,1 +1,1 @@\n-before();\n+after();\n"
+                    }]
+                })),
+            },
+            time: MessageTime {
+                created: 1_500.0,
+                completed: Some(1_550.0),
+            },
+        };
+        let failed_shell = common::tool_with_facts(
+            "fail_1",
+            "shell",
+            json!({"command": "false"}),
+            false,
+            "failed output\nExit code: 2",
+            json!({"exit": 2}),
+        );
+        common::load(
+            &mut state,
+            vec![common::assistant(
+                "a1",
+                1_000.0,
+                2_000.0,
+                vec![
+                    common::tool_completed("q1", "read", json!({"path": "a.rs"}), "body", 1_000.0, 1_010.0),
+                    common::tool_completed("q2", "grep", json!({"pattern": "foo"}), "a.rs:1", 1_010.0, 1_020.0),
+                    common::tool_completed("q3", "glob", json!({"pattern": "*.rs"}), "a.rs", 1_020.0, 1_030.0),
+                    common::tool_completed("q4", "list", json!({"path": "src"}), "src/lib.rs", 1_030.0, 1_040.0),
+                    common::tool_completed("q5", "web_search", json!({"query": "rust"}), "hit", 1_040.0, 1_050.0),
+                    common::tool_completed("q6", "web_fetch", json!({"url": "https://x.test"}), "page", 1_050.0, 1_060.0),
+                    common::tool_completed("q7", "shell", json!({"command": "pwd"}), "/tmp", 1_060.0, 1_070.0),
+                    common::tool_completed("q8", "mcp__docs__get", json!({"id": "1"}), "doc", 1_070.0, 1_080.0),
+                    common::tool_completed("shell_user", "shell", json!({"command": "echo hi"}), "user stdout", 1_200.0, 1_250.0),
+                    edit_part,
+                    failed_shell,
+                ],
+            )],
+        );
+
+        let blocks = state.blocks();
+        let mut renderer = Renderer::new(t);
+        renderer.set_compact(true);
+        renderer.set_clickable(false);
+        let plan = renderer.plan(&blocks, &[], false, 2_500.0, 80);
+        let tail = transcript::tail_lines(&plan);
+        let tail_text: Vec<String> = tail.iter().map(text).collect();
+
+        // No grouped chevron summary in inline mode, and first 5 quiet calls stack with zero blanks.
+        assert!(!tail_text.iter().any(|l| l.contains(t.chevron(false))), "{tail_text:#?}");
+        for i in 0..5 {
+            assert!(!tail_text[i].is_empty(), "row {i} must stack tightly: {tail_text:#?}");
+        }
+        assert!(tail_text.iter().any(|l| l.contains("user stdout")), "{tail_text:#?}");
+        assert!(tail_text.iter().any(|l| l.contains("- before();")), "{tail_text:#?}");
+        assert!(tail_text.iter().any(|l| l.contains("+ after();")), "{tail_text:#?}");
+        assert!(tail_text.iter().any(|l| l.contains("exit 2")), "{tail_text:#?}");
+
+        // Viewport::Inline draw remains bounded.
+        let screen = Screen {
+            tail,
+            prompt: vec![Line::from(" > ")],
+            ..Screen::default()
+        };
+        let drawn = draw_viewport(&screen, 80, inline_height(24), Viewport::Inline(inline_height(24)), t)?;
+        for row in &drawn {
+            assert!(measure(row) <= 80, "{glyphs:?} inline overflow: {row:?}");
+        }
+
+        // Ctrl+O (`set_expand_all(true)`) expands uncommitted inline tail calls.
+        let mut open_renderer = Renderer::new(t);
+        open_renderer.set_compact(true);
+        open_renderer.set_clickable(false);
+        open_renderer.set_expand_all(true);
+        let open_plan = open_renderer.plan(&blocks, &[], false, 2_500.0, 80);
+        let open_text: Vec<String> = transcript::tail_lines(&open_plan).iter().map(text).collect();
+        assert!(open_text.iter().any(|l| l.contains("a.rs:1")), "{open_text:#?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn working_strip_spinner_and_shimmer_sweep_plasma_hues_and_stay_bold_mono_without_color() -> Test {
+    use plasma_tui_core::{Msg, update};
+    use ratatui::style::Modifier;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let epoch_now = 1_795_800_000_000.0_f64;
+
+    // 1. Color tiers (TrueColor dark/light, Ansi256, Ansi16 dark/light) × Blocks/Ascii:
+    //    real Unix epoch ms must sweep spinner & shimmer hues without quantizing to 0.
+    for (color, light) in [
+        (ColorTier::TrueColor, false),
+        (ColorTier::TrueColor, true),
+        (ColorTier::Ansi256, false),
+        (ColorTier::Ansi16, false),
+        (ColorTier::Ansi16, true),
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let t = Theme::new(color, glyphs).with_light_background(light);
+            let mut state = common::ready();
+            state.sessions.set_status("ses_1", SessionStatus::Running);
+            state
+                .activity
+                .insert("ses_1".into(), "scanning transcript rails".into());
+
+            let mut spinner_colors = Vec::new();
+            for delta in [0.0, 935.0, 1_870.0] {
+                let now = epoch_now + delta;
+                let line = agents::working(&state, now, "esc", 100, t)
+                    .ok_or("expected working line")?;
+                let spinner_span = &line.spans[0];
+                assert_eq!(spinner_span.content.as_ref(), format!(" {} ", t.spinner(now)));
+                let spin_fg = spinner_span.style.fg.ok_or("spinner must carry fg color")?;
+                assert_eq!(spinner_span.style.bg, None);
+                spinner_colors.push(spin_fg);
+            }
+            assert_ne!(
+                spinner_colors[0], spinner_colors[1],
+                "{color:?} light={light} {glyphs:?} spinner froze at epoch: {spinner_colors:?}"
+            );
+            assert_ne!(
+                spinner_colors[1], spinner_colors[2],
+                "{color:?} light={light} {glyphs:?} spinner froze at epoch: {spinner_colors:?}"
+            );
+            assert_ne!(
+                spinner_colors[0], spinner_colors[2],
+                "{color:?} light={light} {glyphs:?} spinner froze at epoch: {spinner_colors:?}"
+            );
+
+            let mut lead_colors = Vec::new();
+            for delta in [0.0, 1_815.0] {
+                let now = epoch_now + delta;
+                let line = agents::working(&state, now, "esc", 100, t)
+                    .ok_or("expected working line")?;
+                let bold_spans: Vec<_> = line
+                    .spans
+                    .iter()
+                    .skip(1)
+                    .filter(|s| s.style.add_modifier.contains(Modifier::BOLD))
+                    .collect();
+                assert!(!bold_spans.is_empty(), "{color:?} {glyphs:?}: {:?}", line.spans);
+                for s in &bold_spans {
+                    assert!(s.style.fg.is_some(), "bold shimmer span missing fg: {s:?}");
+                    assert_eq!(s.style.bg, None);
+                }
+                lead_colors.push(bold_spans[0].style.fg);
+            }
+            assert_ne!(
+                lead_colors[0], lead_colors[1],
+                "{color:?} light={light} {glyphs:?} shimmer froze at epoch: {lead_colors:?}"
+            );
+        }
+    }
+
+    // 2. Mono & NO_COLOR: bold emphasis preserved, zero fg/bg color emitted, lead advances.
+    let no_color_env: BTreeMap<String, String> = [
+        ("NO_COLOR".to_string(), "1".to_string()),
+        ("COLORTERM".to_string(), "truecolor".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let detected_no_color = Theme::detect(|k| no_color_env.get(k).cloned());
+    assert_eq!(detected_no_color.color_tier(), ColorTier::Mono);
+
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        for t in [
+            Theme::new(ColorTier::Mono, glyphs),
+            Theme::new(detected_no_color.color_tier(), glyphs),
+        ] {
+            let mut state = common::ready();
+            state.sessions.set_status("ses_1", SessionStatus::Running);
+            state
+                .activity
+                .insert("ses_1".into(), "scanning transcript rails".into());
+
+            let bold_positions = |now: f64| -> Result<Vec<usize>, Box<dyn std::error::Error>> {
+                let line = agents::working(&state, now, "esc", 100, t)
+                    .ok_or("expected mono working line")?;
+                for span in &line.spans {
+                    assert_eq!(span.style.fg, None, "mono leaks fg: {span:?}");
+                    assert_eq!(span.style.bg, None, "mono leaks bg: {span:?}");
+                }
+                assert!(
+                    line.spans[0].style.add_modifier.contains(Modifier::BOLD),
+                    "mono spinner must be bold: {:?}",
+                    line.spans[0]
+                );
+                let mut offset = 0usize;
+                let mut bold = Vec::new();
+                for span in line.spans.iter().skip(1) {
+                    if span.style.add_modifier.contains(Modifier::BOLD) {
+                        bold.push(offset);
+                    }
+                    offset += span.content.chars().count();
+                }
+                assert!(!bold.is_empty(), "mono shimmer must bold lead spans");
+                Ok(bold)
+            };
+            let pos_a = bold_positions(epoch_now)?;
+            let pos_b = bold_positions(epoch_now + 110.0)?;
+            assert_ne!(pos_a, pos_b, "mono shimmer band did not advance");
+        }
+    }
+
+    // 3. Waiting (`retry_notice`) uses TextRole::Waiting instead of plasma shimmer.
+    let mut waiting_state = common::ready();
+    update(
+        &mut waiting_state,
+        Msg::Event(Box::new(common::event(
+            "retry",
+            "session.status",
+            epoch_now,
+            json!({
+                "sessionID": "ses_1",
+                "status": {
+                    "type": "retry",
+                    "attempt": 1,
+                    "of": 3,
+                    "message": "rate limited",
+                    "wait": 2000
+                }
+            }),
+        ))),
+    );
+    let tc = theme();
+    let waiting_line = agents::working(&waiting_state, epoch_now + 100.0, "esc", 100, tc)
+        .ok_or("expected waiting line")?;
+    assert_eq!(waiting_line.spans[0].style, tc.style(TextRole::Waiting));
+    assert_eq!(waiting_line.spans[1].style, tc.style(TextRole::Waiting));
+    Ok(())
+}
+
+#[test]
+fn tail_from_top_preserves_orb_top_and_wordmark_on_short_viewport() -> Test {
+    let mut state = common::ready();
+    state.home_on = false;
+    let welcome = plasma_tui::home::welcome_lines(
+        &state,
+        "0.1.0",
+        1_790_000_000_000.0,
+        80,
+        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks),
+    );
+    assert_eq!(welcome.len(), 7);
+    let expected_row0 = text(&welcome[0]);
+    let expected_row1 = text(&welcome[1]);
+    assert!(
+        expected_row1.contains("plasma 0.1.0"),
+        "expected wordmark on row 1: {expected_row1:?}"
+    );
+
+    // A short 80x9 terminal leaves only 5 tail rows (< 7 welcome rows).
+    let mut term = Terminal::with_options(
+        TestBackend::new(80, 9),
+        TerminalOptions {
+            viewport: Viewport::Fullscreen,
+        },
+    )?;
+    let screen = Screen {
+        tail: welcome,
+        tail_from_top: true,
+        prompt: vec![Line::from("")],
+        status: Line::from(""),
+        ..Screen::default()
+    };
+    term.draw(|frame| render_screen(frame, &screen, theme()))?;
+    let buf = term.backend().buffer();
+    let row = |y: u16| -> String {
+        (0..80u16)
+            .map(|x| buf[(x, y)].symbol())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+    assert_eq!(row(0), expected_row0.trim_end());
+    assert_eq!(row(1), expected_row1.trim_end());
+    Ok(())
 }

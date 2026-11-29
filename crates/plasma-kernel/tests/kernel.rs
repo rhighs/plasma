@@ -5614,3 +5614,163 @@ async fn memory_mutations_require_question_approval_even_under_yolo_and_persist(
     assert_eq!(store.read("conventions")?.as_deref(), Some("# Use rg"));
     Ok(())
 }
+
+#[tokio::test]
+async fn streaming_tool_call_emits_part_delta_before_step_finishes() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![Script {
+        head: SSE_HEAD,
+        chunks: vec![chunk(json!({
+            "choices": [{
+                "index": 0,
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_1",
+                        "type": "function",
+                        "function": { "name": "read", "arguments": "{\"path\":" }
+                    }]
+                }
+            }]
+        }))],
+        hang: true,
+    }])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "read file").await?;
+
+    let Signal::Live { data: start, .. } = until(&mut rx, kind::PART_DELTA).await? else {
+        return Err("expected live ToolStart PART_DELTA".into());
+    };
+    assert_eq!(start["part_id"], "tool_input:call_1");
+    assert_eq!(start["id"], "call_1");
+    assert_eq!(start["name"], "read");
+
+    let Signal::Live { data: args, .. } = until(&mut rx, kind::PART_DELTA).await? else {
+        return Err("expected live ToolArgs PART_DELTA".into());
+    };
+    assert_eq!(args["part_id"], "tool_input:call_1");
+    assert_eq!(args["id"], "call_1");
+    assert_eq!(args["delta"], "{\"path\":");
+
+    assert!(k.interrupt(&sid));
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_and_failed_streaming_tool_calls_persist_as_error() -> Test {
+    // Case A: End::Cancelled mid-Delta::ToolStart persists status = "error", output = "interrupted".
+    {
+        let e = env()?;
+        let (url, _) = serve(vec![Script {
+            head: SSE_HEAD,
+            chunks: vec![chunk(json!({
+                "choices": [{
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "c_cancel",
+                            "type": "function",
+                            "function": { "name": "read", "arguments": "{\"path\":" }
+                        }]
+                    }
+                }]
+            }))],
+            hang: true,
+        }])
+        .await?;
+        let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+        k.prompt(&sid, "r1", "read file").await?;
+        until(&mut rx, kind::PART_DELTA).await?;
+        assert!(k.interrupt(&sid));
+        until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+        let parts = tool_parts(&k, &sid).await?;
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        assert_eq!(parts[0]["call_id"], "c_cancel");
+        assert_eq!(parts[0]["status"], "error");
+        assert_eq!(parts[0]["output"], "interrupted");
+        assert_eq!(parts[0]["metadata"]["cancelled"], true);
+        k.shutdown().await;
+    }
+
+    // Case B: End::Failed mid-Delta::ToolStart persists status = "error", never "pending".
+    {
+        let e = env()?;
+        let (url, _) = serve(vec![Script {
+            head: SSE_HEAD,
+            chunks: vec![
+                chunk(json!({
+                    "choices": [{
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": "c_fail",
+                                "type": "function",
+                                "function": { "name": "read", "arguments": "{\"path\":" }
+                            }]
+                        }
+                    }]
+                })),
+                chunk(json!({
+                    "error": {
+                        "message": "bad",
+                        "type": "invalid_request_error",
+                        "code": "400"
+                    }
+                })),
+            ],
+            hang: false,
+        }])
+        .await?;
+        let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+        k.prompt(&sid, "r1", "read file").await?;
+        let fin = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+        assert_eq!(fin.data["reason"], "failed");
+        let parts = tool_parts(&k, &sid).await?;
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        assert_eq!(parts[0]["call_id"], "c_fail");
+        assert_eq!(parts[0]["status"], "error");
+        assert_eq!(parts[0]["output"], "provider rejected the request");
+        k.shutdown().await;
+    }
+
+    // Case C: Multi-batch tool execution cancel settles both batch 1 and unexecuted batch 2.
+    {
+        let e = env()?;
+        let (url, _) = serve(vec![calls(&[
+            ("c1", "shell", json!({ "command": "sleep 30" })),
+            ("c2", "shell", json!({ "command": "echo after" })),
+        ])])
+        .await?;
+        let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+        let sid = session(&k, &e).await?;
+        let mut rx = k.subscribe();
+        k.prompt(&sid, "r1", "run two shells").await?;
+        eventually(Duration::from_secs(10), || async {
+            tool_parts(&k, &sid)
+                .await
+                .is_ok_and(|parts| parts.iter().any(|p| p["call_id"] == "c1" && p["status"] == "running"))
+        })
+        .await?;
+        assert!(k.interrupt(&sid));
+        until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+        let parts = tool_parts(&k, &sid).await?;
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        for id in ["c1", "c2"] {
+            let p = parts
+                .iter()
+                .find(|p| p["call_id"] == id)
+                .ok_or_else(|| format!("missing {id}: {parts:?}"))?;
+            assert_eq!(p["status"], "error", "{p:?}");
+            assert_eq!(p["output"], "interrupted", "{p:?}");
+            assert_eq!(p["metadata"]["cancelled"], true, "{p:?}");
+        }
+        k.shutdown().await;
+    }
+
+    Ok(())
+}

@@ -11,15 +11,15 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | Role (`TextRole`) | Truecolor | 16-colour | Used for |
 |---|---|---|---|
 | `Primary`, `User` | terminal foreground | terminal foreground | Body text. Drawn in the terminal's own foreground in every tier, so it reads on a light or a dark background |
-| `ProseStrong` | `#9cc7d7` | light cyan | Bold Markdown prose in an answer, bold in every tier, so mono keeps the emphasis without colour. Inline code inside it keeps its own role. `#265d72` on a light background |
-| `Prompt` | `#ff8f2e` | light red | The user's own prompt in the transcript, bold. `#a64400` on a light background |
+| `ProseStrong` | `#a6d8e8` | light cyan | Bold Markdown prose in an answer, bold in every tier, so mono keeps the emphasis without colour. Inline code inside it keeps its own role. `#265d72` on a light background |
+| `Prompt` | `#ff9436` | light red | The user's own prompt in the transcript, bold. `#a64400` on a light background |
 | `Code` | terminal foreground | terminal foreground | Code outside a highlighted fence. Inside a fence the highlighter's plain text also uses the terminal foreground; only keywords, strings and other accent scopes keep a colour |
-| `Dim` | `#8b909c` | gray | Secondary text; reasoning (dim italic) |
-| `Faint` | `#6b7280` | gray | Separators, key hints, help descriptions, paths. At least 3:1 on `#1e1e1e`, black and white |
-| `Running`, `BarFill` | `#e9a13b` | yellow | Work in progress; filled bar cells |
+| `Dim` | `#8f95a3` | gray | Secondary text; reasoning (dim italic) |
+| `Faint` | `#6d7482` | gray | Separators, key hints, help descriptions, paths. At least 3:1 on `#1e1e1e`, black and white |
+| `Running`, `BarFill` | `#f0a842` | yellow | Work in progress; filled bar cells |
 | `Waiting` | `#7aa7ff` | light blue | Waiting for input or a timer; a stream that is connecting |
-| `Done` | `#6fd39a` | light green | Completed |
-| `Failed` | `#ef6f6b` | light red | Failed; context at 80 % or more |
+| `Done` | `#5fd79a` | light green | Completed |
+| `Failed` | `#f26d6d` | light red | Failed; context at 80 % or more |
 | `Queued` | `#8b909c` | gray | Queued, ready or cancelled rows |
 | `Blocked` | `#d98c5f` | magenta | A row that cannot start until something else finishes |
 | `BarTrack` | `#5c6370` | dark gray | Empty bar cells (decoration only) |
@@ -32,12 +32,16 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | `MatchCurrent` | terminal foreground | terminal foreground | The hit the `/search` view is on; reversed, bold and underlined in every tier |
 | `ComposerCommand` | `#7aa7ff` | light blue | A recognized slash command in the draft; bold in mono |
 | `ComposerPaste` | `#a6adbb` | gray | A collapsed paste in the draft, `[Pasted text #1 +42 lines]`; italic in every tier |
-| `ModeOn` | `#6fd39a` | light green | A mode that is on in a completion or settings row; bold in mono |
+| `ModeOn` | `#5fd79a` | light green | A mode that is on in a completion or settings row; bold in mono |
 | `ModeValue` | `#a6adbb` | gray | The current value of a mode that is not a switch, such as the effort |
 | `FormSelected` | `#7aa7ff` | light blue | The highlighted or picked choice and its marker, in forms, the palette and completion popups |
 | `Injection` | `#c084fc` | magenta | The strip of text plasma injected, and a skill's `skill(name)` strip; `#7e22ce` on a light background, bold in mono |
+| `PlasmaPurple` | `#a855f7` | light magenta | Ionized plasma purple for the morphing intro orb and live activity shimmer (`#6b21a8` on light) |
+| `PlasmaGreen` | `#34e89e` | light green | Auroral plasma green for the morphing intro orb and live activity shimmer (`#047857` on light) |
+| `PlasmaOrange` | `#ff7b29` | light red | Incandescent plasma orange for the morphing intro orb and live activity shimmer (`#c2410c` on light) |
+| `PlasmaCore` | `#ffe29a` | light yellow | White-gold hot plasma core highlight (`#92400e` on light) |
 
-The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).
+`Theme::plasma_color` blends smoothly across `PlasmaPurple`, `PlasmaGreen`, `PlasmaOrange`, and `PlasmaCore` in `truecolor` and `256` (mapping to discrete roles in `16` and `None` in `mono`/`NO_COLOR`). The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).
 
 ## Colour tier
 
@@ -70,7 +74,7 @@ The command-line outputs (`plasma doctor`, `sessions`, `trace`) follow the same 
 
 `GlyphTier::detect`: `PLASMA_GLYPHS=ascii` or `PLASMA_GLYPHS=blocks` wins. Otherwise `TERM=dumb`, `TERM=linux`, a `vt100`-style `TERM`, or a locale that is not UTF-8 gives `ascii`. The locale is the first non-empty of `LC_ALL`, `LC_CTYPE` and `LANG`, so `C` and `POSIX` give `ascii` and `C.UTF-8` gives `blocks`. Everything else, including an unset locale, gives `blocks`.
 
-Assistant text wraps at 80 columns; code blocks and tables use the full width. `#` and `##` headings sit centred between rules, `> [!NOTE]` and `> **Note**` quotes draw as callout boxes (Note, Tip, Important, Warning, Caution), inline code sits on a background (none in mono), and task lists draw `☐`/`☑` (`[ ]`/`[x]` in `ascii`).
+Assistant text and fenced code blocks wrap up to 120 columns (`PROSE_WIDTH`), while tables use the available width. `#` and `##` headings left-align on the prose rail with a trailing rule, `> [!NOTE]` and `> **Note**` quotes draw as callout boxes (Note, Tip, Important, Warning, Caution), inline code sits on a background (none in mono), and task lists draw `☐`/`☑` (`[ ]`/`[x]` in `ascii`).
 
 Links are clickable OSC 8 hyperlinks, with the host shown beside the text so a link never hides where it goes. `PLASMA_HYPERLINKS=on` or `off` wins; under tmux, an unset `PLASMA_HYPERLINKS` turns links on when tmux's client features include `hyperlinks`; otherwise Terminal.app, tmux, screen, `TERM=dumb` and `TERM=linux` show the full URL instead.
 
@@ -84,7 +88,7 @@ Links are clickable OSC 8 hyperlinks, with the host shown beside the text so a l
 
 `light_background` decides once at startup. `PLASMA_BACKGROUND=light` or `dark` wins; otherwise the background index of `COLORFGBG` (`fg;bg`, set by rxvt, Konsole and some iTerm2 profiles) is light when it is `7` or `15`. Without either the background counts as dark: the client does not query the terminal for its colour.
 
-On a light background every state and feedback role (`Running`, `Waiting`, `Done`, `Failed`, `Warning`, `FeedbackWarning`, `FeedbackError`, `Blocked`, `Attention`, `Info`, `Thinking`, `Prompt`, `ProseStrong`, `Dim`, the diff roles) takes a darker value with at least 4.5:1 on white (`TextRole::light_rgb`), and the empty bar track a light grey. The 16-colour tier swaps each bright colour for its normal one and gray for dark gray. Code fences use the `InspiredGitHub` palette instead of `base16-ocean.dark`.
+On a light background every state, feedback, and plasma emission role (`Running`, `Waiting`, `Done`, `Failed`, `Warning`, `FeedbackWarning`, `FeedbackError`, `Blocked`, `Attention`, `Info`, `Thinking`, `Prompt`, `ProseStrong`, `Dim`, `PlasmaPurple`, `PlasmaGreen`, `PlasmaOrange`, `PlasmaCore`, the diff roles) takes a darker value with at least 4.5:1 on white (`TextRole::light_rgb`), and the empty bar track a light grey. The 16-colour tier swaps each bright colour for its normal one and gray for dark gray. Code fences use the `InspiredGitHub` palette instead of `base16-ocean.dark`.
 
 ## Deferred
 

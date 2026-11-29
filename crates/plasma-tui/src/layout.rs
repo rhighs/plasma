@@ -5,7 +5,7 @@
 //! so a CJK character or an emoji cluster never splits across lines, and a code
 //! line is clipped with an overflow marker instead of wrapped.
 
-use crate::sanitise::{is_clean, sanitise};
+use crate::sanitise::{is_clean, one_line, sanitise};
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::goal::{GoalFooter, GoalState};
 use ratatui::layout::Rect;
@@ -30,7 +30,7 @@ pub const AGENT_ROWS: u16 = 10;
 pub const COMPOSER_INSET: u16 = 4;
 /// Blank rows between the transcript and the zone above the composer, given
 /// up before the transcript's last row.
-pub const TAIL_GAP: u16 = 2;
+pub const TAIL_GAP: u16 = 1;
 
 pub fn inline_height(total: u16) -> u16 {
     let preferred = (total / 3).clamp(MIN_VIEWPORT, MAX_VIEWPORT);
@@ -512,7 +512,16 @@ impl Segment {
     }
 }
 
-fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segment> {
+/// Build the full status line, before width fitting.
+pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
+    status_segments_for_width(input, false, "…")
+}
+
+fn status_segments_for_width(
+    input: &StatusInput<'_>,
+    narrow: bool,
+    overflow: &str,
+) -> Vec<Segment> {
     let mut segments = Vec::new();
     if let Some(model) = input.model {
         let (name, effort) = model
@@ -525,7 +534,7 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
         };
         segments.push(Segment::plain(
             SegmentKind::Model,
-            sanitise(name),
+            one_line(name).replace('\t', " "),
             TextRole::Primary,
         ));
         if let Some(effort) = effort.filter(|effort| !effort.is_empty()) {
@@ -540,7 +549,7 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
             };
             segments.push(Segment::plain(
                 SegmentKind::Reasoning,
-                sanitise(effort),
+                one_line(effort).replace('\t', " "),
                 role,
             ));
         }
@@ -585,12 +594,12 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
     }
     if let Some(directory) = input.directory {
         let place = match input.branch {
-            Some(branch) => format!("{} {branch}", shorten(directory, 32)),
-            None => shorten(directory, 40),
+            Some(branch) => format!("{} {branch}", shorten_with(directory, 32, overflow)),
+            None => shorten_with(directory, 40, overflow),
         };
         segments.push(Segment::plain(
             SegmentKind::Place,
-            sanitise(&place),
+            one_line(&place).replace('\t', " "),
             TextRole::Faint,
         ));
     }
@@ -663,7 +672,7 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
 /// Fit the status segments to the width without wrapping.
 pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec<Segment> {
     let narrow = width < NARROW_WIDTH;
-    let mut segments = status_segments_for_width(input, narrow);
+    let mut segments = status_segments_for_width(input, narrow, theme.overflow());
     if narrow {
         segments.retain(|segment| {
             segment.kind.is_primary() || matches!(segment.kind, SegmentKind::Context)
@@ -788,16 +797,31 @@ pub fn compact(value: u64) -> String {
 
 /// Shorten a directory for the status line, keeping the last components.
 pub fn shorten(directory: &str, room: usize) -> String {
-    if measure(directory) <= room {
-        return directory.to_string();
+    shorten_with(directory, room, "…")
+}
+
+fn shorten_with(directory: &str, room: usize, overflow: &str) -> String {
+    let clean = crate::sanitise::one_line(directory).replace('\t', " ");
+    if measure(&clean) <= room {
+        return clean;
     }
-    let parts: Vec<&str> = directory
+    if room == 0 {
+        return String::new();
+    }
+    let parts: Vec<&str> = clean
         .split('/')
         .filter(|part| !part.is_empty())
         .collect();
     let mut best = parts
         .last()
         .map_or_else(String::new, |part| (*part).to_string());
+    if measure(&best) > room {
+        return if room < measure(overflow) {
+            String::new()
+        } else {
+            fit_end(&best, room, overflow)
+        };
+    }
     for part in parts.iter().rev().skip(1) {
         let candidate = format!("{part}/{best}");
         if measure(&candidate) > room {

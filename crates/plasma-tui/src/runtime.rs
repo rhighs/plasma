@@ -50,6 +50,8 @@ const DRAW_GAP: Duration = Duration::from_millis(16);
 /// The tick while nothing moves on screen. It only advances the clock and
 /// notices a stop signal, well inside the signal thread's grace period.
 const IDLE_TICK: Duration = Duration::from_millis(250);
+/// The frame cadence (~15 FPS) for the morphing plasma orb on the welcome intro.
+const WELCOME_TICK: Duration = Duration::from_millis(66);
 /// How long the composer cursor stays shown, then hidden, while idle.
 const BLINK: Duration = Duration::from_millis(530);
 /// Rows one wheel notch scrolls the transcript.
@@ -82,6 +84,8 @@ fn is_interactive_input(input: &Input) -> bool {
 pub struct Screen {
     pub breadcrumb: Option<Line<'static>>,
     pub tail: Vec<Line<'static>>,
+    /// Anchor `tail` at the top row (for welcome orb / `/home`) instead of the bottom.
+    pub tail_from_top: bool,
     pub todos: Vec<Line<'static>>,
     pub request: Vec<Line<'static>>,
     pub popup: Vec<Line<'static>>,
@@ -201,7 +205,9 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
         stop_ask: state.stop_ask.is_some(),
         home: !overlay && state.home_navigates(),
         home_selected: state.home_selected().is_some(),
-        home_shown: state.home_visible() && state.composer.draft().is_empty(),
+        home_shown: state.home_visible()
+            && state.composer.draft().is_empty()
+            && state.composer.mode() != plasma_tui_core::Mode::Shell,
     }
 }
 
@@ -299,7 +305,12 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
                 view.tail.width,
                 tail_h,
             );
-            frame.render_widget(Paragraph::new(tail_rows(&screen.tail, tail.height)), tail);
+            let rows = if screen.tail_from_top {
+                head_rows(&screen.tail, tail.height)
+            } else {
+                tail_rows(&screen.tail, tail.height)
+            };
+            frame.render_widget(Paragraph::new(rows), tail);
         }
         if todo_rows > 0 {
             let todos = Rect::new(
@@ -777,6 +788,7 @@ impl Runtime {
             .or(config.terminal.screen)
             .unwrap_or_default();
         let theme = themed(theme, &settings);
+        ratatui::crossterm::style::force_color_output(theme.color_tier() != ColorTier::Mono);
         let terminal = TerminalSession::start_with(
             config.terminal.kitty_keyboard.unwrap_or(true),
             config.terminal.title.unwrap_or(false),
@@ -880,10 +892,17 @@ impl Runtime {
     pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
         terminal::record_tmux_session(self.state.active_session());
         let mut next_tick = tokio::time::Instant::now() + TICK;
+        let mut next_welcome = tokio::time::Instant::now() + WELCOME_TICK;
+        let mut was_animating = false;
         self.spawn_effects();
         let result = loop {
             // A stream message only marks the screen dirty; the next input or
             // tick draws it, so a burst of deltas costs one frame.
+            let animate_welcome = self.focused && crate::home::welcome_visible(&self.state);
+            if animate_welcome && !was_animating {
+                next_welcome = tokio::time::Instant::now() + WELCOME_TICK;
+            }
+            was_animating = animate_welcome;
             let (frame, ticked) = tokio::select! {
                 biased;
                 Some(input) = self.inputs.recv() => {
@@ -933,6 +952,13 @@ impl Runtime {
                     (draw_wait(self.drawn.elapsed()).is_zero(), None)
                 }
                 () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
+                () = tokio::time::sleep_until(next_welcome), if animate_welcome => {
+                    let effects = self.reduce(Msg::Tick { now: now_ms() });
+                    self.effects.extend(effects);
+                    self.dirty = true;
+                    next_welcome = tokio::time::Instant::now() + WELCOME_TICK;
+                    (true, None)
+                }
                 () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
                     self.caret = (!self.caret.0, tokio::time::Instant::now());
                     self.dirty = true;
@@ -1143,6 +1169,8 @@ impl Runtime {
         self.view.agent_focus = None;
         self.state.home_sel = None;
         self.state.home_on = false;
+        self.state.home_return = None;
+        self.state.home_return_rev = None;
         self.state.composer.paste(&text);
         self.view.popup_dismissed = false;
         self.refresh_popup();
@@ -1176,7 +1204,11 @@ impl Runtime {
             Action::Quit => self.quit = true,
             Action::Interrupt => self.send(Msg::Interrupt),
             Action::ClearDraft => {
-                self.state.composer.clear_draft();
+                if !self.state.composer.draft().is_empty()
+                    || self.state.composer.mode() == plasma_tui_core::Mode::Shell
+                {
+                    self.state.composer.clear_draft();
+                }
                 self.view.popup = None;
                 self.view.popup_dismissed = false;
                 self.dirty = true;
@@ -1253,6 +1285,10 @@ impl Runtime {
                 self.dirty = true;
             }
             Action::ToggleShell => {
+                self.state.home_sel = None;
+                self.state.home_on = false;
+                self.state.home_return = None;
+                self.state.home_return_rev = None;
                 self.state.composer.editor_mut().toggle_shell();
                 self.dirty = true;
             }
@@ -1311,24 +1347,24 @@ impl Runtime {
             Action::Down => self.move_row(1),
             Action::ScrollUp => self.scroll(-1),
             Action::ScrollDown => self.scroll(1),
-            Action::Left => self.edit(|editor| editor.move_left()),
-            Action::Right => self.edit(|editor| editor.move_right()),
-            Action::Home => self.edit(|editor| editor.move_home()),
+            Action::Left => self.edit_if_nonempty(|editor| editor.move_left()),
+            Action::Right => self.edit_if_nonempty(|editor| editor.move_right()),
+            Action::Home => self.edit_if_nonempty(|editor| editor.move_home()),
             Action::End => {
-                self.edit(|editor| editor.move_end());
+                self.edit_if_nonempty(|editor| editor.move_end());
                 if !self.state.scroll.following() {
                     self.send(Msg::FollowTranscript);
                 }
             }
-            Action::SelectLeft => self.edit(|editor| editor.select_left()),
-            Action::SelectRight => self.edit(|editor| editor.select_right()),
-            Action::SelectUp => self.edit(|editor| editor.select_up()),
-            Action::SelectDown => self.edit(|editor| editor.select_down()),
-            Action::SelectHome => self.edit(|editor| editor.select_home()),
-            Action::SelectEnd => self.edit(|editor| editor.select_end()),
-            Action::SelectAll => self.edit(|editor| editor.select_all()),
+            Action::SelectLeft => self.edit_if_nonempty(|editor| editor.select_left()),
+            Action::SelectRight => self.edit_if_nonempty(|editor| editor.select_right()),
+            Action::SelectUp => self.edit_if_nonempty(|editor| editor.select_up()),
+            Action::SelectDown => self.edit_if_nonempty(|editor| editor.select_down()),
+            Action::SelectHome => self.edit_if_nonempty(|editor| editor.select_home()),
+            Action::SelectEnd => self.edit_if_nonempty(|editor| editor.select_end()),
+            Action::SelectAll => self.edit_if_nonempty(|editor| editor.select_all()),
             Action::DeleteBackward => self.delete_backward(),
-            Action::DeleteForward => self.edit(|editor| editor.delete_forward()),
+            Action::DeleteForward => self.edit_if_nonempty(|editor| editor.delete_forward()),
             Action::Insert(value) => self.insert(value),
             Action::PopupAccept => {
                 let popup = self.view.popup.take();
@@ -1451,17 +1487,46 @@ impl Runtime {
             }
             Action::Sideways(delta) => self.send(Msg::OverlaySideways { delta }),
             Action::OverlayScope => self.send(Msg::SessionsScope),
-            Action::HistoryPrevious => self.edit(|editor| editor.history_previous()),
-            Action::HistoryNext => self.edit(|editor| editor.history_next()),
+            Action::HistoryPrevious => self.edit_with_history(|editor| editor.history_previous()),
+            Action::HistoryNext => self.edit_with_history(|editor| editor.history_next()),
         }
     }
 
     fn edit(&mut self, apply: impl FnOnce(&mut plasma_tui_core::Editor)) {
+        let was_empty = self.state.composer.draft().is_empty();
         apply(self.state.composer.editor_mut());
+        if was_empty && !self.state.composer.draft().is_empty() {
+            self.state.home_sel = None;
+            self.state.home_on = false;
+            self.state.home_return = None;
+            self.state.home_return_rev = None;
+        }
         self.view.agent_focus = None;
         self.view.popup_dismissed = false;
         self.refresh_popup();
         self.dirty = true;
+    }
+
+    fn edit_if_nonempty(&mut self, apply: impl FnOnce(&mut plasma_tui_core::Editor)) {
+        if self.state.composer.draft().is_empty() {
+            if self.view.agent_focus.take().is_some() {
+                self.dirty = true;
+            }
+            return;
+        }
+        self.edit(apply);
+    }
+
+    fn edit_with_history(&mut self, apply: impl FnOnce(&mut plasma_tui_core::Editor)) {
+        if self.state.composer.draft().is_empty()
+            && self.state.composer.editor().history().is_empty()
+        {
+            if self.view.agent_focus.take().is_some() {
+                self.dirty = true;
+            }
+            return;
+        }
+        self.edit(apply);
     }
 
     fn insert(&mut self, value: char) {
@@ -1483,6 +1548,8 @@ impl Runtime {
         }
         self.state.home_sel = None;
         self.state.home_on = false;
+        self.state.home_return = None;
+        self.state.home_return_rev = None;
         self.edit(|editor| editor.insert_char(value));
     }
 
@@ -1499,7 +1566,7 @@ impl Runtime {
             self.filter_pop();
             return;
         }
-        self.edit(|editor| editor.delete_backward());
+        self.edit_if_nonempty(|editor| editor.delete_backward());
     }
 
     fn filter_push(&mut self, value: char) {
@@ -1555,9 +1622,9 @@ impl Runtime {
         {
             Some(agents::window(&panel, None, self.view.agent_scroll).start)
         } else if delta < 0 {
-            return self.edit(|editor| editor.move_up_or_history());
+            return self.edit_with_history(|editor| editor.move_up_or_history());
         } else {
-            return self.edit(|editor| editor.move_down_or_history());
+            return self.edit_with_history(|editor| editor.move_down_or_history());
         };
         self.view.focus_agent(&panel, focus);
         self.dirty = true;
@@ -2107,6 +2174,7 @@ impl Runtime {
         if theme != self.theme {
             self.theme = theme;
             self.renderer.set_theme(theme);
+            ratatui::crossterm::style::force_color_output(theme.color_tier() != ColorTier::Mono);
         }
         if let Some(thinking) = settings.thinking {
             self.reasoning_default = thinking;
@@ -2204,15 +2272,18 @@ impl Runtime {
         screen.tail = tail.lines;
         if self.state.home_visible() {
             screen.tail = self.home_tail(&screen, area);
+            screen.tail_from_top = true;
         } else if screen.tail.is_empty() && crate::home::welcome_visible(&self.state) {
             screen.tail = crate::home::welcome_lines(
                 &self.state,
                 wiring::VERSION
                     .split_once('+')
                     .map_or(wiring::VERSION, |(v, _)| v),
+                now_ms(),
                 area.width,
                 self.theme,
             );
+            screen.tail_from_top = true;
         }
         if !self.state.scroll.following() {
             screen.rule = Some(layout::latest_rule(
@@ -2263,6 +2334,7 @@ impl Runtime {
         let active = self.state.active_session().map(str::to_string);
         let now = self.state.connection.now();
         if self.history_view {
+            self.terminal.clear_top()?;
             let height = layout::inline_height(size.height);
             self.page_rows = usize::from(height.saturating_sub(1));
             let tail = fullscreen_tail(
@@ -2327,6 +2399,7 @@ impl Runtime {
             }
             rows.extend(page.rows);
             if !rows.is_empty() {
+                self.terminal.clear_top()?;
                 self.terminal.insert(&rows)?;
                 self.note_output(true, self.focused);
             }
@@ -2344,6 +2417,7 @@ impl Runtime {
         );
         if !plan.commit.is_empty() {
             let rows = transcript::commit_lines(&plan);
+            self.terminal.clear_top()?;
             self.terminal.insert(&rows)?;
             self.note_output(true, self.focused);
             self.renderer.mark_committed(&plan.commit_ids());
@@ -2354,28 +2428,39 @@ impl Runtime {
 
         let panel = agents::panel(&self.state);
         let mut tail_lines = transcript::tail_lines(&plan);
+        let mut painted_top = false;
+        let mut tail_from_top = false;
         if tail_lines.is_empty() && crate::home::welcome_visible(&self.state) {
             let welcome = crate::home::welcome_lines(
                 &self.state,
                 wiring::VERSION
                     .split_once('+')
                     .map_or(wiring::VERSION, |(v, _)| v),
+                now_ms(),
                 width,
                 self.theme,
             );
             let above = size.height.saturating_sub(inline);
-            if self.emitted.is_none()
+            if !welcome.is_empty()
+                && self.emitted.is_none()
                 && plan.commit.is_empty()
                 && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
             {
                 self.terminal.paint_top(&welcome, size)?;
+                painted_top = true;
             } else {
                 tail_lines = welcome;
+                tail_from_top = true;
             }
         }
+        if !painted_top {
+            self.terminal.clear_top()?;
+        }
         let (mut screen, _) = self.screen(tail_lines, width, inline, &panel);
+        screen.tail_from_top = tail_from_top;
         if self.state.home_visible() {
             screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline));
+            screen.tail_from_top = true;
         }
         let theme = self.theme;
         self.terminal
@@ -2484,7 +2569,8 @@ impl Runtime {
         let screen = Screen {
             breadcrumb: self.breadcrumb(width),
             tail,
-            todos: crate::todo::lines(&self.state, width, self.theme),
+            tail_from_top: false,
+            todos: crate::todo::lines(&self.state, now, width, self.theme),
             request: Vec::new(),
             popup,
             live,
@@ -2688,6 +2774,14 @@ pub fn tick_redraws(state: &AppState) -> bool {
         .active_session()
         .is_some_and(|session_id| state.requests.pending_for(session_id) > 0);
     let agents = agents::panel(state).running() > 0;
+    let active_todo = state
+        .active_todos()
+        .iter()
+        .any(|item| item.status == plasma_tui_core::TodoStatus::InProgress);
+    let live_tools = state
+        .blocks()
+        .iter()
+        .any(|block| matches!(&block.kind, BlockKind::ToolRun(run) if run.live));
     let session_tree_running = state.overlays.top() == Some(Overlay::Sessions)
         && state
             .sessions
@@ -2706,6 +2800,8 @@ pub fn tick_redraws(state: &AppState) -> bool {
             || running
             || waiting
             || agents
+            || active_todo
+            || live_tools
             || session_tree_running
             || submitting
             || state.starting_turn().is_some())

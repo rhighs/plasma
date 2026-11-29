@@ -669,11 +669,15 @@ fn placeholder(state: &AppState, room: u16, theme: Theme) -> Option<String> {
     }
     let head = "start a new session";
     let dir = state.location.directory()?;
+    let dir = crate::sanitise::one_line(dir).replace('\t', " ");
+    if dir.trim().is_empty() {
+        return Some(head.to_string());
+    }
     let room = usize::from(room).saturating_sub(head.len() + 4);
     if room < 4 {
         return Some(head.to_string());
     }
-    let dir = crate::overlays::sessions::short_dir(dir, room, theme.overflow());
+    let dir = crate::overlays::sessions::short_dir(&dir, room, theme.overflow());
     Some(format!("{head} in {dir}"))
 }
 

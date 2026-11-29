@@ -1168,6 +1168,11 @@ pub struct AppState {
     /// `/home` asked for the home; a fresh launch shows the plain new session.
     pub home_on: bool,
     pub home_sel: Option<crate::home::Selected>,
+    /// The session `/home` left behind, so `Esc` returns to it.
+    pub home_return: Option<String>,
+    /// Composer revision when `home_return` was captured; any subsequent
+    /// composer mutation invalidates `home_return`.
+    pub home_return_rev: Option<u64>,
     /// The model-written words on what each session's agent is doing now.
     pub activity: std::collections::HashMap<String, String>,
     /// The shared checklist per root session.

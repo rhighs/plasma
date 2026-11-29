@@ -421,3 +421,138 @@ fn history_marks_a_reasoning_part_that_was_visible_and_is_now_hidden() -> plasma
     assert!(!raw.contains("private"), "private reasoning data in {raw}");
     Ok(())
 }
+
+#[test]
+fn live_tool_input_delta_emits_step_streamed_and_tool_input_started_once() {
+    let mut translator = Translator::default();
+    let start = Signal::Live {
+        after: 0,
+        session_id: "s".into(),
+        kind: kind::PART_DELTA,
+        data: json!({
+            "message_id": "m",
+            "part_id": "tool_input:c1",
+            "id": "c1",
+            "name": "read",
+            "delta": ""
+        }),
+    };
+    let frames = translator.signal(&start);
+    let types: Vec<&str> = frames
+        .iter()
+        .map(|f| f.event.event_type.as_str())
+        .collect();
+    assert_eq!(
+        types,
+        vec!["session.step.streamed", "session.tool.input.started"]
+    );
+    assert_eq!(frames[1].event.data["id"], "c1");
+    assert_eq!(frames[1].event.data["name"], "read");
+    assert_eq!(frames[1].event.data["assistantMessageID"], "m");
+
+    // Duplicate ToolStart or subsequent ToolArgs deltas do not re-emit started.
+    let args = Signal::Live {
+        after: 0,
+        session_id: "s".into(),
+        kind: kind::PART_DELTA,
+        data: json!({
+            "message_id": "m",
+            "part_id": "tool_input:c1",
+            "id": "c1",
+            "delta": "{\"path\":"
+        }),
+    };
+    assert!(translator.signal(&args).is_empty());
+    assert!(translator.signal(&start).is_empty());
+
+    // Step retry clears started tracking so a retry attempt can emit again.
+    translator.durable(&Event {
+        stream_seq: 1,
+        id: "retry".into(),
+        aggregate_id: "s".into(),
+        aggregate_seq: 1,
+        kind: kind::STEP_RETRYING.into(),
+        version: 1,
+        created: 1,
+        data: json!({
+            "model_call_id": "m",
+            "attempt": 1,
+            "of": 3,
+            "error": "rate limit",
+            "next_at": 100,
+            "wait_ms": 100
+        }),
+    });
+    let after_retry = translator.signal(&start);
+    assert_eq!(after_retry.len(), 2);
+}
+
+#[test]
+fn durable_error_tool_without_prior_start_emits_input_started_and_tool_failed() {
+    let mut translator = Translator::default();
+    let error_part = |id: &str, call_id: &str| Event {
+        stream_seq: 1,
+        id: id.into(),
+        aggregate_id: "s".into(),
+        aggregate_seq: 1,
+        kind: kind::MESSAGE_PART_UPDATED.into(),
+        version: 1,
+        created: 1,
+        data: json!({
+            "message_id": "m",
+            "id": format!("tool:{call_id}"),
+            "kind": "tool",
+            "data": {
+                "call_id": call_id,
+                "name": "read",
+                "input": {},
+                "status": "error",
+                "output": "interrupted",
+                "metadata": { "cancelled": true }
+            }
+        }),
+    };
+
+    // Standalone durable error part (e.g. replay / catch_up / retry-cancel) emits started + failed, never called.
+    let standalone = translator.durable(&error_part("e1", "c1"));
+    let standalone_types: Vec<&str> = standalone
+        .iter()
+        .map(|f| f.event.event_type.as_str())
+        .collect();
+    assert_eq!(
+        standalone_types,
+        vec!["session.tool.input.started", "session.tool.failed"]
+    );
+    assert_eq!(standalone[0].event.data["id"], "c1");
+    assert_eq!(standalone[0].event.data["name"], "read");
+    assert_eq!(standalone[1].event.data["id"], "c1");
+    assert_eq!(standalone[1].event.data["metadata"]["cancelled"], true);
+
+    // After live tool_input:c2 PART_DELTA, durable error part emits only session.tool.failed.
+    let live_start = Signal::Live {
+        after: 0,
+        session_id: "s".into(),
+        kind: kind::PART_DELTA,
+        data: json!({
+            "message_id": "m",
+            "part_id": "tool_input:c2",
+            "id": "c2",
+            "name": "read",
+            "delta": ""
+        }),
+    };
+    let live_frames = translator.signal(&live_start);
+    assert_eq!(
+        live_frames
+            .iter()
+            .map(|f| f.event.event_type.as_str())
+            .collect::<Vec<_>>(),
+        vec!["session.step.streamed", "session.tool.input.started"]
+    );
+    let after_live = translator.durable(&error_part("e2", "c2"));
+    let after_live_types: Vec<&str> = after_live
+        .iter()
+        .map(|f| f.event.event_type.as_str())
+        .collect();
+    assert_eq!(after_live_types, vec!["session.tool.failed"]);
+}

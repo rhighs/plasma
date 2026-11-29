@@ -30,6 +30,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 pub struct Translator {
     users: HashSet<String>,
     started: HashSet<(String, &'static str, u64)>,
+    tool_inputs: HashSet<(String, String)>,
     output: HashMap<String, Progress>,
 }
 
@@ -132,6 +133,7 @@ impl Translator {
         let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
         if matches!(e.kind.as_str(), kind::STEP_FINISHED | kind::STEP_FAILED) {
             self.started.retain(|(m, _, _)| m != mid);
+            self.tool_inputs.retain(|(m, _)| m != mid);
         }
         // A compaction's summary call shows as its compaction message.
         let compaction = d.get("compaction") == Some(&json!(true));
@@ -185,6 +187,7 @@ impl Translator {
             kind::STEP_RETRYING => {
                 let mid = d.get("model_call_id").and_then(Value::as_str).unwrap_or("");
                 self.started.retain(|(m, _, _)| m != mid);
+                self.tool_inputs.retain(|(m, _)| m != mid);
                 vec![(
                     "session.status",
                     json!({ "sessionID": sid, "status": {
@@ -355,10 +358,11 @@ impl Translator {
             }
             Some("tool") => {
                 let id = p.get("call_id").cloned().unwrap_or(Value::Null);
+                let call_id = id.as_str().unwrap_or("");
                 let input = p.get("input").cloned().unwrap_or_else(|| json!({}));
                 match p.get("status").and_then(Value::as_str) {
                     Some("completed") => {
-                        self.output.remove(id.as_str().unwrap_or(""));
+                        self.output.remove(call_id);
                         vec![(
                             "session.tool.success",
                             base(json!({
@@ -370,8 +374,17 @@ impl Translator {
                         )]
                     }
                     Some("error") => {
-                        self.output.remove(id.as_str().unwrap_or(""));
-                        vec![(
+                        self.output.remove(call_id);
+                        let mut out = Vec::new();
+                        if !call_id.is_empty()
+                            && self.tool_inputs.insert((mid.to_owned(), call_id.to_owned()))
+                        {
+                            out.push((
+                                "session.tool.input.started",
+                                base(json!({ "id": id, "name": p.get("name") })),
+                            ));
+                        }
+                        out.push((
                             "session.tool.failed",
                             base(json!({
                                 "id": id,
@@ -379,22 +392,28 @@ impl Translator {
                                 "metadata": view::tool_metadata(p),
                                 "executed": true,
                             })),
-                        )]
+                        ));
+                        out
                     }
-                    _ => vec![
-                        (
-                            "session.tool.input.started",
-                            base(json!({ "id": id, "name": p.get("name") })),
-                        ),
-                        (
-                            "session.tool.input.ended",
-                            base(json!({ "id": id, "text": input.to_string() })),
-                        ),
-                        (
-                            "session.tool.called",
-                            base(json!({ "id": id, "input": input, "executed": true })),
-                        ),
-                    ],
+                    _ => {
+                        if !call_id.is_empty() {
+                            self.tool_inputs.insert((mid.to_owned(), call_id.to_owned()));
+                        }
+                        vec![
+                            (
+                                "session.tool.input.started",
+                                base(json!({ "id": id, "name": p.get("name") })),
+                            ),
+                            (
+                                "session.tool.input.ended",
+                                base(json!({ "id": id, "text": input.to_string() })),
+                            ),
+                            (
+                                "session.tool.called",
+                                base(json!({ "id": id, "input": input, "executed": true })),
+                            ),
+                        ]
+                    }
                 }
             }
             _ => Vec::new(),
@@ -461,27 +480,41 @@ impl Translator {
                 ));
             }
             _ => {
-                let Some(call) = pid.strip_prefix("tool:") else {
-                    return Vec::new();
-                };
-                let p = self.output.entry(call.to_owned()).or_default();
-                sid.clone_into(&mut p.sid);
-                mid.clone_into(&mut p.mid);
-                p.out.push_str(delta);
-                if p.out.len() > OUTPUT_CAP {
-                    let mut cut = p.out.len() - OUTPUT_CAP;
-                    while !p.out.is_char_boundary(cut) {
-                        cut += 1;
+                if let Some(call) = pid.strip_prefix("tool_input:") {
+                    let Some(name) = d.get("name").and_then(Value::as_str) else {
+                        return Vec::new();
+                    };
+                    if self.started.insert((mid.to_owned(), "any", 0)) {
+                        out.push(("session.step.streamed", base.clone()));
                     }
-                    p.out.drain(..cut);
-                }
-                let at = Instant::now();
-                if p.sent.is_some_and(|t| at < t + PROGRESS_EVERY) {
-                    p.held = true;
+                    if self.tool_inputs.insert((mid.to_owned(), call.to_owned())) {
+                        out.push((
+                            "session.tool.input.started",
+                            with(json!({ "id": call, "name": name })),
+                        ));
+                    }
+                } else if let Some(call) = pid.strip_prefix("tool:") {
+                    let p = self.output.entry(call.to_owned()).or_default();
+                    sid.clone_into(&mut p.sid);
+                    mid.clone_into(&mut p.mid);
+                    p.out.push_str(delta);
+                    if p.out.len() > OUTPUT_CAP {
+                        let mut cut = p.out.len() - OUTPUT_CAP;
+                        while !p.out.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        p.out.drain(..cut);
+                    }
+                    let at = Instant::now();
+                    if p.sent.is_some_and(|t| at < t + PROGRESS_EVERY) {
+                        p.held = true;
+                    } else {
+                        p.sent = Some(at);
+                        p.held = false;
+                        return vec![p.event(call)];
+                    }
                 } else {
-                    p.sent = Some(at);
-                    p.held = false;
-                    return vec![p.event(call)];
+                    return Vec::new();
                 }
             }
         }

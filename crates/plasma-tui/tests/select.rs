@@ -258,3 +258,123 @@ fn transcript_copy_skips_the_gutter_and_marks_but_keeps_text_and_blank_lines() -
     );
     Ok(())
 }
+
+#[test]
+fn active_todos_keep_tail_selection_aligned_and_todos_non_selectable() -> Test {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let area = Rect::new(0, 0, 80, 24);
+    let mut tail = Vec::new();
+    for i in 0..9 {
+        if i % 2 == 0 {
+            tail.push(Line::default());
+        } else {
+            tail.push(Line::from("  hi"));
+        }
+    }
+    for i in 9..25 {
+        tail.push(Line::from(vec![
+            Span::raw("  "),
+            Span::raw(format!(
+                "VISIBLE_ROW_{i:02}_IMPORTANT_TRANSCRIPT_TEXT_1234567890"
+            )),
+        ]));
+    }
+    let state = fixture::ready();
+    let prompt = composer_contents(&state, area.width, 8, theme);
+    let screen = Screen {
+        tail,
+        todos: vec![
+            Line::from("  • Todo item one (short)"),
+            Line::from("  • Todo item two (longer todo text 12345)"),
+        ],
+        prompt,
+        rule: Some(layout::rule_line(area.width, theme)),
+        status: Line::from("status row"),
+        ..Screen::default()
+    };
+    let map = select::selectable(&screen, &Prompt::Chrome, area);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    terminal.draw(|frame| render_screen(frame, &screen, theme))?;
+    let buffer = terminal.backend().buffer();
+
+    // Tail has 16 visible rows (0..16); row 16 is todo_gap, rows 17..19 are todos.
+    assert!(Selection::start(&map, 2, 16).is_none(), "todo_gap");
+    assert!(Selection::start(&map, 2, 17).is_none(), "todo row 0");
+    assert!(Selection::start(&map, 2, 18).is_none(), "todo row 1");
+
+    let mut row0 = Selection::start(&map, 2, 0).ok_or("row 0 selectable")?;
+    row0.drag(&map, area.width - 1, 0);
+    assert_eq!(
+        row0.text(&map, buffer),
+        "VISIBLE_ROW_09_IMPORTANT_TRANSCRIPT_TEXT_1234567890"
+    );
+
+    let mut drag_all = Selection::start(&map, 2, 0).ok_or("drag start")?;
+    drag_all.drag(&map, area.width - 1, area.height - 1);
+    let copied = drag_all.text(&map, buffer);
+    let expected: Vec<String> = (9..25)
+        .map(|i| format!("VISIBLE_ROW_{i:02}_IMPORTANT_TRANSCRIPT_TEXT_1234567890"))
+        .collect();
+    assert_eq!(copied, expected.join("\n"));
+    assert!(!copied.contains("Todo item"));
+
+    // Breadcrumb shifts visible tail down by 1 row and reduces tail_h from 16 to 15.
+    let mut with_breadcrumb = screen;
+    with_breadcrumb.breadcrumb = Some(Line::from("  breadcrumb"));
+    let map = select::selectable(&with_breadcrumb, &Prompt::Chrome, area);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    terminal.draw(|frame| render_screen(frame, &with_breadcrumb, theme))?;
+    let buffer = terminal.backend().buffer();
+    assert!(Selection::start(&map, 2, 0).is_none(), "breadcrumb");
+    assert!(Selection::start(&map, 2, 16).is_none(), "todo_gap");
+    assert!(Selection::start(&map, 2, 17).is_none(), "todo row 0");
+    let mut row1 = Selection::start(&map, 2, 1).ok_or("row 1 selectable")?;
+    row1.drag(&map, area.width - 1, 1);
+    assert_eq!(
+        row1.text(&map, buffer),
+        "VISIBLE_ROW_10_IMPORTANT_TRANSCRIPT_TEXT_1234567890"
+    );
+    Ok(())
+}
+
+#[test]
+fn tail_from_top_selects_head_rows_not_tail_rows() -> Test {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let area = Rect::new(0, 0, 80, 24);
+    let mut tail: Vec<Line<'static>> = (0..19)
+        .map(|i| Line::from(format!("  LONG HEAD ROW {i:02} ABCDEFGHIJKLMNOPQRSTUVWXYZ")))
+        .collect();
+    for i in 19..30 {
+        tail.push(Line::from(format!("  SHORT {i:02}")));
+    }
+    let state = fixture::ready();
+    let prompt = composer_contents(&state, area.width, 8, theme);
+    let screen = Screen {
+        tail,
+        tail_from_top: true,
+        prompt,
+        rule: Some(layout::rule_line(area.width, theme)),
+        status: Line::from("status row"),
+        ..Screen::default()
+    };
+    let map = select::selectable(&screen, &Prompt::Chrome, area);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height))?;
+    terminal.draw(|frame| render_screen(frame, &screen, theme))?;
+    let buffer = terminal.backend().buffer();
+
+    let mut row0 = Selection::start(&map, 2, 0).ok_or("row 0 selectable")?;
+    row0.drag(&map, area.width - 1, 0);
+    assert_eq!(
+        row0.text(&map, buffer),
+        "LONG HEAD ROW 00 ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    );
+
+    let mut row18 = Selection::start(&map, 2, 18).ok_or("row 18 selectable")?;
+    row18.drag(&map, area.width - 1, 18);
+    assert_eq!(
+        row18.text(&map, buffer),
+        "LONG HEAD ROW 18 ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    );
+    assert!(Selection::start(&map, 2, 19).is_none(), "tail gap");
+    Ok(())
+}

@@ -1,13 +1,14 @@
 //! The recent session tree. Fixed columns keep scan targets aligned.
 
 use super::{marker, state_label};
-use crate::layout::{clip_line, measured};
+use crate::layout::{clip_line, grapheme_width, measure, measured};
 use crate::sanitise::one_line;
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::RowState;
 use plasma_tui_core::overlay::{Row, format_age};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub fn lines(
     rows: &[Row],
@@ -135,14 +136,104 @@ pub fn short_dir(dir: &str, max: usize, ellipsis: &str) -> String {
         Some(rest) if rest.starts_with('/') => format!("~{rest}"),
         _ => dir.to_string(),
     };
-    let chars: Vec<char> = dir.chars().collect();
-    if chars.len() <= max {
+    if measure(&dir) <= max {
         return dir;
     }
-    let keep = max.saturating_sub(1);
-    let head = keep.div_ceil(2);
-    let tail = keep - head;
-    let start: String = chars[..head].iter().collect();
-    let end: String = chars[chars.len() - tail..].iter().collect();
-    format!("{start}{ellipsis}{end}")
+    if max == 0 {
+        return String::new();
+    }
+    let ell_w = measure(ellipsis);
+    if max <= ell_w {
+        return if ell_w <= max {
+            ellipsis.to_string()
+        } else {
+            String::new()
+        };
+    }
+    let budget = max - ell_w;
+    let head_budget = budget.div_ceil(2);
+    let tail_budget = budget - head_budget;
+    let graphemes: Vec<&str> = dir.graphemes(true).collect();
+    let mut head = String::new();
+    let mut head_w = 0usize;
+    let mut head_count = 0usize;
+    for &g in &graphemes {
+        let gw = grapheme_width(g);
+        if head_w + gw > head_budget {
+            break;
+        }
+        head.push_str(g);
+        head_w += gw;
+        head_count += 1;
+    }
+    let mut tail_w = 0usize;
+    let mut tail_start = graphemes.len();
+    for (idx, &g) in graphemes.iter().enumerate().skip(head_count).rev() {
+        let gw = grapheme_width(g);
+        if tail_w + gw > tail_budget {
+            break;
+        }
+        tail_w += gw;
+        tail_start = idx;
+    }
+    let tail: String = graphemes[tail_start..].concat();
+    format!("{head}{ellipsis}{tail}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_dir;
+    use crate::layout::measure;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    #[test]
+    fn short_dir_respects_display_width_for_cjk_and_small_bounds() {
+        let cjk = "/tmp/日本語ディレクトリ名テストテスト";
+        for max in [0usize, 1, 2, 3, 4, 6, 10, 16, 24] {
+            let out = short_dir(cjk, max, "…");
+            assert!(
+                measure(&out) <= max,
+                "max={max}: measure({out:?})={} > {max}",
+                measure(&out)
+            );
+        }
+        assert_eq!(short_dir("/tmp/abc", 0, "…"), "");
+        assert_eq!(short_dir("/tmp/abc", 1, "…"), "…");
+        assert_eq!(short_dir("/tmp/abc", 2, "..."), "");
+        assert_eq!(short_dir(cjk, 10, "…"), "/tmp/…スト");
+    }
+
+    #[test]
+    fn short_dir_preserves_zwj_emoji_and_combining_diacritics() {
+        let emoji_dir = "/tmp/👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦";
+        for max in 0usize..=12 {
+            let out = short_dir(emoji_dir, max, "…");
+            assert!(
+                measure(&out) <= max,
+                "max={max}: measure({out:?})={} > {max}",
+                measure(&out)
+            );
+            for g in out.graphemes(true) {
+                if g.contains('\u{200d}') {
+                    assert_eq!(
+                        g, "👨‍👩‍👧‍👦",
+                        "max={max}: orphaned ZWJ cluster {g:?} in {out:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(short_dir(emoji_dir, 6, "…"), "/tm…👨‍👩‍👧‍👦");
+
+        let combining = "/tmp/e\u{0301}e\u{0301}e\u{0301}e\u{0301}";
+        for max in 0usize..=10 {
+            let out = short_dir(combining, max, "…");
+            assert!(measure(&out) <= max, "max={max}: {out:?}");
+            for g in out.graphemes(true) {
+                assert!(
+                    !g.starts_with('\u{0301}'),
+                    "max={max}: split combining mark {g:?} in {out:?}"
+                );
+            }
+        }
+    }
 }

@@ -363,3 +363,169 @@ fn bare_url_inside_bold_keeps_strong_style() {
         "{url_span:?}"
     );
 }
+
+#[test]
+fn left_aligned_headings_and_compact_fences_and_tables() {
+    use plasma_tui::layout::measured;
+
+    let h1_rule = |t: Theme| t.heavy_rule(1).chars().next().unwrap_or('=');
+    let h2_rule = |t: Theme| t.rule(1).chars().next().unwrap_or('-');
+
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyphs);
+            for width in [40u16, 160u16] {
+                let expected_prose = usize::from(width.min(120));
+                // 1. Left-aligned # H1 and ## H2 with trailing rule.
+                let md = "# Alpha Heading\n\n## Beta Heading";
+                let lines = Markdown::new().render(&BlockId::new("hd", 0), md, true, width, theme, true);
+                let rows = plain_rows(&lines);
+                assert_eq!(rows.len(), 3, "{color:?} {glyphs:?} w={width}: {rows:?}");
+                assert!(rows[0].starts_with("Alpha Heading "), "{rows:?}");
+                assert!(rows[0].ends_with(h1_rule(theme)), "{rows:?}");
+                assert_eq!(measured(&lines[0]), expected_prose, "{rows:?}");
+                assert!(rows[1].is_empty(), "{rows:?}");
+                assert!(rows[2].starts_with("Beta Heading "), "{rows:?}");
+                assert!(rows[2].ends_with(h2_rule(theme)), "{rows:?}");
+                assert_eq!(measured(&lines[2]), expected_prose, "{rows:?}");
+
+                // 2. Compact code fences: zero empty top/bottom padding rows; language header only when present.
+                let lang_fence = "```rust\nlet a = 1;\nlet b = 2;\n```";
+                let lang_lines =
+                    Markdown::new().render(&BlockId::new("cf1", 0), lang_fence, true, width, theme, true);
+                let lang_rows = plain_rows(&lang_lines);
+                let expected_lang = match color {
+                    ColorTier::Mono => 2, // bar prefix only, no language header row
+                    _ => 3,               // language header + 2 code rows, zero padding rows
+                };
+                assert_eq!(lang_rows.len(), expected_lang, "{color:?} w={width}: {lang_rows:?}");
+                assert!(
+                    lang_rows.iter().all(|r| !r.trim().is_empty()),
+                    "no empty padding rows in language fence: {lang_rows:?}"
+                );
+
+                let plain_fence = "```\nplain one\nplain two\n```";
+                let plain_lines =
+                    Markdown::new().render(&BlockId::new("cf2", 0), plain_fence, true, width, theme, true);
+                let plain_f_rows = plain_rows(&plain_lines);
+                assert_eq!(plain_f_rows.len(), 2, "{color:?} w={width}: {plain_f_rows:?}");
+                assert!(
+                    plain_f_rows.iter().all(|r| !r.trim().is_empty()),
+                    "no empty padding rows in unlabeled fence: {plain_f_rows:?}"
+                );
+
+                // 3. Wrapped markdown table: header divider only, zero mid-body dividers.
+                let tbl = "| Key | Description |\n| --- | --- |\n| k1 | First multi word description that wraps cleanly |\n| k2 | Second multi word description that wraps cleanly |";
+                let tbl_lines =
+                    Markdown::new().render(&BlockId::new("tb", 0), tbl, true, 40, theme, true);
+                let tbl_rows = plain_rows(&tbl_lines);
+                let mid_char = match glyphs {
+                    GlyphTier::Blocks => '├',
+                    GlyphTier::Ascii => '+',
+                };
+                let divider_rows: Vec<&String> = tbl_rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, r)| *i > 0 && *i + 1 < tbl_rows.len() && r.starts_with(mid_char))
+                    .map(|(_, r)| r)
+                    .collect();
+                assert_eq!(
+                    divider_rows.len(),
+                    1,
+                    "only one divider below header, zero mid-body dividers: {tbl_rows:?}"
+                );
+                assert!(tbl_lines.iter().all(|l| measured(l) <= 40), "{tbl_rows:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_bounded_and_clean() {
+    use plasma_tui::layout::measured;
+
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyphs);
+
+            // Empty highlighted fence emits 0 extra blank body rows (header + 1 body row in color; 1 bar row in Mono).
+            let empty_rust = Markdown::new().render(
+                &BlockId::new("empty_rust", 0),
+                "```rust\n```",
+                true,
+                40,
+                theme,
+                true,
+            );
+            let empty_rows = plain_rows(&empty_rust);
+            let expected_rows = if color == ColorTier::Mono { 1 } else { 2 };
+            assert_eq!(
+                empty_rows.len(),
+                expected_rows,
+                "{color:?} {glyphs:?} empty rust fence: {empty_rows:?}"
+            );
+            assert!(empty_rust.iter().all(|l| measured(l) <= 40), "{empty_rows:?}");
+
+            // Long language headers and quoted fences stay within narrow widths 10, 20, 39.
+            for width in [10u16, 20u16, 39u16] {
+                for md in [
+                    "```typescript\nconst a = 1;\n```",
+                    "```javascript-very-long-language-tag-name\nx\n```",
+                    "> ```typescript\n> const a = 1;\n> ```",
+                ] {
+                    let lines = Markdown::new().render(
+                        &BlockId::new("long_lang", 0),
+                        md,
+                        true,
+                        width,
+                        theme,
+                        true,
+                    );
+                    let rows = plain_rows(&lines);
+                    for (line, row) in lines.iter().zip(&rows) {
+                        assert!(
+                            measured(line) <= usize::from(width),
+                            "{color:?} {glyphs:?} w={width} overflow {}: {row:?}",
+                            measured(line)
+                        );
+                        assert!(!row.contains('\t'), "raw tab leaked: {row:?}");
+                    }
+                }
+            }
+
+            // Tabbed headings, prose, and inline code emit zero raw '\t' characters.
+            let tabbed = "# First\tTabbed\tHeading\n\n## Second\tHeading\n\nBody\tprose and `inline\tcode`.";
+            for width in [20u16, 80u16] {
+                let lines = Markdown::new().render(
+                    &BlockId::new("tab_md", 0),
+                    tabbed,
+                    true,
+                    width,
+                    theme,
+                    true,
+                );
+                let rows = plain_rows(&lines);
+                for (line, row) in lines.iter().zip(&rows) {
+                    assert!(
+                        measured(line) <= usize::from(width),
+                        "{color:?} {glyphs:?} w={width} overflow: {row:?}"
+                    );
+                    assert!(
+                        !row.contains('\t'),
+                        "{color:?} {glyphs:?} w={width} raw tab in markdown: {row:?}"
+                    );
+                }
+            }
+        }
+    }
+}

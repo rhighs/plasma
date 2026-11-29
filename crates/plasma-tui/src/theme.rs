@@ -199,6 +199,14 @@ pub enum TextRole {
     AgentName,
     /// Team channel or message board tag (`#channel`).
     TeamChannel,
+    /// Ionized plasma purple (N2+/Ar discharge) for the plasma orb & shimmer.
+    PlasmaPurple,
+    /// Auroral plasma green ([O I] 557.7 nm) for the plasma orb & shimmer.
+    PlasmaGreen,
+    /// Incandescent plasma orange (Ne/Na discharge) for the plasma orb & shimmer.
+    PlasmaOrange,
+    /// White-gold hot plasma core highlight.
+    PlasmaCore,
     ContextPartition(usize),
     Effort(u8),
 }
@@ -249,6 +257,10 @@ impl TextRole {
             Self::CommandPrompt => (0x5f, 0xd7, 0xd8),
             Self::AgentName => (0x7a, 0xb3, 0xff),
             Self::TeamChannel => (0xb8, 0x9a, 0xff),
+            Self::PlasmaPurple => (0xa8, 0x55, 0xf7),
+            Self::PlasmaGreen => (0x34, 0xe8, 0x9e),
+            Self::PlasmaOrange => (0xff, 0x7b, 0x29),
+            Self::PlasmaCore => (0xff, 0xe2, 0x9a),
             Self::Info | Self::ModeValue | Self::ComposerPaste => (0xa6, 0xad, 0xbb),
             Self::FeedbackWarning => (0xe5, 0xc0, 0x7b),
             Self::FeedbackError => (0xef, 0x6f, 0x6b),
@@ -298,6 +310,10 @@ impl TextRole {
             Self::Injection | Self::TeamChannel => (0x7e, 0x22, 0xce),
             Self::CommandPrompt => (0x00, 0x78, 0x8a),
             Self::AgentName => (0x2f, 0x62, 0xc9),
+            Self::PlasmaPurple => (0x6b, 0x21, 0xa8),
+            Self::PlasmaGreen => (0x04, 0x78, 0x57),
+            Self::PlasmaOrange => (0xc2, 0x41, 0x0c),
+            Self::PlasmaCore => (0x92, 0x40, 0x0e),
             Self::DiffHunk => (0x3d, 0x5a, 0x99),
             Self::DiffAddedEmphasis => (0x0d, 0x5c, 0x33),
             Self::DiffRemovedEmphasis => (0x8f, 0x1f, 0x1a),
@@ -351,6 +367,10 @@ impl TextRole {
             Self::Injection | Self::TeamChannel => Color::Magenta,
             Self::CommandPrompt => Color::Cyan,
             Self::AgentName => Color::LightBlue,
+            Self::PlasmaPurple => Color::LightMagenta,
+            Self::PlasmaGreen => Color::LightGreen,
+            Self::PlasmaOrange => Color::LightRed,
+            Self::PlasmaCore => Color::LightYellow,
             Self::Effort(level) => match level {
                 0 => Color::Gray,
                 1 => Color::LightGreen,
@@ -667,6 +687,14 @@ impl Theme {
         }
     }
 
+    /// A pending checklist item.
+    pub fn pending_circle(self) -> &'static str {
+        match self.glyph {
+            GlyphTier::Blocks => "○",
+            GlyphTier::Ascii => "o",
+        }
+    }
+
     pub fn tree_branch(self, more: bool, end: bool) -> &'static str {
         match (self.glyph, more, end) {
             (GlyphTier::Blocks, true, true) => "├─ ",
@@ -675,6 +703,22 @@ impl Theme {
             (GlyphTier::Ascii, _, true) => "+- ",
             (GlyphTier::Ascii, true, false) => "|  ",
             (_, false, false) => "   ",
+        }
+    }
+
+    /// Render a blocks-tier tree branch prefix in the active glyph tier.
+    pub fn tree_prefix(self, branch: &str) -> String {
+        match self.glyph {
+            GlyphTier::Blocks => branch.to_owned(),
+            GlyphTier::Ascii => branch
+                .chars()
+                .map(|ch| match ch {
+                    '│' | '├' => '|',
+                    '└' => '`',
+                    '─' => '-',
+                    other => other,
+                })
+                .collect(),
         }
     }
 
@@ -837,6 +881,91 @@ impl Theme {
         };
         unit.repeat(usize::from(width))
     }
+
+    /// Disclosure chevron for collapsible rows (collapsed vs expanded).
+    pub fn chevron(self, open: bool) -> &'static str {
+        match (self.glyph, open) {
+            (GlyphTier::Blocks, false) => "▸",
+            (GlyphTier::Blocks, true) => "▾",
+            (GlyphTier::Ascii, false) => ">",
+            (GlyphTier::Ascii, true) => "v",
+        }
+    }
+
+    /// Blend across the three plasma emission hues (`PlasmaPurple` -> `PlasmaGreen`
+    /// -> `PlasmaOrange` -> `PlasmaPurple`) at `phase` in `[0, 1)`, modulated by
+    /// `energy` in `[0, 1]` (higher energy glows toward `PlasmaCore`, lower energy
+    /// deepens toward the corona). Respects every colour tier and `NO_COLOR`.
+    pub fn plasma_color(self, phase: f32, energy: f32) -> Option<Color> {
+        if self.color == ColorTier::Mono {
+            return None;
+        }
+        let phase = phase.rem_euclid(1.0);
+        let energy = energy.clamp(0.0, 1.0);
+        if self.color == ColorTier::Ansi16 {
+            let role = if energy > 0.86 {
+                TextRole::PlasmaCore
+            } else if phase < 1.0 / 3.0 {
+                TextRole::PlasmaPurple
+            } else if phase < 2.0 / 3.0 {
+                TextRole::PlasmaGreen
+            } else {
+                TextRole::PlasmaOrange
+            };
+            let color = role.ansi16();
+            return Some(if self.light { on_light(color) } else { color });
+        }
+        let rgb = |role: TextRole| {
+            if self.light {
+                role.light_rgb()
+            } else {
+                role.rgb()
+            }
+        };
+        let stops = [
+            rgb(TextRole::PlasmaPurple),
+            rgb(TextRole::PlasmaGreen),
+            rgb(TextRole::PlasmaOrange),
+        ];
+        let scaled = phase * 3.0;
+        let idx = (scaled.floor() as usize) % 3;
+        let next = (idx + 1) % 3;
+        let frac = scaled - scaled.floor();
+        // Cosine easing keeps transitions fluid between purple, green and orange.
+        let t = 0.5 - 0.5 * (frac * std::f32::consts::PI).cos();
+        let base = lerp_rgb(stops[idx], stops[next], t);
+        let core = rgb(TextRole::PlasmaCore);
+        let blended = if energy > 0.62 {
+            let boost = ((energy - 0.62) / 0.38).clamp(0.0, 1.0);
+            lerp_rgb(base, core, boost * 0.65)
+        } else {
+            let shade = if self.light {
+                // On light terminals keep rim rich instead of washing to white.
+                0.72 + 0.28 * (energy / 0.62)
+            } else {
+                0.42 + 0.58 * (energy / 0.62)
+            };
+            scale_rgb(base, shade)
+        };
+        Some(match self.color {
+            ColorTier::TrueColor => Color::Rgb(blended.0, blended.1, blended.2),
+            ColorTier::Ansi256 => Color::Indexed(nearest_256(blended.0, blended.1, blended.2)),
+            ColorTier::Ansi16 | ColorTier::Mono => unreachable!(),
+        })
+    }
+}
+
+fn lerp_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
+    let mix = |x: u8, y: u8| -> u8 {
+        let v = f32::from(x) + (f32::from(y) - f32::from(x)) * t;
+        v.round().clamp(0.0, 255.0) as u8
+    };
+    (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
+}
+
+fn scale_rgb(c: (u8, u8, u8), factor: f32) -> (u8, u8, u8) {
+    let s = |v: u8| -> u8 { (f32::from(v) * factor).round().clamp(0.0, 255.0) as u8 };
+    (s(c.0), s(c.1), s(c.2))
 }
 
 /// A 16-colour value that reads on a light background: the bright variants

@@ -143,6 +143,16 @@ fn the_background_polarity_is_detected_and_overridable() {
 }
 
 #[test]
+fn both_glyph_tiers_provide_chevrons() {
+    let theme = detect(&[("COLORTERM", "truecolor")]);
+    assert_eq!((theme.chevron(false), theme.chevron(true)), ("▸", "▾"));
+
+    let ascii = detect(&[("PLASMA_GLYPHS", "ascii")]);
+    assert_eq!(ascii.glyph_tier(), GlyphTier::Ascii);
+    assert_eq!((ascii.chevron(false), ascii.chevron(true)), (">", "v"));
+}
+
+#[test]
 fn the_context_partition_ramp_never_borrows_a_state_hue() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     for index in 0..6 {
@@ -269,4 +279,53 @@ fn opaque_background_respects_tiers_and_polarity() {
         detect(&[("NO_COLOR", "1"), ("PLASMA_THEME_BACKGROUND", "opaque")]).background(),
         None
     );
+}
+
+#[test]
+fn plasma_emission_roles_and_gradient_respect_all_tiers_and_contrast() -> Result<(), String> {
+    let roles = [
+        TextRole::PlasmaPurple,
+        TextRole::PlasmaGreen,
+        TextRole::PlasmaOrange,
+        TextRole::PlasmaCore,
+    ];
+    let light = detect(&[("PLASMA_BACKGROUND", "light"), ("COLORTERM", "truecolor")]);
+    for role in roles {
+        let Some(Color::Rgb(r, g, b)) = light.fg(role) else {
+            return Err(format!("{role:?} has no light truecolor value"));
+        };
+        let ratio = contrast((r, g, b), WHITE);
+        assert!(ratio >= 4.5, "{role:?} light contrast is {ratio:.2}:1");
+    }
+    for (tier, check) in [
+        ("truecolor", true),
+        ("256", true),
+        ("16", true),
+        ("mono", false),
+    ] {
+        let theme = detect(&[("PLASMA_COLOR", tier)]);
+        for phase in [0.0f32, 0.33, 0.66, 0.95] {
+            let color = theme.plasma_color(phase, 0.7);
+            assert_eq!(color.is_some(), check, "{tier} at {phase}");
+        }
+    }
+    let no_color = detect(&[("NO_COLOR", "1"), ("COLORTERM", "truecolor")]);
+    assert_eq!(no_color.plasma_color(0.25, 0.8), None);
+    Ok(())
+}
+
+#[test]
+fn force_color_output_controls_crossterm_sgr_emission() {
+    use ratatui::crossterm::style::{Color as CtColor, SetForegroundColor, force_color_output};
+
+    let prev = !std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty());
+    force_color_output(true);
+    let colored = format!("{}", SetForegroundColor(CtColor::AnsiValue(42)));
+    assert_eq!(colored, "\x1b[38;5;42m");
+
+    force_color_output(false);
+    let suppressed = format!("{}", SetForegroundColor(CtColor::AnsiValue(42)));
+    assert_eq!(suppressed, "\x1b[m");
+
+    force_color_output(prev);
 }

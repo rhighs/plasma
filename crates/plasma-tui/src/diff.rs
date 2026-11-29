@@ -122,7 +122,7 @@ fn row_line(
             let label = if compact {
                 format!("  {}", theme.rule(3))
             } else {
-                format!("  {}", sanitise(text))
+                format!("  {}", sanitise(text).replace('\t', " "))
             };
             return clip_line(
                 Line::from(Span::styled(label, theme.style(TextRole::DiffHunk))),

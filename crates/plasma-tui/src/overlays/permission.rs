@@ -21,13 +21,13 @@ pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<
             theme.style(TextRole::Waiting).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            one_line(&request.action),
+            one_line(&request.action).replace('\t', " "),
             theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
         ),
     ];
     if let Some(message) = &request.message {
         header.push(Span::styled(
-            format!("  {}", one_line(message)),
+            format!("  {}", one_line(message).replace('\t', " ")),
             theme.style(TextRole::Dim),
         ));
     }
@@ -35,7 +35,7 @@ pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<
     let resources = request
         .resources
         .iter()
-        .map(|resource| one_line(resource))
+        .map(|resource| one_line(resource).replace('\t', " "))
         .collect::<Vec<_>>()
         .join(" ");
     if !resources.is_empty() {

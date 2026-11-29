@@ -15,18 +15,45 @@ fn plain(lines: &[Line<'_>]) -> Vec<String> {
 }
 
 #[test]
-fn welcome_shows_on_empty_session_and_hides_once_messages_arrive() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+fn welcome_shows_morphing_orb_on_empty_session_and_hides_once_messages_arrive() {
     let mut state = common::ready();
     state.location.branch = Some("main".into());
     assert!(home::welcome_visible(&state));
 
-    let rows = plain(&home::welcome_lines(&state, "0.2.0", 90, theme));
-    assert_eq!(rows.len(), 3, "{rows:?}");
-    assert!(rows[0].contains("plasma 0.2.0"), "{rows:?}");
-    assert!(rows[1].contains("main"), "{rows:?}");
-    assert!(rows[2].contains("/ commands"), "{rows:?}");
-    assert!(rows.iter().all(|r| !r.contains('…') && !r.contains('·')), "{rows:?}");
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            let frame_a = home::welcome_lines(&state, "0.2.0", 0.0, 90, theme);
+            let frame_b = home::welcome_lines(&state, "0.2.0", 1_200.0, 90, theme);
+            let rows = plain(&frame_a);
+            assert_eq!(rows.len(), plasma_tui::orb::ORB_HEIGHT, "{rows:?}");
+            let joined = rows.join("\n");
+            assert!(joined.contains("plasma 0.2.0"), "{rows:?}");
+            assert!(joined.contains("main"), "{rows:?}");
+            assert!(joined.contains("/ commands"), "{rows:?}");
+            assert!(
+                rows.iter().all(|r| !r.contains('…') && !r.contains('·')),
+                "{rows:?}"
+            );
+            assert_ne!(
+                frame_a, frame_b,
+                "plasma orb should morph over time in {color:?}/{glyph:?}"
+            );
+            if color == ColorTier::Mono {
+                for line in &frame_a {
+                    for span in &line.spans {
+                        assert_eq!(span.style.fg, None, "mono leaks fg: {span:?}");
+                        assert_eq!(span.style.bg, None, "mono leaks bg: {span:?}");
+                    }
+                }
+            }
+        }
+    }
 
     common::load(&mut state, vec![common::user("u1", "hello", 100.0)]);
     assert!(!home::welcome_visible(&state));
@@ -61,14 +88,15 @@ fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
         ],
     );
 
-    let rows = plain(&todo::lines(&state, 80, theme));
+    let rows = plain(&todo::lines(&state, 0.0, 80, theme));
     assert_eq!(rows[0], " Tasks  1/3");
     assert!(
         rows[1].contains("✓ Audit API routes") && rows[1].contains("@api-scout"),
         "{rows:?}"
     );
     assert!(
-        rows[2].contains("▸ Build TUI checklist") && rows[2].contains("@tui-worker"),
+        rows[2].contains(&format!("{} Build TUI checklist", theme.spinner(0.0)))
+            && rows[2].contains("@tui-worker"),
         "{rows:?}"
     );
     assert!(
@@ -88,6 +116,171 @@ fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
         }
     }
     state.sessions.set_status("ses_1", SessionStatus::Idle);
-    let settled = plain(&todo::lines(&state, 80, theme));
+    let settled = plain(&todo::lines(&state, 0.0, 80, theme));
     assert_eq!(settled, vec![" ✓ 3/3 tasks completed"]);
+}
+
+#[test]
+fn todo_panel_preserves_rails_and_owner_alignment_at_40_and_160_cols() {
+    use plasma_tui::layout::measure;
+
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
+        for width in [40u16, 160u16] {
+            let mut state = common::ready();
+            state.sessions.set_status("ses_1", SessionStatus::Running);
+            let items: Vec<TodoItem> = (0..7)
+                .map(|i| TodoItem {
+                    id: format!("{i}"),
+                    title: format!("Task item {i} with details"),
+                    status: match i {
+                        0 => TodoStatus::Done,
+                        1 => TodoStatus::InProgress,
+                        _ => TodoStatus::Pending,
+                    },
+                    owner: Some(if i % 2 == 0 {
+                        "scout".to_string()
+                    } else {
+                        "worker".to_string()
+                    }),
+                })
+                .collect();
+            state.todos.insert("ses_1".into(), items);
+
+            let active = plain(&todo::lines(&state, 0.0, width, theme));
+            assert_eq!(active.len(), 7, "header + 5 items + +2 more: {active:?}");
+            for row in &active {
+                assert!(
+                    measure(row) <= usize::from(width),
+                    "w={width} overflow: {row:?}"
+                );
+            }
+            assert!(active[0].starts_with(" Tasks  1/7"), "w={width}: {:?}", active[0]);
+            for item_row in &active[1..=5] {
+                assert!(
+                    item_row.starts_with("   ") && !item_row.starts_with("    "),
+                    "w={width} item glyph at col 3: {item_row:?}"
+                );
+            }
+            let owner_cols: Vec<Option<usize>> = active[1..=5].iter().map(|r| r.find('@')).collect();
+            assert!(owner_cols.iter().all(Option::is_some), "{active:?}");
+            assert!(
+                owner_cols.windows(2).all(|w| w[0] == w[1]),
+                "w={width} @owner aligned to one column: {active:?}"
+            );
+            assert!(
+                active[6].starts_with("   +2 more"),
+                "w={width} +N more at col 3: {:?}",
+                active[6]
+            );
+
+            if let Some(list) = state.todos.get_mut("ses_1") {
+                for item in list {
+                    item.status = TodoStatus::Done;
+                }
+            }
+            state.sessions.set_status("ses_1", SessionStatus::Idle);
+            let settled = plain(&todo::lines(&state, 0.0, width, theme));
+            assert_eq!(
+                settled,
+                vec![format!(" {} 7/7 tasks completed", theme.check())],
+                "w={width} settled col 1/3"
+            );
+        }
+    }
+}
+
+#[test]
+fn todo_panel_stays_bounded_at_narrow_widths_and_strips_raw_tabs() {
+    use plasma_tui::layout::measure;
+
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
+        let mut state = common::ready();
+        state.sessions.set_status("ses_1", SessionStatus::Running);
+        state.todos.insert(
+            "ses_1".into(),
+            vec![
+                TodoItem {
+                    id: "1".into(),
+                    title: "Audit\trail\talignment".into(),
+                    status: TodoStatus::InProgress,
+                    owner: Some("worker\t0".into()),
+                },
+                TodoItem {
+                    id: "2".into(),
+                    title: "Verify\tno\ttabs".into(),
+                    status: TodoStatus::Done,
+                    owner: Some("lead\t1".into()),
+                },
+            ],
+        );
+        for width in [10u16, 20u16, 39u16, 80u16] {
+            let rows = plain(&todo::lines(&state, 0.0, width, theme));
+            assert!(!rows.is_empty());
+            for row in &rows {
+                assert!(
+                    measure(row) <= usize::from(width),
+                    "w={width} {glyphs:?} overflow: {row:?}"
+                );
+                assert!(
+                    !row.contains('\t'),
+                    "w={width} {glyphs:?} leaked raw tab: {row:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn in_progress_todo_animates_across_frames_in_blocks_ascii_and_mono() {
+    for color in [ColorTier::TrueColor, ColorTier::Mono] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyphs);
+            let mut state = common::ready();
+            state.sessions.set_status("ses_1", SessionStatus::Running);
+            state.todos.insert(
+                "ses_1".into(),
+                vec![
+                    TodoItem {
+                        id: "1".into(),
+                        title: "Running step".into(),
+                        status: TodoStatus::InProgress,
+                        owner: None,
+                    },
+                    TodoItem {
+                        id: "2".into(),
+                        title: "Waiting step".into(),
+                        status: TodoStatus::Pending,
+                        owner: None,
+                    },
+                ],
+            );
+
+            let mut frames = Vec::new();
+            for now in [0.0, 80.0, 160.0] {
+                let lines = todo::lines(&state, now, 80, theme);
+                let rows = plain(&lines);
+                assert!(
+                    rows[1].contains(&format!("{} Running step", theme.spinner(now))),
+                    "{color:?} {glyphs:?} now={now}: {rows:?}"
+                );
+                assert!(
+                    rows[2].contains(&format!("{} Waiting step", theme.pending_circle())),
+                    "{color:?} {glyphs:?} now={now}: {rows:?}"
+                );
+                if color == ColorTier::Mono {
+                    for line in &lines {
+                        for span in &line.spans {
+                            assert_eq!(span.style.fg, None, "mono leaks fg: {span:?}");
+                            assert_eq!(span.style.bg, None, "mono leaks bg: {span:?}");
+                        }
+                    }
+                }
+                frames.push(rows[1].clone());
+            }
+            assert_ne!(frames[0], frames[1], "{color:?} {glyphs:?}: {frames:?}");
+            assert_ne!(frames[1], frames[2], "{color:?} {glyphs:?}: {frames:?}");
+        }
+    }
 }

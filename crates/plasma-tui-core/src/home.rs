@@ -283,9 +283,15 @@ pub fn effects(state: &mut AppState) -> Vec<Effect> {
 
 /// `/home`: leave the session and show the home.
 pub(crate) fn show(state: &mut AppState) -> Vec<Effect> {
+    let prior = state.active_session.clone();
     crate::slash::leave_session(state);
     state.home_on = true;
     state.home_sel = None;
+    state.home_return = prior;
+    state.home_return_rev = state
+        .home_return
+        .as_ref()
+        .map(|_| state.composer.revision());
     effects(state)
 }
 

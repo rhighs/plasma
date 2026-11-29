@@ -943,14 +943,23 @@ impl Renderer {
             ),
             BlockKind::Failed { text } => {
                 let style = self.theme.style(TextRole::FeedbackError);
-                wrap_text(
-                    &format!("{} {}", self.theme.cross(), sanitise(text)),
-                    width.saturating_sub(INDENT).min(PROSE_WIDTH),
-                    style,
-                )
-                .into_iter()
-                .flat_map(|line| indent(vec![line], INDENT))
-                .collect()
+                let mark = format!("{} ", self.theme.cross());
+                let lead = u16::try_from(crate::layout::measure(&mark)).unwrap_or(2);
+                let available = width.min(PROSE_WIDTH).saturating_sub(lead).max(1);
+                let hang = " ".repeat(usize::from(lead));
+                wrap_text(&sanitise(text), available, style)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, mut line)| {
+                        let prefix = if index == 0 {
+                            Span::styled(mark.clone(), style)
+                        } else {
+                            Span::raw(hang.clone())
+                        };
+                        line.spans.insert(0, prefix);
+                        line
+                    })
+                    .collect()
             }
             BlockKind::Rejected { text, reason, .. } => {
                 let mut lines = self.render_user(text, width);
@@ -979,10 +988,17 @@ impl Renderer {
                     plasma_protocol::CompactionState::Completed => "compaction done",
                     plasma_protocol::CompactionState::Failed => "compaction failed",
                 };
-                let mut lines = vec![Line::from(Span::styled(
-                    label,
-                    self.theme.style(TextRole::Faint),
-                ))];
+                let mut lines = vec![clip_line(
+                    Line::from(vec![
+                        Span::styled(
+                            format!("{} ", self.theme.bullet()),
+                            self.theme.style(TextRole::Faint),
+                        ),
+                        Span::styled(label, self.theme.style(TextRole::Faint)),
+                    ]),
+                    width,
+                    self.theme,
+                )];
                 if let Some(summary) = summary {
                     lines.extend(indent(
                         wrap_text(
@@ -998,27 +1014,47 @@ impl Renderer {
             BlockKind::Injection { .. } => self.render_injection(block, width).0,
             BlockKind::Skill { .. } => self.render_skill(block, width).0,
             BlockKind::TaskNote { .. } => self.render_task_note(block, width).0,
-            BlockKind::McpFailed { server, reason } => wrap_spans(
-                &[
-                    Span::styled(
-                        format!("{} ", self.theme.bullet()),
+            BlockKind::McpFailed { server, reason } => {
+                let mark = format!("{} ", self.theme.bullet());
+                let lead = u16::try_from(crate::layout::measure(&mark)).unwrap_or(2);
+                let hang = " ".repeat(usize::from(lead));
+                let rows = wrap_spans(
+                    &[
+                        Span::styled(
+                            format!("mcp {}: ", clean_line(server)),
+                            self.theme.style(TextRole::Faint),
+                        ),
+                        Span::styled(
+                            clean_line(&format!("failed to start: {reason}")),
+                            self.theme.style(TextRole::Failed),
+                        ),
+                    ],
+                    width.saturating_sub(lead).max(1),
+                );
+                rows.into_iter()
+                    .enumerate()
+                    .map(|(index, mut line)| {
+                        let prefix = if index == 0 {
+                            Span::styled(mark.clone(), self.theme.style(TextRole::Faint))
+                        } else {
+                            Span::raw(hang.clone())
+                        };
+                        line.spans.insert(0, prefix);
+                        line
+                    })
+                    .collect()
+            }
+            BlockKind::Other { kind } => indent(
+                vec![clip_line(
+                    Line::from(Span::styled(
+                        clean_line(kind),
                         self.theme.style(TextRole::Faint),
-                    ),
-                    Span::styled(
-                        format!("mcp {}: ", sanitise(server)),
-                        self.theme.style(TextRole::Faint),
-                    ),
-                    Span::styled(
-                        one_line(&format!("failed to start: {reason}")),
-                        self.theme.style(TextRole::Failed),
-                    ),
-                ],
-                width,
+                    )),
+                    width.saturating_sub(INDENT).max(1),
+                    self.theme,
+                )],
+                INDENT,
             ),
-            BlockKind::Other { kind } => vec![Line::from(Span::styled(
-                sanitise(kind),
-                self.theme.style(TextRole::Faint),
-            ))],
         }
     }
 
@@ -1040,7 +1076,7 @@ impl Renderer {
         };
         let mut head = vec![Span::styled(format!("{glyph} "), theme.style(tone))];
         head.push(Span::styled(
-            scrub(&one_line(text)).replace('\u{b7}', theme.separator()),
+            scrub(&clean_line(text)).replace('\u{b7}', theme.separator()),
             theme.style(TextRole::Dim),
         ));
         let mut lines = vec![clip_line(Line::from(head), width, theme)];
@@ -1051,7 +1087,11 @@ impl Renderer {
                 theme.style(TextRole::Faint),
             );
             cap_rows(&mut rows, EXPANDED_LINES, theme);
-            lines.extend(indent(rows, INDENT));
+            lines.extend(
+                indent(rows, INDENT)
+                    .into_iter()
+                    .map(|line| clip_line(line, width, theme)),
+            );
         }
         let targets = vec![(0..lines.len(), Fold::Item(block.id.clone()))];
         (lines, targets)
@@ -1081,7 +1121,7 @@ impl Renderer {
             lines.extend(body.into_iter().map(|line| {
                 let mut spans = vec![bar.clone(), Span::raw(" ".repeat(usize::from(INDENT)))];
                 spans.extend(line.spans);
-                Line::from(spans)
+                clip_line(Line::from(spans), width, theme)
             }));
         }
         let targets = vec![(0..lines.len(), Fold::Item(id.clone()))];
@@ -1110,7 +1150,7 @@ impl Renderer {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("injected: {}", scrub(&one_line(text))),
+                format!("injected: {}", scrub(&clean_line(text))),
                 theme.style(TextRole::Injection),
             ),
         ];
@@ -1140,7 +1180,7 @@ impl Renderer {
                 theme.style(TextRole::Injection),
             ),
             Span::styled(
-                format!("skill({}) ", sanitise(name)),
+                format!("skill({}) ", clean_line(name)),
                 theme
                     .style(TextRole::Injection)
                     .add_modifier(Modifier::BOLD),
@@ -1161,16 +1201,25 @@ impl Renderer {
 
     fn render_user(&mut self, text: &str, width: u16) -> Vec<Line<'static>> {
         let mark = format!("{} ", self.theme.user_mark());
+        let lead = crate::layout::measure(&mark);
         let available = width
             .min(PROSE_WIDTH)
-            .saturating_sub(u16::try_from(crate::layout::measure(&mark)).unwrap_or(2));
-        let mut lines = wrap_text(text, available, self.theme.user_style());
-        if let Some(first) = lines.first_mut() {
-            let mut spans = vec![Span::styled(mark, self.theme.style(TextRole::Faint))];
-            spans.append(&mut first.spans);
-            *first = Line::from(spans);
-        }
-        lines
+            .saturating_sub(u16::try_from(lead).unwrap_or(2))
+            .max(1);
+        let hang = " ".repeat(lead);
+        wrap_text(text, available, self.theme.user_style())
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut line)| {
+                let prefix = if index == 0 {
+                    Span::styled(mark.clone(), self.theme.style(TextRole::Faint))
+                } else {
+                    Span::raw(hang.clone())
+                };
+                line.spans.insert(0, prefix);
+                line
+            })
+            .collect()
     }
 
     /// A tool run's rows and the rows each call, or the run's own fold,
@@ -1208,11 +1257,8 @@ impl Renderer {
         let fold = || Fold::Item(id.clone());
         let kinds: Vec<&str> = run.calls.iter().map(|call| tool_kind(&call.name)).collect();
         let homogeneous = kinds.windows(2).all(|pair| pair[0] == pair[1]);
-        let quiet = run
-            .calls
-            .iter()
-            .all(|call| call.files.is_empty() && call.status != ToolStatus::Error);
-        let grouped = self.compact && self.clickable && run.calls.len() > 1;
+        let quiet = run.calls.iter().all(is_quiet);
+        let grouped = self.compact && self.clickable && run.calls.len() > 1 && quiet;
         if grouped && !open {
             return self.render_summary(id, run, now, width);
         }
@@ -1221,7 +1267,7 @@ impl Renderer {
             let mut spans = vec![
                 Span::styled(format!("{} ", theme.check()), theme.style(TextRole::Done)),
                 Span::styled(
-                    one_line(&plural(
+                    clean_line(&plural(
                         kinds.first().copied().unwrap_or("call"),
                         run.calls.len(),
                     )),
@@ -1244,20 +1290,26 @@ impl Renderer {
         let mut lines = Vec::new();
         let mut targets = Vec::new();
         if header {
-            lines.extend(summary_line(run, width, theme));
+            lines.extend(summary_line(run, true, self.clickable, width, theme));
             targets.push((0..lines.len(), fold()));
         }
+        let always_show = |call: &ToolCall| running(call) || !is_quiet(call);
+        let mut prev_multiline = false;
         for (index, call) in run.calls.iter().enumerate() {
-            if index >= shown && !running(call) {
+            if index >= shown && !always_show(call) {
                 continue;
             }
-            if !lines.is_empty() {
+            let expanded = self.expand_all || self.open_calls.contains(&call.id);
+            let call_lines = self.render_call(call, expanded, now, width, header);
+            let is_multiline = call_lines.len() > 1;
+            let after_group_header = header && index == 0;
+            if !lines.is_empty() && !after_group_header && (prev_multiline || is_multiline) {
                 lines.push(Line::default());
             }
             let start = lines.len();
-            let expanded = self.expand_all || self.open_calls.contains(&call.id);
-            lines.extend(self.render_call(call, expanded, now, width, header));
+            lines.extend(call_lines);
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
+            prev_multiline = is_multiline;
         }
         let footer = if header || run.calls.len() <= CALL_ROWS {
             None
@@ -1267,10 +1319,12 @@ impl Renderer {
                 plural("call", run.calls.len())
             ))
         } else {
-            let hidden = run.calls[CALL_ROWS..].iter().filter(|call| !running(call));
+            let hidden = run.calls[CALL_ROWS..]
+                .iter()
+                .filter(|call| !always_show(call));
             let count = hidden.clone().count();
             (count > 0).then(|| {
-                let more = format!("  +{count} more  {}", one_line(&kinds_text(hidden)));
+                let more = format!("  +{count} more  {}", clean_line(&kinds_text(hidden)));
                 if self.clickable {
                     format!("{more}  {}", diff::EXPAND_HINT)
                 } else {
@@ -1299,11 +1353,19 @@ impl Renderer {
         width: u16,
     ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
         let theme = self.theme;
-        let mut lines: Vec<Line<'static>> = summary_line(run, width, theme).into_iter().collect();
-        let mut targets = vec![(0..lines.len(), Fold::Item(id.clone()))];
+        let mut lines: Vec<Line<'static>> = summary_line(run, false, self.clickable, width, theme)
+            .into_iter()
+            .collect();
+        let has_summary = !lines.is_empty();
+        let mut targets = if has_summary {
+            vec![(0..lines.len(), Fold::Item(id.clone()))]
+        } else {
+            Vec::new()
+        };
         for call in run.calls.iter().filter(|c| running(c)) {
             let start = lines.len();
-            lines.extend(self.render_call(call, false, now, width, true));
+            let expanded = self.expand_all || self.open_calls.contains(&call.id);
+            lines.extend(self.render_call(call, expanded, now, width, has_summary));
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
         (lines, targets)
@@ -1324,13 +1386,14 @@ impl Renderer {
         };
         let width = width - inset;
         let pending = running(call);
-        // The kernel gives commands entered in shell mode `shell_` IDs.
+        // The kernel gives commands entered in shell mode `shell_` IDs; keep
+        // those expanded while collapsing model tool calls (shell, MCP, search,
+        // grep, glob, fetch) to one clean row unless expanded or carrying diffs.
         let compact = self.compact
             && !expanded
-            && !nested
             && !pending
-            && (call.name.starts_with("mcp__")
-                || (is_shell(&call.name) && !call.id.starts_with("shell_")));
+            && call.files.is_empty()
+            && !(is_shell(&call.name) && call.id.starts_with("shell_"));
         let exit = call_exit(call);
         let mut lines = call_line(
             call,
@@ -1406,7 +1469,7 @@ impl Renderer {
         // The same state marks as a tool row: one cell wide on every terminal,
         // where a role emoji's width is not.
         let glyph = match task.status {
-            TaskStatus::Running => crate::agents::spinner(now, theme),
+            TaskStatus::Running => theme.spinner(now),
             TaskStatus::Completed => theme.check(),
             TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => theme.cross(),
             _ => theme.arrow(),
@@ -1415,7 +1478,7 @@ impl Renderer {
         let mut header = vec![
             Span::styled(format!("{glyph} "), theme.style(tone)),
             Span::styled(
-                one_line(&block.name),
+                clean_line(&block.name),
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
             ),
         ];
@@ -1426,7 +1489,7 @@ impl Renderer {
         if !task.title.trim().is_empty() && block.name != task.title.trim() {
             header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled(
-                one_line(&task.title),
+                clean_line(&task.title),
                 theme.style(TextRole::Dim),
             ));
         }
@@ -1436,7 +1499,7 @@ impl Renderer {
         }
         if resumed && let Some(error) = &task.error {
             header.push(Span::styled(
-                format!("  {}", one_line(error)),
+                format!("  {}", clean_line(error)),
                 theme.style(TextRole::Dim),
             ));
         }
@@ -1466,10 +1529,14 @@ impl Renderer {
         // The header already names a failed or cancelled run.
         let Some(result) = result else {
             if task.status == TaskStatus::Completed && !resumed {
-                lines.push(Line::from(vec![
-                    Span::styled(elbow, theme.style(TextRole::Faint)),
-                    Span::styled("returned to parent", theme.style(TextRole::Faint)),
-                ]));
+                lines.push(clip_line(
+                    Line::from(vec![
+                        Span::styled(elbow, theme.style(TextRole::Faint)),
+                        Span::styled("returned to parent", theme.style(TextRole::Faint)),
+                    ]),
+                    width,
+                    theme,
+                ));
             }
             return lines;
         };
@@ -1492,10 +1559,19 @@ impl Renderer {
             };
             let mut spans = vec![Span::styled(head, theme.style(TextRole::Faint))];
             spans.extend(line.spans);
-            lines.push(Line::from(spans));
+            lines.push(clip_line(Line::from(spans), width, theme));
         }
         if omitted > 0 {
-            lines.push(diff::omitted(omitted, self.clickable, width, theme));
+            let pad = lead.saturating_sub(INDENT);
+            lines.extend(indent(
+                vec![diff::omitted(
+                    omitted,
+                    self.clickable,
+                    width.saturating_sub(pad),
+                    theme,
+                )],
+                pad,
+            ));
         }
         lines
     }
@@ -1599,12 +1675,12 @@ fn call_line(
         ToolStatus::Error => (theme.cross(), TextRole::Failed),
         ToolStatus::Completed if exit.is_some() => (theme.cross(), TextRole::Failed),
         ToolStatus::Completed => (theme.check(), TextRole::Done),
-        ToolStatus::Running | ToolStatus::Streaming => (theme.arrow(), TextRole::Running),
+        ToolStatus::Running | ToolStatus::Streaming => (theme.spinner(now), TextRole::Running),
     };
     let mut spans = vec![
         Span::styled(format!("{glyph} "), theme.style(tone)),
         Span::styled(
-            one_line(&if pending {
+            clean_line(&if pending {
                 pending_tool_label(&call.name, theme)
             } else {
                 tool_label(&call.name, theme)
@@ -1639,9 +1715,9 @@ fn call_line(
         }
         spans.push(Span::styled(
             if expanded {
-                one_line(&first_line(detail))
+                clean_line(&first_line(detail))
             } else {
-                scrub(&one_line(&first_line(detail)))
+                scrub(&clean_line(&first_line(detail)))
             },
             theme.style(if is_shell(&call.name) {
                 TextRole::InlineCode
@@ -1676,7 +1752,7 @@ fn call_line(
     let result_start = spans.len();
     if !pending && let Some(code) = exit {
         spans.push(Span::styled(
-            format!("  exit {code}"),
+            format!("  exit {}", clean_line(code)),
             theme.style(TextRole::Failed),
         ));
     }
@@ -1801,7 +1877,7 @@ fn call_body(
         if !expanded {
             return vec![clip_line(
                 Line::from(Span::styled(
-                    format!("  {}", scrub(&one_line(&first_line(error)))),
+                    format!("  {}", scrub(&clean_line(&first_line(error)))),
                     theme.style(TextRole::Failed),
                 )),
                 width,
@@ -1825,7 +1901,7 @@ fn call_body(
                 lines.push(clip_line(
                     Line::from(vec![
                         Span::styled(
-                            format!("  {}", one_line(&file.file)),
+                            format!("  {}", clean_line(&file.file)),
                             theme.style(TextRole::Dim),
                         ),
                         Span::styled(
@@ -1881,7 +1957,11 @@ fn call_body(
     }
     let launched =
         is_shell(&call.name) && call.facts.task_id.is_some() && call.facts.exit.is_none();
-    if !expanded && (launched || !shows_output(&call.name) || !blocked_resumes(call).is_empty()) {
+    if !expanded
+        && (launched
+            || (!shows_output(&call.name) && call.status != ToolStatus::Error)
+            || !blocked_resumes(call).is_empty())
+    {
         return lines;
     }
     // The shell tool tells the model "(no output)" and the exit code; the row
@@ -2075,52 +2155,145 @@ fn running(call: &ToolCall) -> bool {
     matches!(call.status, ToolStatus::Running | ToolStatus::Streaming)
 }
 
+fn is_failed(call: &ToolCall) -> bool {
+    call.status == ToolStatus::Error || call.error.is_some() || call_exit(call).is_some()
+}
+
+fn is_quiet(call: &ToolCall) -> bool {
+    call.files.is_empty()
+        && !is_failed(call)
+        && !(is_shell(&call.name) && call.id.starts_with("shell_"))
+}
+
 /// What the finished calls of a run did, `✓ ran 2 commands, read 3 files · 4.1s`.
-fn summary_line(run: &ToolRunBlock, width: u16, theme: Theme) -> Option<Line<'static>> {
+fn summary_line(
+    run: &ToolRunBlock,
+    open: bool,
+    clickable: bool,
+    width: u16,
+    theme: Theme,
+) -> Option<Line<'static>> {
     let done: Vec<ToolCall> = run.calls.iter().filter(|c| !running(c)).cloned().collect();
     if done.is_empty() {
         return None;
     }
-    let failed = done
-        .iter()
-        .filter(|c| c.status == ToolStatus::Error)
-        .count();
+    let failed = done.iter().filter(|c| is_failed(c)).count();
     let (glyph, tone) = if failed > 0 {
         (theme.cross(), TextRole::Failed)
     } else {
         (theme.check(), TextRole::Done)
     };
-    let mut spans = vec![
-        Span::styled(format!("{glyph} "), theme.style(tone)),
-        Span::styled(one_line(&did_text(&done)), theme.style(TextRole::Primary)),
-    ];
+    let prefix = Span::styled(format!("{glyph} "), theme.style(tone));
+    let did = Span::styled(clean_line(&did_text(&done)), theme.style(TextRole::Primary));
+
     let (added, removed) = done
         .iter()
         .flat_map(|call| &call.files)
         .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
-    if added > 0 || removed > 0 {
-        spans.push(Span::styled(
-            format!(" +{added}"),
-            theme.style(TextRole::DiffAdded),
-        ));
-        spans.push(Span::styled(
-            format!(" {}{removed}", theme.minus()),
-            theme.style(TextRole::DiffRemoved),
-        ));
-    }
-    if failed > 0 {
-        spans.push(Span::styled(
+    let diff_spans = (added > 0 || removed > 0).then(|| {
+        [
+            Span::styled(format!(" +{added}"), theme.style(TextRole::DiffAdded)),
+            Span::styled(
+                format!(" {}{removed}", theme.minus()),
+                theme.style(TextRole::DiffRemoved),
+            ),
+        ]
+    });
+    let failed_span = (failed > 0).then(|| {
+        Span::styled(
             format!("  {failed} failed"),
             theme.style(TextRole::Failed),
-        ));
-    }
-    if let Some(elapsed) = run.duration().filter(|e| *e >= SHOWN_DURATION && !run.live) {
-        spans.push(Span::styled(
-            format!("  {}", duration(elapsed)),
+        )
+    });
+    let elapsed_span = run
+        .duration()
+        .filter(|e| *e >= SHOWN_DURATION && !run.live)
+        .map(|elapsed| {
+            Span::styled(
+                format!("  {}", duration(elapsed)),
+                theme.style(TextRole::Faint),
+            )
+        });
+    let chevron = clickable.then(|| {
+        Span::styled(
+            format!("  {}", theme.chevron(open)),
             theme.style(TextRole::Faint),
-        ));
+        )
+    });
+
+    let mut full = vec![prefix.clone(), did.clone()];
+    if let Some(ref diff) = diff_spans {
+        full.extend(diff.iter().cloned());
     }
-    Some(clip_line(Line::from(spans), width, theme))
+    if let Some(ref failed) = failed_span {
+        full.push(failed.clone());
+    }
+    if let Some(ref elapsed) = elapsed_span {
+        full.push(elapsed.clone());
+    }
+    if let Some(ref chevron) = chevron {
+        full.push(chevron.clone());
+    }
+    let limit = usize::from(width.max(1));
+    let full_line = Line::from(full);
+    if crate::layout::measured(&full_line) <= limit {
+        return Some(full_line);
+    }
+
+    let span_w = |span: &Span<'static>| crate::layout::measure(span.content.as_ref());
+    let chevron_w = chevron.as_ref().map_or(0, span_w);
+    if clickable && limit <= chevron_w {
+        let bare = Span::styled(theme.chevron(open), theme.style(TextRole::Faint));
+        return Some(clip_line(Line::from(vec![bare]), width, theme));
+    }
+
+    let head_limit = limit.saturating_sub(chevron_w);
+    let prefix_w = span_w(&prefix);
+    let diff_w = diff_spans
+        .as_ref()
+        .map_or(0, |diff| span_w(&diff[0]) + span_w(&diff[1]));
+    let failed_w = failed_span.as_ref().map_or(0, span_w);
+    let elapsed_w = elapsed_span.as_ref().map_or(0, span_w);
+
+    let min_head = prefix_w + crate::layout::grapheme_width(theme.overflow());
+    let mut show_failed = failed_span.is_some();
+    let mut show_diff = diff_spans.is_some();
+    let mut show_elapsed = elapsed_span.is_some();
+    let suffix_w = |sf: bool, sd: bool, se: bool| {
+        (if sf { failed_w } else { 0 })
+            + (if sd { diff_w } else { 0 })
+            + (if se { elapsed_w } else { 0 })
+    };
+    if min_head + suffix_w(show_failed, show_diff, show_elapsed) > head_limit {
+        show_elapsed = false;
+    }
+    if min_head + suffix_w(show_failed, show_diff, show_elapsed) > head_limit {
+        show_diff = false;
+    }
+    if min_head + suffix_w(show_failed, show_diff, show_elapsed) > head_limit {
+        show_failed = false;
+    }
+
+    let used_suffix_w = suffix_w(show_failed, show_diff, show_elapsed);
+    let did_room = head_limit.saturating_sub(used_suffix_w).max(1);
+    let mut clipped = clip_line(
+        Line::from(vec![prefix, did]),
+        u16::try_from(did_room).unwrap_or(u16::MAX),
+        theme,
+    );
+    if show_diff && let Some(diff) = diff_spans {
+        clipped.spans.extend(diff);
+    }
+    if show_failed && let Some(failed) = failed_span {
+        clipped.spans.push(failed);
+    }
+    if show_elapsed && let Some(elapsed) = elapsed_span {
+        clipped.spans.push(elapsed);
+    }
+    if let Some(chevron) = chevron {
+        clipped.spans.push(chevron);
+    }
+    Some(clip_line(clipped, width, theme))
 }
 
 /// What a set of calls did, in the order each kind first ran:
@@ -2188,6 +2361,10 @@ fn task_label(status: TaskStatus) -> (&'static str, TextRole) {
     }
 }
 
+fn clean_line(input: &str) -> String {
+    one_line(input).replace('\t', " ")
+}
+
 fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().trim().to_string()
 }
@@ -2197,7 +2374,7 @@ pub fn omitted_line(text: &str, width: u16, theme: Theme) -> Line<'static> {
     clip_line(
         Line::from(vec![
             Span::raw(" ".repeat(usize::from(GUTTER))),
-            Span::styled(sanitise(text), theme.style(TextRole::Faint)),
+            Span::styled(sanitise(text).replace('\t', " "), theme.style(TextRole::Faint)),
         ]),
         width,
         theme,
@@ -2234,4 +2411,172 @@ pub fn plain_text(state: &AppState, compact: bool, now: f64) -> Vec<String> {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_call(id: &str, name: &str, status: ToolStatus) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: name.into(),
+            part_index: 0,
+            status,
+            executed: true,
+            started: Some(1_000.0),
+            completed: Some(1_200.0),
+            detail: Some("cmd".into()),
+            files: Vec::new(),
+            output: None,
+            endurance_ticket: None,
+            error: None,
+            facts: Default::default(),
+        }
+    }
+
+    #[test]
+    fn summary_line_counts_non_zero_exit_and_error_calls_as_failed() {
+        let mut exited = sample_call("c1", "shell", ToolStatus::Completed);
+        exited.facts.exit = Some(2);
+        let mut legacy_exited = sample_call("c2", "shell", ToolStatus::Completed);
+        legacy_exited.output = Some("boom\nExit code: 7".into());
+        let errored = sample_call("c3", "read", ToolStatus::Error);
+        let ok = sample_call("c4", "read", ToolStatus::Completed);
+
+        assert!(is_failed(&exited));
+        assert!(is_failed(&legacy_exited));
+        assert!(is_failed(&errored));
+        assert!(!is_failed(&ok));
+        assert!(!is_quiet(&exited));
+        assert!(!is_quiet(&legacy_exited));
+        assert!(!is_quiet(&errored));
+        assert!(is_quiet(&ok));
+
+        let mut user_shell = sample_call("shell_1", "shell", ToolStatus::Completed);
+        user_shell.facts.exit = Some(0);
+        assert!(!is_failed(&user_shell));
+        assert!(!is_quiet(&user_shell));
+
+        let run = ToolRunBlock {
+            calls: vec![exited, legacy_exited, errored, ok],
+            live: false,
+            complete: true,
+            started: Some(1_000.0),
+            completed: Some(1_200.0),
+        };
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+        let line = summary_line(&run, false, true, 120, theme);
+        let text = line
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .unwrap_or_default();
+        assert!(text.starts_with(theme.cross()), "{text:?}");
+        assert!(text.contains("3 failed"), "{text:?}");
+        assert!(text.ends_with(theme.chevron(false)), "{text:?}");
+    }
+
+    #[test]
+    fn summary_line_preserves_chevron_and_suffixes_at_narrow_width() -> Result<(), &'static str> {
+        let mut c1 = sample_call("c1", "shell", ToolStatus::Completed);
+        c1.facts.exit = Some(2);
+        let mut c2 = sample_call("c2", "read", ToolStatus::Completed);
+        c2.output = Some("boom\nExit code: 7".into());
+        let c3 = sample_call("c3", "mcp__endurance__ticket_get", ToolStatus::Error);
+        let c4 = sample_call("c4", "grep", ToolStatus::Completed);
+
+        let run = ToolRunBlock {
+            calls: vec![c1, c2, c3, c4],
+            live: false,
+            complete: true,
+            started: Some(1_000.0),
+            completed: Some(2_200.0),
+        };
+
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(ColorTier::TrueColor, glyphs);
+            for open in [false, true] {
+                let line = summary_line(&run, open, true, 39, theme)
+                    .ok_or("expected summary line")?;
+                assert!(crate::layout::measured(&line) <= 39, "{line:?}");
+                let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(text.starts_with(&format!("{} ", theme.cross())), "{text:?}");
+                assert!(text.contains("3 failed"), "{text:?}");
+                assert!(text.contains("1.2s"), "{text:?}");
+                assert!(text.contains(theme.overflow()), "{text:?}");
+                assert!(
+                    text.ends_with(&format!("  {}", theme.chevron(open))),
+                    "{text:?}"
+                );
+
+                let narrow = summary_line(&run, open, true, 10, theme)
+                    .ok_or("expected width-10 summary")?;
+                assert!(crate::layout::measured(&narrow) <= 10, "{narrow:?}");
+                let narrow_text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(
+                    narrow_text.ends_with(&format!("  {}", theme.chevron(open))),
+                    "{narrow_text:?}"
+                );
+
+                let tiny = summary_line(&run, open, true, 3, theme)
+                    .ok_or("expected width-3 summary")?;
+                assert!(crate::layout::measured(&tiny) <= 3, "{tiny:?}");
+            }
+
+            // Live mixed run (3 done kinds + 1 running shell): row 0 keeps chevron, row 1 animates spinner.
+            let mut r1 = sample_call("r1", "shell", ToolStatus::Completed);
+            r1.completed = Some(1_100.0);
+            let mut r2 = sample_call("r2", "read", ToolStatus::Completed);
+            r2.completed = Some(1_200.0);
+            let mut r3 = sample_call("r3", "mcp__endurance__ticket_get", ToolStatus::Completed);
+            r3.completed = Some(1_300.0);
+            let mut r4 = sample_call("r4", "shell", ToolStatus::Running);
+            r4.started = Some(1_400.0);
+            let live_block = plasma_tui_core::Block {
+                id: plasma_tui_core::BlockId::new("tr_live", 0),
+                kind: plasma_tui_core::BlockKind::ToolRun(ToolRunBlock {
+                    calls: vec![r1, r2, r3, r4],
+                    live: true,
+                    complete: false,
+                    started: Some(1_000.0),
+                    completed: None,
+                }),
+                complete: false,
+                version: 1,
+            };
+            let mut renderer = Renderer::new(theme);
+            renderer.set_compact(true);
+            renderer.set_clickable(true);
+            let now = 1_795_000_000_000.0;
+            let lines = renderer.render_item(crate::transcript::Item::Block(&live_block), now, 40);
+            assert_eq!(lines.len(), 2, "{lines:?}");
+            let row0: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+            let row1: String = lines[1].spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(crate::layout::measured(&lines[0]) <= 40, "{row0:?}");
+            assert!(crate::layout::measured(&lines[1]) <= 40, "{row1:?}");
+            assert!(
+                row0.ends_with(&format!("  {}", theme.chevron(false))),
+                "{row0:?}"
+            );
+            assert!(
+                row1.starts_with(&format!("   {} ", theme.spinner(now))),
+                "{row1:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn error_call_without_error_message_shows_output_on_non_output_tool() {
+        let mut call = sample_call("c_read_err", "read", ToolStatus::Error);
+        call.detail = Some("missing.txt".into());
+        call.output = Some("READ_OUTPUT_ERROR_DETAIL".into());
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+        let lines = call_body(&call, false, true, true, 80, theme);
+        let text: String = lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("READ_OUTPUT_ERROR_DETAIL"), "{text:?}");
+    }
 }

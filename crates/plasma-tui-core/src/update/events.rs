@@ -123,6 +123,7 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                     |assistant| {
                         assistant.completed = Some(event.created);
                         assistant.finish = Some(data.finish.unwrap_or(FinishReason::Error));
+                        assistant.settle_open_tools(event.created, &data.error);
                         assistant.error = Some(data.error);
                         assistant.retry = None;
                         assistant.cost = data.cost;
@@ -261,7 +262,9 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                     &data.session_id,
                     &data.assistant_message_id,
                     |assistant| {
-                        if let Some(tool) = assistant.tool_mut(&data.id) {
+                        if let Some(tool) = assistant.tool_mut(&data.id)
+                            && tool.status != ToolStatus::Error
+                        {
                             tool.input = ToolInput::Ready(data.input);
                             tool.status = ToolStatus::Running;
                             tool.executed = data.executed;
@@ -533,8 +536,33 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                 clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Idle);
                 state.transcript.clear_active_retry(&data.session_id);
-                if let Some(err) = data.error {
-                    let err = err.as_str().map_or_else(|| err.to_string(), str::to_owned);
+                let err_text = data
+                    .error
+                    .as_ref()
+                    .map(|err| err.as_str().map_or_else(|| err.to_string(), str::to_owned));
+                if event.event_type != "session.execution.succeeded" {
+                    let message = err_text.clone().unwrap_or_else(|| {
+                        if event.event_type == "session.execution.interrupted" {
+                            "cancelled".to_string()
+                        } else {
+                            "turn failed".to_string()
+                        }
+                    });
+                    let kind = if event.event_type == "session.execution.interrupted" {
+                        "cancelled"
+                    } else {
+                        "execution_error"
+                    };
+                    let err = StructuredError {
+                        kind: kind.to_string(),
+                        message,
+                        status: None,
+                    };
+                    state
+                        .transcript
+                        .settle_open_tools(&data.session_id, event.created, &err);
+                }
+                if let Some(err) = err_text {
                     state.transcript.append_notice(
                         &data.session_id,
                         event.created,

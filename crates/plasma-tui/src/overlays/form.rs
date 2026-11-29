@@ -120,7 +120,7 @@ fn render(
         };
         lines.extend(wrap_spans(
             &[Span::styled(
-                one_line(&question),
+                one_line(&question).replace('\t', " "),
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
             )],
             width,
@@ -137,7 +137,10 @@ fn render(
         lines.extend(wrap_spans(
             &[
                 Span::styled(format!("{} ", theme.cross()), theme.style(TextRole::Failed)),
-                Span::styled(one_line(error), theme.style(TextRole::Failed)),
+                Span::styled(
+                    one_line(error).replace('\t', " "),
+                    theme.style(TextRole::Failed),
+                ),
             ],
             width,
         ));
@@ -181,7 +184,7 @@ fn tabs(
             ));
         }
         let label = if field_description(field).is_some() {
-            one_line(&field_label(field))
+            one_line(&field_label(field)).replace('\t', " ")
         } else {
             (index + 1).to_string()
         };
@@ -237,16 +240,20 @@ fn answer(
     let typed = |value: &str| {
         let style = theme.style(TextRole::FormText).add_modifier(Modifier::BOLD);
         [
-            Span::styled(sanitise(value).replace('\n', " "), style),
+            Span::styled(sanitise(value).replace(['\n', '\t'], " "), style),
             Span::styled(theme.cursor().to_string(), style),
         ]
     };
     if let FormField::External { url, .. } = field {
         return (
-            vec![Line::from(Span::styled(
-                format!("open {}", one_line(url)),
-                theme.style(TextRole::Faint),
-            ))],
+            vec![clip_line(
+                Line::from(Span::styled(
+                    format!("open {}", one_line(url).replace('\t', " ")),
+                    theme.style(TextRole::Faint),
+                )),
+                width,
+                theme,
+            )],
             0..1,
         );
     }
@@ -254,7 +261,7 @@ fn answer(
     if choices.is_empty() {
         let mut row = vec![arrow(true)];
         row.extend(typed(value));
-        return (vec![Line::from(row)], 0..1);
+        return (vec![clip_line(Line::from(row), width, theme)], 0..1);
     }
     let multi = matches!(field, FormField::Multiselect { .. });
     let chosen = input.map_or(&[][..], |input| input.picks(field.key()));
@@ -297,21 +304,21 @@ fn answer(
         } else {
             theme.style(role)
         };
-        lead.push(Span::styled(one_line(label), style));
+        lead.push(Span::styled(one_line(label).replace('\t', " "), style));
         lines.push(clip_line(Line::from(lead), width, theme));
         if let Some(description) = option_description(field, choice).filter(|_| current || !compact)
         {
             let room = u16::try_from(usize::from(width).saturating_sub(indent)).unwrap_or(width);
             for line in wrap_spans(
                 &[Span::styled(
-                    one_line(description),
+                    one_line(description).replace('\t', " "),
                     theme.style(TextRole::Faint),
                 )],
                 room,
             ) {
                 let mut spans = vec![Span::raw(" ".repeat(indent))];
                 spans.extend(line.spans);
-                lines.push(Line::from(spans));
+                lines.push(clip_line(Line::from(spans), width, theme));
             }
         }
         if current {
