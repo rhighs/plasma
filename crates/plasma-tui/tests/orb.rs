@@ -156,6 +156,10 @@ fn orb_renders_all_color_and_glyph_tiers_with_transparent_outer_cells() {
                     }
                     (_, GlyphTier::Blocks) => {
                         assert!(
+                            joined.chars().all(|c| "▀▄█ ".contains(c)),
+                            "color blocks orb must contain only halfblocks and spaces (no leaked outer dots): {joined:?}"
+                        );
+                        assert!(
                             joined.chars().any(|c| "▀▄█".contains(c)),
                             "color blocks should use halfblocks: {joined:?}"
                         );

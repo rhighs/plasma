@@ -643,24 +643,29 @@ impl Theme {
         self.style(TextRole::Dim)
     }
 
+    /// Completed / settled dot (`●` in Blocks, `*` in Ascii).
     pub fn check(self) -> &'static str {
         match self.glyph {
-            GlyphTier::Blocks => "✓",
-            GlyphTier::Ascii => "+",
+            GlyphTier::Blocks => "●",
+            GlyphTier::Ascii => "*",
         }
     }
 
+    /// User prompt marker (`❯` in Blocks, `>` in Ascii).
     pub fn user_mark(self) -> &'static str {
         match self.glyph {
-            GlyphTier::Blocks => "✦",
+            GlyphTier::Blocks => "❯",
             GlyphTier::Ascii => ">",
         }
     }
 
+    /// Failed / error dot (`●` in colour Blocks, `×` in mono Blocks so failure
+    /// stays distinct without colour, `x` in Ascii).
     pub fn cross(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "✗",
-            GlyphTier::Ascii => "x",
+        match (self.glyph, self.color) {
+            (GlyphTier::Blocks, ColorTier::Mono) => "×",
+            (GlyphTier::Blocks, _) => "●",
+            (GlyphTier::Ascii, _) => "x",
         }
     }
 
@@ -728,13 +733,14 @@ impl Theme {
         }
     }
 
-    /// The spinner frame for a clock reading in milliseconds, 80 ms a frame.
+    /// Rhythmic pulsing/beeping dot for live tools, subagents, todos and work,
+    /// advancing every 160 ms (~1 Hz heartbeat).
     pub fn spinner(self, now: f64) -> &'static str {
-        const BRAILLE: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-        const ASCII: [&str; 4] = ["|", "/", "-", "\\"];
-        let frame = (now.max(0.0) / 80.0) as usize;
+        const PULSE: [&str; 6] = ["●", "◉", "◎", "○", "◎", "◉"];
+        const ASCII: [&str; 6] = ["*", "O", "o", ".", "o", "O"];
+        let frame = (now.max(0.0) / 160.0) as usize;
         match self.glyph {
-            GlyphTier::Blocks => BRAILLE[frame % BRAILLE.len()],
+            GlyphTier::Blocks => PULSE[frame % PULSE.len()],
             GlyphTier::Ascii => ASCII[frame % ASCII.len()],
         }
     }

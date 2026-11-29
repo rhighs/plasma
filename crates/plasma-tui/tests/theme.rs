@@ -329,3 +329,35 @@ fn force_color_output_controls_crossterm_sgr_emission() {
 
     force_color_output(prev);
 }
+
+#[test]
+fn transcript_dot_icons_pulse_and_stay_distinct_in_mono_and_ascii() {
+    for tier in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        let blocks = Theme::new(tier, GlyphTier::Blocks);
+        assert_eq!(blocks.check(), "●");
+        assert_eq!(blocks.user_mark(), "❯");
+        assert_eq!(
+            blocks.cross(),
+            if tier == ColorTier::Mono { "×" } else { "●" }
+        );
+        let frames: Vec<_> = (0..6)
+            .map(|i| blocks.spinner(f64::from(i) * 160.0))
+            .collect();
+        assert_eq!(frames, ["●", "◉", "◎", "○", "◎", "◉"]);
+
+        let ascii = Theme::new(tier, GlyphTier::Ascii);
+        assert_eq!(ascii.check(), "*");
+        assert_eq!(ascii.cross(), "x");
+        assert_eq!(ascii.user_mark(), ">");
+        let a_frames: Vec<_> = (0..6)
+            .map(|i| ascii.spinner(f64::from(i) * 160.0))
+            .collect();
+        assert_eq!(a_frames, ["*", "O", "o", ".", "o", "O"]);
+        assert!(a_frames.iter().all(|s| s.is_ascii()));
+    }
+}

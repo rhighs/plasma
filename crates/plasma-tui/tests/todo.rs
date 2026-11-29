@@ -93,7 +93,7 @@ fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
     let rows = plain(&todo::lines(&state, 0.0, 80, theme));
     assert_eq!(rows[0], " Tasks  1/3");
     assert!(
-        rows[1].contains("✓ Audit API routes") && rows[1].contains("@api-scout"),
+        rows[1].contains("● Audit API routes") && rows[1].contains("@api-scout"),
         "{rows:?}"
     );
     assert!(
@@ -122,7 +122,7 @@ fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
     }
     state.sessions.set_status("ses_1", SessionStatus::Idle);
     let settled = plain(&todo::lines(&state, 0.0, 80, theme));
-    assert_eq!(settled, vec![" ✓ 3/3 tasks completed"]);
+    assert_eq!(settled, vec![" ● 3/3 tasks completed"]);
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn in_progress_todo_animates_across_frames_in_blocks_ascii_and_mono() {
             );
 
             let mut frames = Vec::new();
-            for now in [0.0, 80.0, 160.0] {
+            for now in [0.0, 160.0, 320.0] {
                 let lines = todo::lines(&state, now, 80, theme);
                 let rows = plain(&lines);
                 assert!(

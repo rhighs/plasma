@@ -58,7 +58,7 @@ fn a_transcript_is_plain_logical_text_without_ids_or_ansi() {
             "x shell $ make  exit 1",
             "  cannot open task output",
             "",
-            "+ sleep 20 - finished",
+            "* sleep 20 - finished",
         ]
     );
     let text = lines.join("\n");

@@ -448,7 +448,7 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         "{diff_rows:#?}"
     );
     assert!(
-        diff_rows.iter().any(|l| l.starts_with(" ✓ read a.rs")),
+        diff_rows.iter().any(|l| l.starts_with(" ● read a.rs")),
         "{diff_rows:#?}"
     );
     assert!(
@@ -510,7 +510,7 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
             "{fail_rows:#?}"
         );
         assert!(
-            fail_rows.iter().any(|l| l.starts_with(" ✓ read a.rs")),
+            fail_rows.iter().any(|l| l.starts_with(" ● read a.rs")),
             "{fail_rows:#?}"
         );
         assert!(

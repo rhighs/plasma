@@ -739,7 +739,7 @@ fn a_long_run_of_one_kind_compacts_into_a_count_and_a_short_one_lists_each_call(
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>()
     };
-    assert_eq!(reads(12), [" ✓ 12 reads  2.1s"]);
+    assert_eq!(reads(12), [" ● 12 reads  2.1s"]);
     let few = reads(3);
     assert_eq!(few.len(), 3, "{few:?}");
     assert!(few.iter().all(|l| l.contains("read src/file_")), "{few:?}");
@@ -824,7 +824,7 @@ fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
     assert!(text.contains("explore  auth routes"), "{text}");
     assert!(text.contains("4.0s"), "{text}");
 
-    let next = renderer.plan(&state.blocks(), &blocks, false, 5_100.0, 100);
+    let next = renderer.plan(&state.blocks(), &blocks, false, 5_160.0, 100);
     assert_ne!(running.content, next.tail[0].lines[0].spans[1].content);
 
     let mut finished = blocks[0].task.clone();
@@ -1766,7 +1766,7 @@ fn a_completed_write_names_its_file_and_counts_the_lines_it_changed() -> Test {
     let lines = render_all(&state);
     let text: Vec<String> = lines.iter().map(line_text).collect();
     assert!(
-        text.contains(&" ✓ write src/new.rs:1-2 +2 −0  0.4s".to_string()),
+        text.contains(&" ● write src/new.rs:1-2 +2 −0  0.4s".to_string()),
         "{text:?}"
     );
     assert!(text.contains(&"   + fn a() {}".to_string()), "{text:?}");
@@ -1859,12 +1859,12 @@ fn the_exit_code_line_moves_to_the_row_and_only_a_failure_shows() -> Test {
     assert!(!joined.contains("(no output)"), "{joined}");
     let ok = text
         .iter()
-        .position(|l| l == " ✓ shell $ git status")
+        .position(|l| l == " ● shell $ git status")
         .ok_or(joined.clone())?;
     assert_eq!(text[ok + 1], "   ⎿ M a.rs");
     let bad = text
         .iter()
-        .position(|l| l == " ✗ shell $ cargo build  exit 101")
+        .position(|l| l == " ● shell $ cargo build  exit 101")
         .ok_or(joined.clone())?;
     assert_eq!(text[bad + 1], "   ⎿ error: boom");
     Ok(())
@@ -3040,28 +3040,28 @@ fn wrapped_user_prompt_keeps_hanging_indent_and_compact_calls_stack_tightly() ->
     assert!(user_rows.len() > 1, "{user_rows:?}");
     let first = line_text(&user_rows[0]);
     let second = line_text(&user_rows[1]);
-    assert!(first.starts_with(" ✦ "), "{first:?}");
+    assert!(first.starts_with(" ❯ "), "{first:?}");
     assert!(
         second.starts_with("   "),
         "continuation aligns under text: {second:?}"
     );
 
     let run_a = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_000.0, 80);
-    let run_b = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_080.0, 80);
+    let run_b = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_160.0, 80);
     // All 3 compact/pending calls sit on 3 tightly stacked rows with no blank lines between them.
     assert_eq!(run_a.len(), 3, "{run_a:?}");
     assert!(
         run_a.iter().all(|l| !line_text(l).trim().is_empty()),
         "{run_a:?}"
     );
-    // Running tool call animates its spinner between ticks.
+    // Running tool call pulses its dot between beats.
     assert_ne!(
         line_text(&run_a[2]),
         line_text(&run_b[2]),
-        "running tool spins"
+        "running tool pulses"
     );
     assert!(line_text(&run_a[2]).contains(theme().spinner(2_000.0)));
-    assert!(line_text(&run_b[2]).contains(theme().spinner(2_080.0)));
+    assert!(line_text(&run_b[2]).contains(theme().spinner(2_160.0)));
     Ok(())
 }
 
