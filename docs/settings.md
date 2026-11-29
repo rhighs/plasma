@@ -26,6 +26,9 @@ buffer = 33000                          # context kept free before compacting: t
 [agents]
 max_concurrent = 16                     # subagents running at once across all sessions; default unlimited
 
+[update]
+channel = "stable"                      # release channel for `plasma update`: "stable" or "dev"
+
 [[rule]]
 tool = "shell"
 pattern = "cargo test*"
@@ -81,6 +84,15 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 `[compaction] buffer` is the context that must stay free below the model's window: a step whose input would leave less than that compacts. It is a token count (`30000`) or a percentage of the window (`"20%"`, 1% to 90%), so one setting fits small and large windows. The default is 33,000 tokens (a 20,000-token output reserve plus a 13,000 margin). A value that is neither a count nor a percentage fails at startup naming the file.
 
 `[compaction] at` states the same trigger from the other side: the percentage of the model's context window that is filled when a step compacts, `"50%"` to `"95%"` (a bare number, `"40%"` or `"100%"` fails at startup naming the file and `[compaction] at`). It wins over `buffer` when both are set. Unset, the `buffer` default applies: 33,000 tokens kept free, which is 83.5% of a 200k window. The status line's context percentage and the trigger both use the model's window, so the `│` mark sits where `at` says. `/settings` has a `compact at` row (60, 70, 80, 85, 90, 95) that writes `at` to `config.toml` through `compaction.settings.set` and applies from the next step, with no restart.
+
+### Updates
+
+`plasma update [--channel stable|dev] [--check] [--source <dir>]` updates the installed `plasma` binary explicitly in the foreground (Plasma never auto-updates in the background).
+
+- **`stable`** tracks tagged `vX.Y.Z` releases (`/releases/latest`).
+- **`dev`** (alias `latest`) tracks rolling prerelease builds published from `main` (`/releases/tags/dev`).
+
+Channel precedence is `--channel`, then `[update] channel` in `~/.plasma/config.toml` (also settable via `plasma config set update.channel dev`), then the running binary's build kind (`-dev.` builds default to `dev`, tagged builds default to `stable`). `[update]` is only allowed in `~/.plasma/config.toml` and rejected in project `.plasma/config.toml` files. Prebuilt downloads are SHA-256 verified against `checksums.txt`, signed on macOS, and atomically swapped into `$PLASMA_INSTALL_DIR/plasma` (default `~/.local/share/plasma/bin/plasma`) with a symlink at `$PLASMA_BIN_DIR/plasma` (default `~/.local/bin/plasma`). Pass `--source <repo-dir>` to fetch, build and atomically install directly from a clean local git clone.
 
 ## YOLO mode
 

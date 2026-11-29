@@ -20,9 +20,18 @@ use std::ops::Range;
 
 const MARGIN: u16 = 2;
 
-/// One agent of the tree, placed under the agent that spawned it.
+/// Whether a row in the anchored session panel represents a subagent session
+/// or a background shell command anchored to the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowKind {
+    Agent,
+    Shell,
+}
+
+/// One agent or background command of the tree, placed under the session that spawned it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {
+    pub kind: RowKind,
     pub name: String,
     pub resumed: bool,
     pub title: String,
@@ -35,25 +44,28 @@ pub struct AgentRow {
     pub output: Option<u64>,
     /// A running agent's newest visible activity, such as the tool it calls.
     pub activity: Option<String>,
-    /// The child session the agent runs in.
+    /// The child session the agent runs in; `None` for background shell commands.
     pub session_id: Option<String>,
     pub task_id: Option<String>,
+    /// Log file path for background shell commands.
+    pub log: Option<String>,
     /// The tree drawn before a nested agent, such as `│  └─ `.
     pub branch: String,
     pub current: bool,
 }
 
 impl AgentRow {
-    /// The task a stop acts on: a subagent that has not ended. An attached
-    /// session is not one; cancelling its task only stops following it.
+    /// The task a stop acts on: a subagent or background shell command that has
+    /// not ended. An attached session is not one; cancelling its task only
+    /// stops following it.
     pub fn stoppable(&self) -> Option<&str> {
         let id = self.task_id.as_deref()?;
         (!self.resumed && !finished(self.status)).then_some(id)
     }
 }
 
-/// The agents of the active session that still run, as a tree in start
-/// order.
+/// The agents and background shell commands of the active session that still
+/// run, as a tree in start order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentPanel {
     pub agents: Vec<AgentRow>,
@@ -64,7 +76,14 @@ impl AgentPanel {
         self.agents
             .iter()
             .skip(1)
-            .filter(|agent| live(agent.status))
+            .filter(|agent| agent.kind == RowKind::Agent && live(agent.status))
+            .count()
+    }
+
+    pub fn running_shells(&self) -> usize {
+        self.agents
+            .iter()
+            .filter(|agent| agent.kind == RowKind::Shell && live(agent.status))
             .count()
     }
 
@@ -185,6 +204,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
         agents.insert(
             0,
             AgentRow {
+                kind: RowKind::Agent,
                 name: "main".to_string(),
                 resumed: false,
                 title: summary
@@ -212,6 +232,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
                     .flatten(),
                 session_id: Some(root.to_string()),
                 task_id: None,
+                log: None,
                 branch: String::new(),
                 current: root == active,
             },
@@ -250,12 +271,12 @@ fn collect(
         .tasks()
         .filter(|task| {
             task.parent_id == parent
-                && task.kind.as_deref() != Some("shell")
                 && (visible(task)
-                    || task
-                        .session_id
-                        .as_ref()
-                        .is_some_and(|id| lineage.contains(id)))
+                    || (task.kind.as_deref() != Some("shell")
+                        && task
+                            .session_id
+                            .as_ref()
+                            .is_some_and(|id| lineage.contains(id))))
         })
         .collect();
     tasks.sort_by(|left, right| {
@@ -265,6 +286,9 @@ fn collect(
     });
     let mut cyclic = HashSet::new();
     tasks.retain(|task| {
+        if task.kind.as_deref() == Some("shell") {
+            return true;
+        }
         task.session_id.as_deref().is_none_or(|id| {
             attached
                 .get(id)
@@ -275,9 +299,24 @@ fn collect(
     let total = tasks.len();
     for (index, task) in tasks.into_iter().enumerate() {
         let last = index + 1 == total;
-        let (input, output) = task_usage(state, task);
+        let is_shell = task.kind.as_deref() == Some("shell");
+        let (input, output) = if is_shell {
+            (None, None)
+        } else {
+            task_usage(state, task)
+        };
+        let session_id = (!is_shell).then(|| task.session_id.clone()).flatten();
         out.push(AgentRow {
-            name: task_name(task),
+            kind: if is_shell {
+                RowKind::Shell
+            } else {
+                RowKind::Agent
+            },
+            name: if is_shell {
+                "$".to_owned()
+            } else {
+                task_name(task)
+            },
             resumed: task.kind.as_deref() == Some("resumed"),
             title: task.title.clone(),
             status: task.status,
@@ -285,20 +324,19 @@ fn collect(
             completed: task.time.completed,
             input,
             output,
-            activity: task
-                .session_id
+            activity: session_id
                 .as_deref()
                 .filter(|_| live(task.status))
                 .and_then(|session_id| activity(state, session_id)),
-            session_id: task.session_id.clone(),
+            session_id: session_id.clone(),
             task_id: Some(task.id.clone()),
-            current: task.session_id.as_deref() == state.active_session(),
+            log: task.log.clone(),
+            current: session_id.as_deref() == state.active_session(),
             branch: indent.map_or_else(String::new, |indent| {
                 format!("{indent}{}", Theme::default().tree_branch(!last, true))
             }),
         });
-        if let Some(session_id) = task
-            .session_id
+        if let Some(session_id) = session_id
             .as_ref()
             .filter(|id| !cyclic.contains(id.as_str()))
         {
@@ -409,8 +447,14 @@ pub fn panel_lines(
     let move_hint = format!("{}{} move", theme.up(), theme.down());
     if let Some(idx) = focus {
         summary.push(move_hint.clone());
-        if panel.agents[idx].session_id.is_some() {
+        let focused = &panel.agents[idx];
+        if focused.session_id.is_some() {
             summary.push("enter open".to_string());
+        } else if focused.kind == RowKind::Shell {
+            summary.push("enter output".to_string());
+        }
+        if focused.stoppable().is_some() {
+            summary.push("x stop".to_string());
         }
         summary.push("esc back".to_string());
     } else {
@@ -421,8 +465,13 @@ pub fn panel_lines(
         2 + sep.len() * parts.len().saturating_sub(1)
             + parts.iter().map(|part| measure(part)).sum::<usize>()
     };
+    let has_subagents = panel
+        .agents
+        .iter()
+        .skip(1)
+        .any(|row| row.kind == RowKind::Agent);
     let legend = "in: latest step, out: all steps";
-    if width >= crate::layout::NARROW_WIDTH {
+    if has_subagents && width >= crate::layout::NARROW_WIDTH {
         let with_legend = 2
             + measure(legend)
             + 3 * summary.len()
@@ -439,7 +488,7 @@ pub fn panel_lines(
         }
     }
     if join_width(&summary, separator) > room {
-        for drop_label in [move_hint.as_str(), "enter open"] {
+        for drop_label in ["x stop", move_hint.as_str(), "enter open", "enter output"] {
             if join_width(&summary, separator) <= room {
                 break;
             }
@@ -570,7 +619,13 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     let elapsed = elapsed_between(agent.started, end)
         .map(|ms| duration(ms.min(3_599_940_000.0)))
         .unwrap_or_default();
-    let stats = if width + MARGIN >= 40 {
+    let stats = if agent.kind == RowKind::Shell {
+        if width + MARGIN >= 40 {
+            format!("bg{separator}{elapsed:>7}")
+        } else {
+            format!("{elapsed:>7}")
+        }
+    } else if width + MARGIN >= 40 {
         let format_count = |n| match n {
             Some(1_000_000_000..) => "1B+".to_string(),
             Some(n) => compact(n),
@@ -598,6 +653,25 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
 
 pub fn spinner(now: f64, theme: Theme) -> &'static str {
     theme.spinner(now)
+}
+
+/// Reads at most the final 4 KiB of a background shell log file and returns
+/// its newest non-empty line for quick inspection in the TUI.
+pub fn tail_log(path: &str) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const MAX_TAIL: u64 = 4096;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(MAX_TAIL);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.take(MAX_TAIL).read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| one_line(line).chars().take(160).collect())
 }
 
 /// The line above the composer while the active session works: a spinner, a

@@ -1303,23 +1303,43 @@ impl Runtime {
                     .view
                     .agent_index(&panel)
                     .and_then(|idx| panel.agents.get(idx));
+                let label = row
+                    .map(|row| {
+                        if row.kind == agents::RowKind::Shell && !row.title.is_empty() {
+                            format!("$ {}", row.title)
+                        } else {
+                            row.name.clone()
+                        }
+                    })
+                    .unwrap_or_default();
                 self.send(Msg::AskStop {
                     tasks: row
                         .and_then(agents::AgentRow::stoppable)
                         .map(|id| vec![id.to_owned()])
                         .unwrap_or_default(),
-                    label: row.map(|row| row.name.clone()).unwrap_or_default(),
+                    label,
                 });
             }
             Action::StopAgents => {
-                let tasks: Vec<String> = agents::panel(&self.state)
-                    .agents
-                    .iter()
-                    .filter_map(|row| row.stoppable().map(str::to_owned))
-                    .collect();
-                let label = match tasks.len() {
-                    1 => "1 subagent".to_owned(),
-                    n => format!("{n} subagents"),
+                let panel = agents::panel(&self.state);
+                let mut tasks = Vec::new();
+                let mut subs = 0usize;
+                let mut shells = 0usize;
+                for row in &panel.agents {
+                    if let Some(id) = row.stoppable() {
+                        tasks.push(id.to_owned());
+                        match row.kind {
+                            agents::RowKind::Agent => subs += 1,
+                            agents::RowKind::Shell => shells += 1,
+                        }
+                    }
+                }
+                let label = match (subs, shells) {
+                    (1, 0) => "1 subagent".to_owned(),
+                    (n, 0) => format!("{n} subagents"),
+                    (0, 1) => "1 background command".to_owned(),
+                    (0, n) => format!("{n} background commands"),
+                    (s, b) => format!("{} background tasks ({s} subagent, {b} bg)", s + b),
                 };
                 self.send(Msg::AskStop { tasks, label });
             }
@@ -1469,10 +1489,35 @@ impl Runtime {
                 self.dirty = true;
             }
             Action::OpenChild | Action::OverlayAccept => {
+                if action == Action::OpenChild && self.view.agent_focus.is_some() {
+                    let panel = agents::panel(&self.state);
+                    if let Some(row) = self
+                        .view
+                        .agent_index(&panel)
+                        .and_then(|idx| panel.agents.get(idx))
+                        && row.kind == agents::RowKind::Shell
+                    {
+                        let preview = row.log.as_deref().and_then(agents::tail_log);
+                        let text = match (preview, row.log.as_deref()) {
+                            (Some(line), Some(path)) => format!("$ {}: {line} ({path})", row.title),
+                            (Some(line), None) => format!("$ {}: {line}", row.title),
+                            (None, Some(path)) => {
+                                format!("$ {} (no output yet · {path})", row.title)
+                            }
+                            (None, None) => format!("$ {} (running)", row.title),
+                        };
+                        self.send(Msg::Notice { text, error: false });
+                        return;
+                    }
+                }
                 // The runtime owns these drill-downs so Escape returns to the parent.
                 if let Some(target) = self.view.agent_open_target(&self.state, &action) {
-                    if let Some(session_id) = target {
-                        self.open_session(session_id);
+                    if let Some(id) = target {
+                        if id.starts_with("task:") {
+                            self.send(Msg::OverlayAccept);
+                        } else {
+                            self.open_session(id);
+                        }
                     }
                     return;
                 }
@@ -2704,6 +2749,7 @@ impl Runtime {
             waiting: pending_requests,
             questions: u32::try_from(self.state.requests.posted().count()).unwrap_or(u32::MAX),
             subagents: panel.running_subs(),
+            bg_shells: panel.running_shells(),
             connection,
             attention: self.attention,
             focused: self.focused,
@@ -3889,6 +3935,7 @@ mod mouse_tests {
         let panel = agents::AgentPanel {
             agents: (0..10)
                 .map(|i| agents::AgentRow {
+                    kind: agents::RowKind::Agent,
                     name: String::new(),
                     resumed: false,
                     title: String::new(),
@@ -3900,6 +3947,7 @@ mod mouse_tests {
                     activity: None,
                     session_id: (i != 3).then(|| i.to_string()),
                     task_id: None,
+                    log: None,
                     branch: String::new(),
                     current: false,
                 })

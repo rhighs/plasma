@@ -1,0 +1,122 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }} -p plasma-cli --bin plasma
+      - name: Package tarball and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          asset="plasma-${{ matrix.target }}.tar.gz"
+          tar -czf "dist/${asset}" -C "target/${{ matrix.target }}/release" plasma
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "${asset}" > "${asset}.sha256")
+          else
+            (cd dist && shasum -a 256 "${asset}" > "${asset}.sha256")
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    name: publish release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Combine checksums
+        run: |
+          set -euo pipefail
+          cat dist/*.sha256 | sort -k2 > dist/checksums.txt
+          rm -f dist/*.sha256
+          cat dist/checksums.txt
+      - name: Publish stable or rolling dev release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            title="${tag}"
+            if gh release view "${tag}" >/dev/null 2>&1; then
+              gh release upload "${tag}" dist/* --clobber
+            else
+              gh release create "${tag}" dist/* \
+                --title "${title}" \
+                --generate-notes
+            fi
+          else
+            pkg=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+            count=$(git rev-list --count HEAD)
+            sha=$(git rev-parse --short=10 HEAD)
+            title="v${pkg}-dev.${count}+${sha}"
+            notes="Rolling development build from \`main\` (${sha}). Install or update with \`plasma update --channel dev\`."
+            if gh release view dev >/dev/null 2>&1; then
+              gh release edit dev \
+                --target "${GITHUB_SHA}" \
+                --title "${title}" \
+                --notes "${notes}" \
+                --prerelease
+              gh release upload dev dist/* --clobber
+            else
+              gh release create dev dist/* \
+                --target "${GITHUB_SHA}" \
+                --title "${title}" \
+                --notes "${notes}" \
+                --prerelease
+            fi
+          fi

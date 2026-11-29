@@ -655,6 +655,31 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
         })
         .collect();
     for task in state.tasks.tasks().filter(|task| task.parent_id == active) {
+        if task.kind.as_deref() == Some("shell") {
+            let status = match task.status {
+                plasma_protocol::TaskStatus::Running => "running",
+                plasma_protocol::TaskStatus::Completed => "completed",
+                plasma_protocol::TaskStatus::Failed => "failed",
+                plasma_protocol::TaskStatus::Cancelled => "cancelled",
+                plasma_protocol::TaskStatus::TimedOut => "timed out",
+                plasma_protocol::TaskStatus::Waiting => "waiting",
+                plasma_protocol::TaskStatus::Pending
+                | plasma_protocol::TaskStatus::Ready
+                | plasma_protocol::TaskStatus::Blocked => "queued",
+            };
+            let detail = match (&task.error, &task.log) {
+                (Some(err), _) if !err.is_empty() => format!("shell · {status} · {err}"),
+                (_, Some(log)) if !log.is_empty() => format!("shell · {status} · {log}"),
+                _ => format!("shell · {status}"),
+            };
+            rows.push(
+                Row::new(format!("task:{}", task.id), format!("$ {}", task.title))
+                    .detail(detail)
+                    .state(task_state(task.status))
+                    .usage(0.0, task.time.updated),
+            );
+            continue;
+        }
         let Some(session_id) = &task.session_id else {
             continue;
         };

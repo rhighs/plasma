@@ -1071,6 +1071,8 @@ pub struct TaskInfo {
     pub result: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub log: Option<String>,
     pub time: TaskTime,
 }
 

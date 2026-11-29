@@ -20,6 +20,7 @@ mod mcp;
 mod paint;
 mod run;
 mod secret;
+mod update;
 
 const VERSION: &str = env!("PLASMA_VERSION");
 
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
             Some("config") => config(args.get(1).map(String::as_str)),
             Some("trust") => trust(args.get(1).map(String::as_str)),
             Some("mcp") => mcp::run(&args[1..]).await,
+            Some("update") => update::run(&args[1..], VERSION, configured_update_channel()?).await,
             _ => run(&args).await,
         }
     });
@@ -93,6 +95,8 @@ struct FileCfg {
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
     skills: Option<SkillsCfg>,
+    /// Only the user-level layer (`~/.plasma/config.toml`) may define `[update]`.
+    update: Option<UpdateCfg>,
     /// Only the user-level layer (`~/.plasma/config.toml`) may define
     /// `[providers]`; project layers are rejected below.
     providers: Option<plasma_provider::Patches>,
@@ -117,6 +121,12 @@ struct AgentsCfg {
 struct SkillsCfg {
     enabled: Option<bool>,
     model: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateCfg {
+    channel: Option<update::Channel>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -189,6 +199,19 @@ impl Paths {
     fn creds(&self) -> PathBuf {
         self.data.join("credentials")
     }
+}
+
+/// Reads `[update].channel` strictly from the user-level `~/.plasma/config.toml`
+/// so a project repository cannot redirect self-updates.
+fn configured_update_channel() -> Result<Option<update::Channel>, String> {
+    let paths = Paths::get()?;
+    let file = paths.file();
+    if !file.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let cfg: FileCfg = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(cfg.update.and_then(|u| u.channel))
 }
 
 struct Loaded {
@@ -350,6 +373,12 @@ fn load() -> Result<Loaded, String> {
             } else if cfg.providers.is_some() {
                 return Err(format!(
                     "{}: [providers] is only allowed in {}",
+                    file.display(),
+                    paths.file().display()
+                ));
+            } else if cfg.update.is_some() {
+                return Err(format!(
+                    "{}: [update] is only allowed in {}",
                     file.display(),
                     paths.file().display()
                 ));

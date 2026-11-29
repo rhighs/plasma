@@ -275,6 +275,7 @@ pub fn task(
         attempt: None,
         result: None,
         error: None,
+        log: None,
         time: TaskTime {
             created,
             updated,

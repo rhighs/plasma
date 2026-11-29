@@ -1,5 +1,5 @@
 use crate::paint::Paint;
-use crate::{keys, mcp, run};
+use crate::{keys, mcp, run, update};
 
 const WIDTH: usize = 80;
 const COL: usize = 26;
@@ -50,6 +50,7 @@ const TOP: &[(&str, Rows)] = &[
             ("login", "Log in to a provider"),
             ("logout", "Remove a provider login"),
             ("mcp", "Manage MCP servers"),
+            ("update", "Update plasma on stable or dev channel"),
         ],
     ),
     (
@@ -130,7 +131,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "config" => Page {
             usage: vec!["plasma config [--prompt]", keys::USAGE],
-            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, effort, yolo, web.allow_private, web.search.provider, web.search.key_env, web.search.url.",
+            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, effort, yolo, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel.",
             sections: &[
                 (
                     "Commands",
@@ -187,6 +188,20 @@ fn page(name: &str) -> Option<Page> {
                 ),
             ],
             example: Some("plasma mcp add docs --url https://example.com/mcp"),
+        },
+        "update" => Page {
+            usage: vec![update::USAGE],
+            about: "Update plasma from prebuilt releases or a local git checkout. The stable channel tracks tagged vX.Y.Z releases; dev tracks rolling builds from main. Defaults to [update].channel in ~/.plasma/config.toml, or matches the running build.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--channel <stable|dev>", "Release channel to track"),
+                    ("--check", "Check for updates without installing"),
+                    ("--source <dir>", "Build and install from a git checkout"),
+                    HELP,
+                ],
+            )],
+            example: Some("plasma update --channel dev"),
         },
         _ => return None,
     })

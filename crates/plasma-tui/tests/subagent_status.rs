@@ -77,6 +77,86 @@ fn active_sub_count_excludes_main_and_terminal_tasks() {
         },
     );
     assert_eq!(agents::panel(&state).running_subs(), 2);
+    assert_eq!(agents::panel(&state).running_shells(), 1);
+}
+
+#[test]
+fn background_shell_commands_anchor_to_session_panel_status_and_tasks_overlay() {
+    let mut state = fixture::ready();
+    let mut bg = fixture::task(
+        "task_bg1",
+        "ses_1",
+        "",
+        "cargo watch -x test",
+        TaskStatus::Running,
+        1_000.0,
+        2_000.0,
+    );
+    bg.session_id = None;
+    bg.kind = Some("shell".into());
+    bg.log = Some("/tmp/plasma-task_bg1.log".into());
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![bg],
+        },
+    );
+
+    let panel = agents::panel(&state);
+    assert_eq!(panel.running_subs(), 0);
+    assert_eq!(panel.running_shells(), 1);
+    assert_eq!(panel.agents.len(), 2, "main session + anchored bg shell");
+    let shell_row = &panel.agents[1];
+    assert_eq!(shell_row.kind, agents::RowKind::Shell);
+    assert_eq!(shell_row.stoppable(), Some("task_bg1"));
+    assert_eq!(shell_row.log.as_deref(), Some("/tmp/plasma-task_bg1.log"));
+
+    // Verify rendering across all 4 color tiers (including NO_COLOR) and both glyph tiers.
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            let lines = agents::panel_lines(&panel, Some(1), None, 6_000.0, 90, theme);
+            let joined: Vec<String> = lines
+                .iter()
+                .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+                .collect();
+            assert!(
+                joined
+                    .iter()
+                    .any(|r| r.contains("cargo watch -x test") && r.contains("bg")),
+                "missing bg shell row in {joined:?}"
+            );
+            assert!(
+                joined
+                    .iter()
+                    .any(|r| r.contains("enter output") && r.contains("x stop")),
+                "missing focused shell hints in {joined:?}"
+            );
+            let status = layout::status_line(
+                &StatusInput {
+                    model: Some("openai/gpt-5.4"),
+                    bg_shells: panel.running_shells(),
+                    ..StatusInput::default()
+                },
+                90,
+                theme,
+            );
+            let status_text: String = status.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(status_text.contains("1 bg"), "{status_text:?}");
+        }
+    }
+
+    // `/tasks` overlay also lists anchored background commands cleanly.
+    let rows = plasma_tui_core::overlay::agent_rows(&state);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "task:task_bg1");
+    assert_eq!(rows[0].title, "$ cargo watch -x test");
 }
 
 #[test]

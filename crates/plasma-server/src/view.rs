@@ -555,6 +555,7 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
         "attempt": t.attempt,
         "result": t.result,
         "error": t.error,
+        "log": t.log,
         "usage": usage.map(|u| json!({
             "cost": u.cost,
             "tokens": u.tokens.json(),

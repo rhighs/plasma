@@ -7,7 +7,7 @@ use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | path";
 
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 9] = [
     "model",
     "image_model",
     "effort",
@@ -16,6 +16,7 @@ const KEYS: [&str; 8] = [
     "web.search.provider",
     "web.search.key_env",
     "web.search.url",
+    "update.channel",
 ];
 
 fn file() -> Result<PathBuf, String> {
@@ -36,6 +37,10 @@ fn literal(key: &str, val: &str) -> Result<String, String> {
         "yolo" | "web.allow_private" => match val {
             "true" | "false" => Ok(val.to_owned()),
             _ => Err(format!("{key} is true or false")),
+        },
+        "update.channel" => match val {
+            "stable" | "dev" => Ok(format!("\"{val}\"")),
+            _ => Err(format!("{key} is stable or dev")),
         },
         _ if val.is_empty() => Err(format!("{key} needs a value")),
         _ => Ok(format!(

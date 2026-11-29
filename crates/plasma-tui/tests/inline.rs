@@ -167,6 +167,7 @@ fn status_input(model: &str) -> StatusInput<'_> {
         waiting: 1,
         questions: 0,
         subagents: 0,
+        bg_shells: 0,
         connection: None,
         attention: false,
         focused: true,
@@ -671,6 +672,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
         let panel = AgentPanel {
             agents: vec![
                 AgentRow {
+                    kind: agents::RowKind::Agent,
                     name: "lead".into(),
                     resumed: false,
                     title: String::new(),
@@ -682,10 +684,12 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                     activity: Some("reviewing".into()),
                     session_id: Some("ses_1".into()),
                     task_id: None,
+                    log: None,
                     branch: String::new(),
                     current: true,
                 },
                 AgentRow {
+                    kind: agents::RowKind::Agent,
                     name: "explore".into(),
                     resumed: false,
                     title: "audit rails".into(),
@@ -697,6 +701,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                     activity: Some("grep".into()),
                     session_id: Some("ses_child".into()),
                     task_id: Some("tsk_1".into()),
+                    log: None,
                     branch: "└─ ".into(),
                     current: false,
                 },
@@ -759,6 +764,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
         let many = AgentPanel {
             agents: (0..12)
                 .map(|i| AgentRow {
+                    kind: agents::RowKind::Agent,
                     name: format!("agent\t{i}"),
                     resumed: false,
                     title: format!("task\t{i}"),
@@ -770,6 +776,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                     activity: Some("grep\tsrc".into()),
                     session_id: Some(format!("ses_{i}")),
                     task_id: Some(format!("tsk_{i}")),
+                    log: None,
                     branch: if i == 0 {
                         String::new()
                     } else {
@@ -844,6 +851,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
 
     let nl_panel = AgentPanel {
         agents: vec![AgentRow {
+            kind: agents::RowKind::Agent,
             name: "worker\none\ttwo".into(),
             resumed: false,
             title: "audit\ncode\tbase".into(),
@@ -855,6 +863,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
             activity: Some("grep\npattern\tsrc".into()),
             session_id: Some("ses_nl".into()),
             task_id: Some("tsk_nl".into()),
+            log: None,
             branch: String::new(),
             current: false,
         }],

@@ -544,6 +544,23 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             ));
             Vec::new()
         }
+        Overlay::Agents if row.id.starts_with("task:") => {
+            let task_id = row.id.trim_start_matches("task:");
+            state.overlays.pop();
+            let msg = state.tasks.tasks().find(|t| t.id == task_id).map(|task| {
+                let detail = task
+                    .error
+                    .as_deref()
+                    .or(task.result.as_deref())
+                    .or(task.log.as_deref())
+                    .unwrap_or("running");
+                format!("$ {}: {detail}", task.title)
+            });
+            if let Some(msg) = msg {
+                tell(state, &msg);
+            }
+            Vec::new()
+        }
         Overlay::Sessions | Overlay::Agents => {
             let mut effects = select_session(state, &row.id);
             if resume && state.connection.is_connected() {

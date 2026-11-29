@@ -420,6 +420,7 @@ pub enum SegmentKind {
     Waiting,
     Questions,
     Subagents,
+    BgShells,
     Keyword,
     Connection,
 }
@@ -435,6 +436,7 @@ impl SegmentKind {
                 | Self::Waiting
                 | Self::Questions
                 | Self::Subagents
+                | Self::BgShells
                 | Self::Connection
         )
     }
@@ -452,6 +454,7 @@ impl SegmentKind {
             | Self::Waiting
             | Self::Questions
             | Self::Subagents
+            | Self::BgShells
             | Self::Connection => 3,
         }
     }
@@ -470,6 +473,7 @@ pub struct StatusInput<'a> {
     pub waiting: u32,
     pub questions: u32,
     pub subagents: usize,
+    pub bg_shells: usize,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
     /// The footer's `new output` marker: output arrived while the view was
@@ -615,6 +619,13 @@ fn status_segments_for_width(
                     "subagents"
                 }
             ),
+            TextRole::Running,
+        ));
+    }
+    if input.bg_shells > 0 {
+        segments.push(Segment::plain(
+            SegmentKind::BgShells,
+            format!("{} bg", input.bg_shells),
             TextRole::Running,
         ));
     }
