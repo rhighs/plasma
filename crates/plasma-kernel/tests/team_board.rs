@@ -98,7 +98,11 @@ fn reply(body: &Value) -> String {
             "board",
             &json!({"action": "post", "text": "found the bug in a.rs", "to": ["lead"], "channel": "bugs"}),
         ),
-        1 => call("call_read", "board", &json!({"action": "read", "channel": "bugs"})),
+        1 => call(
+            "call_read",
+            "board",
+            &json!({"action": "read", "channel": "bugs"}),
+        ),
         _ => text("done"),
     }
 }
@@ -171,7 +175,9 @@ async fn a_scout_post_to_the_lead_wakes_it_and_reads_back() -> Test {
     let deadline = Instant::now() + Duration::from_secs(30);
     let (woke, read_back) = loop {
         let bodies = seen.lock().map_err(|_| "poisoned")?.clone();
-        let woke = bodies.iter().any(|b| is_lead(b) && mentions(b, "from=\\\"scout\\\""));
+        let woke = bodies
+            .iter()
+            .any(|b| is_lead(b) && mentions(b, "from=\\\"scout\\\""));
         let read_back = bodies
             .iter()
             .any(|b| !is_lead(b) && tool_results(b) == 2 && mentions(b, "found the bug in a.rs"));

@@ -2,8 +2,8 @@
 //! recovery and the live event bus. One writer thread owns the store; every
 //! durable event is broadcast after it commits.
 
-pub mod agent;
 mod activity;
+pub mod agent;
 mod bgshell;
 pub mod board;
 mod compact;
@@ -43,8 +43,8 @@ use tokio::sync::{Semaphore, broadcast, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use plasma_mcp::Status as McpStatus;
 pub use activity::ACTIVITY;
+pub use plasma_mcp::Status as McpStatus;
 
 /// Opens `url` with `$BROWSER`, else the default browser (`termux-open-url`
 /// under Termux); no answer is waited for.

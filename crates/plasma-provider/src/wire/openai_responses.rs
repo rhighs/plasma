@@ -68,6 +68,9 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         ("stream", json!(true)),
         ("store", json!(false)),
     ]);
+    if let Some(key) = req.cache_key.as_deref().filter(|k| !k.is_empty()) {
+        b.insert("prompt_cache_key".into(), json!(key));
+    }
     if let Some(s) = &req.system {
         b.insert("instructions".into(), json!(s));
     }

@@ -780,13 +780,15 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 .collect(),
         };
         let mut tabbed_state = common::ready();
-        tabbed_state.sessions.set_status("ses_1", SessionStatus::Running);
+        tabbed_state
+            .sessions
+            .set_status("ses_1", SessionStatus::Running);
         tabbed_state
             .activity
             .insert("ses_1".into(), "scanning\trail\tinputs".into());
         for width in [39u16, 40u16] {
-            let work = agents::working(&tabbed_state, 2_000.0, "esc", width, t)
-                .ok_or("tabbed working")?;
+            let work =
+                agents::working(&tabbed_state, 2_000.0, "esc", width, t).ok_or("tabbed working")?;
             let work_text = text(&work);
             assert!(
                 measure(&work_text) <= usize::from(width),
@@ -826,7 +828,9 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
     // Multi-line + tab inputs in working strip and agent panel preserve word separation.
     let t = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let mut nl_state = common::ready();
-    nl_state.sessions.set_status("ses_1", SessionStatus::Running);
+    nl_state
+        .sessions
+        .set_status("ses_1", SessionStatus::Running);
     nl_state
         .activity
         .insert("ses_1".into(), "checking\nauth\r\nlogic\tnow".into());
@@ -924,15 +928,78 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
                 1_000.0,
                 2_000.0,
                 vec![
-                    common::tool_completed("q1", "read", json!({"path": "a.rs"}), "body", 1_000.0, 1_010.0),
-                    common::tool_completed("q2", "grep", json!({"pattern": "foo"}), "a.rs:1", 1_010.0, 1_020.0),
-                    common::tool_completed("q3", "glob", json!({"pattern": "*.rs"}), "a.rs", 1_020.0, 1_030.0),
-                    common::tool_completed("q4", "list", json!({"path": "src"}), "src/lib.rs", 1_030.0, 1_040.0),
-                    common::tool_completed("q5", "web_search", json!({"query": "rust"}), "hit", 1_040.0, 1_050.0),
-                    common::tool_completed("q6", "web_fetch", json!({"url": "https://x.test"}), "page", 1_050.0, 1_060.0),
-                    common::tool_completed("q7", "shell", json!({"command": "pwd"}), "/tmp", 1_060.0, 1_070.0),
-                    common::tool_completed("q8", "mcp__docs__get", json!({"id": "1"}), "doc", 1_070.0, 1_080.0),
-                    common::tool_completed("shell_user", "shell", json!({"command": "echo hi"}), "user stdout", 1_200.0, 1_250.0),
+                    common::tool_completed(
+                        "q1",
+                        "read",
+                        json!({"path": "a.rs"}),
+                        "body",
+                        1_000.0,
+                        1_010.0,
+                    ),
+                    common::tool_completed(
+                        "q2",
+                        "grep",
+                        json!({"pattern": "foo"}),
+                        "a.rs:1",
+                        1_010.0,
+                        1_020.0,
+                    ),
+                    common::tool_completed(
+                        "q3",
+                        "glob",
+                        json!({"pattern": "*.rs"}),
+                        "a.rs",
+                        1_020.0,
+                        1_030.0,
+                    ),
+                    common::tool_completed(
+                        "q4",
+                        "list",
+                        json!({"path": "src"}),
+                        "src/lib.rs",
+                        1_030.0,
+                        1_040.0,
+                    ),
+                    common::tool_completed(
+                        "q5",
+                        "web_search",
+                        json!({"query": "rust"}),
+                        "hit",
+                        1_040.0,
+                        1_050.0,
+                    ),
+                    common::tool_completed(
+                        "q6",
+                        "web_fetch",
+                        json!({"url": "https://x.test"}),
+                        "page",
+                        1_050.0,
+                        1_060.0,
+                    ),
+                    common::tool_completed(
+                        "q7",
+                        "shell",
+                        json!({"command": "pwd"}),
+                        "/tmp",
+                        1_060.0,
+                        1_070.0,
+                    ),
+                    common::tool_completed(
+                        "q8",
+                        "mcp__docs__get",
+                        json!({"id": "1"}),
+                        "doc",
+                        1_070.0,
+                        1_080.0,
+                    ),
+                    common::tool_completed(
+                        "shell_user",
+                        "shell",
+                        json!({"command": "echo hi"}),
+                        "user stdout",
+                        1_200.0,
+                        1_250.0,
+                    ),
                     edit_part,
                     failed_shell,
                 ],
@@ -948,14 +1015,32 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
         let tail_text: Vec<String> = tail.iter().map(text).collect();
 
         // No grouped chevron summary in inline mode, and first 5 quiet calls stack with zero blanks.
-        assert!(!tail_text.iter().any(|l| l.contains(t.chevron(false))), "{tail_text:#?}");
+        assert!(
+            !tail_text.iter().any(|l| l.contains(t.chevron(false))),
+            "{tail_text:#?}"
+        );
         for i in 0..5 {
-            assert!(!tail_text[i].is_empty(), "row {i} must stack tightly: {tail_text:#?}");
+            assert!(
+                !tail_text[i].is_empty(),
+                "row {i} must stack tightly: {tail_text:#?}"
+            );
         }
-        assert!(tail_text.iter().any(|l| l.contains("user stdout")), "{tail_text:#?}");
-        assert!(tail_text.iter().any(|l| l.contains("- before();")), "{tail_text:#?}");
-        assert!(tail_text.iter().any(|l| l.contains("+ after();")), "{tail_text:#?}");
-        assert!(tail_text.iter().any(|l| l.contains("exit 2")), "{tail_text:#?}");
+        assert!(
+            tail_text.iter().any(|l| l.contains("user stdout")),
+            "{tail_text:#?}"
+        );
+        assert!(
+            tail_text.iter().any(|l| l.contains("- before();")),
+            "{tail_text:#?}"
+        );
+        assert!(
+            tail_text.iter().any(|l| l.contains("+ after();")),
+            "{tail_text:#?}"
+        );
+        assert!(
+            tail_text.iter().any(|l| l.contains("exit 2")),
+            "{tail_text:#?}"
+        );
 
         // Viewport::Inline draw remains bounded.
         let screen = Screen {
@@ -963,7 +1048,13 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
             prompt: vec![Line::from(" > ")],
             ..Screen::default()
         };
-        let drawn = draw_viewport(&screen, 80, inline_height(24), Viewport::Inline(inline_height(24)), t)?;
+        let drawn = draw_viewport(
+            &screen,
+            80,
+            inline_height(24),
+            Viewport::Inline(inline_height(24)),
+            t,
+        )?;
         for row in &drawn {
             assert!(measure(row) <= 80, "{glyphs:?} inline overflow: {row:?}");
         }
@@ -974,8 +1065,14 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
         open_renderer.set_clickable(false);
         open_renderer.set_expand_all(true);
         let open_plan = open_renderer.plan(&blocks, &[], false, 2_500.0, 80);
-        let open_text: Vec<String> = transcript::tail_lines(&open_plan).iter().map(text).collect();
-        assert!(open_text.iter().any(|l| l.contains("a.rs:1")), "{open_text:#?}");
+        let open_text: Vec<String> = transcript::tail_lines(&open_plan)
+            .iter()
+            .map(text)
+            .collect();
+        assert!(
+            open_text.iter().any(|l| l.contains("a.rs:1")),
+            "{open_text:#?}"
+        );
     }
     Ok(())
 }
@@ -1009,10 +1106,13 @@ fn working_strip_spinner_and_shimmer_sweep_plasma_hues_and_stay_bold_mono_withou
             let mut spinner_colors = Vec::new();
             for delta in [0.0, 935.0, 1_870.0] {
                 let now = epoch_now + delta;
-                let line = agents::working(&state, now, "esc", 100, t)
-                    .ok_or("expected working line")?;
+                let line =
+                    agents::working(&state, now, "esc", 100, t).ok_or("expected working line")?;
                 let spinner_span = &line.spans[0];
-                assert_eq!(spinner_span.content.as_ref(), format!(" {} ", t.spinner(now)));
+                assert_eq!(
+                    spinner_span.content.as_ref(),
+                    format!(" {} ", t.spinner(now))
+                );
                 let spin_fg = spinner_span.style.fg.ok_or("spinner must carry fg color")?;
                 assert_eq!(spinner_span.style.bg, None);
                 spinner_colors.push(spin_fg);
@@ -1033,15 +1133,19 @@ fn working_strip_spinner_and_shimmer_sweep_plasma_hues_and_stay_bold_mono_withou
             let mut lead_colors = Vec::new();
             for delta in [0.0, 1_815.0] {
                 let now = epoch_now + delta;
-                let line = agents::working(&state, now, "esc", 100, t)
-                    .ok_or("expected working line")?;
+                let line =
+                    agents::working(&state, now, "esc", 100, t).ok_or("expected working line")?;
                 let bold_spans: Vec<_> = line
                     .spans
                     .iter()
                     .skip(1)
                     .filter(|s| s.style.add_modifier.contains(Modifier::BOLD))
                     .collect();
-                assert!(!bold_spans.is_empty(), "{color:?} {glyphs:?}: {:?}", line.spans);
+                assert!(
+                    !bold_spans.is_empty(),
+                    "{color:?} {glyphs:?}: {:?}",
+                    line.spans
+                );
                 for s in &bold_spans {
                     assert!(s.style.fg.is_some(), "bold shimmer span missing fg: {s:?}");
                     assert_eq!(s.style.bg, None);

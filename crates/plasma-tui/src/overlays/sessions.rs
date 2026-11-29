@@ -215,10 +215,7 @@ mod tests {
             );
             for g in out.graphemes(true) {
                 if g.contains('\u{200d}') {
-                    assert_eq!(
-                        g, "👨‍👩‍👧‍👦",
-                        "max={max}: orphaned ZWJ cluster {g:?} in {out:?}"
-                    );
+                    assert_eq!(g, "👨‍👩‍👧‍👦", "max={max}: orphaned ZWJ cluster {g:?} in {out:?}");
                 }
             }
         }

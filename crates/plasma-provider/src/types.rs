@@ -23,6 +23,9 @@ pub struct ModelRequest {
     pub effort: Option<Effort>,
     pub budget: Option<u32>,
     pub clear: Option<Clear>,
+    /// Stable per-session prompt cache routing key for wires that support it
+    /// (OpenAI Responses and first-party OpenAI Chat Completions).
+    pub cache_key: Option<String>,
 }
 
 /// How an OpenAI-compatible chat provider spells its reasoning and output cap.

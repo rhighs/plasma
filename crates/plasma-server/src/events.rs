@@ -377,7 +377,9 @@ impl Translator {
                         self.output.remove(call_id);
                         let mut out = Vec::new();
                         if !call_id.is_empty()
-                            && self.tool_inputs.insert((mid.to_owned(), call_id.to_owned()))
+                            && self
+                                .tool_inputs
+                                .insert((mid.to_owned(), call_id.to_owned()))
                         {
                             out.push((
                                 "session.tool.input.started",
@@ -397,7 +399,8 @@ impl Translator {
                     }
                     _ => {
                         if !call_id.is_empty() {
-                            self.tool_inputs.insert((mid.to_owned(), call_id.to_owned()));
+                            self.tool_inputs
+                                .insert((mid.to_owned(), call_id.to_owned()));
                         }
                         vec![
                             (

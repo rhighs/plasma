@@ -1598,9 +1598,7 @@ fn skill_load_outcomes_replace_the_loading_line() -> Test {
         let [row] = blocks.as_slice() else {
             return Err("expected one loading row".into());
         };
-        assert!(
-            matches!(&row.kind, BlockKind::Notice { text } if text == "Loading skill /review")
-        );
+        assert!(matches!(&row.kind, BlockKind::Notice { text } if text == "Loading skill /review"));
         assert!(!row.complete);
         let id = row.id.clone();
 

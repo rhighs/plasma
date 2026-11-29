@@ -251,7 +251,10 @@ fn halfblock_cell(top: Sample, bot: Sample, theme: Theme) -> (&'static str, Styl
             let fg = theme.plasma_color(top.phase, top.energy);
             let bg = theme.plasma_color(bot.phase, bot.energy);
             if fg == bg {
-                ("█", fg.map_or_else(Style::default, |c| Style::default().fg(c)))
+                (
+                    "█",
+                    fg.map_or_else(Style::default, |c| Style::default().fg(c)),
+                )
             } else {
                 let mut style = Style::default();
                 if let Some(c) = fg {

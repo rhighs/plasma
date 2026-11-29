@@ -109,9 +109,7 @@ impl Kernel {
                 )
             })?;
         let (name, id) = model.split_once('/').ok_or_else(|| {
-            Error::Args(format!(
-                "image model `{model}` must be <provider>/<model>"
-            ))
+            Error::Args(format!("image model `{model}` must be <provider>/<model>"))
         })?;
         let provider = self
             .providers()

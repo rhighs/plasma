@@ -82,7 +82,13 @@ pub async fn generate_image(
     let res = rb.send().await?;
     let status = res.status().as_u16();
     if !res.status().is_success() {
-        let body: String = res.text().await.unwrap_or_default().chars().take(2000).collect();
+        let body: String = res
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(2000)
+            .collect();
         return Err(Error::Http {
             status,
             body,
@@ -152,7 +158,8 @@ mod tests {
         assert_eq!(url, "https://api.openai.com/v1/images/generations");
         assert_eq!(body["size"], "1536x1024");
         assert!(body.get("response_format").is_none());
-        let img = parse(&json!({ "data": [{ "b64_json": b64(), "revised_prompt": "a red fox" }] }))?;
+        let img =
+            parse(&json!({ "data": [{ "b64_json": b64(), "revised_prompt": "a red fox" }] }))?;
         assert_eq!(img.bytes, PNG);
         assert_eq!(img.note.as_deref(), Some("a red fox"));
         assert_eq!(img.extension(), "png");

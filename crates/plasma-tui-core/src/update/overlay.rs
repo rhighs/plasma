@@ -169,7 +169,7 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .manage
                 .form
                 .as_ref()
-                .is_some_and(|f| f.kind == crate::manage::Kind::ConnectChoice)
+                .is_some_and(|f| matches!(f.kind, crate::manage::Kind::ConnectChoice { .. }))
             {
                 state.manage.form = None;
                 if state.overlays.top() == Some(Overlay::Form) {

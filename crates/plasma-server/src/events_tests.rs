@@ -438,10 +438,7 @@ fn live_tool_input_delta_emits_step_streamed_and_tool_input_started_once() {
         }),
     };
     let frames = translator.signal(&start);
-    let types: Vec<&str> = frames
-        .iter()
-        .map(|f| f.event.event_type.as_str())
-        .collect();
+    let types: Vec<&str> = frames.iter().map(|f| f.event.event_type.as_str()).collect();
     assert_eq!(
         types,
         vec!["session.step.streamed", "session.tool.input.started"]

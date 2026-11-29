@@ -2199,12 +2199,8 @@ fn summary_line(
             ),
         ]
     });
-    let failed_span = (failed > 0).then(|| {
-        Span::styled(
-            format!("  {failed} failed"),
-            theme.style(TextRole::Failed),
-        )
-    });
+    let failed_span = (failed > 0)
+        .then(|| Span::styled(format!("  {failed} failed"), theme.style(TextRole::Failed)));
     let elapsed_span = run
         .duration()
         .filter(|e| *e >= SHOWN_DURATION && !run.live)
@@ -2374,7 +2370,10 @@ pub fn omitted_line(text: &str, width: u16, theme: Theme) -> Line<'static> {
     clip_line(
         Line::from(vec![
             Span::raw(" ".repeat(usize::from(GUTTER))),
-            Span::styled(sanitise(text).replace('\t', " "), theme.style(TextRole::Faint)),
+            Span::styled(
+                sanitise(text).replace('\t', " "),
+                theme.style(TextRole::Faint),
+            ),
         ]),
         width,
         theme,
@@ -2468,7 +2467,12 @@ mod tests {
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
         let line = summary_line(&run, false, true, 120, theme);
         let text = line
-            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
             .unwrap_or_default();
         assert!(text.starts_with(theme.cross()), "{text:?}");
         assert!(text.contains("3 failed"), "{text:?}");
@@ -2495,8 +2499,8 @@ mod tests {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(ColorTier::TrueColor, glyphs);
             for open in [false, true] {
-                let line = summary_line(&run, open, true, 39, theme)
-                    .ok_or("expected summary line")?;
+                let line =
+                    summary_line(&run, open, true, 39, theme).ok_or("expected summary line")?;
                 assert!(crate::layout::measured(&line) <= 39, "{line:?}");
                 let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
                 assert!(text.starts_with(&format!("{} ", theme.cross())), "{text:?}");
@@ -2508,8 +2512,8 @@ mod tests {
                     "{text:?}"
                 );
 
-                let narrow = summary_line(&run, open, true, 10, theme)
-                    .ok_or("expected width-10 summary")?;
+                let narrow =
+                    summary_line(&run, open, true, 10, theme).ok_or("expected width-10 summary")?;
                 assert!(crate::layout::measured(&narrow) <= 10, "{narrow:?}");
                 let narrow_text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
                 assert!(
@@ -2517,8 +2521,8 @@ mod tests {
                     "{narrow_text:?}"
                 );
 
-                let tiny = summary_line(&run, open, true, 3, theme)
-                    .ok_or("expected width-3 summary")?;
+                let tiny =
+                    summary_line(&run, open, true, 3, theme).ok_or("expected width-3 summary")?;
                 assert!(crate::layout::measured(&tiny) <= 3, "{tiny:?}");
             }
 
@@ -2574,7 +2578,12 @@ mod tests {
         let lines = call_body(&call, false, true, true, 80, theme);
         let text: String = lines
             .iter()
-            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n");
         assert!(text.contains("READ_OUTPUT_ERROR_DETAIL"), "{text:?}");

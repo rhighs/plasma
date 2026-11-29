@@ -13,11 +13,11 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         .max_tokens
         .unwrap_or(DEFAULT_OUTPUT)
         .max(req.budget.map_or(0, |b| b + 1024));
-    let mut messages: Vec<Value> = req.messages.iter().map(message).collect();
-    // Cache breakpoints: the system prompt (with the tools before it), the
-    // last message, and the user message before it, which is where the
-    // previous step put its breakpoint, so that step's cache entry is found
-    // however many blocks the step added.
+    let mut messages: Vec<Value> = req.messages.iter().filter_map(message).collect();
+    // Cache breakpoints (up to Anthropic's 4-block limit): the last tool
+    // definition, the system prompt, the last user message, and the user
+    // message before it (where the previous step's breakpoint sat so its
+    // cached prefix hits regardless of how many blocks the step added).
     let users = messages
         .iter_mut()
         .rev()
@@ -41,12 +41,15 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         );
     }
     if !req.tools.is_empty() {
-        let tools = req
+        let mut tools: Vec<Value> = req
             .tools
             .iter()
             .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
             .collect();
-        b.insert("tools".into(), tools);
+        if let Some(last) = tools.last_mut() {
+            last["cache_control"] = json!({ "type": "ephemeral" });
+        }
+        b.insert("tools".into(), Value::Array(tools));
     }
     match (req.budget, &req.effort) {
         (Some(n), _) => {
@@ -86,18 +89,19 @@ pub(super) fn body(req: &ModelRequest) -> Value {
     Value::Object(b)
 }
 
-fn message(m: &Message) -> Value {
+fn message(m: &Message) -> Option<Value> {
     let role = match m.role {
         Role::User => "user",
         Role::Assistant => "assistant",
     };
     let content: Vec<Value> = m.parts.iter().filter_map(part).collect();
-    json!({ "role": role, "content": content })
+    (!content.is_empty()).then(|| json!({ "role": role, "content": content }))
 }
 
 fn part(p: &Part) -> Option<Value> {
     Some(match p {
-        Part::Text(t) => json!({ "type": "text", "text": t }),
+        Part::Text(t) if !t.is_empty() => json!({ "type": "text", "text": t }),
+        Part::Text(_) => return None,
         Part::Reasoning { text, signature } => {
             json!({ "type": "thinking", "thinking": text, "signature": signature.as_ref()? })
         }
@@ -206,8 +210,20 @@ impl State {
                         r => Finish::Other(r.to_owned()),
                     });
                 }
-                if let Some(n) = v.pointer("/usage/output_tokens").and_then(Value::as_u64) {
-                    self.usage.get_or_insert_with(Usage::default).output = n;
+                if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+                    let slot = self.usage.get_or_insert_with(Usage::default);
+                    if let Some(n) = u.get("input_tokens").and_then(Value::as_u64) {
+                        slot.input = n;
+                    }
+                    if let Some(n) = u.get("output_tokens").and_then(Value::as_u64) {
+                        slot.output = n;
+                    }
+                    if let Some(n) = u.get("cache_read_input_tokens").and_then(Value::as_u64) {
+                        slot.cache_read = n;
+                    }
+                    if let Some(n) = u.get("cache_creation_input_tokens").and_then(Value::as_u64) {
+                        slot.cache_write = n;
+                    }
                 }
             }
             "message_stop" => {

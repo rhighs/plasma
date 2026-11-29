@@ -308,6 +308,7 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
         effort: None,
         budget: None,
         clear: None,
+        cache_key: None,
     };
     let out: Vec<_> = stream(&http, &provider, Some(&k), &req, Duration::from_secs(5))
         .await?
@@ -390,6 +391,7 @@ async fn anthropic_oauth_login_refresh_and_bearer_headers_work() -> Test {
         effort: None,
         budget: None,
         clear: None,
+        cache_key: None,
     };
     let out: Vec<_> = stream(&http, &provider, Some(&k), &req, Duration::from_secs(5))
         .await?
@@ -398,13 +400,13 @@ async fn anthropic_oauth_login_refresh_and_bearer_headers_work() -> Test {
     assert!(out.iter().all(Result::is_ok), "{out:?}");
     let raw = server.await??;
     assert!(raw.starts_with("POST /messages "));
-    assert_eq!(header(&raw, "authorization"), Some("Bearer sk-ant-oat-fresh"));
+    assert_eq!(
+        header(&raw, "authorization"),
+        Some("Bearer sk-ant-oat-fresh")
+    );
     assert!(header(&raw, "x-api-key").is_none());
     assert_eq!(header(&raw, "anthropic-version"), Some("2023-06-01"));
-    assert!(
-        header(&raw, "anthropic-beta")
-            .is_some_and(|v| v.contains("oauth-2025-04-20"))
-    );
+    assert!(header(&raw, "anthropic-beta").is_some_and(|v| v.contains("oauth-2025-04-20")));
     assert!(
         header(&raw, "user-agent").is_some_and(|v| v.starts_with("plasma/")),
         "must identify honestly as plasma"
@@ -462,4 +464,19 @@ fn builtin_presets_include_anthropic_chatgpt_opencode_and_popular_endpoints() {
             "missing builtin preset {expected} in {names:?}"
         );
     }
+}
+
+#[test]
+fn public_provider_types_preserve_send_and_sync_contracts() {
+    fn assert_send<T: Send>() {}
+    fn assert_send_sync<T: Send + Sync>() {}
+
+    assert_send::<plasma_provider::DeltaStream>();
+    assert_send_sync::<plasma_provider::Provider>();
+    assert_send_sync::<plasma_provider::ModelRequest>();
+    assert_send_sync::<plasma_provider::Credential>();
+    assert_send_sync::<plasma_provider::OAuth>();
+    assert_send_sync::<plasma_provider::Login>();
+    assert_send_sync::<plasma_provider::Key>();
+    assert_send_sync::<plasma_provider::Error>();
 }

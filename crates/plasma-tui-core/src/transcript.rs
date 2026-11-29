@@ -1534,12 +1534,7 @@ impl Transcript {
 
     /// Settle any open streaming or running tools when a step fails or an
     /// execution terminates without individual `session.tool.failed` events.
-    pub fn settle_open_tools(
-        &mut self,
-        session_id: &str,
-        completed: f64,
-        error: &StructuredError,
-    ) {
+    pub fn settle_open_tools(&mut self, session_id: &str, completed: f64, error: &StructuredError) {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return;
         };
@@ -2264,7 +2259,9 @@ fn todo_detail(tool: &ToolPart) -> Option<String> {
             .count();
         let active = steps
             .iter()
-            .find(|item| item.get("status").and_then(serde_json::Value::as_str) == Some("in_progress"))
+            .find(|item| {
+                item.get("status").and_then(serde_json::Value::as_str) == Some("in_progress")
+            })
             .or_else(|| steps.first())
             .and_then(|item| item.get("title").and_then(serde_json::Value::as_str))
             .unwrap_or_default();

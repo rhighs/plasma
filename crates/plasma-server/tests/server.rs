@@ -1776,7 +1776,13 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     assert_eq!(slugs().await?, ["keyed/m1", "local/m1", "box/m1"]);
 
     client
-        .connect_custom(None, "claudeproxy", &base, Some("sk-ant"), Some("anthropic"))
+        .connect_custom(
+            None,
+            "claudeproxy",
+            &base,
+            Some("sk-ant"),
+            Some("anthropic"),
+        )
         .await?;
     let cfg_text = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
     assert!(cfg_text.contains("[providers.claudeproxy]"), "{cfg_text}");
@@ -1847,7 +1853,12 @@ async fn anthropic_supports_oauth_and_api_key_switching() -> Test {
         .and_then(|s| s.split('&').next())
         .ok_or("no state")?;
     client
-        .complete_oauth(None, "anthropic", &attempt.attempt_id, Some(&format!("code123#{state}")))
+        .complete_oauth(
+            None,
+            "anthropic",
+            &attempt.attempt_id,
+            Some(&format!("code123#{state}")),
+        )
         .await?;
     assert_eq!(
         client
@@ -1865,7 +1876,9 @@ async fn anthropic_supports_oauth_and_api_key_switching() -> Test {
     assert_eq!(ant.connections.len(), 1);
 
     // Switching to an API key replaces the OAuth file cleanly.
-    client.connect_key(None, "anthropic", "sk-ant-api03-test").await?;
+    client
+        .connect_key(None, "anthropic", "sk-ant-api03-test")
+        .await?;
     assert!(tmp.path().join("creds/anthropic").is_file());
     assert!(!tmp.path().join("creds/anthropic.toml").exists());
 

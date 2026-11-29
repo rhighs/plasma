@@ -90,10 +90,7 @@ async fn key_resolution() -> Test {
         key(&http, &provider, &dir).await?,
         Some(Key::new("sk-or-secret"))
     );
-    assert_eq!(
-        format!("{:?}", Key::new("sk-or-secret")),
-        "Key(<redacted>)"
-    );
+    assert_eq!(format!("{:?}", Key::new("sk-or-secret")), "Key(<redacted>)");
     provider.auth = Auth::ChatGpt;
     assert!(
         matches!(key(&http, &provider, &dir).await, Err(Error::Auth(m)) if m.contains("not logged in"))

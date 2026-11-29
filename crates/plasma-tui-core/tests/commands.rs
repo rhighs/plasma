@@ -851,10 +851,10 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
     let effects = update(&mut state, Msg::OverlayAccept);
     assert!(effects.is_empty());
     assert_eq!(state.overlays.top(), Some(Overlay::Form));
-    assert_eq!(
-        state.manage.form.as_ref().map(|f| f.kind),
-        Some(plasma_tui_core::manage::Kind::ConnectChoice)
-    );
+    assert!(matches!(
+        state.manage.form.as_ref().map(|f| &f.kind),
+        Some(plasma_tui_core::manage::Kind::ConnectChoice { integration, .. }) if integration == "anthropic"
+    ));
     // Space cycles method -> "api key", revealing the masked api key field.
     update(&mut state, Msg::FormInsert { value: ' ' });
     update(&mut state, Msg::OverlayMove { delta: 1 });
@@ -889,10 +889,10 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
     // 2. Single key provider (opencode) opens masked ConnectKey form and submits on Enter.
     submitted(&mut state, "/connect opencode");
     assert_eq!(state.overlays.top(), Some(Overlay::Form));
-    assert_eq!(
-        state.manage.form.as_ref().map(|f| f.kind),
-        Some(plasma_tui_core::manage::Kind::ConnectKey)
-    );
+    assert!(matches!(
+        state.manage.form.as_ref().map(|f| &f.kind),
+        Some(plasma_tui_core::manage::Kind::ConnectKey { integration }) if integration == "opencode"
+    ));
     for ch in "oc-123".chars() {
         update(&mut state, Msg::FormInsert { value: ch });
     }
@@ -915,8 +915,8 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
     submitted(&mut state, "/connect custom");
     assert_eq!(state.overlays.top(), Some(Overlay::Form));
     assert_eq!(
-        state.manage.form.as_ref().map(|f| f.kind),
-        Some(plasma_tui_core::manage::Kind::ConnectCustom)
+        state.manage.form.as_ref().map(|f| &f.kind),
+        Some(&plasma_tui_core::manage::Kind::ConnectCustom)
     );
     for ch in "mybox".chars() {
         update(&mut state, Msg::FormInsert { value: ch });

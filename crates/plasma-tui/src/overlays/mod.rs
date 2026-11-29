@@ -110,16 +110,16 @@ pub fn view_in(
             }
         ),
         plasma_tui_core::Overlay::Form => match state.manage.form.as_ref() {
-            Some(f) => match f.kind {
+            Some(f) => match &f.kind {
                 plasma_tui_core::manage::Kind::McpAdd => "add mcp server".to_string(),
                 plasma_tui_core::manage::Kind::McpEdit => "edit mcp server".to_string(),
-                plasma_tui_core::manage::Kind::ConnectKey
-                | plasma_tui_core::manage::Kind::ConnectChoice => {
-                    format!("connect {}", f.target)
+                plasma_tui_core::manage::Kind::ConnectKey { integration }
+                | plasma_tui_core::manage::Kind::ConnectChoice { integration, .. } => {
+                    format!("connect {integration}")
                 }
                 plasma_tui_core::manage::Kind::ConnectCustom => "add custom provider".to_string(),
-                plasma_tui_core::manage::Kind::ConnectOAuthCode => {
-                    format!("{} authorization code", f.target)
+                plasma_tui_core::manage::Kind::ConnectOAuthCode { integration, .. } => {
+                    format!("{integration} authorization code")
                 }
             },
             None => "server".to_string(),

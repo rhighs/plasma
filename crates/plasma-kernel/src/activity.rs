@@ -39,7 +39,9 @@ pub(crate) fn call_brief(name: &str, input: &serde_json::Value) -> String {
     .find_map(|k| input.get(k).and_then(serde_json::Value::as_str))
     .unwrap_or_default();
     let about: String = about.chars().take(100).collect();
-    format!("{name} {}", about.replace('\n', " ")).trim().to_owned()
+    format!("{name} {}", about.replace('\n', " "))
+        .trim()
+        .to_owned()
 }
 
 /// The words of a reply, or `None` when it is not a short plain phrase.
@@ -120,6 +122,7 @@ impl Kernel {
             effort: None,
             budget: None,
             clear: None,
+            cache_key: None,
         };
         let mut stream = plasma_provider::stream(
             &self.inner.http,

@@ -87,15 +87,11 @@ impl Credential {
     }
 
     fn key(&self) -> Key {
-        Key {
-            secret: self.access.clone(),
-            account: self.account.clone(),
-            oauth: false,
-        }
+        Key::with_account(self.access.clone(), self.account.clone())
     }
 
     fn anthropic_key(&self) -> Key {
-        Key::oauth(self.access.clone(), self.account.clone())
+        Key::anthropic_oauth(self.access.clone(), self.account.clone())
     }
 }
 
@@ -148,10 +144,12 @@ pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
             .await
             .map_err(|e| Error::Auth(e.to_string()))?;
         let mut buf = vec![0u8; 8192];
-        let n = sock
-            .read(&mut buf)
-            .await
-            .map_err(|e| Error::Auth(e.to_string()))?;
+        let n = match tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf)).await {
+            Ok(Ok(n)) if n > 0 => n,
+            // Ignore silent browser preconnects or closed probes so they
+            // cannot stall the real OAuth redirect.
+            _ => continue,
+        };
         let head = String::from_utf8_lossy(&buf[..n]);
         let path = head.split_whitespace().nth(1).unwrap_or("/");
         let url = redirect
@@ -404,9 +402,10 @@ async fn token(
         .send()
         .await?;
     if !res.status().is_success() {
+        let status = res.status().as_u16();
+        let detail = oauth_error_detail(res).await;
         return Err(Error::Auth(format!(
-            "chatgpt token request failed: HTTP {}",
-            res.status().as_u16()
+            "chatgpt token request failed: HTTP {status}{detail}"
         )));
     }
     let t: Tokens = res.json().await?;
@@ -442,9 +441,10 @@ async fn anthropic_token(
         .send()
         .await?;
     if !res.status().is_success() {
+        let status = res.status().as_u16();
+        let detail = oauth_error_detail(res).await;
         return Err(Error::Auth(format!(
-            "anthropic token request failed: HTTP {}",
-            res.status().as_u16()
+            "anthropic token request failed: HTTP {status}{detail}"
         )));
     }
     let t: Tokens = res.json().await?;
@@ -457,6 +457,27 @@ async fn anthropic_token(
         expires: now_ms() + t.expires_in.unwrap_or(3600) * 1000,
         account: prev.and_then(|p| p.account.clone()),
     })
+}
+
+/// Extracts only the RFC 6749 `error` / `error_description` fields from a
+/// failed OAuth token response so diagnostics stay actionable without leaking
+/// arbitrary response payloads.
+async fn oauth_error_detail(res: reqwest::Response) -> String {
+    let Ok(text) = res.text().await else {
+        return String::new();
+    };
+    let bounded: String = text.chars().take(4096).collect();
+    let Ok(v) = serde_json::from_str::<Value>(&bounded) else {
+        return String::new();
+    };
+    let code = v.get("error").and_then(Value::as_str);
+    let desc = v.get("error_description").and_then(Value::as_str);
+    match (code, desc) {
+        (Some(c), Some(d)) if !d.is_empty() => format!(" ({c}: {d})"),
+        (Some(c), _) if !c.is_empty() => format!(" ({c})"),
+        (_, Some(d)) if !d.is_empty() => format!(" ({d})"),
+        _ => String::new(),
+    }
 }
 
 fn parse_anthropic_code(input: &str, expected_state: &str) -> Result<(String, String), Error> {
@@ -473,7 +494,9 @@ fn parse_anthropic_code(input: &str, expected_state: &str) -> Result<(String, St
             return Err(Error::Auth(err));
         }
         let state = match get("state") {
-            Some(s) if s != expected_state => return Err(Error::Auth("invalid OAuth state".into())),
+            Some(s) if s != expected_state => {
+                return Err(Error::Auth("invalid OAuth state".into()));
+            }
             Some(s) => s,
             None => expected_state.to_owned(),
         };

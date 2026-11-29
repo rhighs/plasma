@@ -88,10 +88,7 @@ pub fn render(
 
 /// The `+N more lines` hint, with `  click to expand` when `hint` is set.
 pub fn omitted(count: usize, hint: bool, width: u16, theme: Theme) -> Line<'static> {
-    let mut text = format!(
-        "  +{count} more line{}",
-        if count == 1 { "" } else { "s" }
-    );
+    let mut text = format!("  +{count} more line{}", if count == 1 { "" } else { "s" });
     if hint {
         text.push_str(&format!("  {EXPAND_HINT}"));
     }

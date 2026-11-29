@@ -107,7 +107,10 @@ fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
     let col = |r: &str| r.find('@');
     assert_eq!(col(&rows[1]), col(&rows[2]), "{rows:?}");
     assert_eq!(col(&rows[2]), col(&rows[3]), "{rows:?}");
-    assert!(rows.iter().all(|r| !r.contains('…') && !r.contains('·')), "{rows:?}");
+    assert!(
+        rows.iter().all(|r| !r.contains('…') && !r.contains('·')),
+        "{rows:?}"
+    );
 
     // Once every item finishes and the session goes idle, fold to one line.
     if let Some(list) = state.todos.get_mut("ses_1") {
@@ -155,14 +158,19 @@ fn todo_panel_preserves_rails_and_owner_alignment_at_40_and_160_cols() {
                     "w={width} overflow: {row:?}"
                 );
             }
-            assert!(active[0].starts_with(" Tasks  1/7"), "w={width}: {:?}", active[0]);
+            assert!(
+                active[0].starts_with(" Tasks  1/7"),
+                "w={width}: {:?}",
+                active[0]
+            );
             for item_row in &active[1..=5] {
                 assert!(
                     item_row.starts_with("   ") && !item_row.starts_with("    "),
                     "w={width} item glyph at col 3: {item_row:?}"
                 );
             }
-            let owner_cols: Vec<Option<usize>> = active[1..=5].iter().map(|r| r.find('@')).collect();
+            let owner_cols: Vec<Option<usize>> =
+                active[1..=5].iter().map(|r| r.find('@')).collect();
             assert!(owner_cols.iter().all(Option::is_some), "{active:?}");
             assert!(
                 owner_cols.windows(2).all(|w| w[0] == w[1]),

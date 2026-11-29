@@ -383,7 +383,8 @@ fn left_aligned_headings_and_compact_fences_and_tables() {
                 let expected_prose = usize::from(width.min(120));
                 // 1. Left-aligned # H1 and ## H2 with trailing rule.
                 let md = "# Alpha Heading\n\n## Beta Heading";
-                let lines = Markdown::new().render(&BlockId::new("hd", 0), md, true, width, theme, true);
+                let lines =
+                    Markdown::new().render(&BlockId::new("hd", 0), md, true, width, theme, true);
                 let rows = plain_rows(&lines);
                 assert_eq!(rows.len(), 3, "{color:?} {glyphs:?} w={width}: {rows:?}");
                 assert!(rows[0].starts_with("Alpha Heading "), "{rows:?}");
@@ -396,24 +397,44 @@ fn left_aligned_headings_and_compact_fences_and_tables() {
 
                 // 2. Compact code fences: zero empty top/bottom padding rows; language header only when present.
                 let lang_fence = "```rust\nlet a = 1;\nlet b = 2;\n```";
-                let lang_lines =
-                    Markdown::new().render(&BlockId::new("cf1", 0), lang_fence, true, width, theme, true);
+                let lang_lines = Markdown::new().render(
+                    &BlockId::new("cf1", 0),
+                    lang_fence,
+                    true,
+                    width,
+                    theme,
+                    true,
+                );
                 let lang_rows = plain_rows(&lang_lines);
                 let expected_lang = match color {
                     ColorTier::Mono => 2, // bar prefix only, no language header row
                     _ => 3,               // language header + 2 code rows, zero padding rows
                 };
-                assert_eq!(lang_rows.len(), expected_lang, "{color:?} w={width}: {lang_rows:?}");
+                assert_eq!(
+                    lang_rows.len(),
+                    expected_lang,
+                    "{color:?} w={width}: {lang_rows:?}"
+                );
                 assert!(
                     lang_rows.iter().all(|r| !r.trim().is_empty()),
                     "no empty padding rows in language fence: {lang_rows:?}"
                 );
 
                 let plain_fence = "```\nplain one\nplain two\n```";
-                let plain_lines =
-                    Markdown::new().render(&BlockId::new("cf2", 0), plain_fence, true, width, theme, true);
+                let plain_lines = Markdown::new().render(
+                    &BlockId::new("cf2", 0),
+                    plain_fence,
+                    true,
+                    width,
+                    theme,
+                    true,
+                );
                 let plain_f_rows = plain_rows(&plain_lines);
-                assert_eq!(plain_f_rows.len(), 2, "{color:?} w={width}: {plain_f_rows:?}");
+                assert_eq!(
+                    plain_f_rows.len(),
+                    2,
+                    "{color:?} w={width}: {plain_f_rows:?}"
+                );
                 assert!(
                     plain_f_rows.iter().all(|r| !r.trim().is_empty()),
                     "no empty padding rows in unlabeled fence: {plain_f_rows:?}"
@@ -474,7 +495,10 @@ fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_boun
                 expected_rows,
                 "{color:?} {glyphs:?} empty rust fence: {empty_rows:?}"
             );
-            assert!(empty_rust.iter().all(|l| measured(l) <= 40), "{empty_rows:?}");
+            assert!(
+                empty_rust.iter().all(|l| measured(l) <= 40),
+                "{empty_rows:?}"
+            );
 
             // Long language headers and quoted fences stay within narrow widths 10, 20, 39.
             for width in [10u16, 20u16, 39u16] {
@@ -504,7 +528,8 @@ fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_boun
             }
 
             // Tabbed headings, prose, and inline code emit zero raw '\t' characters.
-            let tabbed = "# First\tTabbed\tHeading\n\n## Second\tHeading\n\nBody\tprose and `inline\tcode`.";
+            let tabbed =
+                "# First\tTabbed\tHeading\n\n## Second\tHeading\n\nBody\tprose and `inline\tcode`.";
             for width in [20u16, 80u16] {
                 let lines = Markdown::new().render(
                     &BlockId::new("tab_md", 0),

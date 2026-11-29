@@ -472,6 +472,9 @@ const KNOWN: &[&str] = &[
     "api.deepseek.com",
     "api.mistral.ai",
     "api.x.ai",
+    "api.together.xyz",
+    "api.cerebras.ai",
+    "api.fireworks.ai",
     "opencode.ai",
 ];
 
@@ -619,6 +622,7 @@ mod tests {
             effort: None,
             budget: None,
             clear: None,
+            cache_key: None,
         };
         c.tune(&mut req, &want.parse().expect("label"));
         crate::wire::body(c.wire, c.reasoning.style, &req).1

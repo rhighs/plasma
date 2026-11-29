@@ -90,8 +90,8 @@ const PROMPT: &str = "Summarize this session so far so the work can continue fro
 /// `history::request`.
 pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
     (m.provider.wire == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
-        keep: KEEP as u32,
-        batch: BATCH as u32,
+        keep: u32::try_from(KEEP).unwrap_or(u32::MAX),
+        batch: u32::try_from(BATCH).unwrap_or(u32::MAX),
         exclude: KEPT_TOOLS.map(str::to_owned).to_vec(),
     })
 }
@@ -179,6 +179,7 @@ impl Kernel {
                         effort: None,
                         budget: None,
                         clear: clear(&m),
+                        cache_key: Some(sid.to_owned()),
                     };
                     m.provider.tune(&mut req, &m.effort);
                     self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)

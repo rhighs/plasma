@@ -49,9 +49,17 @@ fn dev_version(pkg: &str, root: &Path) -> Option<String> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").args(args).current_dir(dir).output().ok()?;
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .ok()?;
     out.status
         .success()
-        .then(|| String::from_utf8(out.stdout).ok().map(|t| t.trim().to_owned()))
+        .then(|| {
+            String::from_utf8(out.stdout)
+                .ok()
+                .map(|t| t.trim().to_owned())
+        })
         .flatten()
 }

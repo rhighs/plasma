@@ -1109,11 +1109,7 @@ impl TerminalSession {
     }
 }
 
-fn render_top_buffer(
-    lines: &[Line<'static>],
-    width: u16,
-    height: u16,
-) -> ratatui::buffer::Buffer {
+fn render_top_buffer(lines: &[Line<'static>], width: u16, height: u16) -> ratatui::buffer::Buffer {
     let area = Rect::new(0, 0, width, height);
     let mut buf = ratatui::buffer::Buffer::empty(area);
     for (index, line) in lines.iter().take(usize::from(height)).enumerate() {

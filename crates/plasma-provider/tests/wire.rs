@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use plasma_provider::{
-    Auth, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Provider, Reasoning, Role,
-    Style, Tool, Usage, Wire, catalog, http_client, read_patches, stream,
+    Auth, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Provider, Reasoning,
+    Role, Style, Tool, Usage, Wire, catalog, http_client, read_patches, stream,
 };
 use serde_json::{Value, json};
 mod common;
@@ -81,6 +81,7 @@ fn request() -> ModelRequest {
         effort: None,
         budget: None,
         clear: None,
+        cache_key: None,
     }
 }
 
@@ -862,6 +863,7 @@ async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
         effort: Some(Effort::LOW),
         budget: None,
         clear: None,
+        cache_key: None,
         ..request()
     };
     let body = sent(Wire::OpenaiResponses, &req).await?;
@@ -1165,6 +1167,7 @@ async fn a_model_can_take_the_other_openai_wire_than_its_provider() -> Test {
         effort: Some(Effort::HIGH),
         budget: None,
         clear: None,
+        cache_key: None,
         ..request()
     };
     let key = Key::new("sk-test");
@@ -1279,6 +1282,7 @@ async fn ask(provider: &Provider, model: &str) -> Result<Vec<Result<Delta, Error
         effort: Some(Effort::HIGH),
         budget: None,
         clear: None,
+        cache_key: None,
         ..request()
     };
     let key = Key::new("sk-test");
@@ -1425,5 +1429,179 @@ async fn a_provider_is_not_marked_when_chat_fails_too() -> Test {
             "/v1/chat/completions"
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_prompt_cache_breakpoints_stay_stable_and_bounded_at_four() -> Test {
+    let mut step1 = request();
+    // Include an empty text block and an unsigned-reasoning-only message to verify
+    // empty blocks/messages are stripped before sending to Anthropic.
+    step1.messages.push(Message {
+        role: Role::Assistant,
+        parts: vec![Part::Reasoning {
+            text: "unsigned".into(),
+            signature: None,
+        }],
+    });
+    step1.messages.push(Message {
+        role: Role::User,
+        parts: vec![Part::Text(String::new()), Part::Text("follow up".into())],
+    });
+    let b1 = sent(Wire::Anthropic, &step1).await?;
+
+    // Count total `cache_control` markers across tools, system, and messages: must be <= 4.
+    let count_cache = |v: &Value| -> usize {
+        let mut n = 0;
+        if let Some(tools) = v["tools"].as_array() {
+            n += tools
+                .iter()
+                .filter(|t| t.get("cache_control").is_some())
+                .count();
+        }
+        if let Some(sys) = v["system"].as_array() {
+            n += sys
+                .iter()
+                .filter(|s| s.get("cache_control").is_some())
+                .count();
+        }
+        if let Some(msgs) = v["messages"].as_array() {
+            for m in msgs {
+                if let Some(parts) = m["content"].as_array() {
+                    n += parts
+                        .iter()
+                        .filter(|p| p.get("cache_control").is_some())
+                        .count();
+                }
+            }
+        }
+        n
+    };
+    assert_eq!(
+        count_cache(&b1),
+        4,
+        "1 tool + 1 system + 2 user breakpoints: {b1}"
+    );
+    assert!(
+        b1["tools"]
+            .as_array()
+            .and_then(|a| a.last())
+            .and_then(|t| t.get("cache_control"))
+            .is_some(),
+        "last tool carries cache_control: {b1}"
+    );
+    assert!(
+        b1["messages"].as_array().is_some_and(|ms| ms
+            .iter()
+            .all(|m| !m["content"].as_array().is_none_or(Vec::is_empty))),
+        "no empty message content sent to Anthropic: {b1}"
+    );
+
+    // Step 2 appends an assistant tool call + tool result; tools, system, and
+    // the previous step's last user breakpoint must remain byte-stable.
+    let mut step2 = step1.clone();
+    step2.messages.extend(step("think", Some("sig-1"), "c2"));
+    let b2 = sent(Wire::Anthropic, &step2).await?;
+    assert_eq!(
+        b1["tools"], b2["tools"],
+        "tool prefix must stay byte-identical"
+    );
+    assert_eq!(
+        b1["system"], b2["system"],
+        "system prefix must stay byte-identical"
+    );
+    let m1 = b1["messages"].as_array().ok_or("m1")?;
+    let m2 = b2["messages"].as_array().ok_or("m2")?;
+    assert_eq!(
+        m1.last(),
+        m2.get(m1.len() - 1),
+        "previous step breakpoint must remain identical so KV cache hits"
+    );
+    assert_eq!(count_cache(&b2), 4, "breakpoint count stays capped at 4");
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_budget_tokens_never_exceeds_model_output_cap() -> Test {
+    let an = provider(Wire::Anthropic, "http://localhost:1");
+    for (model, cap) in [
+        ("claude-opus-4-1-20250805", 32_000u64),
+        ("claude-opus-4-0", 32_000),
+        ("claude-sonnet-4-5", 64_000),
+    ] {
+        for want in [Effort::HIGH, Effort::MAX] {
+            let mut req = ModelRequest {
+                model: model.into(),
+                ..request()
+            };
+            an.tune(&mut req, &want);
+            let body = sent(Wire::Anthropic, &req).await?;
+            let max_tokens = body["max_tokens"].as_u64().ok_or("max_tokens")?;
+            let budget = body["thinking"]["budget_tokens"]
+                .as_u64()
+                .ok_or("budget_tokens")?;
+            assert!(
+                budget >= 1024 && budget < max_tokens && max_tokens <= cap,
+                "{model} {want}: budget={budget} max_tokens={max_tokens} cap={cap}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_cache_key_is_sent_on_responses_and_first_party_openai_chat_only() -> Test {
+    let req = ModelRequest {
+        cache_key: Some("ses_cache_1".into()),
+        ..request()
+    };
+    let resp_body = sent(Wire::OpenaiResponses, &req).await?;
+    assert_eq!(resp_body["prompt_cache_key"], "ses_cache_1");
+
+    // Default third-party chat must not send unknown OpenAI-specific fields.
+    let chat_default = sent(Wire::OpenaiChat, &req).await?;
+    assert!(chat_default.get("prompt_cache_key").is_none());
+
+    // First-party OpenAI chat style does send prompt_cache_key.
+    let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+    let mut p = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    p.reasoning.style = Style::Openai;
+    ok(stream(&http_client()?, &p, None, &req, IDLE)
+        .await?
+        .collect()
+        .await)?;
+    let raw = server.await??;
+    let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+    assert_eq!(body["prompt_cache_key"], "ses_cache_1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn deepseek_carries_all_current_turn_reasoning_and_drops_prior_turn() -> Test {
+    let mut messages = vec![said("first turn")];
+    messages.extend(step("old plan", None, "c0"));
+    messages.push(said("second turn"));
+    messages.extend(step("plan a", None, "c1"));
+    messages.extend(step("plan b", None, "c2"));
+    let req = ModelRequest {
+        messages,
+        ..request()
+    };
+    let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+    let mut p = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    p.reasoning.style = Style::Deepseek;
+    ok(stream(&http_client()?, &p, None, &req, IDLE)
+        .await?
+        .collect()
+        .await)?;
+    let raw = server.await??;
+    let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+    let carried: Vec<&str> = body["messages"]
+        .as_array()
+        .ok_or("messages")?
+        .iter()
+        .filter_map(|m| m.get("reasoning_content").and_then(Value::as_str))
+        .collect();
+    assert_eq!(carried, ["plan a", "plan b"], "{body}");
     Ok(())
 }

@@ -38,7 +38,12 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
         .map(|s| json!({ "role": "system", "content": s }))
         .collect();
     let carried = carried_reasoning(req, style);
-    let every = style == Style::Deepseek && !req.tools.is_empty();
+    let turn = req
+        .messages
+        .iter()
+        .rposition(|m| m.role == Role::User && !joined_text(&m.parts).is_empty())
+        .unwrap_or(0);
+    let deepseek_turn = style == Style::Deepseek && !req.tools.is_empty();
     for (i, m) in req.messages.iter().enumerate() {
         let text = joined_text(&m.parts);
         match m.role {
@@ -91,7 +96,7 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                         _ => None,
                     })
                     .collect();
-                if !thought.is_empty() && (every || carried == Some(i)) {
+                if !thought.is_empty() && ((deepseek_turn && i > turn) || carried == Some(i)) {
                     msg.insert("reasoning_content".into(), json!(thought));
                 }
                 if !calls.is_empty() {
@@ -107,6 +112,11 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
         ("stream", json!(true)),
         ("stream_options", json!({ "include_usage": true })),
     ]);
+    if style == Style::Openai
+        && let Some(key) = req.cache_key.as_deref().filter(|k| !k.is_empty())
+    {
+        b.insert("prompt_cache_key".into(), json!(key));
+    }
     if let Some(n) = req.max_tokens {
         let cap = if style == Style::Openai {
             "max_completion_tokens"

@@ -12,11 +12,23 @@ use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
 use crate::wire;
 
+/// Which Anthropic API endpoint is being called, determining which beta
+/// headers apply without ambiguous boolean flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnthropicEndpoint {
+    /// `GET /v1/models`
+    Models,
+    /// `POST /v1/messages` without `context_management`.
+    Messages,
+    /// `POST /v1/messages` with `context_management`.
+    MessagesManaged,
+}
+
 /// https://platform.claude.com/docs/en/api/versioning
 /// Plasma sends no temperature, top_p or top_k, which 2026-10-21 rejects.
 /// Other hosts and OAuth endpoints use 2023-06-01.
-pub(crate) fn anthropic_version(host: &str, oauth: bool) -> &'static str {
-    if oauth {
+fn anthropic_version(host: &str, key: Option<&Key>) -> &'static str {
+    if key.is_some_and(Key::is_anthropic_oauth) {
         return "2023-06-01";
     }
     let host = host.split(':').next().unwrap_or(host);
@@ -31,22 +43,24 @@ pub(crate) fn anthropic_headers(
     mut rb: reqwest::RequestBuilder,
     host: &str,
     key: Option<&Key>,
-    context_management: bool,
-    streaming: bool,
+    endpoint: AnthropicEndpoint,
 ) -> reqwest::RequestBuilder {
     let oauth = key.is_some_and(Key::is_anthropic_oauth);
     rb = rb
-        .header("anthropic-version", anthropic_version(host, oauth))
+        .header("anthropic-version", anthropic_version(host, key))
         .header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")));
     let mut betas: Vec<&'static str> = Vec::new();
     if oauth {
         betas.push("oauth-2025-04-20");
-        if streaming {
+        if matches!(
+            endpoint,
+            AnthropicEndpoint::Messages | AnthropicEndpoint::MessagesManaged
+        ) {
             betas.push("interleaved-thinking-2025-05-14");
             betas.push("fine-grained-tool-streaming-2025-05-14");
         }
     }
-    if context_management {
+    if endpoint == AnthropicEndpoint::MessagesManaged {
         betas.push("context-management-2025-06-27");
     }
     if !betas.is_empty() {
@@ -141,7 +155,12 @@ async fn open(
             .ok()
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();
-        rb = anthropic_headers(rb, &host, key, body.get("context_management").is_some(), true);
+        let endpoint = if body.get("context_management").is_some() {
+            AnthropicEndpoint::MessagesManaged
+        } else {
+            AnthropicEndpoint::Messages
+        };
+        rb = anthropic_headers(rb, &host, key, endpoint);
     }
     rb = authorize(rb, provider, key);
     let res = match tokio::time::timeout(idle, rb.send()).await {

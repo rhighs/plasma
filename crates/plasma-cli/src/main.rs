@@ -766,7 +766,9 @@ async fn login(args: &[String]) -> Result<u8, String> {
         .ok_or("usage: plasma login <provider> [--key]")?;
     let force_key = args.get(1).map(String::as_str) == Some("--key");
     if let Some(extra) = args.get(1).filter(|a| a.as_str() != "--key") {
-        return Err(format!("unknown argument `{extra}`; usage: plasma login <provider> [--key]"));
+        return Err(format!(
+            "unknown argument `{extra}`; usage: plasma login <provider> [--key]"
+        ));
     }
     if provider == "anthropic" && !force_key {
         let paths = Paths::get()?;

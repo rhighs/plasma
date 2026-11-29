@@ -298,7 +298,11 @@ fn header(state: &AppState, version: &str, inner: u16, theme: Theme) -> Line<'st
         parts.push((span(clean_line(model), TextRole::Dim), 0));
     }
     if let Some(dir) = state.location.directory() {
-        let dir = short_dir(&clean_line(dir), usize::from(inner / 3).max(16), theme.overflow());
+        let dir = short_dir(
+            &clean_line(dir),
+            usize::from(inner / 3).max(16),
+            theme.overflow(),
+        );
         parts.push((span(dir, TextRole::Faint), 3));
     }
     let sep = "   ";

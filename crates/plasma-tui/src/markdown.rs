@@ -1071,13 +1071,7 @@ impl Emitter<'_> {
                 let cells = (0..columns)
                     .map(|column| {
                         let cell_spans = row.get(column).map_or(&[][..], Vec::as_slice);
-                        wrap_cell_spans(
-                            cell_spans,
-                            widths[column],
-                            header,
-                            block_width,
-                            self.theme,
-                        )
+                        wrap_cell_spans(cell_spans, widths[column], header, block_width, self.theme)
                     })
                     .collect();
                 (header, cells)

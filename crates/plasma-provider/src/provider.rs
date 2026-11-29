@@ -215,12 +215,18 @@ pub struct Provider {
     pub reasoning: Reasoning,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CredentialKind {
+    Standard,
+    AnthropicOAuth,
+}
+
 /// A credential. `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Key {
     pub(crate) secret: String,
     pub(crate) account: Option<String>,
-    pub(crate) oauth: bool,
+    kind: CredentialKind,
 }
 
 impl Key {
@@ -228,22 +234,30 @@ impl Key {
         Self {
             secret: s.into(),
             account: None,
-            oauth: false,
+            kind: CredentialKind::Standard,
         }
     }
 
-    pub(crate) fn oauth(secret: String, account: Option<String>) -> Self {
+    pub(crate) fn with_account(secret: String, account: Option<String>) -> Self {
         Self {
             secret,
             account,
-            oauth: true,
+            kind: CredentialKind::Standard,
+        }
+    }
+
+    pub(crate) fn anthropic_oauth(secret: String, account: Option<String>) -> Self {
+        Self {
+            secret,
+            account,
+            kind: CredentialKind::AnthropicOAuth,
         }
     }
 
     /// Whether this credential uses Anthropic OAuth Bearer authentication
     /// (from an OAuth login or an `sk-ant-oat` setup token).
     pub(crate) fn is_anthropic_oauth(&self) -> bool {
-        self.oauth || self.secret.starts_with("sk-ant-oat")
+        self.kind == CredentialKind::AnthropicOAuth || self.secret.starts_with("sk-ant-oat")
     }
 }
 
@@ -389,10 +403,13 @@ impl Provider {
         req.effort = label
             .clone()
             .filter(|l| !(anthropic && (l.is_none() || think == Think::Budget)));
+        let cap = req.max_tokens.unwrap_or(DEFAULT_OUTPUT);
         req.budget = label
             .as_ref()
             .filter(|_| anthropic && think != Think::Adaptive)
-            .and_then(budget);
+            .and_then(budget)
+            .map(|b| b.min(cap.saturating_sub(1024)))
+            .filter(|&b| b >= 1024);
     }
 
     pub fn price(&self, model: &str) -> Option<Price> {

@@ -36,14 +36,22 @@ pub struct McpSave {
     pub headers: Vec<(String, Option<Secret>)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     McpAdd,
     McpEdit,
-    ConnectKey,
-    ConnectChoice,
+    ConnectKey {
+        integration: String,
+    },
+    ConnectChoice {
+        integration: String,
+        oauth_method: String,
+    },
     ConnectCustom,
-    ConnectOAuthCode,
+    ConnectOAuthCode {
+        integration: String,
+        attempt: String,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -67,8 +75,6 @@ impl fmt::Debug for Field {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Form {
     pub kind: Kind,
-    pub target: String,
-    pub detail: String,
     pub fields: Vec<Field>,
     pub error: Option<String>,
     pub busy: bool,
@@ -194,8 +200,6 @@ impl Form {
             } else {
                 Kind::McpAdd
             },
-            target: String::new(),
-            detail: String::new(),
             fields,
             error: None,
             busy: false,
@@ -206,9 +210,9 @@ impl Form {
         let mut key = field("key", "api key", "paste API key");
         key.secret = true;
         Self {
-            kind: Kind::ConnectKey,
-            target: integration.to_owned(),
-            detail: String::new(),
+            kind: Kind::ConnectKey {
+                integration: integration.to_owned(),
+            },
             fields: vec![key],
             error: None,
             busy: false,
@@ -217,15 +221,13 @@ impl Form {
 
     pub fn connect_choice(integration: &str, oauth_method: &str) -> Self {
         let method = choice("type", "method", &["oauth", "api key"]);
-        let mut key = only(
-            field("key", "api key", "API key or setup token"),
-            "api key",
-        );
+        let mut key = only(field("key", "api key", "API key or setup token"), "api key");
         key.secret = true;
         Self {
-            kind: Kind::ConnectChoice,
-            target: integration.to_owned(),
-            detail: oauth_method.to_owned(),
+            kind: Kind::ConnectChoice {
+                integration: integration.to_owned(),
+                oauth_method: oauth_method.to_owned(),
+            },
             fields: vec![method, key],
             error: None,
             busy: false,
@@ -248,8 +250,6 @@ impl Form {
         key.secret = true;
         Self {
             kind: Kind::ConnectCustom,
-            target: "custom".to_owned(),
-            detail: String::new(),
             fields: vec![name, wire, url, key],
             error: None,
             busy: false,
@@ -259,9 +259,10 @@ impl Form {
     pub fn connect_oauth_code(integration: &str, attempt: &str) -> Self {
         let code = field("code", "code", "paste code#state from browser");
         Self {
-            kind: Kind::ConnectOAuthCode,
-            target: integration.to_owned(),
-            detail: attempt.to_owned(),
+            kind: Kind::ConnectOAuthCode {
+                integration: integration.to_owned(),
+                attempt: attempt.to_owned(),
+            },
             fields: vec![code],
             error: None,
             busy: false,
@@ -271,10 +272,10 @@ impl Form {
     pub fn is_connect(&self) -> bool {
         matches!(
             self.kind,
-            Kind::ConnectKey
-                | Kind::ConnectChoice
+            Kind::ConnectKey { .. }
+                | Kind::ConnectChoice { .. }
                 | Kind::ConnectCustom
-                | Kind::ConnectOAuthCode
+                | Kind::ConnectOAuthCode { .. }
         )
     }
 
@@ -304,7 +305,10 @@ impl Form {
                 format!("{k}={}", "\u{2022}".repeat(v.chars().count().min(12)))
             }
             Some(_) => f.value.clone(),
-            None if !(f.value.starts_with("${") || f.value.starts_with('@') || f.value.is_empty()) => {
+            None if !(f.value.starts_with("${")
+                || f.value.starts_with('@')
+                || f.value.is_empty()) =>
+            {
                 "\u{2022}".repeat(f.value.chars().count().min(20))
             }
             None => f.value.clone(),
@@ -312,7 +316,7 @@ impl Form {
     }
 
     pub fn summary(&self) -> String {
-        match self.kind {
+        match &self.kind {
             Kind::McpAdd | Kind::McpEdit => {
                 let name = self.val("name");
                 let name = if name.is_empty() { "NAME" } else { name };
@@ -327,14 +331,14 @@ impl Form {
                     format!("will update [mcp.{name}]")
                 }
             }
-            Kind::ConnectKey => {
-                format!("will save {} key to credentials/{}", self.target, self.target)
+            Kind::ConnectKey { integration } => {
+                format!("will save {integration} key to credentials/{integration}")
             }
-            Kind::ConnectChoice => {
+            Kind::ConnectChoice { integration, .. } => {
                 if self.val("type") == "oauth" {
-                    format!("will open {} OAuth login in your browser", self.target)
+                    format!("will open {integration} OAuth login in your browser")
                 } else {
-                    format!("will save {} key to credentials/{}", self.target, self.target)
+                    format!("will save {integration} key to credentials/{integration}")
                 }
             }
             Kind::ConnectCustom => {
@@ -343,8 +347,8 @@ impl Form {
                 let wire = self.val("wire");
                 format!("will write [providers.{name}] ({wire}) to ~/.plasma/config.toml")
             }
-            Kind::ConnectOAuthCode => {
-                format!("complete {} OAuth login", self.target)
+            Kind::ConnectOAuthCode { integration, .. } => {
+                format!("complete {integration} OAuth login")
             }
         }
     }
@@ -613,31 +617,37 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
         return Vec::new();
     }
     let rows = form.visible().len();
-    let single_submit = matches!(form.kind, Kind::ConnectKey | Kind::ConnectOAuthCode);
+    let single_submit = matches!(
+        form.kind,
+        Kind::ConnectKey { .. } | Kind::ConnectOAuthCode { .. }
+    );
     if row < rows && !single_submit {
         if let Some(s) = state.overlays.top_surface_mut() {
             s.move_selection(1, rows + 1);
         }
         return Vec::new();
     }
-    let effect = match form.kind {
+    let effect = match &form.kind {
         Kind::McpAdd | Kind::McpEdit => form.save_mcp().map(|s| Effect::SaveMcp { save: s }),
-        Kind::ConnectKey => {
+        Kind::ConnectKey { integration } => {
             let key = form.val("key").to_owned();
             if key.is_empty() {
                 Err("api key is required".into())
             } else {
                 Ok(Effect::ConnectKey {
-                    integration: form.target.clone(),
+                    integration: integration.clone(),
                     key,
                 })
             }
         }
-        Kind::ConnectChoice => {
+        Kind::ConnectChoice {
+            integration,
+            oauth_method,
+        } => {
             if form.val("type") == "oauth" {
                 Ok(Effect::ConnectOAuth {
-                    integration: form.target.clone(),
-                    method: form.detail.clone(),
+                    integration: integration.clone(),
+                    method: oauth_method.clone(),
                 })
             } else {
                 let key = form.val("key").to_owned();
@@ -645,7 +655,7 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
                     Err("api key is required".into())
                 } else {
                     Ok(Effect::ConnectKey {
-                        integration: form.target.clone(),
+                        integration: integration.clone(),
                         key,
                     })
                 }
@@ -669,14 +679,17 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
                 })
             }
         }
-        Kind::ConnectOAuthCode => {
+        Kind::ConnectOAuthCode {
+            integration,
+            attempt,
+        } => {
             let code = form.val("code").to_owned();
             if code.is_empty() {
                 Err("authorization code is required".into())
             } else {
                 Ok(Effect::CompleteOAuth {
-                    integration: form.target.clone(),
-                    attempt: form.detail.clone(),
+                    integration: integration.clone(),
+                    attempt: attempt.clone(),
                     code,
                 })
             }

@@ -161,7 +161,11 @@ pub(crate) async fn worktree(
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let root_s = root.to_string_lossy().into_owned();
-    git(&top, &["worktree", "add", "-q", "-b", &branch, &root_s, "HEAD"]).await?;
+    git(
+        &top,
+        &["worktree", "add", "-q", "-b", &branch, &root_s, "HEAD"],
+    )
+    .await?;
     let rel = Path::new(dir)
         .canonicalize()
         .ok()
@@ -286,7 +290,9 @@ impl Kernel {
                 .ok_or_else(|| plasma_tools::Error::Args("prompt is required".into()))?,
             model: match input.get("model") {
                 None | Some(Value::Null) => None,
-                Some(Value::String(tier)) if matches!(tier.as_str(), "fast" | "strong" | "inherit") => {
+                Some(Value::String(tier))
+                    if matches!(tier.as_str(), "fast" | "strong" | "inherit") =>
+                {
                     match tier.as_str() {
                         "fast" => self.inner.cfg.fast_model.clone(),
                         "strong" => self.inner.cfg.strong_model.clone(),
@@ -328,7 +334,8 @@ impl Kernel {
                 .filter(|n| {
                     !n.is_empty()
                         && n.len() <= 40
-                        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                        && n.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
                 }),
         };
         let bg = input.get("run_in_background").and_then(Value::as_bool) == Some(true);

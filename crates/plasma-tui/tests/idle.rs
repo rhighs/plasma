@@ -69,7 +69,10 @@ fn tick_redraws_detects_in_progress_todos_and_live_tools_while_idle_stays_false(
             owner: None,
         }],
     );
-    assert!(tick_redraws(&state), "InProgress todo requires spinner ticks");
+    assert!(
+        tick_redraws(&state),
+        "InProgress todo requires spinner ticks"
+    );
 
     if let Some(items) = state.todos.get_mut("ses_1") {
         items[0].status = TodoStatus::Done;
@@ -80,7 +83,12 @@ fn tick_redraws_detects_in_progress_todos_and_live_tools_while_idle_stays_false(
     );
 
     // Live streaming/running tool call wakes redraw ticks while session.status is Idle.
-    let send = |state: &mut _, id: &str, event_type: &str, created: f64, data| -> Result<(), serde_json::Error> {
+    let send = |state: &mut _,
+                id: &str,
+                event_type: &str,
+                created: f64,
+                data|
+     -> Result<(), serde_json::Error> {
         update(
             state,
             Msg::Event(Box::new(serde_json::from_value(serde_json::json!({
@@ -398,10 +406,7 @@ async fn interrupted_and_failed_streaming_tool_calls_settle_tick_redraws_after_i
             update(&mut state, Msg::Event(Box::new(ev)));
             if ty == "session.tool.input.started" {
                 saw_started = true;
-                assert!(
-                    tick_redraws(&state),
-                    "streaming tool must schedule redraws"
-                );
+                assert!(tick_redraws(&state), "streaming tool must schedule redraws");
                 if interrupt_on_start && !interrupted {
                     interrupted = true;
                     assert!(kernel.interrupt(&session.id));
@@ -545,7 +550,12 @@ fn late_tool_called_after_settle_or_fail_keeps_error_and_stops_tick_redraws()
         ),
     ] {
         let mut state = common::ready();
-        let send = |state: &mut _, id: &str, ty: &str, created: f64, data| -> Result<(), serde_json::Error> {
+        let send = |state: &mut _,
+                    id: &str,
+                    ty: &str,
+                    created: f64,
+                    data|
+         -> Result<(), serde_json::Error> {
             update(
                 state,
                 Msg::Event(Box::new(serde_json::from_value(serde_json::json!({

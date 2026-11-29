@@ -344,7 +344,12 @@ fn apply_patch(
                     .iter()
                     .position(|item| item.title.eq_ignore_ascii_case(k))
             })
-    } else if let Some(t) = patch.title.as_deref().map(clean_title).filter(|t| !t.is_empty()) {
+    } else if let Some(t) = patch
+        .title
+        .as_deref()
+        .map(clean_title)
+        .filter(|t| !t.is_empty())
+    {
         current
             .iter()
             .position(|item| item.title.eq_ignore_ascii_case(&t))
@@ -354,7 +359,12 @@ fn apply_patch(
 
     if let Some(idx) = found {
         let item = &mut current[idx];
-        if let Some(title) = patch.title.as_deref().map(clean_title).filter(|t| !t.is_empty()) {
+        if let Some(title) = patch
+            .title
+            .as_deref()
+            .map(clean_title)
+            .filter(|t| !t.is_empty())
+        {
             item.title = title;
         }
         if let Some(status) = patch.status {
@@ -378,10 +388,7 @@ fn apply_patch(
         .map(clean_title)
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
-            plasma_tools::Error::Args(format!(
-                "no step matching `{}`",
-                key.unwrap_or_default()
-            ))
+            plasma_tools::Error::Args(format!("no step matching `{}`", key.unwrap_or_default()))
         })?;
     if current.len() >= MAX_STEPS {
         return Err(plasma_tools::Error::Args(format!(

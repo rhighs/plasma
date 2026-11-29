@@ -642,8 +642,7 @@ pub fn working(
     let age = (now - since).max(0.0);
     let spinner_style = if waiting {
         theme.style(TextRole::Waiting)
-    } else if let Some(color) = theme.plasma_color(((now.max(0.0) / 2800.0) % 1.0) as f32, 0.80)
-    {
+    } else if let Some(color) = theme.plasma_color(((now.max(0.0) / 2800.0) % 1.0) as f32, 0.80) {
         ratatui::style::Style::default()
             .fg(color)
             .add_modifier(Modifier::BOLD)

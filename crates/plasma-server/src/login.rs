@@ -27,6 +27,12 @@ pub struct Attempt {
     callback: AbortHandle,
 }
 
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        self.callback.abort();
+    }
+}
+
 enum Status {
     Pending,
     Complete,
@@ -229,17 +235,16 @@ fn connect(app: &App, integration: &str, body: &Value) -> Res {
     let created = events::now();
     let attempt_id = id("login");
     let url = login.url.clone();
-    // A new attempt frees the loopback port the previous one listens on.
-    if let Some(prev) = lock(&app.login).replace(Attempt {
+    // Replacing drops any previous attempt, whose `Drop` aborts its listener
+    // and frees the loopback port.
+    let _prev = lock(&app.login).replace(Attempt {
         id: attempt_id.clone(),
         integration: integration.to_owned(),
         flow,
         login,
         status,
         callback,
-    }) {
-        prev.callback.abort();
-    }
+    });
     Ok(json!({ "data": {
         "attemptID": attempt_id,
         "url": url,

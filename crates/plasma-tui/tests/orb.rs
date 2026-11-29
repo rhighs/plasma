@@ -151,7 +151,10 @@ fn orb_renders_all_color_and_glyph_tiers_with_transparent_outer_cells() {
                         );
                     }
                     (_, GlyphTier::Ascii) => {
-                        assert!(joined.is_ascii(), "ascii tier must be pure ASCII: {joined:?}");
+                        assert!(
+                            joined.is_ascii(),
+                            "ascii tier must be pure ASCII: {joined:?}"
+                        );
                         assert!(
                             joined.chars().any(|c| ".:+*#@".contains(c)),
                             "ascii orb should use density ramp: {joined:?}"

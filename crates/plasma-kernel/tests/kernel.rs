@@ -2975,7 +2975,11 @@ async fn a_tool_call_cut_off_by_the_output_limit_does_not_run() -> Test {
 async fn a_steering_prompt_joins_the_running_turn_and_a_queued_one_waits() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
-        tool("call_w", "write", json!({"path": "a.txt", "content": "alpha\n"})),
+        tool(
+            "call_w",
+            "write",
+            json!({"path": "a.txt", "content": "alpha\n"}),
+        ),
         text("both seen"),
         text("later"),
     ])
@@ -3175,11 +3179,7 @@ async fn the_system_prompt_stays_stable_across_a_four_step_turn() -> Test {
     workspace(&e)?;
     let calls = [
         ("call_1", "read", json!({"path": "src/lib.rs"})),
-        (
-            "call_2",
-            "grep",
-            json!({"pattern": "parse", "path": "src"}),
-        ),
+        ("call_2", "grep", json!({"pattern": "parse", "path": "src"})),
         (
             "call_3",
             "edit",
@@ -5751,9 +5751,11 @@ async fn interrupted_and_failed_streaming_tool_calls_persist_as_error() -> Test 
         let mut rx = k.subscribe();
         k.prompt(&sid, "r1", "run two shells").await?;
         eventually(Duration::from_secs(10), || async {
-            tool_parts(&k, &sid)
-                .await
-                .is_ok_and(|parts| parts.iter().any(|p| p["call_id"] == "c1" && p["status"] == "running"))
+            tool_parts(&k, &sid).await.is_ok_and(|parts| {
+                parts
+                    .iter()
+                    .any(|p| p["call_id"] == "c1" && p["status"] == "running")
+            })
         })
         .await?;
         assert!(k.interrupt(&sid));

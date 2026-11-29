@@ -430,16 +430,35 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
             1_000.0,
             1_300.0,
             vec![
-                fixture::tool_completed("r1", "read", json!({"path": "a.rs"}), "contents", 1_000.0, 1_050.0),
+                fixture::tool_completed(
+                    "r1",
+                    "read",
+                    json!({"path": "a.rs"}),
+                    "contents",
+                    1_000.0,
+                    1_050.0,
+                ),
                 edit_part("e1"),
             ],
         )],
     );
     let diff_rows = setup_renderer(&s_diff);
-    assert!(!diff_rows.iter().any(|l| l.contains(theme.chevron(false))), "{diff_rows:#?}");
-    assert!(diff_rows.iter().any(|l| l.starts_with(" ✓ read a.rs")), "{diff_rows:#?}");
-    assert!(diff_rows.iter().any(|l| l.starts_with("   - old_line();")), "{diff_rows:#?}");
-    assert!(diff_rows.iter().any(|l| l.starts_with("   + new_line();")), "{diff_rows:#?}");
+    assert!(
+        !diff_rows.iter().any(|l| l.contains(theme.chevron(false))),
+        "{diff_rows:#?}"
+    );
+    assert!(
+        diff_rows.iter().any(|l| l.starts_with(" ✓ read a.rs")),
+        "{diff_rows:#?}"
+    );
+    assert!(
+        diff_rows.iter().any(|l| l.starts_with("   - old_line();")),
+        "{diff_rows:#?}"
+    );
+    assert!(
+        diff_rows.iter().any(|l| l.starts_with("   + new_line();")),
+        "{diff_rows:#?}"
+    );
 
     // 2. [read, shell with non-zero exit] and [read, shell Error]: ungrouped & error diagnostic visible.
     for (id, failed, meta, output, expected) in [
@@ -466,7 +485,14 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
                 1_000.0,
                 1_300.0,
                 vec![
-                    fixture::tool_completed("r1", "read", json!({"path": "a.rs"}), "ok", 1_000.0, 1_050.0),
+                    fixture::tool_completed(
+                        "r1",
+                        "read",
+                        json!({"path": "a.rs"}),
+                        "ok",
+                        1_000.0,
+                        1_050.0,
+                    ),
                     fixture::tool_with_facts(
                         id,
                         "shell",
@@ -479,9 +505,18 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
             )],
         );
         let fail_rows = setup_renderer(&s_fail);
-        assert!(!fail_rows.iter().any(|l| l.contains(theme.chevron(false))), "{fail_rows:#?}");
-        assert!(fail_rows.iter().any(|l| l.starts_with(" ✓ read a.rs")), "{fail_rows:#?}");
-        assert!(fail_rows.iter().any(|l| l.contains(expected)), "{fail_rows:#?}");
+        assert!(
+            !fail_rows.iter().any(|l| l.contains(theme.chevron(false))),
+            "{fail_rows:#?}"
+        );
+        assert!(
+            fail_rows.iter().any(|l| l.starts_with(" ✓ read a.rs")),
+            "{fail_rows:#?}"
+        );
+        assert!(
+            fail_rows.iter().any(|l| l.contains(expected)),
+            "{fail_rows:#?}"
+        );
     }
 
     // 3. [read, user `!` shell (`shell_1`)]: ungrouped & user shell stdout remains visible.
@@ -493,7 +528,14 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
             1_000.0,
             1_300.0,
             vec![
-                fixture::tool_completed("r1", "read", json!({"path": "a.rs"}), "ok", 1_000.0, 1_050.0),
+                fixture::tool_completed(
+                    "r1",
+                    "read",
+                    json!({"path": "a.rs"}),
+                    "ok",
+                    1_000.0,
+                    1_050.0,
+                ),
                 fixture::tool_completed(
                     "shell_1",
                     "shell",
@@ -506,8 +548,18 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         )],
     );
     let user_shell_rows = setup_renderer(&s_user_shell);
-    assert!(!user_shell_rows.iter().any(|l| l.contains(theme.chevron(false))), "{user_shell_rows:#?}");
-    assert!(user_shell_rows.iter().any(|l| l.contains("hi from user shell")), "{user_shell_rows:#?}");
+    assert!(
+        !user_shell_rows
+            .iter()
+            .any(|l| l.contains(theme.chevron(false))),
+        "{user_shell_rows:#?}"
+    );
+    assert!(
+        user_shell_rows
+            .iter()
+            .any(|l| l.contains("hi from user shell")),
+        "{user_shell_rows:#?}"
+    );
 
     // 4. > CALL_ROWS (6 quiet reads + edit diff + failed shell at indices 6..7):
     //    excess quiet read folds into `+1 more  1 read  click to expand`, while diff & failure stay visible.
@@ -539,11 +591,19 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
     );
     let long_rows = setup_renderer(&s_long);
     assert!(
-        long_rows.iter().any(|l| l.contains("+1 more  1 read  click to expand")),
+        long_rows
+            .iter()
+            .any(|l| l.contains("+1 more  1 read  click to expand")),
         "{long_rows:#?}"
     );
-    assert!(long_rows.iter().any(|l| l.starts_with("   + new_line();")), "{long_rows:#?}");
-    assert!(long_rows.iter().any(|l| l.contains("exit 2")), "{long_rows:#?}");
+    assert!(
+        long_rows.iter().any(|l| l.starts_with("   + new_line();")),
+        "{long_rows:#?}"
+    );
+    assert!(
+        long_rows.iter().any(|l| l.contains("exit 2")),
+        "{long_rows:#?}"
+    );
     Ok(())
 }
 
@@ -629,10 +689,38 @@ fn grouped_summary_keeps_chevron_and_rails_at_narrow_width() -> Result<(), Strin
                 1_000.0,
                 1_500.0,
                 vec![
-                    fixture::tool_completed("c1", "shell", json!({ "command": "ls" }), "ok", 1_000.0, 1_100.0),
-                    fixture::tool_completed("c2", "read", json!({ "path": "a.rs" }), "ok", 1_100.0, 1_200.0),
-                    fixture::tool_completed("c3", "mcp__endurance__ticket_get", json!({}), "ok", 1_200.0, 1_300.0),
-                    fixture::tool_completed("c4", "grep", json!({ "pattern": "fn" }), "ok", 1_300.0, 1_400.0),
+                    fixture::tool_completed(
+                        "c1",
+                        "shell",
+                        json!({ "command": "ls" }),
+                        "ok",
+                        1_000.0,
+                        1_100.0,
+                    ),
+                    fixture::tool_completed(
+                        "c2",
+                        "read",
+                        json!({ "path": "a.rs" }),
+                        "ok",
+                        1_100.0,
+                        1_200.0,
+                    ),
+                    fixture::tool_completed(
+                        "c3",
+                        "mcp__endurance__ticket_get",
+                        json!({}),
+                        "ok",
+                        1_200.0,
+                        1_300.0,
+                    ),
+                    fixture::tool_completed(
+                        "c4",
+                        "grep",
+                        json!({ "pattern": "fn" }),
+                        "ok",
+                        1_300.0,
+                        1_400.0,
+                    ),
                 ],
             ),
         ],
@@ -674,10 +762,7 @@ fn grouped_summary_keeps_chevron_and_rails_at_narrow_width() -> Result<(), Strin
                 row.contains(theme.overflow()),
                 "{color:?} {glyphs:?}: {row:?}"
             );
-            assert!(
-                row.contains("0.4s"),
-                "{color:?} {glyphs:?}: {row:?}"
-            );
+            assert!(row.contains("0.4s"), "{color:?} {glyphs:?}: {row:?}");
 
             let fold = renderer.targets(&items, 0..total)[summary_idx]
                 .clone()

@@ -46,9 +46,11 @@ pub fn lines(state: &AppState, now: f64, width: u16, theme: Theme) -> Vec<Line<'
         )];
     }
 
-    let show_owners = items
-        .iter()
-        .any(|i| i.owner.as_deref().is_some_and(|o| !o.eq_ignore_ascii_case("lead")));
+    let show_owners = items.iter().any(|i| {
+        i.owner
+            .as_deref()
+            .is_some_and(|o| !o.eq_ignore_ascii_case("lead"))
+    });
     let mut out = Vec::new();
     out.push(clip_line(
         Line::from(vec![
@@ -99,11 +101,27 @@ fn visible_window(items: &[TodoItem]) -> std::ops::Range<usize> {
     start..(start + MAX_VISIBLE)
 }
 
-fn item_line(item: &TodoItem, show_owners: bool, now: f64, width: u16, theme: Theme) -> Line<'static> {
+fn item_line(
+    item: &TodoItem,
+    show_owners: bool,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Line<'static> {
     let (glyph, glyph_role, title_role, bold) = match item.status {
         TodoStatus::Done => (theme.check(), TextRole::Done, TextRole::Faint, false),
-        TodoStatus::InProgress => (theme.spinner(now), TextRole::Running, TextRole::Primary, true),
-        TodoStatus::Pending => (theme.pending_circle(), TextRole::Faint, TextRole::Dim, false),
+        TodoStatus::InProgress => (
+            theme.spinner(now),
+            TextRole::Running,
+            TextRole::Primary,
+            true,
+        ),
+        TodoStatus::Pending => (
+            theme.pending_circle(),
+            TextRole::Faint,
+            TextRole::Dim,
+            false,
+        ),
         TodoStatus::Skipped => (theme.range(), TextRole::Faint, TextRole::Faint, false),
         TodoStatus::Failed => (theme.cross(), TextRole::Failed, TextRole::Failed, false),
     };
@@ -111,9 +129,10 @@ fn item_line(item: &TodoItem, show_owners: bool, now: f64, width: u16, theme: Th
     if bold {
         title_style = title_style.add_modifier(Modifier::BOLD);
     }
-    let owner = item.owner.as_deref().filter(|o| {
-        !o.is_empty() && (show_owners || !o.eq_ignore_ascii_case("lead"))
-    });
+    let owner = item
+        .owner
+        .as_deref()
+        .filter(|o| !o.is_empty() && (show_owners || !o.eq_ignore_ascii_case("lead")));
     const OWNER_COL: usize = 16;
     let mut spans = vec![Span::styled(
         format!("   {glyph} "),
@@ -126,11 +145,8 @@ fn item_line(item: &TodoItem, show_owners: bool, now: f64, width: u16, theme: Th
         let used = measure(&title);
         spans.push(Span::styled(title, title_style));
         if let Some(owner) = owner {
-            let tag = crate::layout::fit_end(
-                &format!("@{}", clean(owner)),
-                OWNER_COL,
-                theme.overflow(),
-            );
+            let tag =
+                crate::layout::fit_end(&format!("@{}", clean(owner)), OWNER_COL, theme.overflow());
             let pad = title_col.saturating_sub(used);
             spans.push(Span::raw(" ".repeat(pad + 2)));
             spans.push(Span::styled(tag, theme.style(TextRole::AgentName)));

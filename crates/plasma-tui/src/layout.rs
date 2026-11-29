@@ -808,10 +808,7 @@ fn shorten_with(directory: &str, room: usize, overflow: &str) -> String {
     if room == 0 {
         return String::new();
     }
-    let parts: Vec<&str> = clean
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
+    let parts: Vec<&str> = clean.split('/').filter(|part| !part.is_empty()).collect();
     let mut best = parts
         .last()
         .map_or_else(String::new, |part| (*part).to_string());

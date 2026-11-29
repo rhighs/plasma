@@ -86,13 +86,17 @@ fn norm(name: &str) -> String {
 
 /// The name a task answers to on the board.
 pub fn task_name(t: &Task) -> String {
-    [t.slug.as_deref(), t.agent.as_deref(), Some(t.title.as_str())]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|s| !s.is_empty())
-        .unwrap_or(&t.id)
-        .to_owned()
+    [
+        t.slug.as_deref(),
+        t.agent.as_deref(),
+        Some(t.title.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|s| !s.is_empty())
+    .unwrap_or(&t.id)
+    .to_owned()
 }
 
 pub fn render(p: &Post) -> String {
@@ -170,8 +174,7 @@ impl Kernel {
                 let text = if picked.is_empty() {
                     "No posts.".to_owned()
                 } else {
-                    let mut lines: Vec<String> =
-                        picked[skip..].iter().map(|p| render(p)).collect();
+                    let mut lines: Vec<String> = picked[skip..].iter().map(|p| render(p)).collect();
                     if skip > 0 {
                         lines.insert(0, format!("({skip} older posts omitted; pass since)"));
                     }
@@ -195,7 +198,11 @@ impl Kernel {
                         .find(|t| t.session_id == sid)
                         .map_or_else(|| sid.to_owned(), task_name)
                 };
-                let to: Vec<String> = to.iter().map(|n| norm(n)).filter(|n| !n.is_empty()).collect();
+                let to: Vec<String> = to
+                    .iter()
+                    .map(|n| norm(n))
+                    .filter(|n| !n.is_empty())
+                    .collect();
                 let post = Post {
                     seq: all.last().map_or(1, |p| p.seq + 1),
                     from: from.clone(),
@@ -225,7 +232,10 @@ impl Kernel {
         if everyone || post.to.iter().any(|n| n == LEAD) {
             targets.push((LEAD.to_owned(), root.to_owned()));
         }
-        for t in team.iter().filter(|t| matches!(t.status.as_str(), "running" | "waiting")) {
+        for t in team
+            .iter()
+            .filter(|t| matches!(t.status.as_str(), "running" | "waiting"))
+        {
             let name = norm(&task_name(t));
             if everyone || post.to.contains(&name) {
                 targets.push((name, t.session_id.clone()));
@@ -257,7 +267,10 @@ impl Kernel {
         match (told.is_empty(), missed.is_empty()) {
             (true, true) => "Nobody was woken; teammates see it on read.".into(),
             (false, true) => format!("Delivered to {}.", told.join(", ")),
-            (true, false) => format!("Not delivered to {} (finished or unknown).", missed.join(", ")),
+            (true, false) => format!(
+                "Not delivered to {} (finished or unknown).",
+                missed.join(", ")
+            ),
             (false, false) => format!(
                 "Delivered to {}; not to {} (finished or unknown).",
                 told.join(", "),

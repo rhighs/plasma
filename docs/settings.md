@@ -137,7 +137,7 @@ A turn waits at most 2 seconds for servers that are still connecting, so quick o
 
 ## Providers
 
-Providers built into the binary: `chatgpt` (subscription), `openai`, `openai-compatible` (`localhost:8000`) and `openrouter`. Custom OpenAI-compatible gateways and preset overrides live under `[providers.<name>]` in user-level `~/.plasma/config.toml` (or are created, updated and deleted through the provider admin API without a restart):
+Providers built into the binary: `anthropic` (Claude Pro/Max OAuth or API key), `chatgpt` (subscription OAuth), `openai`, `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`). Custom OpenAI- or Anthropic-compatible gateways and preset overrides live under `[providers.<name>]` in user-level `~/.plasma/config.toml` (or are added interactively via `/connect custom` without a restart):
 
 ```toml
 # ~/.plasma/config.toml

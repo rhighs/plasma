@@ -609,7 +609,9 @@ impl Kernel {
         };
         for (i, j) in jobs.iter().enumerate() {
             #[cfg(test)]
-            if let Ok(Some(k)) = tests::SHUTDOWN_ON_SECOND_STEER.try_with(|k| (i == 1).then(|| k.clone())) {
+            if let Ok(Some(k)) =
+                tests::SHUTDOWN_ON_SECOND_STEER.try_with(|k| (i == 1).then(|| k.clone()))
+            {
                 k.shutdown().await;
             }
             let wrote = async {
@@ -866,6 +868,7 @@ impl Kernel {
                 effort: None,
                 budget: None,
                 clear: compact::clear(&m),
+                cache_key: Some(sid.to_owned()),
             };
             m.provider.tune(&mut req, &m.effort);
             let mid = id("msg");

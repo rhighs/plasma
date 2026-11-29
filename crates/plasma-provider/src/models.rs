@@ -2,14 +2,23 @@
 //! models that chat, and tool use where the provider says so.
 
 use std::path::Path;
+use std::time::Duration;
 
-use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
 
 use crate::effort::{self, Levels};
 use crate::error::Error;
 use crate::provider::{Auth, Key, Provider, Wire};
-use crate::stream::{anthropic_headers, authorize};
+use crate::stream::{AnthropicEndpoint, anthropic_headers, authorize};
+
+/// Per-request deadline for model listing HTTP calls.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Upper bound on paginated `/models` requests so a misbehaving server cannot
+/// loop forever.
+const MAX_PAGES: usize = 50;
+/// Maximum concurrent `/api/show` probes against a local Ollama server.
+const OLLAMA_CONCURRENCY: usize = 8;
 
 /// A model a provider lists, with the limits it reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -74,9 +83,13 @@ async fn fetch(
 ) -> Result<Vec<Listed>, Error> {
     let base = provider.base_url.trim_end_matches('/');
     let get = |url: String| async move {
-        let rb = http.get(url);
+        let rb = http.get(url).timeout(REQUEST_TIMEOUT);
         let rb = if provider.wire == Wire::Anthropic {
-            authorize(anthropic_headers(rb, host, key, false, false), provider, key)
+            authorize(
+                anthropic_headers(rb, host, key, AnthropicEndpoint::Models),
+                provider,
+                key,
+            )
         } else {
             authorize(rb, provider, key)
         };
@@ -114,11 +127,11 @@ async fn fetch(
                 .collect()
         }
         "openrouter.ai" => {
-            let (mut out, mut offset) = (Vec::new(), 0);
-            loop {
+            let (mut out, mut offset) = (Vec::new(), 0usize);
+            for _ in 0..MAX_PAGES {
                 let v = get(format!("{base}/models?limit=1000&offset={offset}")).await?;
                 let n = list(&v, "data").count();
-                offset += n;
+                offset = offset.saturating_add(n);
                 out.extend(
                     list(&v, "data")
                         .filter(|m| {
@@ -136,11 +149,31 @@ async fn fetch(
                             Some(l)
                         }),
                 );
-                if n == 0 || offset as u64 >= v["total_count"].as_u64().unwrap_or(0) {
-                    break out;
+                let total = v["total_count"].as_u64().unwrap_or(0);
+                if n == 0 || u64::try_from(offset).unwrap_or(u64::MAX) >= total {
+                    break;
                 }
             }
+            out
         }
+        "api.together.xyz" => {
+            // Together's `/v1/models` returns a top-level JSON array rather
+            // than `{ "data": [...] }`.
+            let v = get(format!("{base}/models")).await?;
+            let items = v
+                .as_array()
+                .or_else(|| v["data"].as_array())
+                .into_iter()
+                .flatten();
+            items
+                .filter(|m| m["type"].as_str().is_none_or(|t| t == "chat") && chat_id(&m["id"]))
+                .filter_map(|m| listed(&m["id"], &m["context_length"], &Value::Null))
+                .collect()
+        }
+        "api.fireworks.ai" => list(&get(format!("{base}/models")).await?, "data")
+            .filter(|m| m["supports_tools"].as_bool() != Some(false) && chat_id(&m["id"]))
+            .filter_map(|m| listed(&m["id"], &m["context_length"], &m["max_output_tokens"]))
+            .collect(),
         "api.groq.com" => list(&get(format!("{base}/models")).await?, "data")
             .filter(|m| m["active"].as_bool() != Some(false) && chat_id(&m["id"]))
             .filter_map(|m| listed(&m["id"], &m["context_window"], &m["max_completion_tokens"]))
@@ -209,24 +242,37 @@ async fn fetch(
                 .collect()
         }
         _ if host.ends_with(":11434") => {
-            // `/api/show` is the only place Ollama names capabilities.
+            // `/api/show` is the only place Ollama names capabilities. Bound
+            // concurrent probes so large local libraries do not open hundreds
+            // of sockets at once.
             let root = base.trim_end_matches("/v1");
             let tags = get(format!("{root}/api/tags")).await?;
             let names: Vec<String> = list(&tags, "models")
                 .filter_map(|m| m["name"].as_str().map(str::to_owned))
                 .collect();
-            let shown = join_all(names.iter().map(|name| async move {
-                let res = authorize(http.post(format!("{root}/api/show")), provider, key)
+            let shown: Vec<(String, Option<Value>)> = stream::iter(names)
+                .map(|name| async move {
+                    let res = authorize(
+                        http.post(format!("{root}/api/show"))
+                            .timeout(REQUEST_TIMEOUT),
+                        provider,
+                        key,
+                    )
                     .json(&json!({ "model": name }))
                     .send()
                     .await
-                    .ok()?;
-                res.json::<Value>().await.ok()
-            }))
-            .await;
-            names
-                .iter()
-                .zip(shown)
+                    .ok();
+                    let body = match res {
+                        Some(r) => r.json::<Value>().await.ok(),
+                        None => None,
+                    };
+                    (name, body)
+                })
+                .buffered(OLLAMA_CONCURRENCY)
+                .collect()
+                .await;
+            shown
+                .into_iter()
                 .filter_map(|(name, show)| {
                     let show = show?;
                     if !has(&show["capabilities"], "completion")
@@ -262,7 +308,8 @@ async fn fetch(
         _ if provider.wire == Wire::Anthropic => {
             let mut out = Vec::new();
             let mut after = String::new();
-            loop {
+            let mut prev_last = String::new();
+            for _ in 0..MAX_PAGES {
                 let v = get(format!("{base}/models?limit=1000{after}")).await?;
                 out.extend(list(&v, "data").filter_map(|m| {
                     let mut l = listed(&m["id"], &m["max_input_tokens"], &m["max_tokens"])?;
@@ -270,12 +317,18 @@ async fn fetch(
                     Some(l)
                 }));
                 match v["last_id"].as_str() {
-                    Some(last) if v["has_more"].as_bool() == Some(true) => {
+                    Some(last)
+                        if v["has_more"].as_bool() == Some(true)
+                            && !last.is_empty()
+                            && last != prev_last =>
+                    {
+                        prev_last = last.to_owned();
                         after = format!("&after_id={last}");
                     }
-                    _ => break out,
+                    _ => break,
                 }
             }
+            out
         }
         // OpenAI and every OpenAI-compatible server: `data[].id` and nothing
         // that tells a chat model from an embedding, audio or image one.
@@ -418,6 +471,57 @@ mod tests {
                 ("c", None, None)
             ]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn together_top_level_array_and_anthropic_bounded_pagination_work()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let together_url = serve(vec![(
+            "GET /v1/models",
+            json!([
+                { "id": "meta-llama/Llama-3.3-70B", "type": "chat", "context_length": 131072 },
+                { "id": "together/embed-v1", "type": "embedding", "context_length": 8192 },
+            ]),
+        )])
+        .await?;
+        let together = Provider {
+            name: "together".into(),
+            wire: Wire::OpenaiChat,
+            base_url: format!("{together_url}/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        };
+        let http = crate::http_client()?;
+        let got = fetch(&http, &together, None, "api.together.xyz").await?;
+        let ids: Vec<(&str, Option<u32>)> =
+            got.iter().map(|m| (m.id.as_str(), m.context)).collect();
+        assert_eq!(ids, [("meta-llama/Llama-3.3-70B", Some(131_072))]);
+
+        // Anthropic pagination stops cleanly if a server repeats `last_id`.
+        let ant_url = serve(vec![(
+            "GET /v1/models",
+            json!({
+                "data": [{ "id": "claude-sonnet-4-6", "max_input_tokens": 200000, "max_tokens": 64000 }],
+                "has_more": true,
+                "last_id": "claude-sonnet-4-6"
+            }),
+        )])
+        .await?;
+        let ant = Provider {
+            name: "anthropic".into(),
+            wire: Wire::Anthropic,
+            base_url: format!("{ant_url}/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        };
+        let got = fetch(&http, &ant, None, "api.anthropic.com").await?;
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, "claude-sonnet-4-6");
         Ok(())
     }
 }

@@ -486,7 +486,11 @@ fn home_and_welcome_align_to_gutter_across_narrow_and_wide_widths() -> Test {
 
         for width in [40u16, 160u16] {
             let welcome = home::welcome_lines(&welcome_state, VERSION, 0.0, width, theme);
-            let expected_rows = if width == 40 { 4 } else { plasma_tui::orb::ORB_HEIGHT };
+            let expected_rows = if width == 40 {
+                4
+            } else {
+                plasma_tui::orb::ORB_HEIGHT
+            };
             assert_eq!(welcome.len(), expected_rows, "w={width}: {welcome:?}");
             for line in &welcome {
                 let s = text(line);
@@ -537,10 +541,7 @@ fn home_and_welcome_align_to_gutter_across_narrow_and_wide_widths() -> Test {
                 "w={width} header starts at col 1: {:?}",
                 rows[0]
             );
-            let now_title = rows
-                .iter()
-                .find(|r| r.contains("now"))
-                .ok_or("now title")?;
+            let now_title = rows.iter().find(|r| r.contains("now")).ok_or("now title")?;
             assert!(
                 now_title.starts_with("   now"),
                 "w={width} panel title starts at col 3: {now_title:?}"
@@ -740,11 +741,13 @@ fn welcome_retains_truncated_long_cjk_directory_at_80x24() -> Test {
             "missing model status: {meta:?}"
         );
         assert!(
-            meta.contains(theme.overflow())
-                && (meta.contains("日本") || meta.contains("テスト")),
+            meta.contains(theme.overflow()) && (meta.contains("日本") || meta.contains("テスト")),
             "long CJK directory should be truncated, not dropped: {meta:?}"
         );
-        assert!(meta.contains("main"), "branch should remain visible: {meta:?}");
+        assert!(
+            meta.contains("main"),
+            "branch should remain visible: {meta:?}"
+        );
     }
     Ok(())
 }

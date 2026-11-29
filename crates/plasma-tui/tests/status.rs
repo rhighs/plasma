@@ -89,7 +89,10 @@ fn status_line_retains_shortened_long_cjk_directory_and_branch_at_80_cols() {
             let theme = Theme::new(color, glyph);
             let line = layout::status_line(&input, 80, theme);
             let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-            assert!(layout::measure(&text) <= 80, "{color:?} {glyph:?}: {text:?}");
+            assert!(
+                layout::measure(&text) <= 80,
+                "{color:?} {glyph:?}: {text:?}"
+            );
             assert!(text.contains("anthropic/claude-sonnet-4"), "{text:?}");
             assert!(text.contains("日本語"), "{color:?} {glyph:?}: {text:?}");
             assert!(text.contains("main"), "{color:?} {glyph:?}: {text:?}");
@@ -113,7 +116,11 @@ fn status_line_retains_shortened_long_cjk_directory_and_branch_at_80_cols() {
         80,
         Theme::new(ColorTier::Mono, GlyphTier::Ascii),
     );
-    let ascii_text: String = ascii_line.spans.iter().map(|s| s.content.as_ref()).collect();
+    let ascii_text: String = ascii_line
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
     assert!(ascii_text.is_ascii(), "{ascii_text:?}");
     assert!(ascii_text.contains("a_very_long"), "{ascii_text:?}");
     assert!(ascii_text.contains("main"), "{ascii_text:?}");
