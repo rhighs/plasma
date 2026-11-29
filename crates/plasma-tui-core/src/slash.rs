@@ -79,7 +79,7 @@ pub(crate) fn run_named(state: &mut AppState, name: &str) -> Vec<Effect> {
 }
 
 fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect> {
-    if spec.scope == Scope::Server {
+    if spec.scope == Scope::Kernel {
         return server_command(state, spec.name.to_string(), arguments.to_string());
     }
     match spec.name {

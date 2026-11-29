@@ -1,11 +1,12 @@
-//! Morphing plasma orb art for the CLI/TUI intro.
+//! Morphing 3D plasma orb art for the CLI/TUI header.
 //!
-//! Renders an organically pulsing sphere driven by a 2D multi-wave plasma
-//! interference field cycling through real plasma discharge hues: ionized
-//! violet/purple (N2+/Ar), auroral green ([O I] 557.7 nm), and incandescent
-//! orange (Ne/Na). Uses transparent-background half-blocks (`▀`/`▄`/`█`) in
-//! color block mode, shaded blocks (`░▒▓█`) in mono/NO_COLOR, and ASCII
-//! density ramps in ASCII glyph mode.
+//! Renders an organically breathing 3D plasma sphere using spherical dome
+//! projection, domain-warped dual-vortex interference filaments, a luminous
+//! hot core, a Fresnel energy rim, and orbiting ionized sparks. Cycles through
+//! real plasma discharge hues: ionized violet/purple (N2+/Ar), auroral green
+//! ([O I] 557.7 nm), and incandescent orange (Ne/Na). Uses transparent-bg
+//! half-blocks (`▀`/`▄`/`█`) in colour block mode, shaded blocks (`░▒▓█`) in
+//! mono/NO_COLOR, and ASCII density ramps in ASCII glyph mode.
 
 use crate::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use ratatui::style::{Modifier, Style};
@@ -28,8 +29,8 @@ fn phase_rad(sec: f64, rad_per_sec: f64) -> f32 {
     (sec * rad_per_sec).rem_euclid(TAU) as f32
 }
 
-/// Standard intro orb dimensions in terminal cells (14 cols x 7 rows = 14x14 pixels).
-pub const ORB_WIDTH: usize = 14;
+/// Standard header orb dimensions in terminal cells (16 cols x 7 rows = 16x14 subpixels).
+pub const ORB_WIDTH: usize = 16;
 pub const ORB_HEIGHT: usize = 7;
 
 /// Render the morphing plasma orb at timestamp `now_ms` (milliseconds).
@@ -42,7 +43,7 @@ pub fn mini_orb_lines(now_ms: f64, theme: Theme) -> Vec<Line<'static>> {
     render_orb(8, 4, now_ms, theme)
 }
 
-/// Render the `"plasma"` wordmark with a subtle animated plasma hue sweep.
+/// Render the `"plasma"` wordmark with a smooth animated plasma hue sweep.
 pub fn wordmark(now_ms: f64, theme: Theme) -> Vec<Span<'static>> {
     let letters = "plasma";
     if theme.color_tier() == ColorTier::Mono {
@@ -60,7 +61,7 @@ pub fn wordmark(now_ms: f64, theme: Theme) -> Vec<Span<'static>> {
         .enumerate()
         .map(|(i, ch)| {
             let phase = (i as f32 / total * 0.68 + sweep).rem_euclid(1.0);
-            let energy = 0.68 + 0.18 * (pulse + i as f32 * 0.55).sin();
+            let energy = 0.72 + 0.18 * (pulse + i as f32 * 0.55).sin();
             let mut style = Style::default().add_modifier(Modifier::BOLD);
             if let Some(fg) = theme.plasma_color(phase, energy) {
                 style = style.fg(fg);
@@ -78,6 +79,8 @@ struct OrbPhase {
     cy: f32,
     hot_x: f32,
     hot_y: f32,
+    breathe: f32,
+    swirl: f32,
     wobble1: f32,
     wobble2: f32,
     wobble3: f32,
@@ -86,93 +89,124 @@ struct OrbPhase {
     wave3: f32,
     wave4: f32,
     phase_shift: f32,
-    spark1a: f32,
-    spark1b: f32,
-    spark2a: f32,
-    spark2b: f32,
+    spark1: f32,
+    spark2: f32,
+    spark3: f32,
 }
 
 impl OrbPhase {
     fn at(now_ms: f64) -> Self {
         let sec = seconds(now_ms);
         Self {
-            cx: (0.04 * (sec * 0.85).rem_euclid(TAU).sin()) as f32,
-            cy: (0.04 * (sec * 1.15).rem_euclid(TAU).cos()) as f32,
-            hot_x: (0.18 * (sec * 0.90).rem_euclid(TAU).cos()) as f32,
-            hot_y: (-0.15 * (sec * 1.15).rem_euclid(TAU).sin()) as f32,
-            wobble1: phase_rad(sec, 1.9),
-            wobble2: phase_rad(sec, 2.4),
-            wobble3: phase_rad(sec, 1.2),
+            cx: (0.018 * (sec * 0.75).rem_euclid(TAU).sin()) as f32,
+            cy: (0.018 * (sec * 1.05).rem_euclid(TAU).cos()) as f32,
+            hot_x: (-0.15 + 0.15 * (sec * 0.85).rem_euclid(TAU).cos()) as f32,
+            hot_y: (-0.17 + 0.13 * (sec * 1.10).rem_euclid(TAU).sin()) as f32,
+            breathe: (0.020 * (sec * 1.35).rem_euclid(TAU).sin()) as f32,
+            swirl: phase_rad(sec, 0.72),
+            wobble1: phase_rad(sec, 1.65),
+            wobble2: phase_rad(sec, 2.15),
+            wobble3: phase_rad(sec, 1.10),
             wave1: phase_rad(sec, 1.45),
             wave2: phase_rad(sec, 1.20),
             wave3: phase_rad(sec, 0.95),
             wave4: phase_rad(sec, 2.10),
-            phase_shift: phase_unit(sec, 0.075),
-            spark1a: phase_rad(sec, 0.9),
-            spark1b: phase_rad(sec, 0.4),
-            spark2a: phase_rad(sec, 1.25),
-            spark2b: phase_rad(sec, 0.6),
+            phase_shift: phase_unit(sec, 0.085),
+            spark1: phase_rad(sec, 0.92),
+            spark2: phase_rad(sec, -1.28),
+            spark3: phase_rad(sec, 0.64),
         }
     }
 }
 
-/// One sampled pixel of the plasma field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SparkKind {
+    None,
+    Soft,
+    Bright,
+}
+
+/// One sampled sub-pixel of the 3D plasma field.
 #[derive(Clone, Copy)]
 struct Sample {
     inside: bool,
     phase: f32,
     energy: f32,
-    spark: bool,
+    spark: SparkKind,
+}
+
+fn angle_diff(a: f32, b: f32) -> f32 {
+    let d = (a - b + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    d.abs()
 }
 
 fn sample_pixel(nx: f32, ny: f32, p: OrbPhase) -> Sample {
-    // Gentle floating drift of the orb center.
     let x = nx - p.cx;
     let y = ny - p.cy;
     let dist = (x * x + y * y).sqrt();
     let angle = y.atan2(x);
 
-    // Organic multi-harmonic morphing silhouette.
-    let wobble = 0.13 * (3.0 * angle + p.wobble1).sin()
-        + 0.09 * (2.0 * angle - p.wobble2).cos()
-        + 0.05 * (5.0 * angle + p.wobble3).sin();
-    let radius = 0.72 + wobble;
-
-    // 2D multi-wave interference field inside the orb.
-    let wave = (x * 2.9 + p.wave1).sin()
-        + (y * 2.7 - p.wave2).sin()
-        + ((x + y) * 2.15 + p.wave3).sin()
-        + (dist * 3.8 - p.wave4).sin();
-    let phase = ((wave * 0.125 + 0.5) + p.phase_shift).rem_euclid(1.0);
-
-    // Drifting incandescent hot core inside the sphere.
-    let core_dist = ((x - p.hot_x).powi(2) + (y - p.hot_y).powi(2)).sqrt();
+    // Graceful, spherical breathing silhouette with subtle multi-harmonic ripples.
+    let wobble = 0.032 * (3.0 * angle + p.wobble1).sin()
+        + 0.022 * (2.0 * angle - p.wobble2).cos()
+        + 0.012 * (5.0 * angle + p.wobble3).sin();
+    let radius = 0.935 + p.breathe + wobble;
 
     if dist <= radius {
-        let rim = (1.0 - (dist / radius).powf(1.55)).clamp(0.0, 1.0);
-        let core = (1.0 - (core_dist * 1.45).min(1.0)).powf(1.4);
-        let ripple = 0.12 * (wave * 0.25);
-        let energy = (0.24 + rim * 0.52 + core * 0.42 + ripple).clamp(0.0, 1.0);
+        // Project onto a curved 3D hemisphere so filaments wrap around the sphere.
+        let r_norm = (dist / radius).clamp(0.0, 1.0);
+        let z = (1.0 - r_norm * r_norm).max(0.0).sqrt();
+        let swirl_angle = angle + 0.52 * (1.0 - r_norm) * p.swirl.sin();
+        let dome = 0.56 + 0.64 * z;
+        let sx = (r_norm * swirl_angle.cos()) / dome;
+        let sy = (r_norm * swirl_angle.sin()) / dome;
+
+        // Domain-warped magnetic plasma interference filaments.
+        let wx = sx + 0.26 * (sy * 2.5 + p.wave1).sin();
+        let wy = sy + 0.26 * (sx * 2.5 - p.wave2).cos();
+        let field = (wx * 3.0 + p.wave1).sin()
+            + (wy * 2.8 - p.wave2).sin()
+            + ((wx - wy) * 2.25 + p.wave3).sin()
+            + (r_norm * 4.2 - p.wave4).sin();
+
+        let filament = (field * 0.25).abs();
+        let phase = ((field * 0.145 + 0.5) + p.phase_shift + 0.11 * z).rem_euclid(1.0);
+
+        // Luminous drifting inner core + Fresnel ionized energy rim with rich filament contrast.
+        let core_dist = ((x - p.hot_x).powi(2) + (y - p.hot_y).powi(2)).sqrt();
+        let core = (1.0 - (core_dist * 1.55).min(1.0)).powf(1.75);
+        let fresnel = r_norm.powf(2.6) * 0.30;
+        let energy = (0.10 + z * 0.26 + filament * 0.46 + core * 0.46 + fresnel).clamp(0.0, 1.0);
+
         return Sample {
             inside: true,
             phase,
             energy,
-            spark: false,
+            spark: SparkKind::None,
         };
     }
 
-    // Subtle orbiting ionized sparks just outside the corona.
-    let spark_orbit = (dist - (radius + 0.13)).abs() < 0.065;
-    let spark_hit = spark_orbit
-        && (((angle - p.spark1a).sin().abs() > 0.985 && (angle + p.spark1b).cos() > 0.2)
-            || ((angle + p.spark2a + 2.1).sin().abs() > 0.988
-                && (angle - p.spark2b).cos() < -0.25));
+    // Orbiting ionized sparks in the diagonal corona outside the glowing shell.
+    let corona_phase = ((angle / std::f32::consts::TAU) + p.phase_shift).rem_euclid(1.0);
+    let in_orbit_a = (dist - (radius + 0.095)).abs() < 0.068;
+    let in_orbit_b = (dist - (radius + 0.135)).abs() < 0.062;
+    let bright = in_orbit_a && angle_diff(angle, p.spark1) < 0.20;
+    let soft = (in_orbit_b && angle_diff(angle, p.spark2) < 0.22)
+        || (in_orbit_a && angle_diff(angle, p.spark3 + 2.2) < 0.19);
+
+    let (spark, energy) = if bright {
+        (SparkKind::Bright, 0.90)
+    } else if soft {
+        (SparkKind::Soft, 0.70)
+    } else {
+        (SparkKind::None, 0.0)
+    };
 
     Sample {
         inside: false,
-        phase,
-        energy: if spark_hit { 0.72 } else { 0.0 },
-        spark: spark_hit,
+        phase: corona_phase,
+        energy,
+        spark,
     }
 }
 
@@ -214,31 +248,35 @@ fn combine_subpixels(top: Sample, bot: Sample) -> Sample {
                 bot.phase
             },
             energy: (top.energy + bot.energy) * 0.5,
-            spark: false,
+            spark: SparkKind::None,
         },
         (true, false) => Sample {
             inside: true,
             phase: top.phase,
-            energy: top.energy * 0.6,
-            spark: false,
+            energy: top.energy * 0.65,
+            spark: SparkKind::None,
         },
         (false, true) => Sample {
             inside: true,
             phase: bot.phase,
-            energy: bot.energy * 0.6,
-            spark: false,
+            energy: bot.energy * 0.65,
+            spark: SparkKind::None,
         },
         (false, false) => {
-            if top.spark {
+            if top.spark == SparkKind::Bright {
                 top
-            } else if bot.spark {
+            } else if bot.spark == SparkKind::Bright {
+                bot
+            } else if top.spark == SparkKind::Soft {
+                top
+            } else if bot.spark == SparkKind::Soft {
                 bot
             } else {
                 Sample {
                     inside: false,
                     phase: top.phase,
                     energy: 0.0,
-                    spark: false,
+                    spark: SparkKind::None,
                 }
             }
         }
@@ -279,18 +317,30 @@ fn halfblock_cell(top: Sample, bot: Sample, theme: Theme) -> (&'static str, Styl
                 .map_or_else(Style::default, |c| Style::default().fg(c)),
         ),
         (false, false) => {
-            let spark = if top.spark {
+            let spark = if top.spark == SparkKind::Bright {
                 Some(top)
-            } else if bot.spark {
+            } else if bot.spark == SparkKind::Bright {
+                Some(bot)
+            } else if top.spark == SparkKind::Soft {
+                Some(top)
+            } else if bot.spark == SparkKind::Soft {
                 Some(bot)
             } else {
                 None
             };
             if let Some(s) = spark {
-                let style = theme
+                let ch = match s.spark {
+                    SparkKind::Bright => "✦",
+                    SparkKind::Soft => "∘",
+                    SparkKind::None => " ",
+                };
+                let mut style = theme
                     .plasma_color(s.phase, s.energy)
                     .map_or_else(Style::default, |c| Style::default().fg(c));
-                ("∘", style)
+                if s.spark == SparkKind::Bright {
+                    style = style.add_modifier(Modifier::BOLD);
+                }
+                (ch, style)
             } else {
                 (" ", Style::default())
             }
@@ -303,10 +353,13 @@ fn density_cell(sample: Sample, theme: Theme) -> (&'static str, Style) {
     const ASCII: [&str; 6] = [".", ":", "+", "*", "#", "@"];
 
     if !sample.inside {
-        if sample.spark {
-            let ch = match theme.glyph_tier() {
-                GlyphTier::Blocks => "∘",
-                GlyphTier::Ascii => ".",
+        if sample.spark != SparkKind::None {
+            let ch = match (theme.glyph_tier(), sample.spark) {
+                (GlyphTier::Blocks, SparkKind::Bright) => "✦",
+                (GlyphTier::Blocks, SparkKind::Soft) => "∘",
+                (GlyphTier::Ascii, SparkKind::Bright) => "*",
+                (GlyphTier::Ascii, SparkKind::Soft) => ".",
+                (_, SparkKind::None) => " ",
             };
             let style = match theme.plasma_color(sample.phase, sample.energy) {
                 Some(c) => Style::default().fg(c),
@@ -365,7 +418,7 @@ pub fn inline_mark(now_ms: f64, theme: Theme) -> Span<'static> {
         GlyphTier::Ascii => FRAMES_ASCII[idx],
     };
     let phase = phase_unit(sec, 0.22);
-    let style = match theme.plasma_color(phase, 0.75) {
+    let style = match theme.plasma_color(phase, 0.78) {
         Some(color) => Style::default().fg(color).add_modifier(Modifier::BOLD),
         None => Style::default().add_modifier(Modifier::BOLD),
     };

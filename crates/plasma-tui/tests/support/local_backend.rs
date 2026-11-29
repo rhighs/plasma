@@ -8,8 +8,8 @@ use plasma_protocol::{
     InterruptResponse, LocationInfo, LocationList, LocationQuery, McpCandidate, McpConfig,
     McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
     ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply, PermissionRequest, Result,
-    RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch,
+    TaskInfo, VcsFileStatus, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -124,9 +124,6 @@ fn loc_q(location: Option<&LocationQuery>) -> Vec<(&'static str, String)> {
 }
 
 impl Backend for RecordingBackend {
-    fn server_info(&self) -> BoxFuture<'_, Result<ServerInfo>> {
-        self.record_page("server.info", &[], vec![], Value::Null)
-    }
     fn model_selection(&self) -> BoxFuture<'_, Result<ModelSelection>> {
         self.record_page("model.selection.get", &[], vec![], Value::Null)
     }

@@ -734,6 +734,10 @@ pub(crate) struct Runtime {
     tail_rows: (u16, usize),
     /// The session whose recent page was already written.
     emitted: Option<String>,
+    /// The session whose top orb banner was emitted to inline scrollback.
+    banner_committed: Option<String>,
+    /// Whether the live morphing Plasma orb header was on screen in the last frame.
+    banner_visible: bool,
     /// Rewrite every retained block on the next draw (`ctrl+l`).
     reemit_all: bool,
     history_view: bool,
@@ -876,6 +880,8 @@ impl Runtime {
             attention: false,
             tail_rows: (0, 0),
             emitted: None,
+            banner_committed: None,
+            banner_visible: true,
             reemit_all: false,
             history_view: false,
             history_body: None,
@@ -898,7 +904,8 @@ impl Runtime {
         let result = loop {
             // A stream message only marks the screen dirty; the next input or
             // tick draws it, so a burst of deltas costs one frame.
-            let animate_welcome = self.focused && crate::home::welcome_visible(&self.state);
+            let animate_welcome =
+                self.focused && self.banner_visible && crate::home::welcome_visible(&self.state);
             if animate_welcome && !was_animating {
                 next_welcome = tokio::time::Instant::now() + WELCOME_TICK;
             }
@@ -2289,13 +2296,27 @@ impl Runtime {
         };
         let height = usize::from(avail_tail.saturating_sub(todo_take));
         let theme = self.theme;
-        let tail = fullscreen_tail(
+        let banner = if !self.state.home_visible() {
+            crate::home::welcome_lines(
+                &self.state,
+                wiring::VERSION
+                    .split_once('+')
+                    .map_or(wiring::VERSION, |(v, _)| v),
+                now_ms(),
+                area.width,
+                theme,
+            )
+        } else {
+            Vec::new()
+        };
+        let (tail, banner_visible) = fullscreen_tail_with_banner(
             &mut self.renderer,
             &mut self.state,
             now,
             width,
             height,
             theme,
+            banner,
         );
         let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
         self.note_output(grew, self.state.scroll.following() && self.focused);
@@ -2318,17 +2339,10 @@ impl Runtime {
         if self.state.home_visible() {
             screen.tail = self.home_tail(&screen, area);
             screen.tail_from_top = true;
-        } else if screen.tail.is_empty() && crate::home::welcome_visible(&self.state) {
-            screen.tail = crate::home::welcome_lines(
-                &self.state,
-                wiring::VERSION
-                    .split_once('+')
-                    .map_or(wiring::VERSION, |(v, _)| v),
-                now_ms(),
-                area.width,
-                self.theme,
-            );
-            screen.tail_from_top = true;
+            self.banner_visible = false;
+        } else {
+            screen.tail_from_top = tail.rows <= height;
+            self.banner_visible = banner_visible;
         }
         if !self.state.scroll.following() {
             screen.rule = Some(layout::latest_rule(
@@ -2438,6 +2452,22 @@ impl Runtime {
         if let Some(page) = page {
             self.reemit_all = false;
             let mut rows = Vec::new();
+            if self.banner_committed != active {
+                let banner = crate::home::welcome_lines(
+                    &self.state,
+                    wiring::VERSION
+                        .split_once('+')
+                        .map_or(wiring::VERSION, |(v, _)| v),
+                    now_ms(),
+                    width,
+                    self.theme,
+                );
+                if !banner.is_empty() {
+                    rows.extend(banner);
+                    rows.push(Line::default());
+                }
+                self.banner_committed = active.clone();
+            }
             if let Some(omitted) = page.omitted {
                 rows.push(omitted);
                 rows.push(Line::default());
@@ -2461,7 +2491,24 @@ impl Runtime {
             width,
         );
         if !plan.commit.is_empty() {
-            let rows = transcript::commit_lines(&plan);
+            let mut rows = Vec::new();
+            if self.banner_committed != active {
+                let banner = crate::home::welcome_lines(
+                    &self.state,
+                    wiring::VERSION
+                        .split_once('+')
+                        .map_or(wiring::VERSION, |(v, _)| v),
+                    now_ms(),
+                    width,
+                    self.theme,
+                );
+                if !banner.is_empty() {
+                    rows.extend(banner);
+                    rows.push(Line::default());
+                }
+                self.banner_committed = active.clone();
+            }
+            rows.extend(transcript::commit_lines(&plan));
             self.terminal.clear_top()?;
             self.terminal.insert(&rows)?;
             self.note_output(true, self.focused);
@@ -2475,7 +2522,7 @@ impl Runtime {
         let mut tail_lines = transcript::tail_lines(&plan);
         let mut painted_top = false;
         let mut tail_from_top = false;
-        if tail_lines.is_empty() && crate::home::welcome_visible(&self.state) {
+        if self.banner_committed != active && crate::home::welcome_visible(&self.state) {
             let welcome = crate::home::welcome_lines(
                 &self.state,
                 wiring::VERSION
@@ -2493,11 +2540,12 @@ impl Runtime {
             {
                 self.terminal.paint_top(&welcome, size)?;
                 painted_top = true;
-            } else {
+            } else if tail_lines.is_empty() {
                 tail_lines = welcome;
                 tail_from_top = true;
             }
         }
+        self.banner_visible = painted_top || tail_from_top;
         if !painted_top {
             self.terminal.clear_top()?;
         }
@@ -2874,11 +2922,30 @@ pub fn fullscreen_tail(
     height: usize,
     theme: Theme,
 ) -> FullscreenTail {
-    let head = transcript_head(state, width, theme);
+    fullscreen_tail_with_banner(renderer, state, now, width, height, theme, Vec::new()).0
+}
+
+fn fullscreen_tail_with_banner(
+    renderer: &mut Renderer,
+    state: &mut AppState,
+    now: f64,
+    width: u16,
+    height: usize,
+    theme: Theme,
+    banner: Vec<Line<'static>>,
+) -> (FullscreenTail, bool) {
+    let banner_rows = banner.len();
+    let mut head = banner;
+    let transcript_head = transcript_head(state, width, theme);
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
-    let total = head.len() + renderer.measure(&items, now, width);
+    let body_rows = renderer.measure(&items, now, width);
+    if !head.is_empty() && (!transcript_head.is_empty() || body_rows > 0) {
+        head.push(Line::default());
+    }
+    head.extend(transcript_head);
+    let total = head.len() + body_rows;
     if std::mem::take(&mut state.history_prepended) {
         state.scroll.measure_prepend(total, height);
     } else {
@@ -2886,6 +2953,7 @@ pub fn fullscreen_tail(
     }
     let end = total - state.scroll.offset();
     let start = end.saturating_sub(height);
+    let banner_visible = banner_rows > 0 && start < banner_rows;
     let shown = start.min(head.len())..end.min(head.len());
     let mut lines: Vec<Line<'static>> = head
         .get(shown.clone())
@@ -2894,11 +2962,14 @@ pub fn fullscreen_tail(
     let mut targets = vec![None; shown.len()];
     let rows = start.saturating_sub(head.len())..end.saturating_sub(head.len());
     renderer.append_view(&items, rows, &mut lines, &mut targets);
-    FullscreenTail {
-        lines,
-        targets,
-        rows: total,
-    }
+    (
+        FullscreenTail {
+            lines,
+            targets,
+            rows: total,
+        },
+        banner_visible,
+    )
 }
 
 /// Expand or collapse `fold` in the fullscreen view and keep the rows above

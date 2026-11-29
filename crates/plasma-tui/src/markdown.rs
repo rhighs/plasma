@@ -376,10 +376,17 @@ impl Emitter<'_> {
                 self.push_text(&text);
             }
             Event::Code(text) => {
-                let style = self
+                let mut style = self
                     .theme
                     .style(TextRole::InlineCode)
                     .add_modifier(self.inline_modifiers());
+                if self.link.is_some() {
+                    let link_style = self.theme.style(TextRole::Link);
+                    if let Some(fg) = link_style.fg {
+                        style = style.fg(fg);
+                    }
+                    style = style.add_modifier(Modifier::UNDERLINED);
+                }
                 let clean = if is_clean(&text) {
                     text.into_string()
                 } else {
@@ -850,7 +857,7 @@ impl Emitter<'_> {
         } else {
             Cow::Owned(sanitise(text))
         };
-        if !self.theme.links() || self.link.is_some() {
+        if self.link.is_some() {
             self.push_plain(&text);
             return;
         }
@@ -867,16 +874,16 @@ impl Emitter<'_> {
             let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '\'']);
             self.push_plain(before);
             if link::clickable(url) {
-                let role = if self.strong > 0 {
-                    TextRole::ProseStrong
-                } else {
-                    TextRole::Primary
-                };
                 let style = self
                     .theme
-                    .style(role)
-                    .add_modifier(self.inline_modifiers() | Modifier::UNDERLINED);
-                self.inline.push(Span::styled(link::mark(url, url), style));
+                    .style(TextRole::Link)
+                    .add_modifier(self.inline_modifiers());
+                let content = if self.theme.links() {
+                    link::mark(url, url)
+                } else {
+                    url.to_owned()
+                };
+                self.inline.push(Span::styled(content, style));
             } else {
                 self.push_plain(url);
             }
@@ -894,7 +901,9 @@ impl Emitter<'_> {
         } else {
             Cow::Borrowed(text)
         };
-        let role = if self.strong > 0 {
+        let role = if self.link.is_some() {
+            TextRole::Link
+        } else if self.strong > 0 {
             TextRole::ProseStrong
         } else {
             TextRole::Primary

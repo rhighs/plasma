@@ -47,17 +47,17 @@ fn every_session_message_variant_decodes() -> Test {
 #[test]
 fn event_envelope_decodes_and_dispatches_data() -> Test {
     let event: Event = serde_json::from_str(
-        r#"{"id":"evt_1","type":"server.connected","created":1.0,"data":{},"durable":{"aggregateID":"ses_1","seq":2,"version":1}}"#,
+        r#"{"id":"evt_1","type":"kernel.ready","created":1.0,"data":{},"durable":{"aggregateID":"ses_1","seq":2,"version":1}}"#,
     )?;
-    assert_eq!(event.event_type, "server.connected");
+    assert_eq!(event.event_type, "kernel.ready");
     assert_eq!(event.durable.as_ref().map(|durable| durable.seq), Some(2));
 
     let payload: serde_json::Value = event.decode_data()?;
     assert_eq!(payload, serde_json::json!({}));
-    // The server's live `server.connected` frame has no `created` field; the
+    // The live `kernel.ready` frame has no `created` field; the
     // stream must not treat that as a malformed event.
     let connected: Event =
-        serde_json::from_str(r#"{"id":"evt_2","type":"server.connected","data":{}}"#)?;
+        serde_json::from_str(r#"{"id":"evt_2","type":"kernel.ready","data":{}}"#)?;
     assert_eq!(connected.created, 0.0);
     Ok(())
 }

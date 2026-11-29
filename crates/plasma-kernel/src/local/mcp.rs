@@ -1,10 +1,10 @@
 use std::path::Path;
 
-use plasma_kernel::mcpcfg::{self, Draft, Layer};
-use plasma_kernel::{McpStatus, mcpimport, prompt};
+use crate::mcpcfg::{self, Draft, Layer};
+use crate::{McpStatus, mcpimport, prompt};
 use serde_json::{Map, Value, json};
 
-use crate::{ApiErr, App, Res, bad, missing};
+use super::{ApiErr, App, Res, bad, missing};
 
 const NAMES: usize = 20;
 
@@ -209,7 +209,7 @@ pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) ->
         }
         "mcp.server.login" => {
             let url = app.k.mcp_login(name).await.map_err(ApiErr::from)?;
-            plasma_kernel::open_url(&url);
+            crate::open_url(&url);
             Ok(json!({ "data": { "url": url } }))
         }
         "mcp.server.logout" => {

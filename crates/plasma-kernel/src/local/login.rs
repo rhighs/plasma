@@ -5,7 +5,7 @@ use plasma_provider::{Auth, Login, Wire};
 use serde_json::{Value, json};
 use tokio::task::AbortHandle;
 
-use crate::{ApiErr, App, Res, bad, events, id, missing};
+use super::{ApiErr, App, Res, bad, events, id, missing};
 
 const CHATGPT_METHOD: &str = "chatgpt";
 const ANTHROPIC_METHOD: &str = "anthropic";
@@ -132,7 +132,7 @@ pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) ->
                     )));
                 }
             };
-            crate::providers::upsert_custom(app, integration, wire, base_url, key)?;
+            super::providers::upsert_custom(app, integration, wire, base_url, key)?;
             Ok(Value::Null)
         }
         "integration.oauth.connect" => connect(app, integration, body),

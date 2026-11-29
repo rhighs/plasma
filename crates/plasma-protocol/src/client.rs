@@ -7,8 +7,8 @@ use crate::types::{
     FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse,
     LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
     McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, PermissionReply, PermissionRequest, RetryResponse, ServerInfo, SessionInfo,
-    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    OAuthAttempt, PermissionReply, PermissionRequest, RetryResponse, SessionInfo, SessionPage,
+    SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -30,9 +30,6 @@ fn unimplemented<T: Send + 'static>(op: &'static str) -> BoxFuture<'static, Resu
 
 /// Typed in-process backend implemented by the local kernel adapter (and test doubles).
 pub trait Backend: Send + Sync {
-    fn server_info(&self) -> BoxFuture<'_, Result<ServerInfo>> {
-        unimplemented("server_info")
-    }
     fn model_selection(&self) -> BoxFuture<'_, Result<ModelSelection>> {
         unimplemented("model_selection")
     }
@@ -422,9 +419,6 @@ impl Client {
         }
     }
 
-    pub async fn server_info(&self) -> Result<ServerInfo> {
-        self.backend.server_info().await
-    }
     pub async fn model_selection(&self) -> Result<ModelSelection> {
         self.backend.model_selection().await
     }

@@ -1,16 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
+use plasma_kernel::local::{Local, Opts, view};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
     AssistantPart, MessageListQuery, MessagePage, Order, SessionMessage, ToolContent, ToolState,
 };
-use plasma_server::{Local, Opts};
 use plasma_store::{NewEvent, Store, kind};
 use serde_json::{Value, json};
-
-#[allow(dead_code)]
-#[path = "../src/view.rs"]
-mod view;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

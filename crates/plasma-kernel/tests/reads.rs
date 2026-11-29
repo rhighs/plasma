@@ -5,8 +5,8 @@
 
 use std::time::{Duration, Instant};
 
+use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Config, Kernel};
-use plasma_server::{Local, Opts};
 use plasma_store::{NewEvent, Store, kind};
 use serde_json::{Value, json};
 
@@ -107,7 +107,7 @@ async fn a_stream_backlog_does_not_stall_other_requests() -> Test {
     });
     let until = Instant::now() + Duration::from_secs(2);
     while Instant::now() < until && !reader.is_finished() {
-        tokio::time::timeout(Duration::from_secs(2), client.server_info()).await??;
+        tokio::time::timeout(Duration::from_secs(2), client.model_selection()).await??;
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     reader.await??;

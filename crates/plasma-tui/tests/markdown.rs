@@ -72,10 +72,10 @@ fn strong_prose_has_its_own_style_without_recoloring_code() -> Result<(), Box<dy
                 assert!(span.style.add_modifier.contains(Modifier::BOLD), "{span:?}");
                 assert_eq!(
                     span.style.fg,
-                    if word == "literal" {
-                        theme.style(TextRole::InlineCode).fg
-                    } else {
-                        strong
+                    match word {
+                        "literal" => theme.style(TextRole::InlineCode).fg,
+                        "link" => theme.style(TextRole::Link).fg,
+                        _ => strong,
                     }
                 );
             }
@@ -358,7 +358,7 @@ fn bare_url_inside_bold_keeps_strong_style() {
         url_span.is_some_and(|s| {
             s.style.add_modifier.contains(Modifier::BOLD)
                 && s.style.add_modifier.contains(Modifier::UNDERLINED)
-                && s.style.fg == theme.style(TextRole::ProseStrong).fg
+                && s.style.fg == theme.style(TextRole::Link).fg
         }),
         "{url_span:?}"
     );

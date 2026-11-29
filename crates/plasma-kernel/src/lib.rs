@@ -12,6 +12,7 @@ mod goal;
 mod history;
 mod image;
 mod input;
+pub mod local;
 pub mod mcpcfg;
 pub mod mcpimport;
 #[cfg(unix)]

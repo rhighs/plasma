@@ -5,7 +5,8 @@ mod login;
 mod mcp;
 mod providers;
 mod skills;
-mod view;
+#[doc(hidden)]
+pub mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply};
+use crate::{Admission, Attachment, Kernel, NewSession, Reply};
 use plasma_protocol::client::{
     Backend, BoxFuture, CommandRequest, MessageListQuery, PromptFile, PromptRequest,
     SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest,
@@ -24,8 +25,8 @@ use plasma_protocol::{
     InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery,
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage,
     ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply,
-    PermissionRequest, RetryResponse, ServerInfo, SessionInfo, SessionPage, SkillInfo,
-    SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    PermissionRequest, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -101,9 +102,9 @@ impl From<ApiErr> for ProtocolError {
     }
 }
 
-impl From<plasma_kernel::Error> for ApiErr {
-    fn from(e: plasma_kernel::Error) -> Self {
-        use plasma_kernel::Error as E;
+impl From<crate::Error> for ApiErr {
+    fn from(e: crate::Error) -> Self {
+        use crate::Error as E;
         let status = match &e {
             E::UnknownSession(_) | E::UnknownCommand(_) | E::UnknownQuestion(_) => 404,
             E::NoModel(_) | E::Invalid(_) | E::Agent(_) => 400,
@@ -158,19 +159,6 @@ fn model_ref_slug(m: &ModelRef) -> String {
 }
 
 impl Backend for Local {
-    fn server_info(&self) -> BoxFuture<'_, plasma_protocol::Result<ServerInfo>> {
-        Box::pin(async move {
-            Ok(ServerInfo {
-                version: self.0.opts.version.clone(),
-                pid: std::process::id(),
-                urls: Vec::new(),
-                paths: plasma_protocol::ServerPaths {
-                    tmp: std::env::temp_dir().to_string_lossy().into_owned(),
-                },
-            })
-        })
-    }
-
     fn model_selection(&self) -> BoxFuture<'_, plasma_protocol::Result<ModelSelection>> {
         Box::pin(async move {
             let (revision, model) = self.0.k.model_selection().map_err(ApiErr::from)?;
@@ -207,9 +195,9 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<ConfigEntry>>> {
         Box::pin(async move {
             let compaction = match self.0.k.compaction_buffer() {
-                plasma_kernel::Buffer::Tokens(n) => json!({ "buffer": n }),
-                plasma_kernel::Buffer::Percent(p) => json!({ "buffer_percent": p }),
-                plasma_kernel::Buffer::At(p) => json!({ "at": p }),
+                crate::Buffer::Tokens(n) => json!({ "buffer": n }),
+                crate::Buffer::Percent(p) => json!({ "buffer_percent": p }),
+                crate::Buffer::At(p) => json!({ "at": p }),
             };
             decode(json!([{
                 "type": "document",
@@ -281,7 +269,7 @@ impl Backend for Local {
                     let limit = limit.unwrap_or(all.len());
                     let mut resumed = HashMap::new();
                     if tree {
-                        for task in plasma_kernel::attached_tasks(r)? {
+                        for task in crate::attached_tasks(r)? {
                             resumed.insert(task.session_id, task.parent_id);
                         }
                     }
@@ -1083,10 +1071,9 @@ impl Backend for Local {
         at: u8,
     ) -> BoxFuture<'_, plasma_protocol::Result<CompactionSettings>> {
         Box::pin(async move {
-            let b =
-                plasma_kernel::Buffer::at(&format!("{at}%")).map_err(|e| bad(&e.to_string()))?;
+            let b = crate::Buffer::at(&format!("{at}%")).map_err(|e| bad(&e.to_string()))?;
             if let Some(file) = &self.0.opts.config {
-                plasma_kernel::skills::persist(file, "compaction", "at", &format!("\"{at}%\""))
+                crate::skills::persist(file, "compaction", "at", &format!("\"{at}%\""))
                     .map_err(|e| ApiErr(500, e))?;
             }
             self.0.k.set_compaction_buffer(b);
@@ -1294,18 +1281,18 @@ impl App {
         .await
     }
 
-    async fn task(&self, t: plasma_kernel::Task) -> Res {
+    async fn task(&self, t: crate::Task) -> Res {
         self.blocking(move |r| task_row(r, &t)).await
     }
 
-    async fn find_task(&self, id: &str) -> Result<plasma_kernel::Task, ApiErr> {
+    async fn find_task(&self, id: &str) -> Result<crate::Task, ApiErr> {
         self.k
             .task(id)
             .await?
             .ok_or_else(|| missing(&format!("unknown task {id}")))
     }
 
-    async fn session(&self, sid: &str) -> Result<plasma_kernel::Session, ApiErr> {
+    async fn session(&self, sid: &str) -> Result<crate::Session, ApiErr> {
         let sid = sid.to_owned();
         self.blocking(move |r| need(r, &sid)).await
     }
@@ -1331,7 +1318,7 @@ impl App {
     async fn queued(&self, sid: &str, rid: &str) -> Result<(String, i64), ApiErr> {
         let (sid, rid) = (sid.to_owned(), rid.to_owned());
         self.blocking(move |r| {
-            r.aggregate_of(&sid, &[plasma_kernel::kind::PROMPT_QUEUED])?
+            r.aggregate_of(&sid, &[crate::kind::PROMPT_QUEUED])?
                 .into_iter()
                 .find(|e| has_request(e, &rid))
                 .map(|e| {
@@ -1344,7 +1331,7 @@ impl App {
     }
 }
 
-fn task_row(r: &Reader, t: &plasma_kernel::Task) -> Res {
+fn task_row(r: &Reader, t: &crate::Task) -> Res {
     if t.session_id.is_empty() {
         return Ok(view::task(t, None));
     }
@@ -1352,7 +1339,7 @@ fn task_row(r: &Reader, t: &plasma_kernel::Task) -> Res {
     Ok(view::task(t, Some(&u)))
 }
 
-fn need(r: &Reader, sid: &str) -> Result<plasma_kernel::Session, ApiErr> {
+fn need(r: &Reader, sid: &str) -> Result<crate::Session, ApiErr> {
     r.session(sid)?
         .val
         .ok_or_else(|| missing(&format!("unknown session {sid}")))

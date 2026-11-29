@@ -5,7 +5,7 @@
 //! surface distinguishes loading, error, zero rows and no filter match so the
 //! renderer can reserve one fixed height for all four.
 
-use crate::app::{AppState, ConnectionStatus};
+use crate::app::AppState;
 use crate::commands::{self, Group};
 use crate::settings::{Setting, screen_label};
 use plasma_protocol::TaskStatus;
@@ -62,7 +62,7 @@ impl Overlay {
             Self::Palette => "commands",
             Self::Skills => "skills",
             Self::Mcp => "mcp servers",
-            Self::Form => "server",
+            Self::Form => "form",
             Self::Import => "import mcp servers",
             Self::Connect => "integrations",
             Self::Settings => "settings",
@@ -1162,27 +1162,16 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
     let footer = state.footer();
     session.extend(footer.directory.map(|directory| ("directory", directory)));
     session.extend(footer.branch.map(|branch| ("branch", branch)));
-    let server = [
-        (
-            "connection",
-            match state.connection.status() {
-                ConnectionStatus::Connected => "connected",
-                ConnectionStatus::Connecting => "connecting",
-                ConnectionStatus::Disconnected => "disconnected",
-            }
-            .to_string(),
-        ),
-        (
-            "configured model",
-            state
-                .location
-                .config
-                .model
-                .clone()
-                .unwrap_or_else(|| "none".to_string()),
-        ),
-    ];
-    for (title, items) in [("this session", session), ("server", server.into())] {
+    let config = [(
+        "configured model",
+        state
+            .location
+            .config
+            .model
+            .clone()
+            .unwrap_or_else(|| "none".to_string()),
+    )];
+    for (title, items) in [("this session", session), ("config", config.into())] {
         rows.push(header(title));
         rows.extend(items.into_iter().map(|(label, value)| {
             Row::new(format!("info:{label}"), label)

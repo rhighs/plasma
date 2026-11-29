@@ -2182,6 +2182,50 @@ fn links_are_clickable_and_always_name_their_host() -> Test {
     .join("\n");
     assert!(!link::marked(&off), "{off}");
     assert!(off.contains("the docs (https://example.com/a/b)"), "{off}");
+
+    // Links use semantic `TextRole::Link` (blue/purple + underlined) in every tier.
+    for tier in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        let t = Theme::new(tier, GlyphTier::Blocks);
+        let block = plasma_tui_core::BlockId::new("msg_link", 0);
+        let lines = Markdown::new().render(
+            &block,
+            "See [the docs](https://example.com/a/b) or https://x.dev/y.",
+            true,
+            60,
+            t,
+            true,
+        );
+        let expected_fg = t.fg(TextRole::Link);
+        let spans: Vec<_> = lines.iter().flat_map(|l| l.spans.iter()).collect();
+        let md_link = spans
+            .iter()
+            .find(|s| s.content.contains("the docs"))
+            .ok_or("expected markdown link span")?;
+        assert_eq!(md_link.style.fg, expected_fg, "{tier:?}: {md_link:?}");
+        assert!(
+            md_link
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::UNDERLINED),
+            "{tier:?}: {md_link:?}"
+        );
+        let bare = spans
+            .iter()
+            .find(|s| s.content.contains("https://x.dev/y"))
+            .ok_or("expected bare url span")?;
+        assert_eq!(bare.style.fg, expected_fg, "{tier:?}: {bare:?}");
+        assert!(
+            bare.style
+                .add_modifier
+                .contains(ratatui::style::Modifier::UNDERLINED),
+            "{tier:?}: {bare:?}"
+        );
+    }
     Ok(())
 }
 

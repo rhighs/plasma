@@ -113,7 +113,17 @@ fn orb_renders_all_color_and_glyph_tiers_with_transparent_outer_cells() {
             ColorTier::Mono,
         ] {
             for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-                let theme = Theme::new(tier, glyphs).with_light_background(light);
+                let bg = if light { "light" } else { "dark" };
+                let gl = match glyphs {
+                    GlyphTier::Blocks => "blocks",
+                    GlyphTier::Ascii => "ascii",
+                };
+                let theme = Theme::detect(|k| match k {
+                    "PLASMA_BACKGROUND" => Some(bg.to_owned()),
+                    "PLASMA_GLYPHS" => Some(gl.to_owned()),
+                    _ => None,
+                })
+                .with_color_tier(tier);
                 let orb = orb_lines(ts, theme);
                 assert_eq!(orb.len(), ORB_HEIGHT);
                 let joined: String = orb.iter().map(line_text).collect();

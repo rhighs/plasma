@@ -1520,7 +1520,6 @@ dependencies = [
  "plasma-mcp",
  "plasma-protocol",
  "plasma-provider",
- "plasma-server",
  "plasma-store",
  "plasma-tui",
  "reqwest",
@@ -1538,9 +1537,11 @@ version = "0.2.0"
 dependencies = [
  "futures-util",
  "getrandom 0.3.4",
+ "ignore",
  "log",
  "nix 0.31.3",
  "plasma-mcp",
+ "plasma-protocol",
  "plasma-provider",
  "plasma-store",
  "plasma-tools",
@@ -1604,27 +1605,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "plasma-server"
-version = "0.2.0"
-dependencies = [
- "futures-util",
- "ignore",
- "log",
- "plasma-kernel",
- "plasma-mcp",
- "plasma-protocol",
- "plasma-provider",
- "plasma-store",
- "plasma-tools",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
 name = "plasma-store"
 version = "0.2.0"
 dependencies = [
@@ -1662,7 +1642,6 @@ dependencies = [
  "plasma-kernel",
  "plasma-protocol",
  "plasma-provider",
- "plasma-server",
  "plasma-tui-core",
  "pulldown-cmark",
  "ratatui",

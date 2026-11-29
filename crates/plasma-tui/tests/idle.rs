@@ -219,10 +219,10 @@ fn tick_redraws_detects_in_progress_todos_and_live_tools_while_idle_stays_false(
 #[tokio::test]
 async fn interrupted_and_failed_streaming_tool_calls_settle_tick_redraws_after_idle()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use plasma_kernel::local::{Local, Opts};
     use plasma_kernel::{Config, Kernel};
     use plasma_protocol::{PromptRequest, SessionCreateRequest};
     use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
-    use plasma_server::{Local, Opts};
     use plasma_tui_core::{AppState, BlockKind, ConnectionStatus, ToolStatus};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

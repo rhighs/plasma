@@ -79,10 +79,7 @@ fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
     clip_line(Line::from(spans), width, theme)
 }
 
-/// Rows `enter` only explains: the branch, the server and the keys.
+/// Rows `enter` only explains: the branch, the config and the keys.
 fn read_only(id: &str) -> bool {
-    matches!(
-        id,
-        "info:branch" | "info:connection" | "info:configured model"
-    ) || id.starts_with("key:")
+    matches!(id, "info:branch" | "info:configured model") || id.starts_with("key:")
 }

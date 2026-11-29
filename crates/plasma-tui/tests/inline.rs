@@ -1105,7 +1105,17 @@ fn working_strip_spinner_and_shimmer_sweep_plasma_hues_and_stay_bold_mono_withou
         (ColorTier::Ansi16, true),
     ] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let t = Theme::new(color, glyphs).with_light_background(light);
+            let bg = if light { "light" } else { "dark" };
+            let gl = match glyphs {
+                GlyphTier::Blocks => "blocks",
+                GlyphTier::Ascii => "ascii",
+            };
+            let t = Theme::detect(|k| match k {
+                "PLASMA_BACKGROUND" => Some(bg.to_owned()),
+                "PLASMA_GLYPHS" => Some(gl.to_owned()),
+                _ => None,
+            })
+            .with_color_tier(color);
             let mut state = common::ready();
             state.sessions.set_status("ses_1", SessionStatus::Running);
             state

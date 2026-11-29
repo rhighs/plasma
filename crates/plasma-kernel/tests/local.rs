@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
     Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, InputIntent,
@@ -10,7 +11,6 @@ use plasma_protocol::{
     SessionMessage, SessionUpdate, SkillSettingsPatch,
 };
 use plasma_provider::{Auth, Effort, Model, Provider, Reasoning, Wire};
-use plasma_server::{Local, Opts};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -287,7 +287,7 @@ impl Harness {
         let mut ev = self.local.events();
         ev.subscribe().await?;
         let first = ev.next().await?;
-        assert_eq!(first.event_type, "server.connected");
+        assert_eq!(first.event_type, "kernel.ready");
         Ok(ev)
     }
 
@@ -1237,7 +1237,7 @@ async fn a_cursor_resumes_without_gaps_or_duplicates_and_a_stale_one_resets() ->
     let mut replay = h.local.events();
     replay.subscribe_after(mid).await?;
     let got = collect_events(replay).await?;
-    assert_eq!(got[0].1, "server.connected");
+    assert_eq!(got[0].1, "kernel.ready");
     let seqs: Vec<i64> = got.iter().filter_map(|f| f.0).collect();
     assert!(seqs.iter().all(|s| *s > mid && *s <= head), "{seqs:?}");
     assert!(seqs.windows(2).all(|w| w[0] < w[1]), "{seqs:?}");

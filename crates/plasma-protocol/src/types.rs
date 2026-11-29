@@ -1,33 +1,13 @@
-//! Serde types for the protocol surfaces the TUI reads.
+//! Serde types for the in-process kernel interface the TUI reads.
 //!
 //! Only the fields the client uses are modelled. Unknown fields are ignored by
-//! serde, so a server that adds a field does not break the client; a required
-//! field the client depends on disappearing is caught by the contract test.
+//! serde; a required field the client depends on disappearing is caught by tests.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// `GET /api/info`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ServerInfo {
-    pub version: String,
-    #[serde(default)]
-    pub pid: u32,
-    #[serde(default)]
-    pub urls: Vec<String>,
-    pub paths: ServerPaths,
-}
-
-/// Server-local paths published for diagnostics.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ServerPaths {
-    pub tmp: String,
-}
-
-/// `GET /api/location`.
+/// Location metadata for the active directory.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocationInfo {
@@ -1313,7 +1293,7 @@ pub struct Event {
     pub id: String,
     #[serde(rename = "type")]
     pub event_type: String,
-    /// Absent on `server.connected`, which the server sends before any clock
+    /// Absent on `kernel.ready`, which the kernel emits before any clock
     /// fact exists. Every other event carries it.
     #[serde(default)]
     pub created: f64,

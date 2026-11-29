@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use plasma_kernel::{Message, Part, Session, Task, kind};
+use crate::{Message, Part, Session, Task, kind};
 use plasma_store::Event;
 use serde_json::{Value, json};
 
@@ -522,7 +522,7 @@ pub fn form(sid: &str, d: &Value, asked: i64) -> Value {
     })
 }
 
-pub fn question(a: &plasma_kernel::Asked) -> Value {
+pub fn question(a: &crate::Asked) -> Value {
     let q = &a.question;
     let mut f = form(
         &q.session_id,

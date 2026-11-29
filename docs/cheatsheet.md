@@ -193,8 +193,8 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/goal [text\|status\|clear\|pause\|resume]` |  | client | Show, set, clear, pause or resume the session goal. |
 | `/diff` |  | client | List the files the session changed. |
 | `/compact` |  | client | Summarise the history to free context. |
-| `/review [commit\|branch\|pr]` |  | server | Review changes; defaults to uncommitted changes. |
-| `/init` |  | server | Guided AGENTS.md setup. |
+| `/review [commit\|branch\|pr]` |  | kernel | Review changes; defaults to uncommitted changes. |
+| `/init` |  | kernel | Guided AGENTS.md setup. |
 
 ### Model
 

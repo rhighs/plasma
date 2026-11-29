@@ -1,10 +1,10 @@
+use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
     AssistantPart, Client, FinishReason, MessageListQuery, PromptRequest, SessionCreateRequest,
     SessionMessage, ToolContent, ToolState,
 };
 use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
-use plasma_server::{Local, Opts};
 use plasma_tui::theme::Theme;
 use plasma_tui::transcript::{Renderer, sequence, subagents};
 use plasma_tui::wiring::{self, LaunchArgs};

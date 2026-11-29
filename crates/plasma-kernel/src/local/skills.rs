@@ -3,10 +3,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use plasma_kernel::skills::{self, Index, Settings};
+use crate::skills::{self, Index, Settings};
 use plasma_protocol::{CommandInfo, SkillInfo, SkillSettings, SkillSettingsPatch};
 
-use crate::{ApiErr, App, bad, id};
+use super::{ApiErr, App, bad, id};
 
 pub(crate) async fn commands(app: &App, dir: &str) -> Vec<CommandInfo> {
     let idx = index(app, dir).await;

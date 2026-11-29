@@ -122,7 +122,7 @@ pub fn view_in(
                     format!("{integration} authorization code")
                 }
             },
-            None => "server".to_string(),
+            None => "form".to_string(),
         },
         kind => kind.title().to_string(),
     };

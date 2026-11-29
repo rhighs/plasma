@@ -15,7 +15,7 @@ fn plain(lines: &[Line<'_>]) -> Vec<String> {
 }
 
 #[test]
-fn welcome_shows_morphing_orb_on_empty_session_and_hides_once_messages_arrive() {
+fn welcome_shows_morphing_orb_and_persists_once_messages_arrive() {
     let mut state = common::ready();
     state.location.branch = Some("main".into());
     assert!(home::welcome_visible(&state));
@@ -56,6 +56,8 @@ fn welcome_shows_morphing_orb_on_empty_session_and_hides_once_messages_arrive() 
     }
 
     common::load(&mut state, vec![common::user("u1", "hello", 100.0)]);
+    assert!(home::welcome_visible(&state));
+    state.overlays.push(plasma_tui_core::Overlay::Help);
     assert!(!home::welcome_visible(&state));
 }
 

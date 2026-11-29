@@ -7,10 +7,10 @@ use crate::fuzzy;
 /// Where a command is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// The client handles it, with or without a server call.
+    /// The client handles it locally.
     Client,
-    /// The server's command catalogue runs it as a prompt template.
-    Server,
+    /// The kernel runs it as a prompt template.
+    Kernel,
 }
 
 /// The help sheet and cheatsheet section a command belongs to.
@@ -87,9 +87,9 @@ const fn bound(spec: CommandSpec, keybind: &'static str, chord: &'static str) ->
     }
 }
 
-const fn server(spec: CommandSpec) -> CommandSpec {
+const fn kernel(spec: CommandSpec) -> CommandSpec {
     CommandSpec {
-        scope: Scope::Server,
+        scope: Scope::Kernel,
         ..spec
     }
 }
@@ -170,13 +170,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         "",
         "summarise the history to free context",
     ),
-    server(client(
+    kernel(client(
         "review",
         Group::Conversation,
         "[commit|branch|pr]",
         "review changes; defaults to uncommitted changes",
     )),
-    server(client(
+    kernel(client(
         "init",
         Group::Conversation,
         "",
@@ -306,7 +306,7 @@ pub fn cheatsheet() -> String {
                 .unwrap_or_default();
             let source = match spec.scope {
                 Scope::Client => "client",
-                Scope::Server => "server",
+                Scope::Kernel => "kernel",
             };
             out.push_str(&format!(
                 "| {usage} | {chord} | {source} | {}. |\n",

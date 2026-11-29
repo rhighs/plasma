@@ -29,7 +29,7 @@ impl EventClient {
         }
     }
 
-    /// Subscribe from the current store head. The first event is `server.connected`.
+    /// Subscribe from the current store head. The first event is `kernel.ready`.
     pub async fn subscribe(&mut self) -> Result<()> {
         self.open_at(None).await
     }

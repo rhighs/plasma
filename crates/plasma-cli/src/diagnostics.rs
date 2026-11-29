@@ -12,9 +12,7 @@ impl Log for Logger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         matches!(
             metadata.target(),
-            "plasma_server::diagnostics"
-                | "plasma_kernel::diagnostics"
-                | "plasma_provider::diagnostics"
+            "plasma_kernel::diagnostics" | "plasma_provider::diagnostics"
         ) && metadata.level() <= self.local
     }
 

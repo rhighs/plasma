@@ -1,4 +1,4 @@
-{"id":"evt_connected","type":"server.connected","created":900.0,"data":{}}
+{"id":"evt_connected","type":"kernel.ready","created":900.0,"data":{}}
 {"id":"evt_exec_started","type":"session.execution.started","created":950.0,"data":{"sessionID":"ses_1"}}
 {"id":"evt_step_started","type":"session.step.started","created":1000.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","agent":"build","model":{"id":"claude-sonnet-4-6","providerID":"anthropic"},"started":1000.0}}
 {"id":"evt_reasoning_started","type":"session.reasoning.started","created":1001.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","ordinal":0}}

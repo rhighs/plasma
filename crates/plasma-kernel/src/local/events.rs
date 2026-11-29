@@ -6,14 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use plasma_kernel::{Signal, kind};
+use crate::{Signal, kind};
 use plasma_protocol::{DurableEvent, Event};
 use plasma_store::{Event as StoredEvent, Reader, Tail};
 use serde_json::{Value, json};
 
 use tokio::sync::{broadcast, mpsc};
 
-use crate::{App, view};
+use super::{App, view};
 
 #[cfg(test)]
 #[path = "events_tests.rs"]
@@ -304,7 +304,7 @@ impl Translator {
             )],
             kind::TASK_UPDATED => d
                 .get("task")
-                .and_then(|t| serde_json::from_value::<plasma_kernel::Task>(t.clone()).ok())
+                .and_then(|t| serde_json::from_value::<crate::Task>(t.clone()).ok())
                 .map(|t| vec![("task.updated", json!({ "task": view::task(&t, None) }))])
                 .unwrap_or_default(),
             kind::TODO_UPDATED => vec![(
@@ -424,7 +424,7 @@ impl Translator {
     }
 
     fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Out> {
-        if k == plasma_kernel::ACTIVITY {
+        if k == crate::ACTIVITY {
             return vec![Out {
                 seq: None,
                 event: envelope(&unique("live"), k, now(), d.clone(), None),
@@ -616,7 +616,7 @@ async fn follow(
         last,
         ..Stream::default()
     };
-    let connected = envelope("connected", "server.connected", 0, json!({}), None);
+    let connected = envelope("connected", "kernel.ready", 0, json!({}), None);
     if tx.send((connected, None)).await.is_err() {
         return;
     }

@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plasma_provider::{AuthSpec, Patch, Provider, Wire, builtins};
 
-use crate::{ApiErr, App, bad};
+use super::{ApiErr, App, bad};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)

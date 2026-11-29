@@ -114,6 +114,8 @@ pub enum TextRole {
     Primary,
     /// Strong emphasis in Markdown prose.
     ProseStrong,
+    /// Clickable and plain-text hyperlinks in prose and Markdown.
+    Link,
     Dim,
     Faint,
     User,
@@ -227,6 +229,7 @@ impl TextRole {
         match self {
             Self::Primary | Self::User | Self::Hover => (0xe8, 0xea, 0xef),
             Self::ProseStrong => (0xa6, 0xd8, 0xe8),
+            Self::Link => (0x82, 0x9b, 0xff),
             Self::Prompt => (0xff, 0x94, 0x36),
             Self::Dim => (0x8f, 0x95, 0xa3),
             // At least 3:1 on common dark backgrounds and on white.
@@ -257,10 +260,10 @@ impl TextRole {
             Self::CommandPrompt => (0x5f, 0xd7, 0xd8),
             Self::AgentName => (0x7a, 0xb3, 0xff),
             Self::TeamChannel => (0xb8, 0x9a, 0xff),
-            Self::PlasmaPurple => (0xa8, 0x55, 0xf7),
-            Self::PlasmaGreen => (0x34, 0xe8, 0x9e),
-            Self::PlasmaOrange => (0xff, 0x7b, 0x29),
-            Self::PlasmaCore => (0xff, 0xe2, 0x9a),
+            Self::PlasmaPurple => (0xb4, 0x4c, 0xff),
+            Self::PlasmaGreen => (0x22, 0xf2, 0xa2),
+            Self::PlasmaOrange => (0xff, 0x7a, 0x24),
+            Self::PlasmaCore => (0xff, 0xf0, 0xc2),
             Self::Info | Self::ModeValue | Self::ComposerPaste => (0xa6, 0xad, 0xbb),
             Self::FeedbackWarning => (0xe5, 0xc0, 0x7b),
             Self::FeedbackError => (0xef, 0x6f, 0x6b),
@@ -290,6 +293,7 @@ impl TextRole {
             | Self::OverlayBorder
             | Self::FormOrdinal => (0x5f, 0x66, 0x72),
             Self::ProseStrong => (0x26, 0x5d, 0x72),
+            Self::Link => (0x43, 0x38, 0xca),
             Self::Running | Self::BarFill => (0xa3, 0x5c, 0x00),
             Self::Waiting
             | Self::FormSelected
@@ -331,6 +335,7 @@ impl TextRole {
             }
             Self::ComposerMarker | Self::ComposerText => Color::Reset,
             Self::ProseStrong => Color::LightCyan,
+            Self::Link => Color::LightBlue,
             Self::Dim
             | Self::Faint
             | Self::Queued
@@ -568,6 +573,7 @@ impl Theme {
                 style.add_modifier(Modifier::REVERSED)
             }
             TextRole::ComposerPaste => style.add_modifier(Modifier::ITALIC),
+            TextRole::Link => style.add_modifier(Modifier::UNDERLINED),
             // Without colour the selection still stands out.
             TextRole::Selected
             | TextRole::ComposerCommand

@@ -32,16 +32,11 @@ struct Block<'a> {
     panel: &'a Panel,
 }
 
-/// True when the active screen has no messages yet and should show the welcome
-/// landing above the composer (unless `/home` or an overlay owns the screen).
+/// True when the Plasma orb header should be shown (unless `/home` or an
+/// overlay owns the screen). The header stays at the top of the session once
+/// messages arrive rather than disappearing on the first prompt.
 pub fn welcome_visible(state: &AppState) -> bool {
-    !state.home_visible()
-        && state.overlays.is_empty()
-        && state.starting_turn().is_none()
-        && state.blocks().is_empty()
-        && state
-            .active_session()
-            .is_none_or(|sid| !state.sessions.is_running(sid))
+    !state.home_visible() && state.overlays.is_empty()
 }
 
 /// Grounded empty-transcript welcome intro with a morphing plasma orb beside

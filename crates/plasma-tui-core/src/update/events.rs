@@ -58,7 +58,7 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             Vec::new()
         }
-        "server.connected" => connected(state),
+        "kernel.ready" => connected(state),
         "stream.reset" => {
             state.connection.lose_event();
             Vec::new()

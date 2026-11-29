@@ -6,10 +6,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::permission::Entry as RuleCfg;
 use plasma_kernel::{Buffer, Kernel, Provider as SearchProvider, Rules, Search, Web};
 use plasma_provider::{Effort, Provider};
-use plasma_server::Opts;
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -692,7 +692,7 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
 
 struct Running {
     kernel: Kernel,
-    local: plasma_server::Local,
+    local: Local,
     yolo: bool,
 }
 
@@ -731,7 +731,7 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
     };
     diagnostics::init();
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
-    let local = plasma_server::Local::new(
+    let local = Local::new(
         kernel.clone(),
         Opts {
             dir: l.dir.clone(),
