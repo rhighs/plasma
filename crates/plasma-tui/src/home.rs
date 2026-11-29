@@ -334,9 +334,9 @@ fn hint(
     if selected {
         parts.push("enter open".to_string());
         parts.push(format!("tab or {}{} move", theme.up(), theme.down()));
-        parts.push("esc back to the prompt".to_string());
+        parts.push("esc back".to_string());
     } else {
-        parts.push("enter start a session".to_string());
+        parts.push("enter new".to_string());
         if navigates {
             parts.push(format!("tab or {}{} select", theme.up(), theme.down()));
         }

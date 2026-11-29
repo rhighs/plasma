@@ -2161,6 +2161,33 @@ async fn compaction_at_is_saved_applied_and_validated() -> Test {
 }
 
 #[tokio::test]
+async fn permission_mode_is_saved_and_applied_globally() -> Test {
+    use plasma_protocol::PermissionMode;
+
+    let h = Harness::start(vec![]).await?;
+    let now = h.client.set_permission_mode(PermissionMode::Yolo).await?;
+    assert_eq!(now, PermissionMode::Yolo);
+    assert_eq!(h.kernel.permission_mode(), PermissionMode::Yolo);
+    let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
+    assert_eq!(file, "yolo = true\n");
+
+    let cfg = h.client.config(None).await?;
+    let mode = cfg.iter().find_map(|e| match e {
+        plasma_protocol::ConfigEntry::Document { info, .. } => info.permission_mode,
+        _ => None,
+    });
+    assert_eq!(mode, Some(PermissionMode::Yolo));
+
+    let ask = h.client.set_permission_mode(PermissionMode::Ask).await?;
+    assert_eq!(ask, PermissionMode::Ask);
+    assert_eq!(h.kernel.permission_mode(), PermissionMode::Ask);
+    let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
+    assert_eq!(file, "yolo = false\n");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn shell_rejects_missing_ambiguous_and_invalid_commands() -> Test {
     let h = Harness::start(vec![]).await?;
     let sid = h.session().await?;

@@ -22,10 +22,7 @@ fn a_stop_question_waits_and_only_a_yes_cancels_the_tasks() {
     let mut state = ready();
     assert!(ask(&mut state, &["tsk_1", "tsk_2"], "2 subagents").is_empty());
     let notice = state.displayed_notice().map(|notice| notice.text.clone());
-    assert_eq!(
-        notice.as_deref(),
-        Some("stop 2 subagents? y confirms, any other key keeps it")
-    );
+    assert_eq!(notice.as_deref(), Some("stop 2 subagents? y/n"));
     assert_eq!(
         state.stop_ask.as_ref().map(|ask| ask.tasks.clone()),
         Some(ids(&["tsk_1", "tsk_2"]))

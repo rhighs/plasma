@@ -30,7 +30,7 @@ struct Opts {
     cont: bool,
     session: Option<String>,
     json: bool,
-    yolo: bool,
+    perm_override: Option<plasma_protocol::PermissionMode>,
     private: bool,
     max_chars: Option<usize>,
     schema: Option<String>,
@@ -63,7 +63,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--archived" => o.archived = true,
             "-c" | "--continue" => o.cont = true,
             "--json" => o.json = true,
-            "--yolo" => o.yolo = true,
+            "--yolo" => o.perm_override = Some(plasma_protocol::PermissionMode::Yolo),
+            "--ask" => o.perm_override = Some(plasma_protocol::PermissionMode::Ask),
             "--private" => o.private = true,
             "--max-chars" => {
                 let v = val(k, inline, &mut it)?;
@@ -489,7 +490,12 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
     } else {
         plasma_kernel::Memory::ReadOnly
     };
-    crate::start(&l, o.yolo || l.yolo, memory)
+    let yolo = match o.perm_override {
+        Some(plasma_protocol::PermissionMode::Yolo) => true,
+        Some(plasma_protocol::PermissionMode::Ask) => false,
+        None => l.yolo,
+    };
+    crate::start(&l, yolo, memory)
 }
 
 async fn open(

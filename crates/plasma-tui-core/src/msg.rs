@@ -270,8 +270,10 @@ pub enum Msg {
         settings: plasma_protocol::SkillSettings,
         saved: bool,
     },
-    /// `[compaction] at` as the server now runs it.
+    /// `[compaction] at` as the kernel now runs it.
     CompactionAtSaved(u8),
+    /// Global permission mode (`yolo` or `ask`) as the kernel now runs it.
+    PermissionModeSaved(plasma_protocol::PermissionMode),
     /// An `integration.list` response.
     IntegrationsLoaded(Vec<IntegrationInfo>),
     /// `session.update` succeeded; reread the session.
@@ -447,6 +449,7 @@ pub enum Effect {
     FetchSkillSettings,
     SetSkillSettings(plasma_protocol::SkillSettingsPatch),
     SetCompactionAt(u8),
+    SetPermissionMode(plasma_protocol::PermissionMode),
     FetchMcp,
     FetchMcpConfig {
         name: String,

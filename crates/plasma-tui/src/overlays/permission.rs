@@ -10,24 +10,35 @@ use plasma_protocol::PermissionRequest;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The answers in key order.
-const CHOICES: [&str; 3] = ["allow once", "allow always", "reject"];
+/// The answers in key order: `(ordinal, label, shortcut, role)`.
+const CHOICES: [(&str, &str, &str, TextRole); 3] = [
+    ("1", "allow once", "a", TextRole::Done),
+    ("2", "allow always", "s", TextRole::FormSelected),
+    ("3", "reject", "d / esc", TextRole::Failed),
+];
 
-/// The permission header, its resources, the numbered answers and the hints.
+/// The permission header, its resource/command preview, and the three direct
+/// choices with inline keyboard shortcuts.
 pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let action = one_line(&request.action).replace('\t', " ");
     let mut header = vec![
         Span::styled(
-            "! ".to_string(),
+            format!("{} ", theme.check()),
             theme.style(TextRole::Waiting).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            one_line(&request.action).replace('\t', " "),
+            action.clone(),
             theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
         ),
     ];
-    if let Some(message) = &request.message {
+    if let Some(message) = request
+        .message
+        .as_deref()
+        .map(|m| one_line(m).replace('\t', " "))
+        .filter(|m| !m.is_empty())
+    {
         header.push(Span::styled(
-            format!("  {}", one_line(message).replace('\t', " ")),
+            format!("  {message}"),
             theme.style(TextRole::Dim),
         ));
     }
@@ -36,46 +47,38 @@ pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<
         .resources
         .iter()
         .map(|resource| one_line(resource).replace('\t', " "))
+        .filter(|r| !r.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
     if !resources.is_empty() {
-        lines.extend(wrap_spans(
-            &[Span::styled(
-                format!("  {resources}"),
-                theme.style(TextRole::Dim),
-            )],
-            width,
-        ));
+        let preview = if action.eq_ignore_ascii_case("shell") {
+            vec![
+                Span::raw("  "),
+                Span::styled("$ ", theme.style(TextRole::CommandPrompt)),
+                Span::styled(resources, theme.style(TextRole::Primary)),
+            ]
+        } else {
+            vec![
+                Span::raw("  "),
+                Span::styled(resources, theme.style(TextRole::Code)),
+            ]
+        };
+        lines.extend(wrap_spans(&preview, width));
     }
-    for (index, choice) in CHOICES.iter().enumerate() {
+    for (num, label, shortcut, role) in CHOICES {
         lines.push(clip_line(
             Line::from(vec![
-                Span::raw("    "),
+                Span::raw("  "),
                 Span::styled(
-                    format!("{}. ", index + 1),
-                    theme.style(TextRole::FormOrdinal),
+                    format!("{num} "),
+                    theme.style(role).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(*choice, theme.style(TextRole::FormOption)),
+                Span::styled(format!("{label:<14}"), theme.style(TextRole::FormOption)),
+                Span::styled(shortcut, theme.style(TextRole::Faint)),
             ]),
             width,
             theme,
         ));
     }
-    let hint = super::key_hints(
-        &[
-            "1/a allow".to_string(),
-            "2/s always".to_string(),
-            "3/d/esc reject".to_string(),
-        ],
-        theme,
-    );
-    lines.push(clip_line(
-        Line::from(Span::styled(
-            format!("  {hint}"),
-            theme.style(TextRole::Faint),
-        )),
-        width,
-        theme,
-    ));
     lines
 }

@@ -417,6 +417,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| failed(error.to_string()),
             |s| Msg::CompactionAtSaved(s.at),
         ),
+        Effect::SetPermissionMode(mode) => client
+            .set_permission_mode(mode)
+            .await
+            .map_or_else(|error| failed(error.to_string()), Msg::PermissionModeSaved),
         Effect::FetchIntegrations => client.integrations(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Integrations, error),
             Msg::IntegrationsLoaded,

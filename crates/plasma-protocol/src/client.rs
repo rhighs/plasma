@@ -7,8 +7,8 @@ use crate::types::{
     FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse,
     LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
     McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, PermissionReply, PermissionRequest, RetryResponse, SessionInfo, SessionPage,
-    SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    OAuthAttempt, PermissionMode, PermissionReply, PermissionRequest, RetryResponse, SessionInfo,
+    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -321,6 +321,9 @@ pub trait Backend: Send + Sync {
     }
     fn set_compaction_at(&self, _at: u8) -> BoxFuture<'_, Result<CompactionSettings>> {
         unimplemented("set_compaction_at")
+    }
+    fn set_permission_mode(&self, _mode: PermissionMode) -> BoxFuture<'_, Result<PermissionMode>> {
+        unimplemented("set_permission_mode")
     }
     fn mcp_servers<'a>(
         &'a self,
@@ -635,6 +638,9 @@ impl Client {
     }
     pub async fn set_compaction_at(&self, at: u8) -> Result<CompactionSettings> {
         self.backend.set_compaction_at(at).await
+    }
+    pub async fn set_permission_mode(&self, mode: PermissionMode) -> Result<PermissionMode> {
+        self.backend.set_permission_mode(mode).await
     }
     pub async fn mcp_servers(&self, location: Option<&LocationQuery>) -> Result<Vec<McpServer>> {
         self.backend.mcp_servers(location).await

@@ -60,6 +60,34 @@ pub struct ConfigInfo {
     pub snapshots: Option<bool>,
     #[serde(default)]
     pub compaction: Option<CompactionInfo>,
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
+}
+
+/// Global permission mode: `yolo` approves permission asks automatically
+/// (deny rules and safety checks still apply); `ask` prompts for confirmation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionMode {
+    #[default]
+    Yolo,
+    Ask,
+}
+
+impl PermissionMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Yolo => "yolo",
+            Self::Ask => "ask",
+        }
+    }
+
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Yolo => Self::Ask,
+            Self::Ask => Self::Yolo,
+        }
+    }
 }
 
 /// The context the server keeps free before a step compacts: a token count,

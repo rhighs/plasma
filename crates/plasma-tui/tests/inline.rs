@@ -404,7 +404,7 @@ fn live_phases_stay_above_the_inline_composer_in_every_theme() -> Test {
                         .insert("ses_1".to_string(), activity_words.to_string());
                 }
                 let expected = if activity_words.is_empty() {
-                    "esc to interrupt"
+                    "esc interrupt"
                 } else {
                     activity_words
                 };

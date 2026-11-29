@@ -2407,8 +2407,12 @@ impl Runtime {
             let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
             self.note_output(grew, self.state.scroll.following() && self.focused);
             self.tail_rows = (width, tail.rows);
-            let hint = Line::from("history   wheel/PgUp/PgDn to read   Esc to return")
-                .style(self.theme.style(TextRole::Dim));
+            let hint = Line::from(format!(
+                "history   {}{} scroll   esc back",
+                self.theme.up(),
+                self.theme.down()
+            ))
+            .style(self.theme.style(TextRole::Dim));
             let mut history_body = None;
             self.terminal.terminal_mut().draw(|frame| {
                 let area = frame.area();

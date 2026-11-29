@@ -461,7 +461,7 @@ fn a_long_subagent_shows_its_newest_prompt_and_all_its_output_under_that_label()
     .join("\n");
     assert!(text.contains("120k in"), "{text}");
     assert!(text.contains("40k out"), "{text}");
-    assert!(text.contains("in: latest step, out: all steps"), "{text}");
+    assert!(!text.contains("in: latest step"), "{text}");
 }
 
 #[test]

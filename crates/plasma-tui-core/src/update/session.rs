@@ -246,10 +246,7 @@ pub(super) fn ask_stop(state: &mut AppState, tasks: Vec<String>, label: String) 
         tell(state, "no running subagent to stop");
         return Vec::new();
     }
-    warn(
-        state,
-        &format!("stop {label}? y confirms, any other key keeps it"),
-    );
+    warn(state, &format!("stop {label}? y/n"));
     state.stop_ask = Some(StopAsk { tasks, label });
     Vec::new()
 }

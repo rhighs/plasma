@@ -1930,7 +1930,7 @@ fn the_working_line_shimmers_activity_words_without_phase_names_or_ellipses() ->
             &plasma_tui::agents::working(&state, 4_700.0, "ctrl+c", 100, theme)
                 .ok_or("a working line")?,
         );
-        assert!(bare.contains("3.7s  ctrl+c to interrupt"), "{bare}");
+        assert!(bare.contains("3.7s  ctrl+c interrupt"), "{bare}");
         for banned in ["thinking", "working", "writing", "cargo", "shell", "…", "·"] {
             assert!(!bare.contains(banned), "{banned} in {bare:?}");
         }
@@ -1943,7 +1943,7 @@ fn the_working_line_shimmers_activity_words_without_phase_names_or_ellipses() ->
                 .ok_or("a working line")?,
         );
         assert!(
-            active.contains("fixing the parser  3.7s  ctrl+c to interrupt"),
+            active.contains("fixing the parser  3.7s  ctrl+c interrupt"),
             "{active}"
         );
 

@@ -72,6 +72,10 @@ impl Rules {
         Self(rules, false)
     }
 
+    pub fn yolo(&self) -> bool {
+        self.1
+    }
+
     pub fn set_yolo(&mut self, enabled: bool) {
         self.1 = enabled;
     }

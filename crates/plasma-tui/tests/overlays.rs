@@ -371,9 +371,9 @@ fn a_subagent_choice_names_its_session_and_stays_out_of_scope_elsewhere() -> Tes
     state.requests.move_form_option("frm_child", 1);
     let scope = ["ses_1".to_string(), "ses_child".to_string()];
     let rendered = text(&request_zone(&state.requests, &scope, 120, theme()));
-    assert!(rendered.contains("from subagent ses_child"), "{rendered}");
+    assert!(rendered.contains("ses_child"), "{rendered}");
     assert!(rendered.contains("› 2. Large"), "{rendered}");
-    assert!(rendered.contains("3. type something"), "{rendered}");
+    assert!(rendered.contains("3. other"), "{rendered}");
     assert!(request_zone(&state.requests, &scope[..1], 120, theme()).is_empty());
     Ok(())
 }
@@ -467,7 +467,7 @@ fn tiny_forms_keep_the_question_answer_and_hints_before_chrome() -> Test {
                     for answer in [
                         "1. Small".to_string(),
                         "2. Large".to_string(),
-                        format!("3. {}type something", theme.cursor()),
+                        format!("3. {}other", theme.cursor()),
                     ] {
                         for rows in 0..=6 {
                             let zone = plasma_tui::overlays::request_zone_in(
@@ -493,7 +493,7 @@ fn tiny_forms_keep_the_question_answer_and_hints_before_chrome() -> Test {
                             }
                             if child && rows >= 5 {
                                 assert!(
-                                    rendered.contains("from subagent ses_child"),
+                                    rendered.contains(&format!("{} ses_child", theme.check())),
                                     "{rows}: {rendered}"
                                 );
                             }
@@ -538,7 +538,7 @@ fn a_wrapped_question_uses_spare_rows_before_tabs_and_descriptions() -> Test {
         assert!(zone.len() <= rows, "{rows}: {rendered}");
         assert!(zone.iter().all(|line| layout::measured(line) <= 32));
         assert!(
-            rendered.starts_with("Which deployment"),
+            rendered.starts_with(&format!("{} Which deployment", theme().check())),
             "{rows}: {rendered}"
         );
         if rows >= 2 {
@@ -748,12 +748,12 @@ fn the_settings_cursor_skips_titles() -> Test {
     let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let plain = view(&state, 5_000.0, 100, ascii).ok_or("settings is open")?;
     assert!(text(&plain.lines).is_ascii());
-    for _ in 0..5 {
+    for _ in 0..6 {
         update(&mut state, Msg::OverlayMove { delta: 1 });
     }
     let moved = text(&view(&state, 5_000.0, 100, theme()).ok_or("settings")?.lines);
     assert!(moved.contains("› goal"), "{moved}");
-    for _ in 0..3 {
+    for _ in 0..4 {
         update(&mut state, Msg::OverlayMove { delta: -1 });
     }
     assert!(!update(&mut state, Msg::OverlaySideways { delta: -1 }).is_empty());
@@ -960,6 +960,54 @@ fn single_line_overlays_and_permission_preserve_word_separation_on_newlines_and_
         for line in &p_zone {
             let s = text(std::slice::from_ref(line));
             assert!(!s.contains('\t') && !s.contains('\n'), "{s:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn permission_dialog_and_manage_form_render_across_every_tier() -> Test {
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let t = Theme::new(color, glyphs);
+            let mut requests = plasma_tui_core::Requests::default();
+            requests.queue_permission(fixture::permission("per_sh", "shell", "echo hi"));
+            let zone = request_zone(&requests, &["ses_1".to_string()], 80, t);
+            let rendered = text(&zone);
+            for expected in [
+                "shell",
+                "$ echo hi",
+                "1 allow once",
+                "2 allow always",
+                "3 reject",
+            ] {
+                assert!(
+                    rendered.contains(expected),
+                    "{color:?} {glyphs:?}: missing {expected:?} in:\n{rendered}"
+                );
+            }
+            if glyphs == GlyphTier::Ascii {
+                assert!(rendered.is_ascii(), "{color:?}: {rendered:?}");
+            }
+
+            let mut state = fixture::ready();
+            state.composer.set_draft("/connect custom");
+            update(&mut state, Msg::SubmitPrompt);
+            let form_view = view(&state, 5_000.0, 80, t).ok_or("custom form is open")?;
+            let form_text = text(&form_view.lines);
+            assert!(
+                form_text.contains("openai-chat  openai-responses  anthropic"),
+                "{color:?} {glyphs:?}: {form_text}"
+            );
+            assert!(!form_text.contains("space changes"), "{form_text}");
+            if glyphs == GlyphTier::Ascii {
+                assert!(form_text.is_ascii(), "{color:?}: {form_text:?}");
+            }
         }
     }
     Ok(())

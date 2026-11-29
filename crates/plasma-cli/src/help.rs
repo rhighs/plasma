@@ -4,7 +4,8 @@ use crate::{keys, mcp, run, update};
 const WIDTH: usize = 80;
 const COL: usize = 26;
 const HELP: (&str, &str) = ("-h, --help", "Print help");
-const YOLO: (&str, &str) = ("--yolo", "Approve permission asks automatically");
+const YOLO: (&str, &str) = ("--yolo", "Approve permission asks (default)");
+const ASK: (&str, &str) = ("--ask", "Prompt for tool permissions");
 const PRIVATE: (&str, &str) = ("--private", "Disable checkout memory for this launch");
 const MODEL: (&str, &str) = (
     "--model <provider>/<model>",
@@ -58,6 +59,7 @@ const TOP: &[(&str, Rows)] = &[
         &[
             PRIVATE,
             YOLO,
+            ASK,
             ("--model <provider>/<model>", "Pick the model (run, ask)"),
             HELP,
             ("-V, --version", "Print the version"),
@@ -87,6 +89,7 @@ fn page(name: &str) -> Option<Page> {
                     ("--json", "Print every event as one JSON line"),
                     PRIVATE,
                     YOLO,
+                    ASK,
                     HELP,
                 ],
             )],
@@ -106,6 +109,7 @@ fn page(name: &str) -> Option<Page> {
                     ),
                     PRIVATE,
                     YOLO,
+                    ASK,
                     HELP,
                 ],
             )],

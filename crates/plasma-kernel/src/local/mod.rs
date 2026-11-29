@@ -24,9 +24,9 @@ use plasma_protocol::{
     Error as ProtocolError, EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser,
     InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery,
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage,
-    ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionReply,
-    PermissionRequest, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionMode,
+    PermissionReply, PermissionRequest, RetryResponse, SessionInfo, SessionPage, SkillInfo,
+    SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -205,6 +205,7 @@ impl Backend for Local {
                 "info": {
                     "model": self.0.opts.model,
                     "compaction": compaction,
+                    "permission_mode": self.0.k.permission_mode(),
                 },
             }]))
         })
@@ -1078,6 +1079,24 @@ impl Backend for Local {
             }
             self.0.k.set_compaction_buffer(b);
             Ok(CompactionSettings { at })
+        })
+    }
+
+    fn set_permission_mode(
+        &self,
+        mode: PermissionMode,
+    ) -> BoxFuture<'_, plasma_protocol::Result<PermissionMode>> {
+        Box::pin(async move {
+            let lit = if mode == PermissionMode::Yolo {
+                "true"
+            } else {
+                "false"
+            };
+            if let Some(file) = &self.0.opts.config {
+                crate::skills::persist(file, "", "yolo", lit).map_err(|e| ApiErr(500, e))?;
+            }
+            self.0.k.set_permission_mode(mode);
+            Ok(mode)
         })
     }
 

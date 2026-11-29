@@ -90,6 +90,11 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             tell(state, &format!("compacts at {at}% of the window"));
             Vec::new()
         }
+        Msg::PermissionModeSaved(mode) => {
+            state.location.config.permission_mode = mode;
+            tell(state, &format!("permission mode: {}", mode.as_str()));
+            Vec::new()
+        }
         Msg::SkillSettingsLoaded { settings, saved } => {
             state.skill_settings = Some(settings);
             if !saved {
@@ -258,6 +263,10 @@ fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
                 (Some(setting), _) => change_setting(state, setting, delta.signum()),
                 (None, Some(id @ "info:reasoning here")) => session_setting(state, id),
                 (None, Some(id)) if id.starts_with("skill:") => session_setting(state, id),
+                (None, Some("permissions:mode")) => {
+                    let next = state.location.config.permission_mode.toggled();
+                    vec![Effect::SetPermissionMode(next)]
+                }
                 (None, Some("compact:at")) => {
                     let cur = state.location.config.compaction.and_then(|c| c.at);
                     vec![Effect::SetCompactionAt(crate::settings::step_compact_at(
@@ -363,6 +372,10 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
                 }
             };
             vec![Effect::SetSkillSettings(patch)]
+        }
+        "permissions:mode" => {
+            let next = state.location.config.permission_mode.toggled();
+            vec![Effect::SetPermissionMode(next)]
         }
         "compact:at" => {
             let cur = state.location.config.compaction.and_then(|c| c.at);

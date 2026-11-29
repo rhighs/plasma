@@ -92,7 +92,7 @@ fn the_inbox_names_who_asked_when_and_whether_the_asker_waits() -> Test {
                     );
                 }
                 if width >= 80 {
-                    for fact in ["explore in Refactor auth", "waits", "stale", "10m ago"] {
+                    for fact in ["explore in Refactor auth", "waiting", "stale", "10m ago"] {
                         assert!(
                             rendered.contains(fact),
                             "{fact} at {colors:?} {glyphs:?} {width}: {rendered}"
@@ -199,7 +199,8 @@ fn a_question_opened_from_the_inbox_shows_who_asked_and_owns_the_keys() -> Test 
             let theme = Theme::new(colors, glyphs);
             let rendered = text(&request_zone(&state.requests, &scope, 80, theme));
             assert!(
-                rendered.contains("question from explore in Refactor auth"),
+                rendered.contains(&format!("{} explore", theme.check()))
+                    && rendered.contains("Refactor auth"),
                 "{colors:?} {glyphs:?}: {rendered}"
             );
             assert!(rendered.contains("Which db for q_b?"), "{rendered}");

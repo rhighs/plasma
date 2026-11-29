@@ -178,7 +178,7 @@ fn the_empty_home_says_so_in_every_panel_at_every_size() -> Test {
             "/work/plasma",
             "nothing running",
             "no sessions yet",
-            "enter start a session",
+            "enter new",
         ] {
             assert!(all.contains(fact), "{w}x{h}: {fact}\n{all}");
         }
@@ -327,7 +327,7 @@ fn a_selected_row_carries_the_pointer_and_the_selected_role() -> Test {
             );
             let hint = lines.last().map(text).ok_or("hint")?;
             assert!(
-                hint.contains("enter open") && hint.contains("esc back to the prompt"),
+                hint.contains("enter open") && hint.contains("esc back"),
                 "{hint}"
             );
         }

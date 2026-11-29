@@ -267,7 +267,7 @@ fn load() -> Result<Loaded, String> {
     let mut activity = true;
     let mut fast_model = None;
     let mut strong_model = None;
-    let mut yolo = false;
+    let mut yolo = true;
     let mut memory = true;
     let mut skills = plasma_kernel::skills::Settings::default();
     let mut rules = Rules::default();
@@ -355,7 +355,7 @@ fn load() -> Result<Loaded, String> {
                 max_agents = Some(n);
             }
             if global.as_ref() == Some(&dir) {
-                yolo = cfg.yolo.unwrap_or(false);
+                yolo = cfg.yolo.unwrap_or(true);
                 memory = cfg.memory.unwrap_or(true);
                 if let Some(p) = cfg.providers {
                     providers = p;
@@ -750,7 +750,7 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
 
 async fn run(args: &[String]) -> Result<u8, String> {
     let mut launch = plasma_tui::wiring::LaunchArgs::default();
-    let mut yolo = false;
+    let mut perm_override: Option<plasma_protocol::PermissionMode> = None;
     let mut private = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -760,7 +760,8 @@ async fn run(args: &[String]) -> Result<u8, String> {
                 launch.session_id = Some(it.next().ok_or("--session needs an id")?.clone());
             }
             "--inline" => launch.screen = Some("inline".into()),
-            "--yolo" => yolo = true,
+            "--yolo" => perm_override = Some(plasma_protocol::PermissionMode::Yolo),
+            "--ask" => perm_override = Some(plasma_protocol::PermissionMode::Ask),
             "--private" => private = true,
             other => return Err(format!("unknown argument `{other}`; see plasma --help")),
         }
@@ -774,7 +775,12 @@ async fn run(args: &[String]) -> Result<u8, String> {
     } else {
         plasma_kernel::Memory::ReadOnly
     };
-    let runtime = start(&l, yolo || l.yolo, memory)?;
+    let yolo = match perm_override {
+        Some(plasma_protocol::PermissionMode::Yolo) => true,
+        Some(plasma_protocol::PermissionMode::Ask) => false,
+        None => l.yolo,
+    };
+    let runtime = start(&l, yolo, memory)?;
     let result = plasma_tui::run(runtime.local.client(), runtime.local.events(), launch).await;
     runtime.stop().await;
     result.map(|()| 0)

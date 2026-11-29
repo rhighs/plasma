@@ -482,20 +482,18 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
 
 /// The ordinary composer's delivery intent, shortened to fit the border.
 fn delivery_label(state: &AppState, width: u16, _theme: Theme) -> Option<String> {
-    let labels: Vec<String> = if state.composer.mode() == Mode::Shell {
+    let label = if state.composer.mode() == Mode::Shell {
         state.active_session()?;
-        vec!["Enter: shell command".into(), "shell".into()]
+        "shell"
     } else if plasma_tui_core::slash::draft_is_command(state) {
         return None;
     } else if state.composer.delivery() == plasma_protocol::InputIntent::Queue {
-        vec!["Delivery: queue".into(), "queue".into()]
+        "queue"
     } else {
         return None;
     };
     let room = usize::from(width.saturating_sub(5));
-    labels
-        .into_iter()
-        .find(|label| crate::layout::measure(label) <= room)
+    (crate::layout::measure(label) <= room).then(|| label.to_owned())
 }
 
 pub(crate) fn delivery_rule(
@@ -925,11 +923,6 @@ mod completion_tests {
                 .collect();
             assert!(measured(&line) <= usize::from(width), "{width}: {text}");
             assert_eq!(text.contains("queue"), width >= 10, "{width}: {text}");
-            assert_eq!(
-                text.contains("Delivery: queue"),
-                width >= 20,
-                "{width}: {text}"
-            );
         }
 
         let line = delivery_rule(&state, 40, theme, false);
@@ -944,7 +937,7 @@ mod completion_tests {
             state.composer.set_draft(draft);
             assert_eq!(
                 super::delivery_label(&state, 24, theme).as_deref(),
-                Some("Delivery: queue")
+                Some("queue")
             );
         }
         state.composer.set_draft("/help");

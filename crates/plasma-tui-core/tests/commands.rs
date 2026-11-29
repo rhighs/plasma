@@ -207,13 +207,12 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
     assert!(rows.iter().any(|row| {
         row.id == "key:session.interrupt"
             && row.title == "esc"
-            && row.detail.as_deref()
-                == Some("interrupt a running turn; popups and overlays close first")
+            && row.detail.as_deref() == Some("interrupt turn or close overlay")
     }));
     assert!(rows.iter().any(|row| {
         row.id == "key:ctrl+c"
             && row.title == "ctrl+c"
-            && row.detail.as_deref() == Some("clear the draft")
+            && row.detail.as_deref() == Some("clear draft")
     }));
 
     // Accepting a command row puts it in the draft.

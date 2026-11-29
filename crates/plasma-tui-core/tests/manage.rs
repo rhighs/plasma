@@ -95,7 +95,7 @@ fn the_add_form_builds_one_save_and_never_prints_the_secret() -> Test {
     );
     assert!(!format!("{fx:?}{state:?}").contains(FAKE));
     let summary = rows(&state).last().map(|r| r.0.clone()).unwrap_or_default();
-    assert_eq!(summary, "will write [mcp.end] to ~/.plasma/config.toml");
+    assert_eq!(summary, "[mcp.end] -> ~/.plasma/config.toml");
     Ok(())
 }
 

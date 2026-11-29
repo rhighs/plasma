@@ -37,7 +37,7 @@ pub fn lines(
                 ),
             ];
             let badge = match row.state {
-                RowState::Waiting => Some(("waits", TextRole::Waiting)),
+                RowState::Waiting => Some(("waiting", TextRole::Waiting)),
                 RowState::Blocked => Some(("stale", TextRole::FeedbackWarning)),
                 _ => None,
             };
@@ -73,17 +73,21 @@ pub fn origin(form: &FormInfo, theme: Theme) -> Line<'static> {
             .and_then(|m| m.get(key))
             .and_then(serde_json::Value::as_str)
     };
-    let session = meta("sessionTitle").unwrap_or("session");
-    let who = match meta("agent") {
-        Some(agent) => format!("{agent} in {session}"),
-        None => session.to_string(),
-    };
-    Line::from(Span::styled(
-        format!(
-            "{} question from {}",
-            theme.arrow(),
-            one_line(&who).replace('\t', " ")
-        ),
-        theme.style(TextRole::Faint),
-    ))
+    let session = one_line(meta("sessionTitle").unwrap_or("session")).replace('\t', " ");
+    let mut spans = vec![Span::styled(
+        format!("{} ", theme.check()),
+        theme.style(TextRole::Waiting),
+    )];
+    if let Some(agent) = meta("agent") {
+        spans.push(Span::styled(
+            one_line(agent).replace('\t', " "),
+            theme.style(TextRole::AgentName),
+        ));
+        spans.push(Span::styled(
+            format!(" {} ", theme.separator()),
+            theme.style(TextRole::Faint),
+        ));
+    }
+    spans.push(Span::styled(session, theme.style(TextRole::Dim)));
+    Line::from(spans)
 }

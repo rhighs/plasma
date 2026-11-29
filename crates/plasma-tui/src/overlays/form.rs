@@ -1,8 +1,8 @@
 //! A pending form inside the request zone.
 //!
 //! Field editing is core state; this module renders the focused field, its
-//! value, the options of a choice field, any validation error and the key
-//! hints.
+//! value, the options of a choice field, any validation error and structured
+//! key hints.
 
 use crate::layout::{clip_line, measure, wrap_spans};
 use crate::sanitise::{one_line, sanitise};
@@ -30,7 +30,7 @@ pub struct FormLines {
 
 /// The form inside the composer box, one question at a time: the questions
 /// as tabs when there are several, the focused question, its choices with
-/// their descriptions, any validation error and the key hints.
+/// their descriptions, any validation error and structured key hints.
 ///
 /// In `room` rows every choice stays listed: when the descriptions do not fit,
 /// only the highlighted choice keeps its own.
@@ -68,17 +68,15 @@ pub fn lines(
     if tail_rows > 0 {
         lines.extend(tail.iter().take(tail_rows - 1).cloned());
         let last = input.map_or(0, FormInput::focus) + 1 >= visible_fields(form).len();
+        let (esc_key, esc_verb) = esc_pair(form);
         lines.push(clip_line(
-            Line::from(Span::styled(
-                super::key_hints(
-                    &[
-                        format!("enter {}", if last { "submit" } else { "next" }),
-                        esc(form).to_string(),
-                    ],
-                    theme,
-                ),
-                theme.style(TextRole::Faint),
-            )),
+            super::styled_key_hints(
+                &[
+                    ("enter".to_string(), if last { "submit" } else { "next" }),
+                    (esc_key.to_string(), esc_verb),
+                ],
+                theme,
+            ),
             width,
             theme,
         ));
@@ -119,10 +117,16 @@ fn render(
             None => label,
         };
         lines.extend(wrap_spans(
-            &[Span::styled(
-                one_line(&question).replace('\t', " "),
-                theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
-            )],
+            &[
+                Span::styled(
+                    format!("{} ", theme.check()),
+                    theme.style(TextRole::FormSelected),
+                ),
+                Span::styled(
+                    one_line(&question).replace('\t', " "),
+                    theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
+                ),
+            ],
             width,
         ));
         question_rows.end = lines.len();
@@ -148,10 +152,7 @@ fn render(
     lines.push(Line::default());
     let last = focus + 1 >= fields.len();
     lines.push(clip_line(
-        Line::from(Span::styled(
-            hints(fields.get(focus).copied(), fields.len(), last, form, theme),
-            theme.style(TextRole::Faint),
-        )),
+        hint_line(fields.get(focus).copied(), fields.len(), last, form, theme),
         width,
         theme,
     ));
@@ -164,8 +165,8 @@ fn render(
     }
 }
 
-/// One tab per question: the focused one in the selection colour, answered
-/// ones ticked.
+/// One tab per question: the focused one highlighted, answered ones marked
+/// with a green dot.
 fn tabs(
     fields: &[&FormField],
     focus: usize,
@@ -175,12 +176,20 @@ fn tabs(
     let mut spans = Vec::new();
     for (index, field) in fields.iter().enumerate() {
         if index > 0 {
-            spans.push(Span::raw("   "));
+            spans.push(Span::styled(
+                format!("  {}  ", theme.separator()),
+                theme.style(TextRole::Faint),
+            ));
         }
         if answered(field, input) {
             spans.push(Span::styled(
                 format!("{} ", theme.check()),
                 theme.style(TextRole::Done),
+            ));
+        } else if index == focus {
+            spans.push(Span::styled(
+                format!("{} ", theme.arrow()),
+                theme.style(TextRole::FormSelected),
             ));
         }
         let label = if field_description(field).is_some() {
@@ -247,10 +256,13 @@ fn answer(
     if let FormField::External { url, .. } = field {
         return (
             vec![clip_line(
-                Line::from(Span::styled(
-                    format!("open {}", one_line(url).replace('\t', " ")),
-                    theme.style(TextRole::Faint),
-                )),
+                Line::from(vec![
+                    Span::styled("open ", theme.style(TextRole::Faint)),
+                    Span::styled(
+                        one_line(url).replace('\t', " "),
+                        theme.style(TextRole::Link),
+                    ),
+                ]),
                 width,
                 theme,
             )],
@@ -280,7 +292,11 @@ fn answer(
             arrow(current),
             Span::styled(
                 format!("{}. ", position + 1),
-                theme.style(TextRole::FormOrdinal),
+                theme.style(if current {
+                    TextRole::FormSelected
+                } else {
+                    TextRole::FormOrdinal
+                }),
             ),
         ];
         if multi {
@@ -331,7 +347,11 @@ fn answer(
             arrow(current),
             Span::styled(
                 format!("{}. ", choices.len() + 1),
-                theme.style(TextRole::FormOrdinal),
+                theme.style(if current {
+                    TextRole::FormSelected
+                } else {
+                    TextRole::FormOrdinal
+                }),
             ),
         ];
         let custom = !value.is_empty() && !choices.iter().any(|(choice, _)| choice == value);
@@ -339,7 +359,7 @@ fn answer(
             row.extend(typed(if custom { value } else { "" }));
         }
         if !custom {
-            row.push(Span::styled("type something", theme.style(TextRole::Faint)));
+            row.push(Span::styled("other", theme.style(TextRole::Faint)));
         }
         if current {
             highlight = lines.len()..lines.len() + 1;
@@ -357,37 +377,36 @@ fn option_description<'a>(field: &'a FormField, value: &str) -> Option<&'a str> 
         .filter(|description| !description.trim().is_empty())
 }
 
-/// The key hints for the focused question, such as
-/// `↑↓ choose · ←→ question · enter next · esc dismiss`.
-fn hints(
+fn hint_line(
     focused: Option<&FormField>,
     fields: usize,
     last: bool,
     form: &FormInfo,
     theme: Theme,
-) -> String {
+) -> Line<'static> {
     let choices = focused.map(field_choices).unwrap_or_default();
     let multi = matches!(focused, Some(FormField::Multiselect { .. }));
-    let mut parts: Vec<String> = Vec::new();
+    let mut pairs: Vec<(String, &str)> = Vec::new();
     if !choices.is_empty() {
-        parts.push(format!("{}{} choose", theme.up(), theme.down()));
+        pairs.push((format!("{}{}", theme.up(), theme.down()), "select"));
     }
     if multi {
-        parts.push("space toggle".to_string());
+        pairs.push(("space".to_string(), "toggle"));
     }
     if fields > 1 {
-        parts.push(format!("{}{} question", theme.left(), theme.right()));
+        pairs.push((format!("{}{}", theme.left(), theme.right()), "tab"));
     }
-    parts.push(if last { "enter submit" } else { "enter next" }.to_string());
-    parts.push(esc(form).to_string());
-    super::key_hints(&parts, theme)
+    pairs.push(("enter".to_string(), if last { "submit" } else { "next" }));
+    let (esc_key, esc_verb) = esc_pair(form);
+    pairs.push((esc_key.to_string(), esc_verb));
+    super::styled_key_hints(&pairs, theme)
 }
 
-fn esc(form: &FormInfo) -> &'static str {
+fn esc_pair(form: &FormInfo) -> (&'static str, &'static str) {
     if plasma_tui_core::is_posted(form) {
-        "esc back to inbox"
+        ("esc", "back")
     } else {
-        "esc dismiss"
+        ("esc", "dismiss")
     }
 }
 

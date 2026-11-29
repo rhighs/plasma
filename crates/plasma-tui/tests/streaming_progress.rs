@@ -106,7 +106,7 @@ fn streamed_text_and_progress_reach_the_inline_screen_before_completion()
                     })
                     .collect::<Vec<_>>();
                 let expected = if activity_words.is_empty() {
-                    "esc to interrupt"
+                    "esc interrupt"
                 } else {
                     activity_words
                 };

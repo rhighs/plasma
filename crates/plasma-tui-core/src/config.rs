@@ -5,21 +5,21 @@
 //! only writer. Unknown keys, including keybind ids the old renderer retired,
 //! are ignored so an existing file always loads.
 
-use plasma_protocol::{CompactionInfo, ConfigEntry, ModelSelector};
+use plasma_protocol::{CompactionInfo, ConfigEntry, ModelSelector, PermissionMode};
 use std::collections::BTreeMap;
 
-/// The subset of `GET /api/config` the TUI uses.
+/// The subset of `config` the TUI uses.
 #[derive(Debug, Clone, Default)]
 pub struct Config {
     /// Whether a read has completed at least once.
     pub loaded: bool,
     pub model: Option<String>,
     pub compaction: Option<CompactionInfo>,
+    pub permission_mode: PermissionMode,
 }
 
 impl Config {
-    /// Apply one successful `config.get` response. The last document wins,
-    /// matching the server's merged-config ordering.
+    /// Apply one successful `config.get` response. The last document wins.
     pub fn apply(&mut self, entries: &[ConfigEntry]) {
         self.loaded = true;
         for entry in entries {
@@ -31,6 +31,9 @@ impl Config {
             }
             if info.compaction.is_some() {
                 self.compaction = info.compaction;
+            }
+            if let Some(mode) = info.permission_mode {
+                self.permission_mode = mode;
             }
         }
     }

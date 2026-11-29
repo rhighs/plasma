@@ -1,31 +1,89 @@
-//! The rows of the `/mcp` add and edit form and of the import checklist.
+//! The rows of `/connect` and `/mcp` forms and of the import checklist.
 
 use crate::layout::clip_line;
 use crate::overlays::marker;
 use crate::theme::{TextRole, Theme};
+use plasma_tui_core::manage::Form;
 use plasma_tui_core::{Row, RowState};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-const LABEL: usize = 8;
+const LABEL: usize = 10;
 
-pub fn form_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
+pub fn form_lines(
+    rows: &[Row],
+    selected: usize,
+    form: Option<&Form>,
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
     rows.iter()
         .enumerate()
         .map(|(i, row)| {
             let on = i == selected;
-            let head = Span::styled(marker(on, theme), theme.style(TextRole::Primary));
+            let head = Span::styled(
+                marker(on, theme),
+                theme.style(if on {
+                    TextRole::FormSelected
+                } else {
+                    TextRole::Primary
+                }),
+            );
             let detail = row.detail.clone().unwrap_or_default();
             let spans = if row.id == "confirm" {
-                let role = match row.state {
-                    RowState::Failed => TextRole::Failed,
-                    RowState::Running => TextRole::Running,
-                    _ => TextRole::Faint,
-                };
-                vec![
+                let mut out = vec![head];
+                let action_style = theme
+                    .style(if on {
+                        TextRole::FormSelected
+                    } else {
+                        TextRole::Dim
+                    })
+                    .add_modifier(if on {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    });
+                out.push(Span::styled(
+                    crate::sanitise::one_line(&row.title),
+                    action_style,
+                ));
+                out.push(Span::raw("  "));
+                match row.state {
+                    RowState::Failed => {
+                        out.push(Span::styled(
+                            format!("{} ", theme.cross()),
+                            theme.style(TextRole::Failed),
+                        ));
+                        out.push(Span::styled(
+                            crate::sanitise::one_line(&detail),
+                            theme.style(TextRole::Failed),
+                        ));
+                    }
+                    RowState::Running => {
+                        out.push(Span::styled(
+                            crate::sanitise::one_line(&detail),
+                            theme.style(TextRole::Running),
+                        ));
+                    }
+                    _ => {
+                        out.push(Span::styled(
+                            crate::sanitise::one_line(&detail),
+                            theme.style(if on { TextRole::Done } else { TextRole::Faint }),
+                        ));
+                    }
+                }
+                out
+            } else {
+                let choices = form.and_then(|f| {
+                    f.fields
+                        .iter()
+                        .find(|field| field.key == row.id && !field.choices.is_empty())
+                        .map(|field| field.choices)
+                });
+                let mut out = vec![
                     head,
                     Span::styled(
-                        crate::sanitise::one_line(&row.title),
+                        format!("{:<LABEL$}", crate::sanitise::one_line(&row.title)),
                         theme
                             .style(if on { TextRole::Primary } else { TextRole::Dim })
                             .add_modifier(if on {
@@ -34,31 +92,50 @@ pub fn form_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Ve
                                 Modifier::empty()
                             }),
                     ),
-                    Span::styled("  ", theme.style(TextRole::Faint)),
-                    Span::styled(crate::sanitise::one_line(&detail), theme.style(role)),
-                ]
-            } else {
-                let hint = row.state == RowState::Pending;
-                let cursor = if on && !detail.ends_with("(space changes)") && !hint {
-                    "_"
-                } else {
-                    ""
-                };
-                vec![
-                    head,
-                    Span::styled(
-                        format!("{:<LABEL$}", crate::sanitise::one_line(&row.title)),
-                        theme.style(if on { TextRole::Primary } else { TextRole::Dim }),
-                    ),
-                    Span::styled(
-                        format!("{}{cursor}", crate::sanitise::one_line(&detail)),
-                        theme.style(if hint {
-                            TextRole::Faint
+                ];
+                if let Some(choices) = choices {
+                    for (idx, choice) in choices.iter().enumerate() {
+                        if idx > 0 {
+                            out.push(Span::raw("  "));
+                        }
+                        if *choice == detail {
+                            out.push(Span::styled(
+                                *choice,
+                                theme
+                                    .style(TextRole::FormSelected)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
                         } else {
-                            TextRole::Primary
-                        }),
-                    ),
-                ]
+                            out.push(Span::styled(*choice, theme.style(TextRole::Faint)));
+                        }
+                    }
+                } else {
+                    let hint = row.state == RowState::Pending;
+                    if hint {
+                        if on {
+                            out.push(Span::styled(
+                                theme.cursor(),
+                                theme.style(TextRole::FormSelected),
+                            ));
+                        }
+                        out.push(Span::styled(
+                            crate::sanitise::one_line(&detail),
+                            theme.style(TextRole::Faint),
+                        ));
+                    } else {
+                        out.push(Span::styled(
+                            crate::sanitise::one_line(&detail),
+                            theme.style(TextRole::FormText),
+                        ));
+                        if on {
+                            out.push(Span::styled(
+                                theme.cursor(),
+                                theme.style(TextRole::FormSelected),
+                            ));
+                        }
+                    }
+                }
+                out
             };
             clip_line(Line::from(spans), width, theme)
         })
@@ -71,9 +148,9 @@ pub fn import_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> 
         .map(|(i, row)| {
             let on = i == selected;
             let (mark, role) = match row.state {
-                RowState::Completed => ("[x] ", TextRole::Done),
-                RowState::Blocked => ("    ", TextRole::Faint),
-                _ => ("[ ] ", TextRole::Dim),
+                RowState::Completed => (format!("{} ", theme.checkbox(true)), TextRole::Done),
+                RowState::Blocked => ("  ".to_string(), TextRole::Faint),
+                _ => (format!("{} ", theme.checkbox(false)), TextRole::Dim),
             };
             let mut spans = vec![
                 Span::styled(marker(on, theme), theme.style(TextRole::Primary)),

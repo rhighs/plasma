@@ -798,96 +798,36 @@ fn header(label: &str) -> Row {
 /// The fixed keys of the help sheet: the keybind id that rebinds a key, if
 /// any, its default chord and what it does.
 pub const KEYS: &[(Option<&str>, &str, &str)] = &[
-    (
-        None,
-        "enter",
-        "submit the prompt; on an empty draft open the focused child",
-    ),
-    (
-        None,
-        "alt+enter · ctrl+j",
-        "insert a newline; shift+enter too where the terminal reports it apart from enter",
-    ),
-    (
-        None,
-        "!",
-        "shell mode on an empty draft; esc leaves it when idle",
-    ),
-    (
-        None,
-        "f1 · ?",
-        "this sheet; ? only while the draft is empty",
-    ),
+    (None, "enter", "submit prompt or open focused task"),
+    (None, "alt+enter · ctrl+j", "insert newline"),
+    (None, "!", "toggle shell mode"),
+    (None, "f1 · ?", "show help"),
     (Some("command.palette.show"), "ctrl+p", "command palette"),
-    (
-        None,
-        "up · down",
-        "move the cursor or the overlay selection",
-    ),
-    (
-        None,
-        "alt+up · alt+down",
-        "walk the submitted prompt history",
-    ),
-    (
-        None,
-        "left · right",
-        "move the cursor, or extend the selection with shift",
-    ),
-    (None, "home · end", "jump to the line start or end"),
-    (None, "ctrl+c", "clear the draft"),
+    (None, "up · down", "move cursor or selection"),
+    (None, "alt+up · alt+down", "prompt history"),
+    (None, "left · right", "move cursor (shift selects)"),
+    (None, "home · end", "line start or end"),
+    (None, "ctrl+c", "clear draft"),
     (
         Some("session.interrupt"),
         "esc",
-        "interrupt a running turn; popups and overlays close first",
+        "interrupt turn or close overlay",
     ),
-    (
-        None,
-        "ctrl+l",
-        "re-emit the transcript at the current width",
-    ),
+    (None, "ctrl+l", "redraw transcript"),
     (
         Some("session.toggle.thinking"),
         "ctrl+x t",
-        "show or hide reasoning for this session",
+        "toggle reasoning",
     ),
-    (
-        None,
-        "click",
-        "expand or collapse a tool call or subagent (fullscreen)",
-    ),
-    (
-        Some("session.retry"),
-        "ctrl+r",
-        "retry the newest rejected prompt",
-    ),
-    (None, "ctrl+u", "clear the draft"),
-    (
-        Some("session.page.up"),
-        "pageup",
-        "scroll the fullscreen transcript toward older output",
-    ),
-    (
-        Some("session.page.down"),
-        "pagedown",
-        "scroll the fullscreen transcript toward newer output",
-    ),
-    (None, "tab", "next form field"),
-    (
-        None,
-        "space · left · right",
-        "pick or toggle a form option · move between options",
-    ),
-    (
-        None,
-        "1/a · 2/s · 3/d/esc",
-        "allow a permission once · always · reject it",
-    ),
-    (
-        None,
-        "esc",
-        "dismiss the popup, request, overlay or child session",
-    ),
+    (None, "click", "expand or collapse block"),
+    (Some("session.retry"), "ctrl+r", "retry rejected prompt"),
+    (None, "ctrl+u", "clear draft"),
+    (Some("session.page.up"), "pageup", "scroll up"),
+    (Some("session.page.down"), "pagedown", "scroll down"),
+    (None, "tab", "next field"),
+    (None, "space · left · right", "toggle or step option"),
+    (None, "1/a · 2/s · 3/d/esc", "allow once · always · reject"),
+    (None, "esc", "dismiss popup, dialog or child"),
 ];
 
 /// Every installed skill with its scope.
@@ -1011,15 +951,15 @@ pub fn form_rows(state: &AppState) -> Vec<Row> {
                     .state(RowState::Idle)
             } else {
                 Row::new(f.key.clone(), f.label.clone())
-                    .detail(format!("{shown} (space changes)"))
-                    .state(RowState::Idle)
+                    .detail(shown)
+                    .state(RowState::Ready)
             }
         })
         .collect();
     let (detail, st) = match (&form.error, form.busy) {
         (Some(e), _) => (e.clone(), RowState::Failed),
         (None, true) => ("saving".to_owned(), RowState::Running),
-        (None, false) => ("enter to confirm".to_owned(), RowState::Ready),
+        (None, false) => ("enter".to_owned(), RowState::Ready),
     };
     rows.push(Row::new("confirm", form.summary()).detail(detail).state(st));
     rows
@@ -1130,7 +1070,13 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
         })
         .collect();
     rows.extend(skill_rows_for_settings(state));
-    rows.push(header("compaction, saved to config.toml"));
+    rows.push(header("permissions"));
+    rows.push(
+        Row::new("permissions:mode", "permission mode")
+            .detail(state.location.config.permission_mode.as_str())
+            .state(RowState::Ready),
+    );
+    rows.push(header("compaction"));
     let at = state.location.config.compaction.and_then(|c| c.at);
     rows.push(
         Row::new("compact:at", "compact at")
@@ -1171,7 +1117,7 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
             .clone()
             .unwrap_or_else(|| "none".to_string()),
     )];
-    for (title, items) in [("this session", session), ("config", config.into())] {
+    for (title, items) in [("session", session), ("config", config.into())] {
         rows.push(header(title));
         rows.extend(items.into_iter().map(|(label, value)| {
             Row::new(format!("info:{label}"), label)
@@ -1179,7 +1125,7 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 .state(RowState::Idle)
         }));
     }
-    rows.push(header("keys, rebound in [tui.keybinds]"));
+    rows.push(header("keybinds"));
     rows.extend(commands::COMMANDS.iter().filter_map(|spec| {
         let (keybind, chord) = (spec.keybind?, spec.chord?);
         let label = chord_label(state, keybind, chord).unwrap_or_else(|| "unbound".to_string());
@@ -1199,7 +1145,7 @@ fn skill_rows_for_settings(state: &AppState) -> Vec<Row> {
     };
     let onoff = |on: bool| if on { "on" } else { "off" };
     vec![
-        header("skills, saved to config.toml"),
+        header("skills"),
         Row::new("skill:enabled", "skills")
             .detail(onoff(s.enabled))
             .state(RowState::Ready),

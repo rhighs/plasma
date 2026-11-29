@@ -80,7 +80,7 @@ pub fn view_in(
                     models::choice_lines(visible, selected, width, theme)
                 }
                 plasma_tui_core::Overlay::Form => {
-                    manage::form_lines(visible, selected, width, theme)
+                    manage::form_lines(visible, selected, state.manage.form.as_ref(), width, theme)
                 }
                 plasma_tui_core::Overlay::Import => {
                     manage::import_lines(visible, selected, width, theme)
@@ -138,58 +138,71 @@ pub(crate) fn key_hints(parts: &[String], _theme: Theme) -> String {
     parts.join("   ")
 }
 
-/// The key hint under a list overlay: what enter does, then moving,
-/// filtering and closing. These keys are fixed, so the hint never drifts
-/// from the keymap.
-pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
-    use plasma_tui_core::Overlay;
-    let accept = match kind {
-        Overlay::Sessions => Some("switch"),
-        Overlay::Models => Some("switch model"),
-        Overlay::Agents => Some("open"),
-        Overlay::Questions => Some("answer"),
-        Overlay::Palette => Some("run"),
-        Overlay::Help => Some("use"),
-        Overlay::Skills => Some("insert"),
-        Overlay::Mcp => Some("connect or disconnect"),
-        Overlay::Form => Some("next or confirm"),
-        Overlay::Import => Some("import"),
-        Overlay::Connect => Some("connect"),
-        Overlay::Effort => Some("set effort"),
-        Overlay::Settings => Some("change"),
-        Overlay::Goal => None,
-    };
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(accept) = accept {
-        if kind == Overlay::Settings {
-            parts.push(format!(
-                "enter or {}{} {accept}",
-                theme.left(),
-                theme.right()
-            ));
-        } else {
-            parts.push(format!("enter {accept}"));
+/// Two-tone key hint row: keycap in `Dim`, action verb in `Faint`.
+pub(crate) fn styled_key_hints(pairs: &[(String, &str)], theme: Theme) -> Line<'static> {
+    let mut spans = Vec::with_capacity(pairs.len() * 3);
+    for (idx, (key, action)) in pairs.iter().enumerate() {
+        if idx > 0 {
+            spans.push(Span::raw("   "));
         }
-        parts.push(format!("{}{} move", theme.up(), theme.down()));
-        let keys = match kind {
-            Overlay::Mcp => Some("a add, e edit, d delete, i import, l login, x logout, r reload"),
-            Overlay::Questions => Some("d dismiss"),
-            Overlay::Settings => Some("type to filter"),
-            Overlay::Form => Some("type to fill, space changes a choice"),
-            Overlay::Import => Some("space marks, a marks all"),
-            _ => None,
-        };
-        parts.push(keys.unwrap_or("type to filter").to_string());
-        if kind == Overlay::Sessions {
-            parts.push("r resume".to_string());
-            parts.push("tab all or this directory".to_string());
+        spans.push(Span::styled(key.clone(), theme.style(TextRole::Dim)));
+        if !action.is_empty() {
+            spans.push(Span::styled(
+                format!(" {action}"),
+                theme.style(TextRole::Faint),
+            ));
         }
     }
-    parts.push("esc close".to_string());
-    Line::from(Span::styled(
-        key_hints(&parts, theme),
-        theme.style(TextRole::Faint),
-    ))
+    Line::from(spans)
+}
+
+/// The key hint under a list overlay: concise, key-highlighted actions without
+/// static filler text.
+pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
+    use plasma_tui_core::Overlay;
+    let mut pairs: Vec<(String, &str)> = match kind {
+        Overlay::Sessions => vec![
+            ("enter".into(), "switch"),
+            ("r".into(), "resume"),
+            ("tab".into(), "scope"),
+        ],
+        Overlay::Models => vec![("enter".into(), "switch")],
+        Overlay::Agents => vec![("enter".into(), "open")],
+        Overlay::Questions => vec![("enter".into(), "answer"), ("d".into(), "dismiss")],
+        Overlay::Palette | Overlay::Help => vec![("enter".into(), "run")],
+        Overlay::Skills => vec![("enter".into(), "insert")],
+        Overlay::Mcp => vec![
+            ("enter".into(), "toggle"),
+            ("a".into(), "add"),
+            ("e".into(), "edit"),
+            ("d".into(), "del"),
+            ("i".into(), "import"),
+            ("l".into(), "login"),
+            ("r".into(), "reload"),
+        ],
+        Overlay::Form => vec![("enter".into(), "next"), ("space".into(), "toggle")],
+        Overlay::Import => vec![
+            ("space".into(), "toggle"),
+            ("a".into(), "all"),
+            ("enter".into(), "import"),
+        ],
+        Overlay::Connect => vec![("enter".into(), "connect")],
+        Overlay::Effort => vec![("enter".into(), "set")],
+        Overlay::Settings => vec![(
+            format!("enter / {}{}", theme.left(), theme.right()),
+            "change",
+        )],
+        Overlay::Goal => Vec::new(),
+    };
+    pairs.push((
+        "esc".into(),
+        if kind == Overlay::Form {
+            "cancel"
+        } else {
+            "close"
+        },
+    ));
+    styled_key_hints(&pairs, theme)
 }
 
 /// The request zone: the head permission and head form raised in `scope` (the
@@ -223,14 +236,16 @@ pub fn request_zone_in(
         return Vec::new();
     };
     let origin = |session_id: &str| {
-        Line::from(Span::styled(
-            format!(
-                "{} from subagent {}",
-                theme.arrow(),
-                crate::sanitise::one_line(session_id).replace('\t', " ")
+        Line::from(vec![
+            Span::styled(
+                format!("{} ", theme.check()),
+                theme.style(TextRole::Waiting),
             ),
-            theme.style(TextRole::Faint),
-        ))
+            Span::styled(
+                crate::sanitise::one_line(session_id).replace('\t', " "),
+                theme.style(TextRole::AgentName),
+            ),
+        ])
     };
     let permission = requests.permission_in(scope);
     let form = requests.form_in(scope);

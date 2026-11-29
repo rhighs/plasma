@@ -1581,6 +1581,53 @@ fn settings_toggle_skills() -> Test {
 }
 
 #[test]
+fn settings_permission_mode_toggles_and_applies() -> Test {
+    use plasma_protocol::PermissionMode;
+
+    let mut state = common::ready();
+    assert_eq!(state.location.config.permission_mode, PermissionMode::Yolo);
+
+    submitted(&mut state, "/settings");
+    let rows = plasma_tui_core::overlay::settings_rows(&state);
+    let idx = rows
+        .iter()
+        .position(|r| r.id == "permissions:mode")
+        .ok_or("missing permissions:mode row")?;
+    assert_eq!(rows[idx].detail.as_deref(), Some("yolo"));
+
+    let cur = state
+        .overlays
+        .top_surface()
+        .ok_or("expected settings overlay")?
+        .selected();
+    update(
+        &mut state,
+        Msg::OverlayMove {
+            delta: idx as isize - cur as isize,
+        },
+    );
+
+    let effects = update(&mut state, Msg::OverlayAccept);
+    assert_eq!(
+        effects,
+        vec![Effect::SetPermissionMode(PermissionMode::Ask)]
+    );
+    update(&mut state, Msg::PermissionModeSaved(PermissionMode::Ask));
+    assert_eq!(state.location.config.permission_mode, PermissionMode::Ask);
+    let rows = plasma_tui_core::overlay::settings_rows(&state);
+    assert_eq!(rows[idx].detail.as_deref(), Some("ask"));
+
+    let effects = update(&mut state, Msg::OverlaySideways { delta: 1 });
+    assert_eq!(
+        effects,
+        vec![Effect::SetPermissionMode(PermissionMode::Yolo)]
+    );
+    update(&mut state, Msg::PermissionModeSaved(PermissionMode::Yolo));
+    assert_eq!(state.location.config.permission_mode, PermissionMode::Yolo);
+    Ok(())
+}
+
+#[test]
 fn skill_load_outcomes_replace_the_loading_line() -> Test {
     for (kind, label) in [
         ("skill.loaded", "Loaded skill /review"),

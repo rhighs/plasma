@@ -465,21 +465,6 @@ pub fn panel_lines(
         2 + sep.len() * parts.len().saturating_sub(1)
             + parts.iter().map(|part| measure(part)).sum::<usize>()
     };
-    let has_subagents = panel
-        .agents
-        .iter()
-        .skip(1)
-        .any(|row| row.kind == RowKind::Agent);
-    let legend = "in: latest step, out: all steps";
-    if has_subagents && width >= crate::layout::NARROW_WIDTH {
-        let with_legend = 2
-            + measure(legend)
-            + 3 * summary.len()
-            + summary.iter().map(|part| measure(part)).sum::<usize>();
-        if with_legend <= room {
-            summary.insert(usize::from(hidden > 0), legend.to_string());
-        }
-    }
     let mut separator = "   ";
     for candidate in ["   ", "  ", " "] {
         separator = candidate;
@@ -710,7 +695,7 @@ pub fn working(
             label,
             waiting,
             since,
-            format!("  {} to interrupt", one_line(interrupt).replace('\t', " ")),
+            format!("  {} interrupt", one_line(interrupt).replace('\t', " ")),
         )
     };
     let age = (now - since).max(0.0);

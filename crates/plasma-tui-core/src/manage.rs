@@ -321,31 +321,31 @@ impl Form {
                 let name = self.val("name");
                 let name = if name.is_empty() { "NAME" } else { name };
                 let at = if self.val("where") == "project" {
-                    ".plasma/config.toml of this project"
+                    ".plasma/config.toml"
                 } else {
                     "~/.plasma/config.toml"
                 };
                 if self.kind == Kind::McpAdd {
-                    format!("will write [mcp.{name}] to {at}")
+                    format!("[mcp.{name}] -> {at}")
                 } else {
-                    format!("will update [mcp.{name}]")
+                    format!("update [mcp.{name}]")
                 }
             }
             Kind::ConnectKey { integration } => {
-                format!("will save {integration} key to credentials/{integration}")
+                format!("save key -> credentials/{integration}")
             }
             Kind::ConnectChoice { integration, .. } => {
                 if self.val("type") == "oauth" {
-                    format!("will open {integration} OAuth login in your browser")
+                    format!("open {integration} login in browser")
                 } else {
-                    format!("will save {integration} key to credentials/{integration}")
+                    format!("save key -> credentials/{integration}")
                 }
             }
             Kind::ConnectCustom => {
                 let name = self.val("name");
                 let name = if name.is_empty() { "NAME" } else { name };
                 let wire = self.val("wire");
-                format!("will write [providers.{name}] ({wire}) to ~/.plasma/config.toml")
+                format!("[providers.{name}] ({wire}) -> ~/.plasma/config.toml")
             }
             Kind::ConnectOAuthCode { integration, .. } => {
                 format!("complete {integration} OAuth login")
@@ -592,7 +592,7 @@ fn dismiss(state: &mut AppState, overlay: Overlay) -> Vec<Effect> {
         .and_then(serde_json::Value::as_str)
         .unwrap_or("the agent")
         .to_owned();
-    tell(state, &format!("dismiss? this ends {who}'s wait · y/n"));
+    tell(state, &format!("dismiss {who}'s question? y/n"));
     state.manage.confirm = Some(Confirm::Dismiss(form_id));
     Vec::new()
 }
@@ -601,10 +601,7 @@ fn ask(state: &mut AppState, overlay: Overlay, make: fn(String) -> Confirm) -> V
     let Some(name) = selected(state, overlay) else {
         return Vec::new();
     };
-    tell(
-        state,
-        &format!("delete {name}? y confirms, any other key keeps it"),
-    );
+    tell(state, &format!("delete {name}? y/n"));
     state.manage.confirm = Some(make(name));
     Vec::new()
 }

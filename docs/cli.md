@@ -22,7 +22,7 @@ Use `/sessions` in the UI to find a saved session. `--continue` (`-c`) selects t
 
 Both commands read stdin if the prompt is missing or `-`. Pass `--model <provider>/<model>` to override the configured model. Use `plasma run -s <id> <prompt>` to send a follow-up in a saved session. `plasma run --dir <path>` sets the working directory, and `--worktree[=<name>]` opens a separate git worktree. Use `--archived` to omit a run from the default session list.
 
-Without the UI, a permission prompt cannot be answered interactively. Use rules for unattended runs. `--yolo` bypasses permission prompts for the invocation; deny rules and tool safety checks still apply.
+YOLO mode is on by default (deny rules and tool safety checks still apply). Pass `--ask` (or set `yolo = false` globally via `/settings` or `plasma config set yolo false`) to require permission approvals; without the UI, unapproved asks are denied instead of hanging. Pass `--yolo` to force YOLO for one invocation.
 
 ## Configure and inspect
 

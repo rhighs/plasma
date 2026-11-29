@@ -94,9 +94,11 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 
 Channel precedence is `--channel`, then `[update] channel` in `~/.plasma/config.toml` (also settable via `plasma config set update.channel dev`), then the running binary's build kind (`-dev.` builds default to `dev`, tagged builds default to `stable`). `[update]` is only allowed in `~/.plasma/config.toml` and rejected in project `.plasma/config.toml` files. Prebuilt downloads are SHA-256 verified against `checksums.txt`, signed on macOS, and atomically swapped into `$PLASMA_INSTALL_DIR/plasma` (default `~/.local/share/plasma/bin/plasma`) with a symlink at `$PLASMA_BIN_DIR/plasma` (default `~/.local/bin/plasma`). Pass `--source <repo-dir>` to fetch, build and atomically install directly from a clean local git clone.
 
-## YOLO mode
+## Permission mode (YOLO default)
 
-Launch `plasma --yolo` to bypass tool permission prompts, including access outside the project root and ask rules. This allows the agent to execute commands and change files without confirmation; use it only in an environment you trust. Deny rules, tool safety checks, and interactive questions still apply. YOLO can also be enabled with `yolo = true` in `~/.plasma/config.toml`; it is rejected in project settings. The launch flag enables it for one launch.
+YOLO mode is enabled by default (`yolo = true`): Plasma approves tool permission prompts automatically, including access outside the project root and ask rules. Deny rules, tool safety checks, and interactive questions still apply.
+
+Change the global permission mode at any time in `/settings` (`permission mode: yolo | ask`) or with `plasma config set yolo false|true` — changes write `yolo` to `~/.plasma/config.toml` and take effect immediately without restarting. `yolo` is rejected in project `.plasma/config.toml` files. Pass `--ask` or `--yolo` on the command line to override the configured mode for a single launch.
 
 ## Project settings: `.plasma/`
 

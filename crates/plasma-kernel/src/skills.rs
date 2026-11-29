@@ -864,30 +864,46 @@ pub fn persist(file: &Path, table: &str, key: &str, lit: &str) -> Result<(), Str
     };
     let line = format!("{key} = {lit}");
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    match lines
-        .iter()
-        .position(|l| header(l).as_deref() == Some(table))
-    {
-        Some(a) => {
-            let b = (a + 1..lines.len())
-                .find(|&i| header(&lines[i]).is_some())
-                .unwrap_or(lines.len());
-            let own = |l: &str| {
-                l.trim_start()
-                    .strip_prefix(key)
-                    .is_some_and(|r| r.trim_start().starts_with('='))
-            };
-            match (a + 1..b).find(|&i| own(&lines[i])) {
-                Some(i) => lines[i] = line,
-                None => lines.insert(a + 1, line),
+    let own = |l: &str| {
+        l.trim_start()
+            .strip_prefix(key)
+            .is_some_and(|r| r.trim_start().starts_with('='))
+    };
+    if table.is_empty() {
+        let b = (0..lines.len())
+            .find(|&i| header(&lines[i]).is_some())
+            .unwrap_or(lines.len());
+        match (0..b).find(|&i| own(&lines[i])) {
+            Some(i) => lines[i] = line,
+            None => {
+                let at = (0..b)
+                    .rev()
+                    .find(|&i| !lines[i].trim().is_empty())
+                    .map_or(0, |i| i + 1);
+                lines.insert(at, line);
             }
         }
-        None => {
-            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
-                lines.push(String::new());
+    } else {
+        match lines
+            .iter()
+            .position(|l| header(l).as_deref() == Some(table))
+        {
+            Some(a) => {
+                let b = (a + 1..lines.len())
+                    .find(|&i| header(&lines[i]).is_some())
+                    .unwrap_or(lines.len());
+                match (a + 1..b).find(|&i| own(&lines[i])) {
+                    Some(i) => lines[i] = line,
+                    None => lines.insert(a + 1, line),
+                }
             }
-            lines.push(format!("[{table}]"));
-            lines.push(line);
+            None => {
+                if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                    lines.push(String::new());
+                }
+                lines.push(format!("[{table}]"));
+                lines.push(line);
+            }
         }
     }
     let mut out = lines.join("\n");
@@ -897,8 +913,18 @@ pub fn persist(file: &Path, table: &str, key: &str, lit: &str) -> Result<(), Str
     let want = toml::from_str::<toml::Table>(&format!("v = {lit}"))
         .ok()
         .and_then(|mut t| t.remove("v"));
-    if parsed.get(table).and_then(|s| s.get(key)) != want.as_ref() {
-        return Err(format!("{}: edit [{table}] by hand", file.display()));
+    let actual = if table.is_empty() {
+        parsed.get(key)
+    } else {
+        parsed.get(table).and_then(|s| s.get(key))
+    };
+    if actual != want.as_ref() {
+        let target = if table.is_empty() {
+            key.to_owned()
+        } else {
+            format!("[{table}]")
+        };
+        return Err(format!("{}: edit {target} by hand", file.display()));
     }
     crate::mcpcfg::save(file, &out)
 }
@@ -942,6 +968,27 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&file).map_err(|e| e.to_string())?,
             "[skills]\nmodel = true\n\n[compaction]\nat = \"90%\"\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn persist_writes_top_level_key_in_place() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "# top\nmodel = \"a/b\"\n\n[skills]\nmodel = true\n")
+            .map_err(|e| e.to_string())?;
+        persist(&file, "", "yolo", "false")?;
+        persist(&file, "", "yolo", "true")?;
+        assert_eq!(
+            std::fs::read_to_string(&file).map_err(|e| e.to_string())?,
+            "# top\nmodel = \"a/b\"\nyolo = true\n\n[skills]\nmodel = true\n"
+        );
+        let fresh = dir.path().join("fresh.toml");
+        persist(&fresh, "", "yolo", "false")?;
+        assert_eq!(
+            std::fs::read_to_string(&fresh).map_err(|e| e.to_string())?,
+            "yolo = false\n"
         );
         Ok(())
     }

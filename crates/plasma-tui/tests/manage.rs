@@ -96,7 +96,10 @@ fn the_import_list_marks_picks_and_notes_skipped_rows() -> R {
     update(&mut state, Msg::OverlayMove { delta: 1 });
     update(&mut state, Msg::OverlayKey { key: ' ' });
     let shown = body(&state, theme())?;
-    assert!(shown.contains("[x] opencode b"), "{shown}");
+    assert!(
+        shown.contains(&format!("{} opencode b", theme().checkbox(true))),
+        "{shown}"
+    );
     assert!(shown.contains("already configured"), "{shown}");
     Ok(())
 }

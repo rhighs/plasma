@@ -171,45 +171,45 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 | Command | Key | Source | What it does |
 |---|---|---|---|
-| `/help` | `ctrl+g` | client | Show every command and key. |
-| `/exit` |  | client | Quit the client. |
-| `/settings` |  | client | Client settings, saved to state.toml; skills and compact at save to config.toml. |
+| `/help` | `ctrl+g` | client | Commands and keys. |
+| `/exit` |  | client | Quit plasma. |
+| `/settings` |  | client | Preferences, permissions, theme and skills. |
 
 ### Session
 
 | Command | Key | Source | What it does |
 |---|---|---|---|
-| `/new` |  | client | Start a new session with the next prompt. |
-| `/home` |  | client | Show the home: what runs and what ran lately; the next prompt starts a new session. |
-| `/sessions` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
-| `/cd <directory>` |  | client | Move the session to another directory; before a session, switch the location. |
-| `/tasks` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
-| `/questions` |  | client | List the questions agents asked you, from every session. |
+| `/new` |  | client | Start a new session. |
+| `/home` |  | client | Recent and active sessions. |
+| `/sessions` | `ctrl+s` | client | Browse and switch sessions. |
+| `/cd <directory>` |  | client | Change working directory. |
+| `/tasks` | `ctrl+a` | client | Inspect running tasks and subagents. |
+| `/questions` |  | client | Pending agent questions. |
 
 ### Conversation
 
 | Command | Key | Source | What it does |
 |---|---|---|---|
-| `/goal [text\|status\|clear\|pause\|resume]` |  | client | Show, set, clear, pause or resume the session goal. |
-| `/diff` |  | client | List the files the session changed. |
-| `/compact` |  | client | Summarise the history to free context. |
-| `/review [commit\|branch\|pr]` |  | kernel | Review changes; defaults to uncommitted changes. |
+| `/goal [text\|status\|clear\|pause\|resume]` |  | client | Manage the session goal. |
+| `/diff` |  | client | Show changed files. |
+| `/compact` |  | client | Compact conversation history. |
+| `/review [commit\|branch\|pr]` |  | kernel | Review code changes. |
 | `/init` |  | kernel | Guided AGENTS.md setup. |
 
 ### Model
 
 | Command | Key | Source | What it does |
 |---|---|---|---|
-| `/models [provider/model]` | `ctrl+t` | client | Switch the session's model. |
-| `/effort [level]` |  | client | Pick the reasoning effort for the session's model. |
+| `/models [provider/model]` | `ctrl+t` | client | Switch model. |
+| `/effort [level]` |  | client | Set reasoning effort. |
 
 ### Tools and integrations
 
 | Command | Key | Source | What it does |
 |---|---|---|---|
-| `/skills` |  | client | Browse skills; enter starts its /name in the draft. |
-| `/mcp [add\|import\|remove\|login\|logout <name>]` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out. |
-| `/connect [provider [key\|code]]` |  | client | Connect a provider: Claude, ChatGPT, API key, OpenCode or a custom endpoint. |
+| `/skills` |  | client | Browse skills. |
+| `/mcp [add\|import\|remove\|login\|logout <name>]` |  | client | Manage MCP servers. |
+| `/connect [provider [key\|code]]` |  | client | Connect a model provider. |
 
 <!-- commands:end -->
 

@@ -328,6 +328,7 @@ struct Inner {
     notes: Mutex<HashMap<String, notify::Notes>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
+    yolo: AtomicBool,
     /// The skill index per session directory, rebuilt when a file it read
     /// changes.
     skill_index: Mutex<HashMap<PathBuf, Arc<skills::Index>>>,
@@ -586,6 +587,7 @@ impl Kernel {
                 providers: std::sync::RwLock::new(cfg.providers.clone()),
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
                 buffer: std::sync::RwLock::new(cfg.buffer),
+                yolo: AtomicBool::new(cfg.rules.yolo()),
                 skill_index: Mutex::default(),
                 slots: Arc::new(Semaphore::new(
                     cfg.max_agents.map_or(Semaphore::MAX_PERMITS, |n| {
@@ -917,6 +919,22 @@ impl Kernel {
             .skill_cfg
             .write()
             .unwrap_or_else(PoisonError::into_inner) = s;
+    }
+
+    pub fn permission_mode(&self) -> plasma_protocol::PermissionMode {
+        if self.inner.yolo.load(Ordering::Relaxed) {
+            plasma_protocol::PermissionMode::Yolo
+        } else {
+            plasma_protocol::PermissionMode::Ask
+        }
+    }
+
+    /// Applies the global permission mode immediately for all subsequent tool calls.
+    pub fn set_permission_mode(&self, mode: plasma_protocol::PermissionMode) {
+        self.inner.yolo.store(
+            mode == plasma_protocol::PermissionMode::Yolo,
+            Ordering::Relaxed,
+        );
     }
 
     /// The skills a session in `dir` offers; none while `[skills] enabled` is
@@ -1394,6 +1412,7 @@ impl Kernel {
     /// approved does not ask again.
     fn rules(&self, sid: &str, dir: &str) -> Result<Rules> {
         let mut rules = self.inner.cfg.rules.clone();
+        rules.set_yolo(self.permission_mode() == plasma_protocol::PermissionMode::Yolo);
         permission::project(Path::new(dir), &mut rules).map_err(Error::Config)?;
         let s = self.session(sid)?;
         let mut scopes = vec![sid.to_owned()];
