@@ -52,17 +52,27 @@ pub struct Local(Arc<App>);
 struct App {
     k: Kernel,
     opts: Opts,
+    anthropic_oauth: plasma_provider::OAuth,
     login: Mutex<Option<login::Attempt>>,
     provider_lock: Mutex<()>,
 }
 
 impl Local {
     pub fn new(kernel: Kernel, opts: Opts) -> Self {
+        Self::with_anthropic_oauth(kernel, opts, plasma_provider::OAuth::anthropic())
+    }
+
+    pub fn with_anthropic_oauth(
+        kernel: Kernel,
+        opts: Opts,
+        anthropic_oauth: plasma_provider::OAuth,
+    ) -> Self {
         let (k, dir) = (kernel.clone(), opts.dir.clone());
         tokio::task::spawn_blocking(move || k.skills(Path::new(&dir)));
         Self(Arc::new(App {
             k: kernel,
             opts,
+            anthropic_oauth,
             login: Mutex::new(None),
             provider_lock: Mutex::new(()),
         }))
@@ -1168,6 +1178,7 @@ impl Backend for Local {
         integration: &'a str,
         base_url: &'a str,
         key: Option<&'a str>,
+        wire: Option<&'a str>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
             login::handle(
@@ -1175,7 +1186,7 @@ impl Backend for Local {
                 "integration.custom.connect",
                 &[integration],
                 &dir_of(&self.0, location),
-                &json!({ "baseURL": base_url, "key": key }),
+                &json!({ "baseURL": base_url, "key": key, "wire": wire }),
             )
             .await?;
             Ok(())

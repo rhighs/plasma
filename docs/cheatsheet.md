@@ -209,7 +209,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|
 | `/skills` |  | client | Browse skills; enter starts its /name in the draft. |
 | `/mcp [add\|import\|remove\|login\|logout <name>]` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out. |
-| `/connect [provider [key\|code]]` |  | client | Log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL. |
+| `/connect [provider [key\|code]]` |  | client | Connect a provider: Claude, ChatGPT, API key, OpenCode or a custom endpoint. |
 
 <!-- commands:end -->
 

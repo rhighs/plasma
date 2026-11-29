@@ -293,6 +293,34 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
             ("login", ""),
             ("logout", ""),
         ]),
+        "connect" => {
+            if !state.catalog.integrations.items.is_empty() {
+                state
+                    .catalog
+                    .integrations
+                    .items
+                    .iter()
+                    .map(|i| (i.id.clone(), Some(i.name.clone())))
+                    .collect()
+            } else {
+                fixed(&[
+                    ("anthropic", "Claude Pro/Max or API key"),
+                    ("chatgpt", "ChatGPT subscription"),
+                    ("openai", "OpenAI API key"),
+                    ("openrouter", "OpenRouter API key"),
+                    ("opencode", "OpenCode Zen API key"),
+                    ("opencode-go", "OpenCode Go API key"),
+                    ("deepseek", "DeepSeek API key"),
+                    ("groq", "Groq API key"),
+                    ("mistral", "Mistral API key"),
+                    ("xai", "xAI API key"),
+                    ("together", "Together API key"),
+                    ("cerebras", "Cerebras API key"),
+                    ("fireworks", "Fireworks API key"),
+                    ("custom", "any OpenAI or Anthropic endpoint"),
+                ])
+            }
+        }
         _ => Vec::new(),
     }
 }
@@ -360,6 +388,9 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             (integration, key.trim())
         });
     if integration == "custom" {
+        if key.is_empty() {
+            return crate::manage::open_connect_custom(state);
+        }
         let mut words = key.split_whitespace();
         let (Some(name), Some(base_url)) = (words.next(), words.next()) else {
             tell(state, "/connect custom <name> <base-url> [key]");
@@ -370,6 +401,7 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             name: name.to_string(),
             base_url: base_url.to_string(),
             key: words.next().map(str::to_string),
+            wire: None,
         }];
     }
     // An expired attempt no longer takes a code, so the text is an API key.
@@ -392,6 +424,26 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             code: key.to_string(),
         }];
     }
+    if key.eq_ignore_ascii_case("oauth") {
+        let method = state
+            .catalog
+            .integrations
+            .items
+            .iter()
+            .find(|item| item.id == integration)
+            .and_then(|item| {
+                item.methods
+                    .iter()
+                    .find(|m| m.kind == "oauth")
+                    .and_then(|m| m.id.clone())
+            })
+            .unwrap_or_else(|| integration.to_string());
+        tell(state, &format!("connecting {integration}"));
+        return vec![Effect::ConnectOAuth {
+            integration: integration.to_string(),
+            method,
+        }];
+    }
     if key.is_empty() {
         return connect_interactive(state, integration);
     }
@@ -402,9 +454,13 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     }]
 }
 
-/// Connect an integration without a typed key: its OAuth method first, then
-/// its login command; a key or environment method says what to provide.
+/// Connect an integration without a typed key: opens a choice form when both
+/// OAuth and API key are supported, starts OAuth/command directly when single,
+/// or opens a masked key / custom endpoint form.
 pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Vec<Effect> {
+    if integration == "custom" {
+        return crate::manage::open_connect_custom(state);
+    }
     let methods = state
         .catalog
         .integrations
@@ -419,11 +475,15 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
             .find(|method| method.kind == kind)
             .and_then(|method| method.id.clone())
     };
-    if let Some(method) = method("oauth") {
+    let has_key = methods.iter().any(|method| method.kind == "key");
+    if let Some(oauth) = method("oauth") {
+        if has_key {
+            return crate::manage::open_connect_choice(state, integration, &oauth);
+        }
         tell(state, &format!("connecting {integration}"));
         return vec![Effect::ConnectOAuth {
             integration: integration.to_string(),
-            method,
+            method: oauth,
         }];
     }
     if let Some(method) = method("command") {
@@ -436,12 +496,11 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
             method,
         }];
     }
-    if methods.iter().any(|method| method.kind == "key") || methods.is_empty() {
-        tell(
-            state,
-            &format!("paste the API key: /connect {integration} <key>"),
-        );
-        return Vec::new();
+    if methods.iter().any(|method| method.kind == "custom") {
+        return crate::manage::open_connect_custom(state);
+    }
+    if has_key || methods.is_empty() {
+        return crate::manage::open_connect_key(state, integration);
     }
     tell(
         state,

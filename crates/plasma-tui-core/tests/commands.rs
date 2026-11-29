@@ -827,3 +827,128 @@ fn cd_moves_the_session_or_switches_the_location_before_one_exists() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -> Test {
+    let mut state = full();
+    submitted(&mut state, "/connect");
+    update(
+        &mut state,
+        Msg::IntegrationsLoaded(vec![
+            integration(
+                "anthropic",
+                json!([
+                    { "type": "oauth", "id": "anthropic", "label": "Claude Pro/Max subscription (OAuth)" },
+                    { "type": "key", "label": "API key or setup token" }
+                ]),
+            )?,
+            integration("opencode", json!([{ "type": "key", "label": "API key" }]))?,
+            integration("custom", json!([{ "type": "custom", "label": "base URL" }]))?,
+        ]),
+    );
+
+    // 1. Multi-method provider (anthropic) opens ConnectChoice form: default is oauth, space cycles to api key.
+    let effects = update(&mut state, Msg::OverlayAccept);
+    assert!(effects.is_empty());
+    assert_eq!(state.overlays.top(), Some(Overlay::Form));
+    assert_eq!(
+        state.manage.form.as_ref().map(|f| f.kind),
+        Some(plasma_tui_core::manage::Kind::ConnectChoice)
+    );
+    // Space cycles method -> "api key", revealing the masked api key field.
+    update(&mut state, Msg::FormInsert { value: ' ' });
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    for ch in "sk-ant-secret".chars() {
+        update(&mut state, Msg::FormInsert { value: ch });
+    }
+    let form = state.manage.form.as_ref().ok_or("form open")?;
+    let shown = form.show(&form.fields[1]);
+    assert!(
+        !shown.contains("sk-ant") && shown.chars().all(|c| c == '\u{2022}'),
+        "standalone secret field must be masked, got {shown:?}"
+    );
+    // Advance to confirm and submit.
+    update(&mut state, Msg::OverlayAccept);
+    let effects = update(&mut state, Msg::OverlayAccept);
+    assert_eq!(
+        effects,
+        vec![Effect::ConnectKey {
+            integration: "anthropic".to_string(),
+            key: "sk-ant-secret".to_string(),
+        }]
+    );
+    // IntegrationConnected closes the Connect form automatically.
+    update(
+        &mut state,
+        Msg::IntegrationConnected {
+            integration: "anthropic".to_string(),
+        },
+    );
+    assert_eq!(state.overlays.top(), None);
+
+    // 2. Single key provider (opencode) opens masked ConnectKey form and submits on Enter.
+    submitted(&mut state, "/connect opencode");
+    assert_eq!(state.overlays.top(), Some(Overlay::Form));
+    assert_eq!(
+        state.manage.form.as_ref().map(|f| f.kind),
+        Some(plasma_tui_core::manage::Kind::ConnectKey)
+    );
+    for ch in "oc-123".chars() {
+        update(&mut state, Msg::FormInsert { value: ch });
+    }
+    let effects = update(&mut state, Msg::OverlayAccept);
+    assert_eq!(
+        effects,
+        vec![Effect::ConnectKey {
+            integration: "opencode".to_string(),
+            key: "oc-123".to_string(),
+        }]
+    );
+    update(
+        &mut state,
+        Msg::IntegrationConnected {
+            integration: "opencode".to_string(),
+        },
+    );
+
+    // 3. `/connect custom` opens ConnectCustom form with selectable wire.
+    submitted(&mut state, "/connect custom");
+    assert_eq!(state.overlays.top(), Some(Overlay::Form));
+    assert_eq!(
+        state.manage.form.as_ref().map(|f| f.kind),
+        Some(plasma_tui_core::manage::Kind::ConnectCustom)
+    );
+    for ch in "mybox".chars() {
+        update(&mut state, Msg::FormInsert { value: ch });
+    }
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    // Cycle wire twice: openai-chat -> openai-responses -> anthropic
+    update(&mut state, Msg::FormInsert { value: ' ' });
+    update(&mut state, Msg::FormInsert { value: ' ' });
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    for ch in "https://proxy.example/v1".chars() {
+        update(&mut state, Msg::FormInsert { value: ch });
+    }
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    for ch in "sk-proxy".chars() {
+        update(&mut state, Msg::FormInsert { value: ch });
+    }
+    update(&mut state, Msg::OverlayAccept);
+    let effects = update(&mut state, Msg::OverlayAccept);
+    assert_eq!(
+        effects,
+        vec![Effect::ConnectCustom {
+            name: "mybox".to_string(),
+            base_url: "https://proxy.example/v1".to_string(),
+            key: Some("sk-proxy".to_string()),
+            wire: Some("anthropic".to_string()),
+        }]
+    );
+
+    // 4. Tab completion candidates for `/connect` include loaded providers.
+    let cands = plasma_tui_core::slash::arg_candidates(&state, "connect");
+    assert!(cands.iter().any(|(id, _)| id == "anthropic"));
+    assert!(cands.iter().any(|(id, _)| id == "opencode"));
+    assert!(cands.iter().any(|(id, _)| id == "custom"));
+    Ok(())
+}

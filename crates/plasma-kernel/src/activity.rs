@@ -118,6 +118,8 @@ impl Kernel {
             tools: Vec::new(),
             max_tokens: Some(64),
             effort: None,
+            budget: None,
+            clear: None,
         };
         let mut stream = plasma_provider::stream(
             &self.inner.http,

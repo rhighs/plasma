@@ -402,11 +402,7 @@ fn toml_float(v: f64) -> String {
 }
 
 fn style_str(s: Style) -> &'static str {
-    match s {
-        Style::Default => "default",
-        Style::Openrouter => "openrouter",
-        Style::Openai => "openai",
-    }
+    s.as_str()
 }
 
 fn toml_key(k: &str) -> String {

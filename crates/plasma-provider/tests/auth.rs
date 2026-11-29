@@ -5,8 +5,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::StreamExt;
 use plasma_provider::{
-    Error, Key, Message, ModelRequest, OAuth, Part, Role, access, builtins, callback,
-    complete_login, http_client, key, login_url, logout, stream,
+    Error, Key, Message, ModelRequest, OAuth, Part, Role, access, anthropic_access,
+    anthropic_credential, anthropic_login_url, builtins, callback, complete_anthropic_login,
+    complete_login, http_client, key, login_url, logout, logout_provider, save_key, stream,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -305,6 +306,8 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
         tools: Vec::new(),
         max_tokens: Some(1000),
         effort: None,
+        budget: None,
+        clear: None,
     };
     let out: Vec<_> = stream(&http, &provider, Some(&k), &req, Duration::from_secs(5))
         .await?
@@ -321,4 +324,142 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
     assert_eq!(body["reasoning"]["summary"], "auto");
     assert!(body["reasoning"].get("effort").is_none());
     Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_oauth_login_refresh_and_bearer_headers_work() -> Test {
+    let dir = tmp("anthropic-oauth")?;
+    let http = http_client()?;
+    let (url, server) = token_server(json!({
+        "access_token": "sk-ant-oat-fresh",
+        "refresh_token": "rt-ant-1",
+        "expires_in": 3600,
+    }))
+    .await?;
+    let o = OAuth {
+        token_url: url,
+        ..OAuth::anthropic()
+    };
+    let login = anthropic_login_url(&o)?;
+    assert!(login.url.starts_with("https://claude.ai/oauth/authorize?"));
+    let ps = params(&login.url)?;
+    assert_eq!(param(&ps, "response_type").as_deref(), Some("code"));
+    assert_eq!(param(&ps, "code_challenge_method").as_deref(), Some("S256"));
+    let expected_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(login.verifier.as_bytes()));
+    assert_eq!(
+        param(&ps, "code_challenge").as_deref(),
+        Some(expected_challenge.as_str())
+    );
+
+    let input = format!("auth-code-1#{}", login.state);
+    complete_anthropic_login(&http, &o, &login, &input, &dir).await?;
+    let raw_token_req = server.await??;
+    assert!(header(&raw_token_req, "content-type").is_some_and(|v| v.contains("application/json")));
+    let token_body: Value = serde_json::from_str(body_of(&raw_token_req))?;
+    assert_eq!(token_body["grant_type"], "authorization_code");
+    assert_eq!(token_body["code"], "auth-code-1");
+    assert_eq!(token_body["state"], login.state);
+    assert_eq!(token_body["code_verifier"], login.verifier);
+    assert!(anthropic_credential(&dir).is_ok());
+
+    let mut provider = builtins()
+        .into_iter()
+        .find(|c| c.name == "anthropic")
+        .ok_or("anthropic preset")?;
+    let k = anthropic_access(&http, &o, &dir).await?;
+    let sse = std::fs::read(format!(
+        "{}/tests/fixtures/anthropic.sse",
+        env!("CARGO_MANIFEST_DIR")
+    ))?;
+    let (url, server) = serve(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        vec![sse.clone()],
+        Duration::ZERO,
+    )
+    .await?;
+    provider.base_url = url;
+    let req = ModelRequest {
+        model: "claude-sonnet-4-5".into(),
+        system: Some("hi".into()),
+        messages: vec![Message {
+            role: Role::User,
+            parts: vec![Part::Text("hello".into())],
+        }],
+        tools: Vec::new(),
+        max_tokens: Some(1000),
+        effort: None,
+        budget: None,
+        clear: None,
+    };
+    let out: Vec<_> = stream(&http, &provider, Some(&k), &req, Duration::from_secs(5))
+        .await?
+        .collect()
+        .await;
+    assert!(out.iter().all(Result::is_ok), "{out:?}");
+    let raw = server.await??;
+    assert!(raw.starts_with("POST /messages "));
+    assert_eq!(header(&raw, "authorization"), Some("Bearer sk-ant-oat-fresh"));
+    assert!(header(&raw, "x-api-key").is_none());
+    assert_eq!(header(&raw, "anthropic-version"), Some("2023-06-01"));
+    assert!(
+        header(&raw, "anthropic-beta")
+            .is_some_and(|v| v.contains("oauth-2025-04-20"))
+    );
+    assert!(
+        header(&raw, "user-agent").is_some_and(|v| v.starts_with("plasma/")),
+        "must identify honestly as plasma"
+    );
+
+    // Switching to an API key removes anthropic.toml and uses x-api-key.
+    save_key(&dir, "anthropic", "sk-ant-api03-plain")?;
+    assert!(anthropic_credential(&dir).is_err());
+    let (url, server) = serve(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        vec![sse],
+        Duration::ZERO,
+    )
+    .await?;
+    provider.base_url = url;
+    let k = Key::new("sk-ant-api03-plain");
+    let out: Vec<_> = stream(&http, &provider, Some(&k), &req, Duration::from_secs(5))
+        .await?
+        .collect()
+        .await;
+    assert!(out.iter().all(Result::is_ok), "{out:?}");
+    let raw = server.await??;
+    assert_eq!(header(&raw, "x-api-key"), Some("sk-ant-api03-plain"));
+    assert!(header(&raw, "authorization").is_none());
+
+    logout_provider(&dir, "anthropic")?;
+    assert!(!dir.join("anthropic").exists());
+    assert!(!dir.join("anthropic.toml").exists());
+    Ok(())
+}
+
+#[test]
+fn builtin_presets_include_anthropic_chatgpt_opencode_and_popular_endpoints() {
+    let names: Vec<String> = builtins().into_iter().map(|p| p.name).collect();
+    for expected in [
+        "anthropic",
+        "chatgpt",
+        "openai",
+        "openrouter",
+        "opencode",
+        "opencode-go",
+        "deepseek",
+        "groq",
+        "mistral",
+        "xai",
+        "together",
+        "cerebras",
+        "fireworks",
+        "ollama",
+        "lmstudio",
+        "openai-compatible",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "missing builtin preset {expected} in {names:?}"
+        );
+    }
 }

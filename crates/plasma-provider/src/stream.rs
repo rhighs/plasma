@@ -12,6 +12,49 @@ use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
 use crate::wire;
 
+/// https://platform.claude.com/docs/en/api/versioning
+/// Plasma sends no temperature, top_p or top_k, which 2026-10-21 rejects.
+/// Other hosts and OAuth endpoints use 2023-06-01.
+pub(crate) fn anthropic_version(host: &str, oauth: bool) -> &'static str {
+    if oauth {
+        return "2023-06-01";
+    }
+    let host = host.split(':').next().unwrap_or(host);
+    if host == "anthropic.com" || host.ends_with(".anthropic.com") {
+        "2026-10-21"
+    } else {
+        "2023-06-01"
+    }
+}
+
+pub(crate) fn anthropic_headers(
+    mut rb: reqwest::RequestBuilder,
+    host: &str,
+    key: Option<&Key>,
+    context_management: bool,
+    streaming: bool,
+) -> reqwest::RequestBuilder {
+    let oauth = key.is_some_and(Key::is_anthropic_oauth);
+    rb = rb
+        .header("anthropic-version", anthropic_version(host, oauth))
+        .header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")));
+    let mut betas: Vec<&'static str> = Vec::new();
+    if oauth {
+        betas.push("oauth-2025-04-20");
+        if streaming {
+            betas.push("interleaved-thinking-2025-05-14");
+            betas.push("fine-grained-tool-streaming-2025-05-14");
+        }
+    }
+    if context_management {
+        betas.push("context-management-2025-06-27");
+    }
+    if !betas.is_empty() {
+        rb = rb.header("anthropic-beta", betas.join(","));
+    }
+    rb
+}
+
 /// Ends after `Finish` or the first error.
 pub type DeltaStream = Pin<Box<dyn Stream<Item = Result<Delta, Error>> + Send>>;
 
@@ -93,6 +136,13 @@ async fn open(
         .post(format!("{}{path}", provider.base_url))
         .header("accept", "text/event-stream")
         .json(&body);
+    if kind == Wire::Anthropic {
+        let host = url::Url::parse(&provider.base_url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        rb = anthropic_headers(rb, &host, key, body.get("context_management").is_some(), true);
+    }
     rb = authorize(rb, provider, key);
     let res = match tokio::time::timeout(idle, rb.send()).await {
         Ok(Ok(res)) => res,
@@ -161,9 +211,23 @@ pub(crate) fn authorize(
                     None => rb,
                 }
             }
+            Auth::Anthropic => {
+                if k.is_anthropic_oauth() {
+                    rb.bearer_auth(&k.secret)
+                } else {
+                    rb.header("x-api-key", k.secret.as_str())
+                }
+            }
             Auth::Key {
                 header: Some(h), ..
             } => rb.header(h.as_str(), k.secret.as_str()),
+            Auth::Key { header: None, .. } if provider.wire == Wire::Anthropic => {
+                if k.is_anthropic_oauth() {
+                    rb.bearer_auth(&k.secret)
+                } else {
+                    rb.header("x-api-key", k.secret.as_str())
+                }
+            }
             _ => rb.bearer_auth(&k.secret),
         };
     }

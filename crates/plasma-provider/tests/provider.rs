@@ -24,12 +24,12 @@ fn config_provider_overrides_builtin() -> Test {
 wire = "openai-chat"
 base_url = "http://gpu:9000/v1/"
 
-[providers.together]
+[providers.acme]
 wire = "openai-chat"
-base_url = "https://api.together.xyz/v1"
-auth = { env = "TOGETHER_API_KEY" }
+base_url = "https://api.acme.example/v1"
+auth = { env = "ACME_API_KEY" }
 
-[[providers.together.models]]
+[[providers.acme.models]]
 id = "llama"
 price = { input = 0.2, output = 0.6 }
 "#,
@@ -41,12 +41,12 @@ price = { input = 0.2, output = 0.6 }
         compat.map(|c| c.base_url.as_str()),
         Some("http://gpu:9000/v1")
     );
-    let together = providers
+    let acme = providers
         .iter()
-        .find(|c| c.name == "together")
-        .ok_or("together missing")?;
-    assert!(matches!(&together.auth, Auth::Key { env, .. } if env == "TOGETHER_API_KEY"));
-    assert_eq!(together.price("llama").map(|p| p.output), Some(0.6));
+        .find(|c| c.name == "acme")
+        .ok_or("acme missing")?;
+    assert!(matches!(&acme.auth, Auth::Key { env, .. } if env == "ACME_API_KEY"));
+    assert_eq!(acme.price("llama").map(|p| p.output), Some(0.6));
     Ok(())
 }
 
@@ -304,7 +304,7 @@ fn openai_reasoning_levels_follow_the_models_guide() -> Test {
 fn a_bad_provider_names_the_file_and_the_problem() -> Test {
     let dir = tmp("bad-provider")?;
     let file = dir.join("config.toml");
-    for bad_wire in ["carrier-pigeon", "anthropic", "gemini"] {
+    for bad_wire in ["carrier-pigeon", "gemini"] {
         assert!(
             patches(&format!(
                 "[providers.c]\nwire = \"{bad_wire}\"\nbase_url = \"http://x/v1\"\n"

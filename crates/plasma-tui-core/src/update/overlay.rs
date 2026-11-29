@@ -165,6 +165,17 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             integration,
             attempt,
         } => {
+            if state
+                .manage
+                .form
+                .as_ref()
+                .is_some_and(|f| f.kind == crate::manage::Kind::ConnectChoice)
+            {
+                state.manage.form = None;
+                if state.overlays.top() == Some(Overlay::Form) {
+                    state.overlays.pop();
+                }
+            }
             let mut message = format!("open {} to connect {integration}", attempt.url);
             if !attempt.instructions.trim().is_empty() {
                 message.push_str(&format!("; {}", attempt.instructions));
@@ -178,6 +189,13 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     attempt: attempt.attempt_id.clone(),
                     expires: attempt.time.expires,
                 });
+                if !attempt.instructions.trim().is_empty() {
+                    let _ = crate::manage::open_connect_oauth_code(
+                        state,
+                        &integration,
+                        &attempt.attempt_id,
+                    );
+                }
             }
             tell(state, &message);
             vec![Effect::AwaitOAuth {
@@ -193,6 +211,12 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .is_some_and(|pending| pending.integration == integration)
             {
                 state.oauth = None;
+            }
+            if state.manage.form.as_ref().is_some_and(|f| f.is_connect()) {
+                state.manage.form = None;
+                if state.overlays.top() == Some(Overlay::Form) {
+                    state.overlays.pop();
+                }
             }
             tell(state, &format!("connected {integration}"));
             state.catalog.integrations.begin();
@@ -603,22 +627,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
         }
         Overlay::Connect => {
             state.overlays.pop();
-            let interactive = state
-                .catalog
-                .integrations
-                .items
-                .iter()
-                .find(|item| item.id == row.id)
-                .is_some_and(|item| {
-                    item.methods
-                        .iter()
-                        .any(|method| matches!(method.kind.as_str(), "oauth" | "command"))
-                });
-            if interactive {
-                return slash::connect_interactive(state, &row.id);
-            }
-            state.composer.set_draft(format!("/connect {} ", row.id));
-            Vec::new()
+            slash::connect_interactive(state, &row.id)
         }
         Overlay::Effort => {
             state.overlays.pop();

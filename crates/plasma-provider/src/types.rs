@@ -5,6 +5,14 @@ use serde_json::Value;
 
 use crate::provider::Price;
 
+/// Server-side clearing of old tool results for wires that support it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clear {
+    pub keep: u32,
+    pub batch: u32,
+    pub exclude: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelRequest {
     pub model: String,
@@ -13,6 +21,8 @@ pub struct ModelRequest {
     pub tools: Vec<Tool>,
     pub max_tokens: Option<u32>,
     pub effort: Option<Effort>,
+    pub budget: Option<u32>,
+    pub clear: Option<Clear>,
 }
 
 /// How an OpenAI-compatible chat provider spells its reasoning and output cap.
@@ -26,6 +36,8 @@ pub enum Style {
     Openrouter,
     /// First-party Chat Completions: `reasoning_effort` and `max_completion_tokens`.
     Openai,
+    /// DeepSeek: `thinking: { type: "enabled"|"disabled" }` and `reasoning_effort`.
+    Deepseek,
 }
 
 impl Style {
@@ -34,6 +46,7 @@ impl Style {
             Self::Default => "default",
             Self::Openrouter => "openrouter",
             Self::Openai => "openai",
+            Self::Deepseek => "deepseek",
         }
     }
 }
@@ -59,6 +72,7 @@ pub enum Part {
         text: String,
         signature: Option<String>,
     },
+    Redacted(String),
     ToolCall {
         id: String,
         name: String,
@@ -173,6 +187,7 @@ pub enum Delta {
     Text(String),
     Reasoning(String),
     Signature(String),
+    Redacted(String),
     ToolStart { idx: u32, id: String, name: String },
     ToolArgs { idx: u32, fragment: String },
     ToolExtra { idx: u32, extra: Value },

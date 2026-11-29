@@ -14,8 +14,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    AgentSpec, Error, Invocation, Job, Kernel, Pending, Resolved, Result, Signal, agent, ev, id,
-    kind, prompt, skill, skills,
+    AgentSpec, Error, Invocation, Job, Kernel, Pending, Resolved, Result, Signal, agent, compact,
+    ev, id, kind, prompt, skill, skills,
 };
 
 /// Retries come from [`crate::step::retry_wait`]. Nothing of a failed
@@ -864,6 +864,8 @@ impl Kernel {
                 tools: tools.clone(),
                 max_tokens: None,
                 effort: None,
+                budget: None,
+                clear: compact::clear(&m),
             };
             m.provider.tune(&mut req, &m.effort);
             let mid = id("msg");
@@ -988,6 +990,7 @@ impl Kernel {
                             }
                             data
                         }
+                        Part::Redacted(d) => json!({ "text": "", "redacted": d }),
                         _ => return None,
                     };
                     let id = if i == 0 {

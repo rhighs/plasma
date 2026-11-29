@@ -359,6 +359,7 @@ pub trait Backend: Send + Sync {
         _integration: &'a str,
         _base_url: &'a str,
         _key: Option<&'a str>,
+        _wire: Option<&'a str>,
     ) -> BoxFuture<'a, Result<()>> {
         unimplemented("connect_custom")
     }
@@ -672,9 +673,10 @@ impl Client {
         integration: &str,
         base_url: &str,
         key: Option<&str>,
+        wire: Option<&str>,
     ) -> Result<()> {
         self.backend
-            .connect_custom(location, integration, base_url, key)
+            .connect_custom(location, integration, base_url, key, wire)
             .await
     }
     pub async fn connect_oauth(

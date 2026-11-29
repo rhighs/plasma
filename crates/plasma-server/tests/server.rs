@@ -1759,10 +1759,12 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     assert_eq!(std::fs::read_to_string(creds.join("keyed"))?, "sk-k");
     assert!(client.connect_key(None, "local", "k").await.is_err());
 
-    let bad = client.connect_custom(None, "Bad Name", &base, None).await;
+    let bad = client
+        .connect_custom(None, "Bad Name", &base, None, None)
+        .await;
     assert!(bad.is_err());
     client
-        .connect_custom(None, "box", &base, Some("sk-box"))
+        .connect_custom(None, "box", &base, Some("sk-box"), None)
         .await?;
     let cfg_text = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
     assert!(cfg_text.contains("[providers.box]"), "{cfg_text}");
@@ -1772,7 +1774,110 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     );
     assert_eq!(std::fs::read_to_string(creds.join("box"))?, "sk-box");
     assert_eq!(slugs().await?, ["keyed/m1", "local/m1", "box/m1"]);
+
+    client
+        .connect_custom(None, "claudeproxy", &base, Some("sk-ant"), Some("anthropic"))
+        .await?;
+    let cfg_text = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
+    assert!(cfg_text.contains("[providers.claudeproxy]"), "{cfg_text}");
+    assert!(cfg_text.contains("wire = \"anthropic\""), "{cfg_text}");
+    assert!(
+        client
+            .connect_custom(None, "badwire", &base, None, Some("bogus"))
+            .await
+            .is_err()
+    );
     h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn anthropic_supports_oauth_and_api_key_switching() -> Test {
+    let token_url = json_server(
+        "/v1/oauth/token",
+        json!({ "access_token": "sk-ant-oat-acc", "refresh_token": "ref-1", "expires_in": 3600 }),
+    )
+    .await?;
+    let anthropic = plasma_provider::builtins()
+        .into_iter()
+        .find(|p| p.name == "anthropic")
+        .ok_or("missing anthropic preset")?;
+    let opencode = plasma_provider::builtins()
+        .into_iter()
+        .find(|p| p.name == "opencode")
+        .ok_or("missing opencode preset")?;
+    let tmp = tempfile::tempdir()?;
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work)?;
+    let cfg = Config::new(vec![anthropic, opencode], tmp.path().join("creds"));
+    let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let local = Local::with_anthropic_oauth(
+        kernel.clone(),
+        Opts {
+            dir: work.to_string_lossy().into_owned(),
+            version: "test".into(),
+            model: None,
+            config: Some(tmp.path().join("config.toml")),
+            oauth: Default::default(),
+        },
+        plasma_provider::OAuth {
+            token_url,
+            ..plasma_provider::OAuth::anthropic()
+        },
+    );
+    let client = local.client();
+
+    let list = client.integrations(None).await?;
+    let ant = list
+        .iter()
+        .find(|i| i.id == "anthropic")
+        .ok_or("no anthropic integration")?;
+    let method_kinds: Vec<&str> = ant.methods.iter().map(|m| m.kind.as_str()).collect();
+    assert_eq!(method_kinds, ["oauth", "key"]);
+    assert!(ant.connections.is_empty());
+
+    let method_id = ant.methods[0].id.clone().ok_or("no oauth method id")?;
+    let attempt = client.connect_oauth(None, "anthropic", &method_id).await?;
+    assert_eq!(attempt.mode, "code");
+    assert!(!attempt.instructions.is_empty());
+    let state = attempt
+        .url
+        .split("state=")
+        .nth(1)
+        .and_then(|s| s.split('&').next())
+        .ok_or("no state")?;
+    client
+        .complete_oauth(None, "anthropic", &attempt.attempt_id, Some(&format!("code123#{state}")))
+        .await?;
+    assert_eq!(
+        client
+            .oauth_status(None, "anthropic", &attempt.attempt_id)
+            .await?
+            .status,
+        "complete"
+    );
+    assert!(tmp.path().join("creds/anthropic.toml").is_file());
+    let list = client.integrations(None).await?;
+    let ant = list
+        .iter()
+        .find(|i| i.id == "anthropic")
+        .ok_or("no anthropic integration")?;
+    assert_eq!(ant.connections.len(), 1);
+
+    // Switching to an API key replaces the OAuth file cleanly.
+    client.connect_key(None, "anthropic", "sk-ant-api03-test").await?;
+    assert!(tmp.path().join("creds/anthropic").is_file());
+    assert!(!tmp.path().join("creds/anthropic.toml").exists());
+
+    // OpenCode preset accepts a user key cleanly.
+    client.connect_key(None, "opencode", "oc-key-1").await?;
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("creds/opencode"))?,
+        "oc-key-1"
+    );
+
+    drop(local);
+    kernel.shutdown().await;
     Ok(())
 }
 

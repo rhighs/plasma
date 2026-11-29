@@ -1,6 +1,6 @@
-//! Inference providers: one request shape, one delta stream, two OpenAI wire
-//! adapters (Chat Completions and Responses). A provider names a wire, a base
-//! URL and how to authenticate.
+//! Inference providers: one request shape, one delta stream, wire adapters
+//! for Anthropic Messages and OpenAI (Chat Completions and Responses). A
+//! provider names a wire, a base URL and how to authenticate.
 
 mod auth;
 mod config_file;
@@ -15,11 +15,12 @@ mod types;
 mod wire;
 
 pub use auth::{
-    Credential, Login, OAuth, access, callback, complete_login, credential, key, login_url, logout,
-    save_key,
+    Credential, Login, OAuth, access, anthropic_access, anthropic_credential, anthropic_login_url,
+    callback, complete_anthropic_login, complete_login, credential, key, login_url, logout,
+    logout_provider, save_key,
 };
 pub use config_file::{read_patches, write_provider};
-pub use effort::{Levels, Source, TTL};
+pub use effort::{Levels, Source, TTL, Think};
 pub use error::Error;
 pub use image::{Aspect, Image, generate_image};
 pub use models::{Listed, discover, forget, models, saved};
@@ -28,4 +29,6 @@ pub use provider::{
     builtins, catalog,
 };
 pub use stream::{DeltaStream, http_client, stream};
-pub use types::{Delta, Effort, Finish, Message, ModelRequest, Part, Role, Style, Tool, Usage};
+pub use types::{
+    Clear, Delta, Effort, Finish, Message, ModelRequest, Part, Role, Style, Tool, Usage,
+};

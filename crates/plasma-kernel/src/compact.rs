@@ -3,12 +3,12 @@
 //! instead of a second copy of an unchanged file.
 
 use futures_util::StreamExt;
-use plasma_provider::{Delta, Finish, Message, ModelRequest, Part, Role, Usage};
+use plasma_provider::{Clear, Delta, Finish, Message, ModelRequest, Part, Role, Usage, Wire};
 use plasma_tools::Output;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::history::{self, KEEP, UNCHANGED};
+use crate::history::{self, BATCH, KEEP, KEPT_TOOLS, UNCHANGED};
 use crate::turn::usage_json;
 use crate::{Kernel, Resolved, Result, ev, id, kind};
 
@@ -85,15 +85,27 @@ impl std::str::FromStr for Buffer {
 
 const PROMPT: &str = "Summarize this session so far so the work can continue from the summary alone. Do not call tools. Use these sections: Goal; Decisions; Files touched (paths and what changed); Current state; Open tasks; Next step. Quote exact paths, names, commands and errors. Stay under 2000 tokens.";
 
+/// Claude on the Anthropic wire clears old tool results server-side, which
+/// keeps signed thinking valid; every other model gets them cleared in
+/// `history::request`.
+pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
+    (m.provider.wire == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
+        keep: KEEP as u32,
+        batch: BATCH as u32,
+        exclude: KEPT_TOOLS.map(str::to_owned).to_vec(),
+    })
+}
+
 impl Kernel {
     /// The request history, and the stream position it was read at, past which
     /// `compact_after` finds what the step added.
     pub(crate) async fn history(&self, sid: &str, m: &Resolved) -> Result<(Vec<Message>, i64)> {
         let sid = sid.to_owned();
+        let local = clear(m).is_none();
         let model = m.full.clone();
         self.query(move |r| {
             let s = r.messages_since_compaction(&sid)?;
-            Ok((history::request(&s.val, true, &model), s.at))
+            Ok((history::request(&s.val, local, &model), s.at))
         })
         .await
     }
@@ -118,7 +130,7 @@ impl Kernel {
             self.query(move |r| Ok(r.messages_after(&sid, at)?.val))
                 .await?
         };
-        let growth = history::growth(&req.messages, &new, true, &m.full);
+        let growth = history::growth(&req.messages, &new, clear(m).is_none(), &m.full);
         let used = u
             .input
             .saturating_add(u.cache_read)
@@ -165,6 +177,8 @@ impl Kernel {
                         tools,
                         max_tokens: None,
                         effort: None,
+                        budget: None,
+                        clear: clear(&m),
                     };
                     m.provider.tune(&mut req, &m.effort);
                     self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)

@@ -27,6 +27,7 @@ fn builtin_of(name: &str) -> Option<Provider> {
 pub(crate) fn upsert_custom(
     app: &App,
     name: &str,
+    wire: Wire,
     base_url: &str,
     key: Option<&str>,
 ) -> Result<(), ApiErr> {
@@ -36,7 +37,7 @@ pub(crate) fn upsert_custom(
         header: None,
     });
     let incoming = Patch {
-        wire: Some(Wire::OpenaiChat),
+        wire: Some(wire),
         base_url: Some(base_url.trim_end_matches('/').to_owned()),
         auth,
         ..Patch::default()

@@ -45,7 +45,7 @@ fn main() -> ExitCode {
             }
             Some("run") => run::exec(&args[1..]).await,
             Some("ask") => run::ask(&args[1..]).await,
-            Some("login") => login(args.get(1).map(String::as_str)).await,
+            Some("login") => login(&args[1..]).await,
             Some("logout") => logout(args.get(1).map(String::as_str)),
             Some("doctor") => doctor().await,
             Some("init") => init(),
@@ -759,9 +759,39 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-async fn login(sub: Option<&str>) -> Result<u8, String> {
-    let provider = sub.ok_or("usage: plasma login <provider>")?;
-    if provider != "chatgpt" {
+async fn login(args: &[String]) -> Result<u8, String> {
+    let provider = args
+        .first()
+        .map(String::as_str)
+        .ok_or("usage: plasma login <provider> [--key]")?;
+    let force_key = args.get(1).map(String::as_str) == Some("--key");
+    if let Some(extra) = args.get(1).filter(|a| a.as_str() != "--key") {
+        return Err(format!("unknown argument `{extra}`; usage: plasma login <provider> [--key]"));
+    }
+    if provider == "anthropic" && !force_key {
+        let paths = Paths::get()?;
+        let oauth = plasma_provider::OAuth::anthropic();
+        let login = plasma_provider::anthropic_login_url(&oauth).map_err(|e| e.to_string())?;
+        println!(
+            "Open this URL to sign in with Claude, then paste the code shown on the callback page:\n\n  {}\n",
+            login.url
+        );
+        plasma_kernel::open_url(&login.url);
+        let mut line = String::new();
+        let mut stdin = BufReader::new(tokio::io::stdin());
+        stdin
+            .read_line(&mut line)
+            .await
+            .map_err(|e| e.to_string())?;
+        let input = line.trim();
+        let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
+        plasma_provider::complete_anthropic_login(&http, &oauth, &login, input, &paths.creds())
+            .await
+            .map_err(|e| e.to_string())?;
+        println!("Logged in to anthropic. Use model anthropic/<model>.");
+        return Ok(0);
+    }
+    if provider != "chatgpt" || force_key {
         return login_key(provider).await;
     }
     let paths = Paths::get()?;
@@ -815,22 +845,13 @@ async fn login_key(provider: &str) -> Result<u8, String> {
 fn logout(sub: Option<&str>) -> Result<u8, String> {
     let provider = sub.ok_or("usage: plasma logout <provider>")?;
     let creds = Paths::get()?.creds();
-    if provider == "chatgpt" {
-        plasma_provider::logout(&creds).map_err(|e| e.to_string())?;
-    } else {
-        if !provider
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        {
-            return Err(format!("no provider named {provider}"));
-        }
-        match std::fs::remove_file(creds.join(provider)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("cannot remove the {provider} key: {e}"));
-            }
-            _ => {}
-        }
+    if !provider
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(format!("no provider named {provider}"));
     }
+    plasma_provider::logout_provider(&creds, provider).map_err(|e| e.to_string())?;
     println!("logged out of {provider}");
     Ok(0)
 }

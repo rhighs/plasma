@@ -79,11 +79,14 @@ fn request() -> ModelRequest {
         }],
         max_tokens: Some(1000),
         effort: None,
+        budget: None,
+        clear: None,
     }
 }
 
 fn fixture_for(wire: Wire) -> &'static str {
     match wire {
+        Wire::Anthropic => "anthropic.sse",
         Wire::OpenaiChat => "openai_chat.sse",
         Wire::OpenaiResponses => "openai_responses.sse",
     }
@@ -857,6 +860,8 @@ async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
     let req = ModelRequest {
         messages,
         effort: Some(Effort::LOW),
+        budget: None,
+        clear: None,
         ..request()
     };
     let body = sent(Wire::OpenaiResponses, &req).await?;
@@ -1158,6 +1163,8 @@ async fn a_model_can_take_the_other_openai_wire_than_its_provider() -> Test {
     let req = ModelRequest {
         model: "gpt-6".into(),
         effort: Some(Effort::HIGH),
+        budget: None,
+        clear: None,
         ..request()
     };
     let key = Key::new("sk-test");
@@ -1270,6 +1277,8 @@ async fn ask(provider: &Provider, model: &str) -> Result<Vec<Result<Delta, Error
     let req = ModelRequest {
         model: model.into(),
         effort: Some(Effort::HIGH),
+        budget: None,
+        clear: None,
         ..request()
     };
     let key = Key::new("sk-test");

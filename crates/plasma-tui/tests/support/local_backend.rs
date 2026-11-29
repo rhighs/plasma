@@ -502,12 +502,13 @@ impl Backend for RecordingBackend {
         i: &'a str,
         u: &'a str,
         k: Option<&'a str>,
+        w: Option<&'a str>,
     ) -> BoxFuture<'a, Result<()>> {
         self.record_unit(
             "integration.custom.connect",
             &[i],
             loc_q(l),
-            json!({ "baseURL": u, "key": k }),
+            json!({ "baseURL": u, "key": k, "wire": w }),
         )
     }
     fn connect_oauth<'a>(

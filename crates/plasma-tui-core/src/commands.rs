@@ -214,7 +214,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "connect",
         Group::Tools,
         "[provider [key|code]]",
-        "log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL",
+        "connect a provider: Claude, ChatGPT, API key, OpenCode or a custom endpoint",
     ),
 ];
 

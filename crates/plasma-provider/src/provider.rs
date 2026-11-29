@@ -6,9 +6,13 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::effort::{self, Levels, Source};
+use crate::effort::{self, Levels, Source, Think};
 use crate::error::Error;
 use crate::types::{Effort, ModelRequest, Style};
+
+/// The output cap sent to an Anthropic model plasma has no limits for; the
+/// wire requires one.
+pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
 
 /// Providers whose `/responses` answered as missing, by name.
 static NO_RESPONSES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -24,6 +28,7 @@ fn openai_model(model: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Wire {
+    Anthropic,
     OpenaiChat,
     OpenaiResponses,
 }
@@ -31,6 +36,7 @@ pub enum Wire {
 impl Wire {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Anthropic => "anthropic",
             Self::OpenaiChat => "openai-chat",
             Self::OpenaiResponses => "openai-responses",
         }
@@ -46,6 +52,8 @@ pub enum Auth {
         header: Option<String>,
     },
     ChatGpt,
+    /// Anthropic: supports both Claude Pro/Max OAuth (`anthropic.toml`) and API keys (`ANTHROPIC_API_KEY` or `anthropic`).
+    Anthropic,
 }
 
 /// USD per million tokens.
@@ -102,6 +110,7 @@ impl Model {
             default: self.default.clone().filter(|d| efforts.contains(d)),
             efforts,
             mandatory: self.mandatory,
+            think: None,
             source: Source::Config,
         })
     }
@@ -211,6 +220,7 @@ pub struct Provider {
 pub struct Key {
     pub(crate) secret: String,
     pub(crate) account: Option<String>,
+    pub(crate) oauth: bool,
 }
 
 impl Key {
@@ -218,7 +228,22 @@ impl Key {
         Self {
             secret: s.into(),
             account: None,
+            oauth: false,
         }
+    }
+
+    pub(crate) fn oauth(secret: String, account: Option<String>) -> Self {
+        Self {
+            secret,
+            account,
+            oauth: true,
+        }
+    }
+
+    /// Whether this credential uses Anthropic OAuth Bearer authentication
+    /// (from an OAuth login or an `sk-ant-oat` setup token).
+    pub(crate) fn is_anthropic_oauth(&self) -> bool {
+        self.oauth || self.secret.starts_with("sk-ant-oat")
     }
 }
 
@@ -234,30 +259,35 @@ impl Provider {
         match &self.auth {
             Auth::None => true,
             Auth::ChatGpt => crate::credential(cred_dir).is_ok(),
+            Auth::Anthropic => {
+                crate::anthropic_credential(cred_dir).is_ok() || self.api_key(cred_dir).is_ok()
+            }
             Auth::Key { .. } => self.api_key(cred_dir).is_ok(),
         }
     }
 
     /// A non-empty env var wins; otherwise `<cred_dir>/<provider name>` holds the
-    /// key. The ChatGPT subscription resolves through `crate::key`.
+    /// key. Subscription OAuth tokens resolve through `crate::key`.
     pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
         let secret = |s: String| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
-        match &self.auth {
-            Auth::None | Auth::ChatGpt => Ok(None),
-            Auth::Key { env, .. } => std::env::var(env)
-                .ok()
-                .and_then(secret)
-                .or_else(|| {
-                    std::fs::read_to_string(cred_dir.join(&self.name))
-                        .ok()
-                        .and_then(secret)
-                })
-                .map(|s| Some(Key::new(s)))
-                .ok_or_else(|| Error::MissingKey {
-                    provider: self.name.clone(),
-                    env: env.clone(),
-                }),
-        }
+        let env = match &self.auth {
+            Auth::None | Auth::ChatGpt => return Ok(None),
+            Auth::Anthropic => "ANTHROPIC_API_KEY",
+            Auth::Key { env, .. } => env.as_str(),
+        };
+        std::env::var(env)
+            .ok()
+            .and_then(secret)
+            .or_else(|| {
+                std::fs::read_to_string(cred_dir.join(&self.name))
+                    .ok()
+                    .and_then(secret)
+            })
+            .map(|s| Some(Key::new(s)))
+            .ok_or_else(|| Error::MissingKey {
+                provider: self.name.clone(),
+                env: env.to_owned(),
+            })
     }
 
     /// The wire `model` goes over: its own `wire`, else `/responses` for an
@@ -350,8 +380,19 @@ impl Provider {
     /// to what the model takes.
     pub fn tune(&self, req: &mut ModelRequest, want: &Effort) {
         let s = self.spec(&req.model);
-        req.max_tokens = s.output;
-        req.effort = s.levels.resolve(want);
+        req.max_tokens = s
+            .output
+            .or((self.wire == Wire::Anthropic).then_some(DEFAULT_OUTPUT));
+        let label = s.levels.resolve(want);
+        let think = s.levels.think.unwrap_or_default();
+        let anthropic = self.wire == Wire::Anthropic;
+        req.effort = label
+            .clone()
+            .filter(|l| !(anthropic && (l.is_none() || think == Think::Budget)));
+        req.budget = label
+            .as_ref()
+            .filter(|_| anthropic && think != Think::Adaptive)
+            .and_then(budget);
     }
 
     pub fn price(&self, model: &str) -> Option<Price> {
@@ -362,15 +403,34 @@ impl Provider {
     }
 }
 
+/// The thinking token budget an Anthropic model without adaptive thinking
+/// gets for `effort`; none switches thinking off.
+fn budget(effort: &Effort) -> Option<u32> {
+    match effort.as_str() {
+        "none" => None,
+        "minimal" | "low" => Some(1024),
+        "high" => Some(16_384),
+        "xhigh" | "max" => Some(32_000),
+        _ => Some(4096),
+    }
+}
+
 enum By {
     None,
     Env(&'static str),
     ChatGpt,
+    Anthropic,
 }
 
 struct Preset(&'static str, Wire, &'static str, By);
 
 const PRESETS: &[Preset] = &[
+    Preset(
+        "anthropic",
+        Wire::Anthropic,
+        "https://api.anthropic.com/v1",
+        By::Anthropic,
+    ),
     Preset(
         "chatgpt",
         Wire::OpenaiResponses,
@@ -384,16 +444,82 @@ const PRESETS: &[Preset] = &[
         By::Env("OPENAI_API_KEY"),
     ),
     Preset(
-        "openai-compatible",
-        Wire::OpenaiChat,
-        "http://localhost:8000/v1",
-        By::None,
-    ),
-    Preset(
         "openrouter",
         Wire::OpenaiChat,
         "https://openrouter.ai/api/v1",
         By::Env("OPENROUTER_API_KEY"),
+    ),
+    Preset(
+        "opencode",
+        Wire::OpenaiChat,
+        "https://opencode.ai/zen/v1",
+        By::Env("OPENCODE_API_KEY"),
+    ),
+    Preset(
+        "opencode-go",
+        Wire::OpenaiChat,
+        "https://opencode.ai/inference/go/openai/v1",
+        By::Env("OPENCODE_API_KEY"),
+    ),
+    Preset(
+        "deepseek",
+        Wire::OpenaiChat,
+        "https://api.deepseek.com/v1",
+        By::Env("DEEPSEEK_API_KEY"),
+    ),
+    Preset(
+        "groq",
+        Wire::OpenaiChat,
+        "https://api.groq.com/openai/v1",
+        By::Env("GROQ_API_KEY"),
+    ),
+    Preset(
+        "mistral",
+        Wire::OpenaiChat,
+        "https://api.mistral.ai/v1",
+        By::Env("MISTRAL_API_KEY"),
+    ),
+    Preset(
+        "xai",
+        Wire::OpenaiChat,
+        "https://api.x.ai/v1",
+        By::Env("XAI_API_KEY"),
+    ),
+    Preset(
+        "together",
+        Wire::OpenaiChat,
+        "https://api.together.xyz/v1",
+        By::Env("TOGETHER_API_KEY"),
+    ),
+    Preset(
+        "cerebras",
+        Wire::OpenaiChat,
+        "https://api.cerebras.ai/v1",
+        By::Env("CEREBRAS_API_KEY"),
+    ),
+    Preset(
+        "fireworks",
+        Wire::OpenaiChat,
+        "https://api.fireworks.ai/inference/v1",
+        By::Env("FIREWORKS_API_KEY"),
+    ),
+    Preset(
+        "ollama",
+        Wire::OpenaiChat,
+        "http://localhost:11434/v1",
+        By::None,
+    ),
+    Preset(
+        "lmstudio",
+        Wire::OpenaiChat,
+        "http://localhost:1234/v1",
+        By::None,
+    ),
+    Preset(
+        "openai-compatible",
+        Wire::OpenaiChat,
+        "http://localhost:8000/v1",
+        By::None,
     ),
 ];
 
@@ -411,12 +537,14 @@ pub fn builtins() -> Vec<Provider> {
                     header: None,
                 },
                 By::ChatGpt => Auth::ChatGpt,
+                By::Anthropic => Auth::Anthropic,
             },
             headers: Vec::new(),
             models: Vec::new(),
             reasoning: Reasoning {
                 style: match p.0 {
                     "openrouter" => Style::Openrouter,
+                    "deepseek" => Style::Deepseek,
                     _ => Style::Default,
                 },
                 discovery: Discovery::Auto,

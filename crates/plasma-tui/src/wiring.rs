@@ -498,18 +498,23 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .connect_key(location, &integration, &key)
             .await
             .map_or_else(
-                |error| failed(error.to_string()),
+                |error| Msg::ManageFailed {
+                    message: error.to_string(),
+                },
                 |()| Msg::IntegrationConnected { integration },
             ),
         Effect::ConnectCustom {
             name,
             base_url,
             key,
+            wire,
         } => client
-            .connect_custom(location, &name, &base_url, key.as_deref())
+            .connect_custom(location, &name, &base_url, key.as_deref(), wire.as_deref())
             .await
             .map_or_else(
-                |error| failed(error.to_string()),
+                |error| Msg::ManageFailed {
+                    message: error.to_string(),
+                },
                 |()| Msg::IntegrationConnected { integration: name },
             ),
         Effect::ConnectOAuth {
@@ -519,7 +524,9 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .connect_oauth(location, &integration, &method)
             .await
             .map_or_else(
-                |error| failed(error.to_string()),
+                |error| Msg::ManageFailed {
+                    message: error.to_string(),
+                },
                 |attempt| {
                     let browser = std::env::var("BROWSER").ok();
                     let opener = browser.clone().unwrap_or_else(|| {
@@ -566,11 +573,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .complete_oauth(location, &integration, &attempt, Some(&code))
             .await
         {
-            Ok(()) => Msg::Notice {
-                text: format!("{integration} accepted the code"),
-                error: false,
+            Ok(()) => Msg::IntegrationConnected { integration },
+            Err(error) => Msg::ManageFailed {
+                message: error.to_string(),
             },
-            Err(error) => failed(error.to_string()),
         },
         Effect::ConnectCommand {
             integration,

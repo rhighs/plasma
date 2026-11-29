@@ -476,11 +476,12 @@ pub enum Effect {
         integration: String,
         key: String,
     },
-    /// Install an OpenAI-compatible provider named `name`.
+    /// Install a custom OpenAI or Anthropic-compatible provider named `name`.
     ConnectCustom {
         name: String,
         base_url: String,
         key: Option<String>,
+        wire: Option<String>,
     },
     /// Start an OAuth connect with one of the integration's methods.
     ConnectOAuth {
