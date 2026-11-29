@@ -614,7 +614,7 @@ fn rejection_preserves_text_and_offers_retry() -> Test {
         effects.as_slice(),
         [Effect::AdmitPrompt { text, .. }] if text == "Please fix the test"
     ));
-    assert_eq!(state.composer.outbox_len(), 1);
+    assert_eq!(state.composer.pending().count(), 1);
     assert!(state.composer.draft().is_empty());
     assert!(state.pending_prompts().is_empty());
     assert_eq!(state.blocks().len(), 1);
@@ -1049,7 +1049,7 @@ fn a_created_session_is_selected_and_admits_the_first_prompt() -> Test {
     };
     assert_eq!(session_id, "ses_new");
     assert_eq!(text, "Start the refactor");
-    assert_eq!(state.composer.outbox_len(), 1);
+    assert_eq!(state.composer.pending().count(), 1);
     assert_eq!(state.transcript.messages("ses_new").len(), 1);
     assert!(state.pending_prompts().is_empty());
     assert_eq!(
@@ -1519,7 +1519,7 @@ fn a_skill_typed_before_any_session_creates_one_and_then_runs() -> Test {
         }),
         "{effects:?}"
     );
-    assert_eq!(state.composer.outbox_len(), 0);
+    assert_eq!(state.composer.pending().count(), 0);
     assert_eq!(
         submitted(&mut state, "/ship v2"),
         [Effect::RunCommand {

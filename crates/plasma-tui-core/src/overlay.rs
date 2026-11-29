@@ -472,11 +472,6 @@ pub fn surface_rows(state: &AppState, surface: &Surface) -> Rows {
     rows(state, surface.kind(), surface.filter())
 }
 
-/// Recent session trees, with parents preceding their subagents.
-pub fn session_rows(state: &AppState) -> Vec<Row> {
-    session_tree(state, "")
-}
-
 fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
     let here = state.location.directory();
     let candidates: Vec<_> = state

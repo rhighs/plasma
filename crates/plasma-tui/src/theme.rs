@@ -439,18 +439,8 @@ impl Theme {
         }
     }
 
-    /// The same tiers with OSC 8 hyperlinks on or off.
-    pub fn with_links(self, links: bool) -> Self {
-        Self { links, ..self }
-    }
-
     pub fn links(self) -> bool {
         self.links
-    }
-
-    /// The same tiers for a light (`true`) or a dark background.
-    pub fn with_light_background(self, light: bool) -> Self {
-        Self { light, ..self }
     }
 
     pub fn light(self) -> bool {
@@ -846,17 +836,6 @@ impl Theme {
             GlyphTier::Ascii => "-",
         };
         unit.repeat(usize::from(width))
-    }
-
-    /// A measured bar: filled cells in the running hue, the rest as track.
-    pub fn hbar(self, filled: usize, cells: usize) -> (String, String) {
-        let cells = cells.max(1);
-        let filled = filled.min(cells);
-        let (fill, track) = match self.glyph {
-            GlyphTier::Blocks => ("━", "─"),
-            GlyphTier::Ascii => ("=", "-"),
-        };
-        (fill.repeat(filled), track.repeat(cells - filled))
     }
 }
 

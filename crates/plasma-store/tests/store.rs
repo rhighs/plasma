@@ -211,28 +211,6 @@ fn concurrent_stores_and_read_only_readers_share_one_directory() -> R {
 }
 
 #[test]
-fn events_with_reads_only_the_requested_kind_in_stream_order() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path())?;
-    store.append(vec![
-        created("e1", "s1"),
-        ev("e2", "s1", "workflow.linked", json!({ "run_id": "r1" })),
-        created("e3", "s2"),
-        ev("e4", "s2", "workflow.linked", json!({ "run_id": "r2" })),
-    ])?;
-
-    let events = store.reader()?.events_with("workflow.linked")?;
-    assert_eq!(
-        events
-            .iter()
-            .map(|event| event.id.as_str())
-            .collect::<Vec<_>>(),
-        ["e2", "e4"]
-    );
-    Ok(())
-}
-
-#[test]
 fn owner_finds_the_aggregate_inside_an_event_id() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
@@ -279,23 +257,6 @@ fn session_metadata_is_replaced_whole_and_survives_other_updates() -> R {
     )])?;
     let got = store.reader()?.session("s1")?.val.ok_or("no session")?;
     assert_eq!(got.metadata, Some(json!({})));
-    Ok(())
-}
-
-#[test]
-fn latest_with_skips_deleted_sessions_before_the_limit() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path())?;
-    store.append(vec![
-        created("c1", "live"),
-        ev("l1", "live", "x.linked", json!({})),
-        created("c2", "gone"),
-        ev("l2", "gone", "x.linked", json!({})),
-        ev("d2", "gone", kind::SESSION_DELETED, json!({})),
-    ])?;
-    let got = store.reader()?.latest_with("x.linked", 1)?;
-    assert_eq!(got.len(), 1);
-    assert_eq!(got[0].aggregate_id, "live");
     Ok(())
 }
 

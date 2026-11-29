@@ -233,11 +233,6 @@ impl Editor {
         (start != end).then_some((start, end))
     }
 
-    pub fn selected_text(&self) -> Option<String> {
-        let (start, end) = self.selection()?;
-        Some(self.chars()[start..end].iter().collect())
-    }
-
     /// Replace the text and put the cursor at the end.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.replace_text(text.into());
@@ -1129,10 +1124,6 @@ impl Composer {
 
     pub fn pending(&self) -> impl Iterator<Item = &crate::prompt::OutboxEntry> {
         self.outbox.pending()
-    }
-
-    pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
     }
 }
 

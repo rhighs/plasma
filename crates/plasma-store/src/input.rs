@@ -61,37 +61,6 @@ impl Reader {
             Ok(found.into_iter().map(|(_, rid)| rid.to_owned()).collect())
         })
     }
-
-    pub fn inputs_at(&self, sid: &str, seq: i64) -> Result<Snapshot<Vec<(String, Value)>>> {
-        self.snapshot_aggregate(sid, |s| {
-            let mut order = Vec::new();
-            let mut by_request = HashMap::<&str, Vec<&Event>>::new();
-            for e in s.aggregate_events(sid) {
-                if e.stream_seq > seq {
-                    continue;
-                }
-                if !matches!(
-                    e.kind.as_str(),
-                    "prompt.queued" | UPDATED | "prompt.cancelled" | "message.created"
-                ) {
-                    continue;
-                }
-                if let Some(rid) = e.data["request_id"].as_str() {
-                    if e.kind == "prompt.queued" {
-                        order.push(rid);
-                    }
-                    by_request.entry(rid).or_default().push(e);
-                }
-            }
-            Ok(order
-                .into_iter()
-                .filter_map(|rid| {
-                    receipt(by_request.get(rid)?.iter().copied(), sid, rid)
-                        .map(|value| (rid.to_owned(), value))
-                })
-                .collect())
-        })
-    }
 }
 
 /// What `receipt` would say after `after`: the sequence of the update that

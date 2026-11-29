@@ -91,7 +91,7 @@ fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
             subagents: count,
             ..StatusInput::default()
         };
-        let segments = layout::status_segments(&input);
+        let segments = layout::fitted_segments(&input, u16::MAX, Theme::default());
         let sub = segments
             .iter()
             .find(|segment| segment.kind == SegmentKind::Subagents);

@@ -342,7 +342,11 @@ fn bare_url_inside_bold_keeps_strong_style() {
     use plasma_tui::theme::TextRole;
     use ratatui::style::Modifier;
 
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks).with_links(true);
+    let theme = Theme::detect(|name| match name {
+        "PLASMA_COLOR" => Some("truecolor".into()),
+        "PLASMA_HYPERLINKS" => Some("on".into()),
+        _ => None,
+    });
     let block = BlockId::new("bold_url", 0);
     let lines =
         Markdown::new().render(&block, "**See https://example.com**", true, 80, theme, true);

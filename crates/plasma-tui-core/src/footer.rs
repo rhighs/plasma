@@ -36,15 +36,6 @@ impl ContextUsage {
             .map(|window| self.used as f64 * 100.0 / window as f64)
     }
 
-    /// Where the next step compacts: the window less the buffer, as a
-    /// percentage. This is the point the status bar marks, since a step that
-    /// lands past it triggers a summary.
-    pub fn compacts_at(&self) -> Option<f64> {
-        let window = self.window.filter(|window| *window > 0)?;
-        let free = self.free?;
-        Some(window.saturating_sub(free) as f64 * 100.0 / window as f64)
-    }
-
     pub fn level(&self) -> UsageLevel {
         match self.percent() {
             Some(percent) if percent > CONTEXT_CRITICAL => UsageLevel::Critical,

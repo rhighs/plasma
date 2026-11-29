@@ -18,14 +18,15 @@ fn a_reply_event_removes_the_request() -> Test {
     assert_eq!(
         state
             .requests
-            .permission_head()
+            .permissions()
+            .first()
             .map(|request| request.id.as_str()),
         Some("per_2")
     );
     // The form reply event names `frm_1`.
     send(&mut state, events[5].clone());
     assert_eq!(
-        state.requests.form_head().map(|form| form.id.as_str()),
+        state.requests.forms().first().map(|form| form.id.as_str()),
         Some("frm_2")
     );
     Ok(())
@@ -88,7 +89,8 @@ fn stale_empty_permissions_do_not_hide_a_new_request() -> Test {
     assert_eq!(
         state
             .requests
-            .permission_head()
+            .permissions()
+            .first()
             .map(|request| request.id.as_str()),
         Some("per_1")
     );
@@ -120,7 +122,7 @@ fn stale_populated_permissions_do_not_restore_a_resolved_request() -> Test {
             if session_id == "ses_1" && *next == state.requests.generation()
     ));
     assert!(state.requests.permissions().is_empty());
-    assert!(state.requests.permission_head().is_none());
+    assert!(state.requests.permissions().is_empty());
     Ok(())
 }
 
@@ -147,7 +149,7 @@ fn stale_empty_forms_do_not_hide_a_new_form() -> Test {
     ));
     assert_eq!(state.requests.forms().len(), 1);
     assert_eq!(
-        state.requests.form_head().map(|form| form.id.as_str()),
+        state.requests.forms().first().map(|form| form.id.as_str()),
         Some("frm_1")
     );
     Ok(())
@@ -178,7 +180,7 @@ fn stale_populated_forms_do_not_restore_a_resolved_form() -> Test {
             if session_id == "ses_1" && *next == state.requests.generation()
     ));
     assert!(state.requests.forms().is_empty());
-    assert!(state.requests.form_head().is_none());
+    assert!(state.requests.forms().is_empty());
     Ok(())
 }
 
@@ -188,7 +190,7 @@ fn current_empty_forms_remove_a_pending_form() -> Test {
     let mut state = ready();
     send(&mut state, events[2].clone());
     assert_eq!(
-        state.requests.form_head().map(|form| form.id.as_str()),
+        state.requests.forms().first().map(|form| form.id.as_str()),
         Some("frm_1")
     );
     let generation = state.requests.generation();
@@ -204,7 +206,7 @@ fn current_empty_forms_remove_a_pending_form() -> Test {
 
     assert!(effects.is_empty());
     assert!(state.requests.forms().is_empty());
-    assert!(state.requests.form_head().is_none());
+    assert!(state.requests.forms().is_empty());
     Ok(())
 }
 
@@ -282,12 +284,13 @@ fn failed_answers_can_restore_requests_through_a_fresh_snapshot() -> Test {
     assert_eq!(
         state
             .requests
-            .permission_head()
+            .permissions()
+            .first()
             .map(|request| request.id.as_str()),
         Some("per_1")
     );
     assert_eq!(
-        state.requests.form_head().map(|form| form.id.as_str()),
+        state.requests.forms().first().map(|form| form.id.as_str()),
         Some("frm_1")
     );
     Ok(())

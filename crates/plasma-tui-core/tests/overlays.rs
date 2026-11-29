@@ -140,7 +140,8 @@ fn permissions_queue_and_a_record_appears_only_after_the_answer() -> Test {
     assert_eq!(
         state
             .requests
-            .permission_head()
+            .permissions()
+            .first()
             .map(|request| request.id.as_str()),
         Some("per_2"),
         "the second request is revealed without reordering"
@@ -162,7 +163,7 @@ fn permissions_queue_and_a_record_appears_only_after_the_answer() -> Test {
             decision: PermissionReply::Reject,
         }]
     );
-    assert!(state.requests.permission_head().is_none());
+    assert!(state.requests.permissions().is_empty());
     assert!(record(&state, "rejected write src/lib.rs"));
     Ok(())
 }
@@ -201,7 +202,7 @@ fn a_form_rejects_an_empty_required_field_then_answers() -> Test {
         Some("name is required")
     );
     assert_eq!(
-        state.requests.form_head().map(|form| form.id.as_str()),
+        state.requests.forms().first().map(|form| form.id.as_str()),
         Some("frm_1")
     );
 
@@ -221,7 +222,7 @@ fn a_form_rejects_an_empty_required_field_then_answers() -> Test {
         answer.get("name"),
         Some(&FormValue::String("v1".to_string()))
     );
-    assert!(state.requests.form_head().is_none());
+    assert!(state.requests.forms().is_empty());
     assert!(record(&state, "answered Name the release"));
     Ok(())
 }

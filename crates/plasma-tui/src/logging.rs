@@ -57,10 +57,6 @@ impl Logger {
         self.path.as_deref()
     }
 
-    pub fn transcript_enabled(&self) -> bool {
-        self.transcript
-    }
-
     /// The id that prefixes every line, so clients sharing the file stay apart.
     pub fn client(&self) -> &str {
         &self.client
@@ -148,16 +144,6 @@ fn client_id() -> String {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     )
-}
-
-/// One connection change: `phase` is `subscribe` or `read`, and `cause` is a
-/// fixed label from `plasma_protocol::sse::cause`, never error or body text.
-pub fn connection_line(phase: &str, status: &str, attempt: u32, cause: Option<&str>) -> String {
-    let line = format!("connection {status} attempt={attempt} phase={phase}");
-    match cause {
-        Some(cause) => format!("{line} cause={cause}"),
-        None => line,
-    }
 }
 
 /// `$XDG_DATA_HOME/plasma/log/tui.log`, else `%LOCALAPPDATA%` on Windows, else

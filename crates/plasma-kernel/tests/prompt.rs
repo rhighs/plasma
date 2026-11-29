@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use plasma_kernel::prompt::{BUDGET, Env, build, estimate};
+use plasma_kernel::prompt::{Env, build, estimate};
+
+const BUDGET: usize = 1_300;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -424,41 +426,6 @@ fn direct_rules_are_skipped_without_a_safe_scoped_open() -> Test {
         env.instructions,
         [(home.join(".plasma/APPEND.md"), "Global append.".into())]
     );
-    Ok(())
-}
-
-#[test]
-fn two_hundred_skills_add_a_skill_tool_within_one_percent_of_a_200k_window() -> Test {
-    let env = empty(PathBuf::from("/work/project"));
-    let skills = (0..200)
-        .map(|i| {
-            let name = format!("team-skill-{i:03}");
-            let src = format!(
-                "---\ndescription: {}\n---\nBody.",
-                "What it does and when to use it. ".repeat(10)
-            );
-            plasma_kernel::skill::parse(&src, std::path::Path::new("/x"), &name)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let budget = 200_000 / 25;
-    let (description, schema) = plasma_kernel::skills::spec(skills.iter(), budget);
-    let tool =
-        serde_json::json!({ "name": "skill", "description": description, "input_schema": schema });
-    let base = estimate(&prefix(&env));
-    let added = estimate(&tool.to_string());
-    let names = description.matches("\n- team-skill-").count();
-    println!("skill tool with 200 skills: {added} tokens on a {base}-token prefix");
-    assert_eq!(names, 200, "every name stays listed");
-    assert!(
-        description.contains("\n- team-skill-000: What it does"),
-        "{description}"
-    );
-    assert!(
-        description.ends_with("\n- team-skill-199"),
-        "late skills keep only their names"
-    );
-    assert!(description.len() <= budget, "{} chars", description.len());
-    assert!(added <= 2_100, "the skill tool is {added} tokens");
     Ok(())
 }
 

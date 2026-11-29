@@ -4,7 +4,7 @@
 //! zone, then a running turn, then the draft. A chord prefix is resolved before
 //! any surface sees the key so `ctrl+x t` is never mistaken for typing.
 
-use plasma_tui_core::{CliConfig, KeybindValue, prepare_paste};
+use plasma_tui_core::{CliConfig, KeybindValue};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 /// One key binding.
@@ -109,11 +109,6 @@ const BINDINGS: &[(&str, Field)] = &[
     ("session.page.up", |map| &mut map.page_up),
     ("session.page.down", |map| &mut map.page_down),
 ];
-
-/// The `[tui.keybinds]` ids this client reads, in table order.
-pub fn bound_ids() -> Vec<&'static str> {
-    BINDINGS.iter().map(|(id, _)| *id).collect()
-}
 
 impl Chord {
     /// The chord in the CLI's spelling, empty when unbound.
@@ -408,10 +403,6 @@ impl KeyState {
 
 /// Clean bracketed-paste content. The terminator and every control byte are
 /// stripped, so a paste can never submit, approve or launch anything.
-pub fn paste_text(input: &str) -> String {
-    prepare_paste(input)
-}
-
 fn popup_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Esc => Some(Action::PopupDismiss),

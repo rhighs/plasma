@@ -1537,19 +1537,6 @@ impl Reader {
         )
     }
 
-    pub fn events_with(&self, kind: &str) -> Result<Vec<Event>> {
-        self.read_with(
-            |s| {
-                !s.loaded_all
-                    && s.agg_kinds
-                        .iter()
-                        .any(|(agg, kinds)| !s.loaded_aggs.contains(agg) && kinds.contains(kind))
-            },
-            |s| s.ensure_kind(kind),
-            |s| Ok(s.kind_events(kind).cloned().collect()),
-        )
-    }
-
     /// Events of `kind` whose JSON `path` holds the string `val`, oldest first.
     pub fn events_where(&self, kind: &str, path: &str, val: &str) -> Result<Vec<Event>> {
         self.read_with(
@@ -1563,27 +1550,6 @@ impl Reader {
             |s| {
                 Ok(s.kind_events(kind)
                     .filter(|ev| json_path(&ev.data, path).and_then(Value::as_str) == Some(val))
-                    .cloned()
-                    .collect())
-            },
-        )
-    }
-
-    /// The newest `limit` events of `kind` on live sessions, newest first.
-    pub fn latest_with(&self, kind: &str, limit: usize) -> Result<Vec<Event>> {
-        self.read_with(
-            |s| {
-                !s.loaded_all
-                    && s.agg_kinds
-                        .iter()
-                        .any(|(agg, kinds)| !s.loaded_aggs.contains(agg) && kinds.contains(kind))
-            },
-            |s| s.ensure_kind(kind),
-            |s| {
-                Ok(s.kind_events(kind)
-                    .rev()
-                    .filter(|ev| s.sessions.contains_key(&ev.aggregate_id))
-                    .take(limit)
                     .cloned()
                     .collect())
             },

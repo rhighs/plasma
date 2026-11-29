@@ -147,7 +147,7 @@ fn posted_questions_show_a_count_and_never_a_request() -> Test {
             focused: true,
             ..StatusInput::default()
         };
-        layout::status_segments(&input)
+        layout::fitted_segments(&input, u16::MAX, Theme::default())
             .iter()
             .map(|segment| (segment.kind, segment.text()))
             .collect::<Vec<_>>()

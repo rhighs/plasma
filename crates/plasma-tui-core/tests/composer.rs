@@ -43,7 +43,6 @@ fn cursor_movement_and_selection_are_char_indexed() {
     editor.set_cursor(5);
     editor.select_right();
     assert_eq!(editor.selection(), Some((5, 6)));
-    assert_eq!(editor.selected_text().as_deref(), Some(" "));
     assert!(editor.delete_selection());
     assert_eq!(editor.text(), "helloworld");
     assert_eq!(editor.cursor(), 5);
@@ -144,7 +143,7 @@ fn shell_mode_submits_a_shell_command_instead_of_a_prompt() -> Test {
         }]
     );
     assert_eq!(state.composer.draft(), "");
-    assert_eq!(state.composer.outbox_len(), 0);
+    assert_eq!(state.composer.pending().count(), 0);
     Ok(())
 }
 

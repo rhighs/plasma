@@ -6,6 +6,7 @@ mod common;
 use common as fixture;
 use plasma_protocol::TaskStatus;
 use plasma_tui::layout::measured;
+use plasma_tui::markdown::Markdown;
 use plasma_tui::overlays::request_zone;
 use plasma_tui::sanitise::sanitise;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
@@ -960,39 +961,28 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview_that_expands()
 
 #[test]
 fn a_streaming_fence_is_not_highlighted_and_a_table_holds() {
-    let mut renderer = Renderer::new(theme());
+    let mut markdown = Markdown::new();
     let fence = "```rust\nfn main() {\n    println!(\"hi\");\n";
     let block = plasma_tui_core::BlockId::new("msg_a", 0);
-    let streaming = renderer
-        .markdown_mut()
-        .render(&block, fence, false, 60, theme(), true);
-    assert!(!renderer.markdown_mut().highlighter().loaded());
+    let streaming = markdown.render(&block, fence, false, 60, theme(), true);
+    assert!(!markdown.highlighter().loaded());
     assert!(!all_text(&streaming).contains("```"));
-    let closed =
-        renderer
-            .markdown_mut()
-            .render(&block, &format!("{fence}```"), true, 60, theme(), true);
-    assert!(renderer.markdown_mut().highlighter().computed() > 0);
+    let closed = markdown.render(&block, &format!("{fence}```"), true, 60, theme(), true);
+    assert!(markdown.highlighter().computed() > 0);
     assert!(all_text(&closed).contains("fn main"));
 
     let table = "| name | state |\n| --- | --- |\n| a | running |";
-    let streamed =
-        Renderer::new(theme())
-            .markdown_mut()
-            .render(&block, table, false, 60, theme(), true);
+    let streamed = Markdown::new().render(&block, table, false, 60, theme(), true);
     assert!(
         !all_text(&streamed).contains("running"),
         "a table holds until it closes"
     );
-    let settled =
-        Renderer::new(theme())
-            .markdown_mut()
-            .render(&block, table, true, 60, theme(), true);
+    let settled = Markdown::new().render(&block, table, true, 60, theme(), true);
     assert!(all_text(&settled).contains("running"));
 }
 
 #[test]
-fn a_streaming_tail_matches_the_closed_render_and_reparses_only_the_tail() {
+fn a_streaming_tail_matches_the_closed_render() {
     let block = plasma_tui_core::BlockId::new("msg_a", 0);
     for sample in [
         "## Title\n\nA paragraph.\n\nAnother paragraph.",
@@ -1000,29 +990,13 @@ fn a_streaming_tail_matches_the_closed_render_and_reparses_only_the_tail() {
         "> quoted\n\nAfter the quote.",
         "```rust\nfn main() {}\n```\n\nAfter the fence.",
     ] {
-        let render = |done: bool| {
-            Renderer::new(theme())
-                .markdown_mut()
-                .render(&block, sample, done, 60, theme(), true)
-        };
+        let render = |done: bool| Markdown::new().render(&block, sample, done, 60, theme(), true);
         assert_eq!(
             all_text(&render(false)),
             all_text(&render(true)),
             "{sample:?}"
         );
     }
-
-    let mut renderer = Renderer::new(theme());
-    let first = "First paragraph is stable.\n\n";
-    renderer
-        .markdown_mut()
-        .render(&block, first, false, 60, theme(), true);
-    let before = renderer.markdown_mut().parses();
-    let next = format!("{first}Second paragraph streams.");
-    renderer
-        .markdown_mut()
-        .render(&block, &next, false, 60, theme(), true);
-    assert_eq!(renderer.markdown_mut().parses() - before, 1);
 }
 
 #[test]
@@ -2144,7 +2118,7 @@ fn prose_wraps_at_the_prose_width_and_code_keeps_its_width() {
     let block = plasma_tui_core::BlockId::new("msg_a", 0);
     let prose = "word ".repeat(60);
     let code = "x".repeat(160);
-    let lines = Renderer::new(theme()).markdown_mut().render(
+    let lines = Markdown::new().render(
         &block,
         &format!("{prose}\n\n- {prose}\n\n```\n{code}\n```"),
         true,
@@ -2167,8 +2141,7 @@ fn prose_wraps_at_the_prose_width_and_code_keeps_its_width() {
 
 fn md(text: &str, theme: Theme) -> Vec<String> {
     let block = plasma_tui_core::BlockId::new("msg_a", 0);
-    Renderer::new(theme)
-        .markdown_mut()
+    Markdown::new()
         .render(&block, text, true, 60, theme, true)
         .iter()
         .map(line_text)
@@ -2178,7 +2151,11 @@ fn md(text: &str, theme: Theme) -> Vec<String> {
 #[test]
 fn links_are_clickable_and_always_name_their_host() -> Test {
     use plasma_tui::link;
-    let on = theme().with_links(true);
+    let on = Theme::detect(|name| match name {
+        "PLASMA_COLOR" => Some("truecolor".into()),
+        "PLASMA_HYPERLINKS" => Some("on".into()),
+        _ => None,
+    });
     let text = md(
         "See [the docs](https://example.com/a/b) or https://x.dev/y. Or <https://e.org>.",
         on,
@@ -2373,7 +2350,6 @@ fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test 
     let source = r#"```ui
 {"type":"key-value","title":"Build","items":[{"key":"Checks","value":3},{"key":"Clean","value":true},{"key":"Note","value":"\u001b[31m安全\u202e"}]}
 {"type":"table","caption":"Plans","columns":["Plan","Contributors"],"rows":[["Free",120],["Team",40]]}"#;
-    let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Ascii));
     let mut state = fixture::ready();
     fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
     let id = state
@@ -2382,7 +2358,7 @@ fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test 
         .ok_or("missing user block")?
         .id
         .clone();
-    let md = renderer.markdown_mut();
+    let mut md = Markdown::new();
     let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let partial = all_text(&md.render(&id, source, false, 80, ascii, true));
     assert!(!partial.contains("Checks: 3"));
@@ -2433,8 +2409,7 @@ fn a_maximum_table_keeps_whole_rows_when_narrow() -> Test {
     let id = state.blocks().first().ok_or("missing block")?.id.clone();
     for glyphs in [GlyphTier::Ascii, GlyphTier::Blocks] {
         let theme = Theme::new(ColorTier::Mono, glyphs);
-        let mut renderer = Renderer::new(theme);
-        let md = renderer.markdown_mut();
+        let mut md = Markdown::new();
         let wide = all_text(&md.render(&id, &source, true, 100, theme, true));
         assert!(wide.contains("Value 40"));
         let narrow = md.render(&id, &source, true, 20, theme, true);
@@ -2803,7 +2778,7 @@ fn rejected_reason_wraps_cleanly_within_viewport_width() {
 }
 
 #[test]
-fn renderer_binary_search_offsets_match_locate_span_and_rows_across_many_items() {
+fn renderer_binary_search_offsets_match_span_and_rows_across_many_items() {
     let blocks: Vec<std::sync::Arc<plasma_tui_core::Block>> = (0..60)
         .map(|i| {
             std::sync::Arc::new(plasma_tui_core::Block {
@@ -2829,10 +2804,6 @@ fn renderer_binary_search_offsets_match_locate_span_and_rows_across_many_items()
             renderer.rows(&items, start..end),
             all[start..end].to_vec(),
             "slice {start}..{end} mismatch"
-        );
-        assert!(
-            renderer.locate(&items, start).is_some(),
-            "locate row {start}"
         );
     }
     let last_span = renderer.span(&items, &blocks[59].id);

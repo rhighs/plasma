@@ -157,7 +157,7 @@ fn the_request_zone_scrolls_and_counts_only_answerable_requests() {
     assert!(!rendered.contains("write"), "{rendered}");
     requests.scroll_by(1, 10);
     assert_eq!(
-        requests.permission_head().map(|r| r.id.as_str()),
+        requests.permissions().first().map(|r| r.id.as_str()),
         Some("per_1")
     );
 }

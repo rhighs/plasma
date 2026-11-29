@@ -329,14 +329,6 @@ impl Requests {
         &self.forms
     }
 
-    pub fn permission_head(&self) -> Option<&PermissionRequest> {
-        self.permissions.first()
-    }
-
-    pub fn form_head(&self) -> Option<&FormInfo> {
-        self.forms.first()
-    }
-
     /// The first permission raised by any session in `scope`, in arrival
     /// order: the active session and its descendants.
     pub fn permission_in(&self, scope: &[String]) -> Option<&PermissionRequest> {

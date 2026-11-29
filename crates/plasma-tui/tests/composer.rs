@@ -90,7 +90,11 @@ fn a_slash_popup_completes_known_commands_without_submitting() -> Test {
     assert_eq!(popup.kind, PopupKind::Slash);
     assert!(composer::accept(&mut state, &popup));
     assert_eq!(state.composer.draft(), "/compact");
-    assert_eq!(state.composer.outbox_len(), 0, "completion never submits");
+    assert_eq!(
+        state.composer.pending().count(),
+        0,
+        "completion never submits"
+    );
 
     for text in ["/nope", "/tmp", "/usr/local/bin/plasma", "/help/file"] {
         state.composer.set_draft(text);
@@ -489,7 +493,7 @@ fn model_arguments_complete_fuzzily_and_tab_accepts() -> Test {
     assert_eq!(values(&state), vec!["p/beta"]);
     assert!(composer::accept(&mut state, &popup));
     assert_eq!(state.composer.draft(), "/models p/beta");
-    assert_eq!(state.composer.outbox_len(), 0);
+    assert_eq!(state.composer.pending().count(), 0);
     Ok(())
 }
 

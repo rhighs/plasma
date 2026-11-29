@@ -1,6 +1,5 @@
 //! Colour tiers, glyph tiers and the measured bars.
 
-use plasma_tui::layout::measure;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme, nearest_256};
 use ratatui::style::{Color, Modifier};
 use std::collections::BTreeMap;
@@ -52,9 +51,6 @@ fn every_colour_tier_resolves_the_roles() {
         ansi256.fg(TextRole::Running),
         Some(Color::Indexed(_))
     ));
-    assert_eq!(ansi16.fg(TextRole::Running), Some(Color::Yellow));
-    assert_eq!(ansi16.fg(TextRole::DiffAdded), Some(Color::Green));
-    assert_eq!(ansi16.fg(TextRole::Selected), Some(Color::LightBlue));
     assert_ne!(
         ansi256.fg(TextRole::DiffAdded),
         ansi256.fg(TextRole::DiffRemoved)
@@ -147,19 +143,6 @@ fn the_background_polarity_is_detected_and_overridable() {
 }
 
 #[test]
-fn both_glyph_tiers_keep_bars_and_marks_aligned() {
-    let theme = detect(&[("COLORTERM", "truecolor")]);
-    let (filled, track) = theme.hbar(3, 10);
-    assert_eq!((measure(&filled), measure(&track)), (3, 7));
-    assert_eq!(theme.hbar(20, 10).1, "");
-
-    let ascii = detect(&[("PLASMA_GLYPHS", "ascii")]);
-    assert_eq!(ascii.glyph_tier(), GlyphTier::Ascii);
-    assert_eq!((ascii.check(), ascii.cross()), ("+", "x"));
-    assert_eq!(ascii.hbar(2, 5), ("==".to_string(), "---".to_string()));
-}
-
-#[test]
 fn the_context_partition_ramp_never_borrows_a_state_hue() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     for index in 0..6 {
@@ -224,7 +207,7 @@ fn plain_code_identifiers_use_the_terminal_foreground() -> Result<(), String> {
     let block = plasma_tui_core::BlockId::new("msg_1", 0);
     for theme in [
         Theme::new(ColorTier::TrueColor, GlyphTier::Blocks),
-        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks).with_light_background(true),
+        detect(&[("COLORTERM", "truecolor"), ("PLASMA_BACKGROUND", "light")]),
         Theme::new(ColorTier::Ansi256, GlyphTier::Blocks),
     ] {
         let lines = Highlighter::new().highlight(

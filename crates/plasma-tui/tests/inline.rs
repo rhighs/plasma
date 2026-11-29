@@ -47,8 +47,8 @@ fn setup_turns_capabilities_on_and_restore_turns_them_off() {
         !startup.contains("?1000h"),
         "inline startup leaves the mouse to the terminal"
     );
-    assert!(!startup.contains(terminal::CLEAR_SCROLLBACK));
-    assert!(!restore.contains(terminal::CLEAR_SCROLLBACK));
+    assert!(!startup.contains("\x1b[3J"));
+    assert!(!restore.contains("\x1b[3J"));
     assert!(!startup.contains(terminal::TITLE_PUSH));
 
     let legacy = terminal::Setup::new(false).with_title(true);
@@ -63,7 +63,7 @@ fn setup_turns_capabilities_on_and_restore_turns_them_off() {
     assert!(full.restore().contains(terminal::MOUSE_OFF));
 
     let clear = terminal::CLEAR_ALL;
-    assert!(clear.find("\x1b[2J") < clear.find(terminal::CLEAR_SCROLLBACK));
+    assert!(clear.find("\x1b[2J") < clear.find("\x1b[3J"));
 }
 
 #[test]

@@ -640,7 +640,7 @@ fn a_direct_prompt_confirmed_queued_does_not_show_starting_after_idle() -> Test 
         )?;
     }
     assert!(!state.sessions.is_running("ses_1"));
-    assert_eq!(state.composer.outbox_len(), 1);
+    assert_eq!(state.composer.pending().count(), 1);
     assert!(state.starting_turn().is_none());
     Ok(())
 }

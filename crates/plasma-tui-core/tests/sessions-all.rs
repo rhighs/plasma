@@ -59,7 +59,9 @@ fn loaded() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Error>> {
 #[test]
 fn the_switcher_lists_every_directory_with_its_directory() -> Test {
     let state = loaded()?;
-    let rows = plasma_tui_core::overlay::session_rows(&state);
+    let rows = plasma_tui_core::overlay::rows(&state, Overlay::Sessions, "")
+        .items()
+        .to_vec();
     let seen: Vec<(&str, Option<&str>)> = rows
         .iter()
         .map(|row| (row.title.as_str(), row.detail.as_deref()))
@@ -80,11 +82,18 @@ fn the_switcher_lists_every_directory_with_its_directory() -> Test {
 fn tab_limits_the_list_to_this_directory_and_back() -> Test {
     let mut state = loaded()?;
     update(&mut state, Msg::SessionsScope);
-    let rows = plasma_tui_core::overlay::session_rows(&state);
+    let rows = plasma_tui_core::overlay::rows(&state, Overlay::Sessions, "")
+        .items()
+        .to_vec();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, "ses_a");
     update(&mut state, Msg::SessionsScope);
-    assert_eq!(plasma_tui_core::overlay::session_rows(&state).len(), 3);
+    assert_eq!(
+        plasma_tui_core::overlay::rows(&state, Overlay::Sessions, "")
+            .items()
+            .len(),
+        3
+    );
     Ok(())
 }
 
@@ -282,7 +291,7 @@ fn new_sessions_leave_model_resolution_to_the_server() -> Test {
 
 #[test]
 fn session_tree_groups_children_and_active_attachments_before_resuming_them() -> Test {
-    use plasma_tui_core::overlay::{rows, session_rows};
+    use plasma_tui_core::overlay::rows;
 
     let mut state = ready();
     let root = session_in("ses_root", "Root", 1000.0, "/work/a", false)?;
@@ -297,7 +306,7 @@ fn session_tree_groups_children_and_active_attachments_before_resuming_them() ->
         Msg::SessionsLoaded(vec![root, child, resumed.clone(), sibling]),
     );
 
-    let tree = session_rows(&state);
+    let tree = rows(&state, Overlay::Sessions, "").items().to_vec();
     let layout: Vec<_> = tree
         .iter()
         .map(|r| (r.id.as_str(), r.branches.as_slice()))
@@ -319,7 +328,7 @@ fn session_tree_groups_children_and_active_attachments_before_resuming_them() ->
 
     resumed.resumed_parent_id = None;
     update(&mut state, Msg::SessionsLoaded(vec![resumed]));
-    let detached = session_rows(&state);
+    let detached = rows(&state, Overlay::Sessions, "").items().to_vec();
     assert_eq!(detached[0].id, "ses_resumed");
     assert!(!detached[0].resumed);
     Ok(())

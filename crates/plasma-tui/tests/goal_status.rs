@@ -160,13 +160,17 @@ fn persisted_goal_lifecycle_matches_fresh_session_reads() -> Result<(), Box<dyn 
                             Some(label) => assert!(shown.ends_with(label), "{status}: {shown}"),
                             None => assert!(shown.is_empty(), "{status}: {shown}"),
                         }
-                        assert!(!layout::status_segments(&input).iter().any(|segment| {
-                            segment.kind == SegmentKind::Connection
-                                || segment
-                                    .parts
-                                    .iter()
-                                    .any(|part| part.role == TextRole::Attention)
-                        }));
+                        assert!(
+                            !layout::fitted_segments(&input, u16::MAX, theme).iter().any(
+                                |segment| {
+                                    segment.kind == SegmentKind::Connection
+                                        || segment
+                                            .parts
+                                            .iter()
+                                            .any(|part| part.role == TextRole::Attention)
+                                }
+                            )
+                        );
                         let area =
                             layout::goal_area(Rect::new(7, 19, width, 1), footer.goal.as_ref());
                         assert_eq!(area.width > 0, expected.is_some());

@@ -534,11 +534,6 @@ impl Renderer {
         self.committed.len()
     }
 
-    /// The streaming markdown renderer, for markdown-specific tests.
-    pub fn markdown_mut(&mut self) -> &mut Markdown {
-        &mut self.markdown
-    }
-
     /// Mark blocks as written. A committed block is never rendered again.
     pub fn mark_committed(&mut self, ids: &[BlockId]) {
         for id in ids {
@@ -587,30 +582,6 @@ impl Renderer {
                 return Some(row..row + len);
             }
             row += len;
-        }
-        None
-    }
-
-    /// The item showing joined `row` and the row inside it. The blank row
-    /// after an item is row `len` of that item.
-    pub fn locate(&self, items: &[Item<'_>], row: usize) -> Option<(BlockId, usize)> {
-        if self.offsets.len() == items.len() && !items.is_empty() {
-            let index = self
-                .offsets
-                .partition_point(|&start| start <= row)
-                .saturating_sub(1);
-            let item = &items[index];
-            let start = self.offsets[index];
-            let len = self.cache.get(item.id())?.lines.len();
-            return (row <= start + len).then(|| (item.id().clone(), row.saturating_sub(start)));
-        }
-        let mut start = 0usize;
-        for item in items {
-            let len = self.cache.get(item.id())?.lines.len();
-            if row <= start + len {
-                return Some((item.id().clone(), row.saturating_sub(start)));
-            }
-            start += len + 1;
         }
         None
     }

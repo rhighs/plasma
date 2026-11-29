@@ -529,8 +529,10 @@ mod cheatsheet {
                 documented.insert(id.to_string());
             }
         }
-        let bound = plasma_tui::keys::bound_ids();
-        let mut bound_set: BTreeSet<String> = bound.iter().map(|s| s.to_string()).collect();
+        let mut bound_set: BTreeSet<String> = plasma_tui::keys::KeyMap::default()
+            .labels()
+            .into_keys()
+            .collect();
         bound_set.insert("leader".to_string());
         assert_eq!(documented, bound_set, "rebind table and bound ids differ");
         Ok(())

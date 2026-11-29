@@ -1,5 +1,3 @@
-mod common;
-
 use plasma_tui::{
     composer, layout,
     theme::{ColorTier, GlyphTier, TextRole, Theme},
@@ -189,21 +187,4 @@ fn pending_stack_is_above_the_composer_in_the_drawn_screen()
         assert!(position("status").is_some(), "{lines:?}");
     }
     Ok(())
-}
-
-#[test]
-fn a_prompt_renders_without_a_step_label() {
-    use plasma_tui::transcript::Renderer;
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii);
-    let mut state = common::ready();
-    common::load(
-        &mut state,
-        vec![common::user("msg_prompt", "A visible prompt", 1.0)],
-    );
-    let mut renderer = Renderer::new(theme);
-    let blocks = state.blocks();
-    let history = renderer.render_item(plasma_tui::transcript::Item::Block(&blocks[0]), 0.0, 80);
-    assert!(!text(&history).contains("You"));
-    assert!(!text(&history).contains("included in step"));
-    assert_eq!(text(&history).matches("A visible prompt").count(), 1);
 }

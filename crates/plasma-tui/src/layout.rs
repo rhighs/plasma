@@ -512,11 +512,6 @@ impl Segment {
     }
 }
 
-/// Build the full status line, before width fitting.
-pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
-    status_segments_for_width(input, false)
-}
-
 fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segment> {
     let mut segments = Vec::new();
     if let Some(model) = input.model {

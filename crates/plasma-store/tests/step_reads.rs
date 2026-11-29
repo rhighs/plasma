@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use plasma_store::{NewEvent, Store, input, kind};
 use serde_json::{Value, json};
 
@@ -213,24 +211,9 @@ fn steps_through_counts_the_assistant_messages_up_to_a_position() -> R {
     Ok(())
 }
 
-fn folded(reader: &plasma_store::Reader) -> Result<Vec<String>, plasma_store::Error> {
-    let mut seen = HashSet::new();
-    Ok(reader
-        .inputs_at("s", i64::MAX)?
-        .val
-        .into_iter()
-        .filter(|(_, input)| input["state"] == "delivered" && input["turnID"].is_string())
-        .map(|(rid, _)| rid)
-        .filter(|rid| seen.insert(rid.clone()))
-        .collect())
-}
-
 fn agrees(reader: &plasma_store::Reader, want: &[&str]) -> R {
     let mut got = reader.delivered("s")?;
     got.sort();
-    let mut folded = folded(reader)?;
-    folded.sort();
-    assert_eq!(got, folded);
     assert_eq!(got, want);
     Ok(())
 }

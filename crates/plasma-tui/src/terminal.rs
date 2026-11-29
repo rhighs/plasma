@@ -62,9 +62,6 @@ const HISTORY_MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
 const HISTORY_MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
 pub const CURSOR_ON: &str = "\x1b[?25h";
 pub const CURSOR_OFF: &str = "\x1b[?25l";
-/// Clear the terminal's scrollback. Only sent when the transcript switches
-/// sessions or is deliberately re-emitted, never at startup.
-pub const CLEAR_SCROLLBACK: &str = "\x1b[3J";
 /// Clear the visible screen, home the cursor and then drop the scrollback, so
 /// no row of the previous page stays on screen above the new one.
 pub const CLEAR_ALL: &str = "\x1b[2J\x1b[H\x1b[3J";

@@ -49,59 +49,6 @@ fn receipts_replay_at_their_cursor_and_survive_rebuild_and_reopen() -> R {
 }
 
 #[test]
-fn batch_receipts_match_individual_receipts_in_admission_order() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path())?;
-    store.append(vec![event(
-        "session",
-        kind::SESSION_CREATED,
-        json!({"title":"s","directory":"/tmp"}),
-    )])?;
-    let events = store.append(vec![
-        event(
-            "q1",
-            "prompt.queued",
-            json!({"request_id":"z","steer":true}),
-        ),
-        event(
-            "orphan",
-            input::UPDATED,
-            json!({"request_id":"orphan","state":"consumed"}),
-        ),
-        event("q2", "prompt.queued", json!({"request_id":"a"})),
-        event(
-            "m",
-            kind::MESSAGE_CREATED,
-            json!({"id":"m","role":"user","request_id":"z"}),
-        ),
-        event(
-            "d",
-            input::UPDATED,
-            json!({"request_id":"z","state":"consumed","firstStepID":"step"}),
-        ),
-        event("c", "prompt.cancelled", json!({"request_id":"a"})),
-    ])?;
-    let reader = store.reader()?;
-    for seq in [events[3].stream_seq, i64::MAX] {
-        let batch = reader.inputs_at("s", seq)?.val;
-        let expected = ["z", "a"]
-            .into_iter()
-            .map(|id| {
-                Ok((
-                    id.to_owned(),
-                    reader
-                        .input_at("s", id, seq)?
-                        .val
-                        .ok_or("missing receipt")?,
-                ))
-            })
-            .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
-        assert_eq!(batch, expected);
-    }
-    Ok(())
-}
-
-#[test]
 fn legacy_message_only_receipts_do_not_invent_turns_or_steps() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
