@@ -152,13 +152,7 @@ pub fn expand_tabs_from(input: &str, column: &mut usize) -> String {
     out
 }
 
-/// The width of one grapheme cluster, with the corrections the old TypeScript
-/// helper applied by hand.
-///
-/// `unicode-width` implements UAX #11 plus the presentation rules the port
-/// needs: a text-presentation emoji (`☀`) is one cell, adding VS16 (`☀️`) makes
-/// it two, ZWJ families and flags are one two-cell cluster, keycaps are two,
-/// and East-Asian wide characters stay two. Control characters take no cells.
+/// Display width of one grapheme cluster (control characters take 0 cells).
 pub fn grapheme_width(grapheme: &str) -> usize {
     if grapheme.len() == 1 {
         let b = grapheme.as_bytes()[0];
@@ -170,8 +164,7 @@ pub fn grapheme_width(grapheme: &str) -> usize {
     UnicodeWidthStr::width(grapheme)
 }
 
-/// The display width of sanitised text. Escape sequences never count: they are
-/// stripped first, exactly like the TypeScript `string-width` helper.
+/// Display width of sanitized text, excluding escape sequences.
 pub fn measure(input: &str) -> usize {
     // Without an escape byte, ASCII sanitises to its printable bytes, each one
     // cell wide; controls are stripped or take no cells.

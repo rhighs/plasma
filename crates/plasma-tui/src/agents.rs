@@ -783,9 +783,7 @@ pub fn working(
     Some(clip_line(Line::from(spans), width, theme))
 }
 
-/// `text` dim with a bright plasma-tinted band sweeping across it, so the
-/// strip reads as alive without changing its width or its letters. Without
-/// colour the band is bold.
+/// Dim text with a bright sweeping highlight (bold in mono).
 fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
     const SPEED: f64 = 55.0;
     const LEAD: usize = 4;

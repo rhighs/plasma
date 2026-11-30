@@ -13,12 +13,10 @@ pub struct TranscriptScroll {
 }
 
 impl TranscriptScroll {
-    /// Rows between the bottom of the view and the newest row.
     pub fn offset(&self) -> usize {
         self.offset
     }
 
-    /// Whether the view follows the newest output.
     pub fn following(&self) -> bool {
         self.offset == 0
     }
@@ -28,20 +26,16 @@ impl TranscriptScroll {
         self.offset = self.offset.saturating_add_signed(-delta).min(self.max);
     }
 
-    /// Return to the newest output.
     pub fn follow(&mut self) {
         self.offset = 0;
     }
 
-    /// Scroll so `row`, counted from the top of the transcript, is the first
-    /// row in view, as far as the rendered height allows.
+    /// Scroll so `row` (from the top of the transcript) sits at the top of the view.
     pub fn jump_to(&mut self, row: usize) {
         self.offset = self.max.saturating_sub(row);
     }
 
-    /// Record the rendered height and the rows the view shows. While scrolled
-    /// up, rows added below keep the same rows in view instead of pushing
-    /// them away.
+    /// Record total and visible rows, keeping scrolled-up views pinned as new rows append.
     pub fn measure(&mut self, total: usize, rows: usize) {
         if self.offset > 0 && total > self.total {
             self.offset = self.offset.saturating_add(total - self.total);
@@ -61,7 +55,6 @@ impl TranscriptScroll {
         self.offset = self.offset.min(self.max);
     }
 
-    /// Forget the position, for a session switch.
     pub fn reset(&mut self) {
         *self = Self::default();
     }

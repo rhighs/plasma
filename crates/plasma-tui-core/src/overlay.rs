@@ -1,7 +1,7 @@
 //! Summoned surfaces, their row models and per-session display preferences.
 //!
 //! Only the top surface receives input. Rows are derived here from state so the
-//! renderer chooses colours and widths but never decides what exists. Every
+//! renderer chooses colors and widths but never decides what exists. Every
 //! surface distinguishes loading, error, zero rows and no filter match so the
 //! renderer can reserve one fixed height for all four.
 

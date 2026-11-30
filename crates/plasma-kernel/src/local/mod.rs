@@ -1389,15 +1389,10 @@ async fn models(app: &App) -> Vec<Value> {
                 "modelID": id,
                 "providerID": provider,
                 "name": id,
-                "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-                "time": { "released": 0 },
-                "cost": [],
-                "status": "active",
                 "enabled": true,
                 "variants": variants,
                 "limit": {
                     "context": spec.context.or(m.context).unwrap_or(0),
-                    "output": spec.output.or(m.output).unwrap_or(0),
                 },
             })
         })

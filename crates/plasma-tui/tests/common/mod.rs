@@ -220,7 +220,6 @@ pub fn session(id: &str, parent: Option<&str>, updated: f64) -> SessionInfo {
         id: id.to_string(),
         parent_id: parent.map(ToString::to_string),
         resumed_parent_id: None,
-        project_id: "proj_1".to_string(),
         agent: Some("explore".to_string()),
         model: Some(ModelRef {
             id: "claude".to_string(),
@@ -234,11 +233,9 @@ pub fn session(id: &str, parent: Option<&str>, updated: f64) -> SessionInfo {
             created: updated,
             updated,
             idle: None,
-            viewed: None,
             archived: None,
         },
         title: Some(format!("child {id}")),
-        subpath: None,
         metadata: None,
         location: LocationRef {
             directory: "/tmp/app".to_string(),
@@ -263,9 +260,7 @@ pub fn task(
         description: None,
         parent_id: parent.to_string(),
         session_id: Some(session_id.to_string()),
-        owner: None,
         status,
-        dependencies: Vec::new(),
         agent: Some("explore".to_string()),
         slug: None,
         model: None,
@@ -315,12 +310,8 @@ pub fn model(id: &str) -> plasma_protocol::ModelInfo {
         "modelID": id,
         "providerID": "p",
         "name": format!("model {id}"),
-        "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-        "time": { "released": 0.0 },
-        "cost": [],
-        "status": "active",
         "enabled": true,
-        "limit": { "context": 200000, "output": 8192 }
+        "limit": { "context": 200000 }
     }))
     .unwrap_or_else(|error| panic!("the model fixture is valid: {error}"))
 }

@@ -720,7 +720,7 @@ impl Kernel {
         self.inner.bus.receiver_count()
     }
 
-    /// A read-only connection of its own, for snapshots and SSE tails.
+    /// A read-only store handle for snapshots and live event tails.
     pub async fn reader(&self) -> Result<Reader> {
         let (tx, rx) = oneshot::channel();
         self.inner

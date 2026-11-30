@@ -1,16 +1,10 @@
 # Cheatsheet
 
-Complete reference for keys and slash commands in the Rust TUI. This document tracks two code sources directly:
-
-- `crates/plasma-tui/src/keys.rs`: default chords (`KeyMap::default`), rebindable IDs (`BINDINGS`), and fixed per-surface keys.
-- `crates/plasma-tui/keybind-manifest.json`: keybind manifest checked by `cargo test -p plasma-tui --test keys`.
-
-Out of 250 historical IDs in the manifest, the Rust client binds 11 actions plus `leader` as a chord prefix; the rest parse cleanly and do nothing (see [Ids this client does not bind](#ids-this-client-does-not-bind)).
+Complete reference for keys and slash commands in the TUI. Rebindable defaults and keybind IDs live in `crates/plasma-tui/src/keys.rs` (`KeyMap::default` and `BINDINGS`) and are verified by `cargo test -p plasma-tui --test keys`.
 
 ## Syntax and overrides
 
 - Modifiers join with `+`. Sequences separate keys with a space: `ctrl+x t` means press and release `ctrl+x`, then press `t`.
-- **Client default** is the active binding when `[tui.keybinds]` has no override. Manifest defaults reflect an older client and are shown only for reference.
 - Override bindings under `[tui.keybinds]` in `~/.plasma/config.toml` (read-only for the client; see [settings](settings.md#tui)):
 
   ```toml
@@ -20,7 +14,7 @@ Out of 250 historical IDs in the manifest, the Rust client binds 11 actions plus
   "model.list" = "none"
   ```
 
-  Values accept a single chord, a comma-separated fallback list (first valid chord wins), `"none"`, or `false` to unbind. Unparseable chords leave the action unbound. Unsupported modifiers (`alt`, `meta`) in any alternative produce a config error rather than binding a bare key.
+  Values accept a single chord, a comma-separated fallback list (first valid chord wins), `"none"`, or `false` to unbind. Unrecognized keybind IDs are ignored, and unparseable chords leave the action unbound. Unsupported modifiers (`alt`, `meta`) in any alternative produce a config error rather than binding a bare key.
 - Current binding constraints:
   - Only `session.toggle.thinking` accepts `<leader>` sequences (`leader` defaults to `ctrl+x`).
   - `session.interrupt`, `session.page.up`, and `session.page.down` accept plain keys or `ctrl+` chords.
@@ -28,20 +22,20 @@ Out of 250 historical IDs in the manifest, the Rust client binds 11 actions plus
 
 ## Rebindable keys
 
-| Client default | Action | Keybind id | Manifest default |
-| --- | --- | --- | --- |
-| `ctrl+x t` | Show or hide reasoning for the active session | `session.toggle.thinking` | `<leader>shift+t` |
-| `esc` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` | `esc` |
-| `ctrl+s` | Open sessions overlay | `session.list` | `<leader>l` |
-| `ctrl+t` | Open models overlay | `model.list` | `<leader>m` |
-| `ctrl+p` | Open command palette | `command.palette.show` | `ctrl+p` |
-| `ctrl+a` | Open tasks overlay for subagents and background shells (`/tasks`) | `agents.focus` | `<leader>o` |
-| `ctrl+g` | Open help overlay | `help.show` | `f1` |
-| `ctrl+r` | Retry the latest rejected prompt or skip retry backoff | `session.retry` | `<leader>shift+r` |
-| `ctrl+o` | Toggle expansion of all tool calls (in place in fullscreen; uncommitted calls in `--inline`) | `transcript.expand` | `none` |
-| `pageup` | Scroll fullscreen transcript up one page (or open inline history view) | `session.page.up` | `pageup,ctrl+alt+b` |
-| `pagedown` | Scroll fullscreen transcript down one page | `session.page.down` | `pagedown,ctrl+alt+f` |
-| `ctrl+x` | Prefix key for `<leader>` sequences | `leader` | `ctrl+x` |
+| Default | Action | Keybind id |
+| --- | --- | --- |
+| `ctrl+x t` | Show or hide reasoning for the active session | `session.toggle.thinking` |
+| `esc` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` |
+| `ctrl+s` | Open sessions overlay | `session.list` |
+| `ctrl+t` | Open models overlay | `model.list` |
+| `ctrl+p` | Open command palette | `command.palette.show` |
+| `ctrl+a` | Open tasks overlay for subagents and background shells (`/tasks`) | `agents.focus` |
+| `ctrl+g` | Open help overlay | `help.show` |
+| `ctrl+r` | Retry the latest rejected prompt or skip retry backoff | `session.retry` |
+| `ctrl+o` | Toggle expansion of all tool calls (in place in fullscreen; uncommitted calls in `--inline`) | `transcript.expand` |
+| `pageup` | Scroll fullscreen transcript up one page (or open inline history view) | `session.page.up` |
+| `pagedown` | Scroll fullscreen transcript down one page | `session.page.down` |
+| `ctrl+x` | Prefix key for `<leader>` sequences | `leader` |
 
 Most terminals encode `ctrl+m`, `ctrl+enter`, and `shift+enter` identically to `enter` unless Kitty keyboard reporting (`terminal.kitty_keyboard`) is active. Use `alt+enter` or `ctrl+j` to insert newlines reliably anywhere.
 
@@ -238,9 +232,3 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 - `/undo` and `/redo`: `/undo` cancels the newest queued prompt, or interrupts an active turn and stages a revert returning the prompt to your draft. `/redo` clears the staged revert; sending a new prompt commits it.
 - `/connect`: `/connect <provider> <key>` skips prompt history and stores credentials in `credentials/<provider>`. `/connect <provider>` starts OAuth or provider login (such as `chatgpt` loopback/redirect paste). `/connect custom <name> <base-url> [key]` adds an OpenAI-compatible `[providers.<name>]` entry to `~/.plasma/config.toml` immediately. Providers without explicit model entries query their documented `/models` API dynamically.
 - `/export`: Writes `plasma-<session>.md` or `.json` into the temp directory and prints the path.
-
-## Ids this client does not bind
-
-**Tombstoned IDs (`reserved: true` in manifest):** Kept only so legacy configs parse cleanly; bound in no client: `session.tab.history.forward`, `session.child.next`, `session.child.previous`, `dialog.plugins.install`, `session.sidebar.toggle`, `which-key.toggle`, `which-key.layout.toggle`, `which-key.pending.toggle`, `which-key.group.previous`, `which-key.group.next`, `which-key.scroll.up`, `which-key.scroll.down`, `which-key.page.up`, `which-key.page.down`, `which-key.home`, `which-key.end`.
-
-**Ignored IDs:** All remaining manifest IDs (`app.exit`, `plasma.settings`, `session.new`, `session.tab.*`, `session.quick_switch.*`, `terminal.toggle`, `mcp.list`, `diff.*`, `input.*`, `prompt.*`, `dialog.*`, etc.) parse quietly without effect. Several have slash-command equivalents (`/exit`, `/settings`, `/new`, `/mcp`), while tabs, terminal pane, diff viewer, stash, and timeline are not present in this client.

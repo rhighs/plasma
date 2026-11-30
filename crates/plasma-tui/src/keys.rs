@@ -49,8 +49,6 @@ impl Chord {
     }
 }
 
-/// The rebindable chord set. The CLI's keybind manifest is the source of truth
-/// for the ids; this unit fixes the defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyMap {
     pub reasoning: Chord,
@@ -94,8 +92,7 @@ impl Default for KeyMap {
 /// One keymap field, so the id table stays a value instead of a match.
 type Field = fn(&mut KeyMap) -> &mut Chord;
 
-/// The `[tui.keybinds]` ids that rebind this client. Everything else, including
-/// ids the old renderer retired, parses but never reaches the keymap.
+/// Rebindable `[tui.keybinds]` ids; unrecognized ids are ignored.
 const BINDINGS: &[(&str, Field)] = &[
     ("session.toggle.thinking", |map| &mut map.reasoning),
     ("agents.focus", |map| &mut map.agents),
@@ -170,11 +167,8 @@ impl std::fmt::Display for KeybindError {
 impl std::error::Error for KeybindError {}
 
 impl KeyMap {
-    /// Apply the overrides `[tui]` carries over the fixed defaults.
-    ///
-    /// Only ids this client actually binds are read. A retired id such as
-    /// `which-key.toggle` stays in the file, parses, and is ignored; an id set
-    /// to `"none"` or `false` unbinds the default instead of falling back.
+    /// Apply `[tui.keybinds]` overrides over the defaults. Unrecognized ids are
+    /// ignored; `"none"` or `false` unbinds the default.
     pub fn from_config(config: &CliConfig) -> Result<Self, KeybindError> {
         let mut map = Self::default();
         let leader = config

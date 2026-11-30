@@ -170,11 +170,6 @@ fn reducer_keeps_fresh_directory_stats_and_ignores_stale_or_invalid_samples() {
         &mut state,
         Msg::LocationLoaded(Box::new(plasma_protocol::LocationInfo {
             directory: "/work/repo".into(),
-            project: plasma_protocol::ProjectInfo {
-                id: "proj_1".into(),
-                directory: "/work/repo".into(),
-                canonical: "/work/repo".into(),
-            },
         })),
     );
 

@@ -1,79 +1,57 @@
 //! Serde types for the in-process kernel interface the TUI reads.
 //!
-//! Only the fields the client uses are modelled. Unknown fields are ignored by
+//! Only the fields the client uses are modeled. Unknown fields are ignored by
 //! serde; a required field the client depends on disappearing is caught by tests.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Location metadata for the active directory.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocationInfo {
     pub directory: String,
-    pub project: ProjectInfo,
 }
 
-/// The canonical project behind a location.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectInfo {
-    pub id: String,
-    pub directory: String,
-    pub canonical: String,
-}
-
-/// A `public` location reference embedded in responses and messages.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocationRef {
     pub directory: String,
 }
 
-/// One entry of `GET /api/config`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ConfigEntry {
-    /// A parsed configuration document.
     Document {
         #[serde(default)]
         path: Option<String>,
         info: ConfigInfo,
     },
-    /// A directory that contributes configuration.
-    Directory { path: String },
+    Directory {
+        path: String,
+    },
 }
 
-/// The configuration fields the TUI consumes.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ConfigInfo {
     #[serde(default)]
     pub model: Option<ModelSelector>,
     #[serde(default)]
-    pub model_tiers: Option<BTreeMap<String, ModelSelector>>,
-    #[serde(default)]
-    pub username: Option<String>,
-    #[serde(default)]
-    pub snapshots: Option<bool>,
-    #[serde(default)]
     pub compaction: Option<CompactionInfo>,
 }
 
-/// The context the server keeps free before a step compacts: a token count,
-/// or a percentage of the model's window.
+/// Context kept free before a step compacts: a token count or window percentage.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 pub struct CompactionInfo {
     #[serde(default)]
     pub buffer: Option<u64>,
     #[serde(default)]
     pub buffer_percent: Option<u8>,
-    /// `[compaction] at`: the percentage of the window filled when a step compacts.
+    /// `[compaction] at`: percentage of the window filled when a step compacts.
     #[serde(default)]
     pub at: Option<u8>,
 }
 
-/// `Compaction.Settings`: the trigger as the server runs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct CompactionSettings {
     pub at: u8,
@@ -179,8 +157,6 @@ pub struct SessionInfo {
     pub parent_id: Option<String>,
     #[serde(rename = "resumedParentID", default)]
     pub resumed_parent_id: Option<String>,
-    #[serde(rename = "projectID")]
-    pub project_id: String,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]
@@ -193,8 +169,6 @@ pub struct SessionInfo {
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
-    pub subpath: Option<String>,
-    #[serde(default)]
     pub metadata: Option<Value>,
     pub location: LocationRef,
     /// The session's directory no longer exists.
@@ -202,7 +176,6 @@ pub struct SessionInfo {
     pub missing: bool,
 }
 
-/// How a session finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionOutcome {
@@ -221,8 +194,6 @@ pub struct SessionTime {
     pub updated: f64,
     #[serde(default)]
     pub idle: Option<f64>,
-    #[serde(default)]
-    pub viewed: Option<f64>,
     #[serde(default)]
     pub archived: Option<f64>,
 }
@@ -458,14 +429,11 @@ pub struct SkillMessage {
     pub text: String,
 }
 
-/// A shell command message and its captured output.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellMessage {
     pub id: String,
     pub time: ShellTime,
-    #[serde(rename = "shellID")]
-    pub shell_id: String,
     pub command: String,
     pub status: ShellStatus,
     #[serde(default)]
@@ -515,16 +483,11 @@ pub struct ModelSwitchedMessage {
     pub previous: Option<ModelRef>,
 }
 
-/// A location switch record.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocationSwitchedMessage {
     pub id: String,
     pub time: MessageTime,
-    #[serde(rename = "projectID")]
-    pub project_id: String,
-    #[serde(default)]
-    pub subpath: Option<String>,
     pub location: LocationRef,
 }
 
@@ -828,7 +791,6 @@ pub struct CommandInfo {
     pub args: Option<String>,
 }
 
-/// One model the picker can offer.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
@@ -837,97 +799,30 @@ pub struct ModelInfo {
     pub model_id: String,
     #[serde(rename = "providerID")]
     pub provider_id: String,
-    #[serde(default)]
-    pub canonical: Option<String>,
-    #[serde(default)]
-    pub family: Option<String>,
     pub name: String,
-    pub capabilities: ModelCapabilities,
     #[serde(default)]
     pub variants: Vec<ModelVariant>,
-    pub time: ModelTime,
-    #[serde(default)]
-    pub cost: Vec<ModelCost>,
-    pub status: ModelStatus,
     #[serde(default)]
     pub enabled: bool,
     pub limit: ModelLimit,
 }
 
-/// What a model can do.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelCapabilities {
-    #[serde(default)]
-    pub tools: bool,
-    #[serde(default)]
-    pub input: Vec<String>,
-    #[serde(default)]
-    pub output: Vec<String>,
-}
-
-/// A model variant the picker can select.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelVariant {
     pub id: String,
-    /// The effort the model uses when none is sent.
+    /// Effort used when none is sent.
     #[serde(default)]
     pub default: bool,
 }
 
-/// Release timestamp.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelTime {
-    #[serde(default)]
-    pub released: f64,
-}
-
-/// Pricing for one context tier.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelCost {
-    #[serde(default)]
-    pub input: f64,
-    #[serde(default)]
-    pub output: f64,
-    pub cache: ModelCacheCost,
-}
-
-/// Cache pricing.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelCacheCost {
-    #[serde(default)]
-    pub read: f64,
-    #[serde(default)]
-    pub write: f64,
-}
-
-/// Model lifecycle state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelStatus {
-    Alpha,
-    Beta,
-    Deprecated,
-    Active,
-}
-
-/// Token limits.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelLimit {
     #[serde(default)]
     pub context: u64,
-    #[serde(default)]
-    pub input: Option<u64>,
-    #[serde(default)]
-    pub output: u64,
 }
 
-/// An agent the picker can offer.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
@@ -937,12 +832,6 @@ pub struct AgentInfo {
     pub description: Option<String>,
     #[serde(default)]
     pub model: Option<ModelRef>,
-    #[serde(default)]
-    pub color: Option<String>,
-    #[serde(default)]
-    pub steps: Option<u32>,
-    #[serde(default)]
-    pub timeout: Option<u64>,
 }
 
 /// What a task's child session has spent so far.
@@ -971,11 +860,7 @@ pub struct TaskInfo {
     pub parent_id: String,
     #[serde(rename = "sessionID", default)]
     pub session_id: Option<String>,
-    #[serde(default)]
-    pub owner: Option<String>,
     pub status: TaskStatus,
-    #[serde(default)]
-    pub dependencies: Vec<String>,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]
@@ -984,7 +869,7 @@ pub struct TaskInfo {
     pub model: Option<String>,
     #[serde(default)]
     pub background: bool,
-    /// `agent`, `shell` or `resumed`; absent from older servers.
+    /// `agent`, `shell`, or `resumed`.
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(rename = "callID", default)]

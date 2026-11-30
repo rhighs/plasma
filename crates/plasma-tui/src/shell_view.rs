@@ -261,7 +261,6 @@ pub fn body_lines(
     let inner = width.saturating_sub(2).max(1);
     let mut rows: Vec<Line<'static>> = Vec::new();
 
-    // 1. Full untruncated command (multi-line safe, wrapped cleanly).
     let cmd = command_text(task, task_id);
     let cmd_width = inner.saturating_sub(2).max(1);
     for (idx, logical) in sanitise(&cmd).split('\n').enumerate() {
@@ -282,7 +281,6 @@ pub fn body_lines(
         }
     }
 
-    // 2. Compact metadata line (status, error if any, log path).
     let mut meta: Vec<Span<'static>> = vec![Span::raw(" ")];
     let (_, status_label, status_role) = status_parts(task, now, theme);
     meta.push(Span::styled(status_label, theme.style(status_role)));
@@ -308,13 +306,11 @@ pub fn body_lines(
     }
     rows.push(clip_line(Line::from(meta), width, theme));
 
-    // 3. Subtle separator rule between command header and output stream.
     rows.push(Line::from(vec![
         Span::raw(" "),
         Span::styled(theme.rule(inner), theme.style(TextRole::Faint)),
     ]));
 
-    // 4. Omission notice if the log exceeded the in-memory tail window.
     if truncated_bytes > 0 {
         let kb = truncated_bytes.div_ceil(1024);
         rows.push(clip_line(
@@ -327,7 +323,6 @@ pub fn body_lines(
         ));
     }
 
-    // 5. Live output stream (or fallback status/result text when empty).
     let running =
         task.is_some_and(|t| matches!(t.status, TaskStatus::Running | TaskStatus::Waiting));
     let stream_text: Option<&str> = if !output.is_empty() {

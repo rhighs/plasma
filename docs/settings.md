@@ -254,7 +254,7 @@ Missing files or tables fall back silently to defaults; unreadable or malformed 
 | `terminal.screen` | `fullscreen` (default alternate screen) or `inline` (viewport beneath native scrollback). Overridden by `--inline`/`--fullscreen` flags or `/mode`. |
 | `terminal.kitty_keyboard` | `false` disables probing/requesting Kitty keyboard protocol. Default `true`. |
 
-Legacy keys from earlier clients (`session.grouping`, `session.verbosity`, `session.markdown`, `terminal.copy`, `tabs.*`, `diff.*`, `animations`, `mouse`, `leader.timeout`) and retired keybind IDs in `crates/plasma-tui/keybind-manifest.json` parse without errors and have no effect. See [ids this client does not bind](cheatsheet.md#ids-this-client-does-not-bind).
+Unrecognized keys under `[tui]` and `[tui.keybinds]` parse without errors and have no effect.
 
 ## `state.toml`
 

@@ -196,11 +196,7 @@ pub fn model(id: &str, provider: &str) -> Result<plasma_protocol::ModelInfo, Box
         "modelID": id,
         "providerID": provider,
         "name": format!("{provider}/{id}"),
-        "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-        "time": { "released": 0.0 },
-        "cost": [],
-        "status": "active",
         "enabled": true,
-        "limit": { "context": 200000, "output": 8192 }
+        "limit": { "context": 200000 }
     }))?)
 }

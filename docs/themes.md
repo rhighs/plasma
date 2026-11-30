@@ -1,6 +1,6 @@
 # Theme and terminal tiers
 
-Plasma ships one built-in palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. Changing **Theme** in `/settings` (or typing `/theme`) selects a color capability tier (`auto`, `truecolor`, `256`, `16`, or `mono`) and persists it in `state.toml`. Custom theme files and legacy theme packs are unsupported. On light backgrounds, state, feedback, and plasma emission roles switch to darker high-contrast values (see [Light background](#light-background)).
+Plasma ships one built-in palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. Changing **Theme** in `/settings` (or typing `/theme`) selects a color capability tier (`auto`, `truecolor`, `256`, `16`, or `mono`) and persists it in `state.toml`. Custom theme files are unsupported. On light backgrounds, state, feedback, and plasma emission roles switch to darker high-contrast values (see [Light background](#light-background)).
 
 Console adapts along two independent axes: a **color tier** and a **glyph tier**. Tiers affect styling and symbols only; column alignment and layout stay identical across every combination.
 
@@ -79,10 +79,6 @@ CLI subcommands share the same environment checks with plain 16-color output. Se
 Markdown prose and code fences wrap up to 120 columns (`PROSE_WIDTH`), while tables expand to the viewport width. `#` and `##` headings align on the left prose rail with a trailing rule, `> [!NOTE]` / `> **Note**` blocks render as callout boxes, inline code uses a subtle background (omitted in mono), and task lists use `☐`/`☑` (`[ ]`/`[x]` in ASCII).
 
 Hyperlinks emit clickable OSC 8 sequences with the hostname displayed beside the label so link targets stay visible. `PLASMA_HYPERLINKS=on|off` overrides auto-detection; under tmux, links enable automatically when tmux reports the `hyperlinks` client feature; otherwise Terminal.app, tmux, screen, `TERM=dumb`, and `TERM=linux` print the full URL inline.
-
-## Legacy theme names in `[tui]`
-
-`theme.name` in `~/.plasma/config.toml` is accepted for backwards compatibility and always maps to Console (`Theme::from_config`). Old names (`darkened`, `brightened`, `catppuccin-mocha`, `tokyo-night`, `plasma-dark`) load quietly without error; only environment variables or `/settings` change tiers.
 
 ## Light background
 

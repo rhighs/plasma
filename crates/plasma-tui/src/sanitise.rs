@@ -1,22 +1,11 @@
-//! Strip terminal control from every untrusted string before it reaches a cell.
+//! Strip terminal control sequences from untrusted text before it reaches a cell.
 //!
-//! Assistant text, reasoning, tool output, form content and script previews all
-//! arrive from the server or another process. A byte the renderer did not emit
-//! must never reach the terminal: OSC 52 can write the clipboard, OSC 8 can hide
-//! a link, a pasted paste terminator can end bracketed paste early, and stray
-//! C0/C1 bytes move the cursor. Everything here is stripped, never escaped.
+//! Assistant text, reasoning, tool output, and form content arrive from external
+//! sources. Bytes the renderer did not emit must never reach the terminal (OSC 52
+//! clipboard writes, OSC 8 hidden links, stray C0/C1 bytes, or bidi reordering).
 
-/// Sanitise one untrusted string.
-///
-/// Keeps `\n` and `\t`; strips every other C0 control, DEL and C1 control,
-/// the Unicode bidi marks, embeddings, overrides and isolates, Unicode tag
-/// characters (invisible text, and the renderer's own link carrier), complete
-/// OSC/DCS/APC/PM/SOS sequences, CSI sequences including SGR, and any
-/// remaining escape byte. A bare `\r` disappears, so CRLF becomes LF.
-///
-/// Bidi controls are format characters, not controls, so the terminal backstop
-/// keeps them; on a terminal that reorders text they can make an approved
-/// command read differently from the one that runs.
+/// Strip C0/C1 controls (keeping `\n` and `\t`), DEL, bidi controls, Unicode tag
+/// characters, CSI/OSC/DCS/APC/PM/SOS escape sequences, and stray ESC bytes.
 pub fn sanitise(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();

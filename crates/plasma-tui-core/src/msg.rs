@@ -19,7 +19,6 @@ use serde_json::Value;
 /// One input to the reducer.
 #[derive(Debug, Clone)]
 pub enum Msg {
-    /// One volatile SSE event.
     Event(Box<Event>),
     /// A change in the event stream's state, including the first connection.
     Connection {

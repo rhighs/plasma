@@ -557,7 +557,7 @@ async fn update_from_source(
 
     if mode == Mode::Check {
         println!(
-            "source {} target {} ({}, {}) — running {}",
+            "source {} target {} ({}, {}), running {}",
             repo.display(),
             target_ref,
             target_sha,
