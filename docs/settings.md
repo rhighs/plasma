@@ -252,7 +252,7 @@ Invoke a skill with `/name args` at the start of a message (case-insensitive). F
 | `user-invocable` | `false` hides from `/` completion while keeping it loadable by the model. |
 | `allowed-tools` | Temporarily pre-approves matching calls (`Bash(git add *)`, `Read`) for the turn, including `uses` dependencies. |
 | `model`, `effort` | Overrides model (`<provider>/<model>`) and reasoning effort for the turn. |
-| `uses` | Plasma extension: expands dependency skills first. |
+| `uses` | Plasma-only: expands dependency skills first. |
 
 Booleans accept `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`. Unrecognized fields (`disallowed-tools`, `context`, `hooks`, `paths`, `shell`, `metadata`, `license`, `compatibility`) are ignored cleanly.
 

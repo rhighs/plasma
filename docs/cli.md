@@ -37,7 +37,7 @@ Permission prompts default to YOLO mode (`yolo = true`), which automatically app
 | Command | Purpose |
 |---|---|
 | `plasma login <provider>` / `plasma logout <provider>` | Save or remove provider credentials. Use `chatgpt` for subscription OAuth, or a provider name for an API key. |
-| `plasma mcp` | List, add, remove, enable, disable, test, OAuth-login, or import (`codex`, `opencode`) MCP servers. See [extensions](extensions.md). |
+| `plasma mcp` | List, add, remove, enable, disable, test, OAuth-login, or import (`codex`, `opencode`) MCP servers. See [MCP servers](settings.md#mcp-servers). |
 | `plasma init` / `plasma trust` | Scaffold `.plasma/config.toml` or trust a project's allow rules and MCP servers (`--list` shows trusted directories). |
 | `plasma config` | Inspect effective settings, read or update keys in `~/.plasma/config.toml` (`get`, `set`, `path`), or pass `--prompt` to print the assembled system prompt. |
 | `plasma doctor` | Print version, resolved paths, providers and credential status, active model, rule count, MCP server status, and first-request token estimate. |

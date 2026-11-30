@@ -84,7 +84,7 @@ YOLO mode is on by default (`--ask` or `plasma config set yolo false` switches t
 - [TUI cheatsheet](docs/cheatsheet.md)
 - [Terminal interface](docs/tui-interfaces.md)
 - [Settings](docs/settings.md)
-- [Extensions &amp; MCP](docs/extensions.md)
+- [MCP servers](docs/settings.md#mcp-servers)
 - [Themes &amp; terminal tiers](docs/themes.md)
 - [Architecture](docs/architecture.md)
 - [Benchmarks](docs/benchmarks.md)
