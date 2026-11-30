@@ -1,8 +1,8 @@
 # CLI reference
 
-`plasma` opens the terminal UI in the current directory. `plasma run` and `plasma ask` each run a prompt without opening the UI. All three run in the foreground and store sessions locally. See `plasma --help` or `plasma <command> --help` for the full options.
+Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI. All three execute inside one foreground process and write session logs locally. Run `plasma --help` or `plasma <command> --help` for full option lists.
 
-## Start or reopen a session
+## Interactive sessions
 
 ```sh
 plasma
@@ -11,27 +11,40 @@ plasma --continue
 plasma --session <id>
 ```
 
-Use `/sessions` in the UI to find a saved session. `--continue` (`-c`) selects the latest session; `--session` (`-s`) takes the full ID. Exiting ends active work, but leaves the saved conversation available. Reopening the conversation doesn't reattach to a running process.
+Open `/sessions` inside the TUI to browse past conversations. `-c` (`--continue`) reopens the newest session, and `-s` (`--session`) loads a specific ID. Quitting ends any running work while keeping the conversation saved on disk; reopening a session loads history rather than reattaching to an earlier process.
 
-## Run a prompt
+## One-shot prompts
 
-| Command | Output |
+| Command | Behavior |
 |---|---|
-| `plasma run <prompt>` | Streams the reply to stdout. Reasoning, tool activity and the resume command go to stderr. `--json` streams JSON events instead. |
-| `plasma ask <prompt>` | Prints the final reply to stdout. `--max-chars <n>` bounds the reply length and `--json-schema <json-or-file>` validates structured output. |
+| `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, and a `plasma -s <id>` resume line to stderr. Pass `--json` to emit newline-delimited JSON events instead. |
+| `plasma ask <prompt>` | Prints only the final reply to stdout in an archived session. Supports `--max-chars <n>` to cap reply length and `--json-schema <json-or-file>` to validate structured output. |
 
-Both commands read stdin if the prompt is missing or `-`. Pass `--model <provider>/<model>` to override the configured model. Use `plasma run -s <id> <prompt>` to send a follow-up in a saved session. `plasma run --dir <path>` sets the working directory, and `--worktree[=<name>]` opens a separate git worktree. Use `--archived` to omit a run from the default session list.
+Both commands read from stdin when `<prompt>` is omitted or `-`.
 
-YOLO mode is on by default (deny rules and tool safety checks still apply). Pass `--ask` (or set `yolo = false` globally via `/settings` or `plasma config set yolo false`) to require permission approvals; without the UI, unapproved asks are denied instead of hanging. Pass `--yolo` to force YOLO for one invocation.
+Useful flags:
 
-## Configure and inspect
+- `--model <provider>/<model>` (optionally `#<effort>`) overrides the default model.
+- `plasma run -s <id> <prompt>` or `-c` sends a follow-up to an existing session.
+- `--dir <path>` runs inside another directory, and `-w` / `--worktree[=<name>]` launches inside a detached git worktree.
+- `--archived` hides the session from the default `/sessions` listing.
+- `--private` disables checkout memory for this invocation.
 
-| Command | Use |
+Permission prompts default to YOLO mode (`yolo = true`), which automatically approves ask rules while still enforcing deny rules and tool safety checks. Pass `--ask` (or set `yolo = false` globally via `/settings` or `plasma config set yolo false`) to require approvals; in headless `run`/`ask` invocations, unapproved asks are denied instead of blocking. Pass `--yolo` to force YOLO mode for a single invocation.
+
+## Configuration and maintenance
+
+| Command | Purpose |
 |---|---|
-| `plasma login <provider>` / `plasma logout <provider>` | Store or remove a provider credential. Use `chatgpt` for subscription login. |
-| `plasma mcp` | Manage MCP servers. See [extensions](extensions.md). |
-| `plasma init` / `plasma trust` | Set up configuration and trust a project's rules. |
-| `plasma config` / `plasma config --prompt` | Show effective settings or the system prompt. |
-| `plasma doctor` | Inspect paths, providers and local configuration. |
+| `plasma login <provider>` / `plasma logout <provider>` | Save or remove provider credentials. Use `chatgpt` for subscription OAuth, or a provider name for an API key. |
+| `plasma mcp` | List, add, remove, enable, disable, test, OAuth-login, or import (`codex`, `opencode`) MCP servers. See [extensions](extensions.md). |
+| `plasma init` / `plasma trust` | Scaffold `.plasma/config.toml` or trust a project's allow rules and MCP servers (`--list` shows trusted directories). |
+| `plasma config` | Inspect effective settings, read or update keys in `~/.plasma/config.toml` (`get`, `set`, `path`), or pass `--prompt` to print the assembled system prompt. |
+| `plasma doctor` | Print version, resolved paths, providers and credential status, active model, rule count, MCP server status, and first-request token estimate. |
+| `plasma update` | Check (`--check`) or install updates from the `stable` or `dev` channel, or build from a local checkout (`--source <dir>`). |
 
-See [settings](settings.md) for configuration paths, `PLASMA_MODEL` and environment overrides. After changing settings in files or the environment, exit Plasma and start it again.
+See [settings](settings.md) for file locations, `PLASMA_MODEL`, and environment variables. Restart `plasma` after editing config files or environment variables on disk.
+
+## Command output colour
+
+CLI subcommands (`doctor`, `config`, `mcp`, help pages) respect `NO_COLOR`, `PLASMA_COLOR`, and non-TTY stdout, falling back to plain 16-colour ANSI output without a full TUI palette.

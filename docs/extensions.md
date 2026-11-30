@@ -1,11 +1,17 @@
 # Extensions
 
-Providers are configured in user-level `~/.plasma/config.toml`. MCP remains a native protocol giving the model outside tools.
+Plasma extends in two ways: model providers configured in `~/.plasma/config.toml`, and external tools connected through the Model Context Protocol (MCP).
 
 ## Providers
 
-Built-in providers are compiled into the binary (`chatgpt`, `openai`, `openai-compatible`, `openrouter`). Custom OpenAI-compatible gateways and preset overrides live under `[providers.<name>]` in `~/.plasma/config.toml` and name a wire (`openai-chat` or `openai-responses`), a base URL, an auth source and optional models, prices and headers. A malformed entry is an error that names the file. See [settings](settings.md#providers) and [architecture](architecture.md#providers-rust).
+Sixteen presets ship compiled into the binary: `anthropic`, `chatgpt`, `openai`, `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama`, `lmstudio`, and `openai-compatible`. None touch the network until you configure or connect them.
+
+Add custom OpenAI- or Anthropic-compatible gateways or override built-in presets under `[providers.<name>]` in user-level `~/.plasma/config.toml` (or run `/connect custom` in the TUI without restarting). Each entry sets a wire (`openai-chat`, `openai-responses`, or `anthropic`), a `base_url`, an auth source, and optional model limits, pricing, and headers. Invalid entries report the exact file path at startup. See [settings](settings.md#providers) and [architecture](architecture.md#providers-rust).
 
 ## MCP servers
 
-`[mcp.<name>]` tables in `config.toml` start MCP servers, over stdio (`command`, `args`, `env`, `cwd`) or streamable HTTP (`url`, `headers`). Their tools reach the model as `mcp__<server>__<tool>`, ask before each call, and add their schemas to every request, which `plasma doctor` totals. `plasma mcp` and `/mcp` manage the configuration without hand-editing the file. Changes made in `/mcp` also apply to the current process. `/mcp` lists the servers and connects or disconnects one. It speaks MCP 2026-07-28 and the older `initialize` revisions; a remote server that needs OAuth logs in with `plasma mcp login <name>`; sampling, elicitation, roots and tasks are not supported. See [settings](settings.md#mcp-servers) and [architecture](architecture.md#mcp-rust).
+Configure `[mcp.<name>]` tables in `config.toml` to launch stdio servers (`command`, `args`, `env`, `cwd`) or connect to streamable HTTP endpoints (`url`, `headers`). Discovered tools appear to the model as `mcp__<server>__<tool>`, require permission approval by default, and add their schemas to the prompt prefix (measured by `plasma doctor`).
+
+Manage servers with `plasma mcp` from the shell or `/mcp` inside the TUI without hand-editing TOML. Edits made through `/mcp` apply live to the running process, where you can also connect, disconnect, or import servers from `codex` and `opencode`.
+
+Plasma negotiates MCP `2026-07-28` first and falls back to `initialize` revisions (`2025-11-25` down to `2025-03-26`) for older servers. Remote servers returning HTTP `401` authenticate via OAuth PKCE with `plasma mcp login <name>` (or `l` in `/mcp`). MCP resources, prompts, sampling, elicitation, roots, and tasks are unsupported. See [settings](settings.md#mcp-servers) and [architecture](architecture.md#mcp-rust).

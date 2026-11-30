@@ -1,38 +1,38 @@
 # Settings
 
-Plasma reads TOML configuration and provider tables at launch. The terminal UI reads `[tui]` from `~/.plasma/config.toml` and saves preferences in `state.toml`.
+Plasma loads TOML configuration and provider tables when it launches. The TUI reads `[tui]` from `~/.plasma/config.toml` and persists interactive UI preferences separately in `state.toml`.
 
-| File | Read by | Written by |
+| Path | Read by | Written by |
 |---|---|---|
-| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, `plasma init`, `/connect custom`, and the provider admin API |
-| `~/.local/share/plasma/credentials/` | `plasma` | You, and `plasma login` |
+| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, `plasma init`, `plasma config set`, `/connect custom`, `/mcp` |
+| `~/.local/share/plasma/credentials/` | `plasma` | You, `plasma login`, `/connect`, `plasma mcp login` |
 | `~/.local/state/plasma/state.toml` | `plasma` | `plasma` |
 | `~/.local/share/plasma/log/tui.log` | You | `plasma` |
 | `~/.local/share/plasma/store/` | `plasma` | `plasma` |
-| `~/.local/share/plasma/memory/` | `plasma` | `plasma`, after you approve a change |
+| `~/.local/share/plasma/memory/` | `plasma` | `plasma` (only after explicit approval) |
 
-`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` replace the `~/.config`, `~/.local/share` and `~/.local/state` bases.
+Standard XDG overrides (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`) replace `~/.config`, `~/.local/share`, and `~/.local/state`.
 
 ## `config.toml`
 
 ```toml
 model = "openai/gpt-5.4"                # default <provider>/<model>; PLASMA_MODEL wins
-effort = "high"                         # a level of your model (default high); /effort lists them
+effort = "high"                         # reasoning level supported by the model; /effort lists options
 
 [compaction]
-buffer = 33000                          # context kept free before compacting: tokens, or "20%" of the window
-# at = "80%"                            # or compact once this much of the window is filled, 50% to 95%; wins over buffer
+buffer = 33000                          # headroom before compacting: token count or "20%"
+# at = "80%"                            # alternative: compact at 50% to 95% full (takes priority over buffer)
 
 [agents]
-max_concurrent = 16                     # subagents running at once across all sessions; default unlimited
+max_concurrent = 16                     # max concurrent subagents across sessions; unset = unlimited
 
 [update]
-channel = "stable"                      # release channel for `plasma update`: "stable" or "dev"
+channel = "stable"                      # release track for `plasma update`: "stable" or "dev"
 
 [[rule]]
 tool = "shell"
 pattern = "cargo test*"
-action = "allow"                        # allow, ask or deny
+action = "allow"                        # allow, ask, or deny
 
 [[rule]]
 tool = "write"
@@ -40,84 +40,101 @@ pattern = "secrets/**"
 action = "deny"
 ```
 
-`effort` is the reasoning effort of every model call. It is a label, not a fixed set: each model has its own levels (see [Providers](#providers)), and a label the model lacks is clamped to the nearest lower one it has; a model with no levels gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<provider>/<model>#<effort>`). Unknown keys are an error.
+Unknown keys fail fast with a parse error naming the file.
 
-Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. Global rules are read at startup. Project rules and their trust status are read from each session's directory when resolving tool permissions, not inherited from the launch directory. Project rule and trust edits apply at the next permission check without restarting Plasma. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in `~/.local/share/plasma/store/`, not in this file. A session inherits the session grants of the sessions it descends from, so a subagent runs a call its parent already allowed always without asking again; grants are exact (`tool` plus subject, such as one shell command or one file path), and a call nothing in the chain covers still asks in the session that runs it.
+`effort` sets the default reasoning level across model calls. Levels are model-specific labels (see [Providers](#providers)): if a configured label exceeds what a model supports, Plasma clamps down to the closest lower level; models without reasoning levels ignore it. Running `/effort` in the TUI overrides effort for the current session (`<provider>/<model>#<effort>`).
 
-A deny or ask rule on `shell` also matches each command a line may run, not only the whole string. The line is split on `;`, `&`, `|`, newlines, parentheses and backticks.
+### Permission rules
 
-- `$(...)` bodies count.
-- The `&` of `2>&1` and `&>` does not split.
-- The line is split twice, once plainly and once quote-aware, so a quoted `&` cannot hide a command (`FOO="a&b" git push`).
-- The stricter result wins.
+Rule precedence is `deny > ask > allow`. By default, `read` is allowed, all other tools ask, and paths outside the project root always ask. Global rules load at startup; project rules and project trust re-evaluate dynamically per session directory without needing a restart.
 
-Each part is tried whole and again with its leading `VAR=value` assignments, redirects (`>log`, `2>&1`) and keywords such as `then` and `{` dropped. After a wrapper (`sudo`, `doas`, `env`, `time`, `command`, `exec`, `builtin`, `nohup`, `timeout`, `nice`, `ionice`, `setsid`, `stdbuf`, `xargs`, `watch`, `find ... -exec`) each of the next 8 words (32 after `find`) may start the command, so `sudo -u root git push`, `timeout 5 git push` and `env FOO=1 git push` match `git push*`, and `xargs rm` matches `rm *`. The string a shell runs (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `eval`, `su -c`, `watch`) is unquoted and checked as a command line of its own, up to 4 levels deep, so `bash -lc 'git push'` and `eval "ls; git push"` match. A command name is also tried without its directory, quotes and backslashes (`/usr/bin/git`, `\git`, `'git'`, `g\it`), and the line is tried again with `\`-newline joins removed and runs of spaces and tabs collapsed, so `git  push` and `git \<newline> push` match `git push*`. `deny shell "git push*"` therefore denies all of these, in YOLO mode too, and `ask shell "git push*"` asks for them even when `allow shell *` matches the whole command (a deny in any part still beats an ask). YOLO skips asks as before. A line over 1 MiB, with more than 64 skipped words in one part, nested more than 4 levels, or too long to scan within a fixed budget, is not skipped: it takes the strictest deny or ask rule that exists for `shell`, so a deny rule refuses it.
+Choosing "Allow always" in a permission prompt records an exact grant (`tool` + subject, such as one command or path) in `~/.local/share/plasma/store/` rather than modifying `config.toml`. Subagents inherit session grants from their ancestors; uncovered calls ask in the active UI.
 
-This is a guardrail, not a sandbox. Matching is textual. A rule can match text that only looks like a command: a quoted separator still splits (`echo "ok; git push"` matches `git push*`) and after a wrapper any of the next words may be taken for the command (`timeout 5 echo git push` matches too); text that merely mentions a command after `echo`, `grep` or `git commit -m` does not. Not looked into: a string piped to a shell (`echo git push | sh`), scripts, aliases, variables and substitutions that build a command, `ssh host cmd`, a quoted subcommand (`git "push"`), and options between a command and its subcommand, so `git -C dir push` needs its own pattern such as `git * push*` next to `git push*`. A rule without a trailing `*` does not match a command with extra arguments or redirects. An allow rule still matches only the whole command, and one other than `*` asks for a chained command. A command you type yourself with `!` (or `&` for a background task) in shell mode runs on your authority: it is not checked against any rule, deny rules included.
+#### Shell command matching
+
+A `deny` or `ask` rule targeting `shell` checks individual subcommands in addition to the full line. Plasma splits on `;`, `&`, `|`, newlines, parentheses, and backticks:
+
+- Command substitutions `$(...)` are inspected.
+- Redirect operators `2>&1` and `&>` do not trigger splits.
+- Lines scan twice (plain and quote-aware) so quoted separators like `FOO="a&b" git push` cannot disguise commands; the stricter outcome wins.
+
+Each segment matches both verbatim and after stripping leading `VAR=value` assignments, redirects (`>log`, `2>&1`), and shell keywords (`then`, `{`). After command wrappers (`sudo`, `doas`, `env`, `time`, `command`, `exec`, `builtin`, `nohup`, `timeout`, `nice`, `ionice`, `setsid`, `stdbuf`, `xargs`, `watch`, `find ... -exec`), each of the next 8 tokens (32 after `find`) is tested as a command start so patterns like `git push*` catch `sudo -u root git push`, `timeout 5 git push`, and `env FOO=1 git push`. Nested shell strings (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `eval`, `su -c`, `watch`) unquote and scan recursively up to 4 levels deep. Executable paths, quotes, backslash escapes (`/usr/bin/git`, `\git`, `'git'`, `g\it`), line continuations, and repeated spaces normalize before matching.
+
+Because deny beats ask, `deny shell "git push*"` blocks all of these forms even in YOLO mode, and `ask shell "git push*"` triggers an ask even alongside `allow shell *`. Oversized lines (over 1 MiB, more than 64 skipped prefix words, nesting deeper than 4 levels, or exceeding the scan budget) fall back to the strictest `shell` rule configured.
+
+Matching is a textual guardrail rather than a kernel sandbox:
+
+- False positives can occur when separators appear inside quoted strings (`echo "ok; git push"`) or wrapper arguments (`timeout 5 echo git push`), though plain text after `echo`, `grep`, or `git commit -m` does not trigger.
+- It does not inspect piped scripts (`echo git push | sh`), shell scripts/aliases, runtime variable expansion, `ssh host cmd`, quoted subcommands (`git "push"`), or intervening flags (`git -C dir push` requires a pattern like `git * push*`).
+- Patterns without a trailing `*` do not match extra arguments or redirects.
+- `allow` rules match the full command string only; any `allow` narrower than `*` asks on chained commands.
+- Commands you type yourself in shell mode (`!` or `&`) run directly under your own authority and bypass all tool rules, including deny rules.
 
 ### Checkout memory
 
-On Unix, the model can list and read notes from the current Git checkout, and each turn receives a bounded list of saved note IDs as reference context without loading note bodies. Linked worktrees have separate notes. Ask Plasma to remember or forget a note in the TUI; each change opens a confirmation, even with `--yolo`. `plasma run` and `plasma ask` can read notes but cannot change them. Plasma does not capture notes automatically.
+On Unix, the model can list and read saved notes tied to the current Git checkout (each turn gets a bounded index of note IDs without loading full note contents). Linked worktrees keep separate note stores. Adding or deleting notes requires your confirmation in the TUI even under `--yolo`. `plasma run` and `plasma ask` can read notes and cannot modify them. Plasma never saves notes automatically.
 
-Set `memory = false` in `~/.plasma/config.toml`, or pass `--private` for one launch, to disable both reading and changing notes. `--private` only disables checkout memory; it does not disable session history. Forgetting a note does not remove its earlier appearances in a session or any backups.
+Disable checkout memory globally with `memory = false` in `~/.plasma/config.toml` or for one launch with `--private` (session history remains unaffected). Deleting a note does not scrub earlier occurrences from saved transcripts or backups.
 
-### Web
+### Web tools
 
-`web_fetch` is always available and asks once per host (the rule subject is the host, for example `tool = "web_fetch"`, `pattern = "docs.rs"`). It sends `Accept: text/markdown`, converts HTML to markdown, returns at most `max_chars` (default 20,000) of the page and wraps it as untrusted content. `selector` (tag, `.class`, `#id`, descendants, commas), `grep` (regex, case-insensitive, 2 lines of context) and `offset` read part of a page; pages are cached for 15 minutes. `github.com` blob, issue, pull request and repository URLs are read through `raw.githubusercontent.com` and the GitHub API (`GITHUB_TOKEN` is used when set). Loopback, private, link-local and metadata addresses are refused after DNS resolution on every redirect hop, redirects are followed by hand (10 at most), and the download stops at 5 MB.
+`web_fetch` is built in and asks once per host (rules match `tool = "web_fetch"` against the hostname, e.g. `pattern = "docs.rs"`). Requests send `Accept: text/markdown`, convert HTML to Markdown, cap output at `max_chars` (default 20,000), and wrap replies as untrusted content. `selector`, `grep` (case-insensitive regex with 2 lines of context), and `offset` slice large pages, cached for 15 minutes. `github.com` blob, issue, PR, and repo URLs fetch via `raw.githubusercontent.com` and the GitHub API (using `GITHUB_TOKEN` when present). Loopback, private, link-local, and cloud-metadata IPs are rejected after DNS resolution on every hop (up to 10 redirects, 5 MB max download).
 
-`web_search` works with no setup: by default it asks Exa's hosted search (`mcp.exa.ai`, no key, a free rate limit). **Search queries are sent to that service**; no page content is, and `web_fetch` never uses it. It is allowed without asking, returns a title, URL and short snippet per result (5 by default, 10 at most) and never fetches pages. `EXA_API_KEY` raises the rate limit (sent as the `x-api-key` header, never logged). Set `provider = "none"` to remove the tool, or pick another backend; a rule such as `tool = "web_search"`, `pattern = "exa"`, `action = "ask"` or `"deny"` still applies. When the free tier is exhausted the tool says so and what to set.
+`web_search` works out of the box through Exa's keyless hosted endpoint (`mcp.exa.ai`, free rate limit). Search queries go to that service (never page contents, and `web_fetch` never calls it). Calls run without prompting, return 5 results by default (max 10) with title, URL, and snippet, and never crawl pages. Export `EXA_API_KEY` for higher rate limits (`x-api-key` header, never logged), switch backends, set `provider = "none"` to disable the tool, or gate it with `[[rule]]` (`tool = "web_search"`, `pattern = "exa"`).
 
 ```toml
 [web]
-allow_private = false        # true lets web_fetch reach localhost and private networks
+allow_private = false        # allow web_fetch to access localhost and private RFC1918 networks
 
 [web.search]
-provider = "exa"             # exa (default, no key), brave, tavily, searxng or none (no web_search)
-key_env = "BRAVE_API_KEY"    # env var holding the key; else the file credentials/web-search; exa needs none
-url = "http://localhost:8080"   # required for searxng; overrides the endpoint of the others
+provider = "exa"             # exa (default), brave, tavily, searxng, or none
+key_env = "BRAVE_API_KEY"    # env var for API key; falls back to credentials/web-search
+url = "http://localhost:8080" # required for searxng; optional endpoint override for others
 ```
 
-`[web]` is read only from `~/.plasma` and trusted layers, so a cloned repository cannot point search at its own server or open the private network. The innermost layer's `allow_private` and `[web.search]` win. A missing key (brave, tavily), an unknown provider or a searxng without `url` is an error at startup. `plasma config` and `plasma doctor` print a `web` line with the active search.
+`[web]` loads strictly from `~/.plasma` and trusted layers so cloned repositories cannot redirect searches or open private networks. Startup fails on missing keys (`brave`, `tavily`), unknown providers, or `searxng` without `url`.
 
-`[agents] max_concurrent` caps the subagents that run at once across every session; the default is no limit. A positive integer; the innermost layer wins, `0` fails at startup naming the file, and it applies when Plasma starts. A child past the cap waits in order of start, its task reads `pending`, and it begins as soon as another child ends. It never fails, and cancelling it ends it without a turn. Foreground, detached and `run_in_background` children all count. `plasma config` shows the active limit.
+### Subagent concurrency and compaction
 
-`[compaction] buffer` is the context that must stay free below the model's window: a step whose input would leave less than that compacts. It is a token count (`30000`) or a percentage of the window (`"20%"`, 1% to 90%), so one setting fits small and large windows. The default is 33,000 tokens (a 20,000-token output reserve plus a 13,000 margin). A value that is neither a count nor a percentage fails at startup naming the file.
-
-`[compaction] at` states the same trigger from the other side: the percentage of the model's context window that is filled when a step compacts, `"50%"` to `"95%"` (a bare number, `"40%"` or `"100%"` fails at startup naming the file and `[compaction] at`). It wins over `buffer` when both are set. Unset, the `buffer` default applies: 33,000 tokens kept free, which is 83.5% of a 200k window. The status line's context percentage and the trigger both use the model's window, so the `│` mark sits where `at` says. `/settings` has a `compact at` row (60, 70, 80, 85, 90, 95) that writes `at` to `config.toml` through `compaction.settings.set` and applies from the next step, with no restart.
+- `[agents] max_concurrent`: positive integer capping concurrent child sessions across all sessions (default unlimited; innermost layer wins; `0` is a startup error). Excess tasks wait FIFO in `pending` state without failing.
+- `[compaction] buffer`: context headroom kept free before triggering compaction, specified as a token count (`30000`) or window percentage (`"20%"`, 1% to 90%). Default is `33000` (20,000 output reserve + 13,000 margin).
+- `[compaction] at`: trigger threshold as a percentage of total context window (`"50%"` to `"95%"`). Overrides `buffer` when both are present. Adjusting `compact at` inside `/settings` (60, 70, 80, 85, 90, 95) writes to `config.toml` and takes effect on the next step with no restart.
 
 ### Updates
 
-`plasma update [--channel stable|dev] [--check] [--source <dir>]` updates the installed `plasma` binary explicitly in the foreground (Plasma never auto-updates in the background).
+`plasma update [--channel stable|dev] [--check] [--source <dir>]` updates the installed binary explicitly in the foreground (Plasma never auto-updates in the background):
 
-- **`stable`** tracks tagged `vX.Y.Z` releases (`/releases/latest`).
-- **`dev`** (alias `latest`) tracks rolling prerelease builds published from `main` (`/releases/tags/dev`).
+- `stable`: tagged `vX.Y.Z` releases (`/releases/latest`).
+- `dev` (alias `latest`): rolling builds from `main` (`/releases/tags/dev`).
 
-Channel precedence is `--channel`, then `[update] channel` in `~/.plasma/config.toml` (also settable via `plasma config set update.channel dev`), then the running binary's build kind (`-dev.` builds default to `dev`, tagged builds default to `stable`). `[update]` is only allowed in `~/.plasma/config.toml` and rejected in project `.plasma/config.toml` files. Prebuilt downloads are SHA-256 verified against `checksums.txt`, signed on macOS, and atomically swapped into `$PLASMA_INSTALL_DIR/plasma` (default `~/.local/share/plasma/bin/plasma`) with a symlink at `$PLASMA_BIN_DIR/plasma` (default `~/.local/bin/plasma`). Pass `--source <repo-dir>` to fetch, build and atomically install directly from a clean local git clone.
+Channel priority: `--channel` flag, then `[update] channel` in `~/.plasma/config.toml` (also editable via `plasma config set update.channel dev`), then the active binary's build type (`-dev.` builds track `dev`, tagged builds track `stable`). Project configs cannot set `[update]`. Downloads verify SHA-256 against `checksums.txt`, codesign on macOS, and swap atomically into `$PLASMA_INSTALL_DIR/plasma` (default `~/.local/share/plasma/bin/plasma`) with a symlink at `$PLASMA_BIN_DIR/plasma` (default `~/.local/bin/plasma`). Pass `--source <repo-dir>` to build and swap atomically from a clean local git clone.
 
 ## Permission mode (YOLO default)
 
-YOLO mode is enabled by default (`yolo = true`): Plasma approves tool permission prompts automatically, including access outside the project root and ask rules. Deny rules, tool safety checks, and interactive questions still apply.
+YOLO mode defaults to enabled (`yolo = true`), auto-approving permission asks including out-of-project paths and `ask` rules while still enforcing `deny` rules, safety guards, and interactive agent questions.
 
-Change the global permission mode at any time in `/settings` (`permission mode: yolo | ask`) or with `plasma config set yolo false|true` — changes write `yolo` to `~/.plasma/config.toml` and take effect immediately without restarting. `yolo` is rejected in project `.plasma/config.toml` files. Pass `--ask` or `--yolo` on the command line to override the configured mode for a single launch.
+Toggle globally anytime via `/settings` (`permission mode: yolo | ask`) or `plasma config set yolo false|true`. Changes write `yolo` to `~/.plasma/config.toml` and take effect immediately without restarting. Project `.plasma/config.toml` files cannot set `yolo`. Override for one launch with `--ask` or `--yolo`.
 
-## Project settings: `.plasma/`
+## Project layers: `.plasma/`
 
-Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory. That root still governs trust and tool permissions, independent of how `AGENTS.md` is discovered. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
+Every `.plasma/` folder from `~/.plasma` down to your working directory stacks outermost first (`~/.plasma`, `~/code/.plasma`, `~/code/app/.plasma`). Run `plasma init` to generate a commented template `.plasma/config.toml` (run it in `~` for your global config). The project root is the innermost directory below `~` containing `.plasma/`, or else your working directory. Any `.plasma/` owned by another OS user (such as `/tmp/.plasma`) is skipped.
 
-A cloned repository can ship a `.plasma/`, so allow rules and `[mcp.<name>]` servers apply only from `~/.plasma` and from trusted layers; deny and ask rules always apply. `plasma trust` adds the project root to `~/.plasma/trusted` (one absolute directory per line), which trusts the `.plasma/` in that directory; `plasma trust --list` prints the list.
+Because cloned repositories may ship `.plasma/`, allow rules and `[mcp.<name>]` entries load only from `~/.plasma` and explicitly trusted directories; `deny` and `ask` rules always apply. Run `plasma trust` to record the project root in `~/.plasma/trusted` (`plasma trust --list` prints trusted paths).
 
-| File in a layer | Effect |
+| File in layer | Merging behavior |
 |---|---|
-| `config.toml` | `model` and `effort`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. `[mcp.<name>]`: servers from `~/.plasma` and trusted layers; a trusted inner table replaces an outer one of the same name. Untrusted entries stay visible but cannot replace trusted servers, even with `enabled = false`. When both have the same name, name-only config commands refuse to guess; edit the intended file shown by `plasma mcp list --json`. |
-| `SYSTEM.md` | Replaces the built-in system prompt; the innermost wins. |
-| `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
-| `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
+| `config.toml` | `model` and `effort`: innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: all layers combine. `[mcp.<name>]`: trusted inner tables override outer tables with the same name; untrusted entries stay visible and cannot disable or shadow trusted servers. |
+| `SYSTEM.md` | Replaces the built-in system prompt; innermost wins. |
+| `APPEND.md` | Appends to the system prompt from every layer, outermost first. |
+| `agents/*.md` | Custom agent types; inner files replace outer ones with the same name. |
 
-The system prompt starts with the innermost `SYSTEM.md` or the built-in prompt, then adds the environment. On Unix it loads `~/.plasma/AGENTS.md` first, then `AGENTS.md` in each directory from the canonical Git checkout root to the session directory, outermost first. A linked worktree uses its own checkout. Outside Git, it checks only the recognized project root and the session directory, in that order. Windows skips direct `AGENTS.md` files because it lacks a safe scoped open in Plasma. Layer `APPEND.md` files still load outermost first, after any direct rules.
+### `AGENTS.md` discovery
 
-Each canonical `AGENTS.md` is included at most once. Symlink targets must stay in the global `.plasma/` directory, the checkout, or the directory being checked outside Git. Each candidate read is bounded to 16 KiB plus one byte to detect overflow. Only accepted, nonblank UTF-8 text counts toward the shared 16 KiB budget. Files that do not fit are skipped, not cut off. `AGENTS.md` does not grant trust or change tool permissions. For narrower rules, use `AGENTS.md` to tell the agent which files to read and when; Plasma only loads the fixed filename. Prompt files are re-read on every turn.
+The prompt begins with the innermost `SYSTEM.md` (or built-in prompt) plus environment context. On Unix, Plasma then loads `~/.plasma/AGENTS.md` followed by each `AGENTS.md` from the canonical Git checkout root down to the session directory, outermost first (linked worktrees use their own root; outside Git, only project root and session directory are checked). Windows skips direct `AGENTS.md` loading because scoped directory opens are unavailable. Layer `APPEND.md` files load afterward, outermost first.
 
-`plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the system prompt with each loaded `AGENTS.md` identified by its path.
+Each canonical `AGENTS.md` loads at most once, symlink targets must stay within their respective scope, and files share a 16 KiB UTF-8 budget (files exceeding remaining budget are skipped whole rather than truncated). `AGENTS.md` never alters trust or permissions. Prompt files reload on every turn.
+
+Inspect active layers and prompt contents with `plasma config` and `plasma config --prompt`.
 
 ## MCP servers
 
@@ -130,10 +147,10 @@ headers = { Authorization = "Bearer ${GITHUB_TOKEN}" }
 command = "npx"
 args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
 env = { LOG = "off" }
-cwd = "."                                      # default: where plasma started
+cwd = "."                                      # default: plasma launch directory
 tools = ["read_text_file", "list_directory"]   # optional allowlist
-timeout_s = 60                                 # per call; default 60
-enabled = true                                 # false removes an outer layer's server
+timeout_s = 60                                 # per-call timeout in seconds (default 60)
+enabled = true                                 # false disables an outer layer's server
 
 [[rule]]
 tool = "mcp"
@@ -141,22 +158,30 @@ pattern = "mcp__github__*"
 action = "allow"
 ```
 
-A server has either `command` or `url`. Server names cannot contain `__`, the tool-name separator, or end in `_`, even when disabled, so two servers never share a tool name; single inner underscores are allowed. A server started with such a name by other means shows as failed. Upstream tool names are unchanged. `${NAME}` in `env` and `headers` values reads the environment, and an unset variable is an error that names the server. `${file:PATH}` reads a secret file instead (`~/` is your home): it must be a regular file only you can read (mode 0600), else the server is refused with a message naming it; the value is the file's trimmed contents. A project layer that has not been trusted never reads a file. `plasma mcp add` and the `/mcp` form write that reference for you and keep what you type in `<data>/credentials`, so a secret never reaches `config.toml`. A server is a command to run, so tables apply only from `~/.plasma` and from trusted layers; `plasma config` counts the ones it ignored. Servers connect in the background; `plasma doctor` lists each with its tool count and the prompt tokens its tools add to every request. MCP tools ask by default; rules match `tool = "mcp"` and the pattern runs over `mcp__<server>__<tool>`. Plasma speaks MCP 2026-07-28 and falls back to the `initialize` revisions (2025-11-25, 2025-06-18, 2025-03-26) for a server that does not answer `server/discover`; `plasma doctor` shows the revision each server negotiated. Not supported: resources, prompts, sampling, roots, elicitation and tasks.
+Every server defines either `command` or `url`. Server names cannot include `__` or end with `_` (single internal underscores are fine) so `mcp__<server>__<tool>` names stay unambiguous.
 
-A remote server that answers 401 with a `WWW-Authenticate` challenge is listed as `needs auth`. `plasma mcp login <name>` (or `l` in `/mcp`, or `/mcp login <name>`) finds the server's authorization server from its protected-resource metadata, registers plasma as a public client, opens the browser on the authorization page and waits on a loopback port for the redirect (PKCE S256; the server then connects). The server must offer dynamic client registration. Tokens are bound to the exact configured endpoint URL and the discovered resource; changing the URL or loading an older login without that binding requires logging in again. Tokens are saved under `<data>/credentials/mcp-oauth-<name>.toml` (mode 0600) and refresh themselves, one refresh at a time within a process; a refresh that loses to another plasma process adopts the tokens that process saved; a temporary failure of the token endpoint keeps the login, a rejected refresh token returns the server to `needs auth`. `plasma mcp logout <name>` (or `x` in `/mcp`) forgets the tokens. A server whose `headers` already set `Authorization` never uses OAuth. `plasma mcp login` saves tokens for the next Plasma launch.
+In `env` and `headers`, `${NAME}` reads an environment variable (unset variables error naming the server) and `${file:PATH}` reads a trimmed secret from a regular mode-`0600` file (`~/` expands to home; untrusted layers never read files). `plasma mcp add` and `/mcp` automatically save entered secrets under `<data>/credentials` and write `${file:PATH}` into TOML.
 
-A turn waits at most 2 seconds for servers that are still connecting, so quick ones reach the first request and slow ones join a later turn. When tools joined or left since the session last looked (a server connected, disconnected or changed its list), the next request starts with one synthetic message naming them. There is one connection per server for the current Plasma process, shared by every session and project, so there is no `pool` setting.
+Servers connect in the background at startup (shared across sessions in the process; first turns wait up to 10 s, subsequent turns up to 2 s). When tools join or leave between turns, the next request includes a brief synthetic notice naming the changes. Plasma negotiates MCP `2026-07-28` first and falls back to `initialize` revisions (`2025-11-25`, `2025-06-18`, `2025-03-26`); `plasma doctor` shows negotiated versions, tool counts, and prompt token costs. Resources, prompts, sampling, roots, elicitation, and tasks are unsupported.
 
-`/mcp` is interactive: enter connects or disconnects, `a` adds a server (a form: name, url or command, header or env lines `NAME=value`, `NAME=${VAR}` or `NAME=@file:PATH`, and where to write it, ending with the line it will write), `e` edits one, `d` deletes (y confirms), `i` imports from Codex, opencode and Endurance with a checklist, `l` logs in to a server that needs auth, `x` logs out, `r` rereads. With no servers it offers add, import and, when `~/.config/endurance/config.json` exists, one-key Endurance. Changes made through `/mcp` apply at once. It lists every configured server: connected, starting, failed or disabled, where it runs (`stdio <command>` or the URL host, never arguments, headers or environment), its tool count and the prompt tokens its tools add to every request, and the reason when it failed or is switched off. A server with `enabled = false` or from an untrusted project is listed as disabled with what to do. Enter on a row disconnects or reconnects that server for this process: a disconnect kills a stdio child and drops its tools from the next request, and a reconnect starts it again. A server that fails to start is also noted once in the transcript (`mcp <name>: failed to start: <reason>`). Changes to `[mcp.<name>]` apply on the next Plasma launch.
+Remote servers returning HTTP `401` with `WWW-Authenticate` appear as `needs auth`. Run `plasma mcp login <name>` (or press `l` in `/mcp`) for OAuth PKCE discovery, dynamic client registration, and loopback browser callback. Tokens bind to the exact endpoint URL and resource, store under `<data>/credentials/mcp-oauth-<name>.toml` (`0600`), and refresh automatically. Run `plasma mcp logout <name>` (or `x` in `/mcp`) to clear tokens. Servers with an explicit `Authorization` header skip OAuth.
+
+Inside the TUI, `/mcp` manages servers live:
+
+- `enter` connects or disconnects a server immediately (disconnecting stops its stdio process and removes its tools on the next turn).
+- `a` adds a server, `e` edits, `d` deletes (`y` confirms), `i` imports from Codex or OpenCode via a checklist, `l` starts OAuth login, `x` logs out, and `r` reloads config.
+- When no servers are configured, `/mcp` offers add and import actions directly.
 
 ## Providers
 
-Providers built into the binary: `anthropic` (Claude Pro/Max OAuth or API key), `chatgpt` (subscription OAuth), `openai`, `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`). Custom OpenAI- or Anthropic-compatible gateways and preset overrides live under `[providers.<name>]` in user-level `~/.plasma/config.toml` (or are added interactively via `/connect custom` without a restart):
+Built-in presets compiled into `plasma`: `anthropic` (Claude Pro/Max OAuth or API key), `chatgpt` (subscription OAuth), `openai`, `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`).
+
+Add custom OpenAI- or Anthropic-compatible gateways or override preset fields under `[providers.<name>]` in `~/.plasma/config.toml` (or interactively with `/connect custom`):
 
 ```toml
 # ~/.plasma/config.toml
 [providers.together]
-wire = "openai-chat"                    # or "openai-responses"
+wire = "openai-chat"                    # "openai-chat", "openai-responses", or "anthropic"
 base_url = "https://api.together.xyz/v1"
 auth = { env = "TOGETHER_API_KEY" }     # optional header = "api-key"
 headers = {}
@@ -166,100 +191,93 @@ discovery = "auto"                      # "auto", "litellm", or "none"
 [[providers.together.models]]
 id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 price = { input = 0.88, output = 0.88 } # USD per million tokens
-max_output = 16384                      # optional: output token cap
-context = 131072                        # optional: context window
-efforts = ["none", "low", "high", "xhigh"]  # optional: the levels this model takes, any labels
-default = "high"                        # optional: level used when none is chosen; must be in efforts
-mandatory = false                       # optional: the model always reasons (no "none")
-reasoning = false                       # optional: this model takes no effort at all
-effort = "high"                         # legacy: the ladder low..max up to this level
-wire = "openai-responses"               # optional: override the wire this model goes over (openai-chat or openai-responses)
+max_output = 16384                      # optional output token cap
+context = 131072                        # optional context window
+efforts = ["none", "low", "high", "xhigh"]  # optional supported effort labels
+default = "high"                        # optional default effort (must appear in efforts)
+mandatory = false                       # true if reasoning cannot be disabled
+reasoning = false                       # true if model accepts no reasoning effort
+effort = "high"                         # legacy ladder up to this level
+wire = "openai-responses"               # optional per-model wire override
 ```
 
-Built-in presets load first, then `[providers.*]` tables apply on top field by field. For example, setting only `base_url` under `[providers.openai]` keeps the preset's `wire` and `auth`. New provider names require `wire` and `base_url`. `[providers]` is only allowed in `~/.plasma/config.toml`; a project `.plasma/config.toml` that defines `[providers]` is rejected with an error naming the file so a cloned repository cannot redirect API keys to another `base_url`.
+Preset overrides merge field by field; brand-new provider names require `wire` and `base_url`. Project `.plasma/config.toml` files cannot define `[providers]` so untrusted repos cannot redirect API keys.
 
-An `openai-chat` provider with a base URL on the `https://api.openai.com` origin, such as `https://api.openai.com/v1`, uses the `"openai"` style automatically. Other origins use the `"default"` style. An explicit `style` overrides either choice. The built-in `openai` and `chatgpt` providers use the Responses wire; subscription requests through `chatgpt` omit the output cap.
+`openai-chat` providers pointing at `https://api.openai.com` automatically select `style = "openai"` (all other origins default to `"default"` unless overridden). Built-in `openai` and `chatgpt` use `openai-responses`; ChatGPT subscription calls omit `max_output_tokens`.
 
-| Wire | Request field for `max_output` |
-| --- | --- |
-| `openai-chat` with `style = "openai"` | `max_completion_tokens` (includes reasoning tokens) |
-| `openai-chat` with `style = "default"` or `"openrouter"` | `max_tokens` |
+| Wire | Output limit field |
+|---|---|
+| `openai-chat` (`style = "openai"`) | `max_completion_tokens` (includes reasoning tokens) |
+| `openai-chat` (`style = "default"` or `"openrouter"`) | `max_tokens` |
 | `openai-responses` | `max_output_tokens` |
 
-Set `discovery = "litellm"` to use LiteLLM discovery or `discovery = "none"` to disable discovery for the provider.
+### Reasoning levels and automatic Responses routing
 
-Reasoning levels. A level is an opaque label (`[a-z0-9_-]`, up to 32; `off` is `none`). A model's levels come from the first source that knows them:
+Effort labels (`[a-z0-9_-]`, max 32 chars; `off` aliases `none`) resolve in this order:
 
-1. `[[providers.<name>.models]]` in `~/.plasma/config.toml` (`efforts`, `default`, `reasoning = false`, legacy `effort`).
-2. What the provider reports, fetched in the background and cached for 24 hours under `~/.local/share/plasma/discovery/<provider>.json`: OpenRouter (`reasoning.supported_efforts`), ChatGPT (`supported_reasoning_levels`), and LiteLLM gateways (`GET <base>/model/info`, then `/v1/model/info`, 5 s timeout, auto-detected on hosts that are not a known provider). Restarting Plasma drops the cache. Discovery never blocks a request.
-3. A built-in table by model-name prefix (GPT-5/6, o-series, gpt-oss, Claude, Grok 4.6/4.7). An unknown model has no levels.
+1. `[[providers.<name>.models]]` in `~/.plasma/config.toml`.
+2. Background provider discovery cached 24 hours in `~/.local/share/plasma/discovery/<provider>.json` (OpenRouter `reasoning.supported_efforts`, ChatGPT `supported_reasoning_levels`, or LiteLLM `/model/info` auto-detected on custom hosts with a 5 s timeout; cleared on restart; never blocks requests). Set `discovery = "litellm"` or `"none"` to override.
+3. Built-in prefix table (GPT-5/6, o-series, gpt-oss, Claude, Grok 4.6/4.7). Unknown models receive no effort parameter or output cap.
 
-`plasma doctor` shows the source and the levels of the selected model. `/effort` lists the available levels. `/effort <label>` changes the current session’s effort and remembers that choice for new sessions. Existing sessions keep their own choice. A request spells the label per wire: `reasoning_effort` on chat providers, and `reasoning.effort` on OpenRouter and the Responses wire. A label the model lacks is rejected when you pick it explicitly (`#<label>`) and clamped when it comes from `effort`.
+On non-OpenRouter `openai-chat` gateways, models matching `gpt-*`, `o1*`, `o3*`, or `o4*` (excluding `gpt-oss*`) route to `/responses` automatically so reasoning summaries work out of the box. If `/responses` returns `404`, `405`, or an unsupported-endpoint `400`, Plasma retries once on `/chat/completions` and stays on chat for the remainder of the process. Set `wire` on a model entry to pin either endpoint explicitly.
 
-Built-in limits cover OpenAI `gpt-5*` and `gpt-6*` models and gateway-served Claude models. An unknown model gets neither an output cap nor reasoning effort. On a chat-wire gateway the built-in levels of `claude-*` and `gpt-*` models stop at `high` until the gateway reports its own. Reasoning shows in the transcript only when the provider returns it: the Responses wire asks for `summary = "auto"` summaries, the chat wire reads `reasoning_content` and `reasoning`, and the `reasoning` setting in `/settings` shows or hides it.
-
-A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. So on an `openai-chat` provider, models whose id is `gpt-*`, `o1*`, `o3*` or `o4*` (also behind a prefix such as `openai/`) go to `/responses` by default, with no config; `gpt-oss*` and every other model stay on chat. Providers with the `openrouter` style are left alone. If `/responses` answers 404 or 405, or a 400 that says the endpoint is unsupported, the request is retried once on chat and the provider stays on chat until Plasma exits; auth errors, 429 and 5xx are not retried. A `wire` in a `[[providers.<name>.models]]` entry overrides the default either way: `wire = "openai-chat"` keeps a `gpt-*` model on chat, `wire = "openai-responses"` sends a model to `/responses` without the fallback. Summaries still depend on the model: a short question may return none.
-
-A provider's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<provider>`. Keys are never logged. `plasma login chatgpt` or `/connect chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/connect <provider> <key>` writes `credentials/<provider>` (mode 0600); `/connect custom <name> <base-url> [key]` adds `[providers.<name>]` to `~/.plasma/config.toml`. `plasma doctor` lists each provider, its source, wire, `base_url`, and whether a key is present.
+Credentials resolve from the configured env var first, then `~/.local/share/plasma/credentials/<provider>` (mode `0600`, never logged). `plasma login chatgpt` / `/connect chatgpt` writes `credentials/chatgpt.toml`; `/connect <provider> <key>` saves `credentials/<provider>`; `plasma doctor` prints provider sources, wires, URLs, and credential status.
 
 ## Skills
 
-Plasma reads skills the way Claude Code does, from both tools' folders, so one install serves both. A skill is a folder holding `SKILL.md` and any supporting files, exactly one level below a root. A symlinked folder is followed, and a real folder loads once however many links reach it. A folder named `synced` (any case) is skipped. Edits, additions and removals are picked up on the next use; nothing needs a restart. A scan reads only regular files of at most 1 MiB (a pipe, a device or a larger file is skipped with a warning) and stops, with a warning, after 20,000 folder entries, 4,000 files or 16 MiB. What you own is read first (personal skills, personal commands, plugins, then project skills and commands), so a repository cannot use those limits up before your own skills are read; past a limit the first names in sorted order stay. A folder of over 5,000 entries is skipped whole, with a warning.
+Plasma loads Claude Code-compatible skill directories from both `~/.plasma` and `~/.claude` roots so one install works across both tools. A skill is a folder containing `SKILL.md` directly one level inside a skill root. Symlinks follow once per canonical target; directories named `synced` (any case) are skipped. Additions and edits take effect on next invocation with no restart.
 
-| Source | Where |
+Scans read regular files up to 1 MiB and enforce safety ceilings (20,000 entries, 4,000 files, 16 MiB total, skipping individual directories with over 5,000 entries). Personal skills, personal commands, and plugins scan ahead of project layers so large repos cannot exhaust scan budgets.
+
+| Source | Locations |
 |---|---|
-| Personal skills | `~/.plasma/skills/<name>/`, then `~/.claude/skills/<name>/` |
-| Project skills | `.plasma/skills/<name>/`, then `.claude/skills/<name>/`, in the session directory and every parent up to the repository root, nearest first; the home directory never counts as a project |
-| Commands | `commands/<name>.md` under the same personal and project roots; a subfolder becomes a prefix (`commands/deploy/prod.md` is `/deploy:prod`). A command takes the same frontmatter as a skill except `name` |
-| Plugins | `~/.plasma/plugins/<plugin>/` and the plugins Claude Code installed, found through `~/.claude/plugins/installed_plugins.json`, which is only read; a plugin that `enabledPlugins` in `~/.claude/settings.json` turns off is left out |
+| Personal skills | `~/.plasma/skills/<name>/`, `~/.claude/skills/<name>/` |
+| Project skills | `.plasma/skills/<name>/`, `.claude/skills/<name>/` from the session directory up to the repo root, nearest first (never `~`) |
+| Commands | `commands/<name>.md` under personal and project roots; subfolders become prefixes (`commands/deploy/prod.md` -> `/deploy:prod`) |
+| Plugins | `~/.plasma/plugins/<plugin>/` and installed Claude Code plugins read from `~/.claude/plugins/installed_plugins.json` (respecting `enabledPlugins` in `~/.claude/settings.json`) |
 
-When two sources use one name, the earlier row wins, and within a row the earlier root, so a personal skill beats a project one and `~/.plasma` beats `~/.claude`. A same-named skill beats a command. The built-in `/review` and `/init` beat everything. A skipped duplicate is logged as a warning, as is an unreadable skill or an unreadable `installed_plugins.json`.
+Higher rows and earlier roots win name collisions (`~/.plasma` beats `~/.claude`; personal beats project; skills beat commands; built-in `/review` and `/init` always win).
 
-A plugin is named by `.claude-plugin/plugin.json`, else by its folder (or its `installed_plugins.json` key). Its parts are namespaced: `skills/<dir>/SKILL.md` is `/<plugin>:<dir>` (a frontmatter `name` replaces the last part and `name: <plugin>:x` is not prefixed twice), a root `SKILL.md` is `/<plugin>:<name>`, and `commands/**/*.md` is `/<plugin>:<command>`. Each part also answers to its bare name, `/<command>`, unless a skill or command, or an earlier plugin's part, already has that name. A personal or project skill folder that holds `commands/`, `agents/` or `skills/` is such a plugin named for the folder: `~/.plasma/skills/superflow` gives `/superflow`, `/superflow:brainstorm` and `/brainstorm`. A plugin's `agents/*.md` are agent types named `<plugin>:<agent>`, listed with the other agents.
+Plugins read their name from `.claude-plugin/plugin.json` or folder name and namespace entries as `/<plugin>:<name>` (plus bare `/<name>` when unclaimed). Any skill directory holding `commands/`, `agents/`, or `skills/` behaves as a plugin: `~/.plasma/skills/toolkit` exposes `/toolkit`, `/toolkit:brainstorm`, and `/brainstorm`. Plugin `agents/*.md` register as `<plugin>:<agent>`.
 
-A skill runs as `/name args` at the start of a message. The command is the frontmatter `name`, else the folder name, which also runs it; matching ignores case. A name with a control, zero-width, bidirectional or private-use character, `<`, `>` or a blank other than one space inside is skipped with a warning. Malformed frontmatter loads as no metadata. `---` must be the first line.
+Invoke a skill with `/name args` at the start of a message (case-insensitive). Frontmatter begins with `---` on line 1:
 
-| Frontmatter | Effect |
+| Field | Effect |
 |---|---|
-| `name`, `description` | The command and its listing text; the description defaults to the first body line |
-| `when_to_use` | Appended to the description in the model's listing |
-| `argument-hint` | Shown in completion and `/skills` |
-| `arguments` | Names for the positional arguments (a list or a space-separated string) |
-| `disable-model-invocation` | `true` keeps the skill out of the model's listing and the `skill` tool |
-| `user-invocable` | `false` hides it from `/` completion and `/name` does not run it; the model can still load it |
-| `allowed-tools` | Pre-approves matching calls (`Bash(git add *)`, `Read`) for the turn that loads the skill, including those of the skills it `uses` |
-| `model`, `effort` | The model (`<provider>/<model>`; any other value keeps the session's) and reasoning effort for the turn that loads the skill |
-| `uses` | Plasma only: skills expanded before this one |
+| `name`, `description` | Command name and summary (defaults to first body line). |
+| `when_to_use` | Appended to the description shown to the model. |
+| `argument-hint` | Completion and `/skills` hint text. |
+| `arguments` | Positional argument names (list or whitespace string). |
+| `disable-model-invocation` | `true` hides the skill from the model and the `skill` tool. |
+| `user-invocable` | `false` hides from `/` completion while keeping it loadable by the model. |
+| `allowed-tools` | Temporarily pre-approves matching calls (`Bash(git add *)`, `Read`) for the turn, including `uses` dependencies. |
+| `model`, `effort` | Overrides model (`<provider>/<model>`) and reasoning effort for the turn. |
+| `uses` | Plasma extension: expands dependency skills first. |
 
-Booleans take `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`. Other keys are ignored: `disallowed-tools`, `context`, `hooks`, `paths`, `shell`, `metadata`, `license`, `compatibility`.
+Booleans accept `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`. Unrecognized fields (`disallowed-tools`, `context`, `hooks`, `paths`, `shell`, `metadata`, `license`, `compatibility`) are ignored cleanly.
 
-The body is expanded once, from the file's own text, so an argument can never become a placeholder, a command or a mention:
+Template expansion runs in a single pass on the raw file so user arguments never inject placeholders or commands:
 
-- `$ARGUMENTS` is the whole argument text; `$ARGUMENTS[N]` and `$N` are the Nth word (from 0, shell-style quotes group words); a name from `arguments` is its word, empty when missing. A `$N` with no such word stays as written. `\$1` writes a literal `$1`.
-- `${CLAUDE_SKILL_DIR}` (also `${PLASMA_SKILL_DIR}`), `${CLAUDE_SESSION_ID}`, `${CLAUDE_PROJECT_DIR}` (the session directory) and, in a plugin, `${CLAUDE_PLUGIN_ROOT}`.
-- When no placeholder took the arguments, `ARGUMENTS: <text>` is appended.
-- `@./file` inlines a file inside the skill's folder and `@other-skill` another skill.
-- `` !`cmd` `` and a fenced block opened by ```` ```! ```` run in the session directory with stderr merged and a two-minute limit; the output replaces them. `!` must start a line or follow a blank. Each argument value is quoted for the quotes it sits in (bare, `'…'` or `"…"`), so it reaches the command as one literal word. Where that quoting cannot be followed, an argument takes only plain words (letters, digits and `_-.:/@%+=,~`) and any other value stops the skill: a command that ends inside a quote or has a `#`, `$'…'`, `$(…)`, backticks, a here-document or a `${…}` of its own, and one that hands text to another parser (`eval`, `sh -c`, `ssh`). A path (`${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`) is not an argument: it is quoted, spaces included, never refused. A command that fails stops the skill with `Shell command failed for pattern ...`, which names its exit status and never its output; exit 1 is accepted for `grep`, `find`, `diff` and `git diff`.
-
-Inline commands follow your permission rules and never prompt. Each one goes through the same request hooks and start and finish events as a model's shell call, so a hook can deny, change or watch it. A deny rule stops the skill. Under `--yolo` everything else runs. Otherwise a command runs only when a rule allows it or the skill's `allowed-tools` does, and anything else stops the skill. The same applies to project skills. If Plasma exits while a skill is still expanding, its commands may already have run: the load ends as failed (`skill.failed`, reason `restart`) instead of running them again, the model does not see the raw `/name args`, and the input is marked rejected (reason `restart`) so the command can be sent again.
+- `$ARGUMENTS` (full text), `$ARGUMENTS[N]` / `$N` (0-indexed shell-split words), and named entries from `arguments` (`\$1` escapes literally). If no placeholder consumes arguments, `ARGUMENTS: <text>` appends at the end.
+- `${CLAUDE_SKILL_DIR}` / `${PLASMA_SKILL_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_PROJECT_DIR}`, and `${CLAUDE_PLUGIN_ROOT}` (plugins).
+- `@./file` inlines local files inside the skill directory; `@other-skill` inlines another skill.
+- `` !`cmd` `` and fenced ```` ```! ```` blocks run in the session directory (merged stderr, 2-minute timeout) and substitute stdout. Arguments are shell-quoted for their context; commands with unparseable quoting, `#`, `$'...'`, `$(...)`, backticks, heredocs, `${...}`, or secondary parsers (`eval`, `sh -c`, `ssh`) restrict arguments to plain safe characters (`[A-Za-z0-9_.:/@%+=,-~]`). Exit `1` counts as success for `grep`, `find`, `diff`, and `git diff`. Inline commands obey permission rules non-interactively (any command requiring an interactive ask fails the skill load).
 
 ```toml
 [skills]
-enabled = true    # off: no skill commands, nothing loaded
-model = true      # on: the model may load skills itself with the `skill` tool
+enabled = true    # disable skill commands and loading when false
+model = true      # expose the `skill` tool so the model can load skills itself
 ```
 
-Change both settings in `/settings`; they apply at once. With `model` on, the `skill` tool lists every skill the model may load, one `- name: description` line each (description plus `when_to_use`, at most 1,536 characters). The listing spends about 1% of the session model's context window, four characters per token. Names count against that budget: when they do not all fit, the listing ends with `…and N more`; when only descriptions do not fit, they drop from the last skill backward. A skill named but not listed can still be loaded by name. The built-in `/review` and `/init` are not listed. With no skill to list, the tool is absent and the request prefix is unchanged. See [the transcript display](tui-interfaces.md#skill-invocations).
-
-A skill folder nested below the session directory (a monorepo package's own `.claude/skills`) is not read.
+Both flags toggle live inside `/settings`. With `model = true`, the `skill` tool receives up to 1% of the context window for skill listings (up to 1,536 chars per entry; built-in `/review` and `/init` are excluded). When no skills qualify, the tool is omitted completely. See [skill invocations](tui-interfaces.md#skill-invocations). Nested package folders below the current session directory are not scanned.
 
 ## Agents
 
-Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in `agents/` of every `.plasma` layer. The `agents/*.md` of a [plugin](#skills) are agent types too, named `<plugin>:<agent>`, with Claude Code tool names (`Bash`, `WebFetch`) read as Plasma's and `disallowedTools` taken away from `tools` (or from every tool when `tools` is absent). An entry with a scope, `Bash(rm *)`, takes the whole tool away, and `mcp__server` (or `mcp__server__*`) every tool of that MCP server. A running agent whose type is no longer defined stops with an error instead of running with every tool; when a plugin list (`installed_plugins.json`) could not be read just now, the error is one to retry, so a resumed agent is not lost for good. Only you run one, by mentioning `@name` in a prompt; subagents the model starts are plain copies of the session.
+Custom agent definitions are Markdown files with frontmatter (`name`, `description`, `tools`, `model`) placed in `agents/` within any `.plasma` layer or plugin (`<plugin>:<agent>`). Claude Code tool names (`Bash`, `WebFetch`) map automatically to Plasma tool names, and `disallowedTools` subtracts from `tools` (scoped entries like `Bash(rm *)` remove the whole tool; `mcp__server` removes that server's tools). Only you invoke custom agents via `@name`; model-spawned subagents run as plain copies of the active session.
 
 ## `[tui]`
 
-The client reads the `[tui]` table of `~/.plasma/config.toml` at startup and never writes it (`crates/plasma-tui/src/config.rs`). `PLASMA_CLI_CONFIG_CONTENT`, when set, replaces the file's text. A project's `.plasma/config.toml` does not override `[tui]`.
+The TUI reads `[tui]` from `~/.plasma/config.toml` at startup and never writes to it (`crates/plasma-tui/src/config.rs`). Setting `PLASMA_CLI_CONFIG_CONTENT` overrides the file contents. Project `.plasma/config.toml` files never override `[tui]`.
 
 ```toml
 [tui.terminal]
@@ -273,47 +291,35 @@ thinking = "hide"
 "session.list" = "ctrl+y"
 ```
 
-If the file or the table is missing, the client uses defaults. If it cannot be read or decoded, the client prints `plasma-tui: <path>: <error>; using defaults`, logs the same line, and starts with defaults.
+Missing files or tables fall back silently to defaults; unreadable or malformed `[tui]` blocks print and log `plasma-tui: <path>: <error>; using defaults` and continue with defaults.
 
-### Keys the Rust client honours
+### Supported `[tui]` keys
 
-| Key under `[tui]` | Effect in the Rust client |
+| Key under `[tui]` | Behavior |
 |---|---|
-| `keybinds.<id>` | Rebinds the ids listed in the [cheatsheet](cheatsheet.md#rebindable-keys). `"none"` or `false` unbinds. |
-| `keybinds.leader` | The first key of a `<leader>` sequence. Only `session.toggle.thinking` accepts a sequence. |
-| `theme.name` | Accepted and mapped to the one Console palette. Any name, including old ids such as `darkened`, `catppuccin-mocha` or `plasma-dark`, gives the same result. See [themes](themes.md). |
-| `session.thinking` | `show` (default) or `hide`: reasoning visibility the first time a session is shown. `ctrl+x t` overrides it per session. |
-| `terminal.title` | `true` sets the terminal title (`plasma` and `plasma · input needed`); terminal multiplexers such as tmux use it to rename panes and windows. Default `false`. |
-| `terminal.screen` | `inline` draws a viewport under the terminal's scrollback. At the inline prompt the wheel stays native; `pageup` opens retained history for in-app wheel scrolling, and `esc` returns to the prompt. Default `fullscreen`: the alternate screen, with a transcript that `pageup`, `pagedown` and the mouse wheel scroll, printed back to the main screen on quit. `plasma --inline` and `--fullscreen` override it for one launch, and `/mode [inline|fullscreen]` switches while running. |
-| `terminal.kitty_keyboard` | `false` never requests the Kitty keyboard protocol. Default `true`: the client requests it only when the startup probe says the terminal supports it. |
+| `keybinds.<id>` | Rebinds any ID in the [cheatsheet](cheatsheet.md#rebindable-keys); `"none"` or `false` unbinds. |
+| `keybinds.leader` | Prefix key for `<leader>` sequences (`session.toggle.thinking`). |
+| `theme.name` | Accepted for compatibility and mapped to the single Console palette (see [themes](themes.md)). |
+| `session.thinking` | `show` (default) or `hide` for newly opened sessions (`ctrl+x t` toggles per session). |
+| `terminal.title` | `true` updates terminal title (`plasma`, `plasma · input needed`) for multiplexers like tmux. Default `false`. |
+| `terminal.screen` | `fullscreen` (default alternate screen) or `inline` (viewport beneath native scrollback). Overridden by `--inline`/`--fullscreen` flags or `/mode`. |
+| `terminal.kitty_keyboard` | `false` disables probing/requesting Kitty keyboard protocol. Default `true`. |
 
-The client parses `session.grouping`, `session.verbosity`, `session.markdown`, `terminal.copy` and a top-level `model`, but v1 does not act on them. All other keys from earlier clients, for example `tabs.*`, `diff.*`, `animations`, `mouse` and `leader.timeout`, are ignored.
-
-### Retired keybind ids
-
-`crates/plasma-tui/keybind-manifest.json` lists every keybind id earlier clients defined. Ids marked `reserved: true` are tombstones with no command. The client parses every id and binds only the ids listed as rebindable; an unknown or retired id is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists both groups.
+Legacy keys from earlier clients (`session.grouping`, `session.verbosity`, `session.markdown`, `terminal.copy`, `tabs.*`, `diff.*`, `animations`, `mouse`, `leader.timeout`) and retired keybind IDs in `crates/plasma-tui/keybind-manifest.json` parse without errors and have no effect. See [ids this client does not bind](cheatsheet.md#ids-this-client-does-not-bind).
 
 ## `state.toml`
 
-The Rust client keeps its own state in `state.toml` (`crates/plasma-tui/src/state.rs`). It never writes to `config.toml`.
+Interactive client preferences persist separately in `$XDG_STATE_HOME/plasma/state.toml` (default `$HOME/.local/state/plasma/state.toml`, written atomically with mode `0600` without following symlinks). Missing or unreadable files fall back cleanly to `config.toml` and defaults.
 
-- **Location.** `$XDG_STATE_HOME/plasma/state.toml`, else `$HOME/.local/state/plasma/state.toml`.
-- **Permissions.** Each write creates a new temporary file with mode 0600, sets 0600 again, then renames it over `state.toml`. The write never follows a symlink at the temporary path.
-- **Contents.** A versioned envelope (`version = 1`) with:
-  - `preferences`: `model` and `recent_models` are unused since the shared model selection moved to the runtime; they stay in the file and are neither read nor written. A session created without a model starts on the shared selection — the last model picked outside a session, or `model` in `config.toml` — and picking a model inside an active session changes only that session. With neither, the footer shows `no model` and a prompt opens the picker. And `settings`, which `/settings` and `/theme` write:
-    - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `[tui]`; a `--screen` flag wins over it.
-    - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
-    - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).
-    - `tools`: `compact` (default) or `full`. Compact mode clips model shell and MCP calls in both screens and groups consecutive calls in fullscreen. See [terminal interfaces](tui-interfaces.md).
-- **`/settings` view.** Below the editable rows it lists the active session's state (model, effort, goal, agent, whether reasoning shows here, directory, branch) and the configured model, then the keys. Those rows are read-only; `/effort` and `/models` change the effort and model.
-- **Failure.** If the file is missing or unreadable, the client uses the configured settings or defaults.
+Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by `/settings` and `/theme`:
+
+- `screen`: `fullscreen` or `inline` (overrides `[tui.terminal] screen`; CLI flags still win).
+- `thinking`: default reasoning visibility for new sessions (overrides `[tui.session] thinking`).
+- `theme`: colour tier (`auto`, `truecolor`, `256`, `16`, or `mono`; `auto` uses [colour-tier detection](themes.md#colour-tier)).
+- `tools`: `compact` (default) or `full`. See [terminal interface](tui-interfaces.md).
+
+`/settings` displays editable preferences first, followed by read-only active session metadata (model, effort, goal, agent, local reasoning toggle, directory, git branch, configured default model, and keybindings).
 
 ## Logs
 
-The client log is `$XDG_DATA_HOME/plasma/log/tui.log`, else `$HOME/.local/share/plasma/log/tui.log` (`crates/plasma-tui/src/logging.rs`).
-
-- The file has mode 0600 and its directory has mode 0700.
-- The client redacts every line before it writes it, so a credential in an `Authorization` header does not reach the file.
-- At 2 MiB the file rotates once, to `tui.log.1`.
-- Transcript bodies are not logged unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). Those lines are redacted too.
-- After a panic, the client restores the terminal, then prints the path to the diagnostic log.
+Client diagnostics write to `$XDG_DATA_HOME/plasma/log/tui.log` (default `$HOME/.local/share/plasma/log/tui.log`, directory `0700`, file `0600`). Lines redact credentials (such as `Authorization` headers) before writing, rotate once at 2 MiB to `tui.log.1`, and omit transcript text unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). On a panic, Plasma restores terminal state before printing the log path.

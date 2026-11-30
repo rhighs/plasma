@@ -1,62 +1,63 @@
 # The terminal interface
 
-The terminal UI runs inside `plasma`. `crates/plasma-tui` owns rendering, the terminal and keys; `crates/plasma-tui-core` owns the `AppState` reducer.
+`crates/plasma-tui` handles terminal I/O, input dispatch, layout, rendering, and host stats; `crates/plasma-tui-core` runs the pure `AppState` reducer.
 
-## The screen contract
+## Screen modes
 
-The client draws in one of two screens (`terminal.screen`, `--inline` / `--fullscreen`, or `/mode [inline|fullscreen]` while running; see [settings](settings.md)).
+Run in fullscreen or inline mode via `[tui.terminal] screen`, `--fullscreen` / `--inline`, or `/mode [inline|fullscreen]` at runtime (see [settings](settings.md)). Both modes pin an animated plasma orb header at the top of the viewport (scaling down on narrow or short terminals and stepping to static styling under `NO_COLOR`).
 
-`compact` in `/settings` is the tool display default in both screens. A finished model shell or MCP call gets a single clipped header, with a short diagnostic on failure. Running calls still show their state and elapsed time. Commands you enter in shell mode (`!`), including background commands (`& command`), keep their output preview. This display setting does not depend on RTK. Choose `full` for the usual previews in either screen.
+Tool output defaults to `compact` in `/settings` across both modes: finished model `shell` and MCP calls render as a single clean header (with failure details when a command fails), while active calls display their live state and elapsed clock. Commands you type yourself in shell mode (`!` and `&`) keep their output preview. Switch to `full` in `/settings` to show previews by default.
 
-- **Fullscreen** (the default) owns the alternate screen.
-  - Scrolling: The transcript fills the rows above the composer and follows the newest row. `pageup`, `pagedown` and the mouse wheel scroll it; while it is scrolled up, the composer's top border reads `↓ N more · end jumps to latest`, and new output does not move the rows in view. Every item's wrapped rows are cached per width and message revision, so a frame only wraps what changed.
-  - Expanding: A click on a tool call, on the `+N more` row of a long run, on a finished subagent or on an injection strip (`→ plasma injected: ...`) expands that one item in place, and a second click collapses it; the clicked row stays under the pointer.
-  - Tool runs: Compact mode folds consecutive calls into one summary, such as `✓ ran 2 commands, read 3 files · 4.1s`. Click the summary to list the calls, or a call to open its output. Running calls stay visible under the summary.
-  - Output: In full mode, a command's output hangs under its row after `⎿` (`\` in the ASCII tier), three lines and then `… N more lines`; the shell's `Exit code: 0` line is hidden, and a nonzero exit marks the row failed with `exit N`. The row also says what the tool reported about the result, in words so no colour tier is needed: `timed out`, `signal N`, `cancelled`, `truncated` (the tool itself cut the output; `… N more lines` is only the display fold), `no matches` (a search that ended without an error and said so), and `started in background` for a shell that only launched a task, whose own completion arrives later as a task note. Only a fact the tool recorded makes a tag; an old event without them keeps the exit code read from its text and claims nothing else, and a result whose text merely says no matches is not tagged. An expanded call ends with `output truncated by the tool (N bytes omitted)` when the tool cut its output, and `exit 0` for a command that succeeded.
-  - Copying: `/copy` writes the whole retained transcript as plain text through OSC 52 and the local clipboard command, and says `copied N lines` (`nothing to copy` when empty). `/copy-command` writes the newest shell command to the clipboard as exact text through OSC 52, in either screen: nothing runs, no variable is expanded and the composer mode stays; the status line says `command copy sent`, not `command copied`, unless tmux confirmed it, because a terminal does not confirm an OSC 52 write. There is no click target for it yet.
-  - Quit: On quit the client leaves the alternate screen, so the shell shows exactly what it showed before.
-- **Inline** never enters the alternate screen. At the live prompt, the terminal owns the wheel, search and copy in native scrollback. A terminal selects raw cells, so a copy there includes borders and marks; fullscreen selects content only. Inline has no click-to-expand: `compact` (the default) collapses settled non-diff model tool calls to one clipped row and stacks consecutive single-line calls tightly without blank lines; `ctrl+o` expands or collapses uncommitted calls in place, `/mode fullscreen` lets you click a call open, and `ctrl+l` reprints inline history with the current tool display setting. The client owns only an inline viewport at the bottom of the screen. It takes a third of the terminal height, between 6 and 22 rows (`layout::inline_height`). On quit the viewport and the committed rows still on screen are erased and the shell prompt continues where plasma started; rows that already scrolled into the terminal's scrollback stay there, because a terminal cannot erase scrollback selectively.
-  - Retained history: With a session open, press `pageup` at the live prompt. Use the wheel over the history text or `pageup` / `pagedown` to read it. Mouse reporting applies to the whole terminal while this view is open, but only the history text responds to the wheel. Press `esc` to bring back the draft and restore native scrolling and selection.
+- **Fullscreen (default)**: Uses the terminal's alternate screen.
+  - **Scrolling**: Transcript fills the area above the composer and follows live output automatically. Scroll with `pageup`, `pagedown`, or the mouse wheel; while scrolled back, the top composer border displays `↓ N more · end jumps to latest` and incoming chunks keep your viewport stable. Wrapped rows cache per width and message revision so frames re-wrap only changed items.
+  - **Click to expand**: Click any tool call, a `+N more` group summary, a finished subagent, or a `→ plasma injected` strip to toggle full details in place without shifting the row under your cursor.
+  - **Background shell viewer**: Running background shell commands appear in the anchored tasks panel with distinct shell visuals (`▁▃▅▇` activity bar, `$ ` prefix, and `bg` badge). Click a shell row (or highlight it and press `enter`, or open it from `/tasks`) to enter the live `ShellView` stream viewer: read the full command, watch streaming output from the task log tail (up to 512 KiB), scroll with arrows/page keys/wheel, stop it with `x`, and return with `esc` or by clicking the header.
+  - **Grouped runs**: Compact mode collapses consecutive finished calls into one line such as `✓ ran 2 commands, read 3 files · 4.1s`. Click the summary to expand individual calls; active calls remain visible underneath.
+  - **Tool output & status labels**: In full or expanded view, output hangs under `⎿` (`\` in ASCII), showing three preview lines followed by `… N more lines`. Zero exit status is omitted in previews and shown as `exit 0` when expanded; non-zero exits mark the row failed with `exit N`. Structured tags describe outcomes in plain words (`timed out`, `signal N`, `cancelled`, `truncated`, `no matches`, `started in background`) so colour is never required. Expanded calls also note exact byte truncation (`output truncated by the tool (N bytes omitted)`).
+  - **Copying**: `/copy` copies the retained transcript via OSC 52 and the system clipboard command (`copied N lines`). `/copy-command` copies the latest shell command verbatim via OSC 52 without running or expanding anything (`command copy sent`, or confirmed when tmux supports clipboard acknowledgment).
+  - **Exit**: Leaving Plasma restores the main terminal screen cleanly.
+- **Inline**: Stays on the main terminal screen beneath native scrollback, owning a viewport at the bottom (`layout::inline_height`, one third of terminal height clamped between 6 and 22 rows).
+  - At the live prompt, your terminal emulator owns scrolling, search, and raw cell selection.
+  - Streaming replies commit progressively line by line without clipping long responses.
+  - Press `ctrl+o` to expand or fold uncommitted tool calls in place, `ctrl+l` to re-emit retained history at the current width/display setting, or `/mode fullscreen` for click-to-expand and content-only selection.
+  - Press `pageup` with an open session to inspect retained history inside an interactive scroll view (wheel, `pageup`, `pagedown`); press `esc` to return to the live prompt and native mouse behavior.
+  - On exit (including `SIGTERM`, `SIGINT`, `SIGHUP`), Plasma erases its inline viewport and parks the cursor on the top cleared row; rows already pushed into terminal scrollback stay there.
 
-Every frame is wrapped in a synchronized update, and stream events only mark the screen dirty: one draws at once when the last frame is older than 16 ms, else at the end of that gap, so a burst of deltas costs one frame per 16 ms. Every exit path, including `SIGTERM`, `SIGINT` and `SIGHUP`, quits through the runtime loop, erases the inline viewport and leaves the cursor on its top row, so the next writer never lands on a stale prompt.
+All frames use synchronized terminal updates and coalesce stream deltas to at most one draw per 16 ms.
 
-Both screens use the same fixed stack, top to bottom (`layout::viewport_layout`):
+### Viewport layout
 
-| Region | Contents | Size |
+Both screen modes share one top-to-bottom stack (`layout::viewport_layout`):
+
+| Region | Contents | Sizing |
 |---|---|---|
-| Agents | The main session and its live agent tree. An arrow marks the session being viewed. A running agent spins here and at its spawning call in the transcript; finished results stay in the transcript, not in the pinned list. Each row shows `in`, the prompt of the agent's newest finished step with its cached part (the context it sent last, not a running sum), and `out`, its output across every step; `-` means the provider reported no usage. Narrow rows hide token counts before elapsed time. | Up to 10 rows. |
-| Transcript | Fullscreen: the scrolled transcript. Inline: blocks that are not yet committed (the open turn, the newest tool run, and blocks held behind a pending request). | The rows that remain. |
-| Request zone | A pending permission or form, drawn inside the composer box with numbered choices. Permission keys: `1`/`a` allow once, `2`/`s` allow always, `3`/`d` or `esc` reject; form choices take their number, `0` dismisses. | Up to 10 rows, then it scrolls (`↑` `↓` `pgup` `pgdn`). |
-| Composer | A rounded box (`╭─╮ │ ╰─╯`, `+-+ |` in the ASCII tier) around the draft behind a `›` marker (`>` in the ASCII tier). The marker and the draft use the terminal's own foreground, so they read on a light or a dark background. A paste over 800 characters or 10 lines shows as one italic `[pasted text #1 +42 lines]` placeholder that edits as a unit and sends the full text. The right end of the top border shows a provider retry (`retrying in 4s · attempt 2 of 8: reason`) while the step waits; it goes when the step recovers or the turn ends. The right end of the bottom border shows the newest notice, such as `copied`; an informational notice goes after about three seconds and an error stays until the next prompt or command. | Grows with the draft, but always leaves room for its borders and the status line. |
-| Status | The footer: model, context usage (`% used/limit`), `↑in ↓out` tokens, cost, the session's goal, directory and branch, running agents and waiting requests. | 1 row, always the last. |
+| Top orb / Agents | Animated plasma orb at the top, plus the live session/subagent/background-shell panel when tasks run (with `in` latest prompt tokens, `out` total output tokens, elapsed time, and `bg` shell indicators). | Up to 10 rows for tasks. |
+| Transcript | Fullscreen: scrollable conversation history. Inline: active uncommitted blocks (open turn, newest tool run, blocks held for a pending request). | Remaining viewport height. |
+| Request zone | Pending permission prompts or forms rendered inside the composer box with numbered choices (`1`/`a` allow once, `2`/`s` allow always, `3`/`d`/`esc` reject; form choices by digit, `0` cancels). | Up to 10 rows, scrollable (`↑` `↓` `pgup` `pgdn`). |
+| Composer | Rounded border (`╭─╮ │ ╰─╯`, ASCII `+-+ |`) around the draft with a `›` prompt marker (`>` in ASCII). Long pastes (over 800 chars or 10 lines) fold into italic `[pasted text #1 +42 lines]` pills that edit as one token. Top-right border displays retry countdowns (`retrying in 4s · attempt 2 of 8`); bottom-right displays notices (info clears after ~3 s; errors stay until the next prompt or command). | Grows with the draft while preserving borders and status bar. |
+| Status bar | Model, context bar (`% used/limit`), `↑in ↓out` tokens, cost, host resource monitor (`cpu`, `ram`, `disk` with micro-meter bars), active goal, directory/branch, running agents, and waiting requests. | Always 1 row at the bottom. |
 
-The composer and the status line always exist. When rows are short, the agents panel and the request zone shrink before the composer does.
+On short terminals, the tasks panel and request zone shrink before the composer.
 
-## Commit eligibility
+## Inline commit rules
 
-`transcript::Renderer::plan` splits every render pass into rows to commit and rows to keep live. A block is committed to scrollback only when all of these conditions are true:
+`transcript::Renderer::plan` splits inline rendering into committed scrollback rows and live viewport rows. A block commits upward once and is never repainted when:
 
-- It is complete. A streaming text block or a running tool run stays live.
-- It is not the newest tool run. The newest run stays in the viewport while the turn may add calls to it.
-- No earlier block is still live. Order is kept: when one block is held, every later block is held too.
-- No permission or form is pending. A request stays next to the conversation it interrupts.
+1. Its turn or tool run is complete (while streaming text commits progressively above the live tail without clipping).
+2. It is not the newest tool run (which stays live while sibling calls may still join).
+3. No earlier block is still held live.
+4. No permission prompt or form is currently pending.
 
-The client writes a committed block once, above the viewport, and never repaints it.
+Two actions rewrite history:
 
-Two operations write history again:
+- **Session switch**: Clears the viewport, sends `CSI 3 J` to clear scrollback where supported, and prints the newest page (last 50 messages plus the latest turn, with an omission banner if older history exists).
+- **`ctrl+l`**: Re-emits all retained blocks at the current terminal width with no omission line (useful after terminal resizes).
 
-- **Session switch.** The client clears the viewport and sends `CSI 3 J` to clear the terminal's scrollback. Then it writes the recent page of the new session: the last 50 messages plus the last turn, with one omission line when older history exists. A terminal that ignores `CSI 3 J` keeps the old rows above.
-- **`ctrl+l` re-emit.** The client writes every retained block again at the current width, with no omission line. Use it after a resize: committed rows keep the width they were written at.
-
-On history refresh, the client matches tool calls by their original call ID.
-A response cannot overwrite a terminal result observed after its fetch began
-with another terminal result. A completed assistant returned by a fresh read
-can replace or omit an older tool call in the retained transcript. This does
-not rewrite rows already emitted to inline scrollback.
+During history refreshes, tool calls match by original call ID so fresh reads never overwrite a newer terminal state with a stale one, and rows already written to inline scrollback stay untouched.
 
 ## Transcript cards
 
-Assistant messages can use a fenced `ui` block with one JSON object per line. Plasma supports two components from the desktop catalog: `key-value` and `table`. Use normal Markdown when it reads better.
+Assistant replies can embed fenced `ui` blocks containing one JSON object per line for two read-only card layouts: `key-value` and `table`.
 
 ````markdown
 ```ui
@@ -65,73 +66,67 @@ Assistant messages can use a fenced `ui` block with one JSON object per line. Pl
 ```
 ````
 
-`title` and `caption` are optional. Values can be strings, numbers, booleans or `null` (empty). Use up to 16 facts or 8 columns and 40 rows per component. Plasma waits for the closing fence, then renders the block using the terminal's theme and width. Tables that don't fit as columns show labeled rows and report how many rows didn't fit the display limit. Unsupported components, invalid JSON and blocks that exceed the display limits stay as source. Cards are read-only; they don't execute actions or change the saved message.
+`title` and `caption` are optional; values may be strings, numbers, booleans, or `null`. Limits: up to 16 facts for `key-value`, or up to 8 columns and 40 rows for `table`. Plasma renders the block once its closing fence arrives, collapsing wide tables into labeled rows on narrow viewports. Invalid JSON, unknown types, or oversized blocks fall back cleanly to raw code fences.
 
-A successful result from the `endurance` MCP server's `ticket_get` tool gets a separate Endurance ticket card once the tool call is visible. It shows the ticket's status, open blocker count and next step when supplied by Endurance. Expand the call in fullscreen to see the tool output, subject to the usual MCP output limit. Other tool results still use the normal output view.
+To prompt the model to use cards where helpful, add a short note to `~/.plasma/APPEND.md` (see [settings](settings.md)):
 
-To encourage cards, add a note like this to your global `~/.plasma/APPEND.md` (see [settings](settings.md)):
-
-> Use a `ui` card for a short collection of facts (`key-value` with `items: [{key, value}]`) or a comparison (`table` with `columns` and `rows`). Write one complete JSON object per line in the fence. Don't repeat a visible Endurance ticket card or present inferred ticket status as fact.
+> Use a `ui` card for a short collection of facts (`key-value` with `items: [{key, value}]`) or a comparison (`table` with `columns` and `rows`). Write one complete JSON object per line inside the fence.
 
 ## Home
 
-`/home` shows running sessions and tasks under **Now**, and saved sessions under **Recent**. The composer stays focused. Press `Tab` or the arrow keys on an empty draft to select a row, then `Enter` to open it. Press `Esc` or start typing to return to the conversation. The next prompt starts a new session.
+Running `/home` displays active sessions/tasks under **Now** and saved conversations under **Recent** while keeping the composer focused. On an empty draft, press `tab` or arrow keys to select a row and `enter` to open it, or press `esc` / start typing to return to the conversation. Submitting a prompt from Home starts a new session.
 
-## Where things live
+## Navigation and status indicators
 
-- **Session switching.** `ctrl+s` opens the sessions overlay. It lists every session with its agent, its running or idle state, its cost and its last activity, newest first. `enter` switches. `ctrl+a` lists the children of the active session. `enter` on an empty draft opens the newest child session, and `esc` returns to the parent, one level for each press. There are no tabs and no sidebar.
-- **Running indication.** A running turn shows in the live tail: the running tool line uses the running colour and has an elapsed clock. The status line shows `N agents` while children run and `N waiting` while requests are pending. While the view is scrolled away from the newest output, or the terminal is unfocused when output arrives, the status line shows `new output` until you return to the tail with the terminal focused. While a request waits, the terminal title changes to `plasma · input needed`. Set `title = false` under `[tui.terminal]` to stop the title updates.
-- **Quiet mode.** `/quiet` (also in the `ctrl+p` palette) hides the transcript notes of background tasks that finished well, and `/quiet off` shows them again; it is not saved between runs. The status line says `quiet (N hidden)` while it is on, in every width and tier. It changes only what the transcript shows: the events, the tasks, search, and every permission, form, failed, timed-out or cancelled task note stay as they were, the bell and title for a pending request still fire, and nothing moves the composer, its draft or the open overlay. `N waiting` counts pending permissions and questions that hold their asker, which block until you answer; `N questions` counts the questions agents posted without waiting (see [question inbox](#question-inbox)).
-- **Cost.** Session cost is a status-line segment, for example `$0.42`. The sessions and agents overlays also show the cost of each row.
-- **Context.** When the model's context window is known, the status line shows a 10-cell bar, `N%` and the window. A `│` in the bar marks where the next step compacts: the window less the `[compaction] buffer` (or `at` percent of it) from the effective configuration; it is absent when the window is unknown.
+- **Sessions & children**: `ctrl+s` opens all sessions sorted by latest activity; `ctrl+a` opens child tasks of the current session. Press `enter` on an empty draft to jump into the newest child session, and `esc` to climb back to the parent one level at a time.
+- **Activity & attention**: Running tools highlight in the running colour with an elapsed clock. Status shows `N agents` while children run, `N waiting` for blocking permissions/questions, and `N questions` for non-blocking inbox questions. If new output arrives while scrolled up or unfocused, `new output` appears until you return to the bottom with focus. When `[tui.terminal] title = true`, pending input sets the terminal title to `plasma · input needed`.
+- **Quiet mode**: `/quiet` hides completed background-task notices in the transcript without silencing errors, cancellations, or prompts (status shows `quiet (N hidden)`). `/quiet off` restores them; the toggle resets on exit.
+- **Cost & context**: Status displays session cost (`$0.42`) and a 10-cell context bar (`N%` + window size) when the model window is known, with a `│` marker showing the compaction threshold (`[compaction] buffer` or `at`).
+- **Host resources**: Status shows right-aligned `cpu`, `ram`, and workspace `disk` availability refreshed every 5 seconds off the render path, using pressure-coloured micro-meters (`▁`..`█`).
 
 ## Overlays
 
-Overlays are on a stack. Only the top overlay receives keys, and each overlay filters its rows as you type. Each overlay draws four non-list states at one fixed height: loading, error, empty, and no filter match.
+Overlays stack so only the topmost overlay receives keys; typing filters rows immediately. Every overlay renders fixed-height states for loading, error, empty, and no filter match.
 
-| Overlay | Opened by | Rows |
+| Overlay | Trigger | Purpose |
 |---|---|---|
-| sessions | `ctrl+s` | Sessions with state, agent, cost and age. |
-| models | `ctrl+t` | Enabled models as `provider/model`. `enter` switches the active session's model. |
-| tasks | `ctrl+a`, `/tasks` | Children of the active session. |
-| questions | `/questions` | Questions agents asked, from every session. |
-| commands | `ctrl+p` | Slash commands and skills. `enter` puts one in the draft. |
-| help | `?` on an empty draft, `ctrl+g`, `f1`, `/help` | Every discoverable command by group with its live chord, then the fixed keys (`plasma_tui_core::help_rows`). `enter` on a command puts it in the draft. |
-| settings | `/settings` | Screen, reasoning, theme and tool calls (`compact` or `full`), each with every value it takes and the current one highlighted, saved to `state.toml`; `←` `→` step through the values, `enter` steps forward. Then what this session runs with: `enter` on model, effort or agent opens its picker, on reasoning here toggles it (`←` `→` too), on goal or directory starts `/goal ` or `/cd ` in the composer. The branch, the configured model, and the command keys are set elsewhere, show faint, and `enter` says where. The cursor skips section titles. |
-| theme | The **Theme** row in `/settings` (or typed `/theme`) | The colour tiers; `enter` stores one. |
-| skills | `/skills` | Browse the skills you can run (built-in, personal, project and plugin) with their scope, argument hint and description. `enter` starts `/name ` in the draft. A skill with `user-invocable: false` is not listed. Opening it also reloads the slash-command list, so skills added since the client started complete too. |
-| mcp servers | `/mcp` | Configured MCP servers and their state. `enter` connects or disconnects one. |
-| search | `/search` | A literal, case-insensitive search of the retained history of the active session, including folded tool input and output and excluding hidden reasoning. The query is typed; `up` / `down` step through the hits and wrap (the title shows `n / total` and says `wrapped`), `pgup` / `pgdn` scroll the hit's block, and every hit in it is reversed, the current one also bold and underlined. In fullscreen, `enter` closes the view, opens only the tool run that holds the hit and scrolls the transcript to the top of its block; the place it left goes on a stack of 32, and `/return` scrolls back to it. A place whose block was pruned, or a hit the transcript does not show, is reported in the status line and nothing moves; a session switch clears the stack. Inline has no `enter` jump: committed rows are the terminal's own scrollback, so the view is read-only and `esc` returns to the prompt. The draft, the focus and the scroll position of the transcript stay as they were. |
-| integrations | `/connect`, `/login` | Every provider that needs a credential, and `custom`. `enter` starts an OAuth login, or `/login <id> ` in the draft for a key or a custom URL. |
-| btw | `/btw <question>` | The side answer from `session.generate`; nothing is added to the session. |
+| sessions | `ctrl+s` | All saved sessions with state, agent, cost, and age (`tab` filters to current directory). |
+| models | `ctrl+t` | Available `provider/model` entries; `enter` switches the active session's model. |
+| tasks | `ctrl+a`, `/tasks` | Child subagents and background shells of the active session (`enter` opens child session or `ShellView`). |
+| questions | `/questions` | Non-blocking agent questions across all sessions. |
+| commands | `ctrl+p` | Searchable palette of slash commands and skills. |
+| help | `?` (empty draft), `ctrl+g`, `f1`, `/help` | Grouped commands with live keybindings plus fixed keys. |
+| settings | `/settings` | Interactive toggles (`screen`, `reasoning`, `theme`, `tools`, `permission mode`, `compact at`, `skills`) saved to `state.toml`/`config.toml`, followed by active session details. |
+| theme | **Theme** row in `/settings` or `/theme` | Select active colour tier. |
+| skills | `/skills` | User-invocable skills with scope, argument hints, and descriptions (also refreshes completion list). |
+| mcp servers | `/mcp` | Configured MCP servers; `enter` connects/disconnects, plus add/edit/delete/import/OAuth keys. |
+| search | `/search` | Case-insensitive literal search across retained session history (including folded tool I/O, excluding hidden reasoning). `up`/`down` cycle hits, `pgup`/`pgdn` scroll, and `enter` jumps to the block in fullscreen (`/return` pops the 32-entry jump stack). Read-only in inline mode. |
+| integrations | `/connect`, `/login` | Provider login and custom OpenAI-compatible gateway setup. |
+| btw | `/btw <question>` | Side question overlay whose answer stays out of session history. |
 
-A `/` at the start of the draft opens the slash-command popup. It lists the client's own commands and their aliases, from the manifest in `crates/plasma-tui-core/src/commands.rs`, then the configured skills and their aliases (`/superflow`, `/superflow:brainstorm`, `/brainstorm`) with its argument hint, ranked by the fuzzy scorer; a name that matches none stays plain text and submits as a prompt, including absolute paths. `/help` lists every command by group with its chord; see [the cheatsheet](cheatsheet.md#slash-commands). An `@` at the start of a word opens the mention popup, which lists agent types and the files `fs.find` ranks for the typed text. A prompt that mentions an agent type runs that agent on it instead of the session's model. A picked file is sent with the prompt as a `file://` attachment while its `@path` mention stays in the text. While a popup is open, it receives every key: `tab` accepts and `esc` dismisses. `enter` accepts in the mention popup; for a leading slash command it completes and runs the highlighted command. `tab` completes without running it.
+Typing `/` opens fuzzy slash-command and skill completion (e.g. `/toolkit`, `/toolkit:brainstorm`, `/brainstorm`); unknown leading `/paths` submit untouched as regular text. Typing `@` opens the mention popup for custom agent types and workspace files (selected files attach as `file://` while keeping `@path` in text). Inside popups, `tab` accepts, `esc` dismisses, and `enter` accepts mentions or completes and runs leading slash commands.
 
-The input order is fixed (`keys::KeyState::dispatch`): a pending chord prefix, then the popup, then a permission or form, then an overlay, then the global keys and the draft.
+Input priority (`keys::KeyState::dispatch`): pending leader chord, active popup, pending permission/form request, active overlay or `ShellView`, then global keys and composer editing.
 
 ## Question inbox
 
-A `question` call with `blocking: false` posts the question and lets the agent go on. The question waits in the inbox and never takes the request zone, the keys or the focus: the status line shows `N questions` and nothing else changes. `/questions` lists every open question from every session, oldest first, with the question, the agent and session that asked it, how long ago, and `waits` when its asker holds for the answer or `stale` when its asker has finished. `enter` opens the question in the request zone, over whatever session is active, with its answer kept as you left it; the usual form keys answer it, and `esc` puts it back in the inbox without losing the draft. `d` dismisses the highlighted question. A stale question cannot be answered, only dismissed. The answer goes by the question's id to the session that asked, never to the session on screen; a question answered or dismissed elsewhere, or expired, is refused and the inbox reloads.
+A `question` tool call with `blocking: false` posts to the inbox without interrupting your draft or focus (`N questions` appears in status). Open `/questions` to list open questions oldest first with age and status (`waits` or `stale`). Press `enter` to answer a question inside the request zone from any session (`esc` returns it to the inbox keeping partial input), or `d` to dismiss. Stale questions can only be dismissed. Answers route by question ID back to the originating session.
 
 ## Skill invocations
 
-The transcript keeps the typed `/name args` and shows `Loading skill /name…` right below it. That line updates in place to show that the skill loaded, failed or was canceled. The loaded instructions are collapsed by default.
+Submitting `/name args` keeps your typed command in the transcript with a live `Loading skill /name…` line beneath it that updates in place to loaded, failed, or cancelled. Expanded skill instructions stay collapsed until clicked or expanded.
 
 ## Reasoning toggle
 
-`ctrl+x t` (keybind id `session.toggle.thinking`) shows or hides reasoning for the active session only. The client keeps the choice per session until the process exits. `thinking` under `[tui.session]` (`show` or `hide`) sets the default the first time a session is shown, unless you already toggled that session.
+`ctrl+x t` (`session.toggle.thinking`) toggles reasoning visibility for the current session only (kept in memory until exit). `[tui.session] thinking` (`show` or `hide`) sets the initial default for newly opened sessions. When hidden, status shows `reasoning off`. Because the toggle changes rendering only, press `ctrl+l` in inline mode to redraw already-committed blocks.
 
-The toggle changes rendering, not history. Blocks that are already committed keep the form they had when the client wrote them. To apply the toggle to history, press `ctrl+l`. While reasoning is hidden, the status line shows `reasoning off`. Reasoning text is dim italic and has no glyph.
+## Narrow terminals
 
-## Narrow widths
+Status rendering uses one breakpoint (`NARROW_WIDTH = 60`, `layout::fitted_segments`):
 
-The layout has one breakpoint, `NARROW_WIDTH = 60`, and a fixed drop order for the status line (`layout::fitted_segments`):
+1. Below 60 columns, only primary fields remain: model, `N waiting`, active goal, and connection/`new output` indicators (plus compact resource indicators only if space allows). At 60 columns and above, all fields participate.
+2. When a line overflows, secondary segments drop in order: disk, RAM, CPU, tokens (`↑in ↓out`), cost, directory/branch, agents, then `reasoning off`.
+3. Active goals stay primary (`goal`, `goal paused (reason)`, `goal done` plus dimmed goal text), shortening text and pause reason before dropping. Model always stays visible.
+4. If primary fields still exceed width, the row clips cleanly with an overflow marker (`→` or `>`).
 
-1. Below 60 columns, only the primary segments stay: the model, `N waiting`, and the connection state or `new output`. At exactly 60 columns, all segments stay.
-2. At any width, if the line does not fit, secondary segments drop in this order: token usage (`↑in ↓out`), cost, directory and branch, agents, then the `reasoning off` keyword.
-3. The goal segment is primary. It shows only while the session has a goal: `goal` with `n` once a continuation has run (running colour), `goal paused (reason)` (waiting colour) or `goal done` (done colour), then the goal text dimmed. Directory and branch drop before it, then the text shortens with an overflow marker, then the pause reason goes, and only then does the segment drop. The model always stays. A child session shows no goal.
-4. If the primary segments alone do not fit, the line is clipped with an overflow marker (`→`, or `>` in the ASCII tier).
-
-The status line never wraps. Code lines never wrap either; they clip with the overflow marker. Prose wraps at grapheme boundaries, so a CJK character or an emoji cluster never splits.
-
-![The client at 60 columns](screenshots/narrow-60.png)
+Status lines and code lines never wrap (code clips with the overflow marker). Prose wraps cleanly at grapheme boundaries so multi-byte CJK characters and emoji clusters never split.

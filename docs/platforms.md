@@ -1,24 +1,32 @@
 # Platforms
 
-Plasma runs as one foreground application on Linux, macOS and Windows. See [Termux](termux.md) for Android.
+Plasma runs as a single foreground binary on Linux, macOS, and Windows. For Android, see [Termux](termux.md).
 
-| | Linux and macOS | Windows |
+| Aspect | Linux and macOS | Windows |
 |---|---|---|
-| Shell tool | `sh -c` | `pwsh`, then `powershell`, then `cmd` |
-| Data directory | `$XDG_DATA_HOME/plasma`, otherwise `~/.local/share/plasma` | `$XDG_DATA_HOME\plasma`, otherwise `%LOCALAPPDATA%\plasma` |
-| User settings | `$HOME/.plasma` | `%USERPROFILE%\.plasma` (`$HOME` wins when set) |
-| Secret permissions | Files `0600`, directories `0700` | User profile access rules |
+| Shell tool | `sh -c` | `pwsh`, falling back to `powershell`, then `cmd` |
+| Data directory | `$XDG_DATA_HOME/plasma` (default `~/.local/share/plasma`) | `$XDG_DATA_HOME\plasma` (default `%LOCALAPPDATA%\plasma`) |
+| User config | `$HOME/.plasma` | `%USERPROFILE%\.plasma` (`$HOME` takes priority if set) |
+| Secret permissions | Files `0600`, directories `0700` | Windows user profile ACLs |
 
-On Linux and macOS, `./install.sh` builds and links `plasma`. On Windows, run `cargo build --release --locked -p plasma-cli --bin plasma` and put `target\release\plasma.exe` on your `PATH`.
+On Linux and macOS, run `./install.sh` to build and symlink `plasma` into `~/.local/bin`. On Windows, build directly and add `target\release` to your `PATH`:
 
-## Linux tests from macOS
+```sh
+cargo build --release --locked -p plasma-cli --bin plasma
+```
 
-`script/linux-test` runs the workspace tests in Docker with a temporary home and a non-root user so tests can check file permissions. It caches the Cargo registry and target directory in Docker volumes. Pass Cargo test arguments to narrow the run, for example `script/linux-test -p plasma-kernel`.
+## Running Linux tests on macOS
 
-## macOS signing
+Use `script/linux-test` to execute the test suite inside a Docker Linux container with a temporary home directory and a non-root user so Unix permission checks actually run. Cargo registry and build artifacts cache across runs in Docker volumes. Pass standard `cargo test` flags to narrow the run:
 
-`install.sh` signs `plasma` with a fixed identifier. For macOS to remember permissions across reinstalls, set up a stable signing identity as described in [troubleshooting](troubleshooting.md#macos-permissions).
+```sh
+script/linux-test -p plasma-kernel
+```
 
-## Windows tools
+## macOS code signing
 
-The shell runs without profile scripts. PowerShell emits UTF-8; `cmd` uses the console code page. Working directory and variables do not carry over between calls. MCP stdio commands resolve through `PATH` and `PATHEXT`; `.cmd` and `.bat` commands run through `cmd`.
+`install.sh` signs the installed binary with a consistent identifier. Without a local signing certificate, macOS uses an ad hoc signature and may re-prompt for folder access after every reinstall. See [troubleshooting](troubleshooting.md#macos-permissions) to create a persistent local certificate.
+
+## Windows shell and MCP notes
+
+Shell tool invocations run without loading shell profile scripts. PowerShell emits UTF-8; `cmd` uses the active console code page. Working directory and environment mutations do not persist between separate tool calls. MCP stdio servers resolve executables through `PATH` and `PATHEXT`, invoking `.cmd` and `.bat` wrappers via `cmd`.

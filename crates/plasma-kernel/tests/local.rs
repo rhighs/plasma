@@ -1391,7 +1391,7 @@ async fn model_listing_refreshes_when_a_gateway_adds_a_model() -> Test {
         }
     });
     let provider = Provider {
-        name: "varco".into(),
+        name: "gateway".into(),
         wire: Wire::OpenaiChat,
         base_url,
         auth: Auth::None,
@@ -1416,7 +1416,7 @@ async fn model_listing_refreshes_when_a_gateway_adds_a_model() -> Test {
     let sid = h.session().await?;
     let picked = ModelRef {
         id: "gpt-6.2-sol".into(),
-        provider_id: "varco".into(),
+        provider_id: "gateway".into(),
         variant: None,
     };
     h.client

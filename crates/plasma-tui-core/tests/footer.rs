@@ -22,7 +22,7 @@ fn default_model_session(state: &mut AppState) -> Test {
     update(state, Msg::SessionLoaded(Box::new(info)));
     update(
         state,
-        Msg::ModelsLoaded(vec![model("deepseek-v3", "varco")?]),
+        Msg::ModelsLoaded(vec![model("deepseek-v3", "gateway")?]),
     );
     Ok(())
 }
@@ -37,7 +37,7 @@ fn step(state: &mut AppState, id: &str, created: f64, input: f64, output: f64) -
             "sessionID": "ses_1",
             "assistantMessageID": id,
             "agent": "build",
-            "model": { "id": "deepseek-v3", "providerID": "varco" },
+            "model": { "id": "deepseek-v3", "providerID": "gateway" },
             "started": created
         }),
     )?;
@@ -62,7 +62,7 @@ fn an_unconfigured_location_has_no_model_and_never_guesses() -> Test {
     let mut state = ready();
     update(
         &mut state,
-        Msg::ModelsLoaded(vec![model("deepseek-flash", "varco")?]),
+        Msg::ModelsLoaded(vec![model("deepseek-flash", "gateway")?]),
     );
     let footer = state.footer();
     assert_eq!(footer.model, None);
@@ -78,7 +78,7 @@ fn context_is_the_newest_step_against_the_step_models_window() -> Test {
     step(&mut state, "msg_b", 1010.0, 140_000.0, 2_000.0)?;
 
     let footer = state.footer();
-    assert_eq!(footer.model.as_deref(), Some("varco/deepseek-v3"));
+    assert_eq!(footer.model.as_deref(), Some("gateway/deepseek-v3"));
     assert_eq!(footer.context.window, Some(200_000));
     // The newest step's prompt and output, not the session's cumulative spend.
     assert_eq!(footer.context.used, 142_000);
@@ -318,7 +318,7 @@ fn footer_shows_the_provider_picked_among_models_sharing_an_id() -> Test {
         &mut state,
         Msg::ModelsLoaded(vec![
             model("gpt-5.5", "chatgpt")?,
-            model("gpt-5.5", "varco")?,
+            model("gpt-5.5", "gateway")?,
         ]),
     );
     update(&mut state, Msg::OverlayMove { delta: 1 });
@@ -336,6 +336,6 @@ fn footer_shows_the_provider_picked_among_models_sharing_an_id() -> Test {
             }),
         },
     );
-    assert_eq!(state.footer().model.as_deref(), Some("varco/gpt-5.5"));
+    assert_eq!(state.footer().model.as_deref(), Some("gateway/gpt-5.5"));
     Ok(())
 }

@@ -2467,96 +2467,6 @@ fn a_maximum_table_keeps_whole_rows_when_narrow() -> Test {
 }
 
 #[test]
-fn endurance_ticket_card_matches_live_success_and_loaded_history() -> Test {
-    let tool = "mcp__endurance__ticket_get";
-    let metadata = json!({"endurance_ticket":{"key":"END-42","ticket":{"status":"blocked","title":"Ship cards"},"openBlockers":2,"work":{"resume":"Write a replay test"}}});
-    let mut output = format!(r#"{{"comments":["{}"#, "a".repeat(25_000));
-    output.truncate(25_000);
-    output.push_str("\n[truncated: showing 25000 of 25005 characters]");
-    let input = json!({"ref":"END-42"});
-    let mut live = fixture::ready();
-    let mut history = fixture::ready();
-    for (state, mut call) in [
-        (
-            &mut live,
-            fixture::tool_running("call_1", tool, input.clone(), 1_200.0),
-        ),
-        (
-            &mut history,
-            fixture::tool_completed("call_1", tool, input.clone(), &output, 1_200.0, 1_500.0),
-        ),
-    ] {
-        if let plasma_protocol::AssistantPart::Tool {
-            state:
-                plasma_protocol::ToolState::Completed {
-                    metadata: saved, ..
-                },
-            ..
-        } = &mut call
-        {
-            *saved = Some(metadata.clone());
-        }
-        fixture::load(
-            state,
-            vec![fixture::assistant(
-                "msg_a",
-                1_100.0,
-                2_500.0,
-                vec![call, fixture::text("A note after the result.")],
-            )],
-        );
-    }
-    update(
-        &mut live,
-        Msg::Event(Box::new(fixture::event(
-            "evt_result",
-            "session.tool.success",
-            1_500.0,
-            json!({
-                "sessionID":"ses_1","assistantMessageID":"msg_a","id":"call_1","input":input,
-                "content":[{"type":"text","text":output}],"metadata":metadata,"executed":true
-            }),
-        ))),
-    );
-    let mut renderer = Renderer::new(theme());
-    let loaded = history.blocks();
-    let live = live.blocks();
-    for width in [34, 80] {
-        let plan = renderer.plan(&live, &[], false, 5_000.0, width);
-        let rows = all_text(&transcript::commit_lines(&plan));
-        assert_eq!(rows.matches("Endurance END-42").count(), 1);
-        assert!(rows.contains("Open blockers: 2"));
-        renderer.mark_committed(&plan.commit_ids());
-        assert!(
-            renderer
-                .plan(&live, &[], false, 5_000.0, width)
-                .commit
-                .is_empty()
-        );
-        renderer.reset();
-        let replay = renderer.plan(&loaded, &[], false, 5_000.0, width);
-        assert_eq!(rows, all_text(&transcript::commit_lines(&replay)));
-        let block = loaded
-            .iter()
-            .find(|b| matches!(b.kind, BlockKind::ToolRun(_)))
-            .ok_or("missing run")?;
-        let item = transcript::Item::Block(block);
-        assert_eq!(
-            all_text(&renderer.render_item(item.clone(), 5_000.0, width))
-                .matches("Endurance END-42")
-                .count(),
-            1
-        );
-        renderer.toggle(Fold::Call("call_1".into()));
-        let raw = all_text(&renderer.render_item(item, 5_000.0, 100));
-        assert!(raw.contains("\"comments\":["));
-        assert!(!raw.contains("Endurance END-42"));
-        renderer.toggle(Fold::Call("call_1".into()));
-    }
-    Ok(())
-}
-
-#[test]
 fn resumed_subagent_anchors_to_its_own_call_and_spins_purple() -> Test {
     let mut state = fixture::ready();
     fixture::load(
@@ -3419,7 +3329,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                                 detail: Some("src/a.rs".into()),
                                 files: Vec::new(),
                                 output: Some("fn a() {}".into()),
-                                endurance_ticket: None,
                                 error: None,
                                 facts: Default::default(),
                             },
@@ -3434,7 +3343,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                                 detail: Some("PROSE_WIDTH".into()),
                                 files: Vec::new(),
                                 output: Some("src/markdown.rs:1".into()),
-                                endurance_ticket: None,
                                 error: None,
                                 facts: Default::default(),
                             },
@@ -3449,7 +3357,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                                 detail: Some("pwd".into()),
                                 files: Vec::new(),
                                 output: Some("ok".into()),
-                                endurance_ticket: None,
                                 error: None,
                                 facts: Default::default(),
                             },
@@ -3469,7 +3376,7 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                 assert_eq!(
                     stack_lines.len(),
                     3,
-                    "END-3720 single-line stacking: {stack_lines:?}"
+                    "single-line stacking: {stack_lines:?}"
                 );
                 check_bounds(&stack_lines, usize::from(width), "ToolRun stack");
                 for line in &stack_lines {
@@ -3518,7 +3425,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                                 detail: Some("cargo check".into()),
                                 files: Vec::new(),
                                 output: None,
-                                endurance_ticket: None,
                                 error: None,
                                 facts: Default::default(),
                             },
@@ -3533,7 +3439,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                                 detail: Some("src/lib.rs".into()),
                                 files: Vec::new(),
                                 output: None,
-                                endurance_ticket: None,
                                 error: None,
                                 facts: Default::default(),
                             },
@@ -3583,7 +3488,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                                     omitted: None,
                                 }],
                                 output: None,
-                                endurance_ticket: None,
                                 error: None,
                                 facts: Default::default(),
                             },
@@ -3598,7 +3502,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                                 detail: Some("echo hi".into()),
                                 files: Vec::new(),
                                 output: Some("row 1\nrow 2".into()),
-                                endurance_ticket: None,
                                 error: None,
                                 facts: Default::default(),
                             },
@@ -3698,7 +3601,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
                             detail: Some("src/a.rs".into()),
                             files: Vec::new(),
                             output: None,
-                            endurance_ticket: None,
                             error: None,
                             facts: Default::default(),
                         },
@@ -3720,7 +3622,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
                                 omitted: None,
                             }],
                             output: None,
-                            endurance_ticket: None,
                             error: None,
                             facts: Default::default(),
                         },
@@ -3735,7 +3636,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
                             detail: Some("foo".into()),
                             files: Vec::new(),
                             output: None,
-                            endurance_ticket: None,
                             error: None,
                             facts: Default::default(),
                         },
@@ -3750,7 +3650,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
                             detail: Some("true".into()),
                             files: Vec::new(),
                             output: None,
-                            endurance_ticket: None,
                             error: None,
                             facts: Default::default(),
                         },
@@ -3957,7 +3856,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
                                 omitted: None,
                             }],
                             output: Some("out\tput\nExit code: 1\t2".into()),
-                            endurance_ticket: None,
                             error: Some("boom\terr".into()),
                             facts: Default::default(),
                         }],
@@ -3990,47 +3888,27 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
 
 #[test]
 fn compact_mode_collapses_all_settled_non_diff_model_tools_to_one_row() -> Test {
-    let ticket_meta = json!({
-        "endurance_ticket": {
-            "key": "END-42",
-            "ticket": { "status": "in_progress", "title": "Compact tool calls" },
-            "openBlockers": 0
-        }
-    });
     let tools = [
-        (
-            "shell",
-            json!({"command": "cargo check --all-targets"}),
-            None,
-        ),
-        ("bash", json!({"command": "git status --short"}), None),
-        ("mcp__docs__get", json!({"id": "guide"}), None),
-        (
-            "mcp__endurance__ticket_get",
-            json!({"ref": "END-42"}),
-            Some(ticket_meta),
-        ),
-        ("grep", json!({"pattern": "render_call_rows"}), None),
-        ("glob", json!({"pattern": "crates/**/*.rs"}), None),
-        ("list", json!({"path": "crates/plasma-tui"}), None),
+        ("shell", json!({"command": "cargo check --all-targets"})),
+        ("bash", json!({"command": "git status --short"})),
+        ("mcp__docs__get", json!({"id": "guide"})),
+        ("mcp__tracker__issue_get", json!({"id": "42"})),
+        ("grep", json!({"pattern": "render_call_rows"})),
+        ("glob", json!({"pattern": "crates/**/*.rs"})),
+        ("list", json!({"path": "crates/plasma-tui"})),
         (
             "read",
             json!({"path": "crates/plasma-tui/src/transcript.rs"}),
-            None,
         ),
-        ("web_search", json!({"query": "ratatui buffer lines"}), None),
-        (
-            "web_fetch",
-            json!({"url": "https://example.com/docs"}),
-            None,
-        ),
-        ("fetch", json!({"url": "https://example.com/spec"}), None),
+        ("web_search", json!({"query": "ratatui buffer lines"})),
+        ("web_fetch", json!({"url": "https://example.com/docs"})),
+        ("fetch", json!({"url": "https://example.com/spec"})),
     ];
 
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
         let t = Theme::new(ColorTier::TrueColor, glyphs);
-        for (name, input, metadata) in &tools {
-            let mut part = fixture::tool_completed(
+        for (name, input) in &tools {
+            let part = fixture::tool_completed(
                 "call_1",
                 name,
                 input.clone(),
@@ -4038,16 +3916,6 @@ fn compact_mode_collapses_all_settled_non_diff_model_tools_to_one_row() -> Test 
                 1_000.0,
                 1_050.0,
             );
-            if let (
-                Some(meta),
-                plasma_protocol::AssistantPart::Tool {
-                    state: plasma_protocol::ToolState::Completed { metadata: slot, .. },
-                    ..
-                },
-            ) = (metadata, &mut part)
-            {
-                *slot = Some(meta.clone());
-            }
             let mut state = fixture::ready();
             fixture::load(
                 &mut state,

@@ -623,12 +623,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
         Overlay::Mcp if row.id.starts_with('@') => match row.id.as_str() {
             "@add" => crate::manage::open_mcp(state, None),
             "@import" => crate::manage::open_import(state),
-            _ => {
-                tell(state, "connecting Endurance");
-                vec![Effect::ImportMcp {
-                    ids: vec!["endurance:endurance".to_owned()],
-                }]
-            }
+            _ => Vec::new(),
         },
         Overlay::Mcp => {
             let Some(server) = state

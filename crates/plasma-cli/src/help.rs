@@ -177,8 +177,7 @@ fn page(name: &str) -> Option<Page> {
                         ("enable|disable <name>", "Turn a server on or off"),
                         ("test <name>", "Connect and print the tool count"),
                         ("login|logout <name>", "Log in to or out of a remote server"),
-                        ("import", "Import from codex, opencode, endurance"),
-                        ("endurance [--person]", "Add this machine's Endurance"),
+                        ("import", "Import from codex or opencode"),
                     ],
                 ),
                 (

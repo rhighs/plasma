@@ -25,7 +25,7 @@ fn model_effort_and_a_missing_model_render_at_every_tier() {
         ..StatusInput::default()
     };
     let dflt = StatusInput {
-        model: Some("varco/glm-5.3-flash#default (medium)"),
+        model: Some("gateway/glm-5.3-flash#default (medium)"),
         focused: true,
         ..StatusInput::default()
     };

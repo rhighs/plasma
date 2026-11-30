@@ -372,7 +372,7 @@ fn picking_the_second_provider_of_a_shared_model_id_selects_that_provider() -> T
         &mut state,
         Msg::ModelsLoaded(vec![
             model("gpt-5.5", "chatgpt")?,
-            model("gpt-5.5", "varco")?,
+            model("gpt-5.5", "gateway")?,
         ]),
     );
     update(&mut state, Msg::OverlayMove { delta: 1 });
@@ -382,7 +382,7 @@ fn picking_the_second_provider_of_a_shared_model_id_selects_that_provider() -> T
     };
     assert_eq!(
         selection.model,
-        plasma_tui_core::parse_model_slug("varco/gpt-5.5")
+        plasma_tui_core::parse_model_slug("gateway/gpt-5.5")
     );
     Ok(())
 }

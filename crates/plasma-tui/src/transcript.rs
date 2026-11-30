@@ -2187,20 +2187,6 @@ fn call_body(
         }
         return lines;
     }
-    if !expanded
-        && call.status == ToolStatus::Completed
-        && call.executed
-        && call.error.is_none()
-        && call.name == "mcp__endurance__ticket_get"
-        && let Some(card) = crate::cards::ticket(
-            call.endurance_ticket.as_ref(),
-            call.output.as_deref(),
-            width.saturating_sub(INDENT),
-            theme,
-        )
-    {
-        return indent(card, INDENT);
-    }
     let launched =
         is_shell(&call.name) && call.facts.task_id.is_some() && call.facts.exit.is_none();
     if !expanded
@@ -2539,7 +2525,7 @@ fn summary_line(
 }
 
 /// What a set of calls did, in the order each kind first ran:
-/// `ran 2 commands, read 3 files, called endurance 4 times`.
+/// `ran 2 commands, read 3 files, called docs 4 times`.
 fn did_text(calls: &[ToolCall]) -> String {
     let mut done: Vec<(String, usize)> = Vec::new();
     for call in calls {
@@ -2674,7 +2660,6 @@ mod tests {
             detail: Some("cmd".into()),
             files: Vec::new(),
             output: None,
-            endurance_ticket: None,
             error: None,
             facts: Default::default(),
         }
@@ -2731,7 +2716,7 @@ mod tests {
         c1.facts.exit = Some(2);
         let mut c2 = sample_call("c2", "read", ToolStatus::Completed);
         c2.output = Some("boom\nExit code: 7".into());
-        let c3 = sample_call("c3", "mcp__endurance__ticket_get", ToolStatus::Error);
+        let c3 = sample_call("c3", "mcp__docs__get", ToolStatus::Error);
         let c4 = sample_call("c4", "grep", ToolStatus::Completed);
 
         let run = ToolRunBlock {
@@ -2777,7 +2762,7 @@ mod tests {
             r1.completed = Some(1_100.0);
             let mut r2 = sample_call("r2", "read", ToolStatus::Completed);
             r2.completed = Some(1_200.0);
-            let mut r3 = sample_call("r3", "mcp__endurance__ticket_get", ToolStatus::Completed);
+            let mut r3 = sample_call("r3", "mcp__docs__get", ToolStatus::Completed);
             r3.completed = Some(1_300.0);
             let mut r4 = sample_call("r4", "shell", ToolStatus::Running);
             r4.started = Some(1_400.0);

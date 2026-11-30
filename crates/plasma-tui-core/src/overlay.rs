@@ -88,7 +88,7 @@ impl Overlay {
             Self::Skills => "no skills installed",
             Self::Mcp => "no mcp servers; a adds one, i imports from Codex or opencode",
             Self::Form => "no form",
-            Self::Import => "no servers found in Codex, opencode or Endurance",
+            Self::Import => "no servers found in Codex or opencode",
             Self::Connect => "no integrations",
             Self::Settings => "no settings",
             Self::Goal => "no goal set",
@@ -870,17 +870,10 @@ pub fn skill_rows(state: &AppState) -> Vec<Row> {
 /// Every configured MCP server and its connection state.
 pub fn mcp_rows(state: &AppState) -> Vec<Row> {
     if state.catalog.mcp.items.is_empty() {
-        let mut rows = vec![
+        return vec![
             Row::new("@add", "add a server").detail("a: a URL or a command"),
-            Row::new("@import", "import").detail("i: from Codex, opencode or Endurance"),
+            Row::new("@import", "import").detail("i: from Codex or opencode"),
         ];
-        if state.manage.endurance() {
-            rows.push(
-                Row::new("@endurance", "connect Endurance")
-                    .detail("enter: uses this machine's Endurance login"),
-            );
-        }
-        return rows;
     }
     state
         .catalog

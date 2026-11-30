@@ -227,9 +227,9 @@ fn a_command_file_keeps_its_name_and_hint_and_ignores_name_frontmatter() -> Test
     Ok(())
 }
 
-const BUNDLE: &str = "---\nname: superflow\ndescription: Run workflows\n---\nRoot.";
+const BUNDLE: &str = "---\nname: toolkit\ndescription: Run workflows\n---\nRoot.";
 
-fn superflow(t: &Tree, under: &str) -> Result<(), std::io::Error> {
+fn toolkit(t: &Tree, under: &str) -> Result<(), std::io::Error> {
     t.file(&format!("{under}/SKILL.md"), BUNDLE)?;
     for c in ["brainstorm", "plan", "review", "work"] {
         t.file(
@@ -250,7 +250,7 @@ fn superflow(t: &Tree, under: &str) -> Result<(), std::io::Error> {
 #[test]
 fn a_plugin_shaped_skill_folder_is_a_plugin_named_for_the_folder() -> Test {
     let t = Tree::new()?;
-    superflow(&t, "home/.plasma/skills/superflow")?;
+    toolkit(&t, "home/.plasma/skills/toolkit")?;
     t.file(
         "home/.claude/skills/plan/SKILL.md",
         "---\ndescription: my plan\n---\nP",
@@ -261,30 +261,30 @@ fn a_plugin_shaped_skill_folder_is_a_plugin_named_for_the_folder() -> Test {
         [
             "review",
             "init",
-            "superflow",
+            "toolkit",
             "plan",
-            "superflow:brainstorm",
-            "superflow:plan",
-            "superflow:review",
-            "superflow:work",
+            "toolkit:brainstorm",
+            "toolkit:plan",
+            "toolkit:review",
+            "toolkit:work",
         ]
     );
-    assert_eq!(origin(&idx, "superflow"), Some(Origin::Global));
-    assert_eq!(origin(&idx, "superflow:brainstorm"), Some(Origin::Plugin));
+    assert_eq!(origin(&idx, "toolkit"), Some(Origin::Global));
+    assert_eq!(origin(&idx, "toolkit:brainstorm"), Some(Origin::Plugin));
     let brainstorm = idx.find("brainstorm").ok_or("no bare /brainstorm")?;
-    assert_eq!(brainstorm.name, "superflow:brainstorm");
+    assert_eq!(brainstorm.name, "toolkit:brainstorm");
     assert_eq!(brainstorm.args.as_deref(), Some("[what]"));
     let work = idx.find("work").ok_or("no bare /work")?;
-    assert_eq!(work.name, "superflow:work");
+    assert_eq!(work.name, "toolkit:work");
     assert_eq!(idx.find("plan").map(|s| s.name.as_str()), Some("plan"));
     assert_eq!(idx.find("review").map(|s| s.name.as_str()), Some("review"));
     assert_eq!(
-        idx.find("SuperFlow:Work").map(|s| s.name.as_str()),
-        Some("superflow:work")
+        idx.find("ToolKit:Work").map(|s| s.name.as_str()),
+        Some("toolkit:work")
     );
     assert_eq!(
         brainstorm.plugin.as_ref().map(|p| p.root.clone()),
-        Some(t.home.join(".plasma/skills/superflow"))
+        Some(t.home.join(".plasma/skills/toolkit"))
     );
     Ok(())
 }
@@ -292,23 +292,20 @@ fn a_plugin_shaped_skill_folder_is_a_plugin_named_for_the_folder() -> Test {
 #[test]
 fn a_losing_plugin_shaped_folder_takes_its_commands_with_it() -> Test {
     let t = Tree::new()?;
-    superflow(&t, "home/.plasma/skills/superflow")?;
-    superflow(&t, "home/.claude/skills/superflow")?;
+    toolkit(&t, "home/.plasma/skills/toolkit")?;
+    toolkit(&t, "home/.claude/skills/toolkit")?;
     let idx = t.index(&t.root);
-    assert_eq!(
-        idx.skills.iter().filter(|s| s.name == "superflow").count(),
-        1
-    );
+    assert_eq!(idx.skills.iter().filter(|s| s.name == "toolkit").count(), 1);
     assert_eq!(
         idx.skills
             .iter()
-            .filter(|s| s.name == "superflow:work")
+            .filter(|s| s.name == "toolkit:work")
             .count(),
         1
     );
     assert_eq!(
-        idx.find("superflow").map(|s| s.dir.clone()),
-        Some(t.home.join(".plasma/skills/superflow"))
+        idx.find("toolkit").map(|s| s.dir.clone()),
+        Some(t.home.join(".plasma/skills/toolkit"))
     );
     assert_eq!(
         idx.warnings
@@ -328,7 +325,7 @@ fn installed(t: &Tree, body: &str) -> Result<(), std::io::Error> {
 }
 
 fn sf(t: &Tree) -> Result<PathBuf, std::io::Error> {
-    let root = "home/.claude/plugins/cache/superflow/sf/0.3.0";
+    let root = "home/.claude/plugins/cache/toolkit/sf/0.3.0";
     t.file(
         &format!("{root}/.claude-plugin/plugin.json"),
         "{\"name\":\"sf\",\"version\":\"0.3.0\"}",
@@ -340,8 +337,8 @@ fn sf(t: &Tree) -> Result<PathBuf, std::io::Error> {
         )?;
     }
     t.file(
-        &format!("{root}/skills/superflow/SKILL.md"),
-        "---\nname: superflow\ndescription: the sf skill\n---\nS",
+        &format!("{root}/skills/toolkit/SKILL.md"),
+        "---\nname: toolkit\ndescription: the sf skill\n---\nS",
     )?;
     t.file(
         &format!("{root}/skills/helper/SKILL.md"),
@@ -361,7 +358,7 @@ fn installed_claude_code_plugins_are_read_from_installed_plugins_json() -> Test 
     installed(
         &t,
         &format!(
-            "{{\"version\":2,\"plugins\":{{\"sf@superflow\":[{{\"scope\":\"user\",\"installPath\":{path:?},\"version\":\"0.3.0\"}}],\"gone@market\":[{{\"scope\":\"user\",\"installPath\":\"/nowhere\"}}]}}}}"
+            "{{\"version\":2,\"plugins\":{{\"sf@toolkit\":[{{\"scope\":\"user\",\"installPath\":{path:?},\"version\":\"0.3.0\"}}],\"gone@market\":[{{\"scope\":\"user\",\"installPath\":\"/nowhere\"}}]}}}}"
         ),
     )?;
     let idx = t.index(&t.root);
@@ -372,7 +369,7 @@ fn installed_claude_code_plugins_are_read_from_installed_plugins_json() -> Test 
             "init",
             "sf:helper",
             "sf:renamed",
-            "sf:superflow",
+            "sf:toolkit",
             "sf:debug",
             "sf:plan"
         ]
@@ -380,8 +377,8 @@ fn installed_claude_code_plugins_are_read_from_installed_plugins_json() -> Test 
     assert_eq!(origin(&idx, "sf:plan"), Some(Origin::Plugin));
     assert_eq!(idx.find("plan").map(|s| s.name.as_str()), Some("sf:plan"));
     assert_eq!(
-        idx.find("superflow").map(|s| s.name.as_str()),
-        Some("sf:superflow")
+        idx.find("toolkit").map(|s| s.name.as_str()),
+        Some("sf:toolkit")
     );
     assert_eq!(
         idx.find("sf:other-dir").map(|s| s.name.as_str()),
@@ -404,23 +401,23 @@ fn a_bare_plugin_name_goes_to_the_first_plugin_unless_a_skill_has_the_name() -> 
     let path = sf(&t)?;
     installed(
         &t,
-        &format!("{{\"version\":1,\"plugins\":{{\"sf@superflow\":{{\"installPath\":{path:?}}}}}}}"),
+        &format!("{{\"version\":1,\"plugins\":{{\"sf@toolkit\":{{\"installPath\":{path:?}}}}}}}"),
     )?;
-    superflow(&t, "home/.plasma/skills/superflow")?;
+    toolkit(&t, "home/.plasma/skills/toolkit")?;
     let idx = t.index(&t.root);
     assert_eq!(
         idx.find("plan").map(|s| s.name.as_str()),
-        Some("superflow:plan")
+        Some("toolkit:plan")
     );
     assert!(idx.find("sf:plan").is_some());
     assert_eq!(idx.find("debug").map(|s| s.name.as_str()), Some("sf:debug"));
     assert_eq!(
         idx.find("brainstorm").map(|s| s.name.as_str()),
-        Some("superflow:brainstorm")
+        Some("toolkit:brainstorm")
     );
     assert_eq!(
-        idx.find("superflow").map(|s| s.dir.clone()),
-        Some(t.home.join(".plasma/skills/superflow"))
+        idx.find("toolkit").map(|s| s.dir.clone()),
+        Some(t.home.join(".plasma/skills/toolkit"))
     );
     assert_eq!(idx.find("review").map(|s| s.name.as_str()), Some("review"));
     Ok(())
@@ -483,7 +480,7 @@ fn a_project_install_counts_only_inside_its_project() -> Test {
     installed(
         &t,
         &format!(
-            "{{\"version\":2,\"plugins\":{{\"sf@superflow\":[{{\"scope\":\"project\",\"projectPath\":{:?},\"installPath\":{path:?}}}]}}}}",
+            "{{\"version\":2,\"plugins\":{{\"sf@toolkit\":[{{\"scope\":\"project\",\"projectPath\":{:?},\"installPath\":{path:?}}}]}}}}",
             project.display().to_string()
         ),
     )?;
@@ -504,7 +501,7 @@ fn a_project_path_is_compared_by_its_real_path() -> Test {
     installed(
         &t,
         &format!(
-            "{{\"version\":2,\"plugins\":{{\"sf@superflow\":[{{\"scope\":\"local\",\"projectPath\":{:?},\"installPath\":{path:?}}}]}}}}",
+            "{{\"version\":2,\"plugins\":{{\"sf@toolkit\":[{{\"scope\":\"local\",\"projectPath\":{:?},\"installPath\":{path:?}}}]}}}}",
             link.display().to_string()
         ),
     )?;
@@ -520,20 +517,20 @@ fn a_plugin_claude_code_turned_off_is_left_out() -> Test {
     installed(
         &t,
         &format!(
-            "{{\"version\":2,\"plugins\":{{\"sf@superflow\":[{{\"scope\":\"user\",\"installPath\":{path:?}}}]}}}}"
+            "{{\"version\":2,\"plugins\":{{\"sf@toolkit\":[{{\"scope\":\"user\",\"installPath\":{path:?}}}]}}}}"
         ),
     )?;
     assert!(t.index(&t.root).find("sf:plan").is_some());
     for on in ["true", "\"x\""] {
         t.file(
             "home/.claude/settings.json",
-            &format!("{{\"enabledPlugins\":{{\"sf@superflow\":{on}}}}}"),
+            &format!("{{\"enabledPlugins\":{{\"sf@toolkit\":{on}}}}}"),
         )?;
         assert!(t.index(&t.root).find("sf:plan").is_some(), "{on}");
     }
     t.file(
         "home/.claude/settings.json",
-        "{\"enabledPlugins\":{\"sf@superflow\":false}}",
+        "{\"enabledPlugins\":{\"sf@toolkit\":false}}",
     )?;
     let idx = t.index(&t.root);
     assert!(idx.find("sf:plan").is_none());

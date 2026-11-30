@@ -110,7 +110,7 @@ fn provider(name: &str, addr: std::net::SocketAddr) -> Provider {
 
 fn config(tmp: &std::path::Path, addr: std::net::SocketAddr) -> Config {
     let mut cfg = Config::new(
-        vec![provider("chatgpt", addr), provider("varco", addr)],
+        vec![provider("chatgpt", addr), provider("gateway", addr)],
         tmp.join("cred"),
     );
     cfg.model = Some("chatgpt/gpt-5.5".into());
@@ -163,20 +163,20 @@ async fn the_picked_provider_gets_the_requests_and_keeps_them_across_a_restart()
         })
         .await?;
     let (_, chosen) = k
-        .select_model_for(Some(&sid), Some("varco/gpt-5.5"), None)
+        .select_model_for(Some(&sid), Some("gateway/gpt-5.5"), None)
         .await?;
-    assert!(chosen.is_some_and(|m| m.starts_with("varco/gpt-5.5")));
+    assert!(chosen.is_some_and(|m| m.starts_with("gateway/gpt-5.5")));
     turn(&k, &sid, "r1", "one").await?;
-    assert_eq!(seen(&routes), ["varco gpt-5.5"]);
+    assert_eq!(seen(&routes), ["gateway gpt-5.5"]);
     k.shutdown().await;
 
     let k = Kernel::open(&data, config(tmp.path(), addr))?;
     let stored = k.reader().await?.session(&sid)?.val.and_then(|s| s.model);
-    assert!(stored.is_some_and(|m| m.starts_with("varco/gpt-5.5")));
+    assert!(stored.is_some_and(|m| m.starts_with("gateway/gpt-5.5")));
     assert!(
         k.model_selection()?
             .1
-            .is_some_and(|m| m.starts_with("varco/gpt-5.5"))
+            .is_some_and(|m| m.starts_with("gateway/gpt-5.5"))
     );
     turn(&k, &sid, "r2", "two").await?;
     let fresh = k
@@ -187,7 +187,7 @@ async fn the_picked_provider_gets_the_requests_and_keeps_them_across_a_restart()
         })
         .await?;
     turn(&k, &fresh, "r3", "three").await?;
-    assert_eq!(seen(&routes), ["varco gpt-5.5"; 3]);
+    assert_eq!(seen(&routes), ["gateway gpt-5.5"; 3]);
     k.shutdown().await;
     Ok(())
 }
@@ -204,14 +204,14 @@ async fn a_child_runs_on_its_parents_provider() -> Test {
         .create(NewSession {
             title: "parent".into(),
             directory: work.display().to_string(),
-            model: Some("varco/gpt-5.5".into()),
+            model: Some("gateway/gpt-5.5".into()),
             ..NewSession::default()
         })
         .await?;
     turn(&k, &sid, "r1", "delegate").await?;
     let routes = seen(&routes);
     assert!(routes.len() >= 3, "{routes:?}");
-    assert!(routes.iter().all(|r| r == "varco gpt-5.5"), "{routes:?}");
+    assert!(routes.iter().all(|r| r == "gateway gpt-5.5"), "{routes:?}");
     k.shutdown().await;
     Ok(())
 }

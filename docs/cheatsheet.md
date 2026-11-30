@@ -1,17 +1,17 @@
 # Cheatsheet
 
-Every key and slash command the Rust TUI implements. This page is built from two sources:
+Complete reference for keys and slash commands in the Rust TUI. This document tracks two code sources directly:
 
-- `crates/plasma-tui/src/keys.rs`: the default chords (`KeyMap::default`), the ids that rebind them (`BINDINGS`), and the fixed keys of each surface.
-- `crates/plasma-tui/keybind-manifest.json`: the committed keybind manifest. The `cheatsheet` tests in `crates/plasma-tui/tests/keys.rs` (`cargo test -p plasma-tui --test keys`) check this page against it.
+- `crates/plasma-tui/src/keys.rs`: default chords (`KeyMap::default`), rebindable IDs (`BINDINGS`), and fixed per-surface keys.
+- `crates/plasma-tui/keybind-manifest.json`: keybind manifest checked by `cargo test -p plasma-tui --test keys`.
 
-The manifest lists 250 ids, including ids from earlier clients. The Rust client binds 11 and reads `leader` as a sequence prefix. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
+Out of 250 historical IDs in the manifest, the Rust client binds 11 actions plus `leader` as a chord prefix; the rest parse cleanly and do nothing (see [Ids this client does not bind](#ids-this-client-does-not-bind)).
 
-## Reading this page
+## Syntax and overrides
 
-- Modifiers are joined with `+`. A sequence is two keys separated by a space: `ctrl+x t` means press `ctrl+x`, release it, then press `t`.
-- The **client default** is what the Rust client binds when `[tui.keybinds]` has no override. The manifest also has a default for each id. For most ids the two are different, because the manifest defaults belong to the earlier client. Only the client default applies.
-- Rebind an id under `[tui.keybinds]` in `~/.plasma/config.toml`. The client only reads it. See [settings](settings.md#tui).
+- Modifiers join with `+`. Sequences separate keys with a space: `ctrl+x t` means press and release `ctrl+x`, then press `t`.
+- **Client default** is the active binding when `[tui.keybinds]` has no override. Manifest defaults reflect an older client and are shown only for reference.
+- Override bindings under `[tui.keybinds]` in `~/.plasma/config.toml` (read-only for the client; see [settings](settings.md#tui)):
 
   ```toml
   [tui.keybinds]
@@ -20,150 +20,165 @@ The manifest lists 250 ids, including ids from earlier clients. The Rust client 
   "model.list" = "none"
   ```
 
-  A value is one chord, a comma-separated list (the first chord that parses is used), `"none"`, or `false`. `"none"` and `false` unbind the default. A chord that does not parse leaves the id unbound. Unsupported modifier words such as `alt` or `meta` in any configured alternative are an error, even after a usable chord, never a bare-key binding.
-- Override limits in v1:
-  - `session.toggle.thinking` is the only id that accepts a `<leader>` sequence. `leader` (default `ctrl+x`) only sets the first key of that sequence.
-  - `session.interrupt`, `session.page.up` and `session.page.down` take a plain key or a `ctrl+` chord.
-  - The other global ids take one `ctrl+` chord. A plain key or a `<leader>` sequence for them parses but never fires.
+  Values accept a single chord, a comma-separated fallback list (first valid chord wins), `"none"`, or `false` to unbind. Unparseable chords leave the action unbound. Unsupported modifiers (`alt`, `meta`) in any alternative produce a config error rather than binding a bare key.
+- Current binding constraints:
+  - Only `session.toggle.thinking` accepts `<leader>` sequences (`leader` defaults to `ctrl+x`).
+  - `session.interrupt`, `session.page.up`, and `session.page.down` accept plain keys or `ctrl+` chords.
+  - All other rebindable global actions require a single `ctrl+` chord.
 
 ## Rebindable keys
 
 | Client default | Action | Keybind id | Manifest default |
 |---|---|---|---|
-| `ctrl+x t` | Show or hide reasoning for this session | `session.toggle.thinking` | `<leader>shift+t` |
+| `ctrl+x t` | Show or hide reasoning for the active session | `session.toggle.thinking` | `<leader>shift+t` |
 | `esc` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` | `esc` |
-| `ctrl+s` | Sessions overlay | `session.list` | `<leader>l` |
-| `ctrl+t` | Models overlay | `model.list` | `<leader>m` |
-| `ctrl+p` | Commands overlay (palette) | `command.palette.show` | `ctrl+p` |
-| `ctrl+a` | Tasks overlay: children of this session (`/tasks`) | `agents.focus` | `<leader>o` |
-| `ctrl+g` | Help sheet | `help.show` | `f1` |
-| `ctrl+r` | Retry the newest rejected prompt | `session.retry` | `<leader>shift+r` |
-| `ctrl+o` | Expand every tool call in the transcript; again to fold them back. Fullscreen re-renders in place; in `--inline` it applies to calls not yet printed | `transcript.expand` | `none` |
-| `pageup` | Scroll the fullscreen transcript one page toward older output | `session.page.up` | `pageup,ctrl+alt+b` |
-| `pagedown` | Scroll the fullscreen transcript one page toward newer output | `session.page.down` | `pagedown,ctrl+alt+f` |
-| `ctrl+x` | First key of a `<leader>` sequence | `leader` | `ctrl+x` |
+| `ctrl+s` | Open sessions overlay | `session.list` | `<leader>l` |
+| `ctrl+t` | Open models overlay | `model.list` | `<leader>m` |
+| `ctrl+p` | Open command palette | `command.palette.show` | `ctrl+p` |
+| `ctrl+a` | Open tasks overlay for subagents and background shells (`/tasks`) | `agents.focus` | `<leader>o` |
+| `ctrl+g` | Open help overlay | `help.show` | `f1` |
+| `ctrl+r` | Retry the latest rejected prompt or skip retry backoff | `session.retry` | `<leader>shift+r` |
+| `ctrl+o` | Toggle expansion of all tool calls (in place in fullscreen; uncommitted calls in `--inline`) | `transcript.expand` | `none` |
+| `pageup` | Scroll fullscreen transcript up one page (or open inline history view) | `session.page.up` | `pageup,ctrl+alt+b` |
+| `pagedown` | Scroll fullscreen transcript down one page | `session.page.down` | `pagedown,ctrl+alt+f` |
+| `ctrl+x` | Prefix key for `<leader>` sequences | `leader` | `ctrl+x` |
 
-`ctrl+m`, `ctrl+enter` and `shift+enter` send the same byte as `enter` in most terminals. Without the Kitty keyboard protocol (`terminal.kitty_keyboard`, probed at startup) they submit the draft, so no default uses them: the models overlay is `ctrl+t`, and `alt+enter` or `ctrl+j` inserts a newline everywhere.
+Most terminals encode `ctrl+m`, `ctrl+enter`, and `shift+enter` identically to `enter` unless Kitty keyboard reporting (`terminal.kitty_keyboard`) is active. Use `alt+enter` or `ctrl+j` to insert newlines reliably anywhere.
 
 ## Global keys
 
-These keys are fixed. They apply when no popup, request or overlay is open.
+Fixed keys active whenever no popup, permission request, form, or overlay has focus:
 
 | Key | Action |
 |---|---|
-| `enter` | Submit the draft. On an empty draft, open the newest child session. |
-| `alt+enter`, `ctrl+j` | Insert a newline. `shift+enter` too, where the terminal reports it apart from `enter`. |
-| `ctrl+c` | Clear the draft without interrupting or quitting, even while a turn is running. |
+| `enter` | Submit draft. On an empty draft, open the newest child session. |
+| `alt+enter`, `ctrl+j` | Insert a newline (`shift+enter` also works when the terminal distinguishes it). |
+| `ctrl+c` | Clear the draft without interrupting active work or quitting. |
 | `ctrl+u` | Clear the draft. |
-| `ctrl+a` | With text in the draft, select all of it; `backspace` or `delete` then erases it and typing replaces it. On an empty draft it opens the tasks overlay. |
-| `ctrl+l` | Write the transcript again at the current width. |
-| `esc` | Interrupt a running turn by default. When idle, leave shell mode if the draft is empty, otherwise return to the parent session. In a child session opened from its parent, `esc` returns to the parent even while the child runs; `/interrupt` stops it. Popups and overlays close first. |
-| `!` (empty draft) | Toggle shell mode. Submit a command normally, or start it directly as a background task with `& command` in shell mode. |
-| `?` (empty draft), `f1` | Help sheet. |
-| `↑` `↓` `←` `→` `home` `end` | Move the cursor. `↑` on the first line and `↓` on the last line step through submitted prompts instead. |
-| `shift+` arrows, `shift+home`, `shift+end` | Extend the selection. |
-| `alt+↑` / `alt+↓` | Previous / next submitted prompt. |
+| `ctrl+a` | Select all draft text when non-empty; open tasks overlay when empty. |
+| `ctrl+l` | Redraw/re-emit the transcript at the current terminal width. |
+| `esc` | Close popups/overlays first. Otherwise interrupt a running turn, exit shell mode on an empty draft, or step back to the parent session (inside a child session, `esc` returns to the parent without stopping the child; use `/interrupt` to stop it). |
+| `!` (empty draft) | Toggle shell mode. Submit normally, or prefix with `& command` to launch a background shell task immediately. |
+| `?` (empty draft), `f1` | Open help overlay. |
+| `↑` `↓` `←` `→` `home` `end` | Move cursor (`↑` on line 1 and `↓` on the last line cycle prompt history). |
+| `shift+` arrows, `shift+home`, `shift+end` | Extend text selection. |
+| `alt+↑` / `alt+↓` | Step through previous / next submitted prompts. |
 | `backspace`, `delete` | Delete backward / forward. |
-| `tab` | Insert a tab. |
+| `tab` | Insert a tab character. |
 
-A bracketed paste is inserted as text. Its control bytes are removed, so a paste cannot submit, approve or launch anything. A paste over 800 characters or 10 lines shows as one placeholder, `[Pasted text #1 +42 lines]` (or `+1200 chars` for one long line): backspace and delete remove it whole, the cursor steps over it, and the prompt sends the full text. History keeps the placeholder, and a recalled prompt sends the full text again.
+Bracketed pastes strip control bytes so pasted text cannot accidentally submit or approve anything. Pastes over 800 characters or 10 lines collapse into a single pill (`[Pasted text #1 +42 lines]` or `+1200 chars`) that edits atomically while sending the full text on submit and history recall.
 
-## Agents panel
+## Tasks panel and background shell viewer
 
-While subagents run, a panel under the prompt lists the session's agents as a tree. On an empty draft `↓` selects a row; `↑` `↓` move, `enter` opens that agent's session and `esc` or typing leaves the panel. With a row selected:
+When subagents or background shell commands run, an anchored panel lists active tasks (subagents show tree rows; background shells show a `$ ` prefix, animated `▁▃▅▇` activity bar, and `bg` badge). On an empty draft, press `↓` to focus rows, `↑`/`↓` to move, `enter` to open (subagent session or live `ShellView` output stream), and `esc` or typing to leave the panel.
+
+With a panel row selected:
 
 | Key | Action |
 |---|---|
-| `x` | Ask to stop the selected subagent. |
-| `X` | Ask to stop every subagent of the session that has not finished, queued ones too. |
-| `y` | Confirm the question; any other key keeps the agents running. |
+| `x` | Prompt to stop the selected subagent or background shell. |
+| `X` | Prompt to stop all running and queued subagents of this session. |
+| `y` | Confirm stop (any other key cancels). |
 
-Stopping a subagent cancels its task. The row reads from the task's own state: `queued` while it waits for a place under `[agents] max_concurrent` or for the session's current work, `blocked`, `needs you` (with `· enter` on the selected row) while it waits for your answer in its own session, and `stopped` for a cancelled agent still shown because you are inside its session. A finished agent leaves the panel. An attached (`resumed`) session is not stopped from here.
+Task states display as `queued` (waiting on `[agents] max_concurrent` or session queue), `blocked`, `needs you` (waiting for input in its session), or `stopped`. Finished tasks clear from the panel; resumed sessions cannot be stopped from here.
+
+Inside the background shell stream viewer (`ShellView`, opened by clicking a background shell row or pressing `enter` on it):
+
+| Key / Input | Action |
+|---|---|
+| `↑` `↓`, `pgup` `pgdn`, mouse wheel | Scroll through the live log tail (up to 512 KiB); `end` resumes auto-follow. |
+| `x` | Stop the running background command. |
+| `esc`, click header | Return to the session transcript. |
 
 ## Home
 
-`/home` shows the home from any session; `plasma` itself always starts a new conversation. The composer is focused, so typing and `enter` start a new session. With an empty draft:
+`/home` opens the home screen from any session while keeping composer focus (starting `plasma` opens straight into a fresh conversation). On an empty draft:
 
 | Key | Action |
 |---|---|
-| `tab`, `↓` | Select the next row of the panels: Now, then Recent. The first press selects the first row. |
-| `shift+tab`, `↑` | Select the previous row. The first press selects the last row. |
-| `enter` | Open the selected session. A task row opens its agent's session. |
-| `esc` | Return to the conversation. |
-| any character | Type into the composer and return to the conversation. |
+| `tab`, `↓` | Move selection forward across Now and Recent panels. |
+| `shift+tab`, `↑` | Move selection backward. |
+| `enter` | Open the highlighted session or task. |
+| `esc` | Return to the active conversation. |
+| any character | Type into the composer and leave Home. |
 
-With a draft, these keys edit it as usual. See [the home](tui-interfaces.md#home).
+See [Home](tui-interfaces.md#home).
 
 ## Prompt delivery
 
-Prompts steer by default and the composer border shows nothing for it. After `/delivery queue`, the border shows the queue mode and, when space permits, the command to switch back. `/delivery queue` queues future prompts for a later turn; `/delivery steer` restores the default, which steers the next model step while work is running. Changing the mode does not affect prompts already accepted. Both commands are available through the command palette.
+Submitted prompts steer active turns by default (`steer`). Switch modes anytime with `/delivery queue` (queues future prompts for the next turn and marks the composer border) or `/delivery steer` (restores default steering at the next step boundary). Mode switches affect subsequent prompts only.
 
-Pending prompts appear above the input: up to two previews, then a count of additional prompts. `/pending` opens their full text and attachment details. Compact terminals collapse the stack while retaining the working indicator, input, status and a transcript row. Submitting and preparing prompts have a small animated marker; `NO_COLOR` keeps it static. Prompt text itself never animates.
+Pending prompts stack above the composer (up to two previews plus an overflow count; `/pending` shows full details). Narrow/short screens fold the stack while keeping the activity strip, composer, status bar, and at least one transcript line visible.
 
-`Submitting` means no acknowledgment yet; `Checking delivery` means the outcome needs reconciliation, not a safe automatic resend. `Steer next step`, `Queued next turn` and `Preparing` mean accepted but not yet included in a model step. Included prompts leave the stack rather than gaining a duplicate transcript entry, labeled `You`.
+Status badges:
 
-Use a new correction prompt to clarify a prompt that has already started.
+- `Submitting`: awaiting kernel acknowledgment.
+- `Checking delivery`: requires reconciliation rather than automatic resend.
+- `Steer next step`, `Queued next turn`, `Preparing`: accepted and waiting to enter a model step. Once consumed, prompts leave the pending stack and appear once in the transcript labeled `You`.
+
+Send a follow-up prompt to correct or clarify work that has already started.
 
 ## Mouse
 
-At the inline prompt, the terminal owns the wheel, selection and copy. Inline has no click-to-expand and cannot keep borders out of a copy: the terminal selects raw cells. Press `pgup` to open retained history, wheel over its text to scroll it, and press `esc` to return to the prompt and native mouse handling. Fullscreen, the default, selects content only. In inline mode `ctrl+o` expands the calls that are not printed yet and says so, because a call already printed to the scrollback cannot be redrawn.
+In `--inline` mode at the live prompt, your terminal emulator owns scrolling, search, and raw text selection. Press `pgup` to open the retained history viewer with in-app wheel scrolling, and `esc` to return to native terminal mouse handling. Fullscreen mode selects transcript or composer content cleanly without chrome borders.
 
 | Input | Action |
 |---|---|
-| click a tool call | Expand that call in place: the whole command, its output or its diff with context. Click again to collapse it. Other calls keep their state. |
-| click `+N more` | List every call of a long tool run. Click the closing row to fold it again. |
-| click a finished subagent | Show its whole result. Click again to collapse it. |
-| wheel | Scroll the transcript. |
-| drag | Select text; the release copies it. Only content is selectable: a drag stays inside the transcript or the composer text where it started, and the composer's border, its marker, the transcript gutter and row marks, the status row and popups are never highlighted or copied. A press on one of them starts no selection (a click there still expands a tool call). A wrapped draft copies back as the line you typed. |
+| click a tool call | Expand or collapse full command, output, or diff in place. |
+| click `+N more` | Expand or fold a grouped tool run. |
+| click a background shell row | Open the live `ShellView` stream viewer for that command. |
+| click a finished subagent | Expand or collapse its full result. |
+| mouse wheel | Scroll the transcript or `ShellView`. |
+| drag | Select and auto-copy content only (confined to transcript or composer text; gutters, borders, status bar, and popups are excluded; wrapped draft lines copy back unwrapped). |
 
 ## Popups
 
-`/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. Names match by letters in order (`/mdl` finds `/models`) and tolerate a typo, one edit up to four characters and two beyond (`/sesions` finds `/sessions`), ranked after the in-order matches. After `/<command> ` the same popup completes that command's argument from state the client already holds, capped at 50: provider/model ids for `/models`, the model's levels for `/effort`, session titles for `/sessions`, skill names for `/skills`, and the fixed values of `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/review`, `/goal` and `/mcp`. `@` at the start of a word opens the mention popup: agents and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
+Typing `/` opens fuzzy slash-command and skill completion (subsequence matching such as `/mdl` -> `/models`, plus typo tolerance ranked afterward). Typing `/<command> ` completes arguments from local state (capped at 50 items) for `/models`, `/effort`, `/sessions`, `/skills`, `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/review`, `/goal`, and `/mcp`. Typing `@` opens agent and workspace-file completion, attaching picked files while leaving `@path` in text.
 
 | Key | Action |
 |---|---|
-| `tab` | Accept the selected item. |
-| `enter` | Complete and run the highlighted leading slash command. In the mention popup, accept the selected item without sending. |
-| `esc` | Dismiss without interrupting. |
-| `ctrl+c` | Clear the draft and dismiss. |
-| `↑` / `↓` | Previous / next item. |
-| `←` `→` `home` `end` `backspace` `delete`, typing | Edit the draft. The popup filters as you type. |
+| `tab` | Accept the highlighted item without submitting. |
+| `enter` | Complete and run a leading slash command; accept an `@` mention without submitting. |
+| `esc` | Dismiss popup without interrupting. |
+| `ctrl+c` | Clear draft and dismiss popup. |
+| `↑` / `↓` | Move selection. |
+| typing, cursor keys, `backspace`, `delete` | Edit draft and refine filtering live. |
 
 ## Requests in the composer box
 
-A pending permission or form takes the composer box's place until it is answered; the draft is kept. For half a second after a request appears, and while typing continues, the answer keys and `enter` are held: letters, digits and editing keys go to the draft, `esc` and `ctrl+c` still answer, and the rest does nothing, so text typed ahead never answers it. Pause, then answer.
+Pending permission prompts and forms temporarily occupy the composer box while preserving your draft. For 500 ms after a request appears (and while you keep typing), answer keys and `enter` stay locked out so typeahead never approves or submits accidentally; pause briefly, then answer (`esc` and `ctrl+c` still cancel immediately).
 
 | Key | Permission request | Form |
 |---|---|---|
-| `1`, `a` | Allow once | `1`–`9` pick that numbered choice of the focused field; a single question submits with its pick. While a custom answer is typed, digits are text |
-| `2`, `s` | Allow always | — |
-| `3`, `d`, `esc`, `ctrl+c` | Reject | `0` (on a choice with no custom answer typed), `esc` and `ctrl+c` cancel |
-| `↑` `↓` `pgup` `pgdn` | Scroll a long request | `↑` / `↓` previous / next field |
-| `enter` | — | Submit; a focused choice nobody picked answers with the option the arrow points at |
-| `tab` / `shift+tab` | — | Next / previous field |
-| `←` / `→` | — | Move between the options of a choice; a single choice selects the option it lands on |
-| `space` | — | Toggle a checkbox, pick or cycle a single choice, add or remove the highlighted option of a multiselect, or type a space in free text |
+| `1`, `a` | Allow once | `1`-`9` select a numbered choice (auto-submits single questions; digits type normally in custom text) |
+| `2`, `s` | Allow always | - |
+| `3`, `d`, `esc`, `ctrl+c` | Reject | `0` (when no custom text is typed), `esc`, `ctrl+c` cancel |
+| `↑` `↓` `pgup` `pgdn` | Scroll long request | `↑` / `↓` switch fields |
+| `enter` | - | Submit (focused unpicked choice submits the highlighted option) |
+| `tab` / `shift+tab` | - | Next / previous field |
+| `←` / `→` | - | Cycle options of a choice |
+| `space` | - | Toggle checkbox, select choice, toggle multiselect option, or type space in text |
 
-A permission or form raised by a subagent of the active session appears here too, marked with the subagent's session, and is answered from the parent view. A form taller than the box keeps the focused field and the key hints in view, and "N more waiting" counts only the requests this view can answer.
+Subagent permission and form requests surface here tagged with the child session so you can answer directly from the parent view.
 
 ## Overlays
 
-Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings, the `/btw` answer and help:
+Applies to sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings, `/btw`, and help:
 
 | Key | Action |
 |---|---|
-| `enter` | Open or select the row. |
-| `esc` | Close the overlay. |
-| `↑` / `↓`, `pgup` / `pgdn` | Move the selection. |
-| typing, `backspace` | Filter the rows. |
+| `enter` | Select or open row. |
+| `esc` | Close overlay. |
+| `↑` / `↓`, `pgup` / `pgdn` | Move selection. |
+| typing, `backspace` | Filter rows. |
 
-The `/search` view takes typed text as the query, `up` / `down` for the next and previous hit (they wrap), `pgup` / `pgdn` to scroll the hit, and `enter` to jump to it in fullscreen; `/return` goes back to where the jump started.
+In `/search`, typing updates the query live, `↑`/`↓` step across matches (wrapping), `pgup`/`pgdn` scroll the matched block, `enter` jumps to it in fullscreen, and `/return` jumps back.
 
 ## Slash commands
 
-Only a draft that starts with a known `/name` runs a command. `/` opens fuzzy completion for commands and skills. `/help` (or `f1`, `ctrl+g`, or `?` on an empty draft) lists commands and their current keys. An unknown `/name` submits as a prompt, so absolute paths work too.
+Drafts starting with a recognized `/name` run as commands; unrecognized `/paths` submit as normal prompt text. Press `/help`, `f1`, `ctrl+g`, or `?` (on an empty draft) for live commands and keys.
 
-The tables below are generated from the command manifest in `crates/plasma-tui-core/src/commands.rs`, one row for every command discovery offers. Regenerate them with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands`; the same test fails when they drift.
+The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`. Regenerate with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands` whenever commands change; CI fails if they drift.
 
 <!-- commands:start (generated from crates/plasma-tui-core/src/commands.rs) -->
 
@@ -213,23 +228,20 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 <!-- commands:end -->
 
-Notes:
+### Command notes
 
-- `/new` leaves the session; the next prompt creates one with the previous agent and the shared model selection (or `model` in `config.toml`). The saved session remains available.
-- `/settings` and `/theme` write the `settings` object under `preferences` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`); `config.toml` stays read-only. A `--screen` flag still wins over the stored screen.
-- `/sessions` lists every session of every directory, newest first, with its directory (`~` for home, cut in the middle when long); `tab` limits the list to the current directory and back, and the filter matches directory text too. Picking a session from another directory moves the client to that directory (the footer, file mentions and tool calls follow the session); a session whose directory no longer exists is dimmed with `(missing)` and refuses with a notice.
-- `/cd <directory>` works at any time, mid-session too: the session moves, and the client's location follows it after the change. The model can run one command elsewhere with the `shell` tool's optional `cwd`; a `cwd` outside the project root asks even where `shell` is allowed.
-- A prompt rejected with "no model selected" opens the `/models` picker with the prompt kept, and sends it after the pick; with no connected provider it names `/connect chatgpt` and `/connect <provider> <key>`. Plasma remembers the latest model and effort choices for new sessions.
-- `/goal <text>` sets an active goal under the session metadata `goal`; `/goal pause` and `/goal resume` change its status; `/goal clear` removes it; `/goal` or `/goal status` opens details with the goal text, continuations used and, when paused, why. The far-right status badge reads `goal active` (also when paused) or `goal achieved`; clicking it in fullscreen opens the same details. Inline mode uses the keyboard command. A child session refuses `/goal`.
-- The kernel runs the goal, so any client gets the same loop. When a goal becomes active it admits a synthetic message that carries the goal text and asks the model to end its reply with a line containing only `GOAL COMPLETE` once the goal is achieved and verified. When a turn ends normally with an active goal and no such line, the kernel admits one more synthetic continuation, shown as `Goal: continuing (n)`. A line `GOAL COMPLETE` sets the status to `completed`. The goal pauses, with the reason kept on the goal, after two continuations that called no tools, or when a turn is interrupted or fails; `/goal resume` starts it again. A prompt you queue runs before the next continuation.
-- `/undo` cancels the newest prompt while it is still queued; otherwise it interrupts a running turn, waits for idle and stages a revert at that prompt. The prompt text returns to the draft. `/redo` drops the staged revert; the next prompt commits it.
-- `/connect <integration> <key>` never records the line in the prompt history. `/connect <integration>` or enter in the `/connect` list starts the integration's OAuth method, or else its login command, and waits for it. An OAuth start opens the URL in the browser; in `code` mode it also takes `/connect <integration> <code>`. The `chatgpt` provider logs in this way: the browser returns to the loopback callback, or you paste the redirect URL. Every provider with an `[auth]` key (`openai`, `openrouter`, or a custom gateway) takes `/connect <provider> <key>`, stored in `credentials/<provider>`. `/connect custom <name> <base-url> [key]` adds an OpenAI-compatible `[providers.<name>]` entry to `~/.plasma/config.toml` without a restart. When a provider names no models, `/models` lists the chat models its provider's documented list API returns (OpenAI, OpenRouter, the ChatGPT backend, or `GET <base_url>/models` for any other OpenAI-compatible gateway), with the context and output limits the provider reports.
-- `/diff` shows changed files. `/effort` opens the selected model's effort picker. `/effort <level>` changes effort in this session and remembers it for new sessions. `/models` refreshes the provider catalog and opens model selection without changing other open sessions. `/models varco/gpt-6.2-sol` selects a fully qualified model directly, even when it is absent from the cached catalog.
-- `/export` writes `plasma-<session>.md` or `.json` to the temporary directory and names the path in a notice.
-- `/cd <directory>` moves the open session, which Plasma resolves against the session's directory and applies at the next step boundary. Before a session exists it switches the location the next session starts in; a relative directory is resolved against the current one. A leading `~` and `$NAME` or `${NAME}` expand from the client's environment, as in a shell (`/cd ~/repos/plasma`, `/cd $HOME/work`); an unset name is an error.
+- `/new`: Detaches from the current conversation (keeping it saved); the next prompt opens a fresh session using the active agent and shared model default.
+- `/settings` and `/theme`: Save preferences under `preferences.settings` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`) without altering `config.toml` (except `permission mode` and `compact at`, which update global config live). CLI `--screen` flags still win for that launch.
+- `/sessions`: Shows sessions across all directories newest first; press `tab` to filter to the current directory. Picking a session in another directory moves the client there (missing directories appear dimmed as `(missing)` and cannot be opened).
+- `/cd <directory>`: Moves the active session (or next session's launch directory) at the next step boundary, expanding `~`, `$NAME`, and `${NAME}` (unset variables error).
+- `/models` and `/effort`: `/models` refreshes provider catalogs and switches only the active session (fully qualified IDs like `/models provider/model` work even if uncached). A prompt rejected for lacking a model opens `/models` while keeping your draft. `/effort <level>` updates the current session and becomes the default for new sessions.
+- `/goal`: `/goal <text>` activates a kernel-driven goal loop (`metadata.goal`) that instructs the model to end with a standalone `GOAL COMPLETE` line once done and verified. Normal turns without `GOAL COMPLETE` automatically continue (`Goal: continuing (n)`), pausing after two no-tool continuations or on error/interrupt. Manage with `/goal`, `/goal status`, `/goal pause`, `/goal resume`, or `/goal clear`, or click the status badge in fullscreen. Unavailable inside child sessions.
+- `/undo` and `/redo`: `/undo` cancels the newest queued prompt, or interrupts an active turn and stages a revert returning the prompt to your draft. `/redo` clears the staged revert; sending a new prompt commits it.
+- `/connect`: `/connect <provider> <key>` skips prompt history and stores credentials in `credentials/<provider>`. `/connect <provider>` starts OAuth or provider login (such as `chatgpt` loopback/redirect paste). `/connect custom <name> <base-url> [key]` adds an OpenAI-compatible `[providers.<name>]` entry to `~/.plasma/config.toml` immediately. Providers without explicit model entries query their documented `/models` API dynamically.
+- `/export`: Writes `plasma-<session>.md` or `.json` into the temp directory and prints the path.
 
 ## Ids this client does not bind
 
-**Tombstoned ids.** These ids are `reserved: true` in the manifest. They exist only so that older keybinds still parse, and they have no command in any client: `session.tab.history.forward`, `session.child.next`, `session.child.previous`, `dialog.plugins.install`, `session.sidebar.toggle`, `which-key.toggle`, `which-key.layout.toggle`, `which-key.pending.toggle`, `which-key.group.previous`, `which-key.group.next`, `which-key.scroll.up`, `which-key.scroll.down`, `which-key.page.up`, `which-key.page.down`, `which-key.home`, `which-key.end`.
+**Tombstoned IDs (`reserved: true` in manifest):** Kept only so legacy configs parse cleanly; bound in no client: `session.tab.history.forward`, `session.child.next`, `session.child.previous`, `dialog.plugins.install`, `session.sidebar.toggle`, `which-key.toggle`, `which-key.layout.toggle`, `which-key.pending.toggle`, `which-key.group.previous`, `which-key.group.next`, `which-key.scroll.up`, `which-key.scroll.down`, `which-key.page.up`, `which-key.page.down`, `which-key.home`, `which-key.end`.
 
-**Ids the Rust v1 client ignores.** All other manifest ids, for example `app.exit`, `plasma.settings`, `session.new`, `session.tab.*`, `session.quick_switch.*`, `terminal.toggle`, `mcp.list`, `diff.*`, `input.*`, `prompt.*` and `dialog.*`, parse and have no effect. Some of their features are slash commands here (`/exit`, `/settings`, `/new`, `/mcp`) without a rebindable key; tabs, the terminal pane, the diff viewer, the stash, the timeline and search are not in v1. The full list is in the manifest.
+**Ignored IDs:** All remaining manifest IDs (`app.exit`, `plasma.settings`, `session.new`, `session.tab.*`, `session.quick_switch.*`, `terminal.toggle`, `mcp.list`, `diff.*`, `input.*`, `prompt.*`, `dialog.*`, etc.) parse quietly without effect. Several have slash-command equivalents (`/exit`, `/settings`, `/new`, `/mcp`), while tabs, terminal pane, diff viewer, stash, and timeline are not present in this client.

@@ -42,8 +42,8 @@ fn answer(state: &mut AppState, last: plasma_protocol::AssistantPart) {
                 1_600.0,
                 2_000.0,
                 vec![
-                    call("c3", "mcp__endurance__ticket_get", json!({}), 1_600.0),
-                    call("c4", "mcp__endurance__doc_get", json!({}), 1_700.0),
+                    call("c3", "mcp__tracker__ticket_get", json!({}), 1_600.0),
+                    call("c4", "mcp__tracker__doc_get", json!({}), 1_700.0),
                     call("c5", "shell", json!({ "command": "pwd" }), 1_800.0),
                     last,
                 ],
@@ -84,7 +84,7 @@ fn the_steps_of_one_answer_fold_to_one_summary_in_both_glyph_tiers() {
         renderer.set_clickable(true);
         let shown = rows(&state, &mut renderer);
         let summary = format!(
-            "{} ran 2 commands, read 2 files, called endurance 2 times",
+            "{} ran 2 commands, read 2 files, called tracker 2 times",
             theme.check()
         );
         assert!(shown.iter().any(|l| l.contains(&summary)), "{shown:#?}");
@@ -112,7 +112,7 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
     assert!(
         shown
             .iter()
-            .any(|l| l.contains("ran 2 commands, read 1 file, called endurance 2 times")),
+            .any(|l| l.contains("ran 2 commands, read 1 file, called tracker 2 times")),
         "{shown:#?}"
     );
     assert!(
@@ -134,7 +134,7 @@ fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
     let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     renderer.set_compact(true);
     renderer.set_clickable(true);
-    let summary = "ran 2 commands, read 2 files, called endurance 2 times";
+    let summary = "ran 2 commands, read 2 files, called tracker 2 times";
     let click = |renderer: &mut Renderer| -> Result<Vec<String>, String> {
         let total = renderer.measure(&items, 5_000.0, 100);
         let rows: Vec<String> = renderer
@@ -293,7 +293,7 @@ fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_click_and_expand_
     answer(&mut state, read_b());
     let blocks = state.blocks();
     let items = transcript::sequence(&blocks, &[]);
-    let summary = "ran 2 commands, read 2 files, called endurance 2 times";
+    let summary = "ran 2 commands, read 2 files, called tracker 2 times";
 
     for color in [ColorTier::TrueColor, ColorTier::Mono] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
@@ -651,7 +651,7 @@ fn render_summary_running_call_toggle_and_expand_all_preserve_privacy() -> Resul
     assert!(
         toggled_rows
             .iter()
-            .any(|l| l.contains("ran 2 commands, read 1 file, called endurance 2 times")),
+            .any(|l| l.contains("ran 2 commands, read 1 file, called tracker 2 times")),
         "{toggled_rows:#?}"
     );
     assert!(
@@ -707,7 +707,7 @@ fn grouped_summary_keeps_chevron_and_rails_at_narrow_width() -> Result<(), Strin
                     ),
                     fixture::tool_completed(
                         "c3",
-                        "mcp__endurance__ticket_get",
+                        "mcp__tracker__ticket_get",
                         json!({}),
                         "ok",
                         1_200.0,

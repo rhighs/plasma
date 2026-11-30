@@ -1,5 +1,4 @@
-//! MCP servers other harnesses already know: Codex and opencode,
-//! plus the Endurance server this machine is logged in to. Parsing is
+//! MCP servers other harnesses already know: Codex and opencode. Parsing is
 //! lenient: an entry that does not fit becomes a skipped row, never an error.
 
 use std::path::{Path, PathBuf};
@@ -22,7 +21,7 @@ pub struct Cand {
     pub skip: bool,
 }
 
-pub const SOURCES: [&str; 3] = ["endurance", "codex", "opencode"];
+pub const SOURCES: [&str; 2] = ["codex", "opencode"];
 
 fn home() -> Option<PathBuf> {
     plasma_store::home_dir()
@@ -235,43 +234,9 @@ fn opencode() -> Vec<Cand> {
         .unwrap_or_default()
 }
 
-fn endurance(person: bool) -> Option<Cand> {
-    let dir = xdg()?.join("endurance");
-    let cfg = json(&dir.join("config.json"))?;
-    let url = cfg
-        .get("url")
-        .and_then(Value::as_str)?
-        .trim_end_matches('/')
-        .to_owned();
-    let tok = if person { "person" } else { "credential" };
-    let res = if dir.join(tok).is_file() {
-        Ok(Draft {
-            url: Some(format!("{url}/api/mcp")),
-            headers: vec![(
-                "Authorization".into(),
-                format!("Bearer ${{file:~/.config/endurance/{tok}}}"),
-            )],
-            ..Draft::default()
-        })
-    } else {
-        Err("no credential; run endurance login".into())
-    };
-    Some(cand("endurance", "endurance", res))
-}
-
-/// The Endurance entry for `plasma mcp endurance`; `person` selects the
-/// admin token over the agent credential.
-pub fn endurance_draft(person: bool) -> Result<Draft, String> {
-    match endurance(person) {
-        None => Err("no Endurance login on this machine; run endurance login".into()),
-        Some(c) => c.draft.ok_or_else(|| c.note.unwrap_or_default()),
-    }
-}
-
 /// Every entry the sources hold, a name already in `have` marked skipped.
 pub fn candidates(_cwd: &Path, have: &[String]) -> Vec<Cand> {
-    let mut all: Vec<Cand> = endurance(false).into_iter().collect();
-    all.extend(codex());
+    let mut all: Vec<Cand> = codex();
     all.extend(opencode());
     let mut seen: Vec<String> = have.to_vec();
     for c in &mut all {
@@ -333,9 +298,9 @@ mod tests {
     fn codex_entries_map_headers_tokens_and_skips() -> Result<(), Box<dyn std::error::Error>> {
         let doc: toml::Table = toml::from_str(
             r#"
-[mcp_servers.endurance]
-url = "https://end.test/api/mcp"
-[mcp_servers.endurance.http_headers]
+[mcp_servers.docs]
+url = "https://docs.test/api/mcp"
+[mcp_servers.docs.http_headers]
 Authorization = "Bearer fake-token"
 [mcp_servers.gh]
 url = "https://gh.test/mcp"
@@ -352,7 +317,7 @@ enabled = false
 "#,
         )?;
         let t = doc["mcp_servers"].as_table().ok_or("no table")?;
-        let d = codex_entry(t["endurance"].as_table().ok_or("t")?)?;
+        let d = codex_entry(t["docs"].as_table().ok_or("t")?)?;
         assert_eq!(
             d.headers,
             vec![("Authorization".to_owned(), "Bearer fake-token".to_owned())]
