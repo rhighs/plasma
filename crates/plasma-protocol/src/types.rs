@@ -55,39 +55,9 @@ pub struct ConfigInfo {
     #[serde(default)]
     pub username: Option<String>,
     #[serde(default)]
-    pub permissions: Option<Vec<PermissionRule>>,
-    #[serde(default)]
     pub snapshots: Option<bool>,
     #[serde(default)]
     pub compaction: Option<CompactionInfo>,
-    #[serde(default)]
-    pub permission_mode: Option<PermissionMode>,
-}
-
-/// Global permission mode: `yolo` approves permission asks automatically
-/// (deny rules and safety checks still apply); `ask` prompts for confirmation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PermissionMode {
-    #[default]
-    Yolo,
-    Ask,
-}
-
-impl PermissionMode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Yolo => "yolo",
-            Self::Ask => "ask",
-        }
-    }
-
-    pub const fn toggled(self) -> Self {
-        match self {
-            Self::Yolo => Self::Ask,
-            Self::Ask => Self::Yolo,
-        }
-    }
 }
 
 /// The context the server keeps free before a step compacts: a token count,
@@ -226,8 +196,6 @@ pub struct SessionInfo {
     pub subpath: Option<String>,
     #[serde(default)]
     pub metadata: Option<Value>,
-    #[serde(default)]
-    pub permissions: Option<Vec<PermissionRule>>,
     pub location: LocationRef,
     /// The session's directory no longer exists.
     #[serde(default)]
@@ -677,49 +645,6 @@ pub struct SkillAttachment {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PermissionRequest {
-    pub id: String,
-    #[serde(rename = "sessionID")]
-    pub session_id: String,
-    pub action: String,
-    #[serde(default)]
-    pub resources: Vec<String>,
-    #[serde(default)]
-    pub save: Vec<String>,
-    #[serde(default)]
-    pub metadata: Option<Value>,
-    #[serde(default)]
-    pub message: Option<String>,
-}
-
-/// The operator's answer to a permission request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PermissionReply {
-    Once,
-    Always,
-    Reject,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PermissionRule {
-    pub action: String,
-    pub resource: String,
-    pub effect: PermissionEffect,
-}
-
-/// What a permission rule does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PermissionEffect {
-    Allow,
-    Deny,
-    Ask,
-}
-
 /// A pending form question.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1018,8 +943,6 @@ pub struct AgentInfo {
     pub steps: Option<u32>,
     #[serde(default)]
     pub timeout: Option<u64>,
-    #[serde(default)]
-    pub permissions: Vec<PermissionRule>,
 }
 
 /// What a task's child session has spent so far.

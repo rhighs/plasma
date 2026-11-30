@@ -1,6 +1,0 @@
-{"id":"evt_perm_1","type":"permission.asked","created":1200.0,"data":{"id":"per_1","sessionID":"ses_1","action":"shell","resources":["cargo test"],"save":[],"message":"Run the test suite"}}
-{"id":"evt_perm_2","type":"permission.asked","created":1201.0,"data":{"id":"per_2","sessionID":"ses_1","action":"write","resources":["src/lib.rs"],"save":["src"]}}
-{"id":"evt_form_1","type":"form.created","created":1202.0,"data":{"form":{"id":"frm_1","sessionID":"ses_1","title":"Choose a target","fields":[{"key":"target","type":"string","required":true}]}}}
-{"id":"evt_form_2","type":"form.created","created":1203.0,"data":{"form":{"id":"frm_2","sessionID":"ses_1","title":"Confirm the branch","fields":[{"key":"branch","type":"string"}]}}}
-{"id":"evt_perm_replied","type":"permission.replied","created":1204.0,"data":{"sessionID":"ses_1","requestID":"per_1","reply":"once"}}
-{"id":"evt_form_replied","type":"form.replied","created":1205.0,"data":{"id":"frm_1","sessionID":"ses_1","answer":{"target":"linux"}}}

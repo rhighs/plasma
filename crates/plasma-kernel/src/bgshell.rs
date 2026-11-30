@@ -447,11 +447,6 @@ mod tests {
         let ctx = Ctx {
             root: dir.path().to_owned(),
             cwd: dir.path().to_owned(),
-            rules: plasma_tools::Rules::new(vec![plasma_tools::Rule::new(
-                "shell",
-                "*",
-                plasma_tools::Action::Allow,
-            )?]),
             cancel: CancellationToken::new(),
             ask: std::sync::Arc::new(|_| Box::pin(async { plasma_tools::Reply::Cancel })),
             out: None,

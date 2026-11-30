@@ -2,7 +2,7 @@ use std::path::Path;
 
 use plasma_provider::Tool;
 use plasma_store::local_memory::{self, LocalMemory, MAX_NOTE_BYTES};
-use plasma_tools::{Action, Ctx, Error, Output, Reply, Request};
+use plasma_tools::{Ctx, Error, Output, Reply, Request};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -90,11 +90,6 @@ pub(crate) async fn run(k: &Kernel, sid: &str, ctx: &Ctx, input: Value) -> Resul
     if !matches!(call, Call::List) && !local_memory::valid_id(subject) {
         return Err(Error::Args(local_memory::Error::InvalidId.to_string()));
     }
-    match ctx.rules.evaluate(NAME, subject) {
-        Some(Action::Deny) => return Err(Error::Denied("a permission rule denies memory".into())),
-        Some(Action::Ask) if !mutation => plasma_tools::permit(ctx, NAME, subject).await?,
-        _ => (),
-    }
     let root = prompt::checkout_root(&ctx.root)
         .ok_or_else(|| Error::Denied("checkout memory needs a Git checkout".into()))?;
     let check_scope = || {
@@ -161,8 +156,7 @@ pub(crate) async fn run(k: &Kernel, sid: &str, ctx: &Ctx, input: Value) -> Resul
 async fn approve(ctx: &Ctx, question: String, root: &Path) -> Result<(), Error> {
     let question = format!("{question} Checkout: {}", root.display());
     const APPROVE: &str = "Approve this change once";
-    // Only a blocking form answer counts. Rules, grants and permission hooks
-    // can resolve permission requests without the operator.
+    // Only a blocking form answer from the operator counts.
     let request = Request::Question(json!({
         "blocking": true,
         "questions": [{ "question": question, "options": ["Do not change memory", APPROVE] }],

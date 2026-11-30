@@ -117,7 +117,6 @@ impl Kernel {
             .find(|p| p.name == name)
             .ok_or_else(|| Error::Failed(format!("unknown provider `{name}`")))?;
         let mut path = target(&ctx.cwd, &call.path)?;
-        plasma_tools::permit(ctx, "write", &path.to_string_lossy()).await?;
         let key = plasma_provider::key(&self.inner.http, &provider, &self.inner.cfg.cred_dir)
             .await
             .map_err(|e| Error::Failed(e.to_string()))?;

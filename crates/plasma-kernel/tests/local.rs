@@ -7,8 +7,8 @@ use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
     Client, CommandRequest, Event, EventClient, FormAnswer, FormValue, InputIntent,
-    MessageListQuery, ModelRef, PermissionReply, PromptFile, PromptRequest, SessionCreateRequest,
-    SessionMessage, SessionUpdate, SkillSettingsPatch,
+    MessageListQuery, ModelRef, PromptFile, PromptRequest, SessionCreateRequest, SessionMessage,
+    SessionUpdate, SkillSettingsPatch,
 };
 use plasma_provider::{Auth, Effort, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
@@ -959,47 +959,6 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_project_grant_answered_locally_covers_new_sessions() -> Test {
-    let h = Harness::start(vec![
-        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
-        text(&["done"]),
-        tool("call_r", "read", json!({"path": "b.txt"})),
-        tool("call_2", "write", json!({"path": "b.txt", "content": "z"})),
-        text(&["done"]),
-    ])
-    .await?;
-    let mut ev = h.events().await?;
-    let first = h.session().await?;
-    let other = h.session().await?;
-    h.prompt(&first, "p1", "write").await?;
-    until(&mut ev, "permission.asked").await?;
-    let open = h.client.permissions(&first).await?;
-    assert_eq!(open.len(), 1);
-    let err = h
-        .client
-        .reply_permission(&other, &open[0].id, PermissionReply::Once, None)
-        .await
-        .err()
-        .ok_or("another session's path answered the request")?;
-    assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
-    h.client
-        .reply_permission_project(&first, &open[0].id)
-        .await?;
-    let seen = until(&mut ev, "session.execution.succeeded").await?;
-    assert!(types(&seen).contains(&"permission.replied"));
-    assert_eq!(std::fs::read_to_string(h.work.join("b.txt"))?, "x");
-    assert!(h.client.permissions(&first).await?.is_empty());
-
-    let second = h.session().await?;
-    h.prompt(&second, "p2", "write").await?;
-    let seen = until(&mut ev, "session.execution.succeeded").await?;
-    assert!(!types(&seen).contains(&"permission.asked"));
-    assert_eq!(std::fs::read_to_string(h.work.join("b.txt"))?, "z");
-    h.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_prompt_is_cancelled_and_interrupt_stops_the_turn() -> Test {
     let h = Harness::start(vec![hang("partial")]).await?;
     let mut ev = h.events().await?;
@@ -1079,7 +1038,7 @@ async fn parallel_tools(interrupt: bool) -> Test {
         Some("slow/m"),
         Default::default(),
         bodies,
-        |cfg| cfg.rules.set_yolo(true),
+        |_| {},
     )
     .await?;
     let mut ev = h.events().await?;
@@ -2161,33 +2120,6 @@ async fn compaction_at_is_saved_applied_and_validated() -> Test {
 }
 
 #[tokio::test]
-async fn permission_mode_is_saved_and_applied_globally() -> Test {
-    use plasma_protocol::PermissionMode;
-
-    let h = Harness::start(vec![]).await?;
-    let now = h.client.set_permission_mode(PermissionMode::Yolo).await?;
-    assert_eq!(now, PermissionMode::Yolo);
-    assert_eq!(h.kernel.permission_mode(), PermissionMode::Yolo);
-    let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
-    assert_eq!(file, "yolo = true\n");
-
-    let cfg = h.client.config(None).await?;
-    let mode = cfg.iter().find_map(|e| match e {
-        plasma_protocol::ConfigEntry::Document { info, .. } => info.permission_mode,
-        _ => None,
-    });
-    assert_eq!(mode, Some(PermissionMode::Yolo));
-
-    let ask = h.client.set_permission_mode(PermissionMode::Ask).await?;
-    assert_eq!(ask, PermissionMode::Ask);
-    assert_eq!(h.kernel.permission_mode(), PermissionMode::Ask);
-    let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
-    assert_eq!(file, "yolo = false\n");
-    h.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn shell_rejects_missing_ambiguous_and_invalid_commands() -> Test {
     let h = Harness::start(vec![]).await?;
     let sid = h.session().await?;
@@ -2648,7 +2580,7 @@ async fn held_tool_output_reaches_the_client_before_the_tool_ends() -> Test {
             ),
             text(&["done"]),
         ],
-        |cfg| cfg.rules.set_yolo(true),
+        |_| {},
     )
     .await?;
     let mut ev = h.events().await?;

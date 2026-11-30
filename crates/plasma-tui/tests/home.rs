@@ -119,17 +119,12 @@ fn busy() -> Result<AppState, Box<dyn Error>> {
             tasks,
         },
     );
-    state
-        .requests
-        .queue_permission(plasma_protocol::PermissionRequest {
-            id: "perm_1".into(),
-            session_id: "run_1".into(),
-            action: "bash".into(),
-            resources: vec!["ls".into()],
-            save: Vec::new(),
-            metadata: None,
-            message: None,
-        });
+    state.requests.queue_form(serde_json::from_value(json!({
+        "id": "frm_1",
+        "sessionID": "run_1",
+        "title": "Question",
+        "fields": [{ "type": "string", "key": "q0", "title": "Proceed?" }]
+    }))?);
     Ok(state)
 }
 

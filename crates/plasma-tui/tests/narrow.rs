@@ -530,52 +530,11 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
 }
 
 #[test]
-fn permission_and_multitab_form_stay_actionable_at_short_heights_and_narrow_widths() -> Test {
+fn multitab_form_stays_actionable_at_short_heights_and_narrow_widths() -> Test {
     for color in COLORS {
         for glyph in GLYPHS {
             let theme = Theme::new(color, glyph);
             let scope = ["ses_1".to_string()];
-
-            // Long wrapped shell command in a permission request across short heights 2..=6.
-            let mut requests = plasma_tui_core::Requests::default();
-            requests.queue_permission(fixture::permission(
-                "per_long",
-                "shell",
-                "cargo test --workspace --all-targets -- --nocapture && git status --short --branch && echo done_tail",
-            ));
-            for width in [28u16, 32, 36] {
-                for rows in 2usize..=6 {
-                    let zone = overlays::request_zone_in(&requests, &scope, width, rows, theme);
-                    let rendered = lines_text(&zone);
-                    assert!(zone.len() <= rows, "w={width} r={rows}:\n{rendered}");
-                    for line in &zone {
-                        assert!(
-                            measured(line) <= usize::from(width),
-                            "w={width} r={rows}: {:?}",
-                            line_text(line)
-                        );
-                    }
-                    assert!(
-                        rendered.contains("shell"),
-                        "w={width} r={rows} lost header:\n{rendered}"
-                    );
-                    if rows >= 4 {
-                        assert!(
-                            rendered.contains("1 allow once")
-                                && rendered.contains("2 allow always")
-                                && rendered.contains("3 reject"),
-                            "w={width} r={rows} hid permission choices:\n{rendered}"
-                        );
-                    } else {
-                        assert!(
-                            rendered.contains("1 once")
-                                && rendered.contains("2 always")
-                                && rendered.contains("3 reject"),
-                            "w={width} r={rows} hid compact choices:\n{rendered}"
-                        );
-                    }
-                }
-            }
 
             // Multi-tab form focused on the last tab keeps active tab & enter/esc hints at 28-36 cols.
             let mut form_reqs = plasma_tui_core::Requests::default();

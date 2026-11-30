@@ -15,7 +15,7 @@ Phone terminals commonly sit at 32 to 60 columns wide and shrink to 10 to 18 row
 
 - Below 60 columns, the status bar drops secondary telemetry first (disk, RAM, CPU, tokens, cost, path) and keeps the model, context usage, active goal, and agent/waiting indicators.
 - Active turn strips truncate long activity labels before the elapsed clock and interrupt hint so controls stay legible.
-- Overlays, `/settings`, `/help`, permission requests, and multi-field forms reflow columns, keep `enter` and `esc` hints visible, wrap long commands, and pin action rows on short screens.
+- Overlays, `/settings`, `/help`, and multi-field forms reflow columns, keep `enter` and `esc` hints visible, wrap long lines, and pin action rows on short screens.
 - Completion popups for `/` and `@` clamp above the composer border so they stay clear of the prompt, and the top plasma orb scales down for narrow or short viewports.
 - Run with `--inline` (or `/mode inline`) if you prefer Termux's native touch scrollback and text selection over fullscreen scrolling.
 

@@ -24,11 +24,6 @@ impl Flavor {
         }
     }
 
-    /// Whether commands follow Windows quoting and path rules.
-    pub fn windows(self) -> bool {
-        self != Self::Sh
-    }
-
     /// The arguments that make the shell run `command` and exit.
     pub fn args(self, command: &str) -> Vec<String> {
         match self {

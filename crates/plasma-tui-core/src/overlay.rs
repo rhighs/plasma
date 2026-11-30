@@ -832,7 +832,6 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
     (Some("session.page.down"), "pagedown", "scroll down"),
     (None, "tab", "next field"),
     (None, "space · left · right", "toggle or step option"),
-    (None, "1/a · 2/s · 3/d/esc", "allow once · always · reject"),
     (None, "esc", "dismiss popup, dialog or child"),
 ];
 
@@ -1069,12 +1068,6 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
         })
         .collect();
     rows.extend(skill_rows_for_settings(state));
-    rows.push(header("permissions"));
-    rows.push(
-        Row::new("permissions:mode", "permission mode")
-            .detail(state.location.config.permission_mode.as_str())
-            .state(RowState::Ready),
-    );
     rows.push(header("compaction"));
     let at = state.location.config.compaction.and_then(|c| c.at);
     rows.push(

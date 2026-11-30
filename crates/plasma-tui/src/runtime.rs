@@ -170,7 +170,7 @@ fn dialog_chrome(rows: usize, filter: bool, footer: bool) -> (usize, usize) {
     (head * (1 + gap), tail * (1 + gap))
 }
 
-/// What the composer box holds: a pending permission or form in the active
+/// What the composer box holds: a pending form in the active session's scope
 /// session's scope takes the draft's place, so the question sits where the
 /// answer is typed. The rows are wrapped to the box's inner width.
 pub fn composer_contents(
@@ -203,7 +203,6 @@ fn composer_contents_focused(
 pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     let active = state.active_session();
     let scope = state.request_scope();
-    let permission = state.requests.permission_in(&scope).is_some();
     let form = state.requests.form_in(&scope).is_some();
     // An overlay can cover the request zone, so it keeps the keys: a filter
     // typed there must never answer a request the operator cannot see. The
@@ -212,11 +211,10 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     KeyContext {
         // A request drawn in the draft's place owns the keys; the popup of the
         // hidden draft waits until it is answered.
-        popup: popup && !permission && !form,
+        popup: popup && !form,
         slash_popup: false,
         overlay,
         sideways: state.overlays.top() == Some(Overlay::Settings),
-        permission: permission && !overlay,
         form: form && !overlay,
         guard: false,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
@@ -233,21 +231,17 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     }
 }
 
-/// The request that owns the keys: the head permission, else the head form, of
-/// the active scope, and none while an overlay covers the request zone.
+/// The request that owns the keys: the head form of the active scope, and none
+/// while an overlay covers the request zone.
 pub fn request_head(state: &AppState) -> Option<String> {
-    if state.requests.permissions().is_empty() && state.requests.forms().is_empty() {
+    if state.requests.forms().is_empty() {
         return None;
     }
     if !state.overlays.is_empty() {
         return None;
     }
     let scope = state.request_scope();
-    state
-        .requests
-        .permission_in(&scope)
-        .map(|request| request.id.clone())
-        .or_else(|| state.requests.form_in(&scope).map(|form| form.id.clone()))
+    state.requests.form_in(&scope).map(|form| form.id.clone())
 }
 
 /// Keeps keys typed ahead of a request from answering it. A key typed
@@ -1212,9 +1206,6 @@ impl Runtime {
             return;
         }
         let context = self.context();
-        if context.permission {
-            return;
-        }
         if context.form {
             if let Some(form) = self.form_id() {
                 for value in text.chars().filter(|value| *value != '\n') {
@@ -1548,15 +1539,6 @@ impl Runtime {
                 }
                 self.dirty = true;
             }
-            Action::RequestAllowOnce => {
-                self.answer_permission(plasma_protocol::PermissionReply::Once)
-            }
-            Action::RequestAllowAlways => {
-                self.answer_permission(plasma_protocol::PermissionReply::Always)
-            }
-            Action::RequestReject => {
-                self.answer_permission(plasma_protocol::PermissionReply::Reject)
-            }
             Action::FormNext => self.focus_form(1),
             Action::FormPrevious => self.focus_form(-1),
             // Enter answers the focused question and moves to the next one;
@@ -1858,19 +1840,6 @@ impl Runtime {
         }
         if self.form_id().is_some() {
             self.focus_form(delta);
-            return;
-        }
-        if self
-            .state
-            .requests
-            .permission_in(&self.state.request_scope())
-            .is_some()
-        {
-            let total = self.request_rows();
-            self.send(Msg::ScrollRequests {
-                delta,
-                total_rows: total,
-            });
         }
     }
 
@@ -1981,16 +1950,6 @@ impl Runtime {
         }
     }
 
-    fn request_rows(&self) -> usize {
-        overlays::request_zone(
-            &self.state.requests,
-            &self.state.request_scope(),
-            self.last_width.saturating_sub(layout::COMPOSER_INSET),
-            self.theme,
-        )
-        .len()
-    }
-
     fn form_id(&self) -> Option<String> {
         self.state
             .requests
@@ -2003,22 +1962,6 @@ impl Runtime {
             self.state.requests.focus_form(&form_id, delta);
         }
         self.dirty = true;
-    }
-
-    fn answer_permission(&mut self, decision: plasma_protocol::PermissionReply) {
-        let Some(request_id) = self
-            .state
-            .requests
-            .permission_in(&self.state.request_scope())
-            .map(|request| request.id.clone())
-        else {
-            return;
-        };
-        self.send(Msg::ReplyPermission {
-            request_id,
-            decision,
-        });
-        self.state.requests.reset_scroll();
     }
 
     fn push(&mut self, overlay: Overlay) {
@@ -2983,8 +2926,7 @@ impl Runtime {
             self.theme,
         );
         let scope = self.state.request_scope();
-        let requested = self.state.requests.permission_in(&scope).is_some()
-            || self.state.requests.form_in(&scope).is_some();
+        let requested = self.state.requests.form_in(&scope).is_some();
         let pending = self.state.pending_prompts();
         let pending_rows = u16::try_from(pending.len()).unwrap_or(3).min(3);
         let rows = dialog_height(width, height, live.is_some(), agents.len(), pending_rows);
@@ -3453,11 +3395,8 @@ pub fn holds_commits(state: &AppState, emitted: Option<&str>) -> bool {
 }
 
 fn pending(state: &AppState) -> u32 {
-    u32::try_from(
-        state.requests.permissions().len() + state.requests.forms().len()
-            - state.requests.posted().count(),
-    )
-    .unwrap_or(u32::MAX)
+    u32::try_from(state.requests.forms().len() - state.requests.posted().count())
+        .unwrap_or(u32::MAX)
 }
 
 /// Clears `k`'s rerun mark and reports whether it was set; drops `k` when not.

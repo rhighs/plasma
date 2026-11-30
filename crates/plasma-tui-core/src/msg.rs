@@ -11,8 +11,8 @@ use crate::overlay::Overlay;
 use crate::settings::Settings;
 use plasma_protocol::{
     AgentInfo, CommandInfo, ConfigEntry, Event, FileEntry, FormAnswer, FormInfo, InboxUser,
-    IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
-    PermissionRequest, SessionInfo, SessionMessage, SkillInfo, TaskInfo,
+    IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, SessionInfo, SessionMessage,
+    SkillInfo, TaskInfo,
 };
 use serde_json::Value;
 
@@ -108,12 +108,6 @@ pub enum Msg {
     ReleaseTranscript {
         session_id: String,
     },
-    /// A permission list response.
-    PermissionsLoaded {
-        generation: u64,
-        session_id: String,
-        requests: Vec<PermissionRequest>,
-    },
     /// A form list response.
     FormsLoaded {
         generation: u64,
@@ -121,11 +115,10 @@ pub enum Msg {
         forms: Vec<FormInfo>,
     },
     QuestionsLoaded(Vec<FormInfo>),
-    /// A permission or form read failed without a snapshot.
+    /// A form read failed without a snapshot.
     QueueReadFailed {
         generation: u64,
         session_id: String,
-        forms: bool,
     },
     /// A task list response.
     TasksLoaded {
@@ -165,11 +158,6 @@ pub enum Msg {
         error: String,
     },
 
-    /// Answer one permission with an explicit decision.
-    ReplyPermission {
-        request_id: String,
-        decision: PermissionReply,
-    },
     /// Validate and answer the first pending form of this session.
     ReplyForm {
         form_id: String,
@@ -209,10 +197,6 @@ pub enum Msg {
     /// Switch the transcript to another session.
     SelectSession {
         session_id: String,
-    },
-    /// Remove one answered permission from the request queue.
-    ResolvePermission {
-        request_id: String,
     },
     /// Remove one answered or cancelled form from the request queue.
     ResolveForm {
@@ -272,8 +256,6 @@ pub enum Msg {
     },
     /// `[compaction] at` as the kernel now runs it.
     CompactionAtSaved(u8),
-    /// Global permission mode (`yolo` or `ask`) as the kernel now runs it.
-    PermissionModeSaved(plasma_protocol::PermissionMode),
     /// An `integration.list` response.
     IntegrationsLoaded(Vec<IntegrationInfo>),
     /// `session.update` succeeded; reread the session.
@@ -362,10 +344,6 @@ pub enum Effect {
     FetchActive {
         generation: u64,
     },
-    FetchPermissions {
-        generation: u64,
-        session_id: String,
-    },
     FetchForms {
         generation: u64,
         session_id: String,
@@ -412,11 +390,6 @@ pub enum Effect {
     },
     FetchModelSelection,
     SelectModel(plasma_protocol::ModelSelectionUpdate),
-    ReplyPermission {
-        session_id: String,
-        request_id: String,
-        decision: PermissionReply,
-    },
     ReplyForm {
         session_id: String,
         form_id: String,
@@ -455,7 +428,6 @@ pub enum Effect {
     FetchSkillSettings,
     SetSkillSettings(plasma_protocol::SkillSettingsPatch),
     SetCompactionAt(u8),
-    SetPermissionMode(plasma_protocol::PermissionMode),
     FetchMcp,
     FetchMcpConfig {
         name: String,

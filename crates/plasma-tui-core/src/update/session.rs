@@ -2,15 +2,15 @@
 
 use super::composer::{history_messages, retry_prompt};
 use super::overlay::settle;
-use crate::app::{AnswerKind, AppState, Notice, StopAsk};
+use crate::app::{AppState, Notice, StopAsk};
 use crate::msg::Effect;
 use crate::overlay::Overlay;
 use crate::session::SessionStatus;
 use crate::slash::{tell, warn};
 use crate::transcript::{MESSAGE_WINDOW, PAGE_SIZE};
 use plasma_protocol::{
-    FileEntry, FormInfo, ModelRef, ModelSelection, PermissionReply, PermissionRequest, SessionInfo,
-    SessionMessage, TaskInfo, TaskStatus,
+    FileEntry, FormInfo, ModelRef, ModelSelection, SessionInfo, SessionMessage, TaskInfo,
+    TaskStatus,
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -126,30 +126,6 @@ pub(super) fn load_older(state: &mut AppState) -> Vec<Effect> {
     }]
 }
 
-pub(super) fn permissions_loaded(
-    state: &mut AppState,
-    session_id: String,
-    requests: Vec<PermissionRequest>,
-    generation: u64,
-) -> Vec<Effect> {
-    finish_queue_read(
-        &mut state.requests.pending_permissions,
-        &session_id,
-        generation,
-    );
-    if generation != state.requests.generation() {
-        if !state.request_scope().contains(&session_id) {
-            return Vec::new();
-        }
-        return vec![Effect::FetchPermissions {
-            session_id,
-            generation: state.requests.generation(),
-        }];
-    }
-    state.requests.replace_permissions(&session_id, requests);
-    Vec::new()
-}
-
 pub(super) fn forms_loaded(
     state: &mut AppState,
     session_id: String,
@@ -174,14 +150,8 @@ pub(super) fn queue_read_failed(
     state: &mut AppState,
     session_id: &str,
     generation: u64,
-    forms: bool,
 ) -> Vec<Effect> {
-    let pending = if forms {
-        &mut state.requests.pending_forms
-    } else {
-        &mut state.requests.pending_permissions
-    };
-    finish_queue_read(pending, session_id, generation);
+    finish_queue_read(&mut state.requests.pending_forms, session_id, generation);
     Vec::new()
 }
 
@@ -332,10 +302,6 @@ pub(super) fn action_failed(
     // A reply that never reached the server leaves the request pending
     // there; refetch so the queue shows the truth instead of a guess.
     vec![
-        Effect::FetchPermissions {
-            generation: state.requests.generation(),
-            session_id: session_id.clone(),
-        },
         Effect::FetchForms {
             session_id,
             generation: state.requests.generation(),
@@ -411,42 +377,6 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
         return Vec::new();
     }
     refetch_active(state)
-}
-
-pub(super) fn reply_permission(
-    state: &mut AppState,
-    request_id: &str,
-    decision: PermissionReply,
-) -> Vec<Effect> {
-    let Some(request) = state.requests.resolve_permission(request_id) else {
-        return Vec::new();
-    };
-    state.requests.reset_scroll();
-    if state.active_session.as_deref() == Some(request.session_id.as_str()) {
-        let now = state.connection.now();
-        let record = permission_record(&request, AnswerKind::from(decision));
-        state
-            .transcript
-            .append_notice(&request.session_id, now, &record);
-    }
-    vec![Effect::ReplyPermission {
-        session_id: request.session_id,
-        request_id: request.id,
-        decision,
-    }]
-}
-
-fn permission_record(request: &PermissionRequest, answer: AnswerKind) -> String {
-    let resources = request
-        .resources
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" ");
-    if resources.is_empty() {
-        return format!("{} {}", answer.verb(), request.action);
-    }
-    format!("{} {} {}", answer.verb(), request.action, resources)
 }
 
 /// A request from a session this client has not read yet: read it, so its
@@ -589,10 +519,6 @@ pub(super) fn refetch_held_queues(state: &AppState) -> Vec<Effect> {
         if Some(session_id) == active {
             continue;
         }
-        effects.push(Effect::FetchPermissions {
-            generation: state.requests.generation(),
-            session_id: session_id.to_string(),
-        });
         effects.push(Effect::FetchForms {
             session_id: session_id.to_string(),
             generation: state.requests.generation(),
@@ -722,10 +648,6 @@ pub(super) fn refetch_active(state: &mut AppState) -> Vec<Effect> {
             session_id: session_id.clone(),
         },
         messages,
-        Effect::FetchPermissions {
-            generation: state.requests.generation(),
-            session_id: session_id.clone(),
-        },
         Effect::FetchForms {
             generation: state.requests.generation(),
             session_id: session_id.clone(),
@@ -760,10 +682,6 @@ pub(super) fn fetch_task_requests(
             && (refreshed_parent == Some(task.parent_id.as_str()) || !before_scope.contains(id))
             && seen.insert(id)
         {
-            effects.push(Effect::FetchPermissions {
-                session_id: id.clone(),
-                generation,
-            });
             effects.push(Effect::FetchForms {
                 session_id: id.clone(),
                 generation,

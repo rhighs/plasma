@@ -199,21 +199,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 }
             }
         }
-        Effect::FetchPermissions {
-            session_id,
-            generation,
-        } => match client.permissions(&session_id).await {
-            Ok(requests) => Msg::PermissionsLoaded {
-                session_id,
-                requests,
-                generation,
-            },
-            Err(_) => Msg::QueueReadFailed {
-                session_id,
-                generation,
-                forms: false,
-            },
-        },
         Effect::FetchForms {
             session_id,
             generation,
@@ -226,7 +211,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             Err(_) => Msg::QueueReadFailed {
                 session_id,
                 generation,
-                forms: true,
             },
         },
         Effect::FetchTasks { session_id } => client.tasks(&session_id).await.map_or_else(
@@ -331,17 +315,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .map_err(|e| e.to_string()),
             session_id: update.session_id,
         },
-        Effect::ReplyPermission {
-            session_id,
-            request_id,
-            decision,
-        } => match client
-            .reply_permission(&session_id, &request_id, decision, None)
-            .await
-        {
-            Ok(()) => Msg::ActionCompleted,
-            Err(error) => failed_in(session_id, error.to_string()),
-        },
         Effect::ReplyForm {
             session_id,
             form_id,
@@ -417,10 +390,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| failed(error.to_string()),
             |s| Msg::CompactionAtSaved(s.at),
         ),
-        Effect::SetPermissionMode(mode) => client
-            .set_permission_mode(mode)
-            .await
-            .map_or_else(|error| failed(error.to_string()), Msg::PermissionModeSaved),
         Effect::FetchIntegrations => client.integrations(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Integrations, error),
             Msg::IntegrationsLoaded,
@@ -707,7 +676,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchMessages { .. }
             | Effect::FetchActive { .. }
             | Effect::FindFiles { .. }
-            | Effect::FetchPermissions { .. }
             | Effect::FetchForms { .. }
             | Effect::FetchQuestions
             | Effect::FetchTasks { .. }

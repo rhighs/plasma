@@ -166,20 +166,6 @@ pub fn session_info(
     }))?)
 }
 
-pub fn permission(
-    id: &str,
-    session_id: &str,
-    action: &str,
-    resources: &[&str],
-) -> Result<plasma_protocol::PermissionRequest, Box<dyn Error>> {
-    Ok(serde_json::from_value(json!({
-        "id": id,
-        "sessionID": session_id,
-        "action": action,
-        "resources": resources
-    }))?)
-}
-
 pub fn form(
     id: &str,
     session_id: &str,

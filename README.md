@@ -90,7 +90,7 @@ plasma trust
 plasma config
 ```
 
-YOLO mode is enabled by default (`--ask` or `plasma config set yolo false` switches to interactive prompts). See [settings](docs/settings.md) for permission patterns, prompt files, skills, providers, and MCP servers.
+Plasma runs tool calls automatically without permission prompts; explicit deny rules and tool safety checks still apply. See [settings](docs/settings.md) for rule patterns, prompt files, skills, providers, and MCP servers.
 
 ## Documentation
 

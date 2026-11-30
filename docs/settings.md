@@ -28,59 +28,27 @@ max_concurrent = 16                     # max concurrent subagents across sessio
 
 [update]
 channel = "stable"                      # release track for `plasma update`: "stable" or "dev"
-
-[[rule]]
-tool = "shell"
-pattern = "cargo test*"
-action = "allow"                        # allow, ask, or deny
-
-[[rule]]
-tool = "write"
-pattern = "secrets/**"
-action = "deny"
 ```
 
-Unknown keys fail fast with a parse error naming the file.
+Unknown keys fail fast with a parse error naming the file. Legacy `yolo` and `[[rule]]` keys in `config.toml` are ignored cleanly.
 
 `effort` sets the default reasoning level across model calls. Levels are model-specific labels (see [Providers](#providers)): if a configured label exceeds what a model supports, Plasma clamps down to the closest lower level; models without reasoning levels ignore it. Running `/effort` in the TUI overrides effort for the current session (`<provider>/<model>#<effort>`).
 
-### Permission rules
+### Tool execution
 
-Rule precedence is `deny > ask > allow`. By default, `read` is allowed, all other tools ask, and paths outside the project root always ask. Global rules load at startup; project rules and project trust re-evaluate dynamically per session directory without needing a restart.
-
-Choosing "Allow always" in a permission prompt records an exact grant (`tool` + subject, such as one command or path) in `~/.local/share/plasma/store/` rather than modifying `config.toml`. Subagents inherit session grants from their ancestors; uncovered calls ask in the active UI.
-
-#### Shell command matching
-
-A `deny` or `ask` rule targeting `shell` checks individual subcommands in addition to the full line. Plasma splits on `;`, `&`, `|`, newlines, parentheses, and backticks:
-
-- Command substitutions `$(...)` are inspected.
-- Redirect operators `2>&1` and `&>` do not trigger splits.
-- Lines scan twice (plain and quote-aware) so quoted separators like `FOO="a&b" git push` cannot disguise commands; the stricter outcome wins.
-
-Each segment matches both verbatim and after stripping leading `VAR=value` assignments, redirects (`>log`, `2>&1`), and shell keywords (`then`, `{`). After command wrappers (`sudo`, `doas`, `env`, `time`, `command`, `exec`, `builtin`, `nohup`, `timeout`, `nice`, `ionice`, `setsid`, `stdbuf`, `xargs`, `watch`, `find ... -exec`), each of the next 8 tokens (32 after `find`) is tested as a command start so patterns like `git push*` catch `sudo -u root git push`, `timeout 5 git push`, and `env FOO=1 git push`. Nested shell strings (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `eval`, `su -c`, `watch`) unquote and scan recursively up to 4 levels deep. Executable paths, quotes, backslash escapes (`/usr/bin/git`, `\git`, `'git'`, `g\it`), line continuations, and repeated spaces normalize before matching.
-
-Because deny beats ask, `deny shell "git push*"` blocks all of these forms even in YOLO mode, and `ask shell "git push*"` triggers an ask even alongside `allow shell *`. Oversized lines (over 1 MiB, more than 64 skipped prefix words, nesting deeper than 4 levels, or exceeding the scan budget) fall back to the strictest `shell` rule configured.
-
-Matching is a textual guardrail rather than a kernel sandbox:
-
-- False positives can occur when separators appear inside quoted strings (`echo "ok; git push"`) or wrapper arguments (`timeout 5 echo git push`), though plain text after `echo`, `grep`, or `git commit -m` does not trigger.
-- It does not inspect piped scripts (`echo git push | sh`), shell scripts/aliases, runtime variable expansion, `ssh host cmd`, quoted subcommands (`git "push"`), or intervening flags (`git -C dir push` requires a pattern like `git * push*`).
-- Patterns without a trailing `*` do not match extra arguments or redirects.
-- `allow` rules match the full command string only; any `allow` narrower than `*` asks on chained commands.
-- Commands you type yourself in shell mode (`!` or `&`) run directly under your own authority and bypass all tool rules, including deny rules.
+Plasma has no tool permission system: built-in file, search, shell, web, and MCP tools execute directly without interactive approval prompts. Read-before-edit guards, atomic writes, and explicit interactive agent questions (including checkout memory confirmations) still apply.
 
 ### Checkout memory
 
-On Unix, the model can list and read saved notes tied to the current Git checkout (each turn gets a bounded index of note IDs without loading full note contents). Linked worktrees keep separate note stores. Adding or deleting notes requires your confirmation in the TUI even under `--yolo`. `plasma run` and `plasma ask` can read notes and cannot modify them. Plasma never saves notes automatically.
+On Unix, the model can list and read saved notes tied to the current Git checkout (each turn gets a bounded index of note IDs without loading full note contents). Linked worktrees keep separate note stores. Adding or deleting notes always requires your confirmation in the TUI. `plasma run` and `plasma ask` can read notes and cannot modify them. Plasma never saves notes automatically.
 
 Disable checkout memory globally with `memory = false` in `~/.plasma/config.toml` or for one launch with `--private` (session history remains unaffected). Deleting a note does not scrub earlier occurrences from saved transcripts or backups.
 
 ### Web tools
 
-`web_fetch` is built in and asks once per host (rules match `tool = "web_fetch"` against the hostname, e.g. `pattern = "docs.rs"`). Requests send `Accept: text/markdown`, convert HTML to Markdown, cap output at `max_chars` (default 20,000), and wrap replies as untrusted content. `selector`, `grep` (case-insensitive regex with 2 lines of context), and `offset` slice large pages, cached for 15 minutes. `github.com` blob, issue, PR, and repo URLs fetch via `raw.githubusercontent.com` and the GitHub API (using `GITHUB_TOKEN` when present). Loopback, private, link-local, and cloud-metadata IPs are rejected after DNS resolution on every hop (up to 10 redirects, 5 MB max download).
+`web_fetch` is built in. Requests send `Accept: text/markdown`, convert HTML to Markdown, cap output at `max_chars` (default 20,000), and wrap replies as untrusted content. `selector`, `grep` (case-insensitive regex with 2 lines of context), and `offset` slice large pages, cached for 15 minutes. `github.com` blob, issue, PR, and repo URLs fetch via `raw.githubusercontent.com` and the GitHub API (using `GITHUB_TOKEN` when present). Loopback, private, link-local, and cloud-metadata IPs are rejected after DNS resolution on every hop (up to 10 redirects, 5 MB max download).
 
-`web_search` works out of the box through Exa's keyless hosted endpoint (`mcp.exa.ai`, free rate limit). Search queries go to that service (never page contents, and `web_fetch` never calls it). Calls run without prompting, return 5 results by default (max 10) with title, URL, and snippet, and never crawl pages. Export `EXA_API_KEY` for higher rate limits (`x-api-key` header, never logged), switch backends, set `provider = "none"` to disable the tool, or gate it with `[[rule]]` (`tool = "web_search"`, `pattern = "exa"`).
+`web_search` works out of the box through Exa's keyless hosted endpoint (`mcp.exa.ai`, free rate limit). Search queries go to that service (never page contents, and `web_fetch` never calls it). Calls return 5 results by default (max 10) with title, URL, and snippet, and never crawl pages. Export `EXA_API_KEY` for higher rate limits (`x-api-key` header, never logged), switch backends, or set `provider = "none"` to disable the tool.
 
 ```toml
 [web]
@@ -109,21 +77,15 @@ url = "http://localhost:8080" # required for searxng; optional endpoint override
 
 Channel priority: `--channel` flag, then `[update] channel` in `~/.plasma/config.toml` (also editable via `plasma config set update.channel dev`), then the active binary's build type (`-dev.` builds track `dev`, tagged builds track `stable`). Project configs cannot set `[update]`. Downloads verify SHA-256 against `checksums.txt`, codesign on macOS, and swap atomically into `$PLASMA_INSTALL_DIR/plasma` (default `~/.local/share/plasma/bin/plasma`) with a symlink at `$PLASMA_BIN_DIR/plasma` (default `~/.local/bin/plasma`). Pass `--source <repo-dir>` to build and swap atomically from a clean local git clone.
 
-## Permission mode (YOLO default)
-
-YOLO mode defaults to enabled (`yolo = true`), auto-approving permission asks including out-of-project paths and `ask` rules while still enforcing `deny` rules, safety guards, and interactive agent questions.
-
-Toggle globally anytime via `/settings` (`permission mode: yolo | ask`) or `plasma config set yolo false|true`. Changes write `yolo` to `~/.plasma/config.toml` and take effect immediately without restarting. Project `.plasma/config.toml` files cannot set `yolo`. Override for one launch with `--ask` or `--yolo`.
-
 ## Project layers: `.plasma/`
 
 Every `.plasma/` folder from `~/.plasma` down to your working directory stacks outermost first (`~/.plasma`, `~/code/.plasma`, `~/code/app/.plasma`). Run `plasma init` to generate a commented template `.plasma/config.toml` (run it in `~` for your global config). The project root is the innermost directory below `~` containing `.plasma/`, or else your working directory. Any `.plasma/` owned by another OS user (such as `/tmp/.plasma`) is skipped.
 
-Because cloned repositories may ship `.plasma/`, allow rules and `[mcp.<name>]` entries load only from `~/.plasma` and explicitly trusted directories; `deny` and `ask` rules always apply. Run `plasma trust` to record the project root in `~/.plasma/trusted` (`plasma trust --list` prints trusted paths).
+Because cloned repositories may ship `.plasma/`, `[mcp.<name>]` and `[web]` entries load only from `~/.plasma` and explicitly trusted directories so untrusted repos cannot spawn commands or open private networks on startup. Run `plasma trust` to record the project root in `~/.plasma/trusted` (`plasma trust --list` prints trusted paths).
 
 | File in layer | Merging behavior |
 | --- | --- |
-| `config.toml` | `model` and `effort`: innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: all layers combine. `[mcp.<name>]`: trusted inner tables override outer tables with the same name; untrusted entries stay visible and cannot disable or shadow trusted servers. |
+| `config.toml` | `model` and `effort`: innermost wins (`PLASMA_MODEL` beats all). `[mcp.<name>]`: trusted inner tables override outer tables with the same name; untrusted entries stay visible and cannot disable or shadow trusted servers. |
 | `SYSTEM.md` | Replaces the built-in system prompt; innermost wins. |
 | `APPEND.md` | Appends to the system prompt from every layer, outermost first. |
 | `agents/*.md` | Custom agent types; inner files replace outer ones with the same name. |
@@ -132,7 +94,7 @@ Because cloned repositories may ship `.plasma/`, allow rules and `[mcp.<name>]` 
 
 The prompt begins with the innermost `SYSTEM.md` (or built-in prompt) plus environment context. On Unix, Plasma then loads `~/.plasma/AGENTS.md` followed by each `AGENTS.md` from the canonical Git checkout root down to the session directory, outermost first (linked worktrees use their own root; outside Git, only project root and session directory are checked). Windows skips direct `AGENTS.md` loading because scoped directory opens are unavailable. Layer `APPEND.md` files load afterward, outermost first.
 
-Each canonical `AGENTS.md` loads at most once, symlink targets must stay within their respective scope, and files share a 16 KiB UTF-8 budget (files exceeding remaining budget are skipped whole rather than truncated). `AGENTS.md` never alters trust or permissions. Prompt files reload on every turn.
+Each canonical `AGENTS.md` loads at most once, symlink targets must stay within their respective scope, and files share a 16 KiB UTF-8 budget (files exceeding remaining budget are skipped whole rather than truncated). `AGENTS.md` never alters project trust. Prompt files reload on every turn.
 
 Inspect active layers and prompt contents with `plasma config` and `plasma config --prompt`.
 
@@ -151,11 +113,6 @@ cwd = "."                                      # default: plasma launch director
 tools = ["read_text_file", "list_directory"]   # optional allowlist
 timeout_s = 60                                 # per-call timeout in seconds (default 60)
 enabled = true                                 # false disables an outer layer's server
-
-[[rule]]
-tool = "mcp"
-pattern = "mcp__github__*"
-action = "allow"
 ```
 
 Every server defines either `command` or `url`. Server names cannot include `__` or end with `_` (single internal underscores are fine) so `mcp__<server>__<tool>` names stay unambiguous.
@@ -250,18 +207,17 @@ Invoke a skill with `/name args` at the start of a message (case-insensitive). F
 | `arguments` | Positional argument names (list or whitespace string). |
 | `disable-model-invocation` | `true` hides the skill from the model and the `skill` tool. |
 | `user-invocable` | `false` hides from `/` completion while keeping it loadable by the model. |
-| `allowed-tools` | Temporarily pre-approves matching calls (`Bash(git add *)`, `Read`) for the turn, including `uses` dependencies. |
 | `model`, `effort` | Overrides model (`<provider>/<model>`) and reasoning effort for the turn. |
 | `uses` | Plasma-only: expands dependency skills first. |
 
-Booleans accept `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`. Unrecognized fields (`disallowed-tools`, `context`, `hooks`, `paths`, `shell`, `metadata`, `license`, `compatibility`) are ignored cleanly.
+Booleans accept `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`. Unrecognized fields (`allowed-tools`, `disallowed-tools`, `context`, `hooks`, `paths`, `shell`, `metadata`, `license`, `compatibility`) are ignored cleanly.
 
 Template expansion runs in a single pass on the raw file so user arguments never inject placeholders or commands:
 
 - `$ARGUMENTS` (full text), `$ARGUMENTS[N]` / `$N` (0-indexed shell-split words), and named entries from `arguments` (`\$1` escapes literally). If no placeholder consumes arguments, `ARGUMENTS: <text>` appends at the end.
 - `${CLAUDE_SKILL_DIR}` / `${PLASMA_SKILL_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_PROJECT_DIR}`, and `${CLAUDE_PLUGIN_ROOT}` (plugins).
 - `@./file` inlines local files inside the skill directory; `@other-skill` inlines another skill.
-- `` !`cmd` `` and fenced ```` ```! ```` blocks run in the session directory (merged stderr, 2-minute timeout) and substitute stdout. Arguments are shell-quoted for their context; commands with unparseable quoting, `#`, `$'...'`, `$(...)`, backticks, heredocs, `${...}`, or secondary parsers (`eval`, `sh -c`, `ssh`) restrict arguments to plain safe characters (`[A-Za-z0-9_.:/@%+=,-~]`). Exit `1` counts as success for `grep`, `find`, `diff`, and `git diff`. Inline commands obey permission rules non-interactively (any command requiring an interactive ask fails the skill load).
+- `` !`cmd` `` and fenced ```` ```! ```` blocks run non-interactively in the session directory (merged stderr, 2-minute timeout) and substitute stdout. Arguments are shell-quoted for their context; commands with unparseable quoting, `#`, `$'...'`, `$(...)`, backticks, heredocs, `${...}`, or secondary parsers (`eval`, `sh -c`, `ssh`) restrict arguments to plain safe characters (`[A-Za-z0-9_.:/@%+=,-~]`). Exit `1` counts as success for `grep`, `find`, `diff`, and `git diff`.
 
 ```toml
 [skills]

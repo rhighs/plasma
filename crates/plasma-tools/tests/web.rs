@@ -3,9 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plasma_tools::{
-    Ask, Ctx, Error, Provider, Reply, Request, Rules, Search, Web, all, all_with, run,
-};
+use plasma_tools::{Ask, Ctx, Error, Provider, Reply, Request, Search, Web, all, all_with, run};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -120,11 +118,10 @@ fn answer(reply: Reply) -> (Ask, Log) {
     (ask, log)
 }
 
-fn ctx(web: Web, rules: Rules, ask: Ask) -> Ctx {
+fn ctx(web: Web, ask: Ask) -> Ctx {
     Ctx {
         root: std::env::temp_dir(),
         cwd: std::env::temp_dir(),
-        rules,
         cancel: CancellationToken::new(),
         ask,
         out: None,
@@ -134,8 +131,8 @@ fn ctx(web: Web, rules: Rules, ask: Ask) -> Ctx {
 }
 
 fn open() -> (Ctx, Log) {
-    let (ask, log) = answer(Reply::Allow);
-    (ctx(Web::new(true, None), Rules::default(), ask), log)
+    let (ask, log) = answer(Reply::Cancel);
+    (ctx(Web::new(true, None), ask), log)
 }
 
 async fn get(c: &Ctx, args: Value) -> Result<String, Error> {
@@ -158,17 +155,8 @@ fn body(t: &str) -> &str {
     &t[a..b]
 }
 
-fn subjects(log: &Log) -> Vec<String> {
-    log.lock()
-        .map(|l| {
-            l.iter()
-                .filter_map(|r| match r {
-                    Request::Permission { subject, .. } => Some(subject.clone()),
-                    Request::Question(_) => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+fn asked(log: &Log) -> Vec<Request> {
+    log.lock().map(|l| l.clone()).unwrap_or_default()
 }
 
 const PAGE: &str = "<html><head><title>Docs</title><style>.x{}</style><script>var a=1</script></head><body>\
@@ -267,7 +255,7 @@ async fn private_addresses_are_refused_by_default() -> R {
         ok("text/plain", "secret")
     })
     .await?;
-    let c = ctx(Web::default(), Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(Web::default(), answer(Reply::Cancel).0);
     for host in [
         format!("127.0.0.1:{port}"),
         format!("localhost:{port}"),
@@ -291,7 +279,7 @@ async fn private_addresses_are_refused_by_default() -> R {
 }
 
 #[tokio::test]
-async fn redirects_are_followed_by_hand_and_each_new_host_needs_permission() -> R {
+async fn redirects_are_followed_by_hand_and_unsafe_targets_are_rejected() -> R {
     let port = serve(|r| match r.path.as_str() {
         "/start" => redirect("/mid"),
         "/mid" => redirect("/end"),
@@ -312,9 +300,8 @@ async fn redirects_are_followed_by_hand_and_each_new_host_needs_permission() -> 
     let (c, log) = open();
     let at = |p: &str| json!({ "url": format!("http://localhost:{port}{p}") });
     assert_eq!(body(&get(&c, at("/start")).await?), "arrived");
-    assert_eq!(subjects(&log), ["localhost"]);
     assert_eq!(body(&get(&c, at("/cross")).await?), "arrived");
-    assert_eq!(subjects(&log), ["localhost", "localhost", "127.0.0.1"]);
+    assert!(asked(&log).is_empty());
 
     for (path, want) in [
         ("/loop", "more than 10 redirects"),
@@ -325,11 +312,6 @@ async fn redirects_are_followed_by_hand_and_each_new_host_needs_permission() -> 
         let msg = fail(&c, "web_fetch", at(path)).await;
         assert!(msg.contains(want), "{path}: {msg}");
     }
-
-    let (ask, log) = answer(Reply::Deny(None));
-    let c = ctx(Web::new(true, None), Rules::default(), ask);
-    assert!(matches!(get(&c, at("/end")).await, Err(Error::Denied(_))));
-    assert_eq!(subjects(&log), ["localhost"]);
     Ok(())
 }
 
@@ -382,7 +364,7 @@ async fn the_body_is_capped_and_a_stalled_server_times_out() -> R {
 
     let mut web = Web::new(true, None);
     web.timeout = Duration::from_millis(300);
-    let c = ctx(web, Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(web, answer(Reply::Cancel).0);
     let msg = fail(
         &c,
         "web_fetch",
@@ -395,7 +377,7 @@ async fn the_body_is_capped_and_a_stalled_server_times_out() -> R {
 
 fn search_ctx(cfg: Option<Search>) -> (Ctx, Log) {
     let (ask, log) = answer(Reply::Deny(None));
-    (ctx(Web::new(false, cfg), Rules::default(), ask), log)
+    (ctx(Web::new(false, cfg), ask), log)
 }
 
 async fn find(c: &Ctx, args: Value) -> Result<String, Error> {
@@ -535,10 +517,7 @@ async fn exa_results_are_shaped_and_filtered_and_the_key_stays_hidden() -> R {
     assert!(!b.contains("Spam") && !b.contains("```"), "{b}");
     let snip = b.lines().nth(2).unwrap_or_default().trim();
     assert!(snip.chars().count() <= 201, "{snip}");
-    assert!(
-        subjects(&ask).is_empty(),
-        "the default search needs no permission"
-    );
+    assert!(asked(&ask).is_empty());
     let (path, key, v) = last()?;
     assert_eq!((path.as_str(), key), ("/mcp", None));
     assert_eq!(v["method"], "tools/call");

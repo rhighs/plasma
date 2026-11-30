@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use futures_util::{StreamExt, stream};
 use plasma_provider::{Delta, Error as ProviderError, Finish, ModelRequest, Part, Tool, Usage};
 use plasma_store::{NewEvent, Session};
-use plasma_tools::{Action, Change, Chunk, Ctx, Output, Reply, Request, Rule, Rules, Stream};
+use plasma_tools::{Change, Chunk, Ctx, Output, Reply, Request, Stream};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -56,7 +56,6 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             };
             let cancel = CancellationToken::new();
             run.cancel = Some(cancel.clone());
-            run.grants.clear();
             run.model = None;
             (job, cancel)
         };
@@ -100,7 +99,6 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         };
         log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.finish", "turn_id": turn_id, "reason": out.reason, "elapsed_ms": started.elapsed().as_millis()}));
         if let Some(run) = k.runs().get_mut(&sid) {
-            run.grants.clear();
             run.model = None;
         }
         out.cont = cont;
@@ -231,12 +229,11 @@ struct ToolCall {
     arguments: Value,
 }
 
-/// The tool call a permission or question request belongs to.
+/// The tool call a question request belongs to.
 struct Owner {
     sid: String,
     turn_id: String,
     call: ToolCall,
-    extra: Option<Value>,
 }
 
 impl Kernel {
@@ -475,14 +472,13 @@ impl Kernel {
                 .filter(|k| k.user)
                 .ok_or_else(|| format!("no skill named {}", c.name))?;
             self.apply_for_turn(sid, &skill::with_uses(&idx.skills, &c.name));
-            let rules = self.rules(sid, &s.directory).map_err(|e| e.to_string())?;
             let vars = skill::Vars {
                 session: sid,
                 project: &s.directory,
             };
             let mut outs = Vec::new();
             for cmd in skills::commands(&c.name, &c.args, &idx.skills, &vars)? {
-                let ctx = self.quiet(Path::new(&s.directory), rules.clone(), cancel);
+                let ctx = self.quiet(Path::new(&s.directory), cancel);
                 outs.push(self.skill_shell(&ctx, &cmd).await?);
             }
             skills::fill(&c.name, &c.args, &idx.skills, &vars, outs)
@@ -543,16 +539,14 @@ impl Kernel {
         }))
     }
 
-    /// A tool context that never prompts: a call that would ask is refused.
-    /// Inline commands of a skill run in it.
-    fn quiet(&self, root: &Path, rules: Rules, cancel: &CancellationToken) -> Ctx {
+    /// A tool context that never prompts. Inline commands of a skill run in it.
+    fn quiet(&self, root: &Path, cancel: &CancellationToken) -> Ctx {
         Ctx {
             root: root.to_owned(),
             cwd: root.to_owned(),
-            rules,
             cancel: cancel.clone(),
             ask: Arc::new(|_| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
-                Box::pin(async { Reply::Deny(Some(NOT_ALLOWED.to_owned())) })
+                Box::pin(async { Reply::Cancel })
             }),
             out: None,
             read: None,
@@ -561,7 +555,7 @@ impl Kernel {
     }
 
     /// The `skill` tool: the named skill expanded; its inline commands run as
-    /// shell calls under this call's permissions and never prompt.
+    /// shell calls and never prompt.
     async fn skill_tool(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolRes {
         let name = input.get("name").and_then(Value::as_str).unwrap_or("");
         let args = input.get("arguments").and_then(Value::as_str).unwrap_or("");
@@ -574,16 +568,13 @@ impl Kernel {
             .filter(|k| models && idx.loadable().any(|l| l.name == k.name))
             .ok_or_else(|| fail(format!("no skill named {name} for the model")))?;
         self.apply_for_turn(sid, &skill::with_uses(&idx.skills, name));
-        let rules = self
-            .rules(sid, &s.directory)
-            .map_err(|e| fail(e.to_string()))?;
         let vars = skill::Vars {
             session: sid,
             project: &s.directory,
         };
         let mut outs = Vec::new();
         for cmd in skills::commands(name, args, &idx.skills, &vars).map_err(fail)? {
-            let quiet = self.quiet(&ctx.root, rules.clone(), &ctx.cancel);
+            let quiet = self.quiet(&ctx.root, &ctx.cancel);
             outs.push(self.skill_shell(&quiet, &cmd).await.map_err(fail)?);
         }
         let text = skills::fill(name, args, &idx.skills, &vars, outs).map_err(fail)?;
@@ -1072,13 +1063,11 @@ impl Kernel {
                             name: c.name.clone(),
                             arguments: input.clone(),
                         },
-                        extra: c.extra.clone(),
                     };
                     if c.name == agent::NAME {
                         self.agent_tool(sid, &c.id, &input, cancel).await
                     } else {
-                        let rules = self.rules(sid, &s.directory)?;
-                        self.run_tool(&mid, &root, owner, rules, cancel, None).await
+                        self.run_tool(&mid, &root, owner, cancel, None).await
                     }
                 } else if finish == Finish::Length {
                     Err(plasma_tools::Error::Failed(
@@ -1206,7 +1195,6 @@ impl Kernel {
         mid: &str,
         root: &Path,
         owner: Owner,
-        rules: Rules,
         cancel: &CancellationToken,
         operator: Option<bool>,
     ) -> ToolRes {
@@ -1227,15 +1215,13 @@ impl Kernel {
         };
         let owner = Arc::new(owner);
         let ask_owner = Arc::clone(&owner);
-        let ask_mid = mid.to_owned();
         let ctx = Ctx {
             root: root.to_owned(),
             cwd: root.to_owned(),
-            rules,
             cancel: cancel.clone(),
             ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
-                let (k, owner, mid) = (k.clone(), Arc::clone(&ask_owner), ask_mid.clone());
-                Box::pin(async move { k.asked(&mid, owner, req).await })
+                let (k, owner) = (k.clone(), Arc::clone(&ask_owner));
+                Box::pin(async move { k.ask(owner, req).await })
             }),
             out: Some(tx),
             read,
@@ -1317,7 +1303,6 @@ impl Kernel {
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;
         }
-        plasma_tools::permit(ctx, "mcp", name).await?;
         match self
             .inner
             .mcp
@@ -1335,33 +1320,10 @@ impl Kernel {
         }
     }
 
-    /// Each permission or question becomes a durable request that stays open
-    /// until `reply` answers it or its call ends. Permission hooks may answer
-    /// first, in which case the operator is never asked.
+    /// Each question becomes a durable request that stays open until `reply`
+    /// answers it or its call ends.
     async fn ask(self, o: Arc<Owner>, req: Request) -> Reply {
         self.ask_until(o, req, None).await
-    }
-
-    /// Answers a tool's request. A granted permission starts the call's
-    /// running state again, so its duration leaves out the wait for the
-    /// operator.
-    async fn asked(&self, mid: &str, o: Arc<Owner>, req: Request) -> Reply {
-        let permission = matches!(req, Request::Permission { .. });
-        let reply = self.clone().ask(Arc::clone(&o), req).await;
-        if permission
-            && reply == Reply::Allow
-            && let Some(id) = &o.call.id
-        {
-            let call = Call {
-                id: id.clone(),
-                name: o.call.name.clone(),
-                args: String::new(),
-                extra: o.extra.clone(),
-            };
-            let running = tool_part(&o.sid, mid, &call, &o.call.arguments, "running", None);
-            let _ = self.append(vec![running]).await;
-        }
-        reply
     }
 
     async fn ask_until(
@@ -1373,10 +1335,8 @@ impl Kernel {
         let sid = o.sid.clone();
         let call_id = o.call.id.clone().unwrap_or_default();
         let rid = id("req");
-        let blocking = match &req {
-            Request::Question(q) => q.get("blocking").and_then(Value::as_bool).unwrap_or(true),
-            Request::Permission { .. } => true,
-        };
+        let Request::Question(q) = req;
+        let blocking = q.get("blocking").and_then(Value::as_bool).unwrap_or(true);
         let cap = if blocking {
             None
         } else {
@@ -1396,34 +1356,18 @@ impl Kernel {
                 Pending {
                     sid: sid.clone(),
                     call_id: call_id.clone(),
-                    grant: match &req {
-                        Request::Permission { tool, subject, .. } => {
-                            Some((tool.clone(), subject.clone()))
-                        }
-                        Request::Question(_) => None,
-                    },
                     tx,
                 },
             );
         }
-        let mut data = match &req {
-            Request::Permission {
-                tool,
-                subject,
-                outside,
-            } => {
-                json!({ "type": "permission", "tool": tool, "subject": subject, "outside": outside })
-            }
-            Request::Question(q) => {
-                json!({ "type": "question", "questions": q.get("questions") })
-            }
-        };
-        data["request_id"] = json!(rid);
-        data["call_id"] = json!(call_id);
-        if matches!(req, Request::Question(_)) {
-            data["blocking"] = json!(blocking);
-            data["turn_id"] = json!(o.turn_id);
-        }
+        let data = json!({
+            "type": "question",
+            "questions": q.get("questions"),
+            "request_id": rid,
+            "call_id": call_id,
+            "blocking": blocking,
+            "turn_id": o.turn_id,
+        });
         if self
             .append(vec![ev(&sid, kind::REQUEST_OPENED, data)])
             .await
@@ -1516,17 +1460,12 @@ impl Kernel {
                 name: call.name.clone(),
                 arguments: input.clone(),
             },
-            extra: None,
         };
-        let rules = Rules::new(vec![
-            Rule::new("shell", "*", Action::Allow).map_err(|e| Error::Config(e.to_string()))?,
-        ]);
         let res = self
             .run_tool(
                 &mid,
                 Path::new(&s.directory),
                 owner,
-                rules,
                 cancel,
                 Some(background),
             )
@@ -1819,8 +1758,6 @@ impl Kernel {
     }
 }
 
-const NOT_ALLOWED: &str = "not allowed, and a skill's inline command never asks: allow it with a permission rule or the skill's allowed-tools";
-
 /// The output of an inline command of a skill. It must exit 0, or 1 for a
 /// command that uses 1 for "nothing found"; anything else, a refusal or a
 /// timeout fails the whole skill. The failure is public, so it names the exit
@@ -1877,7 +1814,6 @@ fn finds_nothing(cmd: &str) -> bool {
 /// Arguments that are not a JSON object fail the call instead of running it.
 fn reply_json(r: &Reply) -> Value {
     match r {
-        Reply::Allow => json!({ "type": "allow" }),
         Reply::Deny(m) => json!({ "type": "deny", "message": m }),
         Reply::Answer(v) => json!({ "type": "answer", "value": v }),
         Reply::Cancel => json!({ "type": "cancel" }),

@@ -10,7 +10,6 @@ pub mod form;
 pub mod help;
 pub mod manage;
 pub mod models;
-pub mod permission;
 mod questions;
 pub mod sessions;
 mod settings;
@@ -246,7 +245,7 @@ pub fn footer_for_width(kind: plasma_tui_core::Overlay, width: u16, theme: Theme
     fit_key_hints(&footer_pairs(kind, theme), width, theme)
 }
 
-/// The request zone: the head permission and head form raised in `scope` (the
+/// The request zone: the head form raised in `scope` (the active session and
 /// active session, then its descendants), capped at
 /// [`crate::layout::REQUEST_ROWS`] and scrolled by the stored offset. A request
 /// raised by a descendant names the session it came from.
@@ -288,41 +287,25 @@ pub fn request_zone_in(
             ),
         ])
     };
-    let permission = requests.permission_in(scope);
     let form = requests.form_in(scope);
-    // The zone shows at most one permission and one form of this scope, and
-    // counts only the waiting requests this composer can reach.
-    let shown = usize::from(permission.is_some()) + usize::from(form.is_some());
+    // The zone shows at most one form of this scope, and counts only the
+    // waiting requests this composer can reach.
+    let shown = usize::from(form.is_some());
     let in_scope = |session_id: &String| scope.contains(session_id);
-    let hidden = (requests
-        .permissions()
+    let hidden = requests
+        .forms()
         .iter()
-        .filter(|request| in_scope(&request.session_id))
+        .filter(|form| in_scope(&form.session_id) && !plasma_tui_core::is_posted(form))
         .count()
-        + requests
-            .forms()
-            .iter()
-            .filter(|form| in_scope(&form.session_id) && !plasma_tui_core::is_posted(form))
-            .count())
-    .saturating_sub(shown);
+        .saturating_sub(shown);
     let hidden_row = hidden > 0 && rows > if form.is_some() { 3 } else { 1 };
     let max_rows = rows.saturating_sub(usize::from(hidden_row));
     let mut lines: Vec<Line<'static>> = Vec::new();
-    let mut permission_only = false;
-    let mut permission_head = 0usize;
-    if let Some(request) = permission {
-        if request.session_id != *active {
-            lines.push(origin(&request.session_id));
-            permission_head = 1;
-        }
-        lines.extend(permission::lines(request, width, theme));
-        permission_only = form.is_none();
-    }
     let mut form_rows = None;
     if let Some(form) = form {
         if plasma_tui_core::is_posted(form) {
             lines.push(questions::origin(form, theme));
-        } else if form.session_id != *active && (permission.is_some() || max_rows > 3) {
+        } else if form.session_id != *active && max_rows > 3 {
             lines.push(origin(&form.session_id));
         }
         let view = form::lines(
@@ -344,10 +327,9 @@ pub fn request_zone_in(
         return lines;
     }
     let mut shown = match form_rows {
-        // A form owns the keys when no permission is shown: keep the tabs,
-        // the question and the hints pinned, and window the choices around
-        // the highlighted one.
-        Some((head, focus, tail)) if permission.is_none() && lines.len() > max_rows => {
+        // Keep the tabs, the question and the hints pinned, and window the
+        // choices around the highlighted one.
+        Some((head, focus, tail)) if lines.len() > max_rows => {
             let hints = lines.split_off(lines.len() - tail);
             let rest = lines.split_off(head.min(lines.len()));
             let body = max_rows.saturating_sub(tail + lines.len()).max(1);
@@ -361,36 +343,6 @@ pub fn request_zone_in(
             rows.extend(hints);
             rows.truncate(max_rows);
             rows
-        }
-        _ if permission_only
-            && lines.len() > max_rows
-            && lines.len() >= permission::CHOICE_COUNT =>
-        {
-            // Keep the action header and the answer choices visible on short
-            // mobile viewports while scrolling long wrapped command previews.
-            let choices = lines.split_off(lines.len() - permission::CHOICE_COUNT);
-            if max_rows > permission::CHOICE_COUNT {
-                let pinned = if max_rows >= permission::CHOICE_COUNT + 2 && permission_head > 0 {
-                    (permission_head + 1).min(lines.len())
-                } else {
-                    1usize.min(lines.len())
-                };
-                let middle = lines.split_off(pinned);
-                let body = max_rows.saturating_sub(pinned + choices.len());
-                let scroll = requests.scroll().min(middle.len().saturating_sub(body));
-                let mut rows = lines;
-                rows.extend(middle.skip_lines(scroll, body));
-                rows.extend(choices);
-                rows.truncate(max_rows);
-                rows
-            } else if max_rows >= 2 {
-                let head_budget = max_rows - 1;
-                let mut rows = lines.skip_lines(0, head_budget);
-                rows.push(permission::compact_choices(width, theme));
-                rows
-            } else {
-                lines.skip_lines(0, max_rows)
-            }
         }
         _ => {
             let scroll = requests.scroll().min(lines.len().saturating_sub(max_rows));

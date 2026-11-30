@@ -7,11 +7,10 @@ use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | path";
 
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 8] = [
     "model",
     "image_model",
     "effort",
-    "yolo",
     "web.allow_private",
     "web.search.provider",
     "web.search.key_env",
@@ -34,7 +33,7 @@ fn split(key: &str) -> Result<(&str, &str), String> {
 
 fn literal(key: &str, val: &str) -> Result<String, String> {
     match key {
-        "yolo" | "web.allow_private" => match val {
+        "web.allow_private" => match val {
             "true" | "false" => Ok(val.to_owned()),
             _ => Err(format!("{key} is true or false")),
         },
@@ -167,9 +166,9 @@ mod tests {
             "# hi\nmodel = \"a\" # c\n\n[web]\nallow_private = false\n\n[[rule]]\ntool = \"b\"\n";
         let t = assign(t, "", "model", "\"b\"");
         assert!(t.starts_with("# hi\nmodel = \"b\"\n\n[web]"), "{t}");
-        let t = assign(&t, "", "yolo", "true");
+        let t = assign(&t, "", "effort", "\"high\"");
         assert!(
-            t.starts_with("# hi\nmodel = \"b\"\nyolo = true\n\n[web]"),
+            t.starts_with("# hi\nmodel = \"b\"\neffort = \"high\"\n\n[web]"),
             "{t}"
         );
         let t = assign(&t, "web", "allow_private", "true");

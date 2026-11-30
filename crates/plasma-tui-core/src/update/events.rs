@@ -11,8 +11,8 @@ use crate::session::SessionStatus;
 use crate::transcript::TranscriptMessage;
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, SkillLoadStatus, ToolInput, ToolStatus};
 use plasma_protocol::{
-    Event, FinishReason, FormInfo, ModelRef, PermissionRequest, StructuredError, TaskInfo,
-    TaskStatus, TokenUsage, ToolContent,
+    Event, FinishReason, FormInfo, ModelRef, StructuredError, TaskInfo, TaskStatus, TokenUsage,
+    ToolContent,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -573,21 +573,6 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "permission.asked" => match decode::<PermissionRequest>(state, event) {
-            Some(request) => {
-                let effects = learn_parent(state, &request.session_id);
-                state.requests.queue_permission(request);
-                effects
-            }
-            None => Vec::new(),
-        },
-        "permission.replied" => match decode::<PermissionReplied>(state, event) {
-            Some(data) => {
-                state.requests.resolve_permission(&data.request_id);
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
         "form.created" => match decode::<FormCreated>(state, event) {
             Some(data) => {
                 let effects = learn_parent(state, &data.form.session_id);
@@ -1058,13 +1043,6 @@ struct ToolResult {
     executed: bool,
     #[serde(default)]
     error: Option<StructuredError>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PermissionReplied {
-    #[serde(rename = "requestID")]
-    request_id: String,
 }
 
 #[derive(Deserialize)]

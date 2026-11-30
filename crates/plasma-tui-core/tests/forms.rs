@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Test, form, permission, ready, send_json, session_info};
+use common::{Test, form, ready, send_json, session_info};
 use plasma_protocol::{FormAnswer, FormValue};
 use plasma_tui_core::{AppState, Effect, Msg, update};
 use serde_json::json;
@@ -181,25 +181,22 @@ fn a_request_from_an_unknown_session_reads_it_to_learn_its_parent() -> Test {
     let mut state = ready();
     let effects = send_json(
         &mut state,
-        "evt_perm",
-        "permission.asked",
+        "evt_form",
+        "form.created",
         2.0,
         json!({
-            "id": "per_grandchild",
-            "sessionID": "ses_grandchild",
-            "action": "write",
-            "resources": ["a.txt"]
+            "form": {
+                "id": "frm_grandchild",
+                "sessionID": "ses_grandchild",
+                "title": "Question",
+                "fields": [{ "type": "string", "key": "q0", "title": "Proceed?" }]
+            }
         }),
     )?;
     assert!(effects.contains(&Effect::FetchSession {
         session_id: "ses_grandchild".to_string()
     }));
-    assert!(
-        state
-            .requests
-            .permission_in(&state.request_scope())
-            .is_none()
-    );
+    assert!(state.requests.form_in(&state.request_scope()).is_none());
     update(
         &mut state,
         Msg::SessionLoaded(Box::new(session_info(
@@ -223,17 +220,22 @@ fn a_request_from_an_unknown_session_reads_it_to_learn_its_parent() -> Test {
     assert_eq!(
         state
             .requests
-            .permission_in(&state.request_scope())
+            .form_in(&state.request_scope())
             .map(|request| request.id.as_str()),
-        Some("per_grandchild"),
+        Some("frm_grandchild"),
         "a grandchild's request reaches the root view"
     );
-    let own = permission("per_own", "ses_1", "read", &[])?;
-    state.requests.queue_permission(own);
+    let own = form(
+        "frm_own",
+        "ses_1",
+        "Own",
+        json!({ "type": "string", "key": "q0", "title": "Own" }),
+    )?;
+    state.requests.queue_form(own);
     assert_eq!(
         state
             .requests
-            .permission_in(&["ses_unrelated".to_string()])
+            .form_in(&["ses_unrelated".to_string()])
             .map(|request| request.id.as_str()),
         None
     );

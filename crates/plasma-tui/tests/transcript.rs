@@ -1649,16 +1649,16 @@ fn only_the_active_sessions_requests_or_an_unwritten_page_hold_commits() -> Test
     let mut state = fixture::ready();
     assert!(plasma_tui::runtime::holds_commits(&state, None));
     assert!(!plasma_tui::runtime::holds_commits(&state, Some("ses_1")));
-    let mut child = fixture::permission("per_child", "bash", "ls");
+    let mut child = fixture::form("frm_child", "Question", "proceed");
     child.session_id = "ses_child".to_string();
-    state.requests.queue_permission(child);
+    state.requests.queue_form(child);
     assert!(
         !plasma_tui::runtime::holds_commits(&state, Some("ses_1")),
         "a request another session owns cannot be answered here and never blocks"
     );
     state
         .requests
-        .queue_permission(fixture::permission("per_1", "bash", "cargo test"));
+        .queue_form(fixture::form("frm_1", "Question", "proceed"));
     assert!(plasma_tui::runtime::holds_commits(&state, Some("ses_1")));
     Ok(())
 }

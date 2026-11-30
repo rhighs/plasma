@@ -8,9 +8,8 @@
 
 use plasma_protocol::{
     AssistantMessage, AssistantPart, AssistantTime, Event, FinishReason, FormField, FormInfo,
-    LocationRef, MessageTime, ModelRef, PermissionRequest, ReasoningTime, SessionInfo,
-    SessionMessage, SessionTime, TaskInfo, TaskStatus, TaskTime, TokenCache, TokenUsage,
-    ToolContent, ToolState,
+    LocationRef, MessageTime, ModelRef, ReasoningTime, SessionInfo, SessionMessage, SessionTime,
+    TaskInfo, TaskStatus, TaskTime, TokenCache, TokenUsage, ToolContent, ToolState,
 };
 use plasma_tui_core::{AppState, Msg, update};
 use serde_json::{Value, json};
@@ -241,7 +240,6 @@ pub fn session(id: &str, parent: Option<&str>, updated: f64) -> SessionInfo {
         title: Some(format!("child {id}")),
         subpath: None,
         metadata: None,
-        permissions: None,
         location: LocationRef {
             directory: "/tmp/app".to_string(),
         },
@@ -285,18 +283,6 @@ pub fn task(
             started: Some(created),
             completed: None,
         },
-    }
-}
-
-pub fn permission(id: &str, action: &str, resource: &str) -> PermissionRequest {
-    PermissionRequest {
-        id: id.to_string(),
-        session_id: "ses_1".to_string(),
-        action: action.to_string(),
-        resources: vec![resource.to_string()],
-        save: Vec::new(),
-        metadata: None,
-        message: None,
     }
 }
 
@@ -351,8 +337,7 @@ pub fn command(name: &str) -> plasma_protocol::CommandInfo {
 pub fn agent(id: &str) -> plasma_protocol::AgentInfo {
     serde_json::from_value(json!({
         "id": id,
-        "name": format!("agent {id}"),
-        "permissions": []
+        "name": format!("agent {id}")
     }))
     .unwrap_or_else(|error| panic!("the agent fixture is valid: {error}"))
 }

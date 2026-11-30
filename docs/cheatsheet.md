@@ -47,7 +47,7 @@ Most terminals encode `ctrl+m`, `ctrl+enter`, and `shift+enter` identically to `
 
 ## Global keys
 
-Fixed keys active whenever no popup, permission request, form, or overlay has focus:
+Fixed keys active whenever no popup, form, or overlay has focus:
 
 | Key | Action |
 | --- | --- |
@@ -144,22 +144,21 @@ Typing `/` opens fuzzy slash-command and skill completion (subsequence matching 
 | `↑` / `↓` | Move selection. |
 | typing, cursor keys, `backspace`, `delete` | Edit draft and refine filtering live. |
 
-## Requests in the composer box
+## Questions and forms in the composer box
 
-Pending permission prompts and forms temporarily occupy the composer box while preserving your draft. For 500 ms after a request appears (and while you keep typing), answer keys and `enter` stay locked out so typeahead never approves or submits accidentally; pause briefly, then answer (`esc` and `ctrl+c` still cancel immediately).
+Pending agent questions and forms temporarily occupy the composer box while preserving your draft. For 500 ms after a form appears (and while you keep typing), answer keys and `enter` stay locked out so typeahead never submits accidentally; pause briefly, then answer (`esc` and `ctrl+c` still cancel immediately).
 
-| Key | Permission request | Form |
-| --- | --- | --- |
-| `1`, `a` | Allow once | `1`-`9` select a numbered choice (auto-submits single questions; digits type normally in custom text) |
-| `2`, `s` | Allow always | - |
-| `3`, `d`, `esc`, `ctrl+c` | Reject | `0` (when no custom text is typed), `esc`, `ctrl+c` cancel |
-| `↑` `↓` `pgup` `pgdn` | Scroll long request | `↑` / `↓` switch fields |
-| `enter` | - | Submit (focused unpicked choice submits the highlighted option) |
-| `tab` / `shift+tab` | - | Next / previous field |
-| `←` / `→` | - | Cycle options of a choice |
-| `space` | - | Toggle checkbox, select choice, toggle multiselect option, or type space in text |
+| Key | Action |
+| --- | --- |
+| `1`-`9` | Select a numbered choice (auto-submits single questions; digits type normally in custom text). |
+| `0`, `esc`, `ctrl+c` | Cancel (`0` cancels when no custom text is typed). |
+| `↑` / `↓` | Switch fields or move options. |
+| `enter` | Submit (focused unpicked choice submits the highlighted option). |
+| `tab` / `shift+tab` | Next / previous field. |
+| `←` / `→` | Cycle options of a choice. |
+| `space` | Toggle checkbox, select choice, toggle multiselect option, or type space in text. |
 
-Subagent permission and form requests surface here tagged with the child session so you can answer directly from the parent view.
+Subagent questions surface here tagged with the child session so you can answer directly from the parent view.
 
 ## Overlays
 
@@ -188,7 +187,7 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 | --- | --- | --- | --- |
 | `/help` | `ctrl+g` | client | Commands and keys. |
 | `/exit` | - | client | Quit plasma. |
-| `/settings` | - | client | Preferences, permissions, theme and skills. |
+| `/settings` | - | client | Preferences, theme and skills. |
 
 ### Session
 
@@ -231,7 +230,7 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 ### Command notes
 
 - `/new`: Detaches from the current conversation (keeping it saved); the next prompt opens a fresh session using the active agent and shared model default.
-- `/settings` and `/theme`: Save preferences under `preferences.settings` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`) without altering `config.toml` (except `permission mode` and `compact at`, which update global config live). CLI `--screen` flags still win for that launch.
+- `/settings` and `/theme`: Save preferences under `preferences.settings` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`) without altering `config.toml` (except `compact at`, which updates global config live). CLI `--screen` flags still win for that launch.
 - `/sessions`: Shows sessions across all directories newest first; press `tab` to filter to the current directory. Picking a session in another directory moves the client there (missing directories appear dimmed as `(missing)` and cannot be opened).
 - `/cd <directory>`: Moves the active session (or next session's launch directory) at the next step boundary, expanding `~`, `$NAME`, and `${NAME}` (unset variables error).
 - `/models` and `/effort`: `/models` refreshes provider catalogs and switches only the active session (fully qualified IDs like `/models provider/model` work even if uncached). A prompt rejected for lacking a model opens `/models` while keeping your draft. `/effort <level>` updates the current session and becomes the default for new sessions.

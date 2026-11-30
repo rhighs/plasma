@@ -211,8 +211,6 @@ pub struct KeyContext {
     pub overlay: bool,
     /// The top overlay takes `←` `→`: `/settings`.
     pub sideways: bool,
-    /// A permission request owns the request zone.
-    pub permission: bool,
     /// A form owns the request zone.
     pub form: bool,
     /// The request appeared moments ago or the operator is still typing: only
@@ -307,9 +305,6 @@ pub enum Action {
     PopupDismiss,
     PopupPrevious,
     PopupNext,
-    RequestAllowOnce,
-    RequestAllowAlways,
-    RequestReject,
     FormNext,
     FormPrevious,
     FormSubmit,
@@ -372,12 +367,9 @@ impl KeyState {
             }
             return popup_key(key);
         }
-        // 2. A pending request owns the request zone; the draft is untouched.
-        if context.guard && (context.permission || context.form) && !aborts(key) {
+        // 2. A pending form owns the request zone; the draft is untouched.
+        if context.guard && context.form && !aborts(key) {
             return held_key(key, map, context);
-        }
-        if context.permission {
-            return permission_key(key);
         }
         if context.form {
             return form_key(key);
@@ -450,22 +442,6 @@ fn held_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Action>
 
 fn aborts(key: KeyEvent) -> bool {
     key.code == KeyCode::Esc || is_ctrl(key, KeyCode::Char('c'))
-}
-
-fn permission_key(key: KeyEvent) -> Option<Action> {
-    if aborts(key) {
-        return Some(Action::RequestReject);
-    }
-    match key.code {
-        KeyCode::Char('a' | '1') if plain(key) => Some(Action::RequestAllowOnce),
-        KeyCode::Char('s' | '2') if plain(key) => Some(Action::RequestAllowAlways),
-        KeyCode::Char('d' | '3') if plain(key) => Some(Action::RequestReject),
-        KeyCode::Up => Some(Action::ScrollUp),
-        KeyCode::Down => Some(Action::ScrollDown),
-        KeyCode::PageUp => Some(Action::ScrollUp),
-        KeyCode::PageDown => Some(Action::ScrollDown),
-        _ => None,
-    }
 }
 
 fn form_key(key: KeyEvent) -> Option<Action> {

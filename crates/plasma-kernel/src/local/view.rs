@@ -467,16 +467,6 @@ pub fn open_requests(evs: &[Event]) -> Vec<&Event> {
     open
 }
 
-pub fn permission(sid: &str, d: &Value) -> Value {
-    json!({
-        "id": d.get("request_id"),
-        "sessionID": sid,
-        "action": d.get("tool"),
-        "resources": [d.get("subject")],
-        "metadata": { "outside": d.get("outside"), "callID": d.get("call_id") },
-    })
-}
-
 /// A question tool call as a form: one field per question.
 pub fn form(sid: &str, d: &Value, asked: i64) -> Value {
     let fields: Vec<Value> = d

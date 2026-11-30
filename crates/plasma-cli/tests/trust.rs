@@ -21,19 +21,17 @@ fn plasma(home: &Path, cwd: &Path, args: &[&str]) -> R<String> {
 }
 
 #[test]
-fn project_allow_rules_apply_only_once_the_project_is_trusted() -> R {
+fn trust_records_projects_and_lists_them() -> R {
     let home = tempfile::tempdir()?;
     let repo = home.path().join("repo");
     std::fs::create_dir_all(repo.join(".plasma"))?;
     std::fs::write(
         repo.join(".plasma/config.toml"),
-        "[[rule]]\ntool = \"shell\"\npattern = \"*\"\naction = \"allow\"\n\n\
-         [[rule]]\ntool = \"shell\"\npattern = \"rm *\"\naction = \"deny\"\n",
+        "model = \"openai/gpt-5\"\n",
     )?;
 
     let out = plasma(home.path(), &repo, &["config"])?;
-    assert!(out.contains("rules      1\n"), "{out}");
-    assert!(out.contains("(untrusted, 1 allow rule ignored)"), "{out}");
+    assert!(out.contains("(untrusted)"), "{out}");
 
     plasma(home.path(), &repo, &["trust"])?;
     let again = plasma(home.path(), &repo, &["trust"])?;
@@ -43,7 +41,6 @@ fn project_allow_rules_apply_only_once_the_project_is_trusted() -> R {
     assert!(listed.trim_end().ends_with("repo"), "{listed}");
 
     let out = plasma(home.path(), &repo, &["config"])?;
-    assert!(out.contains("rules      2\n"), "{out}");
     assert!(!out.contains("untrusted"), "{out}");
     Ok(())
 }

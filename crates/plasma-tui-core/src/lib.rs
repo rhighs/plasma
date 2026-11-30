@@ -6,7 +6,7 @@
 //! so a recorded event stream replays to byte-identical state.
 //!
 //! The wire is treated as volatile. Streaming events mutate only sessions the
-//! transcript already follows; a reconnect refetches session, permission, form,
+//! transcript already follows; a reconnect refetches session, form and
 //! task state instead of replaying a missed event.
 
 pub mod app;
@@ -33,10 +33,9 @@ pub mod transcript;
 pub mod update;
 
 pub use app::{
-    AnswerKind, AppState, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches,
-    FormInput, Loaded, LocationState, Notice, QueuedItem, Requests, RetryClock, StopAsk,
-    field_choices, field_hidden, field_label, field_options, is_posted, is_question, is_stale,
-    typable, visible_fields,
+    AppState, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches, FormInput, Loaded,
+    LocationState, Notice, QueuedItem, Requests, RetryClock, StopAsk, field_choices, field_hidden,
+    field_label, field_options, is_posted, is_question, is_stale, typable, visible_fields,
 };
 pub use commands::{COMMANDS, CommandSpec, Group, Scope};
 pub use composer::{

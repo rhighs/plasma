@@ -7,9 +7,8 @@ use plasma_protocol::{
     FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo,
     InterruptResponse, LocationInfo, LocationList, LocationQuery, McpCandidate, McpConfig,
     McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
-    ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionMode, PermissionReply,
-    PermissionRequest, Result, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    ModelSelection, ModelSelectionUpdate, OAuthAttempt, Result, RetryResponse, SessionInfo,
+    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -251,23 +250,6 @@ impl Backend for RecordingBackend {
     fn interrupt<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<InterruptResponse>> {
         self.record_page("session.interrupt", &[id], vec![], Value::Null)
     }
-    fn permissions<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Vec<PermissionRequest>>> {
-        self.record("session.permission.list", &[id], vec![], Value::Null)
-    }
-    fn reply_permission<'a>(
-        &'a self,
-        id: &'a str,
-        rid: &'a str,
-        reply: PermissionReply,
-        message: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.record_unit(
-            "session.permission.reply",
-            &[id, rid],
-            vec![],
-            json!({ "decision": reply, "message": message }),
-        )
-    }
     fn forms<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Vec<FormInfo>>> {
         self.record("session.form.list", &[id], vec![], Value::Null)
     }
@@ -450,9 +432,6 @@ impl Backend for RecordingBackend {
     }
     fn set_compaction_at(&self, at: u8) -> BoxFuture<'_, Result<CompactionSettings>> {
         self.record("compaction.settings.set", &[], vec![], json!({ "at": at }))
-    }
-    fn set_permission_mode(&self, mode: PermissionMode) -> BoxFuture<'_, Result<PermissionMode>> {
-        self.record("permission.mode.set", &[], vec![], json!({ "mode": mode }))
     }
     fn mcp_servers<'a>(
         &'a self,

@@ -186,7 +186,7 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
     rows
 }
 
-/// The child session enter should open: a subagent waiting on a permission
+/// The child session enter should open: a subagent waiting on a question
 /// or question, then the newest subagent block, then the newest child session.
 pub fn newest_child(state: &AppState) -> Option<String> {
     let blocks = subagents(&state.tasks, state.active_session());
@@ -828,7 +828,7 @@ impl Renderer {
 
     /// Render one pass and split it into scrollback rows and viewport rows.
     ///
-    /// `requests_pending` blocks every commit: a pending permission or form must
+    /// `requests_pending` blocks every commit: a pending form must stay live
     /// stay beside the conversation it interrupts.
     pub fn plan(
         &mut self,

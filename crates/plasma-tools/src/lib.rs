@@ -1,13 +1,10 @@
 //! The v1 tool surface: files, search, shell and questions, behind one
-//! execution path with deterministic permissions. No kernel, store or PTY; MCP
-//! tools live in `plasma-mcp` and only borrow `permit`.
+//! execution path. No kernel, store or PTY; MCP tools live in `plasma-mcp`.
 
-mod chain;
 mod flavor;
 mod form;
 mod fs;
 mod html;
-mod permission;
 mod scope;
 mod search;
 mod shell;
@@ -30,19 +27,17 @@ use tokio_util::sync::CancellationToken;
 
 pub use flavor::shell_command;
 pub use fs::{Change, restore};
-pub use permission::{Action, Rule, Rules, default_action};
 pub use scope::{home, walk_allows};
 #[doc(hidden)]
 pub use web::Web;
 pub use websearch::{Provider, Search};
 
-/// What a tool needs from its caller. `ask` turns a permission check or a
-/// question into an inline request; the caller resolves it.
+/// What a tool needs from its caller. `ask` turns a question into an inline
+/// request; the caller resolves it.
 #[derive(Clone)]
 pub struct Ctx {
     pub root: PathBuf,
     pub cwd: PathBuf,
-    pub rules: Rules,
     pub cancel: CancellationToken,
     pub ask: Ask,
     pub out: Option<mpsc::Sender<Chunk>>,
@@ -56,17 +51,11 @@ pub type Ask = Arc<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Reply> + Send>
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    Permission {
-        tool: String,
-        subject: String,
-        outside: bool,
-    },
     Question(Value),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
-    Allow,
     Deny(Option<String>),
     Answer(Value),
     Cancel,
@@ -105,7 +94,6 @@ pub enum Error {
     Cancelled,
     /// Carries the command's kept output tail.
     Timeout(Duration, String),
-    Rule(String),
     Failed(String),
 }
 
@@ -138,7 +126,6 @@ impl fmt::Display for Error {
                 d.as_millis(),
                 retry(*d)
             ),
-            Self::Rule(msg) => write!(f, "invalid permission rule: {msg}"),
             Self::Failed(msg) => f.write_str(msg),
         }
     }
@@ -290,10 +277,11 @@ pub fn sleep_secs(command: &str) -> Option<f64> {
     shell::sleep_secs(command)
 }
 
-/// Applies the permission rules to a tool this crate does not run, such as an
-/// MCP tool: `tool` is the rule's tool name and `subject` what the glob matches.
-pub async fn permit(ctx: &Ctx, tool: &str, subject: &str) -> Result<(), Error> {
-    permission::check(ctx, tool, subject, false).await
+pub(crate) async fn ask(ctx: &Ctx, req: Request) -> Result<Reply, Error> {
+    tokio::select! {
+        reply = (ctx.ask)(req) => Ok(reply),
+        () = ctx.cancel.cancelled() => Err(Error::Cancelled),
+    }
 }
 
 /// Modification time in nanoseconds since the epoch.

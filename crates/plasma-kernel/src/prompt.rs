@@ -186,7 +186,7 @@ fn agents(
         load(&dir, &scope, &scope);
     }
 
-    // The checkout bounds rule discovery, not settings, trust or tool permissions.
+    // The checkout bounds AGENTS.md discovery, not settings or project trust.
     if let (Some(dir), Some(repo)) = (resolved, repo) {
         let chain: Vec<_> = dir
             .ancestors()

@@ -102,12 +102,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl+g",
     ),
     client("exit", Group::App, "", "quit plasma"),
-    client(
-        "settings",
-        Group::App,
-        "",
-        "preferences, permissions, theme and skills",
-    ),
+    client("settings", Group::App, "", "preferences, theme and skills"),
     client("new", Group::Session, "", "start a new session"),
     client("home", Group::Session, "", "recent and active sessions"),
     bound(

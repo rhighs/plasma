@@ -274,22 +274,19 @@ impl Translator {
                     "form.created",
                     json!({ "form": view::form(sid, d, e.created) }),
                 )],
-                _ => vec![("permission.asked", view::permission(sid, d))],
+                _ => Vec::new(),
             },
             kind::REQUEST_RESOLVED => {
                 let rid = d.get("request_id");
                 let cancelled = d.pointer("/reply/type").and_then(Value::as_str) == Some("cancel");
-                vec![
-                    ("permission.replied", json!({ "requestID": rid })),
-                    (
-                        if cancelled {
-                            "form.cancelled"
-                        } else {
-                            "form.replied"
-                        },
-                        json!({ "id": rid }),
-                    ),
-                ]
+                vec![(
+                    if cancelled {
+                        "form.cancelled"
+                    } else {
+                        "form.replied"
+                    },
+                    json!({ "id": rid }),
+                )]
             }
             "skill.loading" | "skill.loaded" | "skill.failed" | "skill.canceled" => vec![(
                 e.kind.as_str(),

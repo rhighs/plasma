@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use plasma_tools::{Action, Ask, Ctx, Error, Reply, Request, Rule, Rules, all, restore, run};
+use plasma_tools::{Ask, Ctx, Error, Reply, Request, all, restore, run};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -10,11 +10,10 @@ use tokio_util::sync::CancellationToken;
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Log = Arc<Mutex<Vec<Request>>>;
 
-fn ctx(root: &Path, rules: Rules, ask: Ask) -> Ctx {
+fn ctx(root: &Path, ask: Ask) -> Ctx {
     Ctx {
         root: root.to_path_buf(),
         cwd: root.to_path_buf(),
-        rules,
         cancel: CancellationToken::new(),
         ask,
         out: None,
@@ -36,19 +35,8 @@ fn answer(reply: Reply) -> (Ask, Log) {
     (ask, log)
 }
 
-fn allow_shell() -> R<Rules> {
-    Ok(Rules::new(vec![Rule::new("shell", "*", Action::Allow)?]))
-}
-
 fn asked(log: &Log) -> Vec<Request> {
     log.lock().map(|l| l.clone()).unwrap_or_default()
-}
-
-fn asked_outside(log: &Log) -> bool {
-    matches!(
-        asked(log).first(),
-        Some(Request::Permission { outside: true, .. })
-    )
 }
 
 async fn fail(c: &Ctx, tool: &str, args: Value) -> String {
@@ -59,429 +47,11 @@ async fn fail(c: &Ctx, tool: &str, args: Value) -> String {
         .unwrap_or_default()
 }
 
-#[test]
-fn rules_rank_deny_then_ask_then_allow_and_exact_rules_are_literal() -> R {
-    let rules = Rules::new(vec![
-        Rule::new("*", "*", Action::Allow)?,
-        Rule::new("shell", "git push*", Action::Ask)?,
-        Rule::new("shell", "rm *", Action::Deny)?,
-    ]);
-    assert_eq!(
-        rules.evaluate("shell", "git push origin"),
-        Some(Action::Ask)
-    );
-    assert_eq!(rules.evaluate("shell", "rm -rf x"), Some(Action::Deny));
-    assert_eq!(rules.evaluate("shell", "git status"), Some(Action::Allow));
-    assert_eq!(Rules::default().evaluate("shell", "ls"), None);
-    let subject = r"printf 'a\n' > out[1]*.txt \";
-    let rules = Rules::new(vec![Rule::exact("shell", subject, Action::Allow)?]);
-    assert_eq!(rules.evaluate("shell", subject), Some(Action::Allow));
-    assert_eq!(rules.evaluate("shell", r"printf 'an' > out1x.txt "), None);
-    Ok(())
-}
-
-#[tokio::test]
-async fn yolo_bypasses_prompts_but_not_denies() -> R {
-    let root = tempfile::tempdir()?;
-    let outside = tempfile::tempdir()?;
-    let path = outside.path().join("file");
-    std::fs::write(&path, "outside")?;
-    let (ask, log) = answer(Reply::Deny(None));
-    let mut rules = Rules::new(vec![Rule::new("read", "*", Action::Ask)?]);
-    rules.set_yolo(true);
-    let mut c = ctx(root.path(), rules, ask);
-    run("read", json!({ "path": path }), &c).await?;
-    run("shell", json!({ "command": "true; true" }), &c).await?;
-    assert!(asked(&log).is_empty());
-    c.rules.push(Rule::new("read", "*", Action::Deny)?);
-    assert!(matches!(
-        run("read", json!({ "path": path }), &c).await,
-        Err(Error::Denied(_))
-    ));
-    Ok(())
-}
-
-const HIDDEN: &[&str] = &[
-    "ls; touch f",
-    "ls && touch f",
-    "false || touch f",
-    "ls | touch f",
-    "ls & touch f",
-    "ls\ntouch f",
-    "echo $(touch f)",
-    "echo `touch f`",
-    "(touch f)",
-    "FOO=1 touch f",
-    "FOO=\"a b\" BAR='c d' touch f",
-    "ls && FOO=1 touch f",
-    "echo `echo $(touch f)`",
-    "if true; then touch f; fi",
-    "{ touch f; }",
-    "time touch f",
-    "ls;touch f",
-    "  touch f",
-    "bash -c 'touch f'",
-    "bash -lc \"touch f\"",
-    "sh -c 'echo hi; touch f'",
-    "sh -c \"sh -c 'touch f'\"",
-    "eval touch f",
-    "eval 'touch f'",
-    "echo f | xargs touch",
-    "echo f | xargs -n1 touch",
-    "find . -maxdepth 0 -exec touch f {} +",
-    "find . -maxdepth 0 -exec touch f {} \\;",
-    "find . -maxdepth 0 -mindepth 0 -type d -name . -not -name x -not -name y -exec touch f {} +",
-    "env FOO=1 touch f",
-    "env -i FOO=1 BAR=2 touch f",
-    "timeout 5 touch f",
-    "nice -n 5 touch f",
-    "stdbuf -oL touch f",
-    "command touch f",
-    "nohup touch f",
-    "/usr/bin/env touch f",
-    "/usr/bin/touch f",
-    "\\touch f",
-    "'touch' f",
-    "\"touch\" f",
-    "t\\ouch f",
-    "touch\tf",
-    "touch\\\n f",
-    ">log touch f",
-    "> log touch f",
-    "2>&1 touch f",
-    "FOO=1 2>/dev/null touch f",
-    "FOO=\"a&b\" touch f",
-    "FOO='a;b' touch f",
-    "echo hi | FOO=\"x|y\" touch f",
-    "echo 'x; touch f",
-    "bash -c \"touch f",
-    "echo \"x\" \"a; touch f",
-    "echo é; touch f",
-    "FOO=é touch f",
-    "echo \"日本語\"; touch f",
-    "bash -c 'echo é; touch f'",
-    "echo 'é' && sh -c \"touch f\"",
-    "echo hi | sh -c 'cat; touch f'",
-];
-
-const HIDDEN_PUSH: &[&str] = &[
-    "bash -lc 'git push'",
-    "sh -c \"git push\"",
-    "zsh -c 'git push'",
-    "dash -c 'git push origin main'",
-    "/bin/bash -c 'git push'",
-    "bash -c \"echo hi; git push\"",
-    "bash -c 'git push' && echo done",
-    "eval git push",
-    "eval 'git push'",
-    "eval \"echo hi; git push\"",
-    "echo x | xargs git push",
-    "xargs -I{} git push {}",
-    "find . -exec git push {} +",
-    "env FOO=1 git push",
-    "env -i A=1 B=2 git push",
-    "timeout 5 git push",
-    "timeout -s KILL 5 git push",
-    "nice -n 5 git push",
-    "sudo -u root git push",
-    "sudo -u root -g wheel -E -n git push",
-    "doas git push",
-    "doas -u root git push",
-    "setsid git push",
-    "stdbuf -oL -eL git push",
-    "watch git push",
-    "watch -n 5 'git push'",
-    "su -c 'git push' root",
-    "ionice -c3 git push",
-    "sudo -u root bash -c 'git push'",
-    "xargs -I{} sh -c 'git push {}'",
-    "find . -exec sh -c 'git push' \\;",
-    "nohup sh -c 'git push' &",
-    "sh -c \"sh -c 'git push'\"",
-    "sh -c 'sh -c \"git push\"'",
-    "sh -c \"echo \\\"a\\\"; git push\"",
-    "/usr/bin/git push",
-    "\\git push",
-    "'git' push",
-    "\"git\" push",
-    "g\\it push",
-    "/usr/bin/\"git\" push",
-    "sudo /usr/bin/git push",
-    "/usr/bin/sudo git push",
-    "\\sudo -u root git push",
-    "FOO=\"a&b\" git push",
-    "FOO='a;b' git push",
-    "echo hi; FOO=\"a|b\" git push",
-    "git  push",
-    "git\tpush",
-    "git \\\n push",
-    ">log git push",
-    "> log git push",
-    "2>&1 git push",
-    "&>log git push",
-    "FOO=1 >log 2>&1 git push",
-    "ls &&>log git push",
-    "bash -c \"git push",
-    "bash -c 'x; git push",
-    "echo 'x; git push",
-    "é; git push",
-    "FOO=é git push",
-    "bash -c 'echo é; git push'",
-    "echo \"日本語\" | sudo git push",
-    "git push \\\n",
-    "echo ok 2>&1 && git push",
-    "ls 2>&1; git push",
-];
-
-const FORCE: &[&str] = &[
-    "git push --force",
-    "git push \\\n --force",
-    "git  push  --force",
-    "git\tpush\t--force",
-    "bash -c 'git push --force'",
-    "sudo -u root git push --force",
-    "/usr/bin/git push --force",
-    ">log git push --force",
-    "FOO=\"a&b\" git push --force",
-    "git push\\\n --force",
-    "xargs git push --force",
-    "env FOO=1 git push --force",
-    "eval git push --force",
-    "touch a; git push -f; git push --force",
-];
-
-const PLAIN: &[&str] = &[
-    "ls; echo hi",
-    "echo a && echo b | cat",
-    "echo $(echo hi)",
-    "FOO=1 echo touch",
-    "echo \"touched f\"",
-    "echo git touch f",
-    "echo 'git push is great'",
-    "echo \"touch is great\"",
-    "printf '%s\\n' 'git push'",
-    "echo 'touch f is a command'",
-    "bash -c 'echo hi'",
-    "sh -c \"echo hi; echo there\"",
-    "eval echo hi",
-    "timeout 5 echo hi",
-    "echo f | xargs echo",
-    "find . -maxdepth 0 -exec echo {} +",
-    "env FOO=1 echo hi",
-    "FOO=\"a&b\" echo hi",
-    "FOO='a;b' echo hi",
-    "echo hi 2>&1 | cat",
-    "echo hi >out 2>&1",
-    "echo hi &>out",
-    "echo  a   b",
-    "echo\ta",
-    "echo a \\\n b",
-    "echo \"touch f",
-    "echo 'git push",
-    "echo 'é; ü'",
-    "echo \"日本語 $(echo 語)\"",
-    "FOO=é echo hi",
-    "/bin/echo hi",
-    "\\echo hi",
-];
-
-fn misses<'a>(rules: &Rules, cmds: &[&'a str], want: Action) -> Vec<&'a str> {
-    cmds.iter()
-        .copied()
-        .filter(|cmd| rules.evaluate("shell", cmd) != Some(want))
-        .collect()
-}
-
-#[test]
-fn a_deny_rule_matches_each_part_of_a_chained_shell_command() -> R {
-    let rules = Rules::new(vec![
-        Rule::new("shell", "*", Action::Allow)?,
-        Rule::new("shell", "touch *", Action::Deny)?,
-        Rule::new("shell", "git push*", Action::Deny)?,
-    ]);
-    assert_eq!(misses(&rules, HIDDEN, Action::Deny), Vec::<&str>::new());
-    assert_eq!(
-        misses(&rules, HIDDEN_PUSH, Action::Deny),
-        Vec::<&str>::new()
-    );
-    assert_eq!(misses(&rules, FORCE, Action::Deny), Vec::<&str>::new());
-    for cmd in [
-        "git add . && git push",
-        "git add .\ngit push origin main",
-        "ls; GIT_SSH=x git push",
-        "echo $(git push)",
-    ] {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
-    }
-    assert_eq!(misses(&rules, PLAIN, Action::Allow), Vec::<&str>::new());
-    assert_eq!(rules.evaluate("read", "touch f; touch g"), None);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_chained_command_cannot_dodge_a_deny_rule_even_under_yolo() -> R {
-    for yolo in [false, true] {
-        let dir = tempfile::tempdir()?;
-        let mut rules = Rules::new(vec![
-            Rule::new("shell", "*", Action::Allow)?,
-            Rule::new("shell", "touch *", Action::Deny)?,
-        ]);
-        rules.set_yolo(yolo);
-        let (ask, log) = answer(Reply::Allow);
-        let c = ctx(dir.path(), rules, ask);
-        for cmd in HIDDEN {
-            let res = run("shell", json!({ "command": cmd }), &c).await;
-            assert!(matches!(res, Err(Error::Denied(_))), "{cmd:?}: {res:?}");
-            assert!(!dir.path().join("f").exists(), "{cmd:?} ran");
-        }
-        for cmd in PLAIN {
-            let res = run("shell", json!({ "command": cmd }), &c).await;
-            assert!(res.is_ok(), "{cmd:?}: {res:?}");
-        }
-        assert!(asked(&log).is_empty());
-    }
-    Ok(())
-}
-
-#[test]
-fn an_ask_rule_matches_each_part_of_a_chained_shell_command() -> R {
-    let rules = Rules::new(vec![
-        Rule::new("shell", "*", Action::Allow)?,
-        Rule::new("shell", "touch *", Action::Ask)?,
-        Rule::new("shell", "git push*", Action::Ask)?,
-        Rule::new("shell", "git push --force*", Action::Deny)?,
-    ]);
-    assert_eq!(misses(&rules, HIDDEN, Action::Ask), Vec::<&str>::new());
-    assert_eq!(misses(&rules, HIDDEN_PUSH, Action::Ask), Vec::<&str>::new());
-    for cmd in [
-        "git add . && git push",
-        "git add .\ngit push origin main",
-        "ls; GIT_SSH=x git push",
-        "echo $(git push)",
-    ] {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Ask), "{cmd:?}");
-    }
-    assert_eq!(misses(&rules, PLAIN, Action::Allow), Vec::<&str>::new());
-    assert_eq!(misses(&rules, FORCE, Action::Deny), Vec::<&str>::new());
-    let rules = Rules::new(vec![Rule::new("shell", "touch *", Action::Ask)?]);
-    assert_eq!(rules.evaluate("shell", "ls; touch f"), Some(Action::Ask));
-    assert_eq!(rules.evaluate("shell", "ls; echo"), None);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_chained_command_cannot_dodge_an_ask_rule_but_yolo_skips_it() -> R {
-    for yolo in [false, true] {
-        let dir = tempfile::tempdir()?;
-        let mut rules = Rules::new(vec![
-            Rule::new("shell", "*", Action::Allow)?,
-            Rule::new("shell", "touch *", Action::Ask)?,
-        ]);
-        rules.set_yolo(yolo);
-        let (ask, log) = answer(Reply::Deny(None));
-        let c = ctx(dir.path(), rules, ask);
-        for cmd in HIDDEN {
-            let res = run("shell", json!({ "command": cmd }), &c).await;
-            if yolo {
-                assert!(res.is_ok(), "{cmd:?}: {res:?}");
-            } else {
-                assert!(matches!(res, Err(Error::Denied(_))), "{cmd:?}: {res:?}");
-            }
-        }
-        for cmd in PLAIN {
-            let res = run("shell", json!({ "command": cmd }), &c).await;
-            assert!(res.is_ok(), "{cmd:?}: {res:?}");
-        }
-        if yolo {
-            assert!(asked(&log).is_empty());
-            assert!(dir.path().join("f").exists());
-        } else {
-            assert_eq!(asked(&log).len(), HIDDEN.len());
-            assert!(!dir.path().join("f").exists());
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn quoted_text_is_matched_only_where_a_separator_or_wrapper_exposes_a_command() -> R {
-    let rules = Rules::new(vec![
-        Rule::new("shell", "*", Action::Allow)?,
-        Rule::new("shell", "git push*", Action::Deny)?,
-    ]);
-    for cmd in [
-        "echo 'git push is great'",
-        "grep 'git push' log",
-        "timeout 5 grep 'git push' log",
-        "sudo grep \"git push\" /var/log/x",
-        "find . -name 'git push*' -print",
-    ] {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Allow), "{cmd:?}");
-    }
-    for cmd in [
-        "echo \"ok; git push\"",
-        "echo 'a' && echo \"b | git push\"",
-        "timeout 5 echo git push",
-    ] {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
-    }
-    Ok(())
-}
-
-#[test]
-fn oversized_or_deeply_wrapped_commands_take_the_strictest_rule_instead_of_being_skipped() -> R {
-    let deny = Rules::new(vec![
-        Rule::new("shell", "*", Action::Allow)?,
-        Rule::new("shell", "rm *", Action::Deny)?,
-    ]);
-    let ask = Rules::new(vec![
-        Rule::new("shell", "*", Action::Allow)?,
-        Rule::new("shell", "rm *", Action::Ask)?,
-    ]);
-    let allow = allow_shell()?;
-    let none = Rules::default();
-    let big = "echo a;".repeat(200_000);
-    let many = "a;".repeat(100_000);
-    let words = format!("{}echo hi", "A=1 ".repeat(100));
-    let wraps = format!("{}echo hi", "env ".repeat(100));
-    let mut deep = "echo hi".to_string();
-    for _ in 0..8 {
-        deep = format!("sh -c '{}'", deep.replace('\'', "'\\''"));
-    }
-    let long_word = "x".repeat(2 << 20);
-    for cmd in [&big, &many, &words, &wraps, &deep, &long_word] {
-        assert_eq!(
-            deny.evaluate("shell", cmd),
-            Some(Action::Deny),
-            "{}",
-            &cmd[..cmd.len().min(40)]
-        );
-        assert_eq!(
-            ask.evaluate("shell", cmd),
-            Some(Action::Ask),
-            "{}",
-            &cmd[..cmd.len().min(40)]
-        );
-        assert_eq!(allow.evaluate("shell", cmd), Some(Action::Allow));
-        assert_eq!(none.evaluate("shell", cmd), None);
-    }
-    let ok = format!("{}echo hi", "A=1 ".repeat(30));
-    assert_eq!(deny.evaluate("shell", &ok), Some(Action::Allow));
-    let mut shallow = "echo hi".to_string();
-    for _ in 0..2 {
-        shallow = format!("sh -c '{}'", shallow.replace('\'', "'\\''"));
-    }
-    assert_eq!(deny.evaluate("shell", &shallow), Some(Action::Allow));
-    let hidden = shallow.replace("echo hi", "rm x");
-    assert_eq!(deny.evaluate("shell", &hidden), Some(Action::Deny));
-    Ok(())
-}
-
 #[tokio::test]
 async fn edits_and_writes_restore_and_binary_is_refused() -> R {
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("a.txt"), "one\ntwo\nthree\n")?;
-    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
     let edit = run(
         "edit",
         json!({ "path": "a.txt", "old": "two", "new": "2" }),
@@ -526,7 +96,7 @@ async fn atomic_writes_preserve_modes_symlinks_and_read_first() -> R {
     std::fs::write(&path, "one")?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751))?;
     symlink("target", dir.path().join("link"))?;
-    let mut c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    let mut c = ctx(dir.path(), answer(Reply::Cancel).0);
     c.read = Some(Default::default());
     for (tool, args) in [
         ("write", json!({ "path": "link", "content": "two" })),
@@ -618,7 +188,7 @@ async fn an_overwrite_replaces_the_file_so_other_hard_links_keep_the_old_content
 
     let dir = tempfile::tempdir()?;
     let (path, alias) = (dir.path().join("target"), dir.path().join("alias"));
-    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
     for (tool, args, after) in [
         (
             "write",
@@ -655,7 +225,7 @@ async fn edit_rejects_ambiguous_and_missing_matches() -> R {
         dir.path().join("a.rs"),
         "fn main() {\n    let total = compute(1, 2);\n    println!(\"{total}\");\n}\n",
     )?;
-    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
     run(
         "edit",
         json!({ "path": "x.txt", "old": "x", "new": "y", "all": true }),
@@ -690,7 +260,7 @@ async fn questions_unknown_tools_and_bad_arguments_are_typed() -> R {
     let dir = tempfile::tempdir()?;
     let args = json!({ "questions": [{ "question": "Which?", "options": ["a", "b"] }] });
     let (ask, log) = answer(Reply::Cancel);
-    let c = ctx(dir.path(), Rules::default(), ask);
+    let c = ctx(dir.path(), ask);
     assert!(matches!(
         run("question", args.clone(), &c).await,
         Err(Error::Cancelled)
@@ -711,41 +281,6 @@ async fn questions_unknown_tools_and_bad_arguments_are_typed() -> R {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn paths_and_symlinks_out_of_the_root_ask_first() -> R {
-    let base = tempfile::tempdir()?;
-    let root = base.path().join("proj");
-    std::fs::create_dir(&root)?;
-    std::fs::write(base.path().join("outside.txt"), "secret")?;
-    std::os::unix::fs::symlink(base.path().join("outside.txt"), root.join("link"))?;
-    std::os::unix::fs::symlink("../gone.txt", root.join("dangling"))?;
-    let rules = Rules::new(vec![
-        Rule::new("read", "*", Action::Allow)?,
-        Rule::new("write", "*", Action::Allow)?,
-    ]);
-
-    for (tool, args) in [
-        ("read", json!({ "path": "../outside.txt" })),
-        ("read", json!({ "path": "link" })),
-        ("write", json!({ "path": "dangling", "content": "x" })),
-    ] {
-        let (ask, log) = answer(Reply::Deny(None));
-        let c = ctx(&root, rules.clone(), ask);
-        let err = fail(&c, tool, args.clone()).await;
-        assert!(err.contains("outside the project root"), "{args}: {err}");
-        assert!(asked_outside(&log), "{args}");
-    }
-    assert!(!base.path().join("gone.txt").exists());
-
-    let c = ctx(&root, Rules::default(), answer(Reply::Allow).0);
-    assert_eq!(
-        run("read", json!({ "path": "link" }), &c).await?.text,
-        "1\tsecret\n"
-    );
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
 async fn symlink_parent_uses_native_target_for_files_and_shell_cwd() -> R {
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;
@@ -755,8 +290,8 @@ async fn symlink_parent_uses_native_target_for_files_and_shell_cwd() -> R {
     std::os::unix::fs::symlink("build/generated", root.join("link"))?;
     let path = root.join("link/../config");
     assert_eq!(std::fs::read_to_string(&path)?, "native config");
-    let (ask, log) = answer(Reply::Allow);
-    let mut c = ctx(&root, allow_shell()?, ask);
+    let (ask, log) = answer(Reply::Cancel);
+    let mut c = ctx(&root, ask);
     c.read = Some(Default::default());
     for p in ["link/../config".to_owned(), path.display().to_string()] {
         let out = run("read", json!({ "path": p }), &c).await?;
@@ -808,7 +343,7 @@ async fn symlink_parent_preserves_creation_and_path_errors() -> R {
     std::fs::create_dir_all(root.join("build/generated"))?;
     std::os::unix::fs::symlink("build/generated", root.join("link"))?;
     std::os::unix::fs::symlink("build/missing/../new/config", root.join("dangling"))?;
-    let c = ctx(&root, Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(&root, answer(Reply::Cancel).0);
     for path in ["dangling", "link/../new/config", "link/../absent/../other"] {
         run("write", json!({ "path": path, "content": path }), &c).await?;
     }
@@ -839,65 +374,6 @@ async fn symlink_parent_preserves_creation_and_path_errors() -> R {
     Ok(())
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn symlink_parent_checks_resolved_permissions_and_root_escape() -> R {
-    let dir = tempfile::tempdir()?;
-    let base = dir.path().canonicalize()?;
-    let root = base.join("project");
-    std::fs::create_dir_all(root.join("build/generated"))?;
-    std::fs::create_dir(base.join("generated"))?;
-    std::fs::write(root.join("build/config"), "inside")?;
-    std::fs::write(base.join("config"), "outside")?;
-    std::os::unix::fs::symlink("build/generated", root.join("link"))?;
-    std::os::unix::fs::symlink("../generated", root.join("escape"))?;
-    let rules = Rules::new(vec![
-        Rule::new("*", "*", Action::Allow)?,
-        Rule::new("read", "build/config", Action::Deny)?,
-        Rule::new("write", "build/config", Action::Deny)?,
-        Rule::new("edit", "build/config", Action::Deny)?,
-    ]);
-    let (ask, log) = answer(Reply::Deny(None));
-    let c = ctx(&root, rules, ask);
-    for (tool, args) in [
-        ("read", json!({ "path": "link/../config" })),
-        (
-            "write",
-            json!({ "path": "link/../config", "content": "wrong" }),
-        ),
-        (
-            "edit",
-            json!({ "path": "link/../config", "old": "inside", "new": "wrong" }),
-        ),
-    ] {
-        assert!(matches!(run(tool, args, &c).await, Err(Error::Denied(_))));
-    }
-    assert!(asked(&log).is_empty());
-    for (tool, args) in [
-        ("read", json!({ "path": "escape/../config" })),
-        (
-            "write",
-            json!({ "path": "escape/../new/config", "content": "wrong" }),
-        ),
-        ("shell", json!({ "command": "pwd -P", "cwd": "escape/.." })),
-    ] {
-        assert!(matches!(run(tool, args, &c).await, Err(Error::Denied(_))));
-    }
-    assert_eq!(asked(&log).len(), 3);
-    assert!(
-        asked(&log)
-            .iter()
-            .all(|req| matches!(req, Request::Permission { outside: true, .. }))
-    );
-    assert_eq!(std::fs::read_to_string(base.join("config"))?, "outside");
-    assert_eq!(
-        std::fs::read_to_string(root.join("build/config"))?,
-        "inside"
-    );
-    assert!(!base.join("new").exists());
-    Ok(())
-}
-
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn symlink_parent_follows_macos_tmp_before_parent() -> R {
@@ -909,8 +385,7 @@ async fn symlink_parent_follows_macos_tmp_before_parent() -> R {
         .join(name)
         .join("config");
     assert_eq!(std::fs::read_to_string(&path)?, "native config");
-    let rules = Rules::new(vec![Rule::new("*", "*", Action::Allow)?]);
-    let mut c = ctx(&root, rules, answer(Reply::Deny(None)).0);
+    let mut c = ctx(&root, answer(Reply::Deny(None)).0);
     c.read = Some([root.join("config")].into_iter().collect());
     assert_eq!(
         run("read", json!({ "path": path }), &c).await?.text,
@@ -937,7 +412,7 @@ async fn symlink_parent_follows_macos_tmp_before_parent() -> R {
 }
 
 #[tokio::test]
-async fn grep_and_glob_respect_gitignore_dotfiles_and_read_denies() -> R {
+async fn grep_and_glob_respect_gitignore_and_dotfiles() -> R {
     let dir = tempfile::tempdir()?;
     let files = [
         (".gitignore", "ignored.txt\n"),
@@ -945,16 +420,14 @@ async fn grep_and_glob_respect_gitignore_dotfiles_and_read_denies() -> R {
         ("src/kept.rs", "hay\nNeedle here\n"),
         (".github/workflows/ci.yml", "needle\n"),
         (".git/config", "needle\n"),
-        ("keys/secret.txt", "needle\n"),
     ];
     for (p, text) in files {
         let p = dir.path().join(p);
         std::fs::create_dir_all(p.parent().ok_or("parent")?)?;
         std::fs::write(p, text)?;
     }
-    let rules = Rules::new(vec![Rule::new("read", "keys/*", Action::Deny)?]);
     let (ask, log) = answer(Reply::Deny(None));
-    let c = ctx(dir.path(), rules, ask);
+    let c = ctx(dir.path(), ask);
     let text = |tool: &'static str, args: Value| {
         let c = &c;
         async move {
@@ -983,77 +456,6 @@ async fn grep_and_glob_respect_gitignore_dotfiles_and_read_denies() -> R {
 }
 
 #[tokio::test]
-async fn grep_checks_explicit_read_asks_before_opening_candidates() -> R {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("protected.txt");
-    std::fs::write(dir.path().join("allowed.txt"), "allowed-marker\n")?;
-    for (reply, yolo) in [
-        (Reply::Deny(None), false),
-        (Reply::Allow, false),
-        (Reply::Cancel, false),
-        (Reply::Deny(None), true),
-    ] {
-        std::fs::write(&path, "protected-marker\n")?;
-        let (answer, log) = answer(reply.clone());
-        let protected = path.clone();
-        let ask: Ask = Arc::new(move |req| {
-            let reply = answer(req);
-            let protected = protected.clone();
-            Box::pin(async move {
-                tokio::task::yield_now().await;
-                let reply = reply.await;
-                if reply == Reply::Allow {
-                    assert!(
-                        tokio::fs::write(protected, "approved-marker\n")
-                            .await
-                            .is_ok()
-                    );
-                }
-                reply
-            })
-        });
-        let mut rules = Rules::new(vec![Rule::new("read", "protected.txt", Action::Ask)?]);
-        rules.set_yolo(yolo);
-        let c = ctx(dir.path(), rules, ask);
-        let result = run("grep", json!({ "pattern": "marker" }), &c).await;
-        if yolo || reply == Reply::Allow {
-            let text = result?.text;
-            assert!(text.contains("allowed.txt\n1:allowed-marker"), "{text}");
-            if yolo {
-                assert!(text.contains("protected.txt\n1:protected-marker"), "{text}");
-            } else {
-                assert!(text.contains("protected.txt\n1:approved-marker"), "{text}");
-                assert!(!text.contains("protected-marker"), "{text}");
-            }
-        } else if reply == Reply::Cancel {
-            assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
-        } else {
-            assert!(matches!(result, Err(Error::Denied(_))), "{result:?}");
-        }
-        let expected = if yolo {
-            vec![]
-        } else {
-            vec![Request::Permission {
-                tool: "read".into(),
-                subject: "protected.txt".into(),
-                outside: false,
-            }]
-        };
-        assert_eq!(asked(&log), expected);
-        run("glob", json!({ "pattern": "*.txt" }), &c).await?;
-        assert_eq!(asked(&log), expected);
-        run(
-            "grep",
-            json!({ "pattern": "marker", "glob": "allowed.txt" }),
-            &c,
-        )
-        .await?;
-        assert_eq!(asked(&log), expected);
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn grep_keeps_file_and_result_limits() -> R {
     let dir = tempfile::tempdir()?;
     let oversized = dir.path().join("oversized.txt");
@@ -1064,9 +466,8 @@ async fn grep_keeps_file_and_result_limits() -> R {
         .set_len(5 * 1024 * 1024 + 1)?;
     std::fs::write(dir.path().join("binary.txt"), b"marker\0\n")?;
     std::fs::write(dir.path().join("allowed.txt"), "marker\n".repeat(101))?;
-    let rules = Rules::new(vec![Rule::new("read", "oversized.txt", Action::Ask)?]);
     let (ask, log) = answer(Reply::Deny(None));
-    let c = ctx(dir.path(), rules, ask);
+    let c = ctx(dir.path(), ask);
     let output = run("grep", json!({ "pattern": "marker" }), &c).await?;
     assert!(output.text.starts_with("allowed.txt\n1:marker\n"));
     assert!(output.text.contains("\n100:marker\n(stopped at 100;"));
@@ -1098,7 +499,7 @@ async fn grep_stops_walking_once_the_result_cap_is_reached() -> R {
             .status()?
             .success()
     );
-    let c = ctx(dir.path(), Rules::default(), answer(Reply::Deny(None)).0);
+    let c = ctx(dir.path(), answer(Reply::Deny(None)).0);
     let res = tokio::time::timeout(
         Duration::from_secs(5),
         run("grep", json!({ "pattern": "marker" }), &c),
@@ -1126,7 +527,7 @@ async fn grep_stops_walking_once_the_result_cap_is_reached() -> R {
 async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     let dir = tempfile::tempdir()?;
     let (tx, mut rx) = mpsc::channel(16);
-    let mut c = ctx(dir.path(), allow_shell()?, answer(Reply::Deny(None)).0);
+    let mut c = ctx(dir.path(), answer(Reply::Deny(None)).0);
     c.out = Some(tx);
     let out = run(
         "shell",
@@ -1182,7 +583,7 @@ async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
 #[tokio::test]
 async fn a_daemon_in_its_own_session_does_not_hold_the_shell_open() -> R {
     let dir = tempfile::tempdir()?;
-    let c = ctx(dir.path(), allow_shell()?, answer(Reply::Deny(None)).0);
+    let c = ctx(dir.path(), answer(Reply::Deny(None)).0);
     // The shell waits for the daemon to leave its process group, or the group
     // kill at exit would take it too.
     let command = r#"echo up; perl -MPOSIX -e 'POSIX::setsid(); open F, ">ready"; close F; sleep 8' & while [ ! -e ready ]; do sleep 0.05; done; exit 3"#;
@@ -1212,30 +613,24 @@ async fn a_daemon_in_its_own_session_does_not_hold_the_shell_open() -> R {
 }
 
 #[tokio::test]
-async fn shell_cwd_outside_the_root_asks_even_when_shell_is_allowed() -> R {
+async fn shell_cwd_supports_subdirs_outside_paths_and_rejects_files() -> R {
     let base = tempfile::tempdir()?;
     let root = base.path().join("root");
     let other = base.path().join("other");
     std::fs::create_dir_all(root.join("sub"))?;
     std::fs::create_dir(&other)?;
     std::fs::write(root.join("f"), "x")?;
-    let (ask, log) = answer(Reply::Allow);
-    let c = ctx(&root, allow_shell()?, ask);
+    let (ask, log) = answer(Reply::Cancel);
+    let c = ctx(&root, ask);
     let out = run("shell", json!({ "command": "pwd", "cwd": "sub" }), &c).await?;
     assert!(out.text.contains("/sub\n"), "{}", out.text);
-    assert!(asked(&log).is_empty());
     let err = fail(&c, "shell", json!({ "command": "pwd", "cwd": "f" })).await;
     assert!(err.contains("is not a directory"), "{err}");
 
     let cwd = other.display().to_string();
     let out = run("shell", json!({ "command": "pwd", "cwd": cwd }), &c).await?;
     assert!(out.text.contains("/other\n"), "{}", out.text);
-    assert!(asked_outside(&log));
-    let c = ctx(&root, allow_shell()?, answer(Reply::Deny(None)).0);
-    assert!(matches!(
-        run("shell", json!({ "command": "pwd", "cwd": cwd }), &c).await,
-        Err(Error::Denied(_))
-    ));
+    assert!(asked(&log).is_empty());
     Ok(())
 }
 
@@ -1244,7 +639,7 @@ async fn shell_cwd_outside_the_root_asks_even_when_shell_is_allowed() -> R {
 async fn interrupting_shell_kills_its_children() -> R {
     let dir = tempfile::tempdir()?;
     let (tx, mut rx) = mpsc::channel(16);
-    let mut c = ctx(dir.path(), allow_shell()?, answer(Reply::Deny(None)).0);
+    let mut c = ctx(dir.path(), answer(Reply::Deny(None)).0);
     c.out = Some(tx);
     let cancel = c.cancel.clone();
     let cmd = json!({ "command": "sleep 30 & echo $!; wait" });
@@ -1269,34 +664,6 @@ async fn interrupting_shell_kills_its_children() -> R {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(!alive(), "child {pid} survived the interrupt");
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_prefix_allow_rule_asks_for_a_chained_command() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut rules = Rules::new(vec![Rule::new("shell", "echo hi*", Action::Allow)?]);
-    rules.push(Rule::exact("shell", "echo a; echo b", Action::Allow)?);
-    let (ask, log) = answer(Reply::Deny(None));
-    let c = ctx(dir.path(), rules, ask);
-    run("shell", json!({ "command": "echo hi" }), &c).await?;
-    run("shell", json!({ "command": "echo a; echo b" }), &c).await?;
-    assert!(asked(&log).is_empty());
-    let chained = [
-        "echo hi; echo x",
-        "echo hi && echo x",
-        "echo hi | sh",
-        "echo hi `id`",
-        "echo hi $(id)",
-        "echo hi > f",
-        "echo hi < f",
-        "echo hi\nid",
-    ];
-    for cmd in chained {
-        let res = run("shell", json!({ "command": cmd }), &c).await;
-        assert!(matches!(res, Err(Error::Denied(_))), "{cmd}: {res:?}");
-    }
-    assert_eq!(asked(&log).len(), chained.len());
     Ok(())
 }
 
@@ -1329,7 +696,7 @@ async fn read_slices_from_either_end_and_suggests_close_names() -> R {
     std::fs::write(dir.path().join("a.txt"), body)?;
     std::fs::create_dir_all(dir.path().join("src/deep"))?;
     std::fs::write(dir.path().join("src/deep/lib.rs"), "x")?;
-    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
     let read = |args: Value| {
         let c = &c;
         async move { run("read", args, c).await.map(|o| o.text) }
@@ -1406,7 +773,7 @@ async fn atomic_writes_preserve_macos_acl_xattrs_and_resource_fork() -> R {
         before.contains(" deny read"),
         "fixture did not install the expected deny-read ACL: {before:?}"
     );
-    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
     for (tool, args) in [
         ("write", json!({ "path": "target", "content": "new" })),
         (
@@ -1454,7 +821,7 @@ async fn metadata_copy_failure_preserves_original_and_cleans_up() -> R {
     std::fs::write(&path, "original content")?;
     macos_file_command("/usr/bin/xattr", &["-w", "plasma.test", "metadata"], &path)?;
     macos_file_command("/bin/chmod", &["+a", "everyone deny readextattr"], &path)?;
-    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
     for (tool, args) in [
         ("write", json!({ "path": "target", "content": "new" })),
         (
@@ -1475,22 +842,5 @@ async fn metadata_copy_failure_preserves_original_and_cleans_up() -> R {
         macos_file_command("/usr/bin/xattr", &["-p", "plasma.test"], &path)?,
         b"metadata\n"
     );
-    Ok(())
-}
-
-#[test]
-fn ansi_c_quoting_and_macos_case_do_not_bypass_a_deny_rule() -> R {
-    let deny = Rules::new(vec![
-        Rule::new("shell", "*", Action::Allow)?,
-        Rule::new("shell", "rm *", Action::Deny)?,
-    ]);
-    for cmd in ["$'rm' -rf x", "bash -c $'rm -rf x'", "$\"rm\" -rf x"] {
-        assert_eq!(deny.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
-    }
-    #[cfg(target_os = "macos")]
-    for cmd in ["RM -rf x", "/bin/Rm -rf x", "sh -c 'RM -rf x'"] {
-        assert_eq!(deny.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
-    }
-    assert_eq!(deny.evaluate("shell", "echo $'a'"), Some(Action::Allow));
     Ok(())
 }

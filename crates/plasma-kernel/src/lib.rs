@@ -18,7 +18,6 @@ pub mod mcpimport;
 #[cfg(unix)]
 mod memory;
 mod notify;
-pub mod permission;
 pub mod prompt;
 mod questions;
 pub mod skill;
@@ -75,14 +74,14 @@ pub fn open_url(url: &str) {
         .spawn();
 }
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
-pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
+pub use plasma_tools::{Provider, Reply, Search, Web};
 pub use questions::{Asked, Question, Status as QuestionStatus, validate as validate_answer};
 pub use task::{AgentResult, AgentSpec, Task, attached as attached_tasks};
 
 pub mod kind {
     pub use plasma_store::kind::{
-        MESSAGE_CREATED, MESSAGE_PART_UPDATED, PERMISSION_GRANTED, SESSION_COMPACTED,
-        SESSION_CREATED, SESSION_DELETED, SESSION_UPDATED,
+        MESSAGE_CREATED, MESSAGE_PART_UPDATED, SESSION_COMPACTED, SESSION_CREATED, SESSION_DELETED,
+        SESSION_UPDATED,
     };
     pub const PROMPT_QUEUED: &str = "prompt.queued";
     pub const PROMPT_CANCELLED: &str = "prompt.cancelled";
@@ -177,7 +176,6 @@ pub struct Config {
     /// Default `<provider>/<model>` for sessions without their own.
     pub model: Option<String>,
     pub system: Option<String>,
-    pub rules: Rules,
     pub memory: Memory,
     /// Reasoning effort, clamped to what each model takes; a session model
     /// written `<provider>/<model>#<effort>` overrides it.
@@ -228,7 +226,6 @@ impl Config {
             cred_dir,
             model: None,
             system: None,
-            rules: Rules::default(),
             memory: Memory::ReadOnly,
             effort: Effort::HIGH,
             queue: 32,
@@ -328,7 +325,6 @@ struct Inner {
     notes: Mutex<HashMap<String, notify::Notes>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
-    yolo: AtomicBool,
     /// The skill index per session directory, rebuilt when a file it read
     /// changes.
     skill_index: Mutex<HashMap<PathBuf, Arc<skills::Index>>>,
@@ -357,8 +353,6 @@ struct Run {
     task: Option<JoinHandle<()>>,
     /// Set while `delete` waits for the turn; admission is refused.
     deleting: bool,
-    /// What the turn's skills pre-approved with `allowed-tools`.
-    grants: Vec<Rule>,
     /// The model a skill chose for the turn.
     model: Option<String>,
     /// A model call writing the activity strip is in flight.
@@ -375,12 +369,10 @@ impl Run {
     }
 }
 
-/// An open permission or question request, answered through `reply`.
+/// An open question request, answered through `reply`.
 struct Pending {
     sid: String,
     call_id: String,
-    /// `(tool, subject)` of a permission request, kept by `grant`.
-    grant: Option<(String, String)>,
     tx: oneshot::Sender<Reply>,
 }
 
@@ -587,7 +579,6 @@ impl Kernel {
                 providers: std::sync::RwLock::new(cfg.providers.clone()),
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
                 buffer: std::sync::RwLock::new(cfg.buffer),
-                yolo: AtomicBool::new(cfg.rules.yolo()),
                 skill_index: Mutex::default(),
                 slots: Arc::new(Semaphore::new(
                     cfg.max_agents.map_or(Semaphore::MAX_PERMITS, |n| {
@@ -921,22 +912,6 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner) = s;
     }
 
-    pub fn permission_mode(&self) -> plasma_protocol::PermissionMode {
-        if self.inner.yolo.load(Ordering::Relaxed) {
-            plasma_protocol::PermissionMode::Yolo
-        } else {
-            plasma_protocol::PermissionMode::Ask
-        }
-    }
-
-    /// Applies the global permission mode immediately for all subsequent tool calls.
-    pub fn set_permission_mode(&self, mode: plasma_protocol::PermissionMode) {
-        self.inner.yolo.store(
-            mode == plasma_protocol::PermissionMode::Yolo,
-            Ordering::Relaxed,
-        );
-    }
-
     /// The skills a session in `dir` offers; none while `[skills] enabled` is
     /// off. The index is rebuilt once a file or folder it read changes.
     pub fn skills(&self, dir: &Path) -> Arc<skills::Index> {
@@ -1000,18 +975,11 @@ impl Kernel {
     }
 
     /// Applies what a loaded skill asks of the session's turn until it ends:
-    /// the calls the `allowed-tools` of it and the skills it `uses`
-    /// pre-approve, and its `model` and `effort` when they name a model the
-    /// kernel can run.
+    /// its `model` and `effort` when they name a model the kernel can run.
     pub(crate) fn apply_for_turn(&self, sid: &str, chain: &[&skill::Skill]) {
         let Some(skill) = chain.first() else {
             return;
         };
-        let rules: Vec<Rule> = chain
-            .iter()
-            .flat_map(|s| skills::grants(&s.allowed))
-            .filter_map(|(tool, pattern)| Rule::new(tool, &pattern, Action::Allow).ok())
-            .collect();
         let current = || self.session(sid).ok().and_then(|s| s.model);
         let model = match (&skill.with_model, &skill.with_effort) {
             (None, None) => None,
@@ -1022,11 +990,10 @@ impl Kernel {
                 .map(|b| format!("{}#{e}", b.split('#').next().unwrap_or(&b))),
         }
         .filter(|m| self.describe_model(m).is_ok());
-        if let Some(run) = self.runs().get_mut(sid) {
-            run.grants.extend(rules);
-            if model.is_some() {
-                run.model = model;
-            }
+        if let Some(run) = self.runs().get_mut(sid)
+            && model.is_some()
+        {
+            run.model = model;
         }
     }
 
@@ -1187,31 +1154,6 @@ impl Kernel {
         Ok(removed)
     }
 
-    /// Allows an open permission request and keeps an allow rule for its
-    /// tool and subject, for the session or for every session in its
-    /// directory. False when the request is not open.
-    pub async fn grant(&self, request_id: &str, project: bool) -> Result<bool> {
-        let open = self
-            .asks()
-            .get(request_id)
-            .and_then(|p| Some((p.sid.clone(), p.grant.clone()?)));
-        let Some((sid, (tool, pattern))) = open else {
-            return Ok(false);
-        };
-        let scope = if project {
-            project_scope(&self.session(&sid)?.directory)
-        } else {
-            sid.clone()
-        };
-        self.append(vec![ev(
-            &scope,
-            kind::PERMISSION_GRANTED,
-            json!({ "tool": tool, "pattern": pattern, "session_id": sid }),
-        )])
-        .await?;
-        Ok(self.reply(request_id, Reply::Allow))
-    }
-
     /// Moves the session to `directory`, resolved against its current one.
     /// Returns the new directory.
     pub async fn move_to(&self, sid: &str, directory: &str) -> Result<String> {
@@ -1268,7 +1210,7 @@ impl Kernel {
         true
     }
 
-    /// Answers an open permission or question request. Returns false when
+    /// Answers an open question request. Returns false when
     /// the request is not open, for example after its turn was interrupted.
     pub fn reply(&self, request_id: &str, reply: Reply) -> bool {
         self.asks()
@@ -1404,41 +1346,6 @@ impl Kernel {
 
     fn read<T>(&self, f: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
         f(&self.inner.reader)
-    }
-
-    /// Configured rules plus the allow grants kept for the session, the
-    /// sessions it descends from, and its directory. A subagent inherits what
-    /// its parent was allowed always, so a delegated call the parent already
-    /// approved does not ask again.
-    fn rules(&self, sid: &str, dir: &str) -> Result<Rules> {
-        let mut rules = self.inner.cfg.rules.clone();
-        rules.set_yolo(self.permission_mode() == plasma_protocol::PermissionMode::Yolo);
-        permission::project(Path::new(dir), &mut rules).map_err(Error::Config)?;
-        let s = self.session(sid)?;
-        let mut scopes = vec![sid.to_owned()];
-        let mut seen = HashSet::from([sid.to_owned()]);
-        let mut parent = s.parent_id;
-        while let Some(p) = parent {
-            if !seen.insert(p.clone()) {
-                break;
-            }
-            scopes.push(p.clone());
-            parent = self.session(&p).ok().and_then(|s| s.parent_id);
-        }
-        scopes.push(project_scope(dir));
-        let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
-        for (tool, pattern) in self.read(|r| Ok(r.grants(&scopes)?))? {
-            rules.push(
-                Rule::exact(&tool, &pattern, Action::Allow)
-                    .map_err(|e| Error::Config(e.to_string()))?,
-            );
-        }
-        if let Some(run) = self.runs().get(sid) {
-            for r in &run.grants {
-                rules.push(r.clone());
-            }
-        }
-        Ok(rules)
     }
 
     fn session(&self, sid: &str) -> Result<Session> {
@@ -2007,10 +1914,6 @@ fn invocation(c: &Value) -> Option<Invocation> {
             .unwrap_or_default()
             .to_owned(),
     })
-}
-
-fn project_scope(dir: &str) -> String {
-    format!("project:{dir}")
 }
 
 fn ev(sid: &str, kind: &str, data: Value) -> NewEvent {

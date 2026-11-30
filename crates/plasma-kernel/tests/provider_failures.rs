@@ -72,15 +72,6 @@ async fn open_wire(
     url: &str,
     wire: Wire,
 ) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
-    open_wire_with_rules(tmp, url, wire, plasma_kernel::Rules::default()).await
-}
-
-async fn open_wire_with_rules(
-    tmp: &tempfile::TempDir,
-    url: &str,
-    wire: Wire,
-    rules: plasma_kernel::Rules,
-) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
     plasma_provider::save_key(
         &tmp.path().join("credentials"),
         "local",
@@ -103,7 +94,6 @@ async fn open_wire_with_rules(
     };
     let mut cfg = Config::new(vec![provider], tmp.path().join("credentials"));
     cfg.model = Some("local/m".into());
-    cfg.rules = rules;
     let k = Kernel::open(&tmp.path().join("data"), cfg)?;
     let sid = k
         .create(NewSession {
@@ -289,16 +279,14 @@ async fn responses_transient_failures_retry_before_output_but_permanent_failures
 
 #[tokio::test]
 async fn responses_retry_replays_a_committed_tool_result_without_rerunning_it() -> Test {
-    use plasma_kernel::{Action, Rule, Rules};
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     let tmp = tempfile::tempdir()?;
     let marker = tmp.path().join("retry-invocations.txt");
     let command = r"printf '%s\n' invoked >> retry-invocations.txt && printf '%s\n' 'committed fixture result'";
-    let rules = Rules::new(vec![Rule::exact("shell", command, Action::Allow)?]);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
-    let (k, sid) = open_wire_with_rules(&tmp, &url, Wire::OpenaiResponses, rules).await?;
+    let (k, sid) = open_wire(&tmp, &url, Wire::OpenaiResponses).await?;
 
     let call_id = "call_committed_shell";
     let args = json!({"command": command});

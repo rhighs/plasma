@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Test, event, form, permission, ready, send, session_info};
+use common::{Test, event, form, ready, send, session_info};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{AppState, BlockKind, ConnectionStatus, Effect, MessageKind, Msg, update};
 use serde_json::json;
@@ -172,22 +172,10 @@ fn a_nested_task_listing_loads_pending_requests_from_descendants() -> Test {
         vec![task("tsk_leaf", "ses_child", "ses_leaf")?],
     );
     let generation = state.requests.generation();
-    assert!(effects.contains(&Effect::FetchPermissions {
-        session_id: "ses_leaf".into(),
-        generation,
-    }));
     assert!(effects.contains(&Effect::FetchForms {
         session_id: "ses_leaf".into(),
         generation,
     }));
-    update(
-        &mut state,
-        Msg::PermissionsLoaded {
-            session_id: "ses_leaf".into(),
-            requests: vec![permission("per_leaf", "ses_leaf", "read", &[])?],
-            generation,
-        },
-    );
     update(
         &mut state,
         Msg::FormsLoaded {
@@ -202,13 +190,6 @@ fn a_nested_task_listing_loads_pending_requests_from_descendants() -> Test {
         },
     );
     let scope = state.request_scope();
-    assert_eq!(
-        state
-            .requests
-            .permission_in(&scope)
-            .map(|req| req.id.as_str()),
-        Some("per_leaf")
-    );
     assert_eq!(
         state.requests.form_in(&scope).map(|form| form.id.as_str()),
         Some("frm_leaf")
@@ -257,17 +238,11 @@ fn assert_effects(mut actual: Vec<Effect>, expected: impl IntoIterator<Item = Ef
     assert!(actual.is_empty(), "unexpected effects: {actual:?}");
 }
 
-fn queue_reads(session: &str, generation: u64) -> [Effect; 2] {
-    [
-        Effect::FetchPermissions {
-            session_id: session.into(),
-            generation,
-        },
-        Effect::FetchForms {
-            session_id: session.into(),
-            generation,
-        },
-    ]
+fn queue_reads(session: &str, generation: u64) -> [Effect; 1] {
+    [Effect::FetchForms {
+        session_id: session.into(),
+        generation,
+    }]
 }
 
 fn hinted_branch() -> Result<plasma_protocol::SessionInfo, Box<dyn std::error::Error>> {
@@ -316,14 +291,6 @@ fn delayed_tree_cannot_revive_branch_removed_by_empty_listing() -> Test {
     assert_effects(effects, queue_reads("ses_leaf", generation));
 
     // Settle the reads so deduplication cannot hide a bad scope restoration.
-    update(
-        &mut state,
-        Msg::PermissionsLoaded {
-            session_id: "ses_leaf".into(),
-            generation,
-            requests: vec![],
-        },
-    );
     update(
         &mut state,
         Msg::FormsLoaded {
@@ -377,36 +344,31 @@ fn stale_leaf_queue_reads(detach: bool) -> Test {
         assert_eq!(state.request_scope(), ["ses_1"]);
     }
 
-    // Make both in-flight reads stale without issuing new reads for the leaf.
+    // Make the in-flight read stale without issuing new reads for the leaf.
     send(
         &mut state,
         event(
-            "evt_parent_permission",
-            "permission.asked",
+            "evt_parent_form",
+            "form.created",
             2_000.0,
             json!({
-                "id": "per_parent",
-                "sessionID": "ses_1",
-                "action": "read",
-                "resources": []
+                "form": {
+                    "id": "frm_parent",
+                    "sessionID": "ses_1",
+                    "title": "Question",
+                    "fields": []
+                }
             }),
         )?,
     );
     let retry_generation = state.requests.generation();
     assert_ne!(generation, retry_generation);
 
-    let completions = [
-        Msg::PermissionsLoaded {
-            session_id: "ses_leaf".into(),
-            generation,
-            requests: vec![],
-        },
-        Msg::FormsLoaded {
-            session_id: "ses_leaf".into(),
-            generation,
-            forms: vec![],
-        },
-    ];
+    let completions = [Msg::FormsLoaded {
+        session_id: "ses_leaf".into(),
+        generation,
+        forms: vec![],
+    }];
     for (completion, retry) in completions
         .into_iter()
         .zip(queue_reads("ses_leaf", retry_generation))
@@ -436,27 +398,11 @@ fn tree_and_task_responses_share_pending_queue_reads_until_they_settle() -> Test
 
     update(
         &mut state,
-        Msg::PermissionsLoaded {
+        Msg::QueueReadFailed {
             session_id: "ses_leaf".into(),
             generation,
-            requests: vec![],
         },
     );
-    let [permissions, _] = queue_reads("ses_leaf", generation);
-    assert_effects(
-        tasks_loaded(&mut state, "ses_branch", vec![leaf.clone()]),
-        [permissions],
-    );
-    for forms in [false, true] {
-        update(
-            &mut state,
-            Msg::QueueReadFailed {
-                session_id: "ses_leaf".into(),
-                generation,
-                forms,
-            },
-        );
-    }
     assert_effects(
         tasks_loaded(&mut state, "ses_branch", vec![leaf]),
         queue_reads("ses_leaf", generation),
@@ -491,10 +437,11 @@ fn branch_response_before_attachment_reconciles_newly_visible_queues() -> Test {
         vec![task("tsk_leaf", "ses_branch", "ses_leaf")?],
     );
     assert!(effects.contains(&fetch_tasks("ses_leaf")));
-    assert!(!effects.iter().any(|effect| matches!(
-        effect,
-        Effect::FetchPermissions { .. } | Effect::FetchForms { .. }
-    )));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::FetchForms { .. }))
+    );
     assert_eq!(state.request_scope(), vec!["ses_view"]);
 
     let mut resumed = task("tsk_resume", "ses_view", "ses_branch")?;
@@ -502,21 +449,14 @@ fn branch_response_before_attachment_reconciles_newly_visible_queues() -> Test {
     let effects = tasks_loaded(&mut state, "ses_view", vec![resumed]);
     let generation = state.requests.generation();
     for id in ["ses_branch", "ses_leaf"] {
-        for expected in [
-            Effect::FetchPermissions {
-                session_id: id.into(),
-                generation,
-            },
-            Effect::FetchForms {
-                session_id: id.into(),
-                generation,
-            },
-        ] {
-            assert_eq!(
-                effects.iter().filter(|effect| **effect == expected).count(),
-                1
-            );
-        }
+        let expected = Effect::FetchForms {
+            session_id: id.into(),
+            generation,
+        };
+        assert_eq!(
+            effects.iter().filter(|effect| **effect == expected).count(),
+            1
+        );
         assert!(!effects.contains(&fetch_tasks(id)));
     }
     assert_eq!(
@@ -572,31 +512,25 @@ fn detaching_a_resumed_session_excludes_its_descendants_from_requests() -> Test 
     tasks_loaded(&mut state, "ses_1", vec![resumed.clone()]);
     let child = task("tsk_child", "ses_branch", "ses_leaf")?;
     tasks_loaded(&mut state, "ses_branch", vec![child.clone()]);
-    state
-        .requests
-        .queue_permission(permission("per_leaf", "ses_leaf", "read", &[])?);
-    assert!(
-        state
-            .requests
-            .permission_in(&state.request_scope())
-            .is_some()
-    );
+    state.requests.queue_form(form(
+        "frm_leaf",
+        "ses_leaf",
+        "Question",
+        json!({ "type": "string", "key": "q0", "title": "Proceed?" }),
+    )?);
+    assert!(state.requests.form_in(&state.request_scope()).is_some());
 
     resumed.status = TaskStatus::Completed;
     resumed.time.updated = 2_000.0;
     tasks_loaded(&mut state, "ses_1", vec![resumed]);
     assert_eq!(state.request_scope(), vec!["ses_1"]);
-    assert!(
-        state
-            .requests
-            .permission_in(&state.request_scope())
-            .is_none()
-    );
+    assert!(state.requests.form_in(&state.request_scope()).is_none());
     let effects = tasks_loaded(&mut state, "ses_branch", vec![child]);
-    assert!(!effects.iter().any(|effect| matches!(
-        effect,
-        Effect::FetchPermissions { .. } | Effect::FetchForms { .. }
-    )));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::FetchForms { .. }))
+    );
     Ok(())
 }
 
@@ -702,10 +636,6 @@ fn shutdown_freezes_timers_and_stream_reset_refetches() -> Test {
                 limit: 200,
                 cursor: None
             },
-            Effect::FetchPermissions {
-                generation: state.requests.generation(),
-                session_id: "ses_1".to_string()
-            },
             Effect::FetchForms {
                 generation: state.requests.generation(),
                 session_id: "ses_1".to_string()
@@ -775,20 +705,16 @@ fn a_stale_message_page_never_overwrites_a_newer_one() -> Test {
 #[test]
 fn stream_reset_rereads_requests_queued_in_other_sessions() -> Test {
     let mut state = ready();
-    state.requests.queue_permission(common::permission(
-        "per_child",
+    state.requests.queue_form(form(
+        "frm_child",
         "ses_child",
-        "bash",
-        &["ls"],
+        "Question",
+        json!({ "type": "string", "key": "q0", "title": "Proceed?" }),
     )?);
     let effects = send(
         &mut state,
         event("client-reset:1", "stream.reset", 2000.0, json!(null))?,
     );
-    assert!(effects.contains(&Effect::FetchPermissions {
-        generation: state.requests.generation(),
-        session_id: "ses_child".to_string()
-    }));
     assert!(effects.contains(&Effect::FetchForms {
         generation: state.requests.generation(),
         session_id: "ses_child".to_string()
@@ -796,14 +722,14 @@ fn stream_reset_rereads_requests_queued_in_other_sessions() -> Test {
     let generation = state.requests.generation();
     update(
         &mut state,
-        Msg::PermissionsLoaded {
+        Msg::FormsLoaded {
             generation,
             session_id: "ses_child".to_string(),
-            requests: Vec::new(),
+            forms: Vec::new(),
         },
     );
     assert!(
-        state.requests.permissions().is_empty(),
+        state.requests.forms().is_empty(),
         "an answered request leaves the queue"
     );
     Ok(())

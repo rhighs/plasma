@@ -1,8 +1,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::permission::ask;
-use crate::{Ctx, Error, Output, Reply, Request};
+use crate::{Ctx, Error, Output, Reply, Request, ask};
 
 #[derive(Deserialize)]
 struct Args {
@@ -23,7 +22,7 @@ pub const MAX_TEXT: usize = 500;
 pub const MAX_OPTIONS: usize = 16;
 pub const MAX_OPTION: usize = 200;
 
-/// The validated arguments go to the caller as-is; the answer comes back as
+/// The validated arguments go to the caller as-is; the answer comes back as JSON.
 pub(crate) async fn ask_user(args: Value, ctx: &Ctx) -> Result<Output, Error> {
     let parsed: Args =
         serde_json::from_value(args.clone()).map_err(|err| Error::Args(err.to_string()))?;
@@ -64,6 +63,5 @@ pub(crate) async fn ask_user(args: Value, ctx: &Ctx) -> Result<Output, Error> {
         Reply::Deny(msg) => Err(Error::Denied(
             msg.unwrap_or_else(|| "the user declined to answer".into()),
         )),
-        Reply::Allow => Err(Error::Failed("the question received no answer".into())),
     }
 }

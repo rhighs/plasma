@@ -1885,7 +1885,7 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
                 version: message.revision,
             });
         }
-        // A notice carries no interactive affordance: a permission record,
+        // A notice carries no interactive affordance: a rejected prompt, a
         // a shell echo or a connection line is final as soon as it exists.
         MessageKind::Notice { text } => blocks.push(Block {
             id: BlockId::new(message.id.clone(), 0),
