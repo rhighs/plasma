@@ -27,7 +27,7 @@ Automated layout tests and desktop PTY drives cover narrow mobile widths, short 
 
 ```sh
 pkg install rust clang git
-git clone https://github.com/superaligned-to/plasma
+git clone https://github.com/rhighs/plasma
 cd plasma
 ./install.sh
 ```

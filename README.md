@@ -33,7 +33,7 @@
 Install Rust with [rustup](https://rustup.rs), then build and install Plasma:
 
 ```sh
-git clone https://github.com/superaligned-to/plasma
+git clone https://github.com/rhighs/plasma
 cd plasma
 ./install.sh
 ```
