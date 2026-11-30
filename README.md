@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="#quickstart">Quickstart</a> ·
+  <a href="#install">Install</a> ·
   <a href="docs/cheatsheet.md">Keys &amp; commands</a> ·
   <a href="docs/settings.md">Settings</a> ·
   <a href="docs/architecture.md">Architecture</a>
@@ -19,64 +19,78 @@
 
 ## Why Plasma
 
-- **Built for the terminal.** Run fullscreen or inline with keyboard navigation, live host stats, expandable tool output, and a dedicated viewer for background shell logs.
-- **Bring your own model.** Connect Anthropic, OpenAI, a ChatGPT subscription, OpenRouter, or any local OpenAI-compatible server.
+- **Built for the terminal.** Run fullscreen or inline with keyboard navigation, live host stats, expandable tool output, and a live viewer for background shell logs.
+- **Bring your own model.** Connect Anthropic, OpenAI, a ChatGPT subscription, OpenRouter, or any OpenAI-compatible server.
 - **Parallel subagents.** Delegate tasks to child sessions and inspect or stop them from the prompt.
 - **Explicit rules.** Control file writes, shell commands, and MCP tools with layered allow, ask, and deny rules. Project allow rules apply only after you trust the directory.
 - **Local sessions.** Every conversation, tool output, and token count lives in plain JSONL files on disk so you can reopen any session later.
 
-## Quickstart
+## Install
 
-Install Rust via [rustup](https://rustup.rs), then clone and install `plasma`:
+Install the latest prebuilt binary on macOS or Linux:
 
 ```sh
-git clone https://github.com/rhighs/plasma
-cd plasma
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | sh
 ```
 
-`install.sh` compiles the binary and links it into `~/.local/bin`. Make sure `~/.local/bin` is on your `PATH`.
+Track rolling builds from `main`:
 
-Export an API key and start Plasma inside a repository:
+```sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | PLASMA_CHANNEL=dev sh
+```
+
+Or build from source with [Rust](https://rustup.rs):
+
+```sh
+git clone https://github.com/rhighs/plasma && cd plasma && ./install.sh
+```
+
+`install.sh` links `plasma` into `~/.local/bin`. Make sure `~/.local/bin` is on your `PATH`.
+
+## Quickstart
+
+Set an API key and start Plasma inside a repository:
 
 ```sh
 export ANTHROPIC_API_KEY=...
-cd ~/code/my-project
 plasma
 ```
 
-Prefer a ChatGPT subscription instead? Run `plasma login chatgpt`. See [settings](docs/settings.md) for other providers, custom endpoints, and local servers.
+Or sign in with a ChatGPT subscription:
 
 ```sh
-plasma -c                 # continue the last session
-plasma --session <id>     # reopen a saved session
-plasma doctor             # inspect config, paths, and providers
-plasma update             # pull the latest stable or dev build
+plasma login chatgpt
 ```
 
-Inside the TUI, press `esc` to interrupt a turn, `ctrl+c` to clear the draft, and `!` on an empty prompt to enter shell mode (`& cmd` starts a background shell). Full keybindings and slash commands live in the [cheatsheet](docs/cheatsheet.md).
+Common commands:
 
-### Run one prompt
+```sh
+plasma -c
+plasma --session <id>
+plasma doctor
+plasma update
+```
+
+Run a single prompt from the shell:
 
 ```sh
 plasma run "Summarize the changes in this checkout"
 plasma ask "What does this project do?"
 ```
 
-`plasma run` streams the response to stdout and records a resumable session. `plasma ask` prints only the final reply. Everything executes in the foreground process, so quitting stops active work. After editing config files or environment variables, restart `plasma` to pick up the changes.
+`plasma run` streams the answer and saves a resumable session; `plasma ask` prints only the final reply. Inside the TUI, press `esc` to interrupt, `ctrl+c` to clear the draft, and `!` on an empty prompt for shell mode (`& cmd` starts a background shell).
 
-## Configure your project
+## Configure a project
 
-Config layers stack from `~/.plasma/` down through any `.plasma/` directories along the path to your working directory. Deny and ask rules always take effect; project allow rules and MCP servers wait for explicit trust.
+Settings layer from `~/.plasma/` down to your working directory. Deny and ask rules always apply; project allow rules and MCP servers require explicit trust.
 
 ```sh
-plasma init            # create .plasma/config.toml here
-plasma trust           # trust this project's allow rules and MCP servers
-plasma config          # inspect effective settings
-plasma config --prompt # print the assembled system prompt
+plasma init
+plasma trust
+plasma config
 ```
 
-YOLO mode is on by default (`--ask` or `plasma config set yolo false` switches to interactive permission prompts). See [settings](docs/settings.md) for permission patterns, prompt files, skills, and MCP configuration.
+YOLO mode is enabled by default (`--ask` or `plasma config set yolo false` switches to interactive prompts). See [settings](docs/settings.md) for permission patterns, prompt files, skills, providers, and MCP servers.
 
 ## Documentation
 
@@ -100,7 +114,6 @@ YOLO mode is on by default (`--ask` or `plasma config set yolo false` switches t
 ```sh
 cargo build --locked -p plasma-cli --bin plasma
 script/affected test --worktree
-script/tui-drive/agent-enter-test.sh
 ```
 
 MIT licensed. See [LICENSE](LICENSE).
