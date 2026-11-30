@@ -109,3 +109,78 @@ fn omitted_tasks_survive_one_read_without_preventing_deletes() -> Test {
     assert!(tasks.task("other").is_some());
     Ok(())
 }
+
+#[test]
+fn step_usage_ignores_untracked_root_sessions_and_tracks_then_prunes_task_sessions() -> Test {
+    use plasma_protocol::{DurableEvent, Event};
+    use plasma_tui_core::{AppState, ConnectionStatus, Msg, update};
+
+    let mut state = AppState::default();
+    update(
+        &mut state,
+        Msg::Connection {
+            status: ConnectionStatus::Connected,
+        },
+    );
+    let step_event =
+        |id: &str, session_id: &str, seq: u64, output: f64| -> Result<Event, Box<dyn Error>> {
+            let mut event: Event = serde_json::from_value(serde_json::json!({
+                "id": id,
+                "type": "session.step.ended",
+                "created": 1_000.0 + seq as f64,
+                "data": {
+                    "sessionID": session_id,
+                    "assistantMessageID": format!("msg_{seq}"),
+                    "finish": "stop",
+                    "cost": 0.0,
+                    "tokens": {
+                        "input": 10.0,
+                        "output": output,
+                        "reasoning": 0.0,
+                        "cache": { "read": 0.0, "write": 0.0 }
+                    }
+                }
+            }))?;
+            event.durable = Some(DurableEvent {
+                aggregate_id: session_id.to_owned(),
+                seq,
+                version: 1,
+            });
+            Ok(event)
+        };
+
+    // Root session steps must NOT accumulate in TaskState::step_usage.
+    update(
+        &mut state,
+        Msg::Event(Box::new(step_event("e_root_1", "ses_root", 1, 50.0)?)),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(step_event("e_root_2", "ses_root", 2, 75.0)?)),
+    );
+    assert!(
+        state.tasks.step_usage("ses_root").is_none(),
+        "untracked root session must not accumulate step_usage"
+    );
+
+    // Tracked task session DOES record step_usage.
+    let mut child_task = task("tsk_1", "ses_root", "running", 1, 1_500.0)?;
+    child_task.session_id = Some("ses_child".into());
+    state.tasks.apply_task(&child_task);
+    update(
+        &mut state,
+        Msg::Event(Box::new(step_event("e_child_1", "ses_child", 3, 20.0)?)),
+    );
+    let (last, total_out) = state
+        .tasks
+        .step_usage("ses_child")
+        .ok_or("tracked child records step_usage")?;
+    assert_eq!(last.map(|t| t.input), Some(10.0));
+    assert_eq!(total_out, Some(20.0));
+
+    // Removing the task drops its step_usage entry.
+    state.tasks.replace_tasks("ses_root", vec![]);
+    state.tasks.replace_tasks("ses_root", vec![]);
+    assert!(state.tasks.step_usage("ses_child").is_none());
+    Ok(())
+}

@@ -434,3 +434,51 @@ fn composer_mutations_on_home_invalidate_home_return() -> Test {
     assert_eq!(state.active_session(), None);
     Ok(())
 }
+
+#[test]
+fn child_pending_requests_aggregate_onto_their_parent_in_now_panel() -> Test {
+    let mut state = start()?;
+    let child = |id: &str, parent: &str| -> Result<SessionInfo, serde_json::Error> {
+        serde_json::from_value(json!({
+            "id": id,
+            "parentID": parent,
+            "projectID": "proj_1",
+            "cost": 0.0,
+            "tokens": { "input": 0.0, "output": 0.0, "reasoning": 0.0, "cache": { "read": 0.0, "write": 0.0 } },
+            "time": { "created": 9_000.0, "updated": 9_100.0 },
+            "title": id,
+            "location": { "directory": "/work/a" },
+        }))
+    };
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(child("ses_c1", "ses_here")?)),
+    );
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(child("ses_c2", "ses_here")?)),
+    );
+    state
+        .requests
+        .queue_permission(common::permission("p1", "ses_c1", "bash", &["ls"])?);
+    state
+        .requests
+        .queue_permission(common::permission("p2", "ses_c2", "write", &["a.rs"])?);
+
+    let all = home::home(&state);
+    let parent_row = all
+        .now
+        .rows
+        .iter()
+        .find(|row| row.target == Some(Target::Session("ses_here".into())))
+        .ok_or("idle parent with asking children appears in Now")?;
+    assert_eq!(parent_row.label, "needs you");
+    assert!(
+        !all.recent
+            .rows
+            .iter()
+            .any(|row| row.target == Some(Target::Session("ses_here".into()))),
+        "asking parent is not duplicated in Recent"
+    );
+    Ok(())
+}

@@ -48,7 +48,10 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::PushOverlay { overlay } => push_overlay(state, overlay),
         Msg::PopOverlay => {
-            state.overlays.pop();
+            if state.overlays.pop() == Some(Overlay::Form) {
+                state.manage.form = None;
+            }
+            state.manage.confirm = None;
             Vec::new()
         }
         Msg::OverlayFilter { filter } => {
@@ -234,6 +237,12 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
 }
 
 fn overlay_move(state: &mut AppState, delta: isize) -> Vec<Effect> {
+    if let Some(surface) = state.overlays.top_surface_mut()
+        && surface.kind() == Overlay::Goal
+    {
+        surface.scroll_selection(delta);
+        return Vec::new();
+    }
     let rows = state
         .overlays
         .top_surface()
@@ -544,6 +553,10 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
         return Vec::new();
     };
     let kind = surface.kind();
+    if kind == Overlay::Goal {
+        state.overlays.pop();
+        return Vec::new();
+    }
     let selected = surface.selected();
     let row = surface_rows(state, surface).items().get(selected).cloned();
     let Some(row) = row else {
@@ -601,20 +614,29 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             Vec::new()
         }
         Overlay::Palette => {
-            state.composer.set_draft(format!("/{} ", row.id));
+            let name = crate::composer::sanitize_token(&row.id);
+            if !name.is_empty() {
+                state.composer.set_draft(format!("/{name} "));
+            }
             state.overlays.pop();
             Vec::new()
         }
         Overlay::Help => {
             if row.kind == RowKind::Command {
-                state.composer.set_draft(format!("/{} ", row.id));
+                let name = crate::composer::sanitize_token(&row.id);
+                if !name.is_empty() {
+                    state.composer.set_draft(format!("/{name} "));
+                }
                 state.overlays.pop();
             }
             Vec::new()
         }
         Overlay::Skills => {
             state.overlays.pop();
-            state.composer.set_draft(format!("/{} ", row.id));
+            let name = crate::composer::sanitize_token(&row.id);
+            if !name.is_empty() {
+                state.composer.set_draft(format!("/{name} "));
+            }
             Vec::new()
         }
         Overlay::Questions => open_question(state, &row.id),

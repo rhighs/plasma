@@ -550,3 +550,47 @@ fn first_prompt_keeps_its_start_time_while_the_session_is_created() -> Test {
     assert_eq!(state.starting_turn(), Some(1000.0));
     Ok(())
 }
+
+#[test]
+fn prepare_paste_and_snapshot_validation_reject_unicode_tag_characters() {
+    let tagged = "hello\u{e0000}\u{e0001}\u{e0041}\u{e007f}world";
+    assert_eq!(prepare_paste(tagged), "helloworld");
+
+    let mut composer = Composer::default();
+    composer.set_draft(tagged);
+    assert!(!composer.snapshot().valid_editor());
+}
+
+#[test]
+fn clear_draft_and_fresh_session_creation_prune_discarded_pastes() -> Test {
+    let pasted = long_paste(20);
+    let mut composer = Composer::default();
+    composer.paste(&pasted);
+    let marker = composer.draft().to_string();
+    assert_eq!(composer.expand(&marker), pasted);
+    composer.clear_draft();
+    assert_eq!(
+        composer.expand(&marker),
+        marker,
+        "clearing the draft prunes unreferenced pastes"
+    );
+
+    let mut state = AppState::default();
+    state.composer.paste(&pasted);
+    let fresh_marker = state.composer.draft().to_string();
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(
+        effects,
+        vec![Effect::CreateSession {
+            text: pasted,
+            agent: None,
+            model: None,
+        }]
+    );
+    assert_eq!(
+        state.composer.expand(&fresh_marker),
+        fresh_marker,
+        "fresh session creation prunes discarded paste after expanding it"
+    );
+    Ok(())
+}

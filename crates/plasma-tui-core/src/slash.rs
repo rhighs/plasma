@@ -58,7 +58,7 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     if let CommandTarget::Builtin(spec) = target {
         if spec.name == "connect" && !arguments.is_empty() {
             // An API key never enters the prompt history.
-            state.composer.editor_mut().take();
+            state.composer.clear_draft();
         } else {
             state.composer.take_for_command();
         }
@@ -168,7 +168,7 @@ pub(crate) fn leave_session(state: &mut AppState) {
     state.home_on = false;
     state.home_return = None;
     state.home_return_rev = None;
-    state.retry_notice = None;
+    crate::update::clear_active_session_state(state);
     if state.active_session.take().is_some() {
         state.composer.deselect();
         state.scroll.reset();
@@ -416,7 +416,6 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         && pending.integration == integration
         && !key.is_empty()
     {
-        state.oauth = None;
         tell(state, &format!("connecting {integration}"));
         return vec![Effect::CompleteOAuth {
             integration: integration.to_string(),

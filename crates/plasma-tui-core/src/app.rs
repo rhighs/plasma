@@ -16,7 +16,7 @@ use plasma_protocol::{
     IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply, PermissionRequest,
     SkillInfo,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 /// Up to this many event IDs are remembered for duplicate suppression.
 const SEEN_EVENT_LIMIT: usize = 4096;
@@ -628,12 +628,27 @@ impl Requests {
         ) {
             return;
         }
-        let key = field.key().to_string();
-        if let Some(input) = self.inputs.get_mut(form_id)
-            && let Some(buffer) = input.values.get_mut(&key)
+        if let FormField::String {
+            options,
+            custom: Some(false),
+            ..
+        } = field
+            && !options.is_empty()
         {
-            buffer.pop();
-            input.error = None;
+            return;
+        }
+        let key = field.key().to_string();
+        if let Some(input) = self.inputs.get_mut(form_id) {
+            if let FormField::String { options, .. } = field
+                && !options.is_empty()
+                && !typing_custom(input, field)
+            {
+                return;
+            }
+            if let Some(buffer) = input.values.get_mut(&key) {
+                buffer.pop();
+                input.error = None;
+            }
         }
     }
 
@@ -1214,6 +1229,8 @@ pub struct AppState {
     /// Inbox items waiting for consumption (user) or delivery (synthetic).
     pub queued: BTreeMap<String, QueuedItem>,
     pub input_receipts: BTreeMap<String, plasma_protocol::InputReceipt>,
+    /// FIFO order of terminal receipts in `input_receipts` for bounded eviction.
+    pub terminal_receipts: VecDeque<String>,
     /// The fullscreen transcript position for the active session.
     pub scroll: TranscriptScroll,
     /// The session whose retained range is held because the operator is
@@ -1370,50 +1387,52 @@ impl AppState {
     /// first, then every descendant known from a session read or a task.
     /// Empty without an active session.
     pub fn request_scope(&self) -> Vec<String> {
-        let Some(active) = self.active_session.clone() else {
+        let Some(active) = self.active_session.as_deref() else {
             return Vec::new();
         };
-        let edges: Vec<(&str, &str)> = self
-            .sessions
-            .summaries()
-            .into_iter()
-            .filter_map(|summary| {
-                summary
-                    .parent_id
-                    .as_deref()
-                    .map(|parent| (parent, summary.id.as_str()))
-            })
-            .chain(self.sessions.summaries().into_iter().filter_map(|summary| {
-                let hint = summary.resumed_parent_id.as_deref()?;
-                self.tasks
-                    .resumed_parent(&summary.id, Some(hint))
-                    .map(|parent| (parent, summary.id.as_str()))
-            }))
-            .chain(
-                self.tasks
-                    .tasks()
-                    .filter(|task| {
-                        task.kind.as_deref() != Some("resumed") || is_resumed_attachment(task)
-                    })
-                    .filter_map(|task| {
-                        task.session_id
-                            .as_deref()
-                            .map(|child| (task.parent_id.as_str(), child))
-                    }),
-            )
-            .collect();
-        let mut scope = vec![active];
+        let summaries = self.sessions.summaries();
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for summary in &summaries {
+            if let Some(parent) = summary.parent_id.as_deref() {
+                children
+                    .entry(parent)
+                    .or_default()
+                    .push(summary.id.as_str());
+            }
+            if let Some(hint) = summary.resumed_parent_id.as_deref()
+                && let Some(parent) = self.tasks.resumed_parent(&summary.id, Some(hint))
+            {
+                children
+                    .entry(parent)
+                    .or_default()
+                    .push(summary.id.as_str());
+            }
+        }
+        for task in self.tasks.tasks() {
+            if (task.kind.as_deref() != Some("resumed") || is_resumed_attachment(task))
+                && let Some(child) = task.session_id.as_deref()
+            {
+                children
+                    .entry(task.parent_id.as_str())
+                    .or_default()
+                    .push(child);
+            }
+        }
+        let mut order: Vec<&str> = vec![active];
+        let mut visited: HashSet<&str> = HashSet::from([active]);
         let mut index = 0;
-        while index < scope.len() {
-            let parent = scope[index].clone();
-            for (_, child) in edges.iter().filter(|(from, _)| *from == parent) {
-                if !scope.iter().any(|known| known == child) {
-                    scope.push((*child).to_string());
+        while index < order.len() {
+            let parent = order[index];
+            if let Some(kids) = children.get(parent) {
+                for &child in kids {
+                    if visited.insert(child) {
+                        order.push(child);
+                    }
                 }
             }
             index += 1;
         }
-        scope
+        order.into_iter().map(str::to_owned).collect()
     }
 
     /// The sessions that keep a transcript: the request scope, whose children
@@ -1440,18 +1459,19 @@ impl AppState {
             return Vec::new();
         };
         let visible = self.overlays.reasoning_visible(session_id);
-        // Inline mode has already written earlier rows to scrollback, so
-        // only fullscreen can fold later calls into them.
-        if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
-            self.transcript
-                .shaped_blocks(session_id, visible, Shape::Grouped)
-        } else if self.screen == crate::config::ScreenMode::Inline
-            && self.awaiting_input(session_id)
-        {
-            self.transcript
-                .shaped_blocks(session_id, visible, Shape::Held)
-        } else {
-            self.transcript.blocks(session_id, visible)
+        let held =
+            self.screen == crate::config::ScreenMode::Inline && self.awaiting_input(session_id);
+        match (self.settings.compact_tools(), held) {
+            (true, true) => self
+                .transcript
+                .shaped_blocks(session_id, visible, Shape::GroupedHeld),
+            (true, false) => self
+                .transcript
+                .shaped_blocks(session_id, visible, Shape::Grouped),
+            (false, true) => self
+                .transcript
+                .shaped_blocks(session_id, visible, Shape::Held),
+            (false, false) => self.transcript.blocks(session_id, visible),
         }
     }
 

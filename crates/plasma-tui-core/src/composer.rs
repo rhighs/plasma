@@ -150,6 +150,23 @@ pub fn prepare_paste(input: &str) -> String {
     out
 }
 
+/// Strip escape sequences, control characters (including newline, carriage
+/// return and tab), Unicode bidi controls and Unicode Tag characters from a
+/// single-line external token before inserting it into the composer draft.
+pub fn sanitize_token(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\u{1b}' => skip_escape(&mut chars),
+            '\r' | '\n' | '\t' => {}
+            value if is_control(value) => {}
+            value => out.push(value),
+        }
+    }
+    out
+}
+
 /// Split a leading slash command into its name and arguments.
 ///
 /// `None` for text that does not start a command, including `//path` and a bare
@@ -794,6 +811,7 @@ impl Composer {
             self.rollback = None;
         } else {
             self.drafts.remove(session);
+            self.prune_pastes();
         }
     }
 
@@ -828,11 +846,13 @@ impl Composer {
     pub fn set_draft(&mut self, text: impl Into<String>) {
         self.revision += 1;
         self.editor.set_text(text);
+        self.prune_pastes();
     }
 
     pub fn clear_draft(&mut self) {
         self.revision += 1;
         self.editor.clear();
+        self.prune_pastes();
     }
 
     pub fn editor(&self) -> &Editor {
@@ -852,6 +872,7 @@ impl Composer {
             self.editor.insert(text);
             return;
         }
+        self.prune_pastes();
         self.next_paste += 1;
         let id = self.next_paste;
         self.editor.insert(&placeholder(id, text));
@@ -947,6 +968,7 @@ impl Composer {
         }
         self.editor.clear();
         self.picked.clear();
+        self.prune_pastes();
     }
 
     /// Record a file picked from the `@` popup.
@@ -1154,8 +1176,8 @@ fn mentioned(picked: &[(String, String)], text: &str) -> Vec<AttachedFile> {
         .collect()
 }
 
-/// C0 (except newline and tab), DEL, C1 and the Unicode bidi controls, which
-/// could reorder a pasted command on a terminal that applies bidi.
+/// C0 (except newline and tab), DEL, C1, Unicode bidi controls and Unicode Tag
+/// characters, which could reorder or spoof pasted text on a terminal.
 fn is_control(value: char) -> bool {
     let code = u32::from(value);
     (code < 0x20 && value != '\n' && value != '\t')
@@ -1165,6 +1187,7 @@ fn is_control(value: char) -> bool {
             value,
             '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
         )
+        || ('\u{e0000}'..='\u{e007f}').contains(&value)
 }
 
 /// Consume one escape sequence, leaving the iterator after it. OSC, DCS, SOS,

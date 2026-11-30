@@ -706,3 +706,89 @@ fn a_consumed_steer_sits_before_the_step_that_answers_it() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn inline_compact_groups_consecutive_tool_runs_and_still_holds_when_awaiting_input() -> Test {
+    let tool_msg = |id: &str,
+                    call_id: &str,
+                    created: f64|
+     -> Result<plasma_protocol::SessionMessage, serde_json::Error> {
+        serde_json::from_value(serde_json::json!({
+            "type": "assistant",
+            "id": id,
+            "agent": "build",
+            "model": { "id": "m", "providerID": "p" },
+            "time": { "created": created, "completed": created + 10.0 },
+            "finish": "tool-calls",
+            "content": [{
+                "type": "tool",
+                "id": call_id,
+                "name": "read",
+                "executed": true,
+                "state": {
+                    "status": "completed",
+                    "input": { "path": "a.rs" },
+                    "content": [{ "type": "text", "text": "ok" }]
+                },
+                "time": { "created": created, "completed": created + 5.0 }
+            }]
+        }))
+    };
+
+    let mut state = busy()?;
+    state.screen = plasma_tui_core::config::ScreenMode::Inline;
+    load_messages(
+        &mut state,
+        "ses_1",
+        vec![tool_msg("a1", "c1", 1000.0)?, tool_msg("a2", "c2", 1100.0)?],
+    );
+    // Compact tools (default) groups consecutive tool runs in inline mode too.
+    let blocks = state.blocks();
+    assert_eq!(blocks.len(), 1);
+    assert!(blocks[0].complete);
+    assert!(matches!(
+        &blocks[0].kind,
+        plasma_tui_core::BlockKind::ToolRun(run) if run.calls.len() == 2
+    ));
+
+    // When awaiting_input in inline mode, blocks stay grouped AND held incomplete.
+    let effects = submitted(&mut state, "pending prompt");
+    let [Effect::AdmitPrompt { .. }] = effects.as_slice() else {
+        return Err("missing admission".into());
+    };
+    let held = state.blocks();
+    assert_eq!(held.len(), 1);
+    assert!(!held[0].complete);
+    assert!(matches!(
+        &held[0].kind,
+        plasma_tui_core::BlockKind::ToolRun(run) if run.calls.len() == 2
+    ));
+    Ok(())
+}
+
+#[test]
+fn terminal_input_receipts_are_bounded_while_non_terminal_receipts_remain() {
+    let mut state = ready();
+    let active_1 = receipt("active_1", InputState::Admitted, 1);
+    let active_2 = receipt("active_2", InputState::Consumed, 1);
+    update(&mut state, Msg::InputReceiptLoaded(active_1));
+    update(&mut state, Msg::InputReceiptLoaded(active_2));
+
+    for i in 0..320 {
+        let mut done = receipt(&format!("done_{i}"), InputState::Consumed, 2);
+        done.first_step_id = Some(format!("step_{i}"));
+        update(&mut state, Msg::InputReceiptLoaded(done));
+    }
+
+    assert!(state.input_receipts.contains_key("active_1"));
+    assert!(state.input_receipts.contains_key("active_2"));
+    assert!(
+        !state.input_receipts.contains_key("done_0"),
+        "oldest terminal receipts must be evicted"
+    );
+    assert!(
+        state.input_receipts.contains_key("done_319"),
+        "newest terminal receipts remain"
+    );
+    assert_eq!(state.input_receipts.len(), 256 + 2);
+}

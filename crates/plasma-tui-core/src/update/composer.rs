@@ -228,9 +228,26 @@ pub(super) fn admit_prompt(state: &mut AppState, client_id: &str, item: &InboxUs
     Vec::new()
 }
 
+/// Maximum number of terminal input receipts retained for duplicate / race suppression.
+const TERMINAL_RECEIPT_LIMIT: usize = 256;
+
 fn receipt_terminal(receipt: &InputReceipt) -> bool {
     matches!(receipt.state, InputState::Cancelled | InputState::Rejected)
         || receipt.state == InputState::Consumed && receipt.first_step_id.is_some()
+}
+
+fn record_terminal_receipt(state: &mut AppState, id: String) {
+    state.terminal_receipts.push_back(id);
+    while state.terminal_receipts.len() > TERMINAL_RECEIPT_LIMIT {
+        if let Some(oldest) = state.terminal_receipts.pop_front()
+            && state
+                .input_receipts
+                .get(&oldest)
+                .is_some_and(receipt_terminal)
+        {
+            state.input_receipts.remove(&oldest);
+        }
+    }
 }
 
 pub(super) fn apply_receipt(state: &mut AppState, receipt: InputReceipt) -> Vec<Effect> {
@@ -254,8 +271,9 @@ pub(super) fn apply_receipt(state: &mut AppState, receipt: InputReceipt) -> Vec<
     {
         return Vec::new();
     }
+    let terminal = receipt_terminal(&receipt);
     state.input_receipts.insert(id.clone(), receipt.clone());
-    if !receipt_terminal(&receipt) {
+    if !terminal {
         if !direct_prompt(state, &receipt.session_id, &id)
             && let Some(message) = state.transcript.message(&receipt.session_id, &id)
             && let MessageKind::User { text } = &message.kind
@@ -277,6 +295,7 @@ pub(super) fn apply_receipt(state: &mut AppState, receipt: InputReceipt) -> Vec<
         }
         return Vec::new();
     }
+    record_terminal_receipt(state, id);
     // Consumption may race the admission response or even the enqueued event.
     finish_receipt(state, receipt)
 }

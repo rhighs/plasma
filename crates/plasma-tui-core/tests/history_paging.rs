@@ -135,3 +135,77 @@ fn prepend_preserves_the_visible_anchor_and_live_growth_still_pins_it() {
     scroll.measure(145, 20);
     assert_eq!(scroll.offset(), 85);
 }
+
+#[test]
+fn leaving_or_switching_session_clears_holds_and_transient_session_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    use plasma_tui_core::app::{Notice, RetryClock, StopAsk};
+
+    let populate =
+        |state: &mut plasma_tui_core::AppState| -> Result<(), Box<dyn std::error::Error>> {
+            update(state, Msg::LoadOlder);
+            update(
+                state,
+                Msg::OlderMessagesLoaded {
+                    session_id: "s1".into(),
+                    messages: vec![user_message("m1", "one", 1.0)?],
+                    cursor: Some("m1".into()),
+                },
+            );
+            update(state, Msg::LoadOlder);
+            state.stop_ask = Some(StopAsk {
+                tasks: vec!["t1".into()],
+                label: "task".into(),
+            });
+            state.retry_notice = Some((
+                Some("msg_1".into()),
+                Notice::info("retrying"),
+                RetryClock {
+                    deadline: Some(5_000.0),
+                    tail: String::new(),
+                },
+            ));
+            state.retry_feedback = Some(("s1".into(), Notice::info("retried"), 5_000.0));
+            state.model_retry = Some("rej_1".into());
+            assert!(state.transcript.holds("s1") > 0);
+            assert!(!state.history_holds.is_empty());
+            assert!(!state.older_fetches.is_empty());
+            assert!(state.history_prepended);
+            Ok(())
+        };
+
+    // `/new` invokes `leave_session`
+    let mut left = loaded()?;
+    populate(&mut left)?;
+    left.composer.set_draft("/new");
+    update(&mut left, Msg::SubmitPrompt);
+    assert_eq!(left.active_session(), None);
+    assert!(left.history_holds.is_empty());
+    assert_eq!(left.transcript.holds("s1"), 0);
+    assert!(left.older_fetches.is_empty());
+    assert!(!left.history_prepended);
+    assert!(left.stop_ask.is_none());
+    assert!(left.retry_notice.is_none());
+    assert!(left.retry_feedback.is_none());
+    assert!(left.model_retry.is_none());
+
+    // `SelectSession` invokes `select_session`
+    let mut switched = loaded()?;
+    populate(&mut switched)?;
+    update(
+        &mut switched,
+        Msg::SelectSession {
+            session_id: "s2".into(),
+        },
+    );
+    assert_eq!(switched.active_session(), Some("s2"));
+    assert!(switched.history_holds.is_empty());
+    assert_eq!(switched.transcript.holds("s1"), 0);
+    assert!(switched.older_fetches.is_empty());
+    assert!(!switched.history_prepended);
+    assert!(switched.stop_ask.is_none());
+    assert!(switched.retry_notice.is_none());
+    assert!(switched.retry_feedback.is_none());
+    assert!(switched.model_retry.is_none());
+    Ok(())
+}

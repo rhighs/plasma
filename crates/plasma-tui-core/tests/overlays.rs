@@ -392,3 +392,139 @@ fn record(state: &AppState, expected: &str) -> bool {
         matches!(&block.kind, plasma_tui_core::BlockKind::Notice { text } if text == expected)
     })
 }
+
+#[test]
+fn pop_overlay_clears_secret_form_and_confirmation_state() {
+    let mut state = ready();
+    state.composer.set_draft("/connect opencode");
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.overlays.top(), Some(Overlay::Form));
+    for ch in "sk-secret".chars() {
+        update(&mut state, Msg::FormInsert { value: ch });
+    }
+    state.manage.confirm = Some(plasma_tui_core::manage::Confirm::Mcp("srv".into()));
+    assert!(state.manage.form.is_some());
+
+    update(&mut state, Msg::PopOverlay);
+    assert_eq!(state.overlays.top(), None);
+    assert!(
+        state.manage.form.is_none(),
+        "popping Form drops entered secrets from memory"
+    );
+    assert!(state.manage.confirm.is_none());
+
+    // Popping a non-form overlay also clears any pending confirmation.
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Mcp,
+        },
+    );
+    state.manage.confirm = Some(plasma_tui_core::manage::Confirm::Mcp("srv".into()));
+    update(&mut state, Msg::PopOverlay);
+    assert!(state.manage.confirm.is_none());
+}
+
+#[test]
+fn keys_omit_click_and_goal_overlay_scrolls_and_closes() -> Test {
+    assert!(
+        !plasma_tui_core::overlay::KEYS
+            .iter()
+            .any(|(_, chord, _)| *chord == "click"),
+        "mouse click entry must not appear in KEYS"
+    );
+    let mut state = ready();
+    assert!(
+        !plasma_tui_core::help_rows(&state)
+            .iter()
+            .any(|row| row.id == "key:click")
+    );
+
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Goal,
+        },
+    );
+    assert_eq!(state.overlays.top_surface().map(|s| s.selected()), Some(0));
+    update(&mut state, Msg::OverlayMove { delta: -5 });
+    assert_eq!(
+        state.overlays.top_surface().map(|s| s.selected()),
+        Some(0),
+        "scroll saturates at top"
+    );
+    update(&mut state, Msg::OverlayMove { delta: 4 });
+    assert_eq!(
+        state.overlays.top_surface().map(|s| s.selected()),
+        Some(4),
+        "wrapped goal text can scroll past line 0"
+    );
+    update(&mut state, Msg::OverlayMove { delta: 10 });
+    assert_eq!(state.overlays.top_surface().map(|s| s.selected()), Some(14));
+    update(&mut state, Msg::OverlayMove { delta: -6 });
+    assert_eq!(state.overlays.top_surface().map(|s| s.selected()), Some(8));
+    // Enter while scrolled down still dismisses the goal overlay.
+    update(&mut state, Msg::OverlayAccept);
+    assert_eq!(state.overlays.top(), None);
+    Ok(())
+}
+
+#[test]
+fn overlay_accept_strips_escape_control_bidi_and_tag_chars_from_external_names() -> Test {
+    let malicious = "de\x1b]8;;https://evil.test\x07\x1b[31mplo\u{202e}\u{e0041}\u{e007f}\x00\ny";
+    let mut state = ready();
+    let cmd: plasma_protocol::CommandInfo =
+        serde_json::from_value(json!({ "name": malicious, "description": "cmd" }))?;
+    update(&mut state, Msg::CommandsLoaded(vec![cmd]));
+
+    // Palette
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Palette,
+        },
+    );
+    update(&mut state, Msg::OverlayAccept);
+    assert_eq!(state.composer.draft(), "/deploy ");
+
+    // Help (server command row)
+    state.composer.clear_draft();
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Help,
+        },
+    );
+    let rows = plasma_tui_core::help_rows(&state);
+    let idx = rows
+        .iter()
+        .position(|r| r.id == malicious)
+        .ok_or("server command row in help")?;
+    update(
+        &mut state,
+        Msg::OverlayMove {
+            delta: idx as isize,
+        },
+    );
+    update(&mut state, Msg::OverlayAccept);
+    assert_eq!(state.composer.draft(), "/deploy ");
+
+    // Skills
+    state.composer.clear_draft();
+    let skill: plasma_protocol::SkillInfo = serde_json::from_value(json!({
+        "id": "skill_1",
+        "name": malicious,
+        "path": "/tmp/skill.md",
+        "userInvocable": true
+    }))?;
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Skills,
+        },
+    );
+    update(&mut state, Msg::SkillsLoaded(vec![skill]));
+    update(&mut state, Msg::OverlayAccept);
+    assert_eq!(state.composer.draft(), "/deploy ");
+    Ok(())
+}

@@ -40,7 +40,7 @@ impl Settings {
         self.screen.as_deref().and_then(ScreenMode::parse)
     }
 
-    /// Compact MCP and shell rows, and group tool runs in fullscreen.
+    /// Compact MCP and shell rows, and group consecutive tool runs.
     pub fn compact_tools(&self) -> bool {
         self.tools.as_deref() != Some("full")
     }

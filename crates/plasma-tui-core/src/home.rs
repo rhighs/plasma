@@ -9,6 +9,7 @@ use crate::msg::Effect;
 use crate::overlay::{RowState, format_age};
 use crate::update::{fetch_active, select_session};
 use plasma_protocol::TaskStatus;
+use std::collections::HashMap;
 
 const NOW_SESSIONS: usize = 5;
 const NOW_TASKS: usize = 3;
@@ -125,19 +126,23 @@ pub fn home(state: &AppState) -> Home {
 }
 
 fn running_sessions(state: &AppState, now: f64) -> ((Vec<Item>, usize), Vec<String>) {
+    let summaries = state.sessions.summaries();
+    let mut child_pending: HashMap<&str, usize> = HashMap::new();
+    for s in &summaries {
+        if let Some(parent_id) = s.parent_id.as_deref() {
+            let pending = state.requests.pending_for(&s.id);
+            if pending > 0 {
+                *child_pending.entry(parent_id).or_default() += pending;
+            }
+        }
+    }
     let mut found: Vec<(bool, f64, Item)> = Vec::new();
-    for s in state.sessions.summaries() {
+    for s in summaries {
         if s.parent_id.is_some() || state.resumed_parent(&s.id).is_some() {
             continue;
         }
-        let asking: usize = state.requests.pending_for(&s.id)
-            + state
-                .sessions
-                .summaries()
-                .into_iter()
-                .filter(|c| c.parent_id.as_deref() == Some(s.id.as_str()))
-                .map(|c| state.requests.pending_for(&c.id))
-                .sum::<usize>();
+        let asking = state.requests.pending_for(&s.id)
+            + child_pending.get(s.id.as_str()).copied().unwrap_or(0);
         let running = state.sessions.is_running(&s.id);
         if !running && asking == 0 {
             continue;

@@ -205,7 +205,16 @@ impl TaskState {
         Some((last.as_ref(), output))
     }
 
+    fn is_tracked_session(&self, session_id: &str) -> bool {
+        self.tasks
+            .values()
+            .any(|task| task.session_id.as_deref() == Some(session_id))
+    }
+
     pub(crate) fn record_step(&mut self, session_id: &str, seq: u64, tokens: Option<&TokenUsage>) {
+        if !self.is_tracked_session(session_id) {
+            return;
+        }
         let usage = self.step_usage.entry(session_id.to_owned()).or_default();
         if usage.seq.is_none_or(|checkpoint| seq > checkpoint) {
             let step = usage.steps.entry(seq).or_default();
@@ -339,6 +348,11 @@ impl TaskState {
                 }
             }
         }
+        self.step_usage.retain(|session_id, _| {
+            self.tasks
+                .values()
+                .any(|task| task.session_id.as_deref() == Some(session_id.as_str()))
+        });
     }
 
     /// Record the latest session usage.

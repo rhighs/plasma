@@ -304,6 +304,14 @@ impl Surface {
         let next = (current + delta).rem_euclid(rows);
         self.selected = next as usize;
     }
+
+    /// Adjust the scroll offset of a wrapped-text surface without wrapping.
+    pub fn scroll_selection(&mut self, delta: isize) {
+        if self.selected == usize::MAX {
+            self.selected = 0;
+        }
+        self.selected = self.selected.saturating_add_signed(delta);
+    }
 }
 
 /// The overlay stack plus per-session display preferences.
@@ -819,7 +827,6 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
         "ctrl+x t",
         "toggle reasoning",
     ),
-    (None, "click", "expand or collapse block"),
     (Some("session.retry"), "ctrl+r", "retry rejected prompt"),
     (None, "ctrl+u", "clear draft"),
     (Some("session.page.up"), "pageup", "scroll up"),

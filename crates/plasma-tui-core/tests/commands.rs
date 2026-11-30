@@ -951,3 +951,51 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
     assert!(cands.iter().any(|(id, _)| id == "custom"));
     Ok(())
 }
+
+#[test]
+fn mistyped_oauth_code_keeps_attempt_active_for_retry_until_connected() -> Test {
+    let mut state = full();
+    let attempt = serde_json::from_value(json!({
+        "attemptID": "att_retry",
+        "url": "https://example.test/device",
+        "instructions": "",
+        "mode": "code",
+        "time": { "created": 1_000.0, "expires": 600_000.0 }
+    }))?;
+    update(
+        &mut state,
+        Msg::OAuthStarted {
+            integration: "copilot".to_string(),
+            attempt,
+        },
+    );
+    assert_eq!(
+        submitted(&mut state, "/connect copilot WRONG-CODE"),
+        vec![Effect::CompleteOAuth {
+            integration: "copilot".to_string(),
+            attempt: "att_retry".to_string(),
+            code: "WRONG-CODE".to_string(),
+        }]
+    );
+    assert!(
+        state.oauth.is_some(),
+        "pending OAuth attempt stays active until IntegrationConnected"
+    );
+    assert_eq!(
+        submitted(&mut state, "/connect copilot RIGHT-CODE"),
+        vec![Effect::CompleteOAuth {
+            integration: "copilot".to_string(),
+            attempt: "att_retry".to_string(),
+            code: "RIGHT-CODE".to_string(),
+        }],
+        "retry code must not be saved as a raw API key"
+    );
+    update(
+        &mut state,
+        Msg::IntegrationConnected {
+            integration: "copilot".to_string(),
+        },
+    );
+    assert_eq!(state.oauth, None);
+    Ok(())
+}

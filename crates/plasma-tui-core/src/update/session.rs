@@ -379,21 +379,28 @@ fn follow_directory(state: &mut AppState, info: &SessionInfo) -> Vec<Effect> {
     }]
 }
 
+pub(crate) fn clear_active_session_state(state: &mut AppState) {
+    state.retry_notice = None;
+    state.retry_feedback = None;
+    state.model_retry = None;
+    state.stop_ask = None;
+    state.older_fetches.clear();
+    state.history_prepended = false;
+    for held in std::mem::take(&mut state.history_holds) {
+        state.transcript.release(&held);
+    }
+}
+
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
-        state.retry_notice = None;
-        state.retry_feedback = None;
-        state.older_fetches.clear();
-        state.history_prepended = false;
-        for held in std::mem::take(&mut state.history_holds) {
-            state.transcript.release(&held);
-        }
+        clear_active_session_state(state);
         state.scroll.reset();
+    } else {
+        state.stop_ask = None;
     }
     // The session left keeps its scope until the next switch: going back
     // shows its page at once, and a child's parent may not be known yet.
     let mut scope = state.transcript_scope();
-    state.stop_ask = None;
     state.home_on = false;
     state.home_sel = None;
     state.home_return = None;
