@@ -1238,6 +1238,8 @@ pub struct AppState {
     pub manage: crate::manage::Manage,
     /// A stop of subagents that waits for the next key: `y` confirms.
     pub stop_ask: Option<StopAsk>,
+    /// Latest host CPU/RAM/disk reading keyed by workspace directory and sample timestamp.
+    pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
 }
 
 /// The subagents a stop was asked for, by task id, and what the question named.

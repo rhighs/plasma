@@ -253,3 +253,34 @@ fn mini_orb_maintains_three_to_four_active_rows_and_morphs_across_full_cycle() {
         );
     }
 }
+
+#[test]
+fn orb_animates_across_all_four_color_tiers_and_both_glyph_tiers() {
+    let base = 1_790_000_000_000.0;
+    for tier in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(tier, glyphs);
+            let full_frames: HashSet<FrameSignature> = (0..12)
+                .map(|k| frame_signature(&orb_lines(base + f64::from(k) * 66.0, theme)))
+                .collect();
+            assert!(
+                full_frames.len() >= 4,
+                "{tier:?}/{glyphs:?} 16x7 orb produced only {} distinct frames",
+                full_frames.len()
+            );
+            let mini_frames: HashSet<FrameSignature> = (0..12)
+                .map(|k| frame_signature(&mini_orb_lines(base + f64::from(k) * 66.0, theme)))
+                .collect();
+            assert!(
+                mini_frames.len() >= 4,
+                "{tier:?}/{glyphs:?} 8x4 orb produced only {} distinct frames",
+                mini_frames.len()
+            );
+        }
+    }
+}

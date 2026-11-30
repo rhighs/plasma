@@ -291,6 +291,30 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::RetryFinished { session_id, result } => {
             session::retry_finished(state, session_id, result)
         }
+        Msg::SystemStatsLoaded {
+            directory,
+            stats,
+            sampled_at,
+        } => {
+            if !directory.is_empty() && sampled_at.is_finite() {
+                let stale = state
+                    .system_stats
+                    .as_ref()
+                    .is_some_and(|(prev_dir, _, prev_at)| {
+                        prev_dir == &directory && sampled_at < *prev_at
+                    });
+                if !stale {
+                    let clean = crate::footer::SystemStats {
+                        cpu_percent: stats.cpu_percent.filter(|p| *p <= 100),
+                        memory_percent: stats.memory_percent.filter(|p| *p <= 100),
+                        disk_available: stats.disk_available,
+                        disk_total: stats.disk_total.filter(|t| *t > 0),
+                    };
+                    state.system_stats = Some((directory, clean, sampled_at));
+                }
+            }
+            Vec::new()
+        }
         Msg::Notice { text, error } => {
             if error {
                 warn(state, &text);

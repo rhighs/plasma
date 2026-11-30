@@ -44,6 +44,12 @@ pub struct Rendered {
 pub struct Plan {
     /// Blocks eligible to be written to scrollback, in order.
     pub commit: Vec<Rendered>,
+    /// Incremental lines from an open streaming block to write above the inline
+    /// viewport without a trailing blank separator.
+    pub stream_commit: Vec<Line<'static>>,
+    /// `(block_id, width, total_committed_rows)` advances to record after
+    /// `stream_commit` has been written to the terminal.
+    pub stream_advances: Vec<(BlockId, u16, usize)>,
     /// Blocks that stay live in the viewport, in order.
     pub tail: Vec<Rendered>,
 }
@@ -77,6 +83,7 @@ pub fn commit_lines(plan: &Plan) -> Vec<Line<'static>> {
         lines.extend(rendered.lines.clone());
         lines.push(Line::default());
     }
+    lines.extend(plan.stream_commit.clone());
     lines
 }
 
@@ -433,6 +440,9 @@ pub struct Renderer {
     clickable: bool,
     /// Clip MCP and shell headers; in fullscreen also summarize runs.
     compact: bool,
+    /// Lines already streamed to inline scrollback for an open text block,
+    /// paired with the width they were laid out at.
+    streamed_text: HashMap<BlockId, (u16, usize)>,
 }
 
 impl Renderer {
@@ -450,6 +460,7 @@ impl Renderer {
             folds: 0,
             clickable: false,
             compact: false,
+            streamed_text: HashMap::new(),
         }
     }
 
@@ -525,6 +536,7 @@ impl Renderer {
     /// Forget what was committed so history can be re-emitted at a new width.
     pub fn reset(&mut self) {
         self.committed.clear();
+        self.streamed_text.clear();
         self.markdown.clear();
         self.cache.clear();
         self.offsets.clear();
@@ -538,9 +550,17 @@ impl Renderer {
     pub fn mark_committed(&mut self, ids: &[BlockId]) {
         for id in ids {
             self.cache.remove(id);
+            self.streamed_text.remove(id);
         }
         self.offsets.clear();
         self.committed.extend(ids.iter().cloned());
+    }
+
+    /// Record incremental streaming lines already written above the inline viewport.
+    pub fn mark_streamed(&mut self, advances: &[(BlockId, u16, usize)]) {
+        for (id, width, rows) in advances {
+            self.streamed_text.insert(id.clone(), (*width, *rows));
+        }
     }
 
     /// Render every item for the fullscreen view and return the row count of
@@ -783,6 +803,29 @@ impl Renderer {
             .map_or(&[], |cached| cached.lines.as_slice())
     }
 
+    /// Render one pass for the inline screen, streaming finalized paragraphs and
+    /// overflow lines of open text blocks directly above the viewport and
+    /// committing completed final answers so responses are never cut off inside
+    /// a short inline tail box.
+    pub fn plan_inline(
+        &mut self,
+        blocks: &[Arc<Block>],
+        subagents: &[SubagentBlock],
+        requests_pending: bool,
+        now: f64,
+        width: u16,
+        tail_budget: usize,
+    ) -> Plan {
+        self.plan_with(
+            blocks,
+            subagents,
+            requests_pending,
+            now,
+            width,
+            Some(tail_budget),
+        )
+    }
+
     /// Render one pass and split it into scrollback rows and viewport rows.
     ///
     /// `requests_pending` blocks every commit: a pending permission or form must
@@ -795,6 +838,18 @@ impl Renderer {
         now: f64,
         width: u16,
     ) -> Plan {
+        self.plan_with(blocks, subagents, requests_pending, now, width, None)
+    }
+
+    fn plan_with(
+        &mut self,
+        blocks: &[Arc<Block>],
+        subagents: &[SubagentBlock],
+        requests_pending: bool,
+        now: f64,
+        width: u16,
+        inline_tail_budget: Option<usize>,
+    ) -> Plan {
         let items = sequence(blocks, subagents);
         let newest_run = items.iter().rposition(|item| {
             matches!(item, Item::Block(block) | Item::Spawner(block, _) if matches!(block.kind, BlockKind::ToolRun(_)))
@@ -802,14 +857,20 @@ impl Renderer {
             !items[index + 1..].iter().any(|item| {
                 matches!(item, Item::Subagent(_))
                     || matches!(item, Item::Block(block) if block.complete && matches!(block.kind, BlockKind::Text { .. } | BlockKind::User { .. }))
+                    || (inline_tail_budget.is_some()
+                        && matches!(item, Item::Block(block) if matches!(&block.kind, BlockKind::Text { text, .. } if !text.is_empty())))
             })
         });
-        let newest_text = blocks
-            .iter()
-            .rev()
-            .find(|block| !matches!(block.kind, BlockKind::TaskNote { .. }))
-            .filter(|block| matches!(block.kind, BlockKind::Text { .. }))
-            .map(|block| &block.id);
+        let newest_text = if inline_tail_budget.is_some() {
+            None
+        } else {
+            blocks
+                .iter()
+                .rev()
+                .find(|block| !matches!(block.kind, BlockKind::TaskNote { .. }))
+                .filter(|block| matches!(block.kind, BlockKind::Text { .. }))
+                .map(|block| &block.id)
+        };
         let mut plan = Plan::default();
         let mut blocked = requests_pending;
 
@@ -857,9 +918,82 @@ impl Renderer {
                     continue;
                 }
             }
+            let lines = self.lines(item, now, width).to_vec();
+            if let Some(tail_budget) = inline_tail_budget
+                && let Item::Block(block) = item
+                && let BlockKind::Text { text, .. } = &block.kind
+            {
+                let already = self
+                    .streamed_text
+                    .get(&block.id)
+                    .filter(|(w, _)| *w == width)
+                    .map_or(0, |(_, rows)| *rows)
+                    .min(lines.len());
+                if !blocked && block.complete {
+                    if already > 0 || !lines.is_empty() {
+                        plan.commit.push(Rendered {
+                            id: block.id.clone(),
+                            lines: lines[already..].to_vec(),
+                        });
+                    } else {
+                        self.committed.insert(block.id.clone());
+                    }
+                    continue;
+                }
+                if !blocked && !block.complete {
+                    let prose_w = width.saturating_sub(GUTTER + INDENT);
+                    let mut stable_rows = self
+                        .markdown
+                        .committed_prefix_rows(&block.id, text, prose_w, self.theme)
+                        .min(lines.len());
+                    if stable_rows > 0
+                        && lines.get(stable_rows).is_some_and(blank)
+                        && stable_rows + 1 < lines.len()
+                    {
+                        stable_rows += 1;
+                    }
+                    let budget = tail_budget.max(1);
+                    let keep_live = if budget <= 1 { 1 } else { budget.min(2) };
+                    let open_rows = lines.len().saturating_sub(already);
+                    let overflow_target = if open_rows > budget {
+                        lines.len().saturating_sub(keep_live)
+                    } else {
+                        0
+                    };
+                    let commit_up_to = stable_rows.max(overflow_target).min(lines.len());
+                    if commit_up_to > already {
+                        plan.stream_commit
+                            .extend(lines[already..commit_up_to].iter().cloned());
+                        plan.stream_advances
+                            .push((block.id.clone(), width, commit_up_to));
+                        let rem = lines[commit_up_to..].to_vec();
+                        if !rem.is_empty() {
+                            plan.tail.push(Rendered {
+                                id: block.id.clone(),
+                                lines: rem,
+                            });
+                        }
+                    } else if already < lines.len() {
+                        plan.tail.push(Rendered {
+                            id: block.id.clone(),
+                            lines: lines[already..].to_vec(),
+                        });
+                    }
+                    blocked = true;
+                    continue;
+                }
+                blocked = true;
+                if already < lines.len() {
+                    plan.tail.push(Rendered {
+                        id: block.id.clone(),
+                        lines: lines[already..].to_vec(),
+                    });
+                }
+                continue;
+            }
             let rendered = Rendered {
                 id: item.id().clone(),
-                lines: self.lines(item, now, width).to_vec(),
+                lines,
             };
             let eligible = !blocked
                 && item.complete()
@@ -1659,6 +1793,50 @@ fn call_exit(call: &ToolCall) -> Option<String> {
         .filter(|code| code != "0")
 }
 
+/// Split a command string into logical lines, trimming trailing empty lines.
+fn command_lines(detail: &str) -> Vec<&str> {
+    let trimmed = detail.trim_end_matches(['\r', '\n']);
+    trimmed
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
+}
+
+/// Compact single-line summary for a shell command: keeps single-line commands
+/// verbatim and previews across non-empty lines when multi-line so a leading
+/// `cd` or comment never hides the rest of the command.
+fn compact_shell_preview(detail: &str, theme: Theme) -> String {
+    let lines = command_lines(detail);
+    if lines.len() <= 1 {
+        return scrub(&clean_line(&first_line(detail)));
+    }
+    let non_empty: Vec<String> = lines
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty())
+        .map(|line| scrub(&clean_line(line)))
+        .collect();
+    if non_empty.is_empty() {
+        return String::new();
+    }
+    let joiner = match theme.glyph_tier() {
+        GlyphTier::Blocks => " ↵ ",
+        GlyphTier::Ascii => " ; ",
+    };
+    let head = match non_empty.as_slice() {
+        [only] => only.clone(),
+        [first, second, ..] => format!("{first}{joiner}{second}"),
+        [] => String::new(),
+    };
+    if non_empty.len() > 2 {
+        let extra = non_empty.len() - 2;
+        let noun = if extra == 1 { "line" } else { "lines" };
+        format!("{head} (+{extra} {noun})")
+    } else {
+        head
+    }
+}
+
 /// One call row: state glyph and tool name. Pending rows add only elapsed
 /// time; settled rows can also show arguments and result details.
 fn call_line(
@@ -1671,6 +1849,7 @@ fn call_line(
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let pending = running(call);
+    let shell = is_shell(&call.name);
     let (glyph, tone) = match call.status {
         ToolStatus::Error => (theme.cross(), TextRole::Failed),
         ToolStatus::Completed if exit.is_some() => (theme.cross(), TextRole::Failed),
@@ -1695,6 +1874,7 @@ fn call_line(
         ),
     ];
     let detail_start = spans.len();
+    let mut extra_cmd_lines: Vec<String> = Vec::new();
     if pending {
         if let Some(elapsed) = elapsed_between(call.started, Some(now)) {
             spans.push(Span::styled(
@@ -1705,7 +1885,7 @@ fn call_line(
     } else if let Some(detail) = &call.detail {
         // A command is code: it sits on the code surface with a crisp `$` prompt.
         spans.push(Span::raw(" "));
-        if is_shell(&call.name) {
+        if shell {
             spans.push(Span::styled(
                 "$ ",
                 theme
@@ -1713,13 +1893,33 @@ fn call_line(
                     .add_modifier(Modifier::BOLD),
             ));
         }
-        spans.push(Span::styled(
+        let first_text = if shell && compact && !expanded {
+            compact_shell_preview(detail, theme)
+        } else if shell {
+            let lines = command_lines(detail);
+            if lines.len() > 1 {
+                extra_cmd_lines = lines[1..]
+                    .iter()
+                    .map(|line| {
+                        let cleaned = crate::layout::expand_tabs(&sanitise(line));
+                        if expanded { cleaned } else { scrub(&cleaned) }
+                    })
+                    .collect();
+            }
+            let first = lines.first().copied().unwrap_or_default().trim();
             if expanded {
-                clean_line(&first_line(detail))
+                clean_line(first)
             } else {
-                scrub(&clean_line(&first_line(detail)))
-            },
-            theme.style(if is_shell(&call.name) {
+                scrub(&clean_line(first))
+            }
+        } else if expanded {
+            clean_line(&first_line(detail))
+        } else {
+            scrub(&clean_line(&first_line(detail)))
+        };
+        spans.push(Span::styled(
+            first_text,
+            theme.style(if shell {
                 TextRole::InlineCode
             } else {
                 TextRole::Dim
@@ -1762,11 +1962,20 @@ fn call_line(
         }
     }
     if compact {
-        // Keep the result readable even when the argument takes the rest of the row.
+        // Keep typed facts (`exit 2`, `no matches`, `timed out`) ahead of the
+        // argument so narrow clips never hide them, while putting the `$ command`
+        // directly after `shell` and appending duration when room allows.
         let detail = body.split_off(detail_start);
-        body.extend(spans.drain(result_start..));
-        body.extend(spans);
+        let facts: Vec<_> = spans.drain(result_start..).collect();
+        let trailing = spans;
+        body.extend(facts);
         body.extend(detail);
+        if !trailing.is_empty() {
+            let candidate: Vec<_> = body.iter().chain(&trailing).cloned().collect();
+            if crate::layout::measured(&Line::from(candidate)) <= usize::from(width) {
+                body.extend(trailing);
+            }
+        }
         return vec![clip_line(Line::from(body), width, theme)];
     }
     let glyph = body.remove(0);
@@ -1779,7 +1988,8 @@ fn call_line(
         }
     }
     let count = rows.len();
-    rows.into_iter()
+    let mut rendered: Vec<Line<'static>> = rows
+        .into_iter()
         .enumerate()
         .map(|(index, row)| {
             let lead = if index == 0 {
@@ -1794,7 +2004,43 @@ fn call_line(
             }
             clip_line(Line::from(out), width, theme)
         })
-        .collect()
+        .collect();
+    if !extra_cmd_lines.is_empty() {
+        let limit = if expanded {
+            EXPANDED_LINES
+        } else {
+            CALL_LINES.saturating_sub(rendered.len()).max(1)
+        };
+        let cmd_style = theme.style(TextRole::InlineCode);
+        let cmd_w = width.saturating_sub(HANG).max(1);
+        for extra in extra_cmd_lines.iter().take(limit) {
+            if extra.is_empty() {
+                rendered.push(Line::default());
+                continue;
+            }
+            for mut line in wrap_text(extra, cmd_w, cmd_style) {
+                line.spans
+                    .insert(0, Span::raw(" ".repeat(usize::from(HANG))));
+                rendered.push(clip_line(line, width, theme));
+            }
+        }
+        if extra_cmd_lines.len() > limit {
+            let hidden = extra_cmd_lines.len() - limit;
+            rendered.push(clip_line(
+                Line::from(Span::styled(
+                    format!(
+                        "{}+{hidden} more command line{}",
+                        " ".repeat(usize::from(HANG)),
+                        if hidden == 1 { "" } else { "s" }
+                    ),
+                    theme.style(TextRole::Faint),
+                )),
+                width,
+                theme,
+            ));
+        }
+    }
+    rendered
 }
 
 /// What the tool itself reported about how a call ended, as words so no tier

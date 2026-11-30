@@ -25,6 +25,7 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | `BarTrack` | `#5c6370` | dark gray | Empty bar cells (decoration only) |
 | `OverlayBorder` | `#8b909c` | gray | The frame of a summoned overlay |
 | `Info` | `#a6adbb` | gray | An informational status-line notice, such as the model the next session starts on |
+| `SystemStats` | `#8f95a3` | gray | Host CPU, RAM and workspace disk readings in the status bar (escalating to `FeedbackWarning` / `FeedbackError` under load or low space) |
 | `FeedbackWarning` | `#e5c07b` | light yellow | A warning, such as a retrying provider request |
 | `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
 | `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |

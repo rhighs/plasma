@@ -19,6 +19,16 @@ pub enum UsageLevel {
     Critical,
 }
 
+/// Host CPU and RAM utilization plus workspace filesystem capacity, sampled
+/// asynchronously by the TUI without blocking frames.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SystemStats {
+    pub cpu_percent: Option<u8>,
+    pub memory_percent: Option<u8>,
+    pub disk_available: Option<u64>,
+    pub disk_total: Option<u64>,
+}
+
 /// The tokens the newest step left in context, against the model's window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextUsage {
@@ -61,6 +71,8 @@ pub struct Footer {
     pub branch: Option<String>,
     /// The session's goal; child sessions have none.
     pub goal: Option<GoalFooter>,
+    /// Live host CPU, RAM, and workspace disk space when sampled for this directory.
+    pub system_stats: Option<SystemStats>,
 }
 
 impl AppState {
@@ -139,6 +151,11 @@ impl AppState {
             goal: summary
                 .filter(|summary| summary.parent_id.is_none())
                 .and_then(|summary| goal::footer(summary.metadata.as_ref())),
+            system_stats: self
+                .system_stats
+                .as_ref()
+                .filter(|(directory, _, _)| self.location.directory() == Some(directory.as_str()))
+                .map(|(_, stats, _)| *stats),
         }
     }
 }

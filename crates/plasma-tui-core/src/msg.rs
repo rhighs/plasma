@@ -324,6 +324,12 @@ pub enum Msg {
         session_id: String,
         result: Result<bool, String>,
     },
+    /// Host CPU, RAM, and workspace disk stats sampled asynchronously by the TUI.
+    SystemStatsLoaded {
+        directory: String,
+        stats: crate::footer::SystemStats,
+        sampled_at: f64,
+    },
 }
 
 /// Work the reducer asks the I/O edge to perform.
