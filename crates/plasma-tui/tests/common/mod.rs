@@ -271,7 +271,6 @@ pub fn task(
         model: None,
         background: true,
         kind: None,
-        team_id: None,
         usage: None,
         attempt: None,
         result: None,

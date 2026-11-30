@@ -15,8 +15,6 @@ mod input;
 pub mod local;
 pub mod mcpcfg;
 pub mod mcpimport;
-#[cfg(unix)]
-mod memory;
 mod notify;
 pub mod prompt;
 mod questions;
@@ -161,14 +159,6 @@ impl From<plasma_store::Error> for Error {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Memory {
-    Off,
-    ReadOnly,
-    /// A local interactive client is available to answer each mutation request.
-    Interactive,
-}
-
 #[derive(Debug, Clone)]
 pub struct Config {
     pub providers: Vec<plasma_provider::Provider>,
@@ -176,7 +166,6 @@ pub struct Config {
     /// Default `<provider>/<model>` for sessions without their own.
     pub model: Option<String>,
     pub system: Option<String>,
-    pub memory: Memory,
     /// Reasoning effort, clamped to what each model takes; a session model
     /// written `<provider>/<model>#<effort>` overrides it.
     pub effort: Effort,
@@ -226,7 +215,6 @@ impl Config {
             cred_dir,
             model: None,
             system: None,
-            memory: Memory::ReadOnly,
             effort: Effort::HIGH,
             queue: 32,
             idle: Duration::from_secs(600),
@@ -311,8 +299,6 @@ struct Inner {
     mcp: plasma_mcp::Servers,
     mcp_off: std::sync::RwLock<Vec<(String, String)>>,
     mcp_seen: Mutex<HashMap<String, plasma_mcp::Catalog>>,
-    #[cfg(unix)]
-    memory_seen: Mutex<HashMap<String, String>>,
     /// Set by `shutdown`; nothing is admitted after it.
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
@@ -574,8 +560,6 @@ impl Kernel {
                 mcp,
                 mcp_off: std::sync::RwLock::new(cfg.mcp_off.clone()),
                 mcp_seen: Mutex::default(),
-                #[cfg(unix)]
-                memory_seen: Mutex::default(),
                 providers: std::sync::RwLock::new(cfg.providers.clone()),
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
                 buffer: std::sync::RwLock::new(cfg.buffer),
@@ -823,12 +807,6 @@ impl Kernel {
     fn forget(&self, sid: &str, why: Forget) {
         self.inner
             .mcp_seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(sid);
-        #[cfg(unix)]
-        self.inner
-            .memory_seen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(sid);

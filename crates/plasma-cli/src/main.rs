@@ -1,6 +1,5 @@
 //! The foreground Plasma command.
 
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -86,12 +85,13 @@ struct FileCfg {
     effort: Option<Effort>,
     /// `false` turns off the model-written activity strip.
     activity: Option<bool>,
-    /// Legacy settings ignored; Plasma has no permission system.
+    /// Legacy settings ignored; Plasma has no permission or native memory system.
     #[serde(default, rename = "yolo")]
     _yolo: serde::de::IgnoredAny,
     #[serde(default, rename = "rule")]
     _rule: serde::de::IgnoredAny,
-    memory: Option<bool>,
+    #[serde(default, rename = "memory")]
+    _memory: serde::de::IgnoredAny,
     compaction: Option<CompactionCfg>,
     agents: Option<AgentsCfg>,
     web: Option<WebCfg>,
@@ -227,7 +227,6 @@ struct Loaded {
     strong_model: Option<String>,
     image_model: Option<String>,
     activity: bool,
-    memory: bool,
     skills: plasma_kernel::skills::Settings,
     web: Arc<Web>,
     mcp: Vec<plasma_mcp::ServerCfg>,
@@ -263,7 +262,6 @@ fn load() -> Result<Loaded, String> {
     let mut activity = true;
     let mut fast_model = None;
     let mut strong_model = None;
-    let mut memory = true;
     let mut skills = plasma_kernel::skills::Settings::default();
     let mut providers = plasma_provider::Patches::new();
     let mut web = WebCfg {
@@ -334,15 +332,9 @@ fn load() -> Result<Loaded, String> {
                 max_agents = Some(n);
             }
             if global.as_ref() == Some(&dir) {
-                memory = cfg.memory.unwrap_or(true);
                 if let Some(p) = cfg.providers {
                     providers = p;
                 }
-            } else if cfg.memory.is_some() {
-                return Err(format!(
-                    "{}: memory is only allowed in ~/.plasma/config.toml",
-                    file.display()
-                ));
             } else if cfg.providers.is_some() {
                 return Err(format!(
                     "{}: [providers] is only allowed in {}",
@@ -397,7 +389,6 @@ fn load() -> Result<Loaded, String> {
         strong_model,
         image_model,
         activity,
-        memory,
         skills,
         web,
         mcp,
@@ -664,7 +655,7 @@ impl Running {
     }
 }
 
-fn start(l: &Loaded, memory: plasma_kernel::Memory) -> Result<Running, String> {
+fn start(l: &Loaded) -> Result<Running, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.providers.clone(), l.paths.creds());
     cfg.model = l.model.clone();
@@ -682,11 +673,6 @@ fn start(l: &Loaded, memory: plasma_kernel::Memory) -> Result<Running, String> {
     cfg.web = Arc::clone(&l.web);
     cfg.mcp = l.mcp.clone();
     cfg.mcp_off = l.mcp_off.clone();
-    cfg.memory = if l.memory {
-        memory
-    } else {
-        plasma_kernel::Memory::Off
-    };
     diagnostics::init();
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
     let local = Local::new(
@@ -704,7 +690,6 @@ fn start(l: &Loaded, memory: plasma_kernel::Memory) -> Result<Running, String> {
 
 async fn run(args: &[String]) -> Result<u8, String> {
     let mut launch = plasma_tui::wiring::LaunchArgs::default();
-    let mut private = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -713,20 +698,12 @@ async fn run(args: &[String]) -> Result<u8, String> {
                 launch.session_id = Some(it.next().ok_or("--session needs an id")?.clone());
             }
             "--inline" => launch.screen = Some("inline".into()),
-            "--private" => private = true,
             other => return Err(format!("unknown argument `{other}`; see plasma --help")),
         }
     }
     let l = load()?;
     launch.directory = Some(l.dir.clone());
-    let memory = if private {
-        plasma_kernel::Memory::Off
-    } else if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-        plasma_kernel::Memory::Interactive
-    } else {
-        plasma_kernel::Memory::ReadOnly
-    };
-    let runtime = start(&l, memory)?;
+    let runtime = start(&l)?;
     let result = plasma_tui::run(runtime.local.client(), runtime.local.events(), launch).await;
     runtime.stop().await;
     result.map(|()| 0)
@@ -813,7 +790,7 @@ async fn login_key(provider: &str) -> Result<u8, String> {
         return Err("no key given".into());
     }
     let l = load()?;
-    let runtime = start(&l, plasma_kernel::Memory::Off)?;
+    let runtime = start(&l)?;
     let result = runtime
         .local
         .client()

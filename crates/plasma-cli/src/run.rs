@@ -29,7 +29,6 @@ struct Opts {
     cont: bool,
     session: Option<String>,
     json: bool,
-    private: bool,
     max_chars: Option<usize>,
     schema: Option<String>,
     prompt: Vec<String>,
@@ -61,7 +60,6 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--archived" => o.archived = true,
             "-c" | "--continue" => o.cont = true,
             "--json" => o.json = true,
-            "--private" => o.private = true,
             "--max-chars" => {
                 let v = val(k, inline, &mut it)?;
                 o.max_chars = Some(
@@ -446,12 +444,7 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
     let mut l = crate::load()?;
     // Headless runs have no TUI activity strip, so skip extra status calls.
     l.activity = false;
-    let memory = if o.private {
-        plasma_kernel::Memory::Off
-    } else {
-        plasma_kernel::Memory::ReadOnly
-    };
-    crate::start(&l, memory)
+    crate::start(&l)
 }
 
 async fn open(

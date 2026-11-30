@@ -28,7 +28,6 @@ Useful flags:
 - `plasma run -s <id> <prompt>` or `-c` sends a follow-up to an existing session.
 - `--dir <path>` runs inside another directory, and `-w` / `--worktree[=<name>]` launches inside a detached git worktree.
 - `--archived` hides the session from the default `/sessions` listing.
-- `--private` disables checkout memory for this invocation.
 
 Tool calls execute directly without permission prompts.
 

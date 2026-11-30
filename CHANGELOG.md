@@ -4,6 +4,7 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 
 ## [Unreleased]
 
+- **store/kernel/cli:** Remove native checkout memory (`local_memory`, `memory` tool, `--private` flag) and leftover `TaskInfo.team_id` field; legacy `memory` keys in `config.toml` are ignored.
 - **tools/kernel/tui/cli:** Remove the permission system (`[[rule]]`, `--ask`/`--yolo`, `/settings` permission mode, permission overlays, and allow/deny/ask evaluation); Plasma executes tool calls directly. Legacy `yolo` and `[[rule]]` keys in `config.toml` are ignored.
 - **tui:** Anchor an animated 3D plasma orb at the top of the viewport in both inline and fullscreen modes.
 - **tui:** Give background shell commands distinct visual treatment (`$` prompt, activity bar, `bg` badge) and a live scrollable output stream viewer (`ShellView`) on click or Enter.

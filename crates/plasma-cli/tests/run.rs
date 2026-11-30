@@ -279,13 +279,13 @@ fn tools_run_directly_and_legacy_config_keys_are_ignored() -> R {
     let args = json!({ "command": "echo always-yolo" }).to_string();
     let fake = provider(vec![Step::Tool(args), Step::Text("ran ok")])?;
     let env = Env::new(&fake)?;
-    // Legacy `yolo` and `[[rule]]` keys in ~/.plasma/config.toml are ignored.
+    // Legacy `yolo`, `memory`, and `[[rule]]` keys in ~/.plasma/config.toml are ignored.
     let global = env.root.join("home/.plasma/config.toml");
     let cfg = std::fs::read_to_string(&global)?;
     std::fs::write(
         &global,
         format!(
-            "yolo = false\n{cfg}\n[[rule]]\ntool = \"shell\"\npattern = \"echo *\"\naction = \"deny\"\n"
+            "yolo = false\nmemory = false\n{cfg}\n[[rule]]\ntool = \"shell\"\npattern = \"echo *\"\naction = \"deny\"\n"
         ),
     )?;
     let o = env.run(&["go"])?;

@@ -6,9 +6,6 @@
 //! metadata; session logs are loaded lazily on demand, and multiple processes can open
 //! and write concurrently using brief per-write advisory locks.
 
-#[cfg(unix)]
-pub mod local_memory;
-
 use std::collections::Bound::{Excluded, Unbounded};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;

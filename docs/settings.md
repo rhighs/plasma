@@ -9,7 +9,6 @@ Plasma loads TOML configuration and provider tables when it launches. The TUI re
 | `~/.local/state/plasma/state.toml` | `plasma` | `plasma` |
 | `~/.local/share/plasma/log/tui.log` | You | `plasma` |
 | `~/.local/share/plasma/store/` | `plasma` | `plasma` |
-| `~/.local/share/plasma/memory/` | `plasma` | `plasma` (only after explicit approval) |
 
 Standard XDG overrides (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`) replace `~/.config`, `~/.local/share`, and `~/.local/state`.
 
@@ -30,19 +29,13 @@ max_concurrent = 16                     # max concurrent subagents across sessio
 channel = "stable"                      # release track for `plasma update`: "stable" or "dev"
 ```
 
-Unknown keys fail fast with a parse error naming the file. Legacy `yolo` and `[[rule]]` keys in `config.toml` are ignored cleanly.
+Unknown keys fail fast with a parse error naming the file. Legacy `yolo`, `memory`, and `[[rule]]` keys in `config.toml` are ignored cleanly.
 
 `effort` sets the default reasoning level across model calls. Levels are model-specific labels (see [Providers](#providers)): if a configured label exceeds what a model supports, Plasma clamps down to the closest lower level; models without reasoning levels ignore it. Running `/effort` in the TUI overrides effort for the current session (`<provider>/<model>#<effort>`).
 
 ### Tool execution
 
-Plasma has no tool permission system: built-in file, search, shell, web, and MCP tools execute directly without interactive approval prompts. Read-before-edit guards, atomic writes, and explicit interactive agent questions (including checkout memory confirmations) still apply.
-
-### Checkout memory
-
-On Unix, the model can list and read saved notes tied to the current Git checkout (each turn gets a bounded index of note IDs without loading full note contents). Linked worktrees keep separate note stores. Adding or deleting notes always requires your confirmation in the TUI. `plasma run` and `plasma ask` can read notes and cannot modify them. Plasma never saves notes automatically.
-
-Disable checkout memory globally with `memory = false` in `~/.plasma/config.toml` or for one launch with `--private` (session history remains unaffected). Deleting a note does not scrub earlier occurrences from saved transcripts or backups.
+Plasma has no tool permission system: built-in file, search, shell, web, and MCP tools execute directly without interactive approval prompts. Read-before-edit guards, atomic writes, and explicit interactive agent questions still apply.
 
 ### Web tools
 

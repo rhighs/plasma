@@ -314,12 +314,6 @@ pub fn estimate(s: &str) -> usize {
     s.len().div_ceil(4)
 }
 
-#[cfg(unix)]
-pub(crate) fn checkout_root(cwd: &Path) -> Option<PathBuf> {
-    let cwd = cwd.canonicalize().ok()?;
-    checkout(&cwd).map(Path::to_owned)
-}
-
 fn checkout(cwd: &Path) -> Option<&Path> {
     cwd.ancestors().find_map(|root| {
         let marker = root.join(".git");

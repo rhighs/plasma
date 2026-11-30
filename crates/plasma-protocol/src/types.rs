@@ -989,8 +989,6 @@ pub struct TaskInfo {
     pub kind: Option<String>,
     #[serde(rename = "callID", default)]
     pub call_id: Option<String>,
-    #[serde(rename = "teamID", default)]
-    pub team_id: Option<String>,
     /// Child session spend, joined at read time. Absent until the session
     /// records usage.
     #[serde(default)]
