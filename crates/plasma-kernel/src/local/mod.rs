@@ -1567,7 +1567,7 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
     let wait = Duration::from_secs(5);
     let found = Arc::new(Mutex::new((Vec::<(String, bool)>::new(), String::new())));
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let (walk_found, walk_root) = (found.clone(), root.clone());
+    let (walk_found, walk_root) = (Arc::clone(&found), root.clone());
     let spawned = std::thread::Builder::new()
         .name("walk".into())
         .spawn(move || {
@@ -1655,8 +1655,6 @@ fn id(prefix: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
     use super::find;
 
     #[tokio::test]

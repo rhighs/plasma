@@ -203,9 +203,7 @@ pub fn count(value: f64) -> u64 {
     if !value.is_finite() || value <= 0.0 {
         return 0;
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let rounded = value as u64;
-    rounded
+    value as u64
 }
 
 /// A token count with lowercase unit suffixes: `950`, `1k`, `92.4k`, `1.2m`.

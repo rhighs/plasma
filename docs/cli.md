@@ -16,7 +16,7 @@ Open `/sessions` inside the TUI to browse past conversations. `-c` (`--continue`
 ## One-shot prompts
 
 | Command | Behavior |
-|---|---|
+| --- | --- |
 | `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, and a `plasma -s <id>` resume line to stderr. Pass `--json` to emit newline-delimited JSON events instead. |
 | `plasma ask <prompt>` | Prints only the final reply to stdout in an archived session. Supports `--max-chars <n>` to cap reply length and `--json-schema <json-or-file>` to validate structured output. |
 
@@ -35,7 +35,7 @@ Permission prompts default to YOLO mode (`yolo = true`), which automatically app
 ## Configuration and maintenance
 
 | Command | Purpose |
-|---|---|
+| --- | --- |
 | `plasma login <provider>` / `plasma logout <provider>` | Save or remove provider credentials. Use `chatgpt` for subscription OAuth, or a provider name for an API key. |
 | `plasma mcp` | List, add, remove, enable, disable, test, OAuth-login, or import (`codex`, `opencode`) MCP servers. See [MCP servers](settings.md#mcp-servers). |
 | `plasma init` / `plasma trust` | Scaffold `.plasma/config.toml` or trust a project's allow rules and MCP servers (`--list` shows trusted directories). |
@@ -45,6 +45,6 @@ Permission prompts default to YOLO mode (`yolo = true`), which automatically app
 
 See [settings](settings.md) for file locations, `PLASMA_MODEL`, and environment variables. Restart `plasma` after editing config files or environment variables on disk.
 
-## Command output colour
+## Command output color
 
-CLI subcommands (`doctor`, `config`, `mcp`, help pages) respect `NO_COLOR`, `PLASMA_COLOR`, and non-TTY stdout, falling back to plain 16-colour ANSI output without a full TUI palette.
+CLI subcommands (`doctor`, `config`, `mcp`, help pages) respect `NO_COLOR`, `PLASMA_COLOR`, and non-TTY stdout, falling back to plain 16-color ANSI output without a full TUI palette.

@@ -798,10 +798,10 @@ mod tests {
 
     #[test]
     fn broken_and_deep_markup_does_not_panic_or_blow_up() -> R {
-        assert!(md(&("<div>".repeat(50_000) + "x"))?.contains('x'));
-        assert!(md(&("<p>a".repeat(20_000) + "<b>z"))?.contains('z'));
-        md(&("</x>".repeat(100_000) + "<a href=\"never closed"))?;
-        md(&("<".repeat(100_000) + "<script>never closed"))?;
+        assert!(md(&format!("{}x", "<div>".repeat(50_000)))?.contains('x'));
+        assert!(md(&format!("{}<b>z", "<p>a".repeat(20_000)))?.contains('z'));
+        md(&format!("{}<a href=\"never closed", "</x>".repeat(100_000)))?;
+        md(&format!("{}<script>never closed", "<".repeat(100_000)))?;
         md(&"<a b='".repeat(10_000))?;
         Ok(())
     }

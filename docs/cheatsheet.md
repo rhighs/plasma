@@ -29,7 +29,7 @@ Out of 250 historical IDs in the manifest, the Rust client binds 11 actions plus
 ## Rebindable keys
 
 | Client default | Action | Keybind id | Manifest default |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `ctrl+x t` | Show or hide reasoning for the active session | `session.toggle.thinking` | `<leader>shift+t` |
 | `esc` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` | `esc` |
 | `ctrl+s` | Open sessions overlay | `session.list` | `<leader>l` |
@@ -50,7 +50,7 @@ Most terminals encode `ctrl+m`, `ctrl+enter`, and `shift+enter` identically to `
 Fixed keys active whenever no popup, permission request, form, or overlay has focus:
 
 | Key | Action |
-|---|---|
+| --- | --- |
 | `enter` | Submit draft. On an empty draft, open the newest child session. |
 | `alt+enter`, `ctrl+j` | Insert a newline (`shift+enter` also works when the terminal distinguishes it). |
 | `ctrl+c` | Clear the draft without interrupting active work or quitting. |
@@ -70,12 +70,12 @@ Bracketed pastes strip control bytes so pasted text cannot accidentally submit o
 
 ## Tasks panel and background shell viewer
 
-When subagents or background shell commands run, an anchored panel lists active tasks (subagents show tree rows; background shells show a `$ ` prefix, animated `▁▃▅▇` activity bar, and `bg` badge). On an empty draft, press `↓` to focus rows, `↑`/`↓` to move, `enter` to open (subagent session or live `ShellView` output stream), and `esc` or typing to leave the panel.
+When subagents or background shell commands run, an anchored panel lists active tasks (subagents show tree rows; background shells show a `$` prefix, animated `▁▃▅▇` activity bar, and `bg` badge). On an empty draft, press `↓` to focus rows, `↑`/`↓` to move, `enter` to open (subagent session or live `ShellView` output stream), and `esc` or typing to leave the panel.
 
 With a panel row selected:
 
 | Key | Action |
-|---|---|
+| --- | --- |
 | `x` | Prompt to stop the selected subagent or background shell. |
 | `X` | Prompt to stop all running and queued subagents of this session. |
 | `y` | Confirm stop (any other key cancels). |
@@ -85,7 +85,7 @@ Task states display as `queued` (waiting on `[agents] max_concurrent` or session
 Inside the background shell stream viewer (`ShellView`, opened by clicking a background shell row or pressing `enter` on it):
 
 | Key / Input | Action |
-|---|---|
+| --- | --- |
 | `↑` `↓`, `pgup` `pgdn`, mouse wheel | Scroll through the live log tail (up to 512 KiB); `end` resumes auto-follow. |
 | `x` | Stop the running background command. |
 | `esc`, click header | Return to the session transcript. |
@@ -95,7 +95,7 @@ Inside the background shell stream viewer (`ShellView`, opened by clicking a bac
 `/home` opens the home screen from any session while keeping composer focus (starting `plasma` opens straight into a fresh conversation). On an empty draft:
 
 | Key | Action |
-|---|---|
+| --- | --- |
 | `tab`, `↓` | Move selection forward across Now and Recent panels. |
 | `shift+tab`, `↑` | Move selection backward. |
 | `enter` | Open the highlighted session or task. |
@@ -123,7 +123,7 @@ Send a follow-up prompt to correct or clarify work that has already started.
 In `--inline` mode at the live prompt, your terminal emulator owns scrolling, search, and raw text selection. Press `pgup` to open the retained history viewer with in-app wheel scrolling, and `esc` to return to native terminal mouse handling. Fullscreen mode selects transcript or composer content cleanly without chrome borders.
 
 | Input | Action |
-|---|---|
+| --- | --- |
 | click a tool call | Expand or collapse full command, output, or diff in place. |
 | click `+N more` | Expand or fold a grouped tool run. |
 | click a background shell row | Open the live `ShellView` stream viewer for that command. |
@@ -133,10 +133,10 @@ In `--inline` mode at the live prompt, your terminal emulator owns scrolling, se
 
 ## Popups
 
-Typing `/` opens fuzzy slash-command and skill completion (subsequence matching such as `/mdl` -> `/models`, plus typo tolerance ranked afterward). Typing `/<command> ` completes arguments from local state (capped at 50 items) for `/models`, `/effort`, `/sessions`, `/skills`, `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/review`, `/goal`, and `/mcp`. Typing `@` opens agent and workspace-file completion, attaching picked files while leaving `@path` in text.
+Typing `/` opens fuzzy slash-command and skill completion (subsequence matching such as `/mdl` -> `/models`, plus typo tolerance ranked afterward). Typing `/<command>` followed by a space completes arguments from local state (capped at 50 items) for `/models`, `/effort`, `/sessions`, `/skills`, `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/review`, `/goal`, and `/mcp`. Typing `@` opens agent and workspace-file completion, attaching picked files while leaving `@path` in text.
 
 | Key | Action |
-|---|---|
+| --- | --- |
 | `tab` | Accept the highlighted item without submitting. |
 | `enter` | Complete and run a leading slash command; accept an `@` mention without submitting. |
 | `esc` | Dismiss popup without interrupting. |
@@ -149,7 +149,7 @@ Typing `/` opens fuzzy slash-command and skill completion (subsequence matching 
 Pending permission prompts and forms temporarily occupy the composer box while preserving your draft. For 500 ms after a request appears (and while you keep typing), answer keys and `enter` stay locked out so typeahead never approves or submits accidentally; pause briefly, then answer (`esc` and `ctrl+c` still cancel immediately).
 
 | Key | Permission request | Form |
-|---|---|---|
+| --- | --- | --- |
 | `1`, `a` | Allow once | `1`-`9` select a numbered choice (auto-submits single questions; digits type normally in custom text) |
 | `2`, `s` | Allow always | - |
 | `3`, `d`, `esc`, `ctrl+c` | Reject | `0` (when no custom text is typed), `esc`, `ctrl+c` cancel |
@@ -166,7 +166,7 @@ Subagent permission and form requests surface here tagged with the child session
 Applies to sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings, `/btw`, and help:
 
 | Key | Action |
-|---|---|
+| --- | --- |
 | `enter` | Select or open row. |
 | `esc` | Close overlay. |
 | `↑` / `↓`, `pgup` / `pgdn` | Move selection. |
@@ -185,46 +185,46 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 ### App
 
 | Command | Key | Source | What it does |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `/help` | `ctrl+g` | client | Commands and keys. |
-| `/exit` |  | client | Quit plasma. |
-| `/settings` |  | client | Preferences, permissions, theme and skills. |
+| `/exit` | - | client | Quit plasma. |
+| `/settings` | - | client | Preferences, permissions, theme and skills. |
 
 ### Session
 
 | Command | Key | Source | What it does |
-|---|---|---|---|
-| `/new` |  | client | Start a new session. |
-| `/home` |  | client | Recent and active sessions. |
+| --- | --- | --- | --- |
+| `/new` | - | client | Start a new session. |
+| `/home` | - | client | Recent and active sessions. |
 | `/sessions` | `ctrl+s` | client | Browse and switch sessions. |
-| `/cd <directory>` |  | client | Change working directory. |
+| `/cd <directory>` | - | client | Change working directory. |
 | `/tasks` | `ctrl+a` | client | Inspect running tasks and subagents. |
-| `/questions` |  | client | Pending agent questions. |
+| `/questions` | - | client | Pending agent questions. |
 
 ### Conversation
 
 | Command | Key | Source | What it does |
-|---|---|---|---|
-| `/goal [text\|status\|clear\|pause\|resume]` |  | client | Manage the session goal. |
-| `/diff` |  | client | Show changed files. |
-| `/compact` |  | client | Compact conversation history. |
-| `/review [commit\|branch\|pr]` |  | kernel | Review code changes. |
-| `/init` |  | kernel | Guided AGENTS.md setup. |
+| --- | --- | --- | --- |
+| `/goal [text\|status\|clear\|pause\|resume]` | - | client | Manage the session goal. |
+| `/diff` | - | client | Show changed files. |
+| `/compact` | - | client | Compact conversation history. |
+| `/review [commit\|branch\|pr]` | - | kernel | Review code changes. |
+| `/init` | - | kernel | Guided AGENTS.md setup. |
 
 ### Model
 
 | Command | Key | Source | What it does |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `/models [provider/model]` | `ctrl+t` | client | Switch model. |
-| `/effort [level]` |  | client | Set reasoning effort. |
+| `/effort [level]` | - | client | Set reasoning effort. |
 
 ### Tools and integrations
 
 | Command | Key | Source | What it does |
-|---|---|---|---|
-| `/skills` |  | client | Browse skills. |
-| `/mcp [add\|import\|remove\|login\|logout <name>]` |  | client | Manage MCP servers. |
-| `/connect [provider [key\|code]]` |  | client | Connect a model provider. |
+| --- | --- | --- | --- |
+| `/skills` | - | client | Browse skills. |
+| `/mcp [add\|import\|remove\|login\|logout <name>]` | - | client | Manage MCP servers. |
+| `/connect [provider [key\|code]]` | - | client | Connect a model provider. |
 
 <!-- commands:end -->
 

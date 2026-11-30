@@ -1,4 +1,7 @@
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic directly on setup failure"
+)]
 
 use std::time::Duration;
 

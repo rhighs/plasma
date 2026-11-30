@@ -1417,7 +1417,7 @@ impl Kernel {
         let s = self.session(sid)?;
         let mut scopes = vec![sid.to_owned()];
         let mut seen = HashSet::from([sid.to_owned()]);
-        let mut parent = s.parent_id.clone();
+        let mut parent = s.parent_id;
         while let Some(p) = parent {
             if !seen.insert(p.clone()) {
                 break;

@@ -1249,7 +1249,7 @@ async fn gateway(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
     let seen = Seen::default();
-    let log = seen.clone();
+    let log = std::sync::Arc::clone(&seen);
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
             let replies = [

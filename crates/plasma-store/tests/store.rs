@@ -247,7 +247,7 @@ fn session_metadata_is_replaced_whole_and_survives_other_updates() -> R {
     ])?;
     let want = json!({ "goal": { "text": "ship", "status": "active" }, "pinned": true });
     let got = store.reader()?.session("s1")?.val.ok_or("no session")?;
-    assert_eq!(got.metadata, Some(want.clone()));
+    assert_eq!(got.metadata, Some(want));
     assert_eq!(got.title, "renamed");
     store.append(vec![ev(
         "e4",

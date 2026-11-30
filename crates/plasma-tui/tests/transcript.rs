@@ -1164,8 +1164,11 @@ fn a_tool_that_waited_for_permission_shows_only_the_time_since_the_grant() -> Te
         );
     }
     let plan = Renderer::new(theme()).plan(&state.blocks(), &[], false, 19_000.0, 80);
-    let text =
-        all_text(&transcript::commit_lines(&plan)) + &all_text(&transcript::tail_lines(&plan));
+    let text = format!(
+        "{}{}",
+        all_text(&transcript::commit_lines(&plan)),
+        all_text(&transcript::tail_lines(&plan))
+    );
     assert!(text.contains("write"), "{text}");
     assert!(text.contains("0.5s"), "{text}");
     assert!(!text.contains("18s"), "{text}");
@@ -1865,7 +1868,7 @@ fn the_exit_code_line_moves_to_the_row_and_only_a_failure_shows() -> Test {
     let bad = text
         .iter()
         .position(|l| l == " ● shell $ cargo build  exit 101")
-        .ok_or(joined.clone())?;
+        .ok_or(joined)?;
     assert_eq!(text[bad + 1], "   ⎿ error: boom");
     Ok(())
 }
@@ -2515,7 +2518,7 @@ fn resumed_subagent_anchors_to_its_own_call_and_spins_purple() -> Test {
         &mut state,
         Msg::TasksLoaded {
             session_id: "ses_1".into(),
-            tasks: vec![task.clone()],
+            tasks: vec![task],
         },
     );
     let blocks = state.blocks();
@@ -2767,7 +2770,7 @@ fn renderer_binary_search_offsets_match_span_and_rows_across_many_items() {
 #[test]
 fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
     let mut state = fixture::ready();
-    let command = "printf ".to_string() + &"x".repeat(200);
+    let command = format!("printf {}", "x".repeat(200));
     fixture::load(
         &mut state,
         vec![

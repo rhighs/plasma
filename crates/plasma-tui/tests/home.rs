@@ -428,7 +428,7 @@ fn tab_and_the_arrows_move_the_selection_only_on_an_empty_draft_with_rows() -> T
     assert_eq!(press(KeyCode::Enter, &ctx), Some(Action::HomeOpen));
     assert_eq!(press(KeyCode::Esc, &ctx), Some(Action::HomeClear));
 
-    let mut typed = state.clone();
+    let mut typed = state;
     typed.composer.editor_mut().insert_char('a');
     let ctx = key_context(&typed, false);
     assert!(!ctx.home);

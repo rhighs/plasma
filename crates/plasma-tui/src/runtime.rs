@@ -2884,7 +2884,7 @@ impl Runtime {
             }
             self.renderer.mark_committed(&page.ids);
             self.renderer.mark_committed(&page.omitted_ids);
-            self.emitted = active.clone();
+            self.emitted = active;
         }
 
         let plan = self.renderer.plan_inline(

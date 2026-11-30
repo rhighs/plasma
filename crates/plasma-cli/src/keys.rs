@@ -72,7 +72,9 @@ fn assign(text: &str, table: &str, key: &str, lit: &str) -> String {
         }
         lines.push(format!("[{table}]"));
         lines.push(format!("{key} = {lit}"));
-        return lines.join("\n") + "\n";
+        let mut out = lines.join("\n");
+        out.push('\n');
+        return out;
     };
     let b = (a..lines.len())
         .find(|&i| lines[i].trim_start().starts_with('['))
@@ -93,7 +95,9 @@ fn assign(text: &str, table: &str, key: &str, lit: &str) -> String {
             lines.insert(at, line);
         }
     }
-    lines.join("\n") + "\n"
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
 }
 
 fn read(path: &PathBuf) -> Result<String, String> {

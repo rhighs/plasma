@@ -77,7 +77,7 @@ fn launch(
         tokio::spawn(pump(out, Stream::Stdout, tx.clone()));
     }
     if let Some(err) = child.stderr.take() {
-        tokio::spawn(pump(err, Stream::Stderr, tx.clone()));
+        tokio::spawn(pump(err, Stream::Stderr, tx));
     }
     Ok((child, group, rx))
 }

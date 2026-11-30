@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use std::sync::Arc;
 
 use plasma_tools::{Ctx, Reply, Rules, run};

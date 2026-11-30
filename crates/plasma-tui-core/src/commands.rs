@@ -253,7 +253,7 @@ pub fn cheatsheet() -> String {
     for group in Group::ALL {
         out.push_str(&format!("### {}\n\n", capitalise(group.label())));
         out.push_str("| Command | Key | Source | What it does |\n");
-        out.push_str("|---|---|---|---|\n");
+        out.push_str("| --- | --- | --- | --- |\n");
         for spec in discoverable().filter(|spec| spec.group == group) {
             let usage = if spec.args.is_empty() {
                 format!("`/{}`", spec.name)
@@ -262,8 +262,7 @@ pub fn cheatsheet() -> String {
             };
             let chord = spec
                 .chord
-                .map(|chord| format!("`{chord}`"))
-                .unwrap_or_default();
+                .map_or_else(|| "-".to_string(), |chord| format!("`{chord}`"));
             let source = match spec.scope {
                 Scope::Client => "client",
                 Scope::Kernel => "kernel",

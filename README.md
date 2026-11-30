@@ -4,26 +4,24 @@
 
 <p align="center">
   <b>Plasma</b><br>
-  A fast, terminal-first coding agent written in Rust.<br>
-  Read and edit code, run shell commands, and spin up subagents in one local process.
+  A terminal-first coding agent written in Rust.<br>
+  Read and edit code, run shell commands, and run subagents in one local process.
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
-  <a href="docs/cheatsheet.md">Keys &amp; commands</a> ·
-  <a href="docs/settings.md">Settings</a> ·
+  <a href="#install">Install</a> |
+  <a href="docs/cheatsheet.md">Keys &amp; commands</a> |
+  <a href="docs/settings.md">Settings</a> |
   <a href="docs/architecture.md">Architecture</a>
-  <br>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
 ## Why Plasma
 
-- **Built for the terminal.** Run fullscreen or inline with keyboard navigation, live host stats, expandable tool output, and a live viewer for background shell logs.
+- **Terminal-first UI.** Run fullscreen or inline with keyboard navigation, live host stats, expandable tool output, and a live viewer for background shell logs.
 - **Bring your own model.** Connect Anthropic, OpenAI, a ChatGPT subscription, OpenRouter, or any OpenAI-compatible server.
 - **Parallel subagents.** Delegate tasks to child sessions and inspect or stop them from the prompt.
 - **Explicit rules.** Control file writes, shell commands, and MCP tools with layered allow, ask, and deny rules. Project allow rules apply only after you trust the directory.
-- **Local sessions.** Every conversation, tool output, and token count lives in plain JSONL files on disk so you can reopen any session later.
+- **Local sessions.** Conversations, tool output, and token counts are stored in plain JSONL files on disk so you can reopen any session later.
 
 ## Install
 
@@ -45,7 +43,7 @@ Or build from source with [Rust](https://rustup.rs):
 git clone https://github.com/rhighs/plasma && cd plasma && ./install.sh
 ```
 
-`install.sh` links `plasma` into `~/.local/bin`. Make sure `~/.local/bin` is on your `PATH`.
+`install.sh` puts `plasma` in `~/.local/share/plasma/bin` and symlinks it into `~/.local/bin`. Make sure `~/.local/bin` is on your `PATH`. Uninstall by removing `~/.local/bin/plasma` and `~/.local/share/plasma/bin/plasma`.
 
 ## Quickstart
 
@@ -61,6 +59,8 @@ Or sign in with a ChatGPT subscription:
 ```sh
 plasma login chatgpt
 ```
+
+Sessions, credentials, and logs persist locally under `~/.local/share/plasma`. The built-in `web_search` tool sends search queries to Exa (`mcp.exa.ai`) by default; disable it with `[web.search] provider = "none"` in `~/.plasma/config.toml`.
 
 Common commands:
 
@@ -112,7 +112,6 @@ YOLO mode is enabled by default (`--ask` or `plasma config set yolo false` switc
 ## Development
 
 ```sh
-cargo build --locked -p plasma-cli --bin plasma
 script/affected test --worktree
 ```
 

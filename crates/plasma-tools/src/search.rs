@@ -53,7 +53,7 @@ async fn glob_within(
     let (dir, subject) = (t.path, t.subject);
     log::debug!("glob walk root {}", dir.display());
     let found = Arc::new(Mutex::new((Vec::new(), String::new())));
-    let stuck = bounded(&ctx.cancel, wait, found.clone(), move |found| {
+    let stuck = bounded(&ctx.cancel, wait, Arc::clone(&found), move |found| {
         for entry in walk(&dir, home.as_deref()) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -120,7 +120,7 @@ async fn grep_within(
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
     log::debug!("grep walk root {}", dir.display());
     let at = Arc::new(Mutex::new(String::new()));
-    let walker_at = at.clone();
+    let walker_at = Arc::clone(&at);
     spawn(move || {
         for entry in walk(&dir, home.as_deref()) {
             if tx.is_closed() || cancel.is_cancelled() {

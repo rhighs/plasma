@@ -240,7 +240,10 @@ pub fn header_line(
 
 /// Render the scrollable body (full command + metadata + live output stream)
 /// and slice it to `height` rows according to `scroll`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "render helper takes explicit read-only inputs plus mutable scroll state"
+)]
 pub fn body_lines(
     task: Option<&TaskInfo>,
     task_id: &str,

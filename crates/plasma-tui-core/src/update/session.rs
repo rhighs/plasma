@@ -730,9 +730,7 @@ pub(super) fn refetch_active(state: &mut AppState) -> Vec<Effect> {
             generation: state.requests.generation(),
             session_id: session_id.clone(),
         },
-        Effect::FetchTasks {
-            session_id: session_id.clone(),
-        },
+        Effect::FetchTasks { session_id },
     ];
     effects.push(fetch_active(state));
     effects.extend(fetch_new_ancestors(state, &[]));

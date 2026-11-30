@@ -113,7 +113,6 @@ fn attach_terminal_moves_the_stdout_terminal_onto_a_piped_stdin() -> Test {
 
 #[cfg(unix)]
 #[test]
-#[allow(clippy::panic)]
 fn terminal_teardown_child() -> Test {
     use plasma_tui::logging::{self, Logger};
     use plasma_tui_core::ScreenMode;

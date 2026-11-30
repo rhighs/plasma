@@ -1,5 +1,8 @@
 //! Shared fixture and message builders for the core tests.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset of helpers"
+)]
 
 use plasma_protocol::{Event, InboxUser, SessionMessage};
 use plasma_tui_core::{AppState, ConnectionStatus, Effect, Msg, update};

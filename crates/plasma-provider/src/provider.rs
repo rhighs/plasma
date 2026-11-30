@@ -704,7 +704,10 @@ fn check_url(base_url: &str, fail: &dyn Fn(String) -> Error) -> Result<(), Error
 }
 
 /// How a provider's fields are resolved and validated.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal constructor validates all provider config fields in one pass"
+)]
 fn build(
     name: &str,
     wire: Wire,

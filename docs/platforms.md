@@ -3,7 +3,7 @@
 Plasma runs as a single foreground binary on Linux, macOS, and Windows. For Android, see [Termux](termux.md).
 
 | Aspect | Linux and macOS | Windows |
-|---|---|---|
+| --- | --- | --- |
 | Shell tool | `sh -c` | `pwsh`, falling back to `powershell`, then `cmd` |
 | Data directory | `$XDG_DATA_HOME/plasma` (default `~/.local/share/plasma`) | `$XDG_DATA_HOME\plasma` (default `%LOCALAPPDATA%\plasma`) |
 | User config | `$HOME/.plasma` | `%USERPROFILE%\.plasma` (`$HOME` takes priority if set) |

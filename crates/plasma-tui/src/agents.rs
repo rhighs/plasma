@@ -791,7 +791,6 @@ fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
     const LEAD: usize = 4;
     let chars: Vec<char> = text.chars().collect();
     let cycle = chars.len() + 2 * LEAD;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let head = ((now.max(0.0) / SPEED) % (cycle as f64)) as usize;
     let base_phase = ((now.max(0.0) / 3600.0) % 1.0) as f32;
     let mut spans: Vec<Span<'static>> = Vec::new();

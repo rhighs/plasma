@@ -1,4 +1,7 @@
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic directly on setup failure"
+)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,15 +22,11 @@ fn response(delta: Value, finish: Option<&str>, input: u64) -> String {
         json!({"choices":[{"index":0,"delta":{},"finish_reason":finish}]}),
         json!({"choices":[],"usage":{"prompt_tokens":input,"completion_tokens":50000,"completion_tokens_details":{"reasoning_tokens":49000},"prompt_tokens_details":{"cached_tokens":input / 2}}}),
     ];
-    frames
-        .iter()
-        .map(|v| format!("data: {v}\n\n"))
-        .collect::<String>()
-        + if finish.is_some() {
-            "data: [DONE]\n\n"
-        } else {
-            ""
-        }
+    let mut out: String = frames.iter().map(|v| format!("data: {v}\n\n")).collect();
+    if finish.is_some() {
+        out.push_str("data: [DONE]\n\n");
+    }
+    out
 }
 
 fn text(text: &str, finish: Option<&str>) -> String {

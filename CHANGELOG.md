@@ -5,9 +5,9 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 ## [Unreleased]
 
 - **tui:** Anchor an animated 3D plasma orb at the top of the viewport in both inline and fullscreen modes.
-- **tui:** Give background shell commands distinct visual treatment (`$ ` prompt, activity bar, `bg` badge) and a live scrollable output stream viewer (`ShellView`) on click or Enter.
+- **tui:** Give background shell commands distinct visual treatment (`$` prompt, activity bar, `bg` badge) and a live scrollable output stream viewer (`ShellView`) on click or Enter.
 - **tui:** Stream inline responses progressively without clipping long output and show readable multi-line shell commands.
-- **tui:** Restore and improve the status-bar host resource monitor (`cpu`, `ram`, `disk`) using `statvfs`, `/proc`, and macOS `vm_stat`/`ps` with pressure-coloured micro-meters.
+- **tui:** Restore and improve the status-bar host resource monitor (`cpu`, `ram`, `disk`) using `statvfs`, `/proc`, and macOS `vm_stat`/`ps` with pressure-colored micro-meters.
 - **cli:** Add explicit foreground `plasma update` with `stable` and `dev` channels, SHA-256 verification, and `--source` local checkout installs.
 - **provider:** List only supported reasoning efforts for GPT-5.2 Pro and its dated snapshot while keeping the built-in Chat fallback cap.
 - **tui:** Distinguish unreported child token usage from zero and preserve newer usage/task status when delayed snapshots arrive.

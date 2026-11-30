@@ -1975,7 +1975,7 @@ fn stale_history_keeps_tool_identity_and_live_result() -> Test {
         Msg::MessagesLoaded {
             session_id: "ses_1".into(),
             generation,
-            messages: vec![snapshot.clone()],
+            messages: vec![snapshot],
             cursor: None,
         },
     );

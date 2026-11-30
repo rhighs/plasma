@@ -832,7 +832,6 @@ impl Requests {
                         let parsed = value.trim().parse::<i64>().map_err(|_| {
                             format!("{} must be a whole number", field_label(field))
                         })?;
-                        #[allow(clippy::cast_precision_loss)]
                         answer.insert(field.key().to_string(), FormValue::Number(parsed as f64));
                     }
                 }

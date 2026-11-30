@@ -3,7 +3,7 @@
 Plasma loads TOML configuration and provider tables when it launches. The TUI reads `[tui]` from `~/.plasma/config.toml` and persists interactive UI preferences separately in `state.toml`.
 
 | Path | Read by | Written by |
-|---|---|---|
+| --- | --- | --- |
 | `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, `plasma init`, `plasma config set`, `/connect custom`, `/mcp` |
 | `~/.local/share/plasma/credentials/` | `plasma` | You, `plasma login`, `/connect`, `plasma mcp login` |
 | `~/.local/state/plasma/state.toml` | `plasma` | `plasma` |
@@ -122,7 +122,7 @@ Every `.plasma/` folder from `~/.plasma` down to your working directory stacks o
 Because cloned repositories may ship `.plasma/`, allow rules and `[mcp.<name>]` entries load only from `~/.plasma` and explicitly trusted directories; `deny` and `ask` rules always apply. Run `plasma trust` to record the project root in `~/.plasma/trusted` (`plasma trust --list` prints trusted paths).
 
 | File in layer | Merging behavior |
-|---|---|
+| --- | --- |
 | `config.toml` | `model` and `effort`: innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: all layers combine. `[mcp.<name>]`: trusted inner tables override outer tables with the same name; untrusted entries stay visible and cannot disable or shadow trusted servers. |
 | `SYSTEM.md` | Replaces the built-in system prompt; innermost wins. |
 | `APPEND.md` | Appends to the system prompt from every layer, outermost first. |
@@ -206,7 +206,7 @@ Preset overrides merge field by field; brand-new provider names require `wire` a
 `openai-chat` providers pointing at `https://api.openai.com` automatically select `style = "openai"` (all other origins default to `"default"` unless overridden). Built-in `openai` and `chatgpt` use `openai-responses`; ChatGPT subscription calls omit `max_output_tokens`.
 
 | Wire | Output limit field |
-|---|---|
+| --- | --- |
 | `openai-chat` (`style = "openai"`) | `max_completion_tokens` (includes reasoning tokens) |
 | `openai-chat` (`style = "default"` or `"openrouter"`) | `max_tokens` |
 | `openai-responses` | `max_output_tokens` |
@@ -230,7 +230,7 @@ Plasma loads Claude Code-compatible skill directories from both `~/.plasma` and 
 Scans read regular files up to 1 MiB and enforce safety ceilings (20,000 entries, 4,000 files, 16 MiB total, skipping individual directories with over 5,000 entries). Personal skills, personal commands, and plugins scan ahead of project layers so large repos cannot exhaust scan budgets.
 
 | Source | Locations |
-|---|---|
+| --- | --- |
 | Personal skills | `~/.plasma/skills/<name>/`, `~/.claude/skills/<name>/` |
 | Project skills | `.plasma/skills/<name>/`, `.claude/skills/<name>/` from the session directory up to the repo root, nearest first (never `~`) |
 | Commands | `commands/<name>.md` under personal and project roots; subfolders become prefixes (`commands/deploy/prod.md` -> `/deploy:prod`) |
@@ -243,7 +243,7 @@ Plugins read their name from `.claude-plugin/plugin.json` or folder name and nam
 Invoke a skill with `/name args` at the start of a message (case-insensitive). Frontmatter begins with `---` on line 1:
 
 | Field | Effect |
-|---|---|
+| --- | --- |
 | `name`, `description` | Command name and summary (defaults to first body line). |
 | `when_to_use` | Appended to the description shown to the model. |
 | `argument-hint` | Completion and `/skills` hint text. |
@@ -296,7 +296,7 @@ Missing files or tables fall back silently to defaults; unreadable or malformed 
 ### Supported `[tui]` keys
 
 | Key under `[tui]` | Behavior |
-|---|---|
+| --- | --- |
 | `keybinds.<id>` | Rebinds any ID in the [cheatsheet](cheatsheet.md#rebindable-keys); `"none"` or `false` unbinds. |
 | `keybinds.leader` | Prefix key for `<leader>` sequences (`session.toggle.thinking`). |
 | `theme.name` | Accepted for compatibility and mapped to the single Console palette (see [themes](themes.md)). |
@@ -315,7 +315,7 @@ Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by
 
 - `screen`: `fullscreen` or `inline` (overrides `[tui.terminal] screen`; CLI flags still win).
 - `thinking`: default reasoning visibility for new sessions (overrides `[tui.session] thinking`).
-- `theme`: colour tier (`auto`, `truecolor`, `256`, `16`, or `mono`; `auto` uses [colour-tier detection](themes.md#colour-tier)).
+- `theme`: color tier (`auto`, `truecolor`, `256`, `16`, or `mono`; `auto` uses [color-tier detection](themes.md#color-tier)).
 - `tools`: `compact` (default) or `full`. See [terminal interface](tui-interfaces.md).
 
 `/settings` displays editable preferences first, followed by read-only active session metadata (model, effort, goal, agent, local reasoning toggle, directory, git branch, configured default model, and keybindings).

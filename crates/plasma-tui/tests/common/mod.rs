@@ -1,7 +1,10 @@
 //! Fixture builders for the renderer tests. Every value is constructed from
 //! the protocol types directly, so a fixture cannot panic on a bad shape.
-#![allow(dead_code)]
-#![allow(clippy::panic)]
+#![allow(
+    dead_code,
+    clippy::panic,
+    reason = "shared renderer fixture module; helpers are used selectively and panic on invalid test fixtures"
+)]
 
 use plasma_protocol::{
     AssistantMessage, AssistantPart, AssistantTime, Event, FinishReason, FormField, FormInfo,
