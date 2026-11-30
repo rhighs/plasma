@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 516" width="880" height="516" role="img" aria-label="Plasma terminal UI preview showing animated orb header, user prompt, collapsed tool runs, parallel subagent, live background shell bar, streaming reply, composer, and host stats bar">
+  <defs>
+    <radialGradient id="orb-glow-dark" cx="45%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#fff0c2" stop-opacity="1"/>
+      <stop offset="32%" stop-color="#22f2a2" stop-opacity="0.95"/>
+      <stop offset="68%" stop-color="#b44cff" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#ff7a24" stop-opacity="0.85"/>
+    </radialGradient>
+    <linearGradient id="wordmark-grad-dark" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#b44cff"/>
+      <stop offset="50%" stop-color="#22f2a2"/>
+      <stop offset="100%" stop-color="#ff7a24"/>
+    </linearGradient>
+    <linearGradient id="top-accent-dark" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#b44cff" stop-opacity="0.75"/>
+      <stop offset="50%" stop-color="#22f2a2" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#ff7a24" stop-opacity="0.75"/>
+    </linearGradient>
+    <clipPath id="win-clip-dark">
+      <rect x="8" y="8" width="864" height="500" rx="12"/>
+    </clipPath>
+  </defs>
+
+  <rect x="8" y="8" width="864" height="500" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.2"/>
+  <g clip-path="url(#win-clip-dark)">
+    <rect x="8" y="8" width="864" height="2" fill="url(#top-accent-dark)"/>
+
+    <!-- Title bar -->
+    <rect x="8" y="10" width="864" height="34" fill="#161b22"/>
+    <line x1="8" y1="44" x2="872" y2="44" stroke="#21262d" stroke-width="1"/>
+    <circle cx="28" cy="27" r="5" fill="#ff5f56"/>
+    <circle cx="46" cy="27" r="5" fill="#ffbd2e"/>
+    <circle cx="64" cy="27" r="5" fill="#27c93f"/>
+    <text x="440" y="31" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#8b949e">plasma&#160;&#160;·&#160;&#160;~/repos/api&#160;&#160;·&#160;&#160;main</text>
+    <rect x="786" y="18" width="72" height="18" rx="4" fill="#1c2128" stroke="#30363d" stroke-width="0.8"/>
+    <text x="822" y="30.5" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" fill="#8b949e">fullscreen</text>
+
+    <!-- Anchored Top Orb + Session Header -->
+    <g transform="translate(46, 76)">
+      <circle cx="0" cy="0" r="18" fill="#b44cff" opacity="0.18">
+        <animate attributeName="r" values="17;20;17" dur="3.4s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="0.14;0.26;0.14" dur="3.4s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="0" cy="0" r="14" fill="url(#orb-glow-dark)"/>
+      <ellipse cx="0" cy="0" rx="11" ry="4.5" fill="none" stroke="#fff0c2" stroke-width="1.2" opacity="0.72" transform="rotate(-28)">
+        <animateTransform attributeName="transform" type="rotate" from="-28 0 0" to="332 0 0" dur="9s" repeatCount="indefinite"/>
+      </ellipse>
+      <ellipse cx="0" cy="0" rx="9" ry="3.5" fill="none" stroke="#22f2a2" stroke-width="1.1" opacity="0.65" transform="rotate(42)">
+        <animateTransform attributeName="transform" type="rotate" from="42 0 0" to="-318 0 0" dur="7s" repeatCount="indefinite"/>
+      </ellipse>
+      <circle cx="-3" cy="-3" r="3" fill="#ffffff" opacity="0.75"/>
+    </g>
+    <text x="74" y="74" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="url(#wordmark-grad-dark)">plasma</text>
+    <text x="140" y="74" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" fill="#8b949e">·&#160;&#160;signed session cookies</text>
+    <text x="74" y="92" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#6e7681">in-process kernel&#160;&#160;·&#160;&#160;direct execution&#160;&#160;·&#160;&#160;3 MCP tools active</text>
+    <line x1="28" y1="106" x2="852" y2="106" stroke="#21262d" stroke-width="1"/>
+
+    <!-- User prompt -->
+    <text x="28" y="132" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ff9436">› Migrate session cookies to HMAC-SHA256 tokens and keep tests watching</text>
+
+    <!-- Folded tool group -->
+    <line x1="34" y1="146" x2="34" y2="204" stroke="#30363d" stroke-width="1.5"/>
+    <text x="48" y="160" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#5fd79a">✓</text>
+    <text x="64" y="160" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#e6edf3">Read</text>
+    <text x="104" y="160" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#8b949e">src/auth.rs, src/middleware.rs, src/config.rs</text>
+    <text x="442" y="160" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#6e7681">+2 more (click to expand)</text>
+
+    <text x="48" y="180" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#5fd79a">✓</text>
+    <text x="64" y="180" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#e6edf3">Edit</text>
+    <text x="104" y="180" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#8b949e">src/auth.rs</text>
+    <text x="196" y="180" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#5fd79a">+42</text>
+    <text x="226" y="180" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#ff7a24">-18</text>
+    <text x="262" y="180" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#6e7681">·&#160;&#160;Edit src/middleware.rs&#160;&#160;+19 -7</text>
+
+    <text x="48" y="200" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#5fd79a">✓</text>
+    <text x="64" y="200" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#5fd7d8">$</text>
+    <text x="78" y="200" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#e6edf3">cargo test --lib</text>
+    <text x="208" y="200" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#8b949e">64 passed; 0 failed&#160;&#160;(0.8s)</text>
+
+    <!-- Streaming assistant reply -->
+    <text x="28" y="232" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#e6edf3">Switched cookie verification to HMAC-SHA256 in</text>
+    <rect x="394" y="218" width="96" height="19" rx="4" fill="#21262d"/>
+    <text x="442" y="231.5" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" fill="#e6edf3">src/auth.rs</text>
+    <text x="498" y="232" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#e6edf3">with constant-time MAC</text>
+
+    <text x="28" y="254" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#e6edf3">comparison and wired key rotation into the extractor. All 64 unit tests pass;</text>
+
+    <text x="28" y="276" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#e6edf3">spawning an integration check while</text>
+    <rect x="309" y="262" width="96" height="19" rx="4" fill="#21262d"/>
+    <text x="357" y="275.5" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" fill="#e6edf3">cargo watch</text>
+    <text x="413" y="276" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#e6edf3">runs in the background.</text>
+    <rect x="600" y="263" width="8" height="15" rx="1" fill="#22f2a2">
+      <animate attributeName="opacity" values="1;1;0;0" keyTimes="0;0.49;0.5;1" dur="1.1s" repeatCount="indefinite"/>
+    </rect>
+
+    <!-- Anchored Tasks & Background Shell Panel -->
+    <rect x="28" y="302" width="824" height="72" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+    <circle cx="46" cy="323" r="4" fill="#f0a842">
+      <animate attributeName="opacity" values="1;0.4;1" dur="1.6s" repeatCount="indefinite"/>
+    </circle>
+    <text x="60" y="327" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#7ab3ff">auth-e2e</text>
+    <text x="132" y="327" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#8b949e">verifying token rotation &amp; expiry edge cases</text>
+    <text x="836" y="327" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#6e7681">12.4k tok&#160;&#160;·&#160;&#160;4.2s</text>
+
+    <line x1="40" y1="338" x2="840" y2="338" stroke="#21262d" stroke-width="1"/>
+
+    <g transform="translate(40, 349)">
+      <rect x="0" y="8" width="2.4" height="6" rx="1" fill="#5fd7d8">
+        <animate attributeName="height" values="4;12;6;10;4" dur="1.2s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="10;2;8;4;10" dur="1.2s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="4" y="4" width="2.4" height="10" rx="1" fill="#5fd7d8">
+        <animate attributeName="height" values="11;5;13;7;11" dur="1.0s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="3;9;1;7;3" dur="1.0s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="8" y="6" width="2.4" height="8" rx="1" fill="#5fd7d8">
+        <animate attributeName="height" values="6;13;4;11;6" dur="1.35s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="8;1;10;3;8" dur="1.35s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="12" y="9" width="2.4" height="5" rx="1" fill="#5fd7d8">
+        <animate attributeName="height" values="9;4;11;5;9" dur="1.15s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="5;10;3;9;5" dur="1.15s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+    <text x="64" y="361" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#5fd7d8">$</text>
+    <text x="78" y="361" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#e6edf3">cargo watch -x "test --workspace"</text>
+    <rect x="334" y="348" width="26" height="17" rx="4" fill="#132c33"/>
+    <text x="347" y="360" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#5fd7d8">bg</text>
+    <text x="836" y="361" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#6e7681">enter: stream log&#160;&#160;·&#160;&#160;18s</text>
+
+    <!-- Composer box -->
+    <rect x="28" y="390" width="824" height="66" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1.2"/>
+    <text x="44" y="418" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ff9436">›</text>
+    <text x="62" y="418" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="13" fill="#6e7681">Ask anything, / commands, @ files, ! shell (&amp; cmd for background)</text>
+    <text x="44" y="443" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#6e7681">enter send&#160;&#160;·&#160;&#160;alt+enter newline&#160;&#160;·&#160;&#160;ctrl+o expand&#160;&#160;·&#160;&#160;ctrl+a tasks</text>
+    <text x="836" y="443" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#8b949e">steer&#160;&#160;·&#160;&#160;esc interrupt</text>
+
+    <!-- Bottom status bar with host resource telemetry -->
+    <rect x="8" y="472" width="864" height="36" fill="#161b22"/>
+    <line x1="8" y1="472" x2="872" y2="472" stroke="#21262d" stroke-width="1"/>
+    <text x="28" y="494" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#e6edf3">anthropic/claude-opus-4-6</text>
+    <text x="214" y="494" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#8b949e">high</text>
+    <text x="252" y="494" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#6e7681">·</text>
+    <text x="266" y="494" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#8b949e">ctx 18%</text>
+    <rect x="324" y="486" width="46" height="6" rx="3" fill="#30363d"/>
+    <rect x="324" y="486" width="11" height="6" rx="3" fill="#5fd79a"/>
+    <text x="382" y="494" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#6e7681">·</text>
+    <text x="396" y="494" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#8b949e">$0.14</text>
+
+    <text x="852" y="494" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" fill="#8b949e">cpu ▂ 12%&#160;&#160;·&#160;&#160;ram ▅ 58%&#160;&#160;·&#160;&#160;disk 142G free</text>
+  </g>
+</svg>
