@@ -437,3 +437,108 @@ fn legacy_index_without_version_rebuilds_recovery_flags_once() -> R {
     assert_eq!(reopened.loaded_sessions_count(), 0);
     Ok(())
 }
+
+#[test]
+fn has_in_checks_one_aggregate_without_loading_other_sessions() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("c1", "s1"),
+        ev("p1", "s1", "prompt.queued", json!({ "request_id": "r1" })),
+        created("c2", "s2"),
+        ev("p2", "s2", "prompt.queued", json!({ "request_id": "r2" })),
+    ])?;
+    drop(store);
+
+    let reopened = Store::open(dir.path())?;
+    assert_eq!(reopened.loaded_sessions_count(), 0);
+    let reader = reopened.reader()?;
+    assert!(reader.has_in("s1", "p1")?);
+    assert_eq!(reopened.loaded_sessions_count(), 1);
+    assert!(!reader.has_in("s1", "missing")?);
+    assert_eq!(reopened.loaded_sessions_count(), 1);
+    assert!(!reader.has_in("s1", "p2")?);
+    assert_eq!(reopened.loaded_sessions_count(), 1);
+    assert!(reader.has_in("s2", "p2")?);
+    assert_eq!(reopened.loaded_sessions_count(), 2);
+    Ok(())
+}
+
+#[test]
+fn sync_index_evicts_stale_loaded_aggregates_for_shared_readers() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut s1 = Store::open(dir.path())?;
+    s1.append(vec![
+        created("c1", "s1"),
+        ev(
+            "ev_m1",
+            "s1",
+            kind::MESSAGE_CREATED,
+            json!({ "id": "m1", "role": "user" }),
+        ),
+    ])?;
+    let r1 = s1.reader()?;
+    assert_eq!(
+        r1.messages("s1")?
+            .val
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["m1"]
+    );
+    // Also exercise `loaded_all = true` before another process writes.
+    assert!(!r1.has("never_existed")?);
+
+    let mut s2 = Store::open(dir.path())?;
+    s2.append(vec![
+        ev(
+            "ev_m2",
+            "s1",
+            kind::MESSAGE_CREATED,
+            json!({ "id": "m2", "role": "assistant" }),
+        ),
+        created("c_other", "s_other"),
+    ])?;
+
+    // Appending to an unrelated aggregate runs `sync_index()` on `s1`.
+    s1.append(vec![created("c3", "s3")])?;
+
+    assert_eq!(
+        r1.messages("s1")?
+            .val
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["m1", "m2"]
+    );
+    assert!(r1.has_in("s1", "ev_m2")?);
+    assert!(r1.has("c_other")?);
+    let Tail::Events(tail) = r1.events_after(0, 100)? else {
+        return Err("expected events".into());
+    };
+    let ids: Vec<&str> = tail.iter().map(|e| e.id.as_str()).collect();
+    assert!(ids.contains(&"ev_m2"));
+    assert!(ids.contains(&"c_other"));
+    Ok(())
+}
+
+#[test]
+fn is_session_active_tracks_exclusive_session_lock_without_creating_lock_file() -> R {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let other = Store::open(dir.path())?;
+    let lock_file = dir.path().join("store/sessions/s1.lock");
+
+    assert!(!store.is_session_active("s1"));
+    assert!(!lock_file.exists());
+
+    let guard = store.claim_session("s1")?.ok_or("expected session lock")?;
+    assert!(store.is_session_active("s1"));
+    assert!(other.is_session_active("s1"));
+    assert!(other.claim_session("s1")?.is_none());
+
+    drop(guard);
+    assert!(!store.is_session_active("s1"));
+    assert!(!other.is_session_active("s1"));
+    Ok(())
+}

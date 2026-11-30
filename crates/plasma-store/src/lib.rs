@@ -220,6 +220,7 @@ pub(crate) struct State {
     pub(crate) file_offsets: HashMap<String, u64>,
     pub(crate) agg_kinds: HashMap<String, BTreeSet<String>>,
     pub(crate) agg_max_seq: HashMap<String, i64>,
+    pub(crate) loaded_agg_max_seq: HashMap<String, i64>,
     pub(crate) events: Vec<Event>,
     pub(crate) events_by_seq: BTreeMap<i64, usize>,
     pub(crate) event_ids: HashSet<String>,
@@ -250,6 +251,7 @@ impl State {
             file_offsets: HashMap::new(),
             agg_kinds: HashMap::new(),
             agg_max_seq: HashMap::new(),
+            loaded_agg_max_seq: HashMap::new(),
             events: Vec::new(),
             events_by_seq: BTreeMap::new(),
             event_ids: HashSet::new(),
@@ -272,6 +274,8 @@ impl State {
         if self.event_ids.contains(&ev.id) {
             return Ok(());
         }
+        project::apply(self, &ev)?;
+
         let idx = self.events.len();
         self.head = self.head.max(ev.stream_seq);
         self.event_ids.insert(ev.id.clone());
@@ -286,6 +290,11 @@ impl State {
             .insert(ev.kind.clone());
         let max_seq = self.agg_max_seq.entry(ev.aggregate_id.clone()).or_insert(0);
         *max_seq = (*max_seq).max(ev.stream_seq);
+        let loaded_seq = self
+            .loaded_agg_max_seq
+            .entry(ev.aggregate_id.clone())
+            .or_insert(0);
+        *loaded_seq = (*loaded_seq).max(ev.stream_seq);
 
         self.events_by_seq.insert(ev.stream_seq, idx);
         let agg_list = self
@@ -314,7 +323,6 @@ impl State {
             kind_list.push(idx);
         }
 
-        project::apply(self, &ev)?;
         self.events.push(ev);
         Ok(())
     }
@@ -367,6 +375,15 @@ impl State {
             self.agg_kinds.entry(agg).or_default().extend(kinds);
         }
         for (agg, seq) in idx.agg_max_seq {
+            if !is_meta_aggregate(&agg) {
+                let loaded_seq = self.loaded_agg_max_seq.get(&agg).copied().unwrap_or(0);
+                if seq > loaded_seq {
+                    self.loaded_aggs.remove(&agg);
+                }
+                if !self.loaded_aggs.contains(&agg) {
+                    self.loaded_all = false;
+                }
+            }
             let entry = self.agg_max_seq.entry(agg).or_insert(0);
             *entry = (*entry).max(seq);
         }
@@ -874,7 +891,7 @@ impl Store {
     /// Whether another live process currently holds the session's active turn lock.
     pub fn is_session_active(&self, sid: &str) -> bool {
         let path = session_lock_path(&self.store_dir, sid);
-        let Ok(file) = File::open(&path) else {
+        let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else {
             return false;
         };
         matches!(try_lock(&file), Err(TryLockError::WouldBlock))
@@ -977,6 +994,7 @@ impl Store {
             state.file_offsets.remove(sid);
             state.agg_kinds.remove(sid);
             state.agg_max_seq.remove(sid);
+            state.loaded_agg_max_seq.remove(sid);
             state.recovery.remove(sid);
             state.recovery_trackers.remove(sid);
         }
@@ -1565,6 +1583,12 @@ impl Reader {
         )
     }
 
+    /// Whether an event with `event_id` exists in `aggregate_id`, loading only
+    /// that aggregate rather than scanning the entire store.
+    pub fn has_in(&self, aggregate_id: &str, event_id: &str) -> Result<bool> {
+        self.with_aggregate(aggregate_id, |s| Ok(s.event_ids.contains(event_id)))
+    }
+
     /// The aggregates that have at least one event of `kind`.
     pub fn aggregates_with(&self, kind: &str) -> Result<Vec<String>> {
         self.with_state(|s| {
@@ -1655,4 +1679,81 @@ fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn push_event_leaves_indexes_clean_when_projection_fails() -> Result<()> {
+        let mut state = State::new(PathBuf::from("."));
+        let ok = Event {
+            stream_seq: 1,
+            id: "e1".into(),
+            aggregate_id: "s1".into(),
+            aggregate_seq: 0,
+            kind: kind::SESSION_CREATED.into(),
+            version: 1,
+            data: json!({ "title": "s1", "directory": "/tmp" }),
+            created: 100,
+        };
+        state.push_event(ok)?;
+
+        let bad = Event {
+            stream_seq: 2,
+            id: "e_bad".into(),
+            aggregate_id: "s1".into(),
+            aggregate_seq: 1,
+            kind: kind::SESSION_CREATED.into(),
+            version: 1,
+            data: json!({}),
+            created: 101,
+        };
+        let err = state.push_event(bad);
+        assert!(matches!(err, Err(Error::Json(_))));
+
+        assert_eq!(state.events.len(), 1);
+        assert_eq!(state.head, 1);
+        assert!(!state.event_ids.contains("e_bad"));
+        assert_eq!(state.aggregate_seqs.get("s1"), Some(&0));
+        assert_eq!(state.agg_max_seq.get("s1"), Some(&1));
+        assert_eq!(state.loaded_agg_max_seq.get("s1"), Some(&1));
+        assert_eq!(state.events_by_seq.len(), 1);
+        assert_eq!(
+            state
+                .aggregate_events("s1")
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["e1"]
+        );
+        assert_eq!(
+            state
+                .kind_events(kind::SESSION_CREATED)
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["e1"]
+        );
+
+        let next = Event {
+            stream_seq: 2,
+            id: "e2".into(),
+            aggregate_id: "s1".into(),
+            aggregate_seq: 1,
+            kind: kind::SESSION_UPDATED.into(),
+            version: 1,
+            data: json!({ "title": "renamed" }),
+            created: 102,
+        };
+        state.push_event(next)?;
+        assert_eq!(
+            state
+                .aggregate_events("s1")
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["e1", "e2"]
+        );
+        Ok(())
+    }
 }

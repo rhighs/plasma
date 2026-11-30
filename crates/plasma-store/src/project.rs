@@ -469,8 +469,8 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                         kind: "failure",
                         id: ev.id.clone(),
                         rev: -ev.created,
-                        synthetic: 2,
-                        tie: -ev.aggregate_seq,
+                        synthetic: 0,
+                        tie: -ev.stream_seq,
                         public_id: format!("msg_err_{}", ev.id),
                     });
                 }

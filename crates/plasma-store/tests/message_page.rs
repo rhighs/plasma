@@ -333,3 +333,61 @@ fn a_subagent_turn_failure_shows_on_an_empty_page() -> Test {
     assert_eq!(page.events[0].data["error"], "provider login failed");
     Ok(())
 }
+
+#[test]
+fn same_millisecond_user_prompt_and_turn_failure_sort_by_stream_seq() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let failed = |id: &str| {
+        event(
+            id,
+            "step.failed",
+            json!({"turn_id":"t","step":1,"message_id":null,"error":id}),
+        )
+    };
+    store.append(vec![
+        event(
+            "session",
+            kind::SESSION_CREATED,
+            json!({"title":"same-ms", "directory":"/tmp"}),
+        ),
+        event(
+            "u0",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m0","role":"user","request_id":"r0"}),
+        ),
+        failed("f0"),
+        event(
+            "u1",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m1","role":"user","request_id":"r1"}),
+        ),
+        failed("f1"),
+    ])?;
+    drop(store);
+    rewrite_created(dir.path(), |_| 1_000)?;
+
+    let store = Store::open(dir.path())?;
+    let reader = store.reader()?;
+
+    let newest_first = ["f1", "m1", "f0", "m0"];
+    for asc in [false, true] {
+        let mut order = newest_first.to_vec();
+        if asc {
+            order.reverse();
+        }
+        for limit in 1..=5 {
+            let got = walk(&reader, asc, limit);
+            let expected: Vec<Vec<String>> = order
+                .chunks(limit)
+                .map(|c| {
+                    let mut ids: Vec<String> = c.iter().map(|s| (*s).to_owned()).collect();
+                    ids.sort();
+                    ids
+                })
+                .collect();
+            assert_eq!(got, expected, "asc={asc} limit={limit}");
+        }
+    }
+    Ok(())
+}
