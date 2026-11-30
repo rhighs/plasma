@@ -271,6 +271,7 @@ struct Mode {
     expire: bool,
     versions: Option<Vec<String>>,
     sessionless: bool,
+    empty_cursor: bool,
     readers: Option<mpsc::UnboundedSender<Reader>>,
 }
 
@@ -391,6 +392,9 @@ async fn handle(
         && m == "tools/list"
     {
         first["result"]["tools"][0]["name"] = json!(name);
+    }
+    if mode.empty_cursor && m == "tools/list" {
+        first["result"]["nextCursor"] = json!("");
     }
     let status = if first["error"]["code"] == -32022 {
         "400 Bad Request"
@@ -852,5 +856,20 @@ async fn refused_credentials_and_a_modern_error_body_do_not_fall_back_to_initial
         "{why}"
     );
     assert!(h.posts("initialize").is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_empty_next_cursor_ends_tools_list_pagination() -> R {
+    let h = serve(Mode {
+        empty_cursor: true,
+        ..Mode::default()
+    })
+    .await?;
+    let s = start(vec![http_cfg(&h.url, None)]).await?;
+    assert_eq!(s.status()[0].state, "ready");
+    assert_eq!(s.tools().len(), 8);
+    assert_eq!(h.posts("tools/list").len(), 1);
+    s.shutdown().await;
     Ok(())
 }

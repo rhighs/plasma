@@ -7,7 +7,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use plasma_mcp::{CallError, ServerCfg, Servers, Transport};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 #[path = "support/common.rs"]
@@ -30,6 +32,9 @@ struct St {
     resource: Option<String>,
     bearers: Vec<String>,
     token_requests: Vec<HashMap<String, String>>,
+    no_refresh: bool,
+    expires_in: Option<u64>,
+    readers: Option<mpsc::UnboundedSender<oneshot::Receiver<std::io::Result<usize>>>>,
 }
 
 struct Oauth {
@@ -100,6 +105,25 @@ async fn handle(base: &str, st: &Mutex<St>, mut sock: TcpStream) {
             send(&mut sock, "201 Created", &[], r#"{"client_id":"cid"}"#).await;
         }
         ("POST", "/token") => token(st, &r.raw, &mut sock).await,
+        ("GET", "/mcp") => {
+            let readers = st
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .readers
+                .clone();
+            let Some(readers) = readers else {
+                send(&mut sock, "405 Method Not Allowed", &[], "{}").await;
+                return;
+            };
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n: ok\n\n";
+            if sock.write_all(head.as_bytes()).await.is_err() {
+                return;
+            }
+            let (tx, rx) = oneshot::channel();
+            let _ = readers.send(rx);
+            let mut byte = [0u8; 1];
+            let _ = tx.send(sock.read(&mut byte).await);
+        }
         ("POST", "/mcp") => mcp(base, st, &auth, &r.body, &mut sock).await,
         ("DELETE", "/mcp") => send(&mut sock, "200 OK", &[], "{}").await,
         _ => send(&mut sock, "405 Method Not Allowed", &[], "{}").await,
@@ -134,15 +158,19 @@ async fn token(st: &Mutex<St>, body: &str, sock: &mut TcpStream) {
         }
         .map(|()| {
             s.issued += 1;
-            let (at, rt) = (format!("at{}", s.issued), format!("rt{}", s.issued));
+            let at = format!("at{}", s.issued);
+            let rt = (!s.no_refresh).then(|| format!("rt{}", s.issued));
             s.access.insert(at.clone());
-            s.refresh = Some(rt.clone());
-            (at, rt)
+            s.refresh = rt.clone();
+            (at, rt, s.expires_in.unwrap_or(3600))
         })
     };
     match out {
-        Ok((at, rt)) => {
-            let b = json!({ "access_token": at, "refresh_token": rt, "expires_in": 3600 });
+        Ok((at, rt, expires_in)) => {
+            let mut b = json!({ "access_token": at, "expires_in": expires_in });
+            if let Some(rt) = rt {
+                b["refresh_token"] = json!(rt);
+            }
             send(sock, "200 OK", &[], &b.to_string()).await;
         }
         Err(400) => {
@@ -535,5 +563,62 @@ async fn a_transient_refresh_failure_keeps_the_login_and_a_rejected_one_drops_it
     assert_eq!(s.status()[0].state, "needs_auth");
     assert!(s.tools().is_empty());
     assert!(!file(dir.path()).exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_expiring_access_token_without_refresh_token_is_not_wiped_proactively() -> R {
+    let o = serve().await?;
+    {
+        let mut st = o.st();
+        st.no_refresh = true;
+        st.expires_in = Some(30);
+    }
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    login(&o, &s).await?;
+    assert_eq!(echo(&s, "still-valid").await?, "echo:still-valid");
+    assert_eq!(o.st().token_requests.len(), 1);
+    assert_eq!(saved(dir.path())["access"], "at1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn relogin_closes_the_previous_http_reader_and_replaces_the_connection() -> R {
+    let o = serve().await?;
+    let (readers, mut rx) = mpsc::unbounded_channel();
+    o.st().readers = Some(readers);
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    login(&o, &s).await?;
+    let first_reader = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await?
+        .ok_or("missing first GET reader")?;
+
+    // Re-logging in while already connected must close the previous HTTP link & reader.
+    login(&o, &s).await?;
+    match tokio::time::timeout(Duration::from_secs(2), first_reader).await?? {
+        Ok(bytes) => assert_eq!(bytes, 0),
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {}
+        Err(err) => return Err(err.into()),
+    }
+    let second_reader = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await?
+        .ok_or("missing second GET reader")?;
+    assert_eq!(echo(&s, "fresh").await?, "echo:fresh");
+
+    // A 401 during a tool call also closes the old HTTP reader when moving to needs_auth.
+    o.expire();
+    o.st().invalid_grant = true;
+    let err = echo(&s, "denied")
+        .await
+        .err()
+        .ok_or("expected auth error")?;
+    assert!(err.to_string().contains("plasma mcp login remote"));
+    match tokio::time::timeout(Duration::from_secs(2), second_reader).await?? {
+        Ok(bytes) => assert_eq!(bytes, 0),
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {}
+        Err(err) => return Err(err.into()),
+    }
     Ok(())
 }

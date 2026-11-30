@@ -18,6 +18,7 @@ use crate::rpc::{self, Fail, Kind};
 const SESSION: &str = "mcp-session-id";
 const VERSION: &str = "mcp-protocol-version";
 const BODY_MAX: usize = 32 * 1024 * 1024;
+const ERROR_BODY_MAX: usize = 64 * 1024;
 
 /// Streamable HTTP: every message is a POST; the response is one JSON body or
 /// an SSE stream that ends with the response to the request.
@@ -167,7 +168,7 @@ impl Link {
                 return Err(Fail::Closed("the session expired".into()));
             }
             if !status.is_success() {
-                let text = res.text().await.unwrap_or_default();
+                let text = read_capped_text(res, ERROR_BODY_MAX).await;
                 let err = serde_json::from_str::<Value>(&text)
                     .ok()
                     .and_then(|v| rpc::error_of(&v));
@@ -231,7 +232,7 @@ impl Link {
             let mut body = res.bytes_stream();
             while let Some(chunk) = body.next().await {
                 let chunk = chunk.map_err(|e| Fail::Closed(e.to_string()))?;
-                for data in sse.push(&chunk) {
+                for data in sse.push(&chunk)? {
                     let Ok(msg) = serde_json::from_str::<Value>(&data) else {
                         continue;
                     };
@@ -249,10 +250,11 @@ impl Link {
         let mut body = res.bytes_stream();
         let mut buf = Vec::new();
         while let Some(chunk) = body.next().await {
-            buf.extend_from_slice(&chunk.map_err(|e| Fail::Closed(e.to_string()))?);
-            if buf.len() > BODY_MAX {
+            let chunk = chunk.map_err(|e| Fail::Closed(e.to_string()))?;
+            if buf.len().saturating_add(chunk.len()) > BODY_MAX {
                 return Err(Fail::Proto("the response body is too large".into()));
             }
+            buf.extend_from_slice(&chunk);
         }
         let msg: Value = serde_json::from_slice(&buf)
             .map_err(|e| Fail::Proto(format!("the response is not JSON: {e}")))?;
@@ -332,7 +334,10 @@ impl Link {
                 })
                 .await;
                 let Some(Ok(chunk)) = chunk else { break };
-                for data in sse.push(&chunk) {
+                let Ok(events) = sse.push(&chunk) else {
+                    break;
+                };
+                for data in events {
                     if let Ok(msg) = serde_json::from_str::<Value>(&data)
                         && let Some(link) = link.upgrade()
                     {
@@ -448,32 +453,84 @@ pub(crate) fn header_value(v: &str) -> String {
     }
 }
 
+async fn read_capped_text(res: Response, max: usize) -> String {
+    let mut body = res.bytes_stream();
+    let mut buf = Vec::new();
+    while let Some(Ok(chunk)) = body.next().await {
+        let take = (max - buf.len()).min(chunk.len());
+        buf.extend_from_slice(&chunk[..take]);
+        if buf.len() >= max {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
 /// Server-sent events: yields each event's `data` once its blank line arrives.
-#[derive(Default)]
 pub(crate) struct Sse {
     buf: Vec<u8>,
     data: Vec<String>,
+    data_bytes: usize,
+    max: usize,
+}
+
+impl Default for Sse {
+    fn default() -> Self {
+        Self::with_max(BODY_MAX)
+    }
 }
 
 impl Sse {
-    pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<String> {
-        self.buf.extend_from_slice(chunk);
+    pub(crate) fn with_max(max: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            data: Vec::new(),
+            data_bytes: 0,
+            max,
+        }
+    }
+
+    pub(crate) fn push(&mut self, mut chunk: &[u8]) -> Result<Vec<String>, Fail> {
         let mut out = Vec::new();
-        while let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
-            let raw: Vec<u8> = self.buf.drain(..=i).collect();
-            let line = String::from_utf8_lossy(&raw);
-            let line = line.trim_end_matches(['\n', '\r']);
-            if line.is_empty() {
-                if !self.data.is_empty() {
-                    out.push(self.data.join("\n"));
-                    self.data.clear();
+        while !chunk.is_empty() {
+            if let Some(i) = chunk.iter().position(|&b| b == b'\n') {
+                let piece = &chunk[..=i];
+                chunk = &chunk[i + 1..];
+                if self.buf.len().saturating_add(piece.len()) > self.max {
+                    return Err(Fail::Proto("the SSE stream exceeded the size limit".into()));
                 }
-            } else if let Some(rest) = line.strip_prefix("data:") {
-                self.data
-                    .push(rest.strip_prefix(' ').unwrap_or(rest).to_owned());
+                let line_bytes: std::borrow::Cow<'_, [u8]> = if self.buf.is_empty() {
+                    std::borrow::Cow::Borrowed(piece)
+                } else {
+                    self.buf.extend_from_slice(piece);
+                    std::borrow::Cow::Owned(std::mem::take(&mut self.buf))
+                };
+                let line = String::from_utf8_lossy(&line_bytes);
+                let line = line.trim_end_matches(['\n', '\r']);
+                if line.is_empty() {
+                    if !self.data.is_empty() {
+                        out.push(self.data.join("\n"));
+                        self.data.clear();
+                        self.data_bytes = 0;
+                    }
+                } else if let Some(rest) = line.strip_prefix("data:") {
+                    let payload = rest.strip_prefix(' ').unwrap_or(rest);
+                    let added = payload.len() + usize::from(!self.data.is_empty());
+                    if self.data_bytes.saturating_add(added) > self.max {
+                        return Err(Fail::Proto("the SSE event is too large".into()));
+                    }
+                    self.data_bytes += added;
+                    self.data.push(payload.to_owned());
+                }
+            } else {
+                if self.buf.len().saturating_add(chunk.len()) > self.max {
+                    return Err(Fail::Proto("the SSE stream exceeded the size limit".into()));
+                }
+                self.buf.extend_from_slice(chunk);
+                break;
             }
         }
-        out
+        Ok(out)
     }
 }
 
@@ -494,5 +551,89 @@ mod tests {
             header_value("=?base64?literal?="),
             "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?="
         );
+    }
+
+    #[test]
+    fn sse_caps_line_buffer_and_accumulated_event_data() -> Result<(), Fail> {
+        // Incomplete line without newline is capped.
+        let mut sse = Sse::with_max(16);
+        assert!(sse.push(b"0123456789").is_ok());
+        assert!(matches!(sse.push(b"abcdefg"), Err(Fail::Proto(_))));
+
+        // Single line terminated by newline exceeding cap is rejected.
+        let mut sse = Sse::with_max(16);
+        assert!(matches!(
+            sse.push(b"data: 0123456789abcdef\n"),
+            Err(Fail::Proto(_))
+        ));
+
+        // Multiple data: lines in one event exceeding cap are rejected, while
+        // separate events under cap reset cleanly on blank lines.
+        let mut sse = Sse::with_max(16);
+        assert_eq!(sse.push(b"data: 12345678\n\n")?, vec!["12345678"]);
+        assert_eq!(sse.push(b"data: 12345678\n\n")?, vec!["12345678"]);
+        assert!(sse.push(b"data: 12345678\n")?.is_empty());
+        assert!(matches!(sse.push(b"data: 12345678\n"), Err(Fail::Proto(_))));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn non_2xx_error_body_read_is_capped()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let ln = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/mcp", ln.local_addr()?);
+        let srv = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = ln.accept().await {
+                let mut req = [0u8; 4096];
+                let _ = sock.read(&mut req).await;
+                // Advertise a huge error body and stream chunks until the client stops reading.
+                let head = format!(
+                    "HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    ERROR_BODY_MAX * 8
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                let chunk = vec![b'E'; 16 * 1024];
+                let mut sent = 0usize;
+                for _ in 0..32 {
+                    if sock.write_all(&chunk).await.is_err() {
+                        break;
+                    }
+                    sent += chunk.len();
+                }
+                sent
+            } else {
+                0
+            }
+        });
+
+        let client = Client::builder().no_proxy().http1_only().build()?;
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let link = Link::open(client, &url, &[], None, tx);
+        let err = link
+            .call(
+                "ping",
+                json!({}),
+                &[],
+                false,
+                &CancellationToken::new(),
+                Duration::from_secs(5),
+            )
+            .await
+            .err()
+            .ok_or("expected HTTP 500 error")?;
+        match err {
+            Fail::Status { status, text, .. } => {
+                assert_eq!(status, 500);
+                assert_eq!(text.len(), 300);
+                assert!(text.bytes().all(|b| b == b'E'));
+            }
+            other => return Err(format!("unexpected error: {other:?}").into()),
+        }
+        let _ = srv.await?;
+        Ok(())
     }
 }

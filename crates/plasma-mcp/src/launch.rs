@@ -53,14 +53,18 @@ pub(crate) fn cmd_line(shim: &Path, args: &[String]) -> Result<String, String> {
     let mut line = String::from("\"");
     let parts = std::iter::once(shim.to_string_lossy().into_owned()).chain(args.iter().cloned());
     for (i, a) in parts.enumerate() {
-        if a.contains(['%', '\r', '\n', '\0']) {
+        if a.contains(['"', '%', '\r', '\n', '\0']) {
             return Err(format!("argument {a:?} cannot be passed through cmd"));
         }
         if i > 0 {
             line.push(' ');
         }
         line.push('"');
-        line.push_str(&a.replace('"', "\"\""));
+        line.push_str(&a);
+        let trailing_slashes = a.bytes().rev().take_while(|&b| b == b'\\').count();
+        for _ in 0..trailing_slashes {
+            line.push('\\');
+        }
         line.push('"');
     }
     line.push('"');
@@ -134,15 +138,21 @@ mod tests {
     }
 
     #[test]
-    fn cmd_line_quotes_args() {
+    fn cmd_line_quotes_args_doubles_trailing_backslashes_and_rejects_unsafe_chars() {
         let l = cmd_line(
             Path::new("C:\\a b\\npx.cmd"),
-            &["-y".into(), "say \"hi\"".into()],
+            &["-y".into(), "C:\\dir\\".into(), "two\\\\".into()],
         );
         assert_eq!(
             l.as_deref(),
-            Ok("\"\"C:\\a b\\npx.cmd\" \"-y\" \"say \"\"hi\"\"\"\"")
+            Ok("\"\"C:\\a b\\npx.cmd\" \"-y\" \"C:\\dir\\\\\" \"two\\\\\\\\\"\"")
         );
-        assert!(cmd_line(Path::new("x.cmd"), &["%PATH%".into()]).is_err());
+        for bad in ["say \"hi\"", "\"&calc&\"", "%PATH%", "a\nb", "a\rb", "a\0b"] {
+            assert!(
+                cmd_line(Path::new("x.cmd"), &[bad.into()]).is_err(),
+                "{bad:?} should be rejected"
+            );
+        }
+        assert!(cmd_line(Path::new("C:\\bad\"path\\x.cmd"), &[]).is_err());
     }
 }

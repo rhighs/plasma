@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Child;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -16,8 +16,56 @@ use crate::rpc::{self, Fail, Kind};
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Fail>>>>>;
 
 const STDERR_KEEP: usize = 2048;
+const LINE_MAX: usize = 32 * 1024 * 1024;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+enum LineRead {
+    Line(String),
+    TooLong,
+    Eof,
+}
+
+async fn read_bounded_line<R: AsyncBufRead + Unpin>(
+    rd: &mut R,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> std::io::Result<LineRead> {
+    buf.clear();
+    loop {
+        let avail = rd.fill_buf().await?;
+        if avail.is_empty() {
+            if buf.is_empty() {
+                return Ok(LineRead::Eof);
+            }
+            if buf.ends_with(b"\r") {
+                buf.pop();
+            }
+            return Ok(LineRead::Line(String::from_utf8_lossy(buf).into_owned()));
+        }
+        if let Some(i) = avail.iter().position(|&b| b == b'\n') {
+            if buf.len().saturating_add(i) > max {
+                rd.consume(i + 1);
+                buf.clear();
+                return Ok(LineRead::TooLong);
+            }
+            buf.extend_from_slice(&avail[..i]);
+            rd.consume(i + 1);
+            if buf.ends_with(b"\r") {
+                buf.pop();
+            }
+            return Ok(LineRead::Line(String::from_utf8_lossy(buf).into_owned()));
+        }
+        let n = avail.len();
+        if buf.len().saturating_add(n) > max {
+            rd.consume(n);
+            buf.clear();
+            return Ok(LineRead::TooLong);
+        }
+        buf.extend_from_slice(avail);
+        rd.consume(n);
+    }
+}
 
 /// A server child process in its own process group (on Windows, killed with
 /// `taskkill /T`). Dropping the link kills the whole tree, so nothing outlives the kernel.
@@ -108,44 +156,56 @@ impl Link {
                 out.clone(),
             );
             tokio::spawn(async move {
-                let mut rd = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = rd.next_line().await {
-                    let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-                        continue;
-                    };
-                    match rpc::kind(&msg) {
-                        Kind::Response(id) => {
-                            let tx = pending
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .remove(&id);
-                            if let Some(tx) = tx {
-                                let _ = tx.send(rpc::outcome(&msg));
+                let mut rd = BufReader::new(stdout);
+                let mut line_buf = Vec::new();
+                let mut overflow = false;
+                loop {
+                    match read_bounded_line(&mut rd, &mut line_buf, LINE_MAX).await {
+                        Ok(LineRead::Line(line)) => {
+                            let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                                continue;
+                            };
+                            match rpc::kind(&msg) {
+                                Kind::Response(id) => {
+                                    let tx = pending
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner)
+                                        .remove(&id);
+                                    if let Some(tx) = tx {
+                                        let _ = tx.send(rpc::outcome(&msg));
+                                    }
+                                }
+                                Kind::Request(id, m) => {
+                                    let _ = out.send(rpc::reply(id, m).to_string());
+                                }
+                                Kind::Notification(rpc::LIST_CHANGED) => {
+                                    let _ = changed.send(());
+                                }
+                                Kind::Notification(_) | Kind::Other => {}
                             }
                         }
-                        Kind::Request(id, m) => {
-                            let _ = out.send(rpc::reply(id, m).to_string());
+                        Ok(LineRead::TooLong) => {
+                            overflow = true;
+                            break;
                         }
-                        Kind::Notification(rpc::LIST_CHANGED) => {
-                            let _ = changed.send(());
-                        }
-                        Kind::Notification(_) | Kind::Other => {}
+                        Ok(LineRead::Eof) | Err(_) => break,
                     }
                 }
                 let stderr = tail.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 let stderr = stderr.trim();
-                let msg = if stderr.is_empty() {
+                let msg = if overflow {
+                    "stdout line exceeded size limit".to_owned()
+                } else if stderr.is_empty() {
                     "the process exited".to_owned()
                 } else {
                     format!("the process exited: {stderr}")
                 };
                 *why.lock().unwrap_or_else(PoisonError::into_inner) = msg.clone();
-                dead.store(true, Ordering::Release);
-                let all: Vec<_> = pending
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .drain()
-                    .collect();
+                let all: Vec<_> = {
+                    let mut map = pending.lock().unwrap_or_else(PoisonError::into_inner);
+                    dead.store(true, Ordering::Release);
+                    map.drain().collect()
+                };
                 for (_, tx) in all {
                     let _ = tx.send(Err(Fail::Closed(msg.clone())));
                 }
@@ -165,12 +225,16 @@ impl Link {
     }
 
     fn closed_err(&self) -> Fail {
-        Fail::Closed(
-            self.why
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
-        )
+        let why = self
+            .why
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        Fail::Closed(if why.is_empty() {
+            "the process exited".to_owned()
+        } else {
+            why
+        })
     }
 
     pub(crate) async fn call(
@@ -180,20 +244,24 @@ impl Link {
         cancel: &CancellationToken,
         limit: Duration,
     ) -> Result<Value, Fail> {
-        if self.dead.load(Ordering::Acquire) {
-            return Err(self.closed_err());
-        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, tx);
+        {
+            let mut map = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.dead.load(Ordering::Acquire) {
+                return Err(self.closed_err());
+            }
+            map.insert(id, tx);
+        }
         if self
             .out
             .send(rpc::request(id, method, &params).to_string())
             .is_err()
         {
+            self.pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
             return Err(self.closed_err());
         }
         let stop = |why: &str, fail: Fail| {
@@ -255,5 +323,142 @@ impl Drop for Link {
                 .stderr(Stdio::null())
                 .status();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+    #[tokio::test]
+    async fn read_bounded_line_enforces_maximum_line_length() -> TestResult {
+        let input = b"first\nsecond\r\nthird";
+        let mut rd = BufReader::new(&input[..]);
+        let mut buf = Vec::new();
+        assert!(matches!(
+            read_bounded_line(&mut rd, &mut buf, 16).await?,
+            LineRead::Line(ref s) if s == "first"
+        ));
+        assert!(matches!(
+            read_bounded_line(&mut rd, &mut buf, 16).await?,
+            LineRead::Line(ref s) if s == "second"
+        ));
+        assert!(matches!(
+            read_bounded_line(&mut rd, &mut buf, 16).await?,
+            LineRead::Line(ref s) if s == "third"
+        ));
+        assert!(matches!(
+            read_bounded_line(&mut rd, &mut buf, 16).await?,
+            LineRead::Eof
+        ));
+
+        // Oversized line with newline is rejected.
+        let long = b"0123456789abcdefX\n";
+        let mut rd = BufReader::new(&long[..]);
+        assert!(matches!(
+            read_bounded_line(&mut rd, &mut buf, 16).await?,
+            LineRead::TooLong
+        ));
+
+        // Oversized stream without newline across small buffer reads is rejected.
+        let long_no_nl = [b'a'; 64];
+        let mut rd = BufReader::with_capacity(8, &long_no_nl[..]);
+        assert!(matches!(
+            read_bounded_line(&mut rd, &mut buf, 16).await?,
+            LineRead::TooLong
+        ));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn call_removes_pending_and_uses_fallback_message_when_out_channel_closed() -> TestResult
+    {
+        // Construct a Link whose `out` channel is already closed while `dead` is false and `why` is empty.
+        let (out, rx) = mpsc::unbounded_channel();
+        drop(rx);
+        let child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", ":"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let link = Link {
+            out,
+            pending: Arc::default(),
+            next: AtomicU64::new(1),
+            dead: Arc::new(AtomicBool::new(false)),
+            gone: Arc::new(Notify::new()),
+            why: Arc::new(Mutex::new(String::new())),
+            pid: None,
+            _child: child,
+        };
+        let err = link
+            .call(
+                "ping",
+                json!({}),
+                &CancellationToken::new(),
+                Duration::from_secs(5),
+            )
+            .await
+            .err()
+            .ok_or("expected closed error")?;
+        assert!(
+            matches!(err, Fail::Closed(ref m) if !m.is_empty()),
+            "expected non-empty closed error, got {err:?}"
+        );
+        assert!(
+            link.pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty(),
+            "pending map leaked an entry after out.send failure"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn concurrent_calls_during_immediate_process_exit_never_hang_or_leak() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        for _ in 0..20 {
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let link = Arc::new(Link::open(
+                "/bin/sh",
+                &["-c".into(), ":".into()],
+                &[],
+                dir.path(),
+                tx,
+            )?);
+            let calls: Vec<_> = (0..4)
+                .map(|_| {
+                    let link = Arc::clone(&link);
+                    tokio::spawn(async move {
+                        link.call(
+                            "ping",
+                            json!({}),
+                            &CancellationToken::new(),
+                            Duration::from_secs(5),
+                        )
+                        .await
+                    })
+                })
+                .collect();
+            for handle in calls {
+                let res = tokio::time::timeout(Duration::from_secs(2), handle).await??;
+                assert!(matches!(res, Err(Fail::Closed(ref m)) if !m.is_empty()));
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(2), link.closed()).await?;
+            assert!(
+                link.pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            );
+        }
+        Ok(())
     }
 }

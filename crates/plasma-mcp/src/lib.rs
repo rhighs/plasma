@@ -276,7 +276,7 @@ impl Servers {
         let started = !lazy || cfgs.is_empty();
         let entry = |c| {
             let initial = if lazy { State::Idle } else { State::Connecting };
-            entry_of(c, creds.as_deref(), http, initial)
+            entry_of(c, creds.as_deref(), initial)
         };
         let entries = cfgs.into_iter().map(entry).collect();
         let this = Self {
@@ -339,7 +339,7 @@ impl Servers {
     /// connection ends and a stdio child is killed first.
     pub async fn replace(&self, cfg: ServerCfg) {
         self.remove(&cfg.name).await;
-        let e = entry_of(cfg, self.creds.as_deref(), &self.http, State::Connecting);
+        let e = entry_of(cfg, self.creds.as_deref(), State::Connecting);
         self.entries
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -396,7 +396,7 @@ impl Servers {
             self.cwd.clone(),
             Arc::clone(&self.changed),
         ));
-        *e.task.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+        replace_task(e, task);
     }
 
     fn entry(&self, name: &str) -> Option<Arc<Entry>> {
@@ -409,12 +409,15 @@ impl Servers {
         let Some(e) = self.entry(name) else {
             return false;
         };
-        if matches!(*e.state(), State::Connecting | State::Ready(_)) {
-            return true;
+        {
+            let mut state = e.state();
+            if matches!(*state, State::Connecting | State::Ready(_)) {
+                return true;
+            }
+            *state = State::Connecting;
+            e.reported.store(false, Ordering::Release);
         }
         stop_login(&e);
-        *e.state() = State::Connecting;
-        e.reported.store(false, Ordering::Release);
         self.spawn(&e);
         true
     }
@@ -425,18 +428,8 @@ impl Servers {
         let Some(e) = self.entry(name) else {
             return false;
         };
-        let task = e.task.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(t) = task {
-            t.abort();
-            let _ = t.await;
-        }
         stop_login(&e);
-        let link = e.link.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(l) = link
-            && let Wire::Http(h) = &l.wire
-        {
-            h.close().await;
-        }
+        stop_connection(&e).await;
         e.protocol
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -600,22 +593,24 @@ impl Servers {
             }
             break res;
         };
-        let res = res.map_err(|f| match f {
-            Fail::Timeout(d) => CallError::Timeout(d),
-            Fail::Cancelled => CallError::Cancelled,
-            Fail::Auth(challenge) => {
+        let res = match res {
+            Ok(v) => v,
+            Err(Fail::Timeout(d)) => return Err(CallError::Timeout(d)),
+            Err(Fail::Cancelled) => return Err(CallError::Cancelled),
+            Err(Fail::Auth(challenge)) => {
+                stop_connection(&e).await;
                 *e.state() = State::NeedsAuth {
                     challenge,
                     note: None,
                 };
                 self.changed.notify_waiters();
-                CallError::Failed(format!(
+                return Err(CallError::Failed(format!(
                     "{} needs a login; run `plasma mcp login {}`",
                     e.cfg.name, e.cfg.name
-                ))
+                )));
             }
-            other => CallError::Failed(other.to_string()),
-        })?;
+            Err(other) => return Err(CallError::Failed(other.to_string())),
+        };
         tools::render_with_metadata(name, &res).map_err(CallError::Failed)
     }
 
@@ -635,7 +630,7 @@ impl Servers {
             State::NeedsAuth { challenge, .. } => challenge.clone(),
             _ => String::new(),
         };
-        let (open, flow) = oauth::begin(&self.http, url, &challenge).await?;
+        let (open, flow) = oauth::begin(url, &challenge).await?;
         stop_login(&e);
         let (http, cwd, changed) = (
             self.http.clone(),
@@ -645,13 +640,14 @@ impl Servers {
         let task = {
             let e = Arc::clone(&e);
             tokio::spawn(async move {
-                match flow.finish(&http, &auth).await {
+                match flow.finish(&auth).await {
                     Ok(()) => {
+                        stop_connection(&e).await;
                         *e.state() = State::Connecting;
                         e.reported.store(false, Ordering::Release);
                         let t =
                             tokio::spawn(connect(Arc::clone(&e), http, cwd, Arc::clone(&changed)));
-                        *e.task.lock().unwrap_or_else(PoisonError::into_inner) = Some(t);
+                        replace_task(&e, t);
                     }
                     Err(why) => {
                         *e.state() = State::NeedsAuth {
@@ -720,24 +716,14 @@ impl Drop for Servers {
     }
 }
 
-fn entry_of(
-    cfg: ServerCfg,
-    creds: Option<&std::path::Path>,
-    http: &reqwest::Client,
-    initial: State,
-) -> Arc<Entry> {
+fn entry_of(cfg: ServerCfg, creds: Option<&std::path::Path>, initial: State) -> Arc<Entry> {
     let auth = match (&cfg.transport, creds) {
         (Transport::Http { url, headers }, Some(dir))
             if !headers
                 .iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case("authorization")) =>
         {
-            Some(Arc::new(oauth::Auth::open(
-                dir,
-                &cfg.name,
-                url,
-                http.clone(),
-            )))
+            Some(Arc::new(oauth::Auth::open(dir, &cfg.name, url)))
         }
         _ => None,
     };
@@ -751,6 +737,38 @@ fn entry_of(
         auth,
         login: Mutex::new(None),
     })
+}
+
+fn replace_task(e: &Entry, task: JoinHandle<()>) {
+    if let Some(prev) = e
+        .task
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(task)
+    {
+        prev.abort();
+    }
+}
+
+async fn stop_connection(e: &Entry) {
+    let task = e.task.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(t) = task {
+        t.abort();
+        let _ = t.await;
+    }
+    let link = e.link.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(l) = link
+        && let Wire::Http(h) = &l.wire
+    {
+        h.close().await;
+    }
+}
+
+fn clear_link(e: &Entry, link: &Arc<Link>) {
+    let mut slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
+    if slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link)) {
+        *slot = None;
+    }
 }
 
 fn stop_login(e: &Entry) {
@@ -813,16 +831,25 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
     *e.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&link));
     let era = match negotiate(&link, e.cfg.timeout.min(PROBE_MAX)).await {
         Ok(era) => era,
-        Err(f) => return denied(&e, &changed, f),
+        Err(f) => {
+            clear_link(&e, &link);
+            return denied(&e, &changed, f);
+        }
     };
     *e.protocol.lock().unwrap_or_else(PoisonError::into_inner) = era.version().to_owned();
     let raw = match list(&link, e.cfg.timeout).await {
         Ok(raw) => raw,
-        Err(f) => return denied(&e, &changed, f),
+        Err(f) => {
+            clear_link(&e, &link);
+            return denied(&e, &changed, f);
+        }
     };
     let tools = match tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors()) {
         Ok(t) => t,
-        Err(why) => return fail(&e, &changed, why),
+        Err(why) => {
+            clear_link(&e, &link);
+            return fail(&e, &changed, why);
+        }
     };
     *e.state() = State::Ready(tools);
     changed.notify_waiters();
@@ -841,7 +868,10 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
                 while rx.try_recv().is_ok() {}
                 let _ = relist(&e, &link, &changed).await;
             }
-            why = link.closed() => return fail(&e, &changed, format!("server closed: {why}")),
+            why = link.closed() => {
+                clear_link(&e, &link);
+                return fail(&e, &changed, format!("server closed: {why}"));
+            }
             () = &mut sub => {}
         }
     }
@@ -1020,6 +1050,7 @@ async fn list(link: &Link, limit: Duration) -> Result<Vec<Value>, Fail> {
         cursor = page
             .get("nextCursor")
             .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
             .map(str::to_owned);
         if cursor.is_none() {
             return Ok(out);
@@ -1149,6 +1180,60 @@ mod lazy_tests {
         assert_eq!(std::fs::read_to_string(&log_b)?, "x");
 
         servers.shutdown().await;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_connect_spawns_only_once() -> Result {
+        let dir = tempfile::tempdir()?;
+        let log = dir.path().join("starts");
+        let client = reqwest::Client::new();
+        let servers = Arc::new(Servers::start_lazy(
+            vec![touch_cfg("lazy", &log)],
+            &client,
+            dir.path().to_path_buf(),
+            None,
+        ));
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(8));
+        let tasks: Vec<_> = (0..8)
+            .map(|_| {
+                let s = Arc::clone(&servers);
+                let b = Arc::clone(&barrier);
+                tokio::spawn(async move {
+                    b.wait().await;
+                    assert!(s.connect("lazy"));
+                })
+            })
+            .collect();
+        for t in tasks {
+            t.await?;
+        }
+        servers.settled(Duration::from_secs(5)).await;
+        assert_eq!(std::fs::read_to_string(&log)?, "x");
+        servers.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn replace_task_aborts_previous_join_handle() -> Result {
+        let cfg = stdio_cfg("a", "/bin/true", Vec::new());
+        let entry = entry_of(cfg, None, State::Idle);
+        let first = tokio::spawn(std::future::pending::<()>());
+        let first_abort = first.abort_handle();
+        replace_task(&entry, first);
+        assert!(!first_abort.is_finished());
+
+        let second = tokio::spawn(std::future::pending::<()>());
+        let second_abort = second.abort_handle();
+        replace_task(&entry, second);
+        tokio::task::yield_now().await;
+        assert!(first_abort.is_finished());
+        assert!(!second_abort.is_finished());
+
+        stop_connection(&entry).await;
+        assert!(second_abort.is_finished());
         Ok(())
     }
 }
