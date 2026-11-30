@@ -47,12 +47,19 @@ fn val(
         .ok_or_else(|| format!("{key} needs a value"))
 }
 
+fn no_val(key: &str, inline: Option<String>) -> Result<(), String> {
+    if inline.is_some() {
+        return Err(format!("{key} does not take a value\n{USAGE}"));
+    }
+    Ok(())
+}
+
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let (k, inline) = match a.split_once('=') {
-            Some((k, v)) if k.starts_with("--") => (k, Some(v.to_owned())),
+            Some((k, v)) if k.starts_with("--") && k.len() > 2 => (k, Some(v.to_owned())),
             _ => (a.as_str(), None),
         };
         match k {
@@ -60,12 +67,30 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--dir" => o.dir = Some(PathBuf::from(val(k, inline, &mut it)?)),
             "-s" | "--session" => o.session = Some(val(k, inline, &mut it)?),
             "-w" | "--worktree" => o.worktree = Some(inline),
-            "--archived" => o.archived = true,
-            "-c" | "--continue" => o.cont = true,
-            "--json" => o.json = true,
-            "--yolo" => o.perm_override = Some(plasma_protocol::PermissionMode::Yolo),
-            "--ask" => o.perm_override = Some(plasma_protocol::PermissionMode::Ask),
-            "--private" => o.private = true,
+            "--archived" => {
+                no_val(k, inline)?;
+                o.archived = true;
+            }
+            "-c" | "--continue" => {
+                no_val(k, inline)?;
+                o.cont = true;
+            }
+            "--json" => {
+                no_val(k, inline)?;
+                o.json = true;
+            }
+            "--yolo" => {
+                no_val(k, inline)?;
+                o.perm_override = Some(plasma_protocol::PermissionMode::Yolo);
+            }
+            "--ask" => {
+                no_val(k, inline)?;
+                o.perm_override = Some(plasma_protocol::PermissionMode::Ask);
+            }
+            "--private" => {
+                no_val(k, inline)?;
+                o.private = true;
+            }
             "--max-chars" => {
                 let v = val(k, inline, &mut it)?;
                 o.max_chars = Some(
@@ -76,6 +101,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 );
             }
             "--json-schema" => o.schema = Some(val(k, inline, &mut it)?),
+            "--" => {
+                o.prompt.extend(it.by_ref().cloned());
+            }
             "-" => o.prompt.push(a.clone()),
             f if f.starts_with('-') => {
                 return Err(format!("unknown argument `{f}`\n{USAGE}"));
@@ -390,6 +418,11 @@ impl Run {
         }
         match e.event_type.as_str() {
             "session.execution.started" => self.started = true,
+            "session.status"
+                if d.pointer("/status/type").and_then(Value::as_str) == Some("retry") =>
+            {
+                self.reply.clear();
+            }
             "session.text.delta" if !self.json => {
                 self.text(d.get("delta").and_then(Value::as_str).unwrap_or(""));
             }
@@ -797,5 +830,102 @@ mod tests {
         assert!(check("{\"n\":\"x\"}", None, Some(&schema)).is_err());
         assert!(check("{\"n\":12345}", Some(5), Some(&schema)).is_err());
         assert!(parse(&a(&["--max-chars", "0", "hi"])).is_err());
+    }
+
+    #[test]
+    fn boolean_flags_reject_inline_values() {
+        for bad in [
+            "--yolo=false",
+            "--yolo=true",
+            "--ask=false",
+            "--json=false",
+            "--archived=false",
+            "--continue=false",
+            "--private=false",
+            "--=foo",
+        ] {
+            assert!(parse(&a(&[bad, "hi"])).is_err(), "{bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn double_dash_passes_remaining_args_verbatim_to_prompt() -> Result<(), String> {
+        let o = parse(&a(&["--", "-5", "+", "3"]))?;
+        assert_eq!(o.prompt, ["-5", "+", "3"]);
+
+        let o = parse(&a(&["--model=x/y", "--", "--yolo", "hello"]))?;
+        assert_eq!(o.model.as_deref(), Some("x/y"));
+        assert_eq!(o.perm_override, None);
+        assert_eq!(o.prompt, ["--yolo", "hello"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn retry_status_clears_accumulated_ask_reply() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let cfg = plasma_kernel::Config::new(Vec::new(), tmp.path().join("creds"));
+        let data_dir = tmp.path().join("data");
+        std::fs::create_dir_all(&data_dir)?;
+        let kernel = plasma_kernel::Kernel::open(&data_dir, cfg)?;
+        let local = plasma_kernel::local::Local::new(
+            kernel.clone(),
+            plasma_kernel::local::Opts {
+                dir: tmp.path().to_string_lossy().into_owned(),
+                version: "test".to_owned(),
+                model: None,
+                config: None,
+                oauth: plasma_provider::OAuth::default(),
+            },
+        );
+        let mut st = Run {
+            client: local.client(),
+            sid: "s1".to_owned(),
+            json: false,
+            approve: false,
+            paint: Paint::stderr(),
+            names: HashMap::new(),
+            owned: HashMap::new(),
+            at_line_start: true,
+            started: false,
+            quiet: true,
+            reply: String::new(),
+        };
+        let ev = |event_type: &str, data: Value| Event {
+            id: "e1".to_owned(),
+            event_type: event_type.to_owned(),
+            created: 0.0,
+            data,
+            durable: None,
+            metadata: None,
+            location: None,
+        };
+        st.event(ev(
+            "session.text.delta",
+            json!({ "sessionID": "s1", "delta": "partial " }),
+        ))
+        .await;
+        assert_eq!(st.reply, "partial ");
+        st.event(ev(
+            "session.status",
+            json!({ "sessionID": "s1", "status": { "type": "busy" } }),
+        ))
+        .await;
+        assert_eq!(st.reply, "partial ");
+        st.event(ev(
+            "session.status",
+            json!({ "sessionID": "s1", "status": { "type": "retry", "attempt": 1 } }),
+        ))
+        .await;
+        assert_eq!(st.reply, "");
+        st.event(ev(
+            "session.text.delta",
+            json!({ "sessionID": "s1", "delta": "clean answer" }),
+        ))
+        .await;
+        assert_eq!(st.reply, "clean answer");
+        drop(st);
+        drop(local);
+        kernel.shutdown().await;
+        Ok(())
     }
 }

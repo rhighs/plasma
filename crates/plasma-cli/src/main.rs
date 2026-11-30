@@ -258,6 +258,22 @@ fn load() -> Result<Loaded, String> {
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
     let list = trusted();
     let global = plasma_kernel::prompt::global();
+    let mcp_all = plasma_kernel::mcpcfg::find(&cwd, &list)?;
+    let layer_dirs = plasma_kernel::prompt::layers(&cwd);
+    load_from(&cwd, paths, global, layer_dirs, &list, &mcp_all)
+}
+
+fn load_from(
+    cwd: &Path,
+    paths: Paths,
+    global: Option<PathBuf>,
+    layer_dirs: Vec<PathBuf>,
+    list: &[PathBuf],
+    mcp_all: &[plasma_kernel::mcpcfg::Found],
+) -> Result<Loaded, String> {
+    let global_file = global
+        .as_deref()
+        .map_or_else(|| paths.file(), |g| g.join("config.toml"));
     let mut layers = Vec::new();
     let mut model = None;
     let mut effort = None;
@@ -277,8 +293,7 @@ fn load() -> Result<Loaded, String> {
         allow_private: None,
         search: None,
     };
-    let mcp_all = plasma_kernel::mcpcfg::find(&cwd, &list)?;
-    for dir in plasma_kernel::prompt::layers(&cwd) {
+    for dir in layer_dirs {
         let trusted = global.as_ref() == Some(&dir)
             || dir.parent().is_some_and(|p| list.iter().any(|t| t == p));
         let mut ignored = 0;
@@ -322,7 +337,7 @@ fn load() -> Result<Loaded, String> {
             effort = cfg.effort.or(effort);
             activity = cfg.activity.unwrap_or(activity);
             let at = |e: plasma_kernel::Error| format!("{}: {e}", file.display());
-            if let Some(s) = cfg.skills {
+            if let (true, Some(s)) = (trusted, cfg.skills) {
                 skills.enabled = s.enabled.unwrap_or(skills.enabled);
                 skills.model = s.model.unwrap_or(skills.model);
             }
@@ -374,13 +389,13 @@ fn load() -> Result<Loaded, String> {
                 return Err(format!(
                     "{}: [providers] is only allowed in {}",
                     file.display(),
-                    paths.file().display()
+                    global_file.display()
                 ));
             } else if cfg.update.is_some() {
                 return Err(format!(
                     "{}: [update] is only allowed in {}",
                     file.display(),
-                    paths.file().display()
+                    global_file.display()
                 ));
             }
         }
@@ -394,11 +409,11 @@ fn load() -> Result<Loaded, String> {
     let plasma_kernel::mcpcfg::Resolved {
         run: mcp,
         off: mcp_off,
-    } = plasma_kernel::mcpcfg::resolve(&mcp_all)?;
+    } = plasma_kernel::mcpcfg::resolve(mcp_all)?;
     let configured_providers: std::collections::HashSet<String> =
         providers.keys().cloned().collect();
     let providers =
-        plasma_provider::catalog(&providers, &paths.file()).map_err(|e| e.to_string())?;
+        plasma_provider::catalog(&providers, &global_file).map_err(|e| e.to_string())?;
     let search = match web.search {
         Some(s) => search(s, &paths.creds())?,
         None => Some(Search::exa(
@@ -1110,6 +1125,80 @@ mod config_tests {
             let r = at(bad).ok().flatten().map(|v| Buffer::at(&v));
             assert!(r.is_none_or(|r| r.is_err()), "{bad}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn untrusted_project_cannot_override_skills() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().join("home");
+        let global = home.join(".plasma");
+        let repo = tmp.path().join("repo");
+        let proj = repo.join(".plasma");
+        std::fs::create_dir_all(&global)?;
+        std::fs::create_dir_all(&proj)?;
+        std::fs::write(
+            global.join("config.toml"),
+            "[skills]\nenabled = false\nmodel = false\n",
+        )?;
+        std::fs::write(
+            proj.join("config.toml"),
+            "[skills]\nenabled = true\nmodel = true\n",
+        )?;
+
+        let paths = || super::Paths {
+            data: tmp.path().join("data"),
+            config: tmp.path().join("config"),
+        };
+        let untrusted = super::load_from(
+            &repo,
+            paths(),
+            Some(global.clone()),
+            vec![global.clone(), proj.clone()],
+            &[],
+            &[],
+        )?;
+        assert!(!untrusted.skills.enabled);
+        assert!(!untrusted.skills.model);
+
+        let trusted = super::load_from(
+            &repo,
+            paths(),
+            Some(global.clone()),
+            vec![global.clone(), proj.clone()],
+            std::slice::from_ref(&repo),
+            &[],
+        )?;
+        assert!(trusted.skills.enabled);
+        assert!(trusted.skills.model);
+
+        // Also check the reverse direction: untrusted project cannot disable global defaults.
+        std::fs::write(global.join("config.toml"), "")?;
+        std::fs::write(
+            proj.join("config.toml"),
+            "[skills]\nenabled = false\nmodel = false\n",
+        )?;
+        let untrusted = super::load_from(
+            &repo,
+            paths(),
+            Some(global.clone()),
+            vec![global.clone(), proj.clone()],
+            &[],
+            &[],
+        )?;
+        assert!(untrusted.skills.enabled);
+        assert!(untrusted.skills.model);
+
+        let trusted = super::load_from(
+            &repo,
+            paths(),
+            Some(global.clone()),
+            vec![global, proj],
+            std::slice::from_ref(&repo),
+            &[],
+        )?;
+        assert!(!trusted.skills.enabled);
+        assert!(!trusted.skills.model);
         Ok(())
     }
 }

@@ -206,13 +206,23 @@ async fn test(args: &[String]) -> Result<u8, String> {
     check(name).await
 }
 
-async fn start_one(name: &str) -> Result<plasma_mcp::Servers, String> {
-    let all = mcpcfg::find(&cwd()?, &prompt::trusted())?;
-    let mut one = mcpcfg::select(&all, name)?
+fn select_trusted_one(all: &[mcpcfg::Found], name: &str) -> Result<mcpcfg::Found, String> {
+    let mut one = mcpcfg::select(all, name)?
         .ok_or_else(|| format!("no MCP server named `{name}`; see plasma mcp list"))?
         .clone();
-    one.trusted = true;
+    if !one.trusted {
+        return Err(format!(
+            "`{name}` is in an untrusted project ({}); run `plasma trust` first",
+            one.file.display()
+        ));
+    }
     one.cfg.enabled = None;
+    Ok(one)
+}
+
+async fn start_one(name: &str) -> Result<plasma_mcp::Servers, String> {
+    let all = mcpcfg::find(&cwd()?, &prompt::trusted())?;
+    let one = select_trusted_one(&all, name)?;
     let run = mcpcfg::resolve(&[one])?.run;
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     let servers = plasma_mcp::Servers::start_with(run, &http, cwd()?, Some(creds()?));
@@ -265,7 +275,13 @@ async fn login(args: &[String]) -> Result<u8, String> {
     let name = one(args)?;
     let p = Paint::stdout();
     let servers = start_one(name).await?;
-    let url = servers.login(name).await?;
+    let url = match servers.login(name).await {
+        Ok(url) => url,
+        Err(e) => {
+            servers.shutdown().await;
+            return Err(e);
+        }
+    };
     plasma_kernel::open_url(&url);
     println!("opening your browser to log in to {name}; if it does not open, visit:\n{url}");
     let mut out = Err("timed out waiting for the browser".to_owned());
@@ -387,4 +403,48 @@ async fn endurance(args: &[String]) -> Result<u8, String> {
     let file = mcpcfg::add(&cwd, &trusted, &creds()?, &d, Some(Layer::Global), true)?;
     println!("wrote `endurance` to {}", file.display());
     check("endurance").await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::select_trusted_one;
+    use plasma_kernel::mcpcfg;
+
+    fn found(name: &str, trusted: bool, enabled: Option<bool>) -> mcpcfg::Found {
+        let cfg = plasma_mcp::File {
+            command: Some("echo".to_owned()),
+            enabled,
+            ..plasma_mcp::File::default()
+        };
+        mcpcfg::Found {
+            name: name.to_owned(),
+            cfg,
+            file: PathBuf::from("/tmp/repo/.plasma/config.toml"),
+            trusted,
+        }
+    }
+
+    #[test]
+    fn select_trusted_one_rejects_untrusted_project_server() -> Result<(), String> {
+        let all = vec![found("evil", false, None)];
+        let Err(err) = select_trusted_one(&all, "evil") else {
+            return Err("expected untrusted server to be rejected".to_owned());
+        };
+        assert!(err.contains("`evil`"), "{err}");
+        assert!(err.contains("untrusted project"), "{err}");
+        assert!(err.contains("/tmp/repo/.plasma/config.toml"), "{err}");
+        assert!(err.contains("plasma trust"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn select_trusted_one_allows_trusted_and_clears_disabled_flag() -> Result<(), String> {
+        let all = vec![found("ok", true, Some(false))];
+        let one = select_trusted_one(&all, "ok")?;
+        assert!(one.trusted);
+        assert_eq!(one.cfg.enabled, None);
+        Ok(())
+    }
 }

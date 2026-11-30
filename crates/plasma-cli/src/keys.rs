@@ -32,6 +32,29 @@ fn split(key: &str) -> Result<(&str, &str), String> {
     Ok(key.rsplit_once('.').map_or(("", key), |(t, k)| (t, k)))
 }
 
+fn escape_toml_string(val: &str) -> String {
+    let mut out = String::with_capacity(val.len() + 2);
+    out.push('"');
+    for ch in val.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\u{0008}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 || c == '\u{007F}' => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn literal(key: &str, val: &str) -> Result<String, String> {
     match key {
         "yolo" | "web.allow_private" => match val {
@@ -43,17 +66,16 @@ fn literal(key: &str, val: &str) -> Result<String, String> {
             _ => Err(format!("{key} is stable or dev")),
         },
         _ if val.is_empty() => Err(format!("{key} needs a value")),
-        _ => Ok(format!(
-            "\"{}\"",
-            val.replace('\\', "\\\\").replace('"', "\\\"")
-        )),
+        _ => Ok(escape_toml_string(val)),
     }
 }
 
 fn header(l: &str) -> Option<&str> {
-    let t = l.trim();
-    (t.starts_with('[') && !t.starts_with("[["))
-        .then(|| t.trim_start_matches('[').trim_end_matches(']').trim())
+    let t = l.split('#').next().unwrap_or(l).trim();
+    if t.starts_with("[[") {
+        return None;
+    }
+    Some(t.strip_prefix('[')?.strip_suffix(']')?.trim())
 }
 
 fn assign(text: &str, table: &str, key: &str, lit: &str) -> String {
@@ -78,10 +100,13 @@ fn assign(text: &str, table: &str, key: &str, lit: &str) -> String {
         .find(|&i| lines[i].trim_start().starts_with('['))
         .unwrap_or(lines.len());
     let line = format!("{key} = {lit}");
+    let matches_key = |t: &str, name: &str| {
+        t.strip_prefix(name)
+            .is_some_and(|r| r.trim_start().starts_with('='))
+    };
     let hit = (a..b).find(|&i| {
         let t = lines[i].trim_start();
-        t.strip_prefix(key)
-            .is_some_and(|r| r.trim_start().starts_with('='))
+        matches_key(t, key) || (table.is_empty() && key == "effort" && matches_key(t, "reasoning"))
     });
     match hit {
         Some(i) => lines[i] = line,
@@ -96,12 +121,16 @@ fn assign(text: &str, table: &str, key: &str, lit: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-fn read(path: &PathBuf) -> Result<String, String> {
+fn read_opt(path: &PathBuf) -> Result<Option<String>, String> {
     match std::fs::read_to_string(path) {
-        Ok(t) => Ok(t),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
+}
+
+fn read(path: &PathBuf) -> Result<String, String> {
+    Ok(read_opt(path)?.unwrap_or_default())
 }
 
 pub fn run(args: &[String]) -> Result<u8, String> {
@@ -135,12 +164,22 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         }
         [c, key, val] if c == "set" => {
             let (table, k) = split(key)?;
-            let old = read(&path)?;
+            let prev = read_opt(&path)?;
+            let had = prev.is_some();
+            let old = prev.unwrap_or_default();
             let new = assign(&old, table, k, &literal(key, val)?);
             toml::from_str::<toml::Table>(&new).map_err(|e| format!("{}: {e}", path.display()))?;
             plasma_kernel::mcpcfg::save(&path, &new)?;
             if let Err(e) = crate::load() {
-                plasma_kernel::mcpcfg::save(&path, &old)?;
+                if had {
+                    plasma_kernel::mcpcfg::save(&path, &old)?;
+                } else {
+                    match std::fs::remove_file(&path) {
+                        Ok(()) => {}
+                        Err(re) if re.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(re) => return Err(format!("{}: {re}", path.display())),
+                    }
+                }
                 return Err(format!("not set, the startup parser refused it: {e}"));
             }
             println!(
@@ -155,7 +194,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::assign;
+    use super::{assign, header, literal};
 
     #[test]
     fn assign_replaces_inserts_and_keeps_the_rest() {
@@ -175,5 +214,50 @@ mod tests {
             t.ends_with("tool = \"b\"\n\n[web.search]\nprovider = \"exa\"\n"),
             "{t}"
         );
+    }
+
+    #[test]
+    fn setting_effort_replaces_existing_reasoning_alias() -> Result<(), toml::de::Error> {
+        let t = "model = \"a/b\"\nreasoning = \"high\" # legacy\n";
+        let out = assign(t, "", "effort", "\"low\"");
+        assert!(!out.contains("reasoning"), "{out}");
+        assert!(out.contains("effort = \"low\""), "{out}");
+        let parsed: crate::FileCfg = toml::from_str(&out)?;
+        assert!(parsed.effort.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn header_recognizes_tables_with_inline_comments() -> Result<(), toml::de::Error> {
+        assert_eq!(header("[web] # comment"), Some("web"));
+        assert_eq!(header("  [ web.search ] # [ignored]"), Some("web.search"));
+        assert_eq!(header("[[rule]] # comment"), None);
+        assert_eq!(header("# [web]"), None);
+        assert_eq!(header("[web] trailing"), None);
+
+        let t = "[web] # comment\nallow_private = false\n";
+        let out = assign(t, "web", "allow_private", "true");
+        assert_eq!(out.matches("[web]").count(), 1, "{out}");
+        assert_eq!(out, "[web] # comment\nallow_private = true\n");
+        let _: toml::Table = toml::from_str(&out)?;
+        Ok(())
+    }
+
+    #[test]
+    fn literal_escapes_control_characters_for_toml() -> Result<(), Box<dyn std::error::Error>> {
+        let raw = "a\nb\rc\td\\e\"f\u{0008}\u{000C}\u{0000}\u{001B}\u{007F}g";
+        let lit = literal("model", raw)?;
+        assert!(!lit.contains('\n') && !lit.contains('\r') && !lit.contains('\t'));
+        assert!(lit.contains("\\n"), "{lit}");
+        assert!(lit.contains("\\r"), "{lit}");
+        assert!(lit.contains("\\t"), "{lit}");
+        assert!(lit.contains("\\b"), "{lit}");
+        assert!(lit.contains("\\f"), "{lit}");
+        assert!(lit.contains("\\u0000"), "{lit}");
+        assert!(lit.contains("\\u001B"), "{lit}");
+        assert!(lit.contains("\\u007F"), "{lit}");
+        let doc: toml::Table = toml::from_str(&format!("model = {lit}\n"))?;
+        assert_eq!(doc.get("model").and_then(toml::Value::as_str), Some(raw));
+        Ok(())
     }
 }

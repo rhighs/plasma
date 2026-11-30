@@ -712,8 +712,17 @@ async fn install_binary(
             return Err(format!("{}: {e}", dst.display()));
         }
 
-        let link = bin_dir.join("plasma");
-        replace_symlink(&dst, &link)?;
+        let same_dir = match (
+            std::fs::canonicalize(&install_dir),
+            std::fs::canonicalize(&bin_dir),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => install_dir == bin_dir,
+        };
+        if !same_dir {
+            let link = bin_dir.join("plasma");
+            replace_symlink(&dst, &link)?;
+        }
         Ok(())
     })
     .await
@@ -888,5 +897,52 @@ mod tests {
             "0.2.0-dev.500+1234567890",
             &release_version(&dev, Channel::Dev)
         ));
+    }
+
+    #[tokio::test]
+    async fn install_binary_skips_symlink_when_install_and_bin_dirs_match()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let src = tmp.path().join("plasma-src");
+        let body = b"#!/bin/sh\necho plasma-ok\n";
+        std::fs::write(&src, body)?;
+
+        // Same directory: must keep the installed regular file instead of replacing it with a self-symlink.
+        let same = tmp.path().join("same");
+        install_binary(&src, &same, &same, CodesignPolicy::Skip).await?;
+        let installed = same.join("plasma");
+        let meta = std::fs::symlink_metadata(&installed)?;
+        assert!(
+            !meta.file_type().is_symlink(),
+            "installed binary must not be replaced by a symlink"
+        );
+        assert_eq!(std::fs::read(&installed)?, body);
+
+        // Distinct directory: creates symlink in bin_dir pointing to install_dir/plasma.
+        let install_dir = tmp.path().join("install");
+        let bin_dir = tmp.path().join("bin");
+        install_binary(&src, &install_dir, &bin_dir, CodesignPolicy::Skip).await?;
+        assert_eq!(std::fs::read(bin_dir.join("plasma"))?, body);
+
+        #[cfg(unix)]
+        {
+            assert!(
+                std::fs::symlink_metadata(bin_dir.join("plasma"))?
+                    .file_type()
+                    .is_symlink()
+            );
+
+            // Symlinked alias pointing to install_dir: canonicalize detects same dir and skips symlink.
+            let alias = tmp.path().join("alias");
+            std::os::unix::fs::symlink(&same, &alias)?;
+            install_binary(&src, &same, &alias, CodesignPolicy::Skip).await?;
+            let meta = std::fs::symlink_metadata(&installed)?;
+            assert!(
+                !meta.file_type().is_symlink(),
+                "alias dir resolving to install_dir must not overwrite binary with a symlink loop"
+            );
+            assert_eq!(std::fs::read(&installed)?, body);
+        }
+        Ok(())
     }
 }
