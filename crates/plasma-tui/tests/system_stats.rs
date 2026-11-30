@@ -107,11 +107,6 @@ fn status_bar_renders_pressure_colored_system_stats_across_all_tiers_and_widths(
                     wide_text.is_ascii(),
                     "ascii tier leaked non-ASCII: {wide_text:?}"
                 );
-            } else {
-                assert!(
-                    wide_text.contains(theme.meter_bar(24)),
-                    "blocks tier should show micro-meter bar: {wide_text:?}"
-                );
             }
             if color == ColorTier::Mono {
                 assert!(

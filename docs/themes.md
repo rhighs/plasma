@@ -69,10 +69,10 @@ CLI subcommands share the same environment checks with plain 16-color output. Se
 
 ## Glyph tier
 
-| Tier | Rule / bar | Check / cross | Bullet / arrow / cursor | Separator / ellipsis / overflow | Micro-meters / shell activity |
+| Tier | Rule / bar | Check / cross | Bullet / arrow / cursor | Separator / ellipsis / overflow | Shell activity |
 | --- | --- | --- | --- | --- | --- |
-| `blocks` | `─` `━` | `✓` `✗` | `•` `›` `█` | `·` `…` `→` | `▁▂▃▄▅▆▇█` / `▁▃▅▇` |
-| `ascii` | `-` `=` | `+` `x` | `-` `>` `_` | `-` `~` `>` | `._-=+*#` / `.:\|=\|` |
+| `blocks` | `─` `━` | `✓` `✗` | `•` `›` `█` | `·` `…` `→` | `▁▃▅▇` |
+| `ascii` | `-` `=` | `+` `x` | `-` `>` `_` | `-` `~` `>` | `.:\|=\|` |
 
 `GlyphTier::detect` honors `PLASMA_GLYPHS=ascii` or `blocks` first. Otherwise `TERM=dumb`, `TERM=linux`, DEC `vt*` terminals, or a non-UTF-8 locale (first non-empty of `LC_ALL`, `LC_CTYPE`, `LANG`, such as `C` or `POSIX`) select `ascii`. UTF-8 locales and unset locales use `blocks`.
 

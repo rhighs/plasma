@@ -82,7 +82,7 @@ Running `/home` displays active sessions/tasks under **Now** and saved conversat
 - **Activity & attention**: Running tools highlight in the running color with an elapsed clock. Status shows `N agents` while children run, `N waiting` for blocking questions/forms, and `N questions` for non-blocking inbox questions. If new output arrives while scrolled up or unfocused, `new output` appears until you return to the bottom with focus. When `[tui.terminal] title = true`, pending input sets the terminal title to `plasma · input needed`.
 - **Quiet mode**: `/quiet` hides completed background-task notices in the transcript without silencing errors, cancellations, or prompts (status shows `quiet (N hidden)`). `/quiet off` restores them; the toggle resets on exit.
 - **Cost & context**: Status displays session cost (`$0.42`) and a 10-cell context bar (`N%` + window size) when the model window is known, with a `│` marker showing the compaction threshold (`[compaction] buffer` or `at`).
-- **Host resources**: Status shows right-aligned `cpu`, `ram`, and workspace `disk` availability refreshed every 5 seconds off the render path, using pressure-colored micro-meters (`▁`..`█`).
+- **Host resources**: Status shows right-aligned `cpu`, `ram`, and workspace `disk` availability refreshed every 5 seconds off the render path, with pressure-colored percentages.
 
 ## Overlays
 

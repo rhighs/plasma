@@ -1837,6 +1837,20 @@ fn compact_shell_preview(detail: &str, theme: Theme) -> String {
     }
 }
 
+/// `text` in the running tone with a bright spot sweeping across it, so a live
+/// call reads as working even between output lines.
+fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
+    let chars: Vec<char> = text.chars().collect();
+    let spot = (now.max(0.0) / 90.0) as usize % (chars.len() + 6);
+    let base = theme.style(TextRole::Running).add_modifier(Modifier::BOLD);
+    let lit = theme.style(TextRole::Primary).add_modifier(Modifier::BOLD);
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, c)| Span::styled(c.to_string(), if i.abs_diff(spot) <= 1 { lit } else { base }))
+        .collect()
+}
+
 /// One call row: state glyph and tool name. Pending rows add only elapsed
 /// time; settled rows can also show arguments and result details.
 fn call_line(
@@ -1856,33 +1870,28 @@ fn call_line(
         ToolStatus::Completed => (theme.check(), TextRole::Done),
         ToolStatus::Running | ToolStatus::Streaming => (theme.spinner(now), TextRole::Running),
     };
-    let mut spans = vec![
-        Span::styled(format!("{glyph} "), theme.style(tone)),
-        Span::styled(
-            clean_line(&if pending {
-                pending_tool_label(&call.name, theme)
-            } else {
-                tool_label(&call.name, theme)
-            }),
-            theme
-                .style(if pending {
-                    TextRole::Running
-                } else {
-                    TextRole::Primary
-                })
-                .add_modifier(Modifier::BOLD),
-        ),
-    ];
-    let detail_start = spans.len();
-    let mut extra_cmd_lines: Vec<String> = Vec::new();
+    let mut spans = vec![Span::styled(format!("{glyph} "), theme.style(tone))];
     if pending {
-        if let Some(elapsed) = elapsed_between(call.started, Some(now)) {
-            spans.push(Span::styled(
-                format!("  {}", duration(elapsed)),
-                theme.style(TextRole::Faint),
-            ));
-        }
-    } else if let Some(detail) = &call.detail {
+        spans.extend(shimmer(
+            &clean_line(&pending_tool_label(&call.name, theme)),
+            now,
+            theme,
+        ));
+    } else {
+        spans.push(Span::styled(
+            clean_line(&tool_label(&call.name, theme)),
+            theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
+        ));
+    }
+    let mut extra_cmd_lines: Vec<String> = Vec::new();
+    if pending && let Some(elapsed) = elapsed_between(call.started, Some(now)) {
+        spans.push(Span::styled(
+            format!("  {}", duration(elapsed)),
+            theme.style(TextRole::Faint),
+        ));
+    }
+    let detail_start = spans.len();
+    if !pending && let Some(detail) = &call.detail {
         // A command is code: it sits on the code surface with a crisp `$` prompt.
         spans.push(Span::raw(" "));
         if shell {

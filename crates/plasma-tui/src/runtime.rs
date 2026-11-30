@@ -2121,8 +2121,10 @@ impl Runtime {
             self.shell_view = None;
             self.shell_body = None;
             self.shell_latest = None;
-            self.banner_committed = false;
-            self.banner_visible = true;
+            if active_before.is_some() {
+                self.banner_committed = false;
+                self.banner_visible = true;
+            }
             self.state.history_prepended = false;
             self.renderer.reset();
             self.emitted = None;
@@ -2875,7 +2877,8 @@ impl Runtime {
                 && self.terminal.inserted() == 0
                 && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
             {
-                self.terminal.paint_top(&welcome, size)?;
+                self.terminal.insert_with_banner(&welcome, &[], size)?;
+                self.banner_committed = true;
                 painted_top = true;
             } else if tail_lines.is_empty() && !welcome.is_empty() {
                 tail_lines = welcome;

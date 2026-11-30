@@ -110,7 +110,7 @@ The status bar reserves low-priority space for host CPU%, host RAM%, and availab
 - **Linux and Android/Termux**: Reads `/proc/stat` (stateful tick deltas after a single 120 ms priming read) and `/proc/meminfo` (`MemAvailable`) in-process with zero subprocesses.
 - **macOS**: Caches `hw.memsize` and `hw.logicalcpu` once per process, then reads `vm_stat` (Activity-Monitor-style active, wired, and compressed memory) and `ps -A -o %cpu=`.
 
-Each CPU and RAM segment pairs a single-cell micro-meter (`▁`..`█`, hidden on narrow terminals) with the percentage. Colors escalate from `SystemStats` to `FeedbackWarning` (CPU >= 70%, RAM >= 75%, disk < min(15 GiB, 10% total)) and `FeedbackError` (CPU/RAM >= 90%, disk < min(5 GiB, 5% total)). Unavailable metrics omit cleanly. Narrow viewports drop disk, RAM, then CPU before any core session fields. Telemetry stays strictly in UI memory and never enters transcripts, logs, or model requests.
+Each CPU and RAM segment shows a label and percentage. Colors escalate from `SystemStats` to `FeedbackWarning` (CPU >= 70%, RAM >= 75%, disk < min(15 GiB, 10% total)) and `FeedbackError` (CPU/RAM >= 90%, disk < min(5 GiB, 5% total)). Unavailable metrics omit cleanly. Narrow viewports drop disk, RAM, then CPU before any core session fields. Telemetry stays strictly in UI memory and never enters transcripts, logs, or model requests.
 
 Note on provider scope: Plasma runs its own native agent loop against configured provider APIs and does not wrap or shell out to external agent CLIs such as Claude Code.
 

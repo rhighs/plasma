@@ -763,19 +763,6 @@ impl Theme {
         }
     }
 
-    /// One-cell vertical level meter for a 0..=100% reading (`▁`..`█` in Blocks,
-    /// empty in Ascii so pure-ASCII terminals stay compact and clean).
-    pub fn meter_bar(self, percent: u8) -> &'static str {
-        const LEVELS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-        match self.glyph {
-            GlyphTier::Blocks => {
-                let idx = (usize::from(percent.min(100)) * (LEVELS.len() - 1) + 50) / 100;
-                LEVELS[idx]
-            }
-            GlyphTier::Ascii => "",
-        }
-    }
-
     /// The key that expands or collapses a section.
     pub fn enter(self) -> &'static str {
         match self.glyph {

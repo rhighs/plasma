@@ -821,8 +821,6 @@ pub struct TerminalSession {
     welcome_top: Option<(u16, u16, Vec<Line<'static>>)>,
     /// Number of top rows currently occupied by the painted welcome banner.
     welcome_rows: u16,
-    /// Rows filled top-down from row 0 above the inline viewport before scrolling.
-    top_filled: u16,
     /// Live anchor of a committed inline banner still visible above the viewport.
     committed_banner: Option<CommittedBanner>,
 }
@@ -861,7 +859,6 @@ impl TerminalSession {
             restored: false,
             welcome_top: None,
             welcome_rows: 0,
-            top_filled: 0,
             committed_banner: None,
         };
         if mode == ScreenMode::Inline {
@@ -888,7 +885,12 @@ impl TerminalSession {
                 let height = inline_height(size.height);
                 // Ratatui can still insert history above this viewport, but
                 // initialization needs neither a cursor reply nor a newline.
-                backend.inline_origin = Some(Position::new(0, size.height - height));
+                // The viewport sits right under the history so far and only
+                // reaches the bottom once the screen is full.
+                let top = u16::try_from(INSERTED.load(Ordering::Relaxed))
+                    .unwrap_or(u16::MAX)
+                    .min(size.height - height);
+                backend.inline_origin = Some(Position::new(0, top));
                 Viewport::Inline(height)
             }
         };
@@ -942,14 +944,12 @@ impl TerminalSession {
 
         self.welcome_rows = 0;
         if inserted == 0 {
-            self.top_filled = 0;
             // Zero committed history: erase visible rows in place so resize
             // never appends blank lines into terminal scrollback.
             self.erase_inline_rows(0..size.height)?;
             record_viewport(self.viewport_top());
             return Ok(());
         }
-        self.top_filled = self.terminal.get_frame().area().y;
 
         // Clear rows individually: tmux can push an erase-to-end-of-screen
         // into native scrollback. Scroll only if there is not enough room.
@@ -1039,10 +1039,10 @@ impl TerminalSession {
         let mut stdout = io::stdout();
         stdout.write_all(CLEAR_ALL.as_bytes())?;
         stdout.flush()?;
+        record_inserted(0);
         self.rebuild_screen(size)?;
         self.welcome_top = None;
         self.welcome_rows = 0;
-        self.top_filled = 0;
         self.committed_banner = None;
         record_inserted(0);
         record_viewport(self.viewport_top());
@@ -1113,8 +1113,9 @@ impl TerminalSession {
         let banner_rows = u16::try_from(banner.len()).unwrap_or(u16::MAX);
         self.insert(banner)?;
         self.insert(rest)?;
-        if inserted_before == 0 && prev_welcome_rows > self.top_filled {
-            self.erase_inline_rows(self.top_filled..prev_welcome_rows)?;
+        let top = self.terminal.get_frame().area().y;
+        if inserted_before == 0 && prev_welcome_rows > top {
+            self.erase_inline_rows(top..prev_welcome_rows)?;
         }
         self.committed_banner = Some(CommittedBanner {
             inserted_before,
@@ -1187,20 +1188,7 @@ impl TerminalSession {
         if lines.is_empty() {
             return Ok(());
         }
-        let area = self.terminal.get_frame().area();
-        let top = area.y;
-        let width = area.width;
-        let mut remaining = lines;
-        if self.mode == ScreenMode::Inline && self.top_filled < top {
-            let direct = usize::from(top - self.top_filled).min(remaining.len());
-            let direct_u16 = u16::try_from(direct).unwrap_or(u16::MAX);
-            let buf = render_top_buffer(&remaining[..direct], width, direct_u16);
-            let cells = top_draw_cells_at(&buf, self.top_filled);
-            self.terminal.backend_mut().draw(cells.into_iter())?;
-            self.top_filled = self.top_filled.saturating_add(direct_u16);
-            INSERTED.fetch_add(u32::from(direct_u16), Ordering::Relaxed);
-            remaining = &remaining[direct..];
-        }
+        let remaining = lines;
         if !remaining.is_empty() {
             let height = u16::try_from(remaining.len()).unwrap_or(u16::MAX);
             INSERTED.fetch_add(u32::from(height), Ordering::Relaxed);
@@ -1233,14 +1221,6 @@ impl TerminalSession {
         // without I/O so its destructor won't retry and print to broken stderr.
         self.terminal.backend_mut().restoring = true;
         let _ = self.clear_top();
-        if self.mode == ScreenMode::Inline && self.top_filled > 0 {
-            let top = self.terminal.get_frame().area().y;
-            if self.top_filled < top {
-                // Rows were written top-down from row 0; tell `restore_now`
-                // to erase from row 0 down so no top-anchored lines remain.
-                INSERTED.store(u32::from(top), Ordering::Relaxed);
-            }
-        }
         let _ = self.terminal.show_cursor();
         let _ = self.terminal.backend_mut().end_frame();
         let _ = Backend::flush(&mut self.terminal.backend_mut().inner);

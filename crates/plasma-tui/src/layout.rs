@@ -673,7 +673,7 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme
         ));
     }
     if let Some(stats) = input.system_stats {
-        append_system_stats(&mut segments, stats, narrow, theme);
+        append_system_stats(&mut segments, stats, narrow);
     }
     if let Some(goal) = input.goal {
         segments.push(goal_segment(goal));
@@ -711,7 +711,6 @@ fn append_system_stats(
     segments: &mut Vec<Segment>,
     stats: plasma_tui_core::SystemStats,
     narrow: bool,
-    theme: Theme,
 ) {
     for (kind, label, value, warn_at) in [
         (SegmentKind::SystemCpu, "cpu", stats.cpu_percent, 70_u8),
@@ -721,21 +720,16 @@ fn append_system_stats(
             continue;
         };
         let role = metric_role(pct, warn_at, 90);
-        let bar = if narrow { "" } else { theme.meter_bar(pct) };
-        let mut parts = vec![SegmentPart {
-            text: format!("{label} "),
-            role: TextRole::SystemStats,
-        }];
-        if !bar.is_empty() {
-            parts.push(SegmentPart {
-                text: bar.to_string(),
+        let parts = vec![
+            SegmentPart {
+                text: format!("{label} "),
+                role: TextRole::SystemStats,
+            },
+            SegmentPart {
+                text: format!("{pct}%"),
                 role,
-            });
-        }
-        parts.push(SegmentPart {
-            text: format!("{pct}%"),
-            role,
-        });
+            },
+        ];
         segments.push(Segment { kind, parts });
     }
     if let Some(avail) = stats.disk_available {
