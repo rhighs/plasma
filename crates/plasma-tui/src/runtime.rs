@@ -2297,13 +2297,14 @@ impl Runtime {
         let height = usize::from(avail_tail.saturating_sub(todo_take));
         let theme = self.theme;
         let banner = if !self.state.home_visible() {
-            crate::home::welcome_lines(
+            crate::home::welcome_lines_in(
                 &self.state,
                 wiring::VERSION
                     .split_once('+')
                     .map_or(wiring::VERSION, |(v, _)| v),
                 now_ms(),
                 area.width,
+                u16::try_from(height).unwrap_or(u16::MAX),
                 theme,
             )
         } else {
@@ -2407,12 +2408,18 @@ impl Runtime {
             let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
             self.note_output(grew, self.state.scroll.following() && self.focused);
             self.tail_rows = (width, tail.rows);
-            let hint = Line::from(format!(
-                "history   {}{} scroll   esc back",
-                self.theme.up(),
-                self.theme.down()
-            ))
-            .style(self.theme.style(TextRole::Dim));
+            let hint = overlays::fit_key_hints(
+                &[
+                    ("history".to_string(), ""),
+                    (
+                        format!("{}{}", self.theme.up(), self.theme.down()),
+                        "scroll",
+                    ),
+                    ("esc".to_string(), "back"),
+                ],
+                width,
+                self.theme,
+            );
             let mut history_body = None;
             self.terminal.terminal_mut().draw(|frame| {
                 let area = frame.area();
@@ -2438,7 +2445,8 @@ impl Runtime {
         // A DEC scrolling region needs two rows above the viewport.
         // Keep blocks in the live tail until there is room to commit them.
         let inline = layout::inline_height(size.height);
-        let can_commit = size.height - inline >= 2;
+        let above = size.height.saturating_sub(inline);
+        let can_commit = above >= 2;
         let page = if !can_commit {
             None
         } else if self.reemit_all {
@@ -2457,13 +2465,14 @@ impl Runtime {
             self.reemit_all = false;
             let mut rows = Vec::new();
             if self.banner_committed != active {
-                let banner = crate::home::welcome_lines(
+                let banner = crate::home::welcome_lines_in(
                     &self.state,
                     wiring::VERSION
                         .split_once('+')
                         .map_or(wiring::VERSION, |(v, _)| v),
                     now_ms(),
                     width,
+                    above.max(1),
                     self.theme,
                 );
                 if !banner.is_empty() {
@@ -2497,13 +2506,14 @@ impl Runtime {
         if !plan.commit.is_empty() {
             let mut rows = Vec::new();
             if self.banner_committed != active {
-                let banner = crate::home::welcome_lines(
+                let banner = crate::home::welcome_lines_in(
                     &self.state,
                     wiring::VERSION
                         .split_once('+')
                         .map_or(wiring::VERSION, |(v, _)| v),
                     now_ms(),
                     width,
+                    above.max(1),
                     self.theme,
                 );
                 if !banner.is_empty() {
@@ -2527,16 +2537,16 @@ impl Runtime {
         let mut painted_top = false;
         let mut tail_from_top = false;
         if self.banner_committed != active && crate::home::welcome_visible(&self.state) {
-            let welcome = crate::home::welcome_lines(
+            let welcome = crate::home::welcome_lines_in(
                 &self.state,
                 wiring::VERSION
                     .split_once('+')
                     .map_or(wiring::VERSION, |(v, _)| v),
                 now_ms(),
                 width,
+                above.max(1),
                 self.theme,
             );
-            let above = size.height.saturating_sub(inline);
             if !welcome.is_empty()
                 && self.emitted.is_none()
                 && plan.commit.is_empty()
@@ -2592,31 +2602,12 @@ impl Runtime {
         let scope = self.state.request_scope();
         let requested = self.state.requests.permission_in(&scope).is_some()
             || self.state.requests.form_in(&scope).is_some();
-        let rows = dialog_height(width, height, live.is_some(), agents.len());
+        let pending = self.state.pending_prompts();
+        let pending_rows = u16::try_from(pending.len()).unwrap_or(3).min(3);
+        let rows = dialog_height(width, height, live.is_some(), agents.len(), pending_rows);
         let filter = self.dialog_filter();
         let (head_rows, tail_rows) = dialog_chrome(rows, filter.is_some(), true);
         let overlay = self.overlay(width, rows.saturating_sub(head_rows + tail_rows));
-        let popup = self
-            .view
-            .popup
-            .as_ref()
-            .filter(|_| !requested)
-            .map(|popup| composer::popup_lines(popup, width, self.theme))
-            .unwrap_or_default();
-        let pending = self.state.pending_prompts();
-        let pending_rows = u16::try_from(pending.len()).unwrap_or(3).min(3);
-        let rows = usize::from(
-            layout::viewport_with_pending(
-                Rect::new(0, 0, width, height),
-                u16::try_from(rows).unwrap_or(u16::MAX),
-                0,
-                live.is_some(),
-                u16::try_from(agents.len()).unwrap_or(0),
-                pending_rows,
-            )
-            .prompt
-            .height,
-        );
         // Every dialog opens in the composer box, titled on its top edge.
         let (prompt, rule) = match &overlay {
             Some(view) => (
@@ -2653,16 +2644,24 @@ impl Runtime {
                 self.theme,
             ))
         };
-        let pending_height = layout::viewport_with_pending(
+        let view = layout::viewport_with_pending(
             Rect::new(0, 0, width, height),
             u16::try_from(prompt.len()).unwrap_or(1),
             0,
             live.is_some(),
             u16::try_from(agents.len()).unwrap_or(0),
             pending_rows,
-        )
-        .pending
-        .height;
+        );
+        let popup = self
+            .view
+            .popup
+            .as_ref()
+            .filter(|_| !requested && overlay.is_none())
+            .map(|popup| {
+                composer::popup_lines_in(popup, width, usize::from(view.rule.y), self.theme)
+            })
+            .unwrap_or_default();
+        let pending_height = view.pending.height;
         let screen = Screen {
             breadcrumb: self.breadcrumb(width),
             tail,
@@ -2837,14 +2836,15 @@ pub fn dialog_rows(height: u16) -> usize {
     usize::from(height.saturating_sub(5)).max(4)
 }
 
-fn dialog_height(width: u16, height: u16, live: bool, agents: usize) -> usize {
+fn dialog_height(width: u16, height: u16, live: bool, agents: usize, pending_rows: u16) -> usize {
     usize::from(
-        layout::viewport_layout(
+        layout::viewport_with_pending(
             Rect::new(0, 0, width, height),
             u16::try_from(dialog_rows(height)).unwrap_or(u16::MAX),
             0,
             live,
             u16::try_from(agents).unwrap_or(u16::MAX),
+            pending_rows,
         )
         .prompt
         .height,
@@ -3307,10 +3307,12 @@ fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
     if rows == 0 {
         return None;
     }
-    let height = u16::try_from(rows)
-        .unwrap_or(1)
-        .min(area.height.saturating_sub(2).max(1));
-    let y = rule_y.saturating_sub(height).max(area.y);
+    let avail = rule_y.saturating_sub(area.y);
+    if avail == 0 {
+        return None;
+    }
+    let height = u16::try_from(rows).unwrap_or(1).min(avail);
+    let y = rule_y - height;
     Some(Rect::new(area.x, y, area.width, height))
 }
 
@@ -3420,7 +3422,7 @@ mod dialog_tests {
                     for height in [6, 7, layout::inline_height(24), 9, 10, 24] {
                         for live in [false, true] {
                             for agents in [0, 2] {
-                                let rows = dialog_height(80, height, live, agents);
+                                let rows = dialog_height(80, height, live, agents, 0);
                                 if height == 8 && live && agents == 0 {
                                     assert_eq!(rows, 2);
                                 }

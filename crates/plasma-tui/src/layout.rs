@@ -762,6 +762,9 @@ pub(crate) fn fit_end(text: &str, room: usize, overflow: &str) -> String {
 }
 
 pub fn status_line(input: &StatusInput<'_>, width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
     let (right, segments): (Vec<_>, Vec<_>) = fitted_segments(input, width, theme)
         .into_iter()
         .partition(|segment| matches!(segment.kind, SegmentKind::Goal));
@@ -771,9 +774,12 @@ pub fn status_line(input: &StatusInput<'_>, width: u16, theme: Theme) -> Line<'s
     let right = render_segments(&right, theme);
     let right_width = measured(&right).min(usize::from(width));
     let room = usize::from(width).saturating_sub(right_width);
+    if room <= 1 {
+        return clip_line(right, width, theme);
+    }
     let mut line = clip_line(
         render_segments(&segments, theme),
-        room.saturating_sub(1) as u16,
+        u16::try_from(room - 1).unwrap_or(u16::MAX),
         theme,
     );
     let padding = room.saturating_sub(measured(&line));
@@ -940,17 +946,32 @@ pub fn border_notice(
 
 /// The composer box's top border. Exactly one per screen.
 pub fn rule_line(width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
+    let border = theme.style(TextRole::ComposerBorder);
+    if width == 1 {
+        return Line::from(Span::styled(theme.rule(1), border));
+    }
     let [left, right, _, _] = theme.corners();
     Line::from(Span::styled(
-        format!("{left}{}{right}", theme.rule(width.saturating_sub(2))),
-        theme.style(TextRole::ComposerBorder),
+        format!("{left}{}{right}", theme.rule(width - 2)),
+        border,
     ))
 }
 
 /// The composer box's top border with a dialog's title set into it.
 pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
+    if width < 6 {
+        return rule_line(width, theme);
+    }
     let [left, right, _, _] = theme.corners();
-    let title = sanitise(title);
+    let title_room = usize::from(width - 5);
+    let title = fit_end(
+        &one_line(title).replace('\t', " "),
+        title_room,
+        theme.overflow(),
+    );
     let rest = usize::from(width).saturating_sub(measure(&title) + 5);
     let border = theme.style(TextRole::ComposerBorder);
     Line::from(vec![
@@ -968,18 +989,37 @@ pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
 
 /// The composer box's bottom border.
 pub fn composer_bottom(width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
+    let border = theme.style(TextRole::ComposerBorder);
+    if width == 1 {
+        return Line::from(Span::styled(theme.rule(1), border));
+    }
     let [_, _, left, right] = theme.corners();
     Line::from(Span::styled(
-        format!("{left}{}{right}", theme.rule(width.saturating_sub(2))),
-        theme.style(TextRole::ComposerBorder),
+        format!("{left}{}{right}", theme.rule(width - 2)),
+        border,
     ))
 }
 
 /// One prompt row inside the composer box. The row was wrapped to
 /// `width - COMPOSER_INSET` columns; the side borders close it.
 pub fn composer_row(line: &Line<'static>, width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
+    if width < COMPOSER_INSET {
+        return clip_line(line.clone(), width, theme);
+    }
     let border = theme.style(TextRole::ComposerBorder);
-    let inner = width.saturating_sub(COMPOSER_INSET);
+    let inner = width - COMPOSER_INSET;
+    if inner == 0 {
+        return Line::from(Span::styled(
+            format!("{}  {}", theme.vertical(), theme.vertical()),
+            border,
+        ));
+    }
     let content = clip_line(line.clone(), inner, theme);
     let pad = usize::from(inner).saturating_sub(measured(&content));
     let mut spans = vec![Span::styled(format!("{} ", theme.vertical()), border)];

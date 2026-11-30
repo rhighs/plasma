@@ -291,8 +291,14 @@ impl Surface {
     }
 
     /// Move the selection inside `rows`, wrapping at both ends.
+    /// Wrapped text overlays such as [`Overlay::Goal`] treat `selected` as a
+    /// vertical scroll offset rather than a row index.
     pub fn move_selection(&mut self, delta: isize, rows: usize) {
         if rows == 0 || !self.kind.selectable() {
+            return;
+        }
+        if self.kind == Overlay::Goal {
+            self.selected = self.selected.saturating_add_signed(delta);
             return;
         }
         if self.selected == usize::MAX {

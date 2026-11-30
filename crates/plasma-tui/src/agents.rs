@@ -6,7 +6,7 @@
 //! record for name, description and timing, and the child session's own
 //! transcript for the newest activity.
 
-use crate::layout::{AGENT_ROWS, clip_line, compact, duration, measure};
+use crate::layout::{AGENT_ROWS, clip_line, compact, duration, grapheme_width, measure};
 use crate::sanitise::{one_line, sanitise};
 use crate::theme::{TextRole, Theme};
 use crate::transcript::{elapsed_between, finished, pending_tool_label};
@@ -708,20 +708,34 @@ pub fn working(
     } else {
         theme.style(TextRole::Running).add_modifier(Modifier::BOLD)
     };
-    let mut spans = vec![Span::styled(
-        format!(" {} ", theme.spinner(now)),
-        spinner_style,
-    )];
+    let prefix = format!(" {} ", theme.spinner(now));
+    let mut spans = vec![Span::styled(prefix.clone(), spinner_style)];
     let label = one_line(&label).replace('\t', " ");
+    let bare_tail = format!("{}{hint}", duration(age));
     let tail = if label.is_empty() {
-        format!("{}{hint}", duration(age))
+        bare_tail
     } else {
-        if waiting {
-            spans.push(Span::styled(label, theme.style(TextRole::Waiting)));
+        let spaced_tail = format!("  {bare_tail}");
+        let label_room = usize::from(width)
+            .saturating_sub(measure(&prefix))
+            .saturating_sub(measure(&spaced_tail));
+        let overflow_width = grapheme_width(theme.overflow());
+        if measure(&label) <= label_room || label_room > overflow_width {
+            let room = u16::try_from(label_room).unwrap_or(u16::MAX);
+            let clipped = if waiting {
+                clip_line(
+                    Line::from(Span::styled(label, theme.style(TextRole::Waiting))),
+                    room,
+                    theme,
+                )
+            } else {
+                clip_line(Line::from(shimmer(&label, now, theme)), room, theme)
+            };
+            spans.extend(clipped.spans);
+            spaced_tail
         } else {
-            spans.extend(shimmer(&label, now, theme));
+            bare_tail
         }
-        format!("  {}{hint}", duration(age))
     };
     spans.push(Span::styled(tail, theme.style(TextRole::Faint)));
     Some(clip_line(Line::from(spans), width, theme))

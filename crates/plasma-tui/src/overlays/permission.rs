@@ -17,6 +17,32 @@ const CHOICES: [(&str, &str, &str, TextRole); 3] = [
     ("3", "reject", "d / esc", TextRole::Failed),
 ];
 
+/// Number of choice rows at the bottom of [`lines`].
+pub(crate) const CHOICE_COUNT: usize = CHOICES.len();
+
+/// Compact single-line choice bar used when a short terminal leaves fewer than
+/// four rows for the permission prompt.
+pub(crate) fn compact_choices(width: u16, theme: Theme) -> Line<'static> {
+    let items: [(&str, &str, TextRole); 3] = [
+        ("1", "once", TextRole::Done),
+        ("2", "always", TextRole::FormSelected),
+        ("3", "reject", TextRole::Failed),
+    ];
+    let sep = if usize::from(width) >= 26 { "  " } else { " " };
+    let mut spans = Vec::new();
+    for (idx, (num, label, role)) in items.into_iter().enumerate() {
+        if idx > 0 {
+            spans.push(Span::raw(sep));
+        }
+        spans.push(Span::styled(
+            format!("{num} "),
+            theme.style(role).add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(label, theme.style(TextRole::FormOption)));
+    }
+    clip_line(Line::from(spans), width, theme)
+}
+
 /// The permission header, its resource/command preview, and the three direct
 /// choices with inline keyboard shortcuts.
 pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<'static>> {
@@ -65,6 +91,7 @@ pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<
         };
         lines.extend(wrap_spans(&preview, width));
     }
+    let label_width = if usize::from(width) >= 26 { 14 } else { 13 };
     for (num, label, shortcut, role) in CHOICES {
         lines.push(clip_line(
             Line::from(vec![
@@ -73,7 +100,10 @@ pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<
                     format!("{num} "),
                     theme.style(role).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(format!("{label:<14}"), theme.style(TextRole::FormOption)),
+                Span::styled(
+                    format!("{label:<label_width$}"),
+                    theme.style(TextRole::FormOption),
+                ),
                 Span::styled(shortcut, theme.style(TextRole::Faint)),
             ]),
             width,

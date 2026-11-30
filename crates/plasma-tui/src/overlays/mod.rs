@@ -69,7 +69,7 @@ pub fn view_in(
                     settings::lines(visible, selected, width, theme)
                 }
                 plasma_tui_core::Overlay::Goal => {
-                    answer::lines(&items, surface.selected(), width, theme)
+                    answer::lines(&items, surface.selected(), width, rows, theme)
                 }
                 plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
@@ -129,7 +129,7 @@ pub fn view_in(
     Some(OverlayView {
         title,
         lines,
-        footer: Some(footer(surface.kind(), theme)),
+        footer: Some(footer_for_width(surface.kind(), width, theme)),
     })
 }
 
@@ -138,12 +138,12 @@ pub(crate) fn key_hints(parts: &[String], _theme: Theme) -> String {
     parts.join("   ")
 }
 
-/// Two-tone key hint row: keycap in `Dim`, action verb in `Faint`.
-pub(crate) fn styled_key_hints(pairs: &[(String, &str)], theme: Theme) -> Line<'static> {
+/// Two-tone key hint row with a chosen gap between pairs.
+fn styled_key_hints_sep(pairs: &[(String, &str)], sep: &str, theme: Theme) -> Line<'static> {
     let mut spans = Vec::with_capacity(pairs.len() * 3);
     for (idx, (key, action)) in pairs.iter().enumerate() {
         if idx > 0 {
-            spans.push(Span::raw("   "));
+            spans.push(Span::raw(sep.to_string()));
         }
         spans.push(Span::styled(key.clone(), theme.style(TextRole::Dim)));
         if !action.is_empty() {
@@ -156,9 +156,38 @@ pub(crate) fn styled_key_hints(pairs: &[(String, &str)], theme: Theme) -> Line<'
     Line::from(spans)
 }
 
-/// The key hint under a list overlay: concise, key-highlighted actions without
-/// static filler text.
-pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
+/// Two-tone key hint row: keycap in `Dim`, action verb in `Faint`.
+pub(crate) fn styled_key_hints(pairs: &[(String, &str)], theme: Theme) -> Line<'static> {
+    styled_key_hints_sep(pairs, "   ", theme)
+}
+
+/// Fit key hints to `width`: tighten gaps first, then drop secondary hints
+/// while preserving `enter` and `esc` (primary action and exit).
+pub(crate) fn fit_key_hints(pairs: &[(String, &str)], width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 || pairs.is_empty() {
+        return Line::default();
+    }
+    let limit = usize::from(width);
+    let mut kept: Vec<(String, &str)> = pairs.to_vec();
+    loop {
+        for sep in ["   ", "  ", " "] {
+            let line = styled_key_hints_sep(&kept, sep, theme);
+            if crate::layout::measured(&line) <= limit {
+                return line;
+            }
+        }
+        if kept.len() <= 1 {
+            return clip_line(styled_key_hints_sep(&kept, " ", theme), width, theme);
+        }
+        let drop_at = kept
+            .iter()
+            .rposition(|(key, _)| !key.starts_with("enter") && key != "esc")
+            .unwrap_or(0);
+        kept.remove(drop_at);
+    }
+}
+
+fn footer_pairs(kind: plasma_tui_core::Overlay, theme: Theme) -> Vec<(String, &'static str)> {
     use plasma_tui_core::Overlay;
     let mut pairs: Vec<(String, &str)> = match kind {
         Overlay::Sessions => vec![
@@ -202,7 +231,19 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
             "close"
         },
     ));
-    styled_key_hints(&pairs, theme)
+    pairs
+}
+
+/// The key hint under a list overlay: concise, key-highlighted actions without
+/// static filler text.
+pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
+    styled_key_hints(&footer_pairs(kind, theme), theme)
+}
+
+/// The key hint under a list overlay, fitted to `width` so `enter` and `esc`
+/// survive narrow mobile viewports.
+pub fn footer_for_width(kind: plasma_tui_core::Overlay, width: u16, theme: Theme) -> Line<'static> {
+    fit_key_hints(&footer_pairs(kind, theme), width, theme)
 }
 
 /// The request zone: the head permission and head form raised in `scope` (the
@@ -267,11 +308,15 @@ pub fn request_zone_in(
     let hidden_row = hidden > 0 && rows > if form.is_some() { 3 } else { 1 };
     let max_rows = rows.saturating_sub(usize::from(hidden_row));
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut permission_only = false;
+    let mut permission_head = 0usize;
     if let Some(request) = permission {
         if request.session_id != *active {
             lines.push(origin(&request.session_id));
+            permission_head = 1;
         }
         lines.extend(permission::lines(request, width, theme));
+        permission_only = form.is_none();
     }
     let mut form_rows = None;
     if let Some(form) = form {
@@ -316,6 +361,36 @@ pub fn request_zone_in(
             rows.extend(hints);
             rows.truncate(max_rows);
             rows
+        }
+        _ if permission_only
+            && lines.len() > max_rows
+            && lines.len() >= permission::CHOICE_COUNT =>
+        {
+            // Keep the action header and the answer choices visible on short
+            // mobile viewports while scrolling long wrapped command previews.
+            let choices = lines.split_off(lines.len() - permission::CHOICE_COUNT);
+            if max_rows > permission::CHOICE_COUNT {
+                let pinned = if max_rows >= permission::CHOICE_COUNT + 2 && permission_head > 0 {
+                    (permission_head + 1).min(lines.len())
+                } else {
+                    1usize.min(lines.len())
+                };
+                let middle = lines.split_off(pinned);
+                let body = max_rows.saturating_sub(pinned + choices.len());
+                let scroll = requests.scroll().min(middle.len().saturating_sub(body));
+                let mut rows = lines;
+                rows.extend(middle.skip_lines(scroll, body));
+                rows.extend(choices);
+                rows.truncate(max_rows);
+                rows
+            } else if max_rows >= 2 {
+                let head_budget = max_rows - 1;
+                let mut rows = lines.skip_lines(0, head_budget);
+                rows.push(permission::compact_choices(width, theme));
+                rows
+            } else {
+                lines.skip_lines(0, max_rows)
+            }
         }
         _ => {
             let scroll = requests.scroll().min(lines.len().saturating_sub(max_rows));
@@ -405,16 +480,27 @@ pub fn row_line(
             spans.push(Span::styled(trailing, theme.style(TextRole::Faint)));
         }
     } else {
-        spans.push(Span::styled(title, title_style));
+        let state_w = crate::layout::measure(label);
+        let title_room = inner.saturating_sub(state_w + 2);
+        let fitted_title = if title_room >= 6 {
+            crate::layout::fit_end(&title, title_room, theme.overflow())
+        } else {
+            title
+        };
+        let mut used = 2 + crate::layout::measure(&fitted_title) + 2 + state_w;
+        spans.push(Span::styled(fitted_title, title_style));
         spans.push(Span::styled("  ", theme.style(TextRole::Faint)));
         spans.push(Span::styled(label, theme.style(role)));
-        if let Some(detail) = &row.detail {
-            spans.push(Span::styled(
-                format!("  {}", crate::sanitise::one_line(detail).replace('\t', " ")),
-                theme.style(TextRole::Faint),
-            ));
+        if let Some(detail) = &row.detail
+            && used + 3 <= usize::from(width)
+        {
+            let text = format!("  {}", crate::sanitise::one_line(detail).replace('\t', " "));
+            used += crate::layout::measure(&text);
+            spans.push(Span::styled(text, theme.style(TextRole::Faint)));
         }
-        if let Some(trailing) = trailing {
+        if let Some(trailing) = trailing
+            && used + 2 <= usize::from(width)
+        {
             spans.push(Span::styled(trailing, theme.style(TextRole::Faint)));
         }
     }
@@ -494,10 +580,17 @@ fn status(message: &str, role: TextRole, width: u16, theme: Theme) -> Vec<Line<'
     )]
 }
 
-/// The page of a scrollable body at `scroll`, clamped so the last page stays
-/// full, and whether rows lie beyond it on either side.
-pub(crate) fn scrolled(lines: Vec<Line<'static>>, scroll: usize) -> (Vec<Line<'static>>, bool) {
-    let rows = usize::from(OVERLAY_ROWS);
+/// The page of a scrollable body at `scroll` within `rows`, clamped so the last
+/// page stays full, and whether rows lie beyond it on either side.
+pub(crate) fn scrolled_in(
+    lines: Vec<Line<'static>>,
+    scroll: usize,
+    rows: usize,
+) -> (Vec<Line<'static>>, bool) {
+    let rows = rows.min(usize::from(OVERLAY_ROWS));
+    if rows == 0 {
+        return (Vec::new(), !lines.is_empty());
+    }
     let overflow = lines.len() > rows;
     let start = scroll.min(lines.len().saturating_sub(rows));
     (lines.into_iter().skip(start).take(rows).collect(), overflow)

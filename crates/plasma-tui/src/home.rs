@@ -48,7 +48,21 @@ pub fn welcome_lines(
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
-    if width < 10 {
+    welcome_lines_in(state, version, now, width, u16::MAX, theme)
+}
+
+/// Welcome intro adapted to both `width` and `max_height` so short mobile
+/// viewports step down to the compact orb or inline header instead of slicing
+/// the sphere in half.
+pub fn welcome_lines_in(
+    state: &AppState,
+    version: &str,
+    now: f64,
+    width: u16,
+    max_height: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    if width < 10 || max_height == 0 {
         return Vec::new();
     }
     let inner = width.saturating_sub(2 * MARGIN).max(1);
@@ -134,7 +148,7 @@ pub fn welcome_lines(
     }
 
     // Wide terminal: full 14x7 morphing plasma orb beside structured intro copy.
-    if inner >= 50 {
+    if inner >= 50 && usize::from(max_height) >= crate::orb::ORB_HEIGHT {
         let orb = crate::orb::orb_lines(now, theme);
         let gap = 3usize;
         let info_room = inner.saturating_sub((crate::orb::ORB_WIDTH + gap) as u16);
@@ -163,7 +177,7 @@ pub fn welcome_lines(
     }
 
     // Medium terminal: compact 8x4 morphing plasma orb beside intro copy.
-    if inner >= 32 {
+    if inner >= 32 && max_height >= 4 {
         let orb = crate::orb::mini_orb_lines(now, theme);
         let gap = 2usize;
         let info_room = inner.saturating_sub((8 + gap) as u16);
@@ -188,14 +202,16 @@ pub fn welcome_lines(
             .collect();
     }
 
-    // Ultra-narrow terminal: animated inline plasma glyph + compact lines.
+    // Ultra-narrow or short terminal: animated inline plasma glyph + compact lines.
     let mut head = vec![crate::orb::inline_mark(now, theme), Span::raw(" ")];
     head.extend(title_spans);
-    vec![
+    let mut rows = vec![
         indent(Line::from(head)),
         indent(meta_line(inner)),
         indent(fit_shortcuts(primary_shortcuts, inner)),
-    ]
+    ];
+    rows.truncate(usize::from(max_height));
+    rows
 }
 
 /// The home in `height` rows: never more, so the composer keeps its place.

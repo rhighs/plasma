@@ -71,7 +71,22 @@ pub fn lines(
                 }),
             );
             if title_width < 12 {
-                line.spans.push(title);
+                let status_w = measure(label) + 1;
+                let room = usize::from(width).saturating_sub(2 + status_w);
+                if room >= 4 {
+                    let fitted =
+                        crate::layout::fit_end(&one_line(&row.title), room, theme.overflow());
+                    line.spans.push(Span::styled(
+                        fitted,
+                        theme.style(title_role).add_modifier(if selected {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                    ));
+                } else {
+                    line.spans.push(title);
+                }
                 line.spans
                     .push(Span::styled(format!(" {label}"), theme.style(role)));
                 return clip_line(line, width, theme);

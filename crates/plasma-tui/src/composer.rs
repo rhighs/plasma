@@ -636,7 +636,7 @@ pub fn prompt_lines_focused(
         if let Some(text) = placeholder(state, available.saturating_sub(1), theme) {
             spans.push(Span::styled(text, theme.style(TextRole::Faint)));
         }
-        return vec![Line::from(spans)];
+        return vec![clip_line(Line::from(spans), width, theme)];
     }
 
     let (_, grouped) = groups(state, available, theme, focused, caret);
@@ -801,6 +801,21 @@ fn line_spans(
 /// The popup rows. The window follows the selection and never exceeds
 /// [`POPUP_ROWS`].
 pub fn popup_lines(popup: &Popup, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    popup_lines_in(popup, width, POPUP_ROWS, theme)
+}
+
+/// The popup rows capped to `max_rows` (at most [`POPUP_ROWS`]), keeping the
+/// highlighted selection in view on short viewports.
+pub fn popup_lines_in(
+    popup: &Popup,
+    width: u16,
+    max_rows: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let limit = max_rows.min(POPUP_ROWS);
+    if limit == 0 || width == 0 {
+        return Vec::new();
+    }
     if popup.items.is_empty() {
         return vec![clip_line(
             Line::from(Span::styled("no matches", theme.style(TextRole::Faint))),
@@ -808,7 +823,7 @@ pub fn popup_lines(popup: &Popup, width: u16, theme: Theme) -> Vec<Line<'static>
             theme,
         )];
     }
-    let window = popup_window(popup.items.len(), popup.selected, POPUP_ROWS);
+    let window = popup_window(popup.items.len(), popup.selected, limit);
     popup.items[window.clone()]
         .iter()
         .enumerate()

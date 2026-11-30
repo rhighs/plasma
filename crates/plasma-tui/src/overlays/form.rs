@@ -69,14 +69,11 @@ pub fn lines(
         lines.extend(tail.iter().take(tail_rows - 1).cloned());
         let last = input.map_or(0, FormInput::focus) + 1 >= visible_fields(form).len();
         let (esc_key, esc_verb) = esc_pair(form);
-        lines.push(clip_line(
-            super::styled_key_hints(
-                &[
-                    ("enter".to_string(), if last { "submit" } else { "next" }),
-                    (esc_key.to_string(), esc_verb),
-                ],
-                theme,
-            ),
+        lines.push(super::fit_key_hints(
+            &[
+                ("enter".to_string(), if last { "submit" } else { "next" }),
+                (esc_key.to_string(), esc_verb),
+            ],
             width,
             theme,
         ));
@@ -103,7 +100,7 @@ fn render(
         .min(fields.len().saturating_sub(1));
     let mut lines: Vec<Line<'static>> = Vec::new();
     if fields.len() > 1 {
-        lines.push(clip_line(tabs(&fields, focus, input, theme), width, theme));
+        lines.push(tabs(&fields, focus, input, width, theme));
         lines.push(Line::default());
     }
     let mut head = lines.len();
@@ -151,8 +148,11 @@ fn render(
     }
     lines.push(Line::default());
     let last = focus + 1 >= fields.len();
-    lines.push(clip_line(
-        hint_line(fields.get(focus).copied(), fields.len(), last, form, theme),
+    lines.push(hint_line(
+        fields.get(focus).copied(),
+        fields.len(),
+        last,
+        form,
         width,
         theme,
     ));
@@ -166,13 +166,22 @@ fn render(
 }
 
 /// One tab per question: the focused one highlighted, answered ones marked
-/// with a green dot.
+/// with a green dot. Falls back to a compact `N/M` focused tab indicator when
+/// all tabs do not fit `width`.
 fn tabs(
     fields: &[&FormField],
     focus: usize,
     input: Option<&FormInput>,
+    width: u16,
     theme: Theme,
 ) -> Line<'static> {
+    let tab_label = |index: usize, field: &FormField| {
+        if field_description(field).is_some() {
+            one_line(&field_label(field)).replace('\t', " ")
+        } else {
+            (index + 1).to_string()
+        }
+    };
     let mut spans = Vec::new();
     for (index, field) in fields.iter().enumerate() {
         if index > 0 {
@@ -192,11 +201,7 @@ fn tabs(
                 theme.style(TextRole::FormSelected),
             ));
         }
-        let label = if field_description(field).is_some() {
-            one_line(&field_label(field)).replace('\t', " ")
-        } else {
-            (index + 1).to_string()
-        };
+        let label = tab_label(index, field);
         spans.push(if index == focus {
             Span::styled(
                 label,
@@ -208,7 +213,34 @@ fn tabs(
             Span::styled(label, theme.style(TextRole::Dim))
         });
     }
-    Line::from(spans)
+    let full = Line::from(spans);
+    if crate::layout::measured(&full) <= usize::from(width) {
+        return full;
+    }
+    let mut compact = vec![Span::styled(
+        format!("{}/{} ", focus + 1, fields.len()),
+        theme.style(TextRole::Faint),
+    )];
+    if let Some(field) = fields.get(focus) {
+        if answered(field, input) {
+            compact.push(Span::styled(
+                format!("{} ", theme.check()),
+                theme.style(TextRole::Done),
+            ));
+        } else {
+            compact.push(Span::styled(
+                format!("{} ", theme.arrow()),
+                theme.style(TextRole::FormSelected),
+            ));
+        }
+        compact.push(Span::styled(
+            tab_label(focus, field),
+            theme
+                .style(TextRole::FormSelected)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    clip_line(Line::from(compact), width, theme)
 }
 
 fn answered(field: &FormField, input: Option<&FormInput>) -> bool {
@@ -382,6 +414,7 @@ fn hint_line(
     fields: usize,
     last: bool,
     form: &FormInfo,
+    width: u16,
     theme: Theme,
 ) -> Line<'static> {
     let choices = focused.map(field_choices).unwrap_or_default();
@@ -399,7 +432,7 @@ fn hint_line(
     pairs.push(("enter".to_string(), if last { "submit" } else { "next" }));
     let (esc_key, esc_verb) = esc_pair(form);
     pairs.push((esc_key.to_string(), esc_verb));
-    super::styled_key_hints(&pairs, theme)
+    super::fit_key_hints(&pairs, width, theme)
 }
 
 fn esc_pair(form: &FormInfo) -> (&'static str, &'static str) {

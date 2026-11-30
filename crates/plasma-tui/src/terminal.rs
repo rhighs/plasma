@@ -165,6 +165,13 @@ pub fn should_probe_keyboard(get: &impl Fn(&str) -> Option<String>) -> bool {
     if term_program.eq_ignore_ascii_case("Apple_Terminal") {
         return false;
     }
+    // Termux on Android does not implement the Kitty keyboard protocol;
+    // keep probing when attached over SSH from an external terminal.
+    if get("TERMUX_VERSION").is_some_and(|v| !v.trim().is_empty())
+        && get("SSH_TTY").is_none_or(|v| v.trim().is_empty())
+    {
+        return false;
+    }
     let term = get("TERM").unwrap_or_default();
     let term_lower = term.trim().to_ascii_lowercase();
     let dec = term_lower
