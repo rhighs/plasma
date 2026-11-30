@@ -196,6 +196,15 @@ async fn a_wrong_state_or_provider_error_never_reaches_the_token_endpoint() -> T
     )
     .await;
     assert!(matches!(bad, Err(Error::Auth(m)) if m.contains("state")));
+    let missing_state = complete_login(
+        &http,
+        &o,
+        &login,
+        "http://localhost:1455/auth/callback?code=c1",
+        &dir,
+    )
+    .await;
+    assert!(matches!(missing_state, Err(Error::Auth(m)) if m.contains("state")));
     let denied = complete_login(
         &http,
         &o,
@@ -255,6 +264,21 @@ async fn the_loopback_callback_returns_the_redirect() -> Test {
         sock.read_to_string(&mut res).await?;
         Ok::<String, std::io::Error>(res)
     };
+    assert!(
+        get("/auth/callback?code=c1".into())
+            .await?
+            .starts_with("HTTP/1.1 400")
+    );
+    assert!(
+        get("/auth/callback?code=c1&state=wrong".into())
+            .await?
+            .starts_with("HTTP/1.1 400")
+    );
+    assert!(
+        get(format!("/auth/callback?state={state}"))
+            .await?
+            .starts_with("HTTP/1.1 400")
+    );
     assert!(
         get(format!("/auth/callback?code=c9&state={state}"))
             .await?
@@ -324,6 +348,7 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
     assert!(body.get("max_output_tokens").is_none(), "{body}");
     assert_eq!(body["reasoning"]["summary"], "auto");
     assert!(body["reasoning"].get("effort").is_none());
+    assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
     Ok(())
 }
 
@@ -479,4 +504,164 @@ fn public_provider_types_preserve_send_and_sync_contracts() {
     assert_send_sync::<plasma_provider::Login>();
     assert_send_sync::<plasma_provider::Key>();
     assert_send_sync::<plasma_provider::Error>();
+}
+
+#[tokio::test]
+async fn cross_process_refresh_race_adopts_peer_rotated_credentials() -> Test {
+    let dir = tmp("peer-refresh")?;
+    let http = http_client()?;
+    let expired = "access = \"old-access\"\nrefresh = \"rt-old\"\nexpires = 1\n";
+    let fresh = "access = \"peer-access\"\nrefresh = \"rt-peer\"\nexpires = 9999999999999\n";
+
+    // ChatGPT: server simulates another process rotating the credential before returning 400.
+    let chatgpt_file = dir.join("chatgpt.toml");
+    std::fs::write(&chatgpt_file, expired)?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/oauth/token", listener.local_addr()?);
+    let file_for_srv = chatgpt_file.clone();
+    let srv = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await?;
+        let mut buf = vec![0u8; 4096];
+        let _ = sock.read(&mut buf).await?;
+        std::fs::write(&file_for_srv, fresh)?;
+        let body = r#"{"error":"invalid_grant","error_description":"refresh token already used"}"#;
+        let resp = format!(
+            "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        sock.write_all(resp.as_bytes()).await?;
+        sock.shutdown().await?;
+        std::io::Result::Ok(())
+    });
+    let o = OAuth {
+        token_url: url,
+        ..OAuth::default()
+    };
+    let got = access(&http, &o, &dir).await?;
+    srv.await??;
+    assert_eq!(got, Key::new("peer-access"));
+
+    // Anthropic: same peer-rotation adoption.
+    let ant_file = dir.join("anthropic.toml");
+    std::fs::write(&ant_file, expired)?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1/oauth/token", listener.local_addr()?);
+    let file_for_srv = ant_file.clone();
+    let srv = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await?;
+        let mut buf = vec![0u8; 4096];
+        let _ = sock.read(&mut buf).await?;
+        std::fs::write(&file_for_srv, fresh)?;
+        let body = r#"{"error":"invalid_grant"}"#;
+        let resp = format!(
+            "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        sock.write_all(resp.as_bytes()).await?;
+        sock.shutdown().await?;
+        std::io::Result::Ok(())
+    });
+    let o = OAuth {
+        token_url: url,
+        ..OAuth::anthropic()
+    };
+    let got = anthropic_access(&http, &o, &dir).await?;
+    srv.await??;
+    assert_eq!(anthropic_credential(&dir)?.expires(), 9_999_999_999_999);
+    // Verify the adopted Anthropic OAuth key carries `Bearer peer-access`.
+    let sse = std::fs::read(format!(
+        "{}/tests/fixtures/anthropic.sse",
+        env!("CARGO_MANIFEST_DIR")
+    ))?;
+    let (stream_url, stream_srv) = serve(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        vec![sse],
+        Duration::ZERO,
+    )
+    .await?;
+    let mut ant_provider = builtins()
+        .into_iter()
+        .find(|c| c.name == "anthropic")
+        .ok_or("anthropic preset")?;
+    ant_provider.base_url = stream_url;
+    let req = ModelRequest {
+        model: "claude-sonnet-4-5".into(),
+        system: None,
+        messages: vec![Message {
+            role: Role::User,
+            parts: vec![Part::Text("hi".into())],
+        }],
+        tools: Vec::new(),
+        max_tokens: Some(1000),
+        effort: None,
+        budget: None,
+        clear: None,
+        cache_key: None,
+    };
+    let out: Vec<_> = stream(
+        &http,
+        &ant_provider,
+        Some(&got),
+        &req,
+        Duration::from_secs(5),
+    )
+    .await?
+    .collect()
+    .await;
+    assert!(out.iter().all(Result::is_ok), "{out:?}");
+    let raw = stream_srv.await??;
+    assert_eq!(header(&raw, "authorization"), Some("Bearer peer-access"));
+
+    // Without a peer rotation on disk, the refresh error is still returned.
+    std::fs::write(&chatgpt_file, expired)?;
+    let (err_url, err_srv) = serve(
+        "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: 25\r\nconnection: close\r\n\r\n",
+        vec![br#"{"error":"invalid_grant"}"#.to_vec()],
+        Duration::ZERO,
+    )
+    .await?;
+    let o = oauth(&err_url);
+    let err = access(&http, &o, &dir)
+        .await
+        .err()
+        .ok_or("expected refresh error")?;
+    err_srv.await??;
+    assert!(matches!(err, Error::Auth(m) if m.contains("invalid_grant")));
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn concurrent_save_key_uses_unique_private_temp_files() -> Test {
+    let dir = tmp("save-key-race")?;
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                for j in 0..10 {
+                    save_key(&dir, "openai", &format!("sk-{i}-{j}"))?;
+                }
+                Ok::<(), Error>(())
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().map_err(|_| "thread panicked")??;
+    }
+    let saved = std::fs::read_to_string(dir.join("openai"))?;
+    assert!(saved.starts_with("sk-"), "{saved}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.join("openai"))?.permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    for entry in std::fs::read_dir(&dir)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".tmp"), "leftover temp file: {name}");
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
 }

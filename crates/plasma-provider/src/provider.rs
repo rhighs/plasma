@@ -14,8 +14,8 @@ use crate::types::{Effort, ModelRequest, Style};
 /// wire requires one.
 pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
 
-/// Providers whose `/responses` answered as missing, by name.
-static NO_RESPONSES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Providers whose `/responses` answered as missing, by `(name, base_url)`.
+static NO_RESPONSES: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
 
 /// An OpenAI `gpt-*` or `o1`, `o3`, `o4` model, with or without a gateway
 /// prefix such as `openai/`. The open-weight gpt-oss is served on chat.
@@ -319,6 +319,13 @@ impl Provider {
         }
     }
 
+    fn responses_key(&self) -> (String, String) {
+        (
+            self.name.clone(),
+            self.base_url.trim_end_matches('/').to_owned(),
+        )
+    }
+
     /// Whether `model` takes `/responses` only because it is an OpenAI model
     /// on a chat provider that has not turned out to lack the endpoint. Not for
     /// Openrouter or Deepseek providers, nor a model with its own `wire`.
@@ -333,7 +340,7 @@ impl Provider {
             && !NO_RESPONSES
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .contains(&self.name)
+                .contains(&self.responses_key())
     }
 
     /// Sends this provider's models to chat for the rest of the process.
@@ -341,7 +348,15 @@ impl Provider {
         NO_RESPONSES
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(self.name.clone());
+            .insert(self.responses_key());
+    }
+
+    /// Clears any remembered `/responses` fallback for this provider.
+    pub(crate) fn forget_responses(&self) {
+        NO_RESPONSES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.responses_key());
     }
 
     pub fn spec(&self, model: &str) -> Spec {
@@ -365,11 +380,20 @@ impl Provider {
     /// The reasoning levels of `model`: the provider file, else what the provider
     /// reported, else the built-in table; a model in none of them takes none.
     pub fn levels(&self, model: &str) -> Levels {
-        self.models
+        if let Some(mut l) = self
+            .models
             .iter()
             .find(|m| m.id == model)
             .and_then(Model::declared)
-            .or_else(|| effort::reported(self, model))
+        {
+            if l.think.is_none() {
+                l.think = effort::reported(self, model)
+                    .and_then(|r| r.think)
+                    .or_else(|| effort::family(model).and_then(|r| r.think));
+            }
+            return l;
+        }
+        effort::reported(self, model)
             .or_else(|| effort::family(model).map(|l| self.capped(model, l)))
             .unwrap_or_else(|| Levels::none(Source::Table))
     }
@@ -394,12 +418,10 @@ impl Provider {
     /// to what the model takes.
     pub fn tune(&self, req: &mut ModelRequest, want: &Effort) {
         let s = self.spec(&req.model);
-        req.max_tokens = s
-            .output
-            .or((self.wire == Wire::Anthropic).then_some(DEFAULT_OUTPUT));
+        let anthropic = self.wire_of(&req.model) == Wire::Anthropic;
+        req.max_tokens = s.output.or(anthropic.then_some(DEFAULT_OUTPUT));
         let label = s.levels.resolve(want);
         let think = s.levels.think.unwrap_or_default();
-        let anthropic = self.wire == Wire::Anthropic;
         req.effort = label
             .clone()
             .filter(|l| !(anthropic && (l.is_none() || think == Think::Budget)));

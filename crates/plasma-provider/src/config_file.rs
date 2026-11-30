@@ -184,7 +184,7 @@ fn header_path(line: &str) -> Option<Vec<String>> {
             in_double = true;
         } else if b == b'\'' {
             in_single = true;
-        } else if rest[i..].starts_with(close) {
+        } else if bytes[i..].starts_with(close.as_bytes()) {
             let trailing = rest[i + close.len()..].trim();
             if trailing.is_empty() || trailing.starts_with('#') {
                 end = Some(i);
@@ -312,24 +312,26 @@ pub(crate) fn render_patch(name: &str, patch: &Patch) -> String {
     if let Some(discovery) = patch.discovery {
         o.push_str(&format!("discovery = {}\n", toml_str(discovery.as_str())));
     }
-    if let Some(headers) = &patch.headers {
-        if headers.is_empty() {
-            o.push_str("headers = {}\n");
-        } else {
-            o.push_str(&format!("\n[providers.{key}.headers]\n"));
-            for (k, v) in headers {
-                o.push_str(&format!("{} = {}\n", toml_key(k), toml_str(v)));
-            }
+    if patch.headers.as_ref().is_some_and(|h| h.is_empty()) {
+        o.push_str("headers = {}\n");
+    }
+    if patch.models.as_ref().is_some_and(|m| m.is_empty()) {
+        o.push_str("models = []\n");
+    }
+    if let Some(headers) = &patch.headers
+        && !headers.is_empty()
+    {
+        o.push_str(&format!("\n[providers.{key}.headers]\n"));
+        for (k, v) in headers {
+            o.push_str(&format!("{} = {}\n", toml_key(k), toml_str(v)));
         }
     }
-    if let Some(models) = &patch.models {
-        if models.is_empty() {
-            o.push_str("models = []\n");
-        } else {
-            for m in models {
-                o.push_str(&format!("\n[[providers.{key}.models]]\n"));
-                render_model(&mut o, m);
-            }
+    if let Some(models) = &patch.models
+        && !models.is_empty()
+    {
+        for m in models {
+            o.push_str(&format!("\n[[providers.{key}.models]]\n"));
+            render_model(&mut o, m);
         }
     }
     o
@@ -432,4 +434,48 @@ fn toml_str(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[test]
+    fn header_path_handles_multibyte_utf8_without_panicking() {
+        assert_eq!(
+            header_path("[providers.café]"),
+            Some(vec!["providers".into(), "café".into()])
+        );
+        assert_eq!(
+            header_path("[providers.\"café\"] # 日本語"),
+            Some(vec!["providers".into(), "café".into()])
+        );
+        assert_eq!(
+            header_path("[[providers.🚀.models]]"),
+            Some(vec!["providers".into(), "🚀".into(), "models".into()])
+        );
+    }
+
+    #[test]
+    fn render_patch_emits_empty_models_before_headers_subtable() {
+        let mut headers = BTreeMap::new();
+        headers.insert("x-team".into(), "core".into());
+        let patch = Patch {
+            headers: Some(headers),
+            models: Some(Vec::new()),
+            ..Patch::default()
+        };
+        let rendered = render_patch("acme", &patch);
+        let models_pos = rendered.find("models = []");
+        let headers_pos = rendered.find("[providers.acme.headers]");
+        assert!(models_pos.is_some() && headers_pos.is_some(), "{rendered}");
+        assert!(models_pos < headers_pos, "{rendered}");
+        let parsed = parse_patches(&rendered, Path::new("config.toml"));
+        assert!(parsed.is_ok(), "{rendered}: {parsed:?}");
+        if let Ok(map) = parsed {
+            assert_eq!(map.get("acme"), Some(&patch));
+        }
+    }
 }

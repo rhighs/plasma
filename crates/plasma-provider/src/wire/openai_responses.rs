@@ -34,7 +34,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             Role::User => "user",
             Role::Assistant => "assistant",
         };
-        let thought = m.parts.iter().filter(|_| i > turn).find_map(|p| match p {
+        let thoughts = m.parts.iter().filter(|_| i > turn).filter_map(|p| match p {
             Part::Reasoning {
                 text,
                 signature: Some(enc),
@@ -56,7 +56,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
                 input.extend(msg);
             }
             Role::Assistant => {
-                input.extend(thought);
+                input.extend(thoughts);
                 input.extend(msg);
                 input.extend(items);
             }
@@ -101,9 +101,6 @@ pub(super) fn body(req: &ModelRequest) -> Value {
 pub(crate) struct State {
     tools: HashMap<u64, (u32, bool)>,
     next: u32,
-    /// The encrypted reasoning already passed on; one blob per response,
-    /// since the caller keeps a single signature per step.
-    signed: bool,
 }
 
 impl State {
@@ -135,8 +132,7 @@ impl State {
             }
             "response.output_item.done" if text(&v, "/item/type") == "reasoning" => {
                 let enc = text(&v, "/item/encrypted_content");
-                if !self.signed && !enc.is_empty() {
-                    self.signed = true;
+                if !enc.is_empty() {
                     out.push_back(Delta::Signature(enc.to_owned()));
                 }
             }
@@ -161,7 +157,7 @@ impl State {
             "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
                 emit(out, text(&v, "/delta"), Delta::Reasoning)
             }
-            kind @ ("response.completed" | "response.incomplete") => {
+            kind @ ("response.completed" | "response.incomplete" | "response.cancelled") => {
                 if let Some(u) = v.pointer("/response/usage")
                     && let (Some(input), Some(output)) = (
                         u.get("input_tokens").and_then(Value::as_u64),
@@ -182,6 +178,7 @@ impl State {
                 let finish = match (kind, text(&v, "/response/incomplete_details/reason")) {
                     ("response.incomplete", "max_output_tokens") => Finish::Length,
                     ("response.incomplete", r) => Finish::Other(r.to_owned()),
+                    ("response.cancelled", _) => Finish::Other("cancelled".to_owned()),
                     _ if self.next > 0 => Finish::ToolUse,
                     _ => Finish::Stop,
                 };

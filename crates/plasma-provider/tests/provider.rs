@@ -531,3 +531,68 @@ fn write_provider_preserves_comments_and_round_trips() -> Test {
     assert_eq!(read_patches(&cfg_file)?.get("box"), Some(&updated));
     Ok(())
 }
+
+#[test]
+fn write_provider_handles_utf8_headers_and_empty_models_with_headers() -> Test {
+    let dir = tmp("edit-utf8-empty")?;
+    let cfg_file = dir.join("config.toml");
+    // UTF-8 table header + UTF-8 comments must not panic when scanning sections.
+    std::fs::write(
+        &cfg_file,
+        "# café 日本語\n[providers.\"café\"]\nwire = \"openai-chat\"\nbase_url = \"http://localhost:8080/v1\"\n",
+    )?;
+    let mut headers = std::collections::BTreeMap::new();
+    headers.insert("x-team".into(), "core".into());
+    let patch = Patch {
+        wire: Some(Wire::OpenaiChat),
+        base_url: Some("http://127.0.0.1:9000/v1".into()),
+        headers: Some(headers),
+        models: Some(Vec::new()),
+        ..Patch::default()
+    };
+    plasma_provider::write_provider(&cfg_file, "acme", &patch)?;
+    let text = std::fs::read_to_string(&cfg_file)?;
+    let models_pos = text.find("models = []");
+    let headers_pos = text.find("[providers.acme.headers]");
+    assert!(models_pos.is_some() && headers_pos.is_some(), "{text}");
+    assert!(models_pos < headers_pos, "{text}");
+    assert_eq!(read_patches(&cfg_file)?.get("acme"), Some(&patch));
+    Ok(())
+}
+
+#[test]
+fn configured_efforts_on_budget_anthropic_model_preserve_budget_think_mode() -> Test {
+    let dir = tmp("anthropic-think-inherit")?;
+    let file = dir.join("config.toml");
+    let p = patches(
+        r#"
+[providers.anthropic]
+[[providers.anthropic.models]]
+id = "claude-sonnet-4-5"
+efforts = ["low", "high"]
+"#,
+    )?;
+    let providers = catalog(&p, &file)?;
+    let ant = providers
+        .iter()
+        .find(|c| c.name == "anthropic")
+        .ok_or("anthropic missing")?;
+    let levels = ant.levels("claude-sonnet-4-5");
+    assert_eq!(levels.source, plasma_provider::Source::Config);
+    assert_eq!(levels.think, Some(plasma_provider::Think::Budget));
+    let mut req = plasma_provider::ModelRequest {
+        model: "claude-sonnet-4-5".into(),
+        system: None,
+        messages: Vec::new(),
+        tools: Vec::new(),
+        max_tokens: None,
+        effort: None,
+        budget: None,
+        clear: None,
+        cache_key: None,
+    };
+    ant.tune(&mut req, &plasma_provider::Effort::HIGH);
+    assert_eq!(req.effort, None);
+    assert_eq!(req.budget, Some(16_384));
+    Ok(())
+}

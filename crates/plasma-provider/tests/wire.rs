@@ -806,7 +806,7 @@ fn step(thought: &str, signature: Option<&str>, id: &str) -> [Message; 2] {
 }
 
 #[tokio::test]
-async fn the_latest_steps_reasoning_goes_back_to_a_chat_model() -> Test {
+async fn current_turn_reasoning_stays_append_only_for_a_chat_model() -> Test {
     let mut messages = vec![said("do it")];
     messages.extend(step("plan one", None, "c0"));
     messages.extend(step("plan two", None, "c1"));
@@ -821,7 +821,18 @@ async fn the_latest_steps_reasoning_goes_back_to_a_chat_model() -> Test {
         .iter()
         .filter_map(|m| m.get("reasoning_content"))
         .collect();
-    assert_eq!(carried, [&json!("plan two")], "{body}");
+    assert_eq!(carried, [&json!("plan one"), &json!("plan two")], "{body}");
+
+    // OpenRouter still omits `reasoning_content`.
+    let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+    let mut or = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    or.reasoning.style = Style::Openrouter;
+    ok(stream(&http_client()?, &or, None, &req, IDLE)
+        .await?
+        .collect()
+        .await)?;
+    let raw = server.await??;
+    assert!(!raw.contains("reasoning_content"), "{raw}");
 
     let mut req = req;
     req.messages.push(said("now something else"));
@@ -842,6 +853,11 @@ async fn responses_request_summaries_without_overriding_default_effort() -> Test
         };
         let body = sent(Wire::OpenaiResponses, &req).await?;
         assert_eq!(body["reasoning"], json!({"summary": "auto"}), "{model}");
+        assert_eq!(
+            body["include"],
+            json!(["reasoning.encrypted_content"]),
+            "{model}"
+        );
     }
     let req = ModelRequest {
         model: "gpt-4.1".into(),
@@ -849,6 +865,7 @@ async fn responses_request_summaries_without_overriding_default_effort() -> Test
     };
     let body = sent(Wire::OpenaiResponses, &req).await?;
     assert!(body.get("reasoning").is_none(), "{body}");
+    assert!(body.get("include").is_none(), "{body}");
     Ok(())
 }
 
@@ -1603,5 +1620,351 @@ async fn deepseek_carries_all_current_turn_reasoning_and_drops_prior_turn() -> T
         .filter_map(|m| m.get("reasoning_content").and_then(Value::as_str))
         .collect();
     assert_eq!(carried, ["plan a", "plan b"], "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_wire_override_governs_tune_and_authorize_headers() -> Test {
+    let key = Key::new("sk-test");
+
+    // Chat provider with a model pinned to Anthropic wire must tune as Anthropic
+    // and send `x-api-key` instead of `Authorization: Bearer`.
+    let (url, server) = serve(SSE_HEAD, fixture("anthropic.sse")?, Duration::ZERO).await?;
+    let mut p = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    p.models.push(plasma_provider::Model {
+        id: "claude-sonnet-4-5".into(),
+        wire: Some(Wire::Anthropic),
+        ..Default::default()
+    });
+    let mut req = ModelRequest {
+        model: "claude-sonnet-4-5".into(),
+        max_tokens: None,
+        ..request()
+    };
+    p.tune(&mut req, &Effort::HIGH);
+    assert_eq!(req.effort, None);
+    assert_eq!(req.budget, Some(16_384));
+    ok(stream(&http_client()?, &p, Some(&key), &req, IDLE)
+        .await?
+        .collect()
+        .await)?;
+    let raw = server.await??;
+    assert!(raw.starts_with("POST /v1/messages "), "{raw}");
+    let lower = raw.to_ascii_lowercase();
+    assert!(lower.contains("x-api-key: sk-test"), "{raw}");
+    assert!(!lower.contains("authorization: bearer"), "{raw}");
+
+    // Anthropic provider with a model pinned to OpenaiChat wire must tune as chat
+    // and send `Authorization: Bearer` instead of `x-api-key`.
+    let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+    let mut p = provider(Wire::Anthropic, &format!("{url}/v1"));
+    p.models.push(plasma_provider::Model {
+        id: "claude-sonnet-4-5".into(),
+        wire: Some(Wire::OpenaiChat),
+        ..Default::default()
+    });
+    let mut req = ModelRequest {
+        model: "claude-sonnet-4-5".into(),
+        max_tokens: None,
+        ..request()
+    };
+    p.tune(&mut req, &Effort::HIGH);
+    assert_eq!(req.effort, Some(Effort::HIGH));
+    assert_eq!(req.budget, None);
+    ok(stream(&http_client()?, &p, Some(&key), &req, IDLE)
+        .await?
+        .collect()
+        .await)?;
+    let raw = server.await??;
+    assert!(raw.starts_with("POST /v1/chat/completions "), "{raw}");
+    let lower = raw.to_ascii_lowercase();
+    assert!(lower.contains("authorization: bearer sk-test"), "{raw}");
+    assert!(!lower.contains("x-api-key:"), "{raw}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_ignores_empty_finish_reason_and_null_error_and_reads_deepseek_cache_hits() -> Test {
+    let data = concat!(
+        "data: {\"error\":null,\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\"}}]},\"finish_reason\":\"\"}]}\n\n",
+        "data: {\"error\":null,\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"a.txt\\\"}\"}}]},\"finish_reason\":\"\"}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5,\"prompt_cache_hit_tokens\":60}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    let deltas = ok(out)?;
+    assert_eq!(
+        deltas,
+        vec![
+            Delta::ToolStart {
+                idx: 0,
+                id: "c1".into(),
+                name: "read".into(),
+            },
+            Delta::ToolArgs {
+                idx: 0,
+                fragment: "{\"path\":".into(),
+            },
+            Delta::ToolArgs {
+                idx: 0,
+                fragment: "\"a.txt\"}".into(),
+            },
+            Delta::ToolEnd { idx: 0 },
+            Delta::Usage(Usage {
+                input: 40,
+                output: 5,
+                cache_read: 60,
+                cache_write: 0,
+                reasoning: 0,
+            }),
+            Delta::Finish(Finish::ToolUse),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_omits_empty_assistant_messages() -> Test {
+    let mut req = request();
+    req.messages.push(Message {
+        role: Role::Assistant,
+        parts: vec![Part::Text(String::new())],
+    });
+    req.messages.push(Message {
+        role: Role::Assistant,
+        parts: Vec::new(),
+    });
+    req.messages.push(said("follow up"));
+    let body = sent(Wire::OpenaiChat, &req).await?;
+    let empty_assistant = body["messages"]
+        .as_array()
+        .ok_or("messages")?
+        .iter()
+        .any(|m| {
+            m["role"] == "assistant"
+                && m["content"].is_null()
+                && m.get("tool_calls").is_none()
+                && m.get("reasoning_content").is_none()
+        });
+    assert!(!empty_assistant, "empty assistant message sent: {body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_tool_call_deltas_handle_reused_ids_missing_ids_and_split_names() -> Test {
+    // 1. Re-referenced id on shared index 0 routes back to original call instead of duplicating.
+    let data = concat!(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"A1\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"b\",\"function\":{\"name\":\"glob\",\"arguments\":\"B1\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"arguments\":\"A2\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    let deltas = ok(out)?;
+    let starts: Vec<_> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            Delta::ToolStart { idx, id, name } => Some((*idx, id.as_str(), name.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, vec![(0, "a", "read"), (1, "b", "glob")]);
+    let args: Vec<_> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            Delta::ToolArgs { idx, fragment } => Some((*idx, fragment.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(args, vec![(0, "A1"), (1, "B1"), (0, "A2")]);
+
+    // 2. id-less tool calls synthesize a fallback id and assemble split name deltas.
+    let data = concat!(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"re\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"ad\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"path\\\":\\\"x\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"c2\",\"function\":{\"name\":\"get_\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"name\":\"time\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    let deltas = ok(out)?;
+    assert_eq!(
+        deltas,
+        vec![
+            Delta::ToolStart {
+                idx: 0,
+                id: "call_0".into(),
+                name: "read".into(),
+            },
+            Delta::ToolArgs {
+                idx: 0,
+                fragment: "{\"path\":\"x\"}".into(),
+            },
+            Delta::ToolEnd { idx: 0 },
+            Delta::ToolStart {
+                idx: 1,
+                id: "c2".into(),
+                name: "get_time".into(),
+            },
+            Delta::ToolEnd { idx: 1 },
+            Delta::Finish(Finish::ToolUse),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_preserve_multiple_reasoning_items_and_handle_cancelled() -> Test {
+    // Receive: two reasoning items in one response must emit both signatures.
+    let data = concat!(
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"encrypted_content\":\"enc-1\"}}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"reasoning\",\"encrypted_content\":\"enc-2\"}}\n\n",
+        "event: response.cancelled\ndata: {\"type\":\"response.cancelled\",\"response\":{\"status\":\"cancelled\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n\n"
+    );
+    let (out, _) = replay(
+        Wire::OpenaiResponses,
+        vec![data.as_bytes().to_vec()],
+        &request(),
+    )
+    .await?;
+    let deltas = ok(out)?;
+    assert_eq!(
+        deltas,
+        vec![
+            Delta::Signature("enc-1".into()),
+            Delta::Signature("enc-2".into()),
+            Delta::Usage(Usage {
+                input: 10,
+                output: 2,
+                cache_read: 0,
+                cache_write: 0,
+                reasoning: 0,
+            }),
+            Delta::Finish(Finish::Other("cancelled".into())),
+        ]
+    );
+
+    // Send: multiple signed reasoning parts in one assistant message must all be sent.
+    let req = ModelRequest {
+        messages: vec![
+            said("start"),
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    Part::Reasoning {
+                        text: "first".into(),
+                        signature: Some("enc-1".into()),
+                    },
+                    Part::Reasoning {
+                        text: "second".into(),
+                        signature: Some("enc-2".into()),
+                    },
+                    Part::ToolCall {
+                        id: "c1".into(),
+                        name: "read".into(),
+                        input: json!({ "path": "a" }),
+                        extra: None,
+                    },
+                ],
+            },
+            Message {
+                role: Role::User,
+                parts: vec![Part::ToolResult {
+                    id: "c1".into(),
+                    output: "ok".into(),
+                    is_error: false,
+                }],
+            },
+        ],
+        ..request()
+    };
+    let body = sent(Wire::OpenaiResponses, &req).await?;
+    let encs: Vec<&str> = body["input"]
+        .as_array()
+        .ok_or("input")?
+        .iter()
+        .filter(|i| i["type"] == "reasoning")
+        .filter_map(|i| i["encrypted_content"].as_str())
+        .collect();
+    assert_eq!(encs, ["enc-1", "enc-2"], "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn midstream_insufficient_quota_is_not_retryable() -> Test {
+    for frame in [
+        "data: {\"error\":{\"message\":\"quota exceeded\",\"type\":\"rate_limit_error\",\"code\":\"insufficient_quota\"}}\n\n",
+        "data: {\"error\":{\"message\":\"You exceeded quota (insufficient_quota)\",\"code\":429}}\n\n",
+    ] {
+        let (out, _) = replay(
+            Wire::OpenaiChat,
+            vec![frame.as_bytes().to_vec()],
+            &request(),
+        )
+        .await?;
+        assert!(
+            matches!(out.as_slice(), [Err(e @ Error::Provider(_))] if !e.retryable()),
+            "{out:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_trims_trailing_slash_preserves_query_and_parses_retry_after_variants() -> Test {
+    let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+    let p = provider(
+        Wire::OpenaiChat,
+        &format!("{url}/openai/v1/?api-version=2025-01-01"),
+    );
+    ok(stream(&http_client()?, &p, None, &request(), IDLE)
+        .await?
+        .collect()
+        .await)?;
+    let raw = server.await??;
+    assert!(
+        raw.starts_with("POST /openai/v1/chat/completions?api-version=2025-01-01 "),
+        "{raw}"
+    );
+
+    let e = refused("HTTP/1.1 429 Too Many Requests\r\nretry-after-ms: 1250\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await?;
+    assert!(
+        matches!(e, Error::Http { status: 429, retry_after: Some(d), .. } if d == Duration::from_millis(1250)),
+        "{e:?}"
+    );
+    let e = refused("HTTP/1.1 429 Too Many Requests\r\nretry-after: 1.5\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await?;
+    assert!(
+        matches!(e, Error::Http { status: 429, retry_after: Some(d), .. } if d == Duration::from_millis(1500)),
+        "{e:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_responses_cache_is_keyed_by_base_url_and_cleared_by_forget() -> Test {
+    let (url_a, _) = gateway(status("404 Not Found", "no route"), sse("openai_chat.sse")?).await?;
+    let (url_b, _) = gateway(
+        sse("openai_responses_reasoning.sse")?,
+        sse("openai_chat.sse")?,
+    )
+    .await?;
+    let mut pa = provider(Wire::OpenaiChat, &url_a);
+    pa.name = "wire-keyed".into();
+    ok(ask(&pa, "gpt-6").await?)?;
+    assert_eq!(pa.wire_of("gpt-6"), Wire::OpenaiChat);
+
+    // Same provider name with a different base_url is NOT poisoned.
+    let mut pb = provider(Wire::OpenaiChat, &url_b);
+    pb.name = "wire-keyed".into();
+    assert_eq!(pb.wire_of("gpt-6"), Wire::OpenaiResponses);
+
+    // Calling `forget` clears the remembered fallback for `pa`.
+    let dir = std::env::temp_dir().join(format!("plasma-forget-{}", std::process::id()));
+    plasma_provider::forget(&dir, &pa);
+    assert_eq!(pa.wire_of("gpt-6"), Wire::OpenaiResponses);
     Ok(())
 }

@@ -84,6 +84,8 @@ impl From<reqwest::Error> for Error {
     fn from(err: reqwest::Error) -> Self {
         if err.is_builder() {
             Self::Request(err.to_string())
+        } else if err.is_decode() {
+            Self::Decode(err.to_string())
         } else {
             Self::Transport(err.to_string())
         }

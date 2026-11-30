@@ -7,28 +7,11 @@ use crate::error::{Error, retryable_status};
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, ModelRequest, Part, Role, Style, Usage};
 
-/// The assistant message whose reasoning goes back as `reasoning_content`:
-/// the last one, when it follows the last user text and has reasoning. A
-/// model that thinks before each tool call otherwise plans every step from
-/// scratch; older steps stay without it so the input does not grow with
-/// every step's thinking. DeepSeek is the exception: with tools in the
-/// request it rejects the call unless every earlier reasoning comes back.
-fn carried_reasoning(req: &ModelRequest, style: Style) -> Option<usize> {
-    if style == Style::Openrouter {
-        return None;
-    }
-    let i = req
-        .messages
-        .iter()
-        .rposition(|m| m.role == Role::Assistant)?;
-    let after_user = req.messages[i..]
-        .iter()
-        .all(|m| m.role == Role::Assistant || joined_text(&m.parts).is_empty());
-    let thought = req.messages[i]
-        .parts
-        .iter()
-        .any(|p| matches!(p, Part::Reasoning { text, .. } if !text.is_empty()));
-    (after_user && thought).then_some(i)
+/// Whether assistant messages in the current turn keep `reasoning_content`:
+/// keeping every step's reasoning append-only preserves the prompt KV cache
+/// across tool-call loops until the next user prompt starts a new turn.
+fn carries_reasoning(style: Style) -> bool {
+    style != Style::Openrouter
 }
 
 pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
@@ -37,13 +20,11 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
         .iter()
         .map(|s| json!({ "role": "system", "content": s }))
         .collect();
-    let carried = carried_reasoning(req, style);
+    let carry = carries_reasoning(style);
     let turn = req
         .messages
         .iter()
-        .rposition(|m| m.role == Role::User && !joined_text(&m.parts).is_empty())
-        .unwrap_or(0);
-    let deepseek_turn = style == Style::Deepseek && !req.tools.is_empty();
+        .rposition(|m| m.role == Role::User && !joined_text(&m.parts).is_empty());
     for (i, m) in req.messages.iter().enumerate() {
         let text = joined_text(&m.parts);
         match m.role {
@@ -96,13 +77,18 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                         _ => None,
                     })
                     .collect();
-                if !thought.is_empty() && ((deepseek_turn && i > turn) || carried == Some(i)) {
+                if !thought.is_empty() && carry && turn.is_none_or(|t| i > t) {
                     msg.insert("reasoning_content".into(), json!(thought));
                 }
                 if !calls.is_empty() {
                     msg.insert("tool_calls".into(), Value::Array(calls));
                 }
-                msgs.push(Value::Object(msg));
+                if !text.is_empty()
+                    || msg.contains_key("tool_calls")
+                    || msg.contains_key("reasoning_content")
+                {
+                    msgs.push(Value::Object(msg));
+                }
             }
         }
     }
@@ -158,14 +144,48 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
     Value::Object(b)
 }
 
+struct OpenTool {
+    provider_idx: u64,
+    idx: Option<u32>,
+    id: String,
+    name: String,
+    pending_extra: Vec<Value>,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
-    open: Vec<(u64, u32, String)>,
+    open: Vec<OpenTool>,
+    next_tool: u32,
+    next_synth: u32,
     finish: Option<Finish>,
     past: bool,
     inside: bool,
     trim: bool,
     hold: String,
+}
+
+fn start_tool(
+    tool: &mut OpenTool,
+    next_tool: &mut u32,
+    out: &mut VecDeque<Delta>,
+) -> Result<u32, Error> {
+    if let Some(idx) = tool.idx {
+        return Ok(idx);
+    }
+    let idx = *next_tool;
+    *next_tool = next_tool
+        .checked_add(1)
+        .ok_or_else(|| Error::Provider("too many tool calls".into()))?;
+    tool.idx = Some(idx);
+    out.push_back(Delta::ToolStart {
+        idx,
+        id: tool.id.clone(),
+        name: tool.name.clone(),
+    });
+    for extra in tool.pending_extra.drain(..) {
+        out.push_back(Delta::ToolExtra { idx, extra });
+    }
+    Ok(idx)
 }
 
 const OPEN: &str = "<think>";
@@ -216,17 +236,21 @@ pub(super) fn stream_error(e: &Value) -> Error {
     } else {
         format!("{msg} ({detail})")
     };
-    let busy = code.parse().is_ok_and(retryable_status)
-        || matches!(code.as_str(), "rate_limit_exceeded" | "server_error")
-        || matches!(
-            kind,
-            "rate_limit_error"
-                | "throttling_error"
-                | "overloaded_error"
-                | "api_error"
-                | "timeout_error"
-                | "server_error"
-        );
+    let quota = code == "insufficient_quota"
+        || kind == "insufficient_quota"
+        || msg.contains("insufficient_quota");
+    let busy = !quota
+        && (code.parse().is_ok_and(retryable_status)
+            || matches!(code.as_str(), "rate_limit_exceeded" | "server_error")
+            || matches!(
+                kind,
+                "rate_limit_error"
+                    | "throttling_error"
+                    | "overloaded_error"
+                    | "api_error"
+                    | "timeout_error"
+                    | "server_error"
+            ));
     if busy {
         Error::Overloaded(msg)
     } else {
@@ -241,7 +265,7 @@ impl State {
             return Ok(true);
         }
         let v = json(&f.data)?;
-        if let Some(e) = v.get("error") {
+        if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
             return Err(stream_error(e));
         }
         if let Some(u) = v.get("usage")
@@ -250,7 +274,12 @@ impl State {
                 u.get("completion_tokens").and_then(Value::as_u64),
             )
         {
-            let cached = num(u, "/prompt_tokens_details/cached_tokens").min(input);
+            let cached = u
+                .pointer("/prompt_tokens_details/cached_tokens")
+                .and_then(Value::as_u64)
+                .or_else(|| u.get("prompt_cache_hit_tokens").and_then(Value::as_u64))
+                .unwrap_or(0)
+                .min(input);
             let written = num(u, "/prompt_tokens_details/cache_write_tokens").min(input - cached);
             out.push_back(Delta::Usage(Usage {
                 input: input - cached - written,
@@ -286,37 +315,78 @@ impl State {
         {
             let provider_idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
             let id = text(tc, "/id");
-            let last = self.open.iter().rfind(|(i, ..)| *i == provider_idx);
-            if !id.is_empty() && last.is_none_or(|(.., open)| open != id) {
-                let idx = u32::try_from(self.open.len())
-                    .map_err(|_| Error::Provider("too many tool calls".into()))?;
-                self.open.push((provider_idx, idx, id.to_owned()));
-                out.push_back(Delta::ToolStart {
-                    idx,
-                    id: id.to_owned(),
-                    name: text(tc, "/function/name").to_owned(),
+            let name = text(tc, "/function/name");
+            let frag = text(tc, "/function/arguments");
+            let extra = tc.get("extra_content").filter(|x| x.is_object());
+
+            let pos = if !id.is_empty() {
+                if let Some(pos) = self.open.iter().position(|c| c.id == id) {
+                    pos
+                } else {
+                    self.open.push(OpenTool {
+                        provider_idx,
+                        idx: None,
+                        id: id.to_owned(),
+                        name: String::new(),
+                        pending_extra: Vec::new(),
+                    });
+                    self.open.len() - 1
+                }
+            } else if let Some(pos) = self
+                .open
+                .iter()
+                .rposition(|c| c.provider_idx == provider_idx)
+            {
+                pos
+            } else if !name.is_empty() || !frag.is_empty() {
+                let synth_id = loop {
+                    let candidate = format!("call_{}", self.next_synth);
+                    self.next_synth = self.next_synth.wrapping_add(1);
+                    if !self.open.iter().any(|c| c.id == candidate) {
+                        break candidate;
+                    }
+                };
+                self.open.push(OpenTool {
+                    provider_idx,
+                    idx: None,
+                    id: synth_id,
+                    name: String::new(),
+                    pending_extra: Vec::new(),
                 });
-            }
-            let Some((_, idx, _)) = self.open.iter().rfind(|(i, ..)| *i == provider_idx) else {
+                self.open.len() - 1
+            } else {
                 continue;
             };
-            if let Some(extra) = tc.get("extra_content").filter(|x| x.is_object()) {
-                out.push_back(Delta::ToolExtra {
-                    idx: *idx,
-                    extra: extra.clone(),
-                });
+
+            let tool = &mut self.open[pos];
+            if tool.idx.is_none() && !name.is_empty() {
+                tool.name.push_str(name);
             }
-            let frag = text(tc, "/function/arguments");
+            if let Some(extra) = extra {
+                if let Some(idx) = tool.idx {
+                    out.push_back(Delta::ToolExtra {
+                        idx,
+                        extra: extra.clone(),
+                    });
+                } else {
+                    tool.pending_extra.push(extra.clone());
+                }
+            }
             if !frag.is_empty() {
+                let idx = start_tool(tool, &mut self.next_tool, out)?;
                 out.push_back(Delta::ToolArgs {
-                    idx: *idx,
+                    idx,
                     fragment: frag.to_owned(),
                 });
             }
         }
-        if let Some(r) = choice.get("finish_reason").and_then(Value::as_str) {
+        if let Some(r) = choice
+            .get("finish_reason")
+            .and_then(Value::as_str)
+            .filter(|r| !r.is_empty())
+        {
             self.flush(out);
-            self.close(out);
+            self.close(out)?;
             self.finish = Some(match r {
                 "stop" => Finish::Stop,
                 "length" => Finish::Length,
@@ -331,8 +401,7 @@ impl State {
         if self.finish.is_none() {
             return Err(Error::Truncated);
         }
-        self.end(out);
-        Ok(())
+        self.end(out)
     }
 
     fn content(&mut self, s: &str, out: &mut VecDeque<Delta>) {
@@ -393,15 +462,18 @@ impl State {
         );
     }
 
-    fn close(&mut self, out: &mut VecDeque<Delta>) {
-        for (_, idx, _) in self.open.drain(..) {
+    fn close(&mut self, out: &mut VecDeque<Delta>) -> Result<(), Error> {
+        for mut tool in self.open.drain(..) {
+            let idx = start_tool(&mut tool, &mut self.next_tool, out)?;
             out.push_back(Delta::ToolEnd { idx });
         }
+        Ok(())
     }
 
-    fn end(&mut self, out: &mut VecDeque<Delta>) {
+    fn end(&mut self, out: &mut VecDeque<Delta>) -> Result<(), Error> {
         self.flush(out);
-        self.close(out);
+        self.close(out)?;
         out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
+        Ok(())
     }
 }

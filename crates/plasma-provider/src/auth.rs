@@ -1,5 +1,6 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -18,6 +19,8 @@ const CLIENT: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const ANTHROPIC_CLIENT: &str = "9d1c250a-e61b-44d9-88ed-5944d962f5e";
 const REFRESH_MARGIN_MS: u64 = 60_000;
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Where a subscription OAuth provider logs in. `Default` holds the ChatGPT
 /// endpoints and `OAuth::anthropic()` holds Anthropic's; tests point the URLs
@@ -164,17 +167,26 @@ pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
         } else if url.path() != redirect.path() {
             ("404 Not Found", "Not found.", None)
         } else {
+            let valid_state = url
+                .query_pairs()
+                .any(|(k, v)| k == "state" && v == login.state);
+            let has_error = url
+                .query_pairs()
+                .any(|(k, _)| k == "error" || k == "error_description");
             match parse_code(url.as_str(), &login.state) {
                 Ok(_) => (
                     "200 OK",
                     "Plasma is logged in. You can close this tab.",
                     Some(Ok(url.to_string())),
                 ),
-                Err(e) => (
+                Err(e) if valid_state && has_error => (
                     "400 Bad Request",
                     "Login failed. Return to Plasma.",
                     Some(Err(e)),
                 ),
+                // Ignore stray/spoofed requests with an invalid state or
+                // missing code so they cannot abort an in-progress login.
+                Err(_) => ("400 Bad Request", "Login failed. Return to Plasma.", None),
             }
         };
         let res = format!(
@@ -261,9 +273,7 @@ pub async fn complete_anthropic_login(
 pub fn save_key(cred_dir: &Path, provider: &str, key: &str) -> Result<(), Error> {
     std::fs::create_dir_all(cred_dir).map_err(|e| io(cred_dir, e))?;
     let p = cred_dir.join(provider);
-    let tmp = cred_dir.join(format!(".{provider}.tmp"));
-    write_private(&tmp, key.trim().as_bytes()).map_err(|e| io(&tmp, e))?;
-    std::fs::rename(&tmp, &p).map_err(|e| io(&p, e))?;
+    write_atomic_private(&p, key.trim().as_bytes())?;
     remove_if_exists(&cred_dir.join(format!("{provider}.toml")))
 }
 
@@ -313,7 +323,17 @@ pub async fn access(http: &reqwest::Client, oauth: &OAuth, cred_dir: &Path) -> R
         ("refresh_token", cur.refresh.as_str()),
         ("client_id", CLIENT),
     ];
-    let next = token(http, oauth, &fields, Some(&cur)).await?;
+    let next = match token(http, oauth, &fields, Some(&cur)).await {
+        Ok(next) => next,
+        Err(err) => {
+            if let Ok(fresh) = stored(&p, "chatgpt")
+                && refreshed_by_peer(&cur, &fresh)
+            {
+                return Ok(fresh.key());
+            }
+            return Err(err);
+        }
+    };
     save(&p, &next)?;
     Ok(next.key())
 }
@@ -341,9 +361,28 @@ pub async fn anthropic_access(
         "refresh_token": cur.refresh,
         "client_id": ANTHROPIC_CLIENT,
     });
-    let next = anthropic_token(http, oauth, &body, Some(&cur)).await?;
+    let next = match anthropic_token(http, oauth, &body, Some(&cur)).await {
+        Ok(next) => next,
+        Err(err) => {
+            if let Ok(fresh) = stored(&p, "anthropic")
+                && refreshed_by_peer(&cur, &fresh)
+            {
+                return Ok(fresh.anthropic_key());
+            }
+            return Err(err);
+        }
+    };
     save(&p, &next)?;
     Ok(next.anthropic_key())
+}
+
+/// True when another process already rotated or refreshed the stored
+/// credential while this process's single-use refresh was in flight.
+fn refreshed_by_peer(cur: &Credential, fresh: &Credential) -> bool {
+    fresh.expires > now_ms() + REFRESH_MARGIN_MS
+        || ((fresh.access != cur.access || fresh.refresh != cur.refresh)
+            && fresh.expires > cur.expires
+            && fresh.expires > now_ms())
 }
 
 fn stored(p: &Path, name: &str) -> Result<Credential, Error> {
@@ -540,7 +579,7 @@ fn parse_code(input: &str, state: &str) -> Result<String, Error> {
     if let Some(err) = get("error_description").or_else(|| get("error")) {
         return Err(Error::Auth(err));
     }
-    if get("state").is_some_and(|s| s != state) {
+    if get("state").as_deref() != Some(state) {
         return Err(Error::Auth("invalid OAuth state".into()));
     }
     get("code")
@@ -585,10 +624,23 @@ fn anthropic_path(dir: &Path) -> PathBuf {
 fn save(p: &Path, cred: &Credential) -> Result<(), Error> {
     let dir = p.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
-    let tmp = p.with_extension("toml.tmp");
     let body = toml::to_string(cred).map_err(|e| io(p, e))?;
-    write_private(&tmp, body.as_bytes()).map_err(|e| io(&tmp, e))?;
-    std::fs::rename(&tmp, p).map_err(|e| io(p, e))
+    write_atomic_private(p, body.as_bytes())
+}
+
+fn write_atomic_private(p: &Path, body: &[u8]) -> Result<(), Error> {
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("cred");
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = p.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+    if let Err(e) = write_private(&tmp, body) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io(&tmp, e));
+    }
+    if let Err(e) = std::fs::rename(&tmp, p) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io(p, e));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -597,8 +649,7 @@ fn write_private(p: &Path, body: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(p)?;
     f.write_all(body)
@@ -606,7 +657,12 @@ fn write_private(p: &Path, body: &[u8]) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn write_private(p: &Path, body: &[u8]) -> std::io::Result<()> {
-    std::fs::write(p, body)
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(p)?;
+    f.write_all(body)
 }
 
 fn io(p: &Path, e: impl fmt::Display) -> Error {

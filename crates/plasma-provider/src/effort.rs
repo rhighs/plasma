@@ -483,13 +483,8 @@ fn probes_gateway(provider: &Provider) -> bool {
         Discovery::None => false,
         Discovery::Litellm => true,
         Discovery::Auto => {
-            let host = provider
-                .base_url
-                .split("://")
-                .nth(1)
-                .and_then(|r| r.split('/').next())
-                .unwrap_or("");
-            provider.auth != Auth::ChatGpt && !KNOWN.contains(&host)
+            let host = crate::models::normalized_host(&provider.base_url);
+            provider.auth != Auth::ChatGpt && !KNOWN.contains(&host.as_str())
         }
     }
 }
@@ -512,9 +507,14 @@ async fn gateway(http: &reqwest::Client, provider: &Provider, key: Option<&Key>)
         format!("{root}/v1/model/info"),
         format!("{root}/model_group/info"),
     ] {
-        let Ok(res) = authorize(http.get(url).timeout(Duration::from_secs(5)), provider, key)
-            .send()
-            .await
+        let Ok(res) = authorize(
+            http.get(url).timeout(Duration::from_secs(5)),
+            provider,
+            key,
+            provider.wire,
+        )
+        .send()
+        .await
         else {
             continue;
         };
@@ -1124,5 +1124,24 @@ mod tests {
         assert!(!load(&dir, &c));
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
+    }
+
+    #[test]
+    fn probes_gateway_normalizes_host_and_default_port() {
+        assert!(!probes_gateway(&provider(
+            "openai",
+            "https://API.OPENAI.COM:443/v1",
+            Wire::OpenaiResponses
+        )));
+        assert!(!probes_gateway(&provider(
+            "anthropic",
+            "https://user:pass@api.anthropic.com/v1?x=1",
+            Wire::Anthropic
+        )));
+        assert!(probes_gateway(&provider(
+            "proxy",
+            "https://api.openai.com:8443/v1",
+            Wire::OpenaiChat
+        )));
     }
 }

@@ -57,6 +57,22 @@ pub fn saved(dir: &Path, provider: &Provider) -> bool {
 pub fn forget(dir: &Path, provider: &Provider) {
     effort::forget(provider);
     effort::drop_saved(dir, provider);
+    provider.forget_responses();
+}
+
+/// Parses `base_url` with `url::Url` and returns its lowercase host, plus
+/// `:port` when a non-default port is specified.
+pub(crate) fn normalized_host(base_url: &str) -> String {
+    let Ok(url) = url::Url::parse(base_url) else {
+        return String::new();
+    };
+    let Some(host) = url.host_str() else {
+        return String::new();
+    };
+    match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    }
 }
 
 /// The provider's chat models, in the order it lists them.
@@ -65,13 +81,8 @@ pub async fn models(
     provider: &Provider,
     key: Option<&Key>,
 ) -> Result<Vec<Listed>, Error> {
-    let host = provider
-        .base_url
-        .split("://")
-        .nth(1)
-        .and_then(|rest| rest.split('/').next())
-        .unwrap_or("");
-    fetch(http, provider, key, host).await
+    let host = normalized_host(&provider.base_url);
+    fetch(http, provider, key, &host).await
 }
 
 /// `host` picks the provider's API; tests point it at a local server.
@@ -89,9 +100,10 @@ async fn fetch(
                 anthropic_headers(rb, host, key, AnthropicEndpoint::Models),
                 provider,
                 key,
+                provider.wire,
             )
         } else {
-            authorize(rb, provider, key)
+            authorize(rb, provider, key, provider.wire)
         };
         let res = rb.send().await?;
         if !res.status().is_success() {
@@ -257,6 +269,7 @@ async fn fetch(
                             .timeout(REQUEST_TIMEOUT),
                         provider,
                         key,
+                        provider.wire,
                     )
                     .json(&json!({ "model": name }))
                     .send()
@@ -323,7 +336,10 @@ async fn fetch(
                             && last != prev_last =>
                     {
                         prev_last = last.to_owned();
-                        after = format!("&after_id={last}");
+                        let encoded = url::form_urlencoded::Serializer::new(String::new())
+                            .append_pair("after_id", last)
+                            .finish();
+                        after = format!("&{encoded}");
                     }
                     _ => break,
                 }
@@ -522,6 +538,126 @@ mod tests {
         let got = fetch(&http, &ant, None, "api.anthropic.com").await?;
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].id, "claude-sonnet-4-6");
+        Ok(())
+    }
+
+    #[test]
+    fn normalized_host_lowercases_and_omits_default_ports() {
+        assert_eq!(
+            super::normalized_host("https://OpenRouter.AI:443/api/v1"),
+            "openrouter.ai"
+        );
+        assert_eq!(
+            super::normalized_host("https://user:pass@API.DEEPSEEK.COM/v1?x=1"),
+            "api.deepseek.com"
+        );
+        assert_eq!(
+            super::normalized_host("http://localhost:11434/v1"),
+            "localhost:11434"
+        );
+        assert_eq!(
+            super::normalized_host("http://[::1]:11434/v1"),
+            "[::1]:11434"
+        );
+        assert_eq!(
+            super::normalized_host("https://openrouter.ai:8443/api/v1"),
+            "openrouter.ai:8443"
+        );
+    }
+
+    #[tokio::test]
+    async fn anthropic_pagination_percent_encodes_after_id()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_srv = seen.clone();
+        tokio::spawn(async move {
+            for page in 0..2 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let line = head.lines().next().unwrap_or("").to_owned();
+                if let Ok(mut guard) = seen_srv.lock() {
+                    guard.push(line);
+                }
+                let body = if page == 0 {
+                    json!({
+                        "data": [{ "id": "m/1&x=2+3" }],
+                        "has_more": true,
+                        "last_id": "m/1&x=2+3"
+                    })
+                } else {
+                    json!({
+                        "data": [{ "id": "m2" }],
+                        "has_more": false,
+                        "last_id": "m2"
+                    })
+                }
+                .to_string();
+                let res = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(res.as_bytes()).await;
+            }
+        });
+        let ant = Provider {
+            name: "anthropic".into(),
+            wire: Wire::Anthropic,
+            base_url: format!("{url}/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        };
+        let got = fetch(&crate::http_client()?, &ant, None, "api.anthropic.com").await?;
+        let ids: Vec<&str> = got.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["m/1&x=2+3", "m2"]);
+        let requests = seen.lock().map_err(|e| e.to_string())?.clone();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[1].contains("after_id=m%2F1%26x%3D2%2B3"),
+            "{requests:?}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_json_response_maps_to_non_retryable_decode_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let body = "<html>not json</html>";
+                let res = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(res.as_bytes()).await;
+            }
+        });
+        let p = Provider {
+            name: "badjson".into(),
+            wire: Wire::OpenaiChat,
+            base_url: format!("{url}/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        };
+        let err = crate::models(&crate::http_client()?, &p, None)
+            .await
+            .err()
+            .ok_or("expected decode error")?;
+        assert!(matches!(err, crate::Error::Decode(_)), "{err:?}");
+        assert!(!err.retryable(), "{err:?}");
         Ok(())
     }
 }

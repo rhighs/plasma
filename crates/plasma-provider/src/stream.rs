@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::pin::Pin;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
@@ -140,6 +140,8 @@ async fn open(
     {
         b.entry("reasoning")
             .or_insert_with(|| json!({"summary": "auto"}));
+        b.entry("include")
+            .or_insert_with(|| json!(["reasoning.encrypted_content"]));
     }
     if provider.auth == Auth::ChatGpt
         && let Some(b) = body.as_object_mut()
@@ -147,7 +149,7 @@ async fn open(
         b.remove("max_output_tokens");
     }
     let mut rb = http
-        .post(format!("{}{path}", provider.base_url))
+        .post(endpoint_url(&provider.base_url, &path))
         .header("accept", "text/event-stream")
         .json(&body);
     if kind == Wire::Anthropic {
@@ -162,7 +164,7 @@ async fn open(
         };
         rb = anthropic_headers(rb, &host, key, endpoint);
     }
-    rb = authorize(rb, provider, key);
+    rb = authorize(rb, provider, key, kind);
     let res = match tokio::time::timeout(idle, rb.send()).await {
         Ok(Ok(res)) => res,
         Ok(Err(e)) => {
@@ -178,11 +180,7 @@ async fn open(
     if !res.status().is_success() {
         let status = res.status().as_u16();
         log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.http_error", "status": status}));
-        let retry_after = res
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok()?.trim().parse().ok())
-            .map(Duration::from_secs);
+        let retry_after = parse_retry_after(res.headers(), SystemTime::now());
         let mut chunks = res.bytes_stream();
         let mut bytes = Vec::new();
         const LIMIT: usize = 8000;
@@ -217,6 +215,7 @@ pub(crate) fn authorize(
     mut rb: reqwest::RequestBuilder,
     provider: &Provider,
     key: Option<&Key>,
+    wire: Wire,
 ) -> reqwest::RequestBuilder {
     if let Some(k) = key {
         rb = match &provider.auth {
@@ -240,7 +239,7 @@ pub(crate) fn authorize(
             Auth::Key {
                 header: Some(h), ..
             } => rb.header(h.as_str(), k.secret.as_str()),
-            Auth::Key { header: None, .. } if provider.wire == Wire::Anthropic => {
+            Auth::Key { header: None, .. } if wire == Wire::Anthropic => {
                 if k.is_anthropic_oauth() {
                     rb.bearer_auth(&k.secret)
                 } else {
@@ -254,6 +253,133 @@ pub(crate) fn authorize(
         rb = rb.header(k.as_str(), v.as_str());
     }
     rb
+}
+
+fn endpoint_url(base_url: &str, path: &str) -> String {
+    if let Ok(mut url) = url::Url::parse(base_url) {
+        let joined = format!("{}{path}", url.path().trim_end_matches('/'));
+        url.set_path(&joined);
+        url.into()
+    } else {
+        format!("{}{path}", base_url.trim_end_matches('/'))
+    }
+}
+
+fn parse_retry_after(headers: &reqwest::header::HeaderMap, now: SystemTime) -> Option<Duration> {
+    if let Some(ms) = headers
+        .get("retry-after-ms")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+    {
+        if let Ok(n) = ms.parse::<u64>() {
+            return Some(Duration::from_millis(n));
+        }
+        if let Ok(f) = ms.parse::<f64>()
+            && let Ok(d) = Duration::try_from_secs_f64(f / 1000.0)
+        {
+            return Some(d);
+        }
+    }
+    let raw = headers.get("retry-after")?.to_str().ok()?.trim();
+    if let Ok(n) = raw.parse::<u64>() {
+        return Some(Duration::from_secs(n));
+    }
+    if let Ok(f) = raw.parse::<f64>()
+        && let Ok(d) = Duration::try_from_secs_f64(f)
+    {
+        return Some(d);
+    }
+    let target = parse_http_date(raw)?;
+    Some(target.duration_since(now).unwrap_or(Duration::ZERO))
+}
+
+/// Parses RFC 9110 §5.6.7 HTTP-date (IMF-fixdate, RFC 850, and asctime).
+fn parse_http_date(s: &str) -> Option<SystemTime> {
+    let parts: Vec<&str> = s.split_ascii_whitespace().collect();
+    let (year, month, day, time) = match parts.as_slice() {
+        // IMF-fixdate: "Sun, 06 Nov 1994 08:49:37 GMT"
+        [day_name, day, mon, year, time, "GMT"] if day_name.ends_with(',') => (
+            year.parse::<i64>().ok()?,
+            parse_month(mon)?,
+            day.parse::<u32>().ok()?,
+            *time,
+        ),
+        // obs-date RFC 850: "Sunday, 06-Nov-94 08:49:37 GMT"
+        [day_name, date, time, "GMT"] if day_name.ends_with(',') => {
+            let mut it = date.split('-');
+            let day = it.next()?.parse::<u32>().ok()?;
+            let mon = parse_month(it.next()?)?;
+            let yy = it.next()?.parse::<i64>().ok()?;
+            if it.next().is_some() || !(0..=99).contains(&yy) {
+                return None;
+            }
+            let year = if yy >= 70 { 1900 + yy } else { 2000 + yy };
+            (year, mon, day, *time)
+        }
+        // obs-date asctime: "Sun Nov  6 08:49:37 1994"
+        [_, mon, day, time, year] => (
+            year.parse::<i64>().ok()?,
+            parse_month(mon)?,
+            day.parse::<u32>().ok()?,
+            *time,
+        ),
+        _ => return None,
+    };
+    if !(1970..=9999).contains(&year) || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    let mut hms = time.split(':');
+    let hour = hms.next()?.parse::<u32>().ok()?;
+    let min = hms.next()?.parse::<u32>().ok()?;
+    let sec = hms.next()?.parse::<u32>().ok()?;
+    if hms.next().is_some() || hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    let days = u64::try_from(days_from_civil(year, month, day)).ok()?;
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(u64::from(hour) * 3600 + u64::from(min) * 60 + u64::from(sec))?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(secs))
+}
+
+fn parse_month(s: &str) -> Option<u32> {
+    match s {
+        "Jan" => Some(1),
+        "Feb" => Some(2),
+        "Mar" => Some(3),
+        "Apr" => Some(4),
+        "May" => Some(5),
+        "Jun" => Some(6),
+        "Jul" => Some(7),
+        "Aug" => Some(8),
+        "Sep" => Some(9),
+        "Oct" => Some(10),
+        "Nov" => Some(11),
+        "Dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let m = u64::from(month);
+    let d = u64::from(day);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
 }
 
 struct Run {
@@ -323,5 +449,105 @@ impl Run {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+
+    use super::*;
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (k, v) in pairs {
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(v),
+            ) {
+                map.insert(name, val);
+            }
+        }
+        map
+    }
+
+    #[test]
+    fn endpoint_url_trims_trailing_slashes_and_preserves_query() {
+        assert_eq!(
+            endpoint_url("https://api.openai.com/v1/", "/responses"),
+            "https://api.openai.com/v1/responses"
+        );
+        assert_eq!(
+            endpoint_url(
+                "https://my.openai.azure.com/openai/v1/?api-version=2025-01-01",
+                "/chat/completions"
+            ),
+            "https://my.openai.azure.com/openai/v1/chat/completions?api-version=2025-01-01"
+        );
+        assert_eq!(
+            endpoint_url("http://127.0.0.1:8080", "/messages"),
+            "http://127.0.0.1:8080/messages"
+        );
+    }
+
+    #[test]
+    fn retry_after_parses_ms_fractional_seconds_and_http_dates() {
+        let now = UNIX_EPOCH + Duration::from_secs(784_111_700);
+        assert_eq!(
+            parse_retry_after(&headers(&[("retry-after-ms", "1500")]), now),
+            Some(Duration::from_millis(1500))
+        );
+        assert_eq!(
+            parse_retry_after(&headers(&[("retry-after-ms", "250.5")]), now),
+            Some(Duration::from_secs_f64(0.2505))
+        );
+        assert_eq!(
+            parse_retry_after(&headers(&[("retry-after", "1.5")]), now),
+            Some(Duration::from_millis(1500))
+        );
+        // 1994-11-06 08:49:37 GMT == Unix 784_111_777 == now + 77s.
+        assert_eq!(
+            parse_retry_after(
+                &headers(&[("retry-after", "Sun, 06 Nov 1994 08:49:37 GMT")]),
+                now
+            ),
+            Some(Duration::from_secs(77))
+        );
+        assert_eq!(
+            parse_retry_after(
+                &headers(&[("retry-after", "Sunday, 06-Nov-94 08:49:37 GMT")]),
+                now
+            ),
+            Some(Duration::from_secs(77))
+        );
+        assert_eq!(
+            parse_retry_after(
+                &headers(&[("retry-after", "Sun Nov  6 08:49:37 1994")]),
+                now
+            ),
+            Some(Duration::from_secs(77))
+        );
+        // Past HTTP-date clamps to zero.
+        let later = UNIX_EPOCH + Duration::from_secs(784_111_800);
+        assert_eq!(
+            parse_retry_after(
+                &headers(&[("retry-after", "Sun, 06 Nov 1994 08:49:37 GMT")]),
+                later
+            ),
+            Some(Duration::ZERO)
+        );
+        // Invalid values return None without panicking.
+        assert_eq!(
+            parse_retry_after(&headers(&[("retry-after", "-5")]), now),
+            None
+        );
+        assert_eq!(
+            parse_retry_after(&headers(&[("retry-after", "NaN")]), now),
+            None
+        );
+        assert_eq!(
+            parse_retry_after(&headers(&[("retry-after", "bogus")]), now),
+            None
+        );
     }
 }

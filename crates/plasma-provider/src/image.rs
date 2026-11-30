@@ -78,7 +78,12 @@ pub async fn generate_image(
     }
     let base = provider.base_url.trim_end_matches('/');
     let (url, body) = request(base, model, prompt, aspect);
-    let rb = authorize(http.post(url).timeout(TIMEOUT).json(&body), provider, key);
+    let rb = authorize(
+        http.post(url).timeout(TIMEOUT).json(&body),
+        provider,
+        key,
+        provider.wire_of(model),
+    );
     let res = rb.send().await?;
     let status = res.status().as_u16();
     if !res.status().is_success() {
