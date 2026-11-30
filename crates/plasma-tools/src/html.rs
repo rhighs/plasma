@@ -717,10 +717,12 @@ impl<'a> W<'a> {
             .to_owned();
         let code = self.raw(id);
         let code = code.trim_matches('\n');
-        let mut fence = "```".to_owned();
-        while code.lines().any(|l| l.starts_with(&fence)) {
-            fence.push('`');
-        }
+        let max_run = code
+            .lines()
+            .map(|l| l.bytes().take_while(|&b| b == b'`').count())
+            .max()
+            .unwrap_or(0);
+        let fence = "`".repeat(max_run.max(2) + 1);
         self.blank();
         self.put(&format!("{fence}{lang}"));
         self.nl();
@@ -803,6 +805,19 @@ mod tests {
         md(&("</x>".repeat(100_000) + "<a href=\"never closed"))?;
         md(&("<".repeat(100_000) + "<script>never closed"))?;
         md(&"<a b='".repeat(10_000))?;
+        Ok(())
+    }
+
+    #[test]
+    fn pre_fence_handles_long_backtick_runs_in_linear_time() -> R {
+        let ticks = "`".repeat(50_000);
+        let out = md(&format!("<pre><code>{ticks}\nhello</code></pre>"))?;
+        let fence = "`".repeat(50_001);
+        assert!(out.starts_with(&format!("{fence}\n")), "bad opening fence");
+        assert!(out.ends_with(&format!("\n{fence}\n")), "bad closing fence");
+        assert!(out.contains("\nhello\n"));
+        assert_eq!(md("<pre><code>plain</code></pre>")?, "```\nplain\n```\n");
+        assert_eq!(md("<pre><code>```x</code></pre>")?, "````\n```x\n````\n");
         Ok(())
     }
 }

@@ -134,6 +134,7 @@ pub(crate) async fn run(args: SearchArgs, ctx: &Ctx) -> Result<Output, Error> {
     };
     let hits = match found {
         Found::Hits(h) => h,
+        Found::Text(_) if filtered => Vec::new(),
         Found::Text(t) => {
             let cut: String = t.trim().chars().take(TEXT_CAP).collect();
             return Ok(Output {

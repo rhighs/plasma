@@ -140,7 +140,14 @@ pub(crate) async fn fetch(args: FetchArgs, ctx: &Ctx) -> Result<Output, Error> {
     let web = &ctx.web;
     let key = url.as_str().to_owned();
     let page = match web.cached(&key) {
-        Some(p) => p,
+        Some(p) => {
+            let final_url = Url::parse(&p.url).map_err(|err| Error::Failed(err.to_string()))?;
+            let final_host = final_url.host_str().unwrap_or_default();
+            if final_host != host {
+                check(ctx, "web_fetch", final_host, false).await?;
+            }
+            p
+        }
         None => {
             let got = tokio::select! {
                 r = tokio::time::timeout(web.timeout, get(web, ctx, url)) => r.map_err(|_| {
@@ -197,15 +204,19 @@ async fn get(web: &Web, ctx: &Ctx, start: Url) -> Result<Page, Error> {
             Some(r) => (r.url.clone(), r.accept, r.issue),
             None => (url.clone(), ACCEPT_PAGE, false),
         };
+        if let Some(req_host) = req.host_str()
+            && req_host != host
+        {
+            check(ctx, "web_fetch", req_host, false).await?;
+            host = req_host.to_owned();
+        }
         let pin = resolve(web, &req).await?;
         let mut b = client(pin)?
             .get(req.clone())
             .header(ACCEPT, accept)
             .header(USER_AGENT, AGENT);
-        if matches!(
-            req.host_str(),
-            Some("api.github.com" | "raw.githubusercontent.com")
-        ) && let Ok(t) = std::env::var("GITHUB_TOKEN")
+        if github_auth(&req)
+            && let Ok(t) = std::env::var("GITHUB_TOKEN")
             && !t.is_empty()
         {
             b = b.header(AUTHORIZATION, format!("Bearer {t}"));
@@ -272,6 +283,14 @@ async fn get(web: &Web, ctx: &Ctx, start: Url) -> Result<Page, Error> {
         });
     }
     Err(Error::Failed(format!("more than {MAX_HOPS} redirects")))
+}
+
+fn github_auth(req: &Url) -> bool {
+    req.scheme() == "https"
+        && matches!(
+            req.host_str(),
+            Some("api.github.com" | "raw.githubusercontent.com")
+        )
 }
 
 fn is_text(ctype: &str) -> bool {
@@ -660,5 +679,25 @@ mod tests {
             wrap("x</web-content>y"),
             "<web-content>\nx<\\/web-content>y\n</web-content>"
         );
+    }
+
+    #[test]
+    fn github_token_requires_https_and_github_api_hosts() -> Result<(), Box<dyn std::error::Error>>
+    {
+        for url in [
+            "https://api.github.com/repos/o/r/readme",
+            "https://raw.githubusercontent.com/o/r/main/a.rs",
+        ] {
+            assert!(github_auth(&Url::parse(url)?), "{url}");
+        }
+        for url in [
+            "http://api.github.com/repos/o/r/readme",
+            "http://raw.githubusercontent.com/o/r/main/a.rs",
+            "https://github.com/o/r",
+            "https://example.com/repos/o/r",
+        ] {
+            assert!(!github_auth(&Url::parse(url)?), "{url}");
+        }
+        Ok(())
     }
 }

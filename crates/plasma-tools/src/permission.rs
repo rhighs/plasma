@@ -214,7 +214,9 @@ pub(crate) async fn check(
 }
 
 fn chained(cmd: &str) -> bool {
-    cmd.contains([';', '&', '|', '`', '>', '<', '\n']) || cmd.contains("$(")
+    cmd.contains([';', '&', '|', '`', '>', '<', '\n', '\r'])
+        || cmd.contains("$(")
+        || cmd.contains("@(")
 }
 
 pub(crate) async fn ask(ctx: &Ctx, req: Request) -> Result<Reply, Error> {

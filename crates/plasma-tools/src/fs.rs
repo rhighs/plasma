@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
@@ -10,6 +11,7 @@ use crate::{Ctx, Error, Output, mtime};
 
 const READ_LINES: usize = 2000;
 const LINE_CHARS: usize = 2000;
+const LINE_CAP: usize = LINE_CHARS * 4 + 2;
 const READ_BYTES: usize = 50 * 1024;
 const PAST_END: usize = 20;
 const NEAR_LINES: usize = 6;
@@ -109,21 +111,28 @@ async fn window(
     let mut n = 0;
     let mut truncated = false;
     loop {
-        buf.clear();
-        let len = src
-            .read_until(b'\n', &mut buf)
+        if n + 1 >= start && (n + 1 >= end || out.len() >= READ_BYTES) {
+            if src
+                .fill_buf()
+                .await
+                .map_err(|err| io(&t.subject, err))?
+                .is_empty()
+            {
+                return Ok((out, Some(n), truncated));
+            }
+            out.push_str(&format!("(more lines; continue with offset {})\n", n + 1));
+            return Ok((out, None, true));
+        }
+        let cap = if n + 1 < start { 0 } else { LINE_CAP };
+        if !read_line_bounded(&mut src, &mut buf, cap)
             .await
-            .map_err(|err| io(&t.subject, err))?;
-        if len == 0 {
+            .map_err(|err| io(&t.subject, err))?
+        {
             return Ok((out, Some(n), truncated));
         }
         n += 1;
         if n < start {
             continue;
-        }
-        if n >= end || out.len() >= READ_BYTES {
-            out.push_str(&format!("(more lines; continue with offset {n})\n"));
-            return Ok((out, None, true));
         }
         let line = match buf.strip_suffix(b"\n") {
             Some(l) => l.strip_suffix(b"\r").unwrap_or(l),
@@ -136,6 +145,34 @@ async fn window(
                 out.push_str(&format!("{n}\t{}…\n", &line[..cut]));
             }
             None => out.push_str(&format!("{n}\t{line}\n")),
+        }
+    }
+}
+
+async fn read_line_bounded<R: AsyncBufReadExt + Unpin>(
+    src: &mut R,
+    buf: &mut Vec<u8>,
+    cap: usize,
+) -> std::io::Result<bool> {
+    buf.clear();
+    let mut any = false;
+    loop {
+        let chunk = src.fill_buf().await?;
+        if chunk.is_empty() {
+            return Ok(any);
+        }
+        any = true;
+        let (take, done) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        let room = cap.saturating_sub(buf.len());
+        if room > 0 {
+            buf.extend_from_slice(&chunk[..take.min(room)]);
+        }
+        src.consume(take);
+        if done {
+            return Ok(true);
         }
     }
 }
@@ -281,12 +318,12 @@ fn stage_write(
         builder.permissions(std::fs::Permissions::from_mode(0o666));
     }
     let mut file = builder.tempfile_in(path.parent().unwrap_or_else(|| Path::new(".")))?;
-    if permissions.is_some() {
-        copy_metadata(path, file.path())?;
-        file.as_file().set_len(0)?;
+    let existing = permissions.is_some();
+    if let Some(permissions) = permissions {
+        copy_metadata(path, file.as_file(), file.path(), permissions)?;
     }
     write(&mut file)?;
-    if permissions.is_some() {
+    if existing {
         file.persist(path).map_err(|error| error.error)?;
     } else {
         file.persist_noclobber(path).map_err(|error| error.error)?;
@@ -294,46 +331,32 @@ fn stage_write(
     Ok(())
 }
 
-fn copy_metadata(source: &Path, destination: &Path) -> std::io::Result<()> {
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+fn copy_metadata(
+    source: &Path,
+    destination_file: &std::fs::File,
+    destination: &Path,
+    permissions: std::fs::Permissions,
+) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
     {
-        // Termux has no `/bin`; its coreutils `cp` is on PATH.
-        let cp = if cfg!(target_os = "android") {
-            "cp"
-        } else {
-            "/bin/cp"
-        };
-        let mut command = std::process::Command::new(cp);
-        #[cfg(target_os = "macos")]
-        command.arg("-p");
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        command.arg("--preserve=mode,ownership,xattr");
-        let output = command.arg("--").arg(source).arg(destination).output()?;
-        if output.status.success() {
-            Ok(())
-        } else {
-            Err(std::io::Error::other(format!(
+        let _ = permissions;
+        let output = std::process::Command::new("/bin/cp")
+            .args(["-p", "--"])
+            .arg(source)
+            .arg(destination)
+            .output()?;
+        if !output.status.success() {
+            return Err(std::io::Error::other(format!(
                 "cannot preserve file metadata: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
-            )))
+            )));
         }
+        destination_file.set_len(0)
     }
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     {
-        std::fs::set_permissions(destination, std::fs::metadata(source)?.permissions())
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android",
-        windows
-    )))]
-    {
-        let _ = (source, destination);
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "atomic replacement cannot preserve file metadata on this platform",
-        ))
+        let _ = (source, destination_file);
+        std::fs::set_permissions(destination, permissions)
     }
 }
 
@@ -359,16 +382,28 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
     let before = tokio::fs::read_to_string(&t.path)
         .await
         .map_err(|err| io(&t.subject, err))?;
-    let n = std::iter::successors(before.find(&args.old), |&i| {
+    let (old, new): (Cow<'_, str>, Cow<'_, str>) = if before.contains("\r\n")
+        && !args.old.contains("\r\n")
+        && args.old.contains('\n')
+        && !before.contains(&args.old)
+    {
+        (
+            Cow::Owned(args.old.replace('\n', "\r\n")),
+            Cow::Owned(args.new.replace("\r\n", "\n").replace('\n', "\r\n")),
+        )
+    } else {
+        (Cow::Borrowed(&args.old), Cow::Borrowed(&args.new))
+    };
+    let n = std::iter::successors(before.find(&*old), |&i| {
         let next = i + before[i..].chars().next().map_or(1, char::len_utf8);
-        before[next..].find(&args.old).map(|j| next + j)
+        before[next..].find(&*old).map(|j| next + j)
     })
     .count();
     if n == 0 {
         return Err(Error::Failed(format!(
             "old text not found in {}{}",
             t.subject,
-            near(&before, &args.old, &args.new)
+            near(&before, &old, &new)
         )));
     }
     if n > 1 && !args.all {
@@ -378,12 +413,9 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
         )));
     }
     let (after, n) = if args.all {
-        (
-            before.replace(&args.old, &args.new),
-            before.matches(&args.old).count(),
-        )
+        (before.replace(&*old, &new), before.matches(&*old).count())
     } else {
-        (before.replacen(&args.old, &args.new, 1), 1)
+        (before.replacen(&*old, &new, 1), 1)
     };
     atomic_write(&t.path, &after)
         .await
@@ -595,6 +627,25 @@ mod tests {
         assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists));
         assert_eq!(std::fs::read(&path)?, b"created meanwhile");
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bounded_line_read_caps_buffer_and_discards_remainder() -> std::io::Result<()> {
+        let mut raw = vec![b'a'; 256 * 1024];
+        raw.extend_from_slice(b"\nsecond line\r\n");
+        let mut reader = tokio::io::BufReader::new(raw.as_slice());
+        let mut buf = Vec::new();
+        assert!(read_line_bounded(&mut reader, &mut buf, LINE_CAP).await?);
+        assert_eq!(buf.len(), LINE_CAP);
+        assert!(
+            buf.capacity() <= LINE_CAP * 2,
+            "buffer grew past cap: {}",
+            buf.capacity()
+        );
+        assert!(read_line_bounded(&mut reader, &mut buf, LINE_CAP).await?);
+        assert_eq!(buf, b"second line\r\n");
+        assert!(!read_line_bounded(&mut reader, &mut buf, LINE_CAP).await?);
         Ok(())
     }
 }

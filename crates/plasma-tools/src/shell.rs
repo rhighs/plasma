@@ -160,12 +160,11 @@ async fn collect(
     deadline: Option<Instant>,
     timeout: Option<Duration>,
     out: Option<mpsc::Sender<Chunk>>,
-    mut file: Option<tokio::fs::File>,
+    file: Option<tokio::fs::File>,
 ) -> (Result<Output, Error>, BgEnd) {
     let mut kept = String::new();
     let mut total = 0;
-    let mut written = 0;
-    let mut capped = false;
+    let mut log = file.map(|f| LogWriter::new(f, LOG_CAP));
     let mut status = None;
     let mut closed = false;
     let failure = loop {
@@ -177,16 +176,8 @@ async fn collect(
                 Some(chunk) => {
                     total += chunk.data.len();
                     keep(&mut kept, &chunk.data);
-                    if let Some(file) = &mut file {
-                        let mut n = chunk.data.len().min(LOG_CAP.saturating_sub(written));
-                        while !chunk.data.is_char_boundary(n) {
-                            n -= 1;
-                        }
-                        if n > 0 {
-                            let _ = file.write_all(&chunk.data.as_bytes()[..n]).await;
-                        }
-                        written += n;
-                        capped |= n < chunk.data.len();
+                    if let Some(log) = &mut log {
+                        log.push(&chunk.data).await;
                     }
                     if let Some(out) = &out {
                         let _ = out.send(chunk).await;
@@ -221,11 +212,8 @@ async fn collect(
         timed_out: matches!(failure, Some(Error::Timeout(..))),
         tail: lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"),
     };
-    if let Some(mut file) = file {
-        if capped {
-            let _ = file.write_all(b"\n(log truncated at 5 MB)\n").await;
-        }
-        let _ = file.flush().await;
+    if let Some(log) = log {
+        log.finish().await;
     }
     let kept_len = kept.len();
     let truncated = total > kept_len;
@@ -298,6 +286,46 @@ pub(crate) fn sleep_secs(command: &str) -> Option<f64> {
     ok.then_some(n * unit)
 }
 
+struct LogWriter {
+    file: tokio::fs::File,
+    cap: usize,
+    written: usize,
+    capped: bool,
+}
+
+impl LogWriter {
+    fn new(file: tokio::fs::File, cap: usize) -> Self {
+        Self {
+            file,
+            cap,
+            written: 0,
+            capped: false,
+        }
+    }
+
+    async fn push(&mut self, data: &str) {
+        if self.capped {
+            return;
+        }
+        let mut n = data.len().min(self.cap.saturating_sub(self.written));
+        while !data.is_char_boundary(n) {
+            n -= 1;
+        }
+        if n > 0 {
+            let _ = self.file.write_all(&data.as_bytes()[..n]).await;
+        }
+        self.written += n;
+        self.capped = n < data.len();
+    }
+
+    async fn finish(mut self) {
+        if self.capped {
+            let _ = self.file.write_all(b"\n(log truncated at 5 MB)\n").await;
+        }
+        let _ = self.file.flush().await;
+    }
+}
+
 async fn pump(mut src: impl AsyncRead + Unpin, stream: Stream, tx: mpsc::Sender<Chunk>) {
     let mut buf = vec![0; 8192];
     let mut pending = Vec::new();
@@ -310,13 +338,7 @@ async fn pump(mut src: impl AsyncRead + Unpin, stream: Stream, tx: mpsc::Sender<
             () = tx.closed() => return,
         };
         pending.extend_from_slice(&buf[..n]);
-        let valid = match std::str::from_utf8(&pending) {
-            Ok(s) => s.len(),
-            Err(err) if err.error_len().is_none() => err.valid_up_to(),
-            Err(_) => pending.len(),
-        };
-        let data = String::from_utf8_lossy(&pending[..valid]).into_owned();
-        pending.drain(..valid);
+        let data = take_utf8(&mut pending);
         if !data.is_empty() && tx.send(Chunk { stream, data }).await.is_err() {
             return;
         }
@@ -325,6 +347,38 @@ async fn pump(mut src: impl AsyncRead + Unpin, stream: Stream, tx: mpsc::Sender<
         let data = String::from_utf8_lossy(&pending).into_owned();
         let _ = tx.send(Chunk { stream, data }).await;
     }
+}
+
+fn take_utf8(pending: &mut Vec<u8>) -> String {
+    let mut data = String::new();
+    let mut off = 0;
+    while off < pending.len() {
+        match std::str::from_utf8(&pending[off..]) {
+            Ok(s) => {
+                data.push_str(s);
+                off = pending.len();
+                break;
+            }
+            Err(err) => {
+                let valid = err.valid_up_to();
+                if valid > 0 {
+                    if let Ok(s) = std::str::from_utf8(&pending[off..off + valid]) {
+                        data.push_str(s);
+                    }
+                    off += valid;
+                }
+                match err.error_len() {
+                    Some(len) => {
+                        data.push('\u{FFFD}');
+                        off += len;
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    pending.drain(..off);
+    data
 }
 
 fn keep(kept: &mut String, data: &str) {
@@ -411,4 +465,46 @@ fn signal_number(st: &std::process::ExitStatus) -> Option<i32> {
 #[cfg(not(unix))]
 fn signal(_: &std::process::ExitStatus) -> String {
     "a signal".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn log_writer_does_not_append_ascii_after_multibyte_cap() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("out.log");
+        let file = tokio::fs::File::create(&path).await?;
+        let mut log = LogWriter::new(file, 5);
+        log.push("abcd").await;
+        log.push("€").await;
+        log.push("z").await;
+        log.finish().await;
+        assert_eq!(
+            std::fs::read_to_string(&path)?,
+            "abcd\n(log truncated at 5 MB)\n"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pump_preserves_split_multibyte_utf8_after_invalid_byte() -> std::io::Result<()> {
+        let (mut writer, reader) = tokio::io::duplex(64);
+        let (tx, mut rx) = mpsc::channel(8);
+        let task = tokio::spawn(pump(reader, Stream::Stdout, tx));
+        writer.write_all(&[b'a', 0xFF, b'b', 0xE2, 0x82]).await?;
+        writer.flush().await?;
+        let first = rx.recv().await.map(|c| c.data).unwrap_or_default();
+        assert_eq!(first, "a\u{FFFD}b");
+        writer.write_all(&[0xAC, b'!']).await?;
+        drop(writer);
+        let mut rest = String::new();
+        while let Some(c) = rx.recv().await {
+            rest.push_str(&c.data);
+        }
+        let _ = task.await;
+        assert_eq!(rest, "€!");
+        Ok(())
+    }
 }

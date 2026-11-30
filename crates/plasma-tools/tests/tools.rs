@@ -1288,9 +1288,11 @@ async fn a_prefix_allow_rule_asks_for_a_chained_command() -> R {
         "echo hi | sh",
         "echo hi `id`",
         "echo hi $(id)",
+        "echo hi @(id)",
         "echo hi > f",
         "echo hi < f",
         "echo hi\nid",
+        "echo hi\rid",
     ];
     for cmd in chained {
         let res = run("shell", json!({ "command": cmd }), &c).await;
@@ -1492,5 +1494,45 @@ fn ansi_c_quoting_and_macos_case_do_not_bypass_a_deny_rule() -> R {
         assert_eq!(deny.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
     }
     assert_eq!(deny.evaluate("shell", "echo $'a'"), Some(Action::Allow));
+    Ok(())
+}
+
+#[tokio::test]
+async fn edit_preserves_crlf_and_read_handles_oversized_single_lines() -> R {
+    let dir = tempfile::tempdir()?;
+    let crlf = dir.path().join("win.txt");
+    std::fs::write(&crlf, "one\r\ntwo\r\nthree\r\ntwo\r\nthree\r\n")?;
+    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    run(
+        "edit",
+        json!({ "path": "win.txt", "old": "one\ntwo", "new": "one\nTWO" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(
+        std::fs::read_to_string(&crlf)?,
+        "one\r\nTWO\r\nthree\r\ntwo\r\nthree\r\n"
+    );
+    run(
+        "edit",
+        json!({ "path": "win.txt", "old": "three\n", "new": "THREE\n", "all": true }),
+        &c,
+    )
+    .await?;
+    assert_eq!(
+        std::fs::read_to_string(&crlf)?,
+        "one\r\nTWO\r\nTHREE\r\ntwo\r\nTHREE\r\n"
+    );
+
+    let long = format!("{}\nshort\n", "€".repeat(3_000));
+    std::fs::write(dir.path().join("long.txt"), long)?;
+    let out = run("read", json!({ "path": "long.txt" }), &c).await?;
+    assert_eq!(out.metadata["truncated"], true);
+    let lines: Vec<&str> = out.text.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with("1\t€"));
+    assert!(lines[0].ends_with('…'));
+    assert_eq!(lines[0].chars().count(), 2 + 2000 + 1);
+    assert_eq!(lines[1], "2\tshort");
     Ok(())
 }

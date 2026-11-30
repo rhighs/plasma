@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_tools::{
-    Ask, Ctx, Error, Provider, Reply, Request, Rules, Search, Web, all, all_with, run,
+    Action, Ask, Ctx, Error, Provider, Reply, Request, Rule, Rules, Search, Web, all, all_with, run,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -610,5 +610,107 @@ async fn exa_limits_and_outages_say_what_to_do() -> R {
         e.contains("unreachable") && e.contains("web_fetch still works"),
         "{e}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rewritten_github_host_requires_permission_before_sending() -> R {
+    let rules = Rules::new(vec![
+        Rule::new("web_fetch", "github.com", Action::Allow)?,
+        Rule::new("web_fetch", "api.github.com", Action::Deny)?,
+        Rule::new("web_fetch", "raw.githubusercontent.com", Action::Deny)?,
+    ]);
+    let (ask, log) = answer(Reply::Allow);
+    let c = ctx(Web::default(), rules, ask);
+    for (url, host) in [
+        ("https://github.com/o/r", "api.github.com"),
+        ("https://github.com/o/r/issues/7", "api.github.com"),
+        (
+            "https://github.com/o/r/blob/main/src/a.rs",
+            "raw.githubusercontent.com",
+        ),
+    ] {
+        let res = get(&c, json!({ "url": url })).await;
+        assert!(
+            matches!(&res, Err(Error::Denied(msg)) if msg.contains(host)),
+            "{url}: {res:?}"
+        );
+    }
+    assert!(subjects(&log).is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn cached_redirect_rechecks_final_host_permission() -> R {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let n = Arc::clone(&hits);
+    let port = serve(move |r| {
+        n.fetch_add(1, Ordering::SeqCst);
+        match r.path.as_str() {
+            "/cross" => redirect(&format!(
+                "http://127.0.0.1:{}/end",
+                r.headers
+                    .get("host")
+                    .and_then(|h| h.rsplit(':').next())
+                    .unwrap_or("0")
+            )),
+            "/end" => ok("text/plain", "secret"),
+            _ => status(404),
+        }
+    })
+    .await?;
+    let shared_web = Arc::new(Web::new(true, None));
+    let url = format!("http://localhost:{port}/cross");
+
+    let mut c1 = ctx(
+        Web::new(true, None),
+        Rules::default(),
+        answer(Reply::Allow).0,
+    );
+    c1.web = Arc::clone(&shared_web);
+    assert_eq!(body(&get(&c1, json!({ "url": url })).await?), "secret");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    let rules = Rules::new(vec![
+        Rule::new("web_fetch", "localhost", Action::Allow)?,
+        Rule::new("web_fetch", "127.0.0.1", Action::Deny)?,
+    ]);
+    let (ask, log) = answer(Reply::Allow);
+    let mut c2 = ctx(Web::new(true, None), rules, ask);
+    c2.web = Arc::clone(&shared_web);
+    let res = get(&c2, json!({ "url": url })).await;
+    assert!(
+        matches!(&res, Err(Error::Denied(msg)) if msg.contains("127.0.0.1")),
+        "{res:?}"
+    );
+    assert!(subjects(&log).is_empty());
+    assert_eq!(hits.load(Ordering::SeqCst), 2, "served from cache check");
+
+    let rules_ask = Rules::new(vec![Rule::new("web_fetch", "localhost", Action::Allow)?]);
+    let (ask, log) = answer(Reply::Deny(None));
+    let mut c3 = ctx(Web::new(true, None), rules_ask, ask);
+    c3.web = Arc::clone(&shared_web);
+    assert!(matches!(
+        get(&c3, json!({ "url": url })).await,
+        Err(Error::Denied(_))
+    ));
+    assert_eq!(subjects(&log), ["127.0.0.1"]);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn exa_unparsed_text_is_not_returned_when_domain_filter_is_set() -> R {
+    let port = serve(|_| ok("text/event-stream", sse("Raw snippet from blocked.test"))).await?;
+    let (c, _) = search_ctx(Some(exa_at(port, None)));
+    let unfiltered = find(&c, json!({ "query": "q" })).await?;
+    assert_eq!(body(&unfiltered), "Raw snippet from blocked.test");
+    for args in [
+        json!({ "query": "q", "allowed_domains": ["docs.rs"] }),
+        json!({ "query": "q", "blocked_domains": ["blocked.test"] }),
+    ] {
+        let filtered = find(&c, args).await?;
+        assert_eq!(body(&filtered), "no results");
+    }
     Ok(())
 }

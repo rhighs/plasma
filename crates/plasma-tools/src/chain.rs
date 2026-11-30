@@ -133,7 +133,7 @@ impl<F: FnMut(&str) -> Option<Action>> Scan<F> {
         for text in std::iter::once(cmd).chain(tidy.as_deref()) {
             let win = self.win;
             split(text, false, win, |p| self.part(p, depth))?;
-            if text.contains(['\'', '"', '\\']) || (win && text.contains(['`', '^'])) {
+            if has_quotes(text, win) {
                 split(text, true, win, |p| self.part(p, depth))?;
             }
         }
@@ -142,14 +142,51 @@ impl<F: FnMut(&str) -> Option<Action>> Scan<F> {
 
     fn part(&mut self, part: &str, depth: usize) -> ControlFlow<()> {
         let mut rest = part.trim();
-        let (mut reach, mut shell, mut args, mut target) = (0, false, false, false);
+        let (mut reach, mut shell, mut args, mut target) = (0usize, false, false, false);
+        let (mut env, mut env_split, mut after_opt) = (false, false, false);
         let mut strips = 0;
         while !rest.is_empty() {
             let (word, tail) = split_word(rest, self.win);
             let name = name_of(word, self.win);
-            let alt = (name != word && !is_assign(word) && !name.contains(char::is_whitespace))
-                .then(|| format!("{name}{tail}"));
-            for cmd in std::iter::once(rest).chain(alt.as_deref()) {
+            let mut alts: [Option<String>; 3] = [None, None, None];
+            let mut n_alts = 0;
+            if !is_assign(word) && !name.contains(char::is_whitespace) {
+                if name != word {
+                    alts[n_alts] = Some(format!("{name}{tail}"));
+                    n_alts += 1;
+                }
+                if has_quotes(rest, self.win) {
+                    let dq_tail = dequote_words(tail, self.win);
+                    let push_alt = |alts: &mut [Option<String>; 3], n: &mut usize, cand: String| {
+                        if cand != rest
+                            && !alts[..*n]
+                                .iter()
+                                .any(|a| a.as_deref() == Some(cand.as_str()))
+                        {
+                            alts[*n] = Some(cand);
+                            *n += 1;
+                        }
+                    };
+                    let with_name = if dq_tail.is_empty() {
+                        name.to_string()
+                    } else {
+                        format!("{name} {dq_tail}")
+                    };
+                    push_alt(&mut alts, &mut n_alts, with_name);
+                    let dq_word = dequote(word, self.win);
+                    if dq_word != name && !dq_word.contains(char::is_whitespace) {
+                        let with_word = if dq_tail.is_empty() {
+                            dq_word
+                        } else {
+                            format!("{dq_word} {dq_tail}")
+                        };
+                        push_alt(&mut alts, &mut n_alts, with_word);
+                    }
+                }
+            }
+            for cmd in
+                std::iter::once(rest).chain(alts[..n_alts].iter().flatten().map(String::as_str))
+            {
                 self.hit(cmd)?;
                 if args {
                     self.hit(&format!("{cmd} "))?;
@@ -157,19 +194,40 @@ impl<F: FnMut(&str) -> Option<Action>> Scan<F> {
             }
             if target {
                 target = false;
+            } else if env_split {
+                env_split = false;
+                self.command(&dequote(word, self.win), depth + 1)?;
+                reach = reach.saturating_sub(1);
             } else if let Some(bare) = redirect(word) {
                 target = bare;
             } else if let Some((n, sh)) = wrapper(&name) {
-                (reach, shell, args) = (n, sh, name == "xargs");
+                (reach, shell, args, env, after_opt) =
+                    (n, sh, name == "xargs", name == "env", false);
             } else if !(is_assign(word) || KEYWORDS.contains(&&*name)) {
-                if reach == 0 {
+                if env && let Some(split_arg) = env_split_option(word, self.win) {
+                    match split_arg {
+                        EnvSplit::Next => env_split = true,
+                        EnvSplit::Inline(cmd) => self.command(&cmd, depth + 1)?,
+                    }
+                    after_opt = false;
+                } else if reach == 0 && !after_opt {
                     break;
-                }
-                reach -= 1;
-                if shell
-                    && (word.contains(['\'', '"', '\\']) || (self.win && word.contains(['`', '^'])))
-                {
-                    self.command(&dequote(word, self.win), depth + 1)?;
+                } else {
+                    if is_option(word, self.win) {
+                        let w = dequote(word, self.win);
+                        after_opt = !matches!(w.as_str(), "--" | "-i" | "-0" | "-v");
+                        if w == "--" {
+                            env = false;
+                        }
+                    } else if after_opt {
+                        after_opt = false;
+                    } else {
+                        reach -= 1;
+                        env = false;
+                    }
+                    if shell && has_quotes(word, self.win) {
+                        self.command(&dequote(word, self.win), depth + 1)?;
+                    }
                 }
             }
             strips += 1;
@@ -179,6 +237,60 @@ impl<F: FnMut(&str) -> Option<Action>> Scan<F> {
             rest = tail.trim_start();
         }
         Continue(())
+    }
+}
+
+fn has_quotes(s: &str, win: bool) -> bool {
+    s.contains(['\'', '"', '\\']) || (win && s.contains(['`', '^']))
+}
+
+fn dequote_words(mut s: &str, win: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut first = true;
+    s = s.trim_start();
+    while !s.is_empty() {
+        let (word, tail) = split_word(s, win);
+        if !first {
+            out.push(' ');
+        }
+        first = false;
+        out.push_str(&dequote(word, win));
+        s = tail.trim_start();
+    }
+    out
+}
+
+fn is_option(word: &str, win: bool) -> bool {
+    let w = dequote(word, win);
+    w.starts_with('-')
+        || (win && w.starts_with('/') && w.len() > 1 && !w[1..].contains(['/', '\\']))
+}
+
+enum EnvSplit {
+    Next,
+    Inline(String),
+}
+
+fn env_split_option(word: &str, win: bool) -> Option<EnvSplit> {
+    let w = dequote(word, win);
+    if w == "-S" || w == "--split-string" {
+        return Some(EnvSplit::Next);
+    }
+    if let Some(rest) = w.strip_prefix("--split-string=") {
+        return Some(EnvSplit::Inline(rest.to_owned()));
+    }
+    let flags = w.strip_prefix('-')?;
+    if flags.starts_with('-') {
+        return None;
+    }
+    let (before, after) = flags.split_once('S')?;
+    if !before.bytes().all(|b| matches!(b, b'i' | b'0' | b'v')) {
+        return None;
+    }
+    if after.is_empty() {
+        Some(EnvSplit::Next)
+    } else {
+        Some(EnvSplit::Inline(after.to_owned()))
     }
 }
 
@@ -268,7 +380,7 @@ fn split(
                     false
                 }
                 '&' => !(matches!(was, '>' | '<') || it.peek().is_some_and(|&(_, n)| n == '>')),
-                ';' | '|' | '\n' | '(' | ')' | '`' => true,
+                ';' | '|' | '\n' | '\r' | '(' | ')' | '`' => true,
                 _ => false,
             },
         };
@@ -454,5 +566,72 @@ mod tests {
     fn a_backslash_does_not_escape_a_quote_on_windows() {
         assert!(pushes(r#"dir "C:\x\" & git push"#, true));
         assert!(pushes(r"cd C:\x\ && git push", true));
+    }
+
+    #[test]
+    fn carriage_return_splits_commands() {
+        assert!(pushes("echo hi\rgit push", false));
+        assert!(pushes("echo hi\rgit push", true));
+    }
+
+    #[test]
+    fn quoted_arguments_and_env_split_string_are_scanned() {
+        for cmd in [
+            "git 'push'",
+            "git \"push\" origin",
+            r"git p\ush",
+            "/usr/bin/git 'push'",
+            "'git' \"push\"",
+            "sudo -u root git 'push'",
+            "env -S 'git push'",
+            "env -S 'FOO=1 git push'",
+            "env -S \"sh -c 'git push'\"",
+            "env --split-string 'git push'",
+            "env --split-string='FOO=1 git push'",
+            "env -iS 'git push'",
+            "env -S'git push'",
+            "env -S FOO='1 git push'",
+        ] {
+            assert!(pushes(cmd, false), "{cmd}");
+        }
+        assert!(pushes("git p^ush", true));
+        assert!(pushes("git p`ush", true));
+        assert!(pushes(r#"GIT.EXE "push""#, true));
+        assert!(!pushes("env -S 'echo hi'", false));
+        assert!(!pushes("env -i echo -S 'git push'", false));
+    }
+
+    #[test]
+    fn many_wrapper_options_do_not_bypass_scan() {
+        for cmd in [
+            "bash -e -u -x -v -f -h -m -B -c 'git push'",
+            "bash -o a -o b -o c -o d -o e -o f -o g -o h -o i -c 'git push'",
+            "sudo -E -H -n -P -S -i -k -K -v git push",
+            "sudo -u a -u b -u c -u d -u e -u f -u g -u h -u i git push",
+            "env -u A -u B -u C -u D -u E -u F -u G -u H -u I git push",
+            "env -i -u A -u B -u C -u D -u E -u F -u G -u H -S 'git push'",
+        ] {
+            assert!(pushes(cmd, false), "{cmd}");
+        }
+        assert!(pushes(
+            r#"cmd /d /q /s /a /u /v:on /e:on /f:on /c "git push""#,
+            true
+        ));
+        let many_opts = format!("sudo {}git push", "-E ".repeat(70));
+        let guard_hit = strictest(
+            &many_opts,
+            false,
+            |s| s.starts_with("git push").then_some(Action::Deny),
+            Some(Action::Deny),
+        );
+        assert_eq!(guard_hit, Some(Action::Deny));
+        let harmless = "timeout 5 echo 1 2 3 4 5 6 7 8 9 10";
+        let harmless_hit = strictest(
+            harmless,
+            false,
+            |s| s.starts_with("git push").then_some(Action::Deny),
+            Some(Action::Deny),
+        );
+        assert_eq!(harmless_hit, None);
     }
 }

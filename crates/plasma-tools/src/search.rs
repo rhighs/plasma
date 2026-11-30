@@ -1,4 +1,6 @@
+use std::collections::BinaryHeap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -30,6 +32,51 @@ fn timed_out(out: &mut Output, at: &str) {
     }
 }
 
+#[derive(Eq, PartialEq)]
+struct GlobHit {
+    mtime: Option<SystemTime>,
+    path: String,
+}
+
+impl Ord for GlobHit {
+    /// Ordered so the oldest mtime (or lexicographically largest path on a tie)
+    /// sits at the top of a max-heap and is evicted first.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .mtime
+            .cmp(&self.mtime)
+            .then_with(|| self.path.cmp(&other.path))
+    }
+}
+
+impl PartialOrd for GlobHit {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Default)]
+struct GlobState {
+    hits: BinaryHeap<GlobHit>,
+    more: bool,
+    at: String,
+}
+
+impl GlobState {
+    fn record(&mut self, hit: GlobHit) {
+        if self.hits.len() < MAX_HITS {
+            self.hits.push(hit);
+        } else {
+            self.more = true;
+            if let Some(mut worst) = self.hits.peek_mut()
+                && hit < *worst
+            {
+                *worst = hit;
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct GlobArgs {
     pattern: String,
@@ -52,34 +99,40 @@ async fn glob_within(
     let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
     let (dir, subject) = (t.path, t.subject);
     log::debug!("glob walk root {}", dir.display());
-    let found = Arc::new(Mutex::new((Vec::new(), String::new())));
-    let stuck = bounded(&ctx.cancel, wait, found.clone(), move |found| {
+    let found = Arc::new(Mutex::new(GlobState::default()));
+    let stuck = bounded(&ctx.cancel, wait, found.clone(), move |found, stop| {
         for entry in walk(&dir, home.as_deref()) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
+            if stop.load(Ordering::Acquire) {
+                return Ok(());
+            }
             let Ok(entry) = entry else { continue };
             let rel = entry.path().strip_prefix(&dir).unwrap_or(entry.path());
             let shown = show(&subject, rel);
-            lock(found).1.clone_from(&shown);
+            lock(found).at.clone_from(&shown);
             if !entry.file_type().is_some_and(|f| f.is_file()) {
                 continue;
             }
             if matcher.is_match(rel) && !denied(&rules, &shown) {
                 let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
-                lock(found).0.push((mtime, shown));
+                lock(found).record(GlobHit { mtime, path: shown });
             }
         }
         Ok(())
     })
     .await?;
-    let (mut hits, at): (Vec<(Option<SystemTime>, String)>, String) =
-        std::mem::take(&mut *lock(&found));
-    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let lines: Vec<String> = hits.iter().take(MAX_HITS).map(|h| h.1.clone()).collect();
-    let mut out = listing(lines, hits.len() > MAX_HITS, "no files match");
+    let state = std::mem::take(&mut *lock(&found));
+    let lines: Vec<String> = state
+        .hits
+        .into_sorted_vec()
+        .into_iter()
+        .map(|h| h.path)
+        .collect();
+    let mut out = listing(lines, state.more, "no files match");
     if stuck {
-        timed_out(&mut out, &at);
+        timed_out(&mut out, &state.at);
     }
     Ok(out)
 }
@@ -257,11 +310,18 @@ fn denied(rules: &Rules, subject: &str) -> bool {
 }
 
 fn show(subject: &str, rel: &Path) -> String {
-    match (subject, rel.as_os_str().is_empty()) {
-        (_, true) => subject.to_string(),
-        (".", false) => rel.display().to_string(),
-        _ => PathBuf::from(subject).join(rel).display().to_string(),
-    }
+    normalize_slashes(
+        match (subject, rel.as_os_str().is_empty()) {
+            (_, true) => subject.to_string(),
+            (".", false) => rel.display().to_string(),
+            _ => PathBuf::from(subject).join(rel).display().to_string(),
+        },
+        cfg!(windows),
+    )
+}
+
+fn normalize_slashes(s: String, windows: bool) -> String {
+    if windows { s.replace('\\', "/") } else { s }
 }
 
 fn listing(mut lines: Vec<String>, more: bool, empty: &str) -> Output {
@@ -291,18 +351,29 @@ fn spawn(f: impl FnOnce() + Send + 'static) -> Result<(), Error> {
         .map_err(|err| Error::Failed(err.to_string()))
 }
 
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 /// Runs `work` on a thread of its own, which a stuck `open()` can hold
-/// forever: after the deadline the thread is left behind and `state` holds
-/// what it had found. True when the deadline passed.
+/// forever: after the deadline `stop` is raised so a non-blocked walk exits
+/// right away, while `state` holds what it had found. True when the deadline
+/// passed.
 async fn bounded<S: Send + 'static>(
     cancel: &tokio_util::sync::CancellationToken,
     wait: Duration,
     state: Arc<Mutex<S>>,
-    work: impl FnOnce(&Mutex<S>) -> Result<(), Error> + Send + 'static,
+    work: impl FnOnce(&Mutex<S>, &AtomicBool) -> Result<(), Error> + Send + 'static,
 ) -> Result<bool, Error> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let _guard = StopOnDrop(Arc::clone(&stop));
     let (tx, rx) = tokio::sync::oneshot::channel();
     spawn(move || {
-        let _ = tx.send(work(&state));
+        let _ = tx.send(work(&state, &stop));
     })?;
     tokio::select! {
         () = cancel.cancelled() => Err(Error::Cancelled),
@@ -447,6 +518,109 @@ mod tests {
         )
         .await?;
         assert!(grepped.text.contains("file"), "{}", grepped.text);
+        Ok(())
+    }
+
+    #[test]
+    fn windows_show_normalizes_backslashes_for_exact_read_rules() -> R {
+        let shown = normalize_slashes(r"keys\secret.txt".into(), true);
+        assert_eq!(shown, "keys/secret.txt");
+        let rules = Rules::new(vec![crate::Rule::exact(
+            "read",
+            "keys/secret.txt",
+            Action::Deny,
+        )?]);
+        assert!(denied(&rules, &shown));
+        assert!(!denied(&rules, r"keys\secret.txt"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bounded_sets_stop_flag_on_timeout_and_drop() -> R {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let state = Arc::new(Mutex::new(0usize));
+        let stopped = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&stopped);
+        let timed_out = bounded(&cancel, Duration::from_millis(50), state, move |_, stop| {
+            while !stop.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            seen.store(true, Ordering::Release);
+            Ok(())
+        })
+        .await?;
+        assert!(timed_out);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !stopped.load(Ordering::Acquire) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            stopped.load(Ordering::Acquire),
+            "worker did not stop after timeout"
+        );
+
+        let dropped_flag = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&dropped_flag);
+        let state = Arc::new(Mutex::new(0usize));
+        let _ = tokio::time::timeout(
+            Duration::from_millis(30),
+            bounded(&cancel, Duration::from_secs(10), state, move |_, stop| {
+                while !stop.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                seen.store(true, Ordering::Release);
+                Ok(())
+            }),
+        )
+        .await;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !dropped_flag.load(Ordering::Acquire) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            dropped_flag.load(Ordering::Acquire),
+            "worker did not stop after drop"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn glob_keeps_only_top_max_hits_bounded_in_memory() -> R {
+        let mut state = GlobState::default();
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        for i in 0..250u64 {
+            state.record(GlobHit {
+                mtime: Some(base + Duration::from_secs(i)),
+                path: format!("f{i:03}.txt"),
+            });
+            assert!(state.hits.len() <= MAX_HITS);
+        }
+        assert!(state.more);
+        let sorted: Vec<String> = state
+            .hits
+            .into_sorted_vec()
+            .into_iter()
+            .map(|h| h.path)
+            .collect();
+        assert_eq!(sorted.len(), MAX_HITS);
+        assert_eq!(sorted.first().map(String::as_str), Some("f249.txt"));
+        assert_eq!(sorted.last().map(String::as_str), Some("f150.txt"));
+
+        let dir = tempfile::tempdir()?;
+        for i in 0..(MAX_HITS + 25) {
+            std::fs::write(dir.path().join(format!("file_{i:03}.txt")), "x")?;
+        }
+        let ctx = home_ctx(dir.path());
+        let out = glob_within(
+            serde_json::from_value(json!({ "pattern": "*.txt" }))?,
+            &ctx,
+            Duration::from_secs(10),
+            None,
+        )
+        .await?;
+        assert_eq!(out.metadata["truncated"], true);
+        assert!(out.text.contains(&format!("(stopped at {MAX_HITS};")));
+        assert_eq!(out.text.lines().count(), MAX_HITS + 1);
         Ok(())
     }
 }
