@@ -26,7 +26,7 @@ use plasma_protocol::{
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage,
     ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionMode,
     PermissionReply, PermissionRequest, RetryResponse, SessionInfo, SessionPage, SkillInfo,
-    SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -265,17 +265,6 @@ impl Backend for Local {
                     default: None,
                 },
             })
-        })
-    }
-
-    fn reload_location(&self) -> BoxFuture<'_, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            let d = self.0.opts.dir.clone();
-            for c in self.0.k.providers() {
-                plasma_provider::forget(&self.0.k.discovery_dir(), &c);
-            }
-            mcp::reload(&self.0, &d).await?;
-            Ok(())
         })
     }
 
@@ -874,13 +863,6 @@ impl Backend for Local {
             .await;
             decode(json!({ "location": { "directory": d }, "data": data }))
         })
-    }
-
-    fn vcs_status<'a>(
-        &'a self,
-        location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<VcsFileStatus>>> {
-        Box::pin(async move { decode(Value::Array(vcs_status(&dir_of(&self.0, location)).await)) })
     }
 
     fn update_session<'a>(

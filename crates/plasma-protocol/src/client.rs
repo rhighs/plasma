@@ -8,7 +8,7 @@ use crate::types::{
     LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
     McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
     OAuthAttempt, PermissionMode, PermissionReply, PermissionRequest, RetryResponse, SessionInfo,
-    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -53,9 +53,6 @@ pub trait Backend: Send + Sync {
     }
     fn vcs<'a>(&'a self, _location: Option<&'a LocationQuery>) -> BoxFuture<'a, Result<VcsInfo>> {
         unimplemented("vcs")
-    }
-    fn reload_location(&self) -> BoxFuture<'_, Result<()>> {
-        unimplemented("reload_location")
     }
     fn sessions<'a>(&'a self, _query: &'a SessionListQuery) -> BoxFuture<'a, Result<SessionPage>> {
         unimplemented("sessions")
@@ -260,12 +257,6 @@ pub trait Backend: Send + Sync {
         _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, Result<LocationList<FileEntry>>> {
         unimplemented("find_files")
-    }
-    fn vcs_status<'a>(
-        &'a self,
-        _location: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<VcsFileStatus>>> {
-        unimplemented("vcs_status")
     }
     fn update_session<'a>(
         &'a self,

@@ -1638,7 +1638,6 @@ dependencies = [
 name = "plasma-tui"
 version = "0.2.0"
 dependencies = [
- "base64 0.23.1",
  "plasma-kernel",
  "plasma-protocol",
  "plasma-provider",

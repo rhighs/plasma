@@ -9,7 +9,7 @@ use plasma_protocol::{
     McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
     ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionMode, PermissionReply,
     PermissionRequest, Result, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, VcsFileStatus, VcsInfo,
+    SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -149,9 +149,6 @@ impl Backend for RecordingBackend {
     }
     fn vcs<'a>(&'a self, l: Option<&'a LocationQuery>) -> BoxFuture<'a, Result<VcsInfo>> {
         self.record("vcs.get", &[], loc_q(l), Value::Null)
-    }
-    fn reload_location(&self) -> BoxFuture<'_, Result<()>> {
-        self.record_unit("location.reload", &[], vec![], Value::Null)
     }
     fn sessions<'a>(&'a self, q: &'a SessionListQuery) -> BoxFuture<'a, Result<SessionPage>> {
         let mut query = Vec::new();
@@ -389,12 +386,6 @@ impl Backend for RecordingBackend {
         query.push(("query", q.to_owned()));
         query.push(("limit", limit.to_string()));
         self.record_page("fs.find", &[], query, Value::Null)
-    }
-    fn vcs_status<'a>(
-        &'a self,
-        l: Option<&'a LocationQuery>,
-    ) -> BoxFuture<'a, Result<Vec<VcsFileStatus>>> {
-        self.record("vcs.status", &[], loc_q(l), Value::Null)
     }
     fn update_session<'a>(
         &'a self,

@@ -295,13 +295,26 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                     .filter(|agent| agent.current)
                     .collect::<Vec<_>>()[0];
                 assert!(
-                    lines.iter().any(|line| line.spans.iter().any(|span| {
-                        span.content == current.name
-                            && span.style
-                                == theme
-                                    .style(plasma_tui::theme::TextRole::Prompt)
-                                    .add_modifier(ratatui::style::Modifier::BOLD)
-                    })),
+                    lines.iter().any(|line| {
+                        let rendered = text(line);
+                        rendered.contains(&format!("{} ", theme.arrow()))
+                            && rendered.contains(&current.name)
+                            && if current.status == plasma_protocol::TaskStatus::Running {
+                                line.spans.iter().any(|span| {
+                                    span.style
+                                        .add_modifier
+                                        .contains(ratatui::style::Modifier::BOLD)
+                                })
+                            } else {
+                                line.spans.iter().any(|span| {
+                                    span.content == current.name
+                                        && span.style
+                                            == theme
+                                                .style(plasma_tui::theme::TextRole::Prompt)
+                                                .add_modifier(ratatui::style::Modifier::BOLD)
+                                })
+                            }
+                    }),
                     "{lines:?}"
                 );
                 assert!(lines.iter().all(|line| !text(line).contains("(current)")));
