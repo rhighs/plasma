@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_client_protocol_schema::v2::{
@@ -170,6 +170,74 @@ struct AcpHarness {
 }
 
 impl AcpHarness {
+    async fn start_with_dirs(
+        data_path: &Path,
+        work: tempfile::TempDir,
+        scripts: Vec<Script>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let url = start_replay(scripts).await?;
+        let mut cfg = Config::new(vec![test_provider(url)], data_path.join("creds"));
+        cfg.model = Some("replay/test-1".into());
+        cfg.effort = Effort::MEDIUM;
+        cfg.activity = false;
+        cfg.discover = false;
+        let kernel = Kernel::open(data_path, cfg)?;
+
+        let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+        let (server_r, server_w) = tokio::io::split(server_io);
+        let (client_r, client_w) = tokio::io::split(client_io);
+
+        let cancel = CancellationToken::new();
+        let server_task = tokio::spawn(plasma_acp::serve_io(
+            kernel.clone(),
+            "0.2.0-test".into(),
+            Vec::new(),
+            server_r,
+            server_w,
+            cancel.clone(),
+        ));
+
+        Ok(Self {
+            _data: tempfile::tempdir()?,
+            work,
+            kernel,
+            cancel,
+            server_task,
+            tx: client_w,
+            rx: BufReader::new(client_r),
+        })
+    }
+
+    async fn drain_all_until_idle(
+        &mut self,
+        session_id: &str,
+    ) -> Result<(Vec<UpdateSessionNotification>, StopReason), Box<dyn std::error::Error>> {
+        let mut collected = Vec::new();
+        loop {
+            let msg = self.recv_raw().await?;
+            assert_eq!(
+                msg.get("method").and_then(Value::as_str),
+                Some("session/update"),
+                "expected session/update notification, got {msg}"
+            );
+            let notif: UpdateSessionNotification = serde_json::from_value(msg["params"].clone())?;
+            let done_reason = if notif.session_id.0.as_ref() == session_id {
+                match &notif.update {
+                    SessionUpdate::StateUpdate(StateUpdate::Idle(idle)) => {
+                        Some(idle.stop_reason.clone().unwrap_or(StopReason::EndTurn))
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            collected.push(notif);
+            if let Some(reason) = done_reason {
+                return Ok((collected, reason));
+            }
+        }
+    }
+
     async fn start(scripts: Vec<Script>) -> Result<Self, Box<dyn std::error::Error>> {
         let data = tempfile::tempdir()?;
         let work = tempfile::tempdir()?;
@@ -767,6 +835,265 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
         .await?;
     assert_eq!(missing_resp["error"]["code"], -32002);
     assert_eq!(missing_resp["error"]["data"]["sessionId"], sid);
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn resumed_session_across_server_restart_accepts_keyless_prompts() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let work1 = tempfile::tempdir()?;
+    let work_path = std::fs::canonicalize(work1.path())?;
+    let cwd = work_path.to_string_lossy().into_owned();
+
+    // First server launch: create session and send a keyless prompt.
+    let sid = {
+        let mut h =
+            AcpHarness::start_with_dirs(data.path(), work1, vec![script_text("First reply")])
+                .await?;
+        h.init_v2(1).await?;
+        let (new_resp, _) = h.call(2, "session/new", json!({ "cwd": cwd })).await?;
+        let sid = new_resp["result"]["sessionId"]
+            .as_str()
+            .ok_or("missing sessionId")?
+            .to_owned();
+        let (_, _) = h
+            .call(
+                3,
+                "session/prompt",
+                json!({
+                    "sessionId": sid,
+                    "prompt": [{ "type": "text", "text": "first prompt" }]
+                }),
+            )
+            .await?;
+        let (_, stop) = h.drain_all_until_idle(&sid).await?;
+        assert_eq!(stop, StopReason::EndTurn);
+        h.shutdown().await;
+        sid
+    };
+
+    // Second server launch on the same store: resume and send another keyless prompt.
+    let work2 = tempfile::tempdir()?;
+    std::fs::create_dir_all(&work_path)?;
+    let mut h = AcpHarness::start_with_dirs(
+        data.path(),
+        work2,
+        vec![script_text("Second reply after restart")],
+    )
+    .await?;
+    h.init_v2(1).await?;
+    let (res_resp, _) = h
+        .call(
+            2,
+            "session/resume",
+            json!({
+                "sessionId": sid,
+                "cwd": cwd,
+                "replayFrom": { "type": "start" }
+            }),
+        )
+        .await?;
+    assert!(res_resp.get("error").is_none(), "resume failed: {res_resp}");
+
+    let (_, mut upds) = h
+        .call(
+            3,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "prompt": [{ "type": "text", "text": "second prompt" }]
+            }),
+        )
+        .await?;
+    let (more, stop) = h.drain_all_until_idle(&sid).await?;
+    upds.extend(more);
+    assert_eq!(stop, StopReason::EndTurn);
+    let streamed: String = upds
+        .iter()
+        .filter_map(|n| match &n.update {
+            SessionUpdate::AgentMessageChunk(c) => match &c.content {
+                ContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert!(
+        streamed.contains("Second reply after restart"),
+        "resumed keyless prompt was dropped: {streamed:?}"
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_clears_queued_prompts() -> TestResult {
+    let mut h = AcpHarness::start(vec![
+        script_hang("Working..."),
+        script_text("SHOULD NOT RUN"),
+    ])
+    .await?;
+    h.init_v2(1).await?;
+    let cwd = h.cwd();
+    let (new_resp, _) = h.call(2, "session/new", json!({ "cwd": cwd })).await?;
+    let sid = new_resp["result"]["sessionId"]
+        .as_str()
+        .ok_or("missing sessionId")?
+        .to_owned();
+
+    // Start first hanging turn, wait for chunk so turn is active, then queue second prompt.
+    let (_, mut upds) = h
+        .call(
+            3,
+            "session/prompt",
+            json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": "first" }] }),
+        )
+        .await?;
+    loop {
+        if upds
+            .iter()
+            .any(|n| matches!(n.update, SessionUpdate::AgentMessageChunk(_)))
+        {
+            break;
+        }
+        let msg = h.recv_raw().await?;
+        if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+            let notif: UpdateSessionNotification = serde_json::from_value(msg["params"].clone())?;
+            upds.push(notif);
+        }
+    }
+    let (_, more) = h
+        .call(
+            4,
+            "session/prompt",
+            json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": "queued second" }] }),
+        )
+        .await?;
+    upds.extend(more);
+
+    // Cancel session: must abort active turn AND drop queued second prompt.
+    h.send_raw(&json!({
+        "jsonrpc": "2.0",
+        "method": "session/cancel",
+        "params": { "sessionId": sid }
+    }))
+    .await?;
+
+    let (_, stop) = h.drain_all_until_idle(&sid).await?;
+    assert_eq!(stop, StopReason::Cancelled);
+
+    // Give the kernel a brief window to prove the queued prompt never starts.
+    let mut line = String::new();
+    let mut extra = Vec::new();
+    while let Ok(Ok(n)) =
+        tokio::time::timeout(Duration::from_millis(250), h.rx.read_line(&mut line)).await
+    {
+        if n == 0 {
+            break;
+        }
+        if let Ok(msg) = serde_json::from_str::<Value>(&line)
+            && msg.get("method").and_then(Value::as_str) == Some("session/update")
+            && let Ok(notif) = serde_json::from_value::<UpdateSessionNotification>(msg["params"].clone())
+        {
+            extra.push(notif);
+        }
+        line.clear();
+    }
+    assert!(
+        !extra.iter().any(|n| matches!(
+            &n.update,
+            SessionUpdate::AgentMessageChunk(_) | SessionUpdate::StateUpdate(StateUpdate::Running(_))
+        )),
+        "queued prompt started after session/cancel: {extra:?}"
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn subagent_child_streams_updates_and_attaches_session_ref() -> TestResult {
+    let parent_call = script_tool(
+        "call_sub",
+        "agent",
+        json!({
+            "description": "Check greeting",
+            "prompt": "Reply with hello from child"
+        }),
+    );
+    let child_reply = script_text("Hello from child subagent!");
+    let parent_done = script_text("Parent finished.");
+
+    let mut h = AcpHarness::start(vec![parent_call, child_reply, parent_done]).await?;
+    h.init_v2(1).await?;
+    let cwd = h.cwd();
+    let (new_resp, _) = h.call(2, "session/new", json!({ "cwd": cwd })).await?;
+    let sid = new_resp["result"]["sessionId"]
+        .as_str()
+        .ok_or("missing sessionId")?
+        .to_owned();
+
+    let (_, mut upds) = h
+        .call(
+            3,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "prompt": [{ "type": "text", "text": "delegate to subagent" }]
+            }),
+        )
+        .await?;
+    let (more, stop) = h.drain_all_until_idle(&sid).await?;
+    upds.extend(more);
+    assert_eq!(stop, StopReason::EndTurn);
+
+    // Parent must announce SubagentUpdate and attach ToolCallContent::Session.
+    let child_sid = upds
+        .iter()
+        .find_map(|n| match &n.update {
+            SessionUpdate::SubagentUpdate(s) if n.session_id.0.as_ref() == sid => {
+                Some(s.session_id.0.to_string())
+            }
+            _ => None,
+        })
+        .ok_or("expected SubagentUpdate on parent")?;
+
+    assert!(
+        upds.iter().any(|n| matches!(
+            &n.update,
+            SessionUpdate::ToolCallUpdate(tc)
+                if tc.tool_call_id.0.as_ref() == "call_sub"
+                    && tc.content.value().is_some_and(|cs| cs.iter().any(|c| matches!(
+                        c,
+                        ToolCallContent::Session(sr) if sr.session_id.0.as_ref() == child_sid
+                    )))
+        )),
+        "expected ToolCallContent::Session referencing {child_sid}"
+    );
+
+    // Child session itself must have streamed its own text chunks on `child_sid`.
+    let child_text: String = upds
+        .iter()
+        .filter(|n| n.session_id.0.as_ref() == child_sid)
+        .filter_map(|n| match &n.update {
+            SessionUpdate::AgentMessageChunk(c) => match &c.content {
+                ContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            },
+            SessionUpdate::AgentMessage(m) => m.content.value().and_then(|cs| {
+                cs.iter().find_map(|c| match c {
+                    ContentBlock::Text(t) => Some(t.text.as_str()),
+                    _ => None,
+                })
+            }),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        child_text.contains("Hello from child subagent!"),
+        "expected child session updates on {child_sid}, got {child_text:?}"
+    );
 
     h.shutdown().await;
     Ok(())

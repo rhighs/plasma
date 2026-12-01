@@ -12,6 +12,7 @@ mod translate;
 
 use std::sync::Arc;
 
+use agent_client_protocol_schema::v2::Error;
 use plasma_kernel::Kernel;
 use plasma_mcp::ServerCfg as McpServerCfg;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
@@ -19,8 +20,11 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::bridge::SessionRegistry;
-use crate::rpc::Wire;
+use crate::rpc::{Inbound, Wire};
 use crate::server::Server;
+
+/// Maximum NDJSON line length accepted from an ACP v2 client (32 MiB).
+const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Serves ACP v2 over standard input and standard output until EOF or `cancel`.
 pub async fn serve(
@@ -61,23 +65,28 @@ where
     ));
 
     let mut srv = Server::new(kernel, version, base_mcp, registry, wire);
-    let mut lines = BufReader::new(reader).lines();
+    let mut reader = BufReader::new(reader);
 
     let result = loop {
         let next = tokio::select! {
             () = cancel.cancelled() => break Ok(()),
-            line = lines.next_line() => line,
+            line = read_bounded_line(&mut reader, MAX_LINE_BYTES) => line,
         };
-        let line = match next {
-            Ok(Some(l)) => l,
-            Ok(None) => break Ok(()),
+        let msg = match next {
+            Ok(LineRead::Eof) => break Ok(()),
+            Ok(LineRead::TooLong) => Inbound::Error {
+                id: None,
+                error: Error::invalid_request().data("ACP JSON-RPC message exceeds 32 MiB limit"),
+            },
+            Ok(LineRead::Line(line)) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                rpc::parse_line(trimmed)
+            }
             Err(e) => break Err(format!("ACP read error: {e}")),
         };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let msg = rpc::parse_line(trimmed);
         if let Err(e) = srv.handle(msg).await {
             if e.kind() == std::io::ErrorKind::BrokenPipe {
                 break Ok(());
@@ -89,4 +98,53 @@ where
     bridge_cancel.cancel();
     let _ = bridge_handle.await;
     result
+}
+
+enum LineRead {
+    Eof,
+    TooLong,
+    Line(String),
+}
+
+async fn read_bounded_line<R: AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+    max_bytes: usize,
+) -> std::io::Result<LineRead> {
+    let mut buf = Vec::new();
+    let mut too_long = false;
+    loop {
+        let avail = reader.fill_buf().await?;
+        if avail.is_empty() {
+            if buf.is_empty() && !too_long {
+                return Ok(LineRead::Eof);
+            }
+            break;
+        }
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            if !too_long && buf.len().saturating_add(pos) <= max_bytes {
+                buf.extend_from_slice(&avail[..pos]);
+            } else {
+                too_long = true;
+            }
+            reader.consume(pos + 1);
+            break;
+        }
+        let len = avail.len();
+        if !too_long && buf.len().saturating_add(len) <= max_bytes {
+            buf.extend_from_slice(avail);
+        } else {
+            too_long = true;
+            buf.clear();
+        }
+        reader.consume(len);
+    }
+    if too_long {
+        return Ok(LineRead::TooLong);
+    }
+    if buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+    String::from_utf8(buf)
+        .map(LineRead::Line)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }

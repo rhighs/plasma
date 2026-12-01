@@ -1727,7 +1727,7 @@ name = "plasma-acp"
 version = "0.2.0"
 dependencies = [
  "agent-client-protocol-schema",
- "base64 0.22.1",
+ "base64 0.23.1",
  "log",
  "plasma-kernel",
  "plasma-mcp",

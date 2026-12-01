@@ -2,19 +2,21 @@
 
 use std::path::{Path, PathBuf};
 
+use agent_client_protocol_schema::MaybeUndefined;
 use agent_client_protocol_schema::v2::{
     AgentMessage, AgentThought, CompactionStatus, CompactionUpdate, ContentBlock, Diff, DiffChange,
-    DiffFileType, EmbeddedResourceResource, Error, PlanEntry, PlanEntryPriority, PlanEntryStatus,
-    PlanUpdate, PlanUpdateContent, SessionUpdate, Terminal, TerminalExitStatus, TerminalOutput,
-    TerminalUpdate, ToolCallContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolKind,
-    UserMessage,
+    DiffFileType, EmbeddedResource, EmbeddedResourceResource, Error, PlanEntry, PlanEntryPriority,
+    PlanEntryStatus, PlanUpdate, PlanUpdateContent, SessionUpdate, Terminal, TerminalExitStatus,
+    TerminalOutput, TerminalUpdate, TextResourceContents, ToolCallContent, ToolCallLocation,
+    ToolCallStatus, ToolCallUpdate, ToolKind, UserMessage,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use plasma_kernel::Attachment;
 use plasma_kernel::todo::{TodoItem, TodoStatus};
+use plasma_kernel::{Attachment, Task};
 use plasma_store::Message;
 use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
 use url::Url;
 
 /// Maximum bytes read when resolving a local `file://` `resource_link` attachment.
@@ -49,7 +51,7 @@ pub(crate) fn format_rfc3339_ms(ms: i64) -> String {
 ///
 /// Rejects unadvertised content block types (`image`, `audio`, `other`) with `-32602`
 /// per the ACP v2 specification.
-pub(crate) fn prompt_to_plasma(
+pub(crate) async fn prompt_to_plasma(
     blocks: &[ContentBlock],
 ) -> Result<(String, Vec<Attachment>), Error> {
     if blocks.is_empty() {
@@ -87,9 +89,7 @@ pub(crate) fn prompt_to_plasma(
             },
             ContentBlock::ResourceLink(link) => {
                 if let Some(local_path) = file_uri_path(&link.uri)
-                    && let Ok(bytes) = std::fs::read(&local_path)
-                    && bytes.len() <= RESOURCE_LINK_MAX_BYTES
-                    && let Ok(content) = String::from_utf8(bytes)
+                    && let Some(content) = read_bounded_utf8(&local_path).await
                 {
                     files.push(Attachment {
                         path: local_path.to_string_lossy().into_owned(),
@@ -116,11 +116,31 @@ pub(crate) fn prompt_to_plasma(
         }
     }
 
-    if text.trim().is_empty() && !files.is_empty() {
+    if text.trim().is_empty() {
+        if files.is_empty() {
+            return Err(Error::invalid_params().data("prompt text must not be empty"));
+        }
         text.push_str("Please inspect the attached files.");
     }
 
     Ok((text, files))
+}
+
+async fn read_bounded_utf8(path: &Path) -> Option<String> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if !meta.is_file() || meta.len() > RESOURCE_LINK_MAX_BYTES as u64 {
+        return None;
+    }
+    let file = tokio::fs::File::open(path).await.ok()?;
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take((RESOURCE_LINK_MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .ok()?;
+    if bytes.len() > RESOURCE_LINK_MAX_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 fn file_uri_path(uri: &str) -> Option<PathBuf> {
@@ -153,6 +173,15 @@ pub(crate) fn tool_kind(name: &str) -> ToolKind {
 /// Returns true when the Plasma tool executes a shell command and maps to an ACP terminal.
 pub(crate) fn is_shell_tool(name: &str) -> bool {
     matches!(name, "shell" | "bash")
+}
+
+/// Returns true when a shell tool call actually executes a command (as opposed to `shell(wait: N)`).
+pub(crate) fn is_shell_command_tool(name: &str, input: &Value) -> bool {
+    is_shell_tool(name)
+        && input
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|c| !c.trim().is_empty())
 }
 
 /// Stable ACP v2 terminal identifier for a shell tool call.
@@ -347,6 +376,12 @@ fn git_quote_path(path: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                let mut buf = [0u8; 4];
+                for b in c.encode_utf8(&mut buf).as_bytes() {
+                    out.push_str(&format!("\\{b:03o}"));
+                }
+            }
             c => out.push(c),
         }
     }
@@ -380,6 +415,34 @@ pub(crate) fn terminal_exit_status(data: &Value) -> TerminalExitStatus {
     status
 }
 
+/// Parses a background shell `Task`'s exit code or terminating signal.
+pub(crate) fn parse_bg_shell_exit(task: &Task) -> TerminalExitStatus {
+    if task.status == "completed" {
+        return TerminalExitStatus::new().exit_code(0);
+    }
+    if task.status == "cancelled" {
+        return TerminalExitStatus::new().signal("SIGTERM");
+    }
+    if let Some(err) = task.error.as_deref() {
+        if let Some(rest) = err
+            .split_once("exit code ")
+            .or_else(|| err.split_once("Exit code: "))
+            .map(|(_, r)| r)
+            && let Some(tok) = rest.split(|c: char| !c.is_ascii_digit() && c != '-').next()
+            && let Ok(code) = tok.parse::<i64>()
+        {
+            return TerminalExitStatus::new().exit_code(code);
+        }
+        if let Some((_, rest)) = err.split_once("killed by ")
+            && let Some(sig) = rest.split_whitespace().next()
+            && !sig.is_empty()
+        {
+            return TerminalExitStatus::new().signal(sig.trim_end_matches(['.', ',', ')']));
+        }
+    }
+    TerminalExitStatus::new().exit_code(1)
+}
+
 /// Translates Plasma `TodoItem`s into an ACP v2 `PlanUpdate`.
 pub(crate) fn todos_to_plan(items: &[TodoItem]) -> PlanUpdate {
     let entries = items
@@ -410,7 +473,7 @@ pub(crate) fn tool_final_content(
     cwd: &Path,
 ) -> Vec<ToolCallContent> {
     let mut content = Vec::new();
-    if is_shell_tool(name) {
+    if is_shell_command_tool(name, input) {
         content.push(ToolCallContent::Terminal(Terminal::new(
             terminal_id_for_call(call_id),
         )));
@@ -437,18 +500,112 @@ pub(crate) fn tool_final_content(
     content
 }
 
+/// Builds the ACP v2 terminal + tool call updates for a terminal (`completed`/`failed`/`cancelled`)
+/// tool part. Shared between live event bridging and `session/resume` replay.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared translation helper keeps live bridge and replay updates identical"
+)]
+pub(crate) fn completed_tool_updates(
+    name: &str,
+    call_id: &str,
+    input: &Value,
+    data: &Value,
+    status: ToolCallStatus,
+    cwd: &Path,
+    include_raw_input: bool,
+    clear_caps: bool,
+) -> Vec<SessionUpdate> {
+    let mut updates = Vec::new();
+    if is_shell_command_tool(name, input) {
+        let tid = terminal_id_for_call(call_id);
+        let mut term = TerminalUpdate::new(tid.as_str()).exit_status(terminal_exit_status(data));
+        if include_raw_input {
+            term = term.cwd(cwd.to_path_buf());
+            if let Some(cmd) = input.get("command").and_then(Value::as_str) {
+                term = term.command(cmd);
+            }
+        }
+        if clear_caps {
+            term = term.capabilities(MaybeUndefined::Null);
+        }
+        if let Some(output) = data.get("output").and_then(Value::as_str) {
+            term = term.output(TerminalOutput::new(BASE64.encode(output.as_bytes())));
+        }
+        updates.push(SessionUpdate::TerminalUpdate(term));
+    }
+
+    let locations = tool_locations(input, data, cwd);
+    let content = tool_final_content(name, call_id, input, data, cwd);
+    let mut tc = ToolCallUpdate::new(call_id)
+        .name(name)
+        .title(tool_title(name, input))
+        .kind(tool_kind(name))
+        .status(status);
+    if include_raw_input {
+        tc = tc.raw_input(input.clone());
+    }
+    if clear_caps {
+        tc = tc.capabilities(MaybeUndefined::Null);
+    }
+    if !locations.is_empty() {
+        tc = tc.locations(locations);
+    }
+    if !content.is_empty() {
+        tc = tc.content(content);
+    }
+    if let Some(output) = data.get("output")
+        && !output.is_null()
+    {
+        tc = tc.raw_output(json!({
+            "output": output,
+            "exit": data.get("exit"),
+            "metadata": data.get("metadata"),
+        }));
+    }
+    updates.push(SessionUpdate::ToolCallUpdate(tc));
+    updates
+}
+
 /// Builds the ACP v2 `SessionUpdate` replay sequence for a stored Plasma `Message`.
 pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
     let mut updates = Vec::new();
     match msg.role.as_str() {
         "user" => {
+            if msg.data.get("synthetic") == Some(&json!(true)) {
+                return updates;
+            }
             let mut blocks: Vec<ContentBlock> = Vec::new();
             for part in &msg.parts {
-                if part.kind == "text"
-                    && let Some(text) = part.data.get("text").and_then(Value::as_str)
-                    && !text.is_empty()
-                {
-                    blocks.push(ContentBlock::from(text));
+                if part.data.get("synthetic") == Some(&json!(true)) {
+                    continue;
+                }
+                match part.kind.as_str() {
+                    "text" => {
+                        if let Some(text) = part.data.get("text").and_then(Value::as_str)
+                            && !text.is_empty()
+                        {
+                            blocks.push(ContentBlock::from(text));
+                        }
+                    }
+                    "file" => {
+                        if let Some(text) = part.data.get("text").and_then(Value::as_str) {
+                            let path_str = part
+                                .data
+                                .get("path")
+                                .and_then(Value::as_str)
+                                .unwrap_or("attachment");
+                            let uri = Url::from_file_path(resolve_abs_path(path_str, cwd))
+                                .map(|u| u.to_string())
+                                .unwrap_or_else(|()| path_str.to_owned());
+                            blocks.push(ContentBlock::Resource(EmbeddedResource::new(
+                                EmbeddedResourceResource::TextResourceContents(
+                                    TextResourceContents::new(text, uri),
+                                ),
+                            )));
+                        }
+                    }
+                    _ => {}
                 }
             }
             if !blocks.is_empty() {
@@ -465,7 +622,7 @@ pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
             }
         }
         "assistant" => {
-            let mut thought_idx: usize = 0;
+            let mut thought_idx: u64 = 0;
             for part in &msg.parts {
                 match part.kind.as_str() {
                     "reasoning" => {
@@ -478,8 +635,13 @@ pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
                             && let Some(text) = part.data.get("text").and_then(Value::as_str)
                             && !text.trim().is_empty()
                         {
-                            let tid = format!("{}:reasoning:{thought_idx}", msg.id);
-                            thought_idx += 1;
+                            let ordinal = part
+                                .data
+                                .get("ordinal")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(thought_idx);
+                            thought_idx = thought_idx.max(ordinal + 1);
+                            let tid = format!("{}:reasoning:{ordinal}", msg.id);
                             updates.push(SessionUpdate::AgentThought(
                                 AgentThought::new(tid).content(vec![ContentBlock::from(text)]),
                             ));
@@ -523,55 +685,47 @@ pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
                                     ToolCallStatus::Failed
                                 }
                             }
+                            Some("pending") => ToolCallStatus::Pending,
                             _ => ToolCallStatus::InProgress,
                         };
 
-                        if is_shell_tool(name) {
-                            let tid = terminal_id_for_call(call_id);
-                            let mut term = TerminalUpdate::new(tid.as_str()).cwd(cwd.to_path_buf());
-                            if let Some(cmd) = input.get("command").and_then(Value::as_str) {
-                                term = term.command(cmd);
+                        if matches!(
+                            status,
+                            ToolCallStatus::Completed
+                                | ToolCallStatus::Failed
+                                | ToolCallStatus::Cancelled
+                        ) {
+                            updates.extend(completed_tool_updates(
+                                name, call_id, &input, &part.data, status, cwd, true, false,
+                            ));
+                        } else {
+                            let mut tc = ToolCallUpdate::new(call_id)
+                                .name(name)
+                                .title(tool_title(name, &input))
+                                .kind(tool_kind(name))
+                                .status(status.clone())
+                                .raw_input(input.clone());
+                            if status == ToolCallStatus::InProgress
+                                && is_shell_command_tool(name, &input)
+                            {
+                                let tid = terminal_id_for_call(call_id);
+                                let mut term =
+                                    TerminalUpdate::new(tid.as_str()).cwd(cwd.to_path_buf());
+                                if let Some(cmd) = input.get("command").and_then(Value::as_str) {
+                                    term = term.command(cmd);
+                                }
+                                updates.push(SessionUpdate::TerminalUpdate(term));
+                                tc = tc.content(vec![ToolCallContent::Terminal(Terminal::new(
+                                    tid.as_str(),
+                                ))]);
+                            } else {
+                                let locations = tool_locations(&input, &part.data, cwd);
+                                if !locations.is_empty() {
+                                    tc = tc.locations(locations);
+                                }
                             }
-                            if let Some(output) = part.data.get("output").and_then(Value::as_str) {
-                                term = term.output(TerminalOutput::new(
-                                    BASE64.encode(output.as_bytes()),
-                                ));
-                            }
-                            if matches!(
-                                status,
-                                ToolCallStatus::Completed
-                                    | ToolCallStatus::Failed
-                                    | ToolCallStatus::Cancelled
-                            ) {
-                                term = term.exit_status(terminal_exit_status(&part.data));
-                            }
-                            updates.push(SessionUpdate::TerminalUpdate(term));
+                            updates.push(SessionUpdate::ToolCallUpdate(tc));
                         }
-
-                        let locations = tool_locations(&input, &part.data, cwd);
-                        let content = tool_final_content(name, call_id, &input, &part.data, cwd);
-                        let mut tc = ToolCallUpdate::new(call_id)
-                            .name(name)
-                            .title(tool_title(name, &input))
-                            .kind(tool_kind(name))
-                            .status(status)
-                            .raw_input(input);
-                        if !locations.is_empty() {
-                            tc = tc.locations(locations);
-                        }
-                        if !content.is_empty() {
-                            tc = tc.content(content);
-                        }
-                        if let Some(output) = part.data.get("output")
-                            && !output.is_null()
-                        {
-                            tc = tc.raw_output(json!({
-                                "output": output,
-                                "exit": part.data.get("exit"),
-                                "metadata": part.data.get("metadata"),
-                            }));
-                        }
-                        updates.push(SessionUpdate::ToolCallUpdate(tc));
                     }
                     _ => {}
                 }
@@ -634,22 +788,29 @@ mod tests {
         assert!(patch.text.contains("--- \"/tmp/my dir/a.txt\"\n+++ \"/tmp/my dir/a.txt\"\n"));
     }
 
-    #[test]
-    fn prompt_conversion_accepts_text_and_embedded_resources_and_rejects_images() {
+    #[tokio::test]
+    async fn prompt_conversion_accepts_text_and_embedded_resources_and_rejects_images() {
         let embedded = ContentBlock::Resource(EmbeddedResource::new(
             EmbeddedResourceResource::TextResourceContents(TextResourceContents::new(
                 "fn main() {}",
                 "file:///workspace/src/main.rs",
             )),
         ));
-        let (text, files) =
-            prompt_to_plasma(&[ContentBlock::from("Explain this"), embedded]).expect("valid");
+        let (text, files) = prompt_to_plasma(&[ContentBlock::from("Explain this"), embedded])
+            .await
+            .expect("valid");
         assert_eq!(text, "Explain this");
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].text, "fn main() {}");
 
         let err = prompt_to_plasma(&[ContentBlock::Image(ImageContent::new("AA==", "image/png"))])
+            .await
             .expect_err("image must be rejected");
         assert_eq!(err.code, ErrorCode::InvalidParams);
+
+        let empty_err = prompt_to_plasma(&[ContentBlock::from("   ")])
+            .await
+            .expect_err("whitespace-only prompt must be rejected");
+        assert_eq!(empty_err.code, ErrorCode::InvalidParams);
     }
 }

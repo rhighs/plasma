@@ -64,10 +64,15 @@ pub(crate) fn config_options(
         && seen_values.insert(base.to_owned())
     {
         let label = base.rsplit('/').next().unwrap_or(base);
+        let group_id = if groups.iter().any(|g| g.group_id.0.as_ref() == "custom") {
+            "active"
+        } else {
+            "custom"
+        };
         groups.insert(
             0,
             SessionConfigSelectGroup::new(
-                "custom",
+                group_id,
                 "Custom",
                 vec![SessionConfigSelectOption::new(base, label)],
             ),
@@ -75,13 +80,6 @@ pub(crate) fn config_options(
     }
 
     if let Some(current) = active_base
-        .map(str::to_owned)
-        .or_else(|| {
-            groups
-                .first()
-                .and_then(|g| g.options.first())
-                .map(|o| o.value.to_string())
-        })
         && !groups.is_empty()
     {
         let option = SessionConfigOption::select(

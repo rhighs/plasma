@@ -62,37 +62,33 @@ pub(crate) fn parse_line(line: &str) -> Inbound {
         };
     };
 
+    let raw_id = obj.get("id");
+    let valid_id = raw_id.and_then(|v| serde_json::from_value::<RequestId>(v.clone()).ok());
+
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        let id = obj
-            .get("id")
-            .and_then(|v| serde_json::from_value::<RequestId>(v.clone()).ok());
         return Inbound::Error {
-            id,
+            id: valid_id,
             error: Error::invalid_request().data("missing or unsupported jsonrpc version"),
         };
     }
 
     let method = obj.get("method");
-    let raw_id = obj.get("id");
 
     match (method, raw_id) {
         // Request: has both `method` and `id` (which MUST NOT be `null` in ACP v2).
-        (Some(m), Some(id_val)) => {
-            let Some(method) = m.as_str() else {
+        (Some(m), Some(_)) => {
+            let Some(id) = valid_id else {
                 return Inbound::Error {
                     id: None,
-                    error: Error::invalid_request().data("method must be a string"),
+                    error: Error::invalid_request()
+                        .data("ACP v2 request id must be a string or integer, not null"),
                 };
             };
-            let id: RequestId = match serde_json::from_value(id_val.clone()) {
-                Ok(id) => id,
-                Err(_) => {
-                    return Inbound::Error {
-                        id: None,
-                        error: Error::invalid_request()
-                            .data("ACP v2 request id must be a string or integer, not null"),
-                    };
-                }
+            let Some(method) = m.as_str() else {
+                return Inbound::Error {
+                    id: Some(id),
+                    error: Error::invalid_request().data("method must be a string"),
+                };
             };
             let params = obj.get("params").filter(|v| !v.is_null()).cloned();
             Inbound::Request {
@@ -120,7 +116,7 @@ pub(crate) fn parse_line(line: &str) -> Inbound {
             Inbound::Response
         }
         _ => Inbound::Error {
-            id: None,
+            id: valid_id,
             error: Error::invalid_request(),
         },
     }

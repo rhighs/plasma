@@ -8,11 +8,11 @@ use agent_client_protocol_schema::MaybeUndefined;
 use agent_client_protocol_schema::v2::{
     AgentMessage, AgentThought, CompactionStatus, CompactionUpdate, ConfigOptionUpdate,
     ContentBlock, ContentChunk, Cost, Error, ErrorStopReason, IdleStateUpdate, Notice,
-    NoticeSeverity, PlanRemoved, RunningStateUpdate, SessionInfoUpdate, SessionUpdate, StateUpdate,
-    StopReason, SubagentSessionCapabilities, SubagentUpdate, Terminal, TerminalCancelCapabilities,
-    TerminalCapabilities, TerminalExitStatus, TerminalOutput, TerminalOutputChunk, TerminalUpdate,
-    ToolCallCancelCapabilities, ToolCallCapabilities, ToolCallContent, ToolCallContentChunk,
-    ToolCallStatus, ToolCallUpdate, UsageUpdate,
+    NoticeSeverity, PlanRemoved, RunningStateUpdate, SessionInfoUpdate, SessionReference,
+    SessionUpdate, StateUpdate, StopReason, SubagentSessionCapabilities, SubagentUpdate, Terminal,
+    TerminalCancelCapabilities, TerminalCapabilities, TerminalOutput, TerminalOutputChunk,
+    TerminalUpdate, ToolCallCancelCapabilities, ToolCallCapabilities, ToolCallContent,
+    ToolCallContentChunk, ToolCallStatus, ToolCallUpdate, UsageUpdate,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -40,9 +40,12 @@ pub(crate) struct SessionRegistry {
 pub(crate) struct AttachedSession {
     pub(crate) cwd: PathBuf,
     pub(crate) replay_floor: i64,
+    pub(crate) replaying: bool,
+    pub(crate) pending_updates: Vec<(String, SessionUpdate)>,
     pub(crate) cumulative_cost: f64,
     pub(crate) last_finish: Option<String>,
-    pub(crate) active_tools: HashMap<String, String>,
+    /// Active tool calls mapped to `(tool_name, has_terminal)`.
+    pub(crate) active_tools: HashMap<String, (String, bool)>,
     pub(crate) streamed_text: HashSet<String>,
     pub(crate) streamed_reasoning: HashSet<(String, u64)>,
     pub(crate) tool_inputs_started: HashSet<(String, String)>,
@@ -56,11 +59,19 @@ pub(crate) struct AttachedSession {
 }
 
 impl AttachedSession {
-    pub(crate) fn new(cwd: PathBuf, replay_floor: i64, model: Option<String>, running: bool) -> Self {
+    pub(crate) fn new(
+        cwd: PathBuf,
+        replay_floor: i64,
+        model: Option<String>,
+        running: bool,
+        cumulative_cost: f64,
+    ) -> Self {
         Self {
             cwd,
             replay_floor,
-            cumulative_cost: 0.0,
+            replaying: false,
+            pending_updates: Vec::new(),
+            cumulative_cost,
             last_finish: None,
             active_tools: HashMap::new(),
             streamed_text: HashSet::new(),
@@ -167,7 +178,6 @@ async fn handle_durable(
     };
 
     let compaction = d.get("compaction") == Some(&json!(true));
-    let warming = d.get("warming") == Some(&json!(true));
 
     match e.kind.as_str() {
         kind::MESSAGE_CREATED if d.get("role").and_then(Value::as_str) == Some("user") => {
@@ -196,17 +206,32 @@ async fn handle_durable(
                 let _ = waiter.send(());
             }
         }
-        kind::STEP_STARTED if !compaction && !warming => {
+        kind::STEP_STARTED if compaction => {
+            let cid = d
+                .get("message_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("compaction");
+            emit(
+                &mut out,
+                SessionUpdate::CompactionUpdate(
+                    CompactionUpdate::new(cid).status(CompactionStatus::InProgress),
+                ),
+            );
+        }
+        kind::STEP_STARTED => {
             if let Some(m) = d.get("model").and_then(Value::as_str) {
                 sess.model = Some(m.to_owned());
             }
         }
-        kind::STEP_FINISHED if !compaction && !warming => {
-            let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
-            sess.streamed_text.remove(mid);
-            sess.streamed_reasoning.retain(|(m, _)| m != mid);
-            sess.tool_inputs_started.retain(|(m, _)| m != mid);
-            sess.last_finish = d.get("finish").and_then(Value::as_str).map(str::to_owned);
+        kind::STEP_FINISHED => {
+            if !compaction {
+                let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+                sess.streamed_text.remove(mid);
+                sess.streamed_reasoning.retain(|(m, _)| m != mid);
+                sess.tool_inputs_started.retain(|(m, _)| m != mid);
+                sess.last_finish = d.get("finish").and_then(Value::as_str).map(str::to_owned);
+            }
 
             let cost = d.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
             if cost.is_finite() && cost > 0.0 {
@@ -221,7 +246,27 @@ async fn handle_durable(
                 emit(&mut out, SessionUpdate::UsageUpdate(usage));
             }
         }
-        kind::STEP_FAILED if !compaction && !warming => {
+        kind::STEP_FAILED if compaction => {
+            let cid = d
+                .get("message_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("compaction");
+            let aborted = d.get("aborted").and_then(Value::as_bool).unwrap_or(false);
+            let mut upd = CompactionUpdate::new(cid).status(if aborted {
+                CompactionStatus::Cancelled
+            } else {
+                CompactionStatus::Failed
+            });
+            if !aborted
+                && let Some(err) = d.get("error").and_then(Value::as_str)
+                && !err.is_empty()
+            {
+                upd = upd.error(err);
+            }
+            emit(&mut out, SessionUpdate::CompactionUpdate(upd));
+        }
+        kind::STEP_FAILED => {
             let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
             sess.streamed_text.remove(mid);
             sess.streamed_reasoning.retain(|(m, _)| m != mid);
@@ -229,8 +274,29 @@ async fn handle_durable(
         }
         kind::STEP_RETRYING => {
             let mid = d.get("model_call_id").and_then(Value::as_str).unwrap_or("");
-            sess.streamed_text.remove(mid);
-            sess.streamed_reasoning.retain(|(m, _)| m != mid);
+            if sess.streamed_text.remove(mid) && !mid.is_empty() {
+                emit(
+                    &mut out,
+                    SessionUpdate::AgentMessage(AgentMessage::new(mid).content(Vec::new())),
+                );
+            }
+            let mut reset_reasoning: Vec<u64> = Vec::new();
+            sess.streamed_reasoning.retain(|(m, ord)| {
+                if m == mid {
+                    reset_reasoning.push(*ord);
+                    false
+                } else {
+                    true
+                }
+            });
+            reset_reasoning.sort_unstable();
+            for ord in reset_reasoning {
+                let tid = format!("{mid}:reasoning:{ord}");
+                emit(
+                    &mut out,
+                    SessionUpdate::AgentThought(AgentThought::new(tid).content(Vec::new())),
+                );
+            }
             sess.tool_inputs_started.retain(|(m, _)| m != mid);
             let attempt = d.get("attempt").and_then(Value::as_u64).unwrap_or(1);
             let of = d.get("of").and_then(Value::as_u64).unwrap_or(attempt);
@@ -297,6 +363,13 @@ async fn handle_durable(
             }
         }
         _ => {}
+    }
+
+    if let Some(sess) = reg.sessions.get_mut(sid)
+        && sess.replaying
+    {
+        sess.pending_updates.extend(out);
+        return Vec::new();
     }
 
     out
@@ -369,46 +442,31 @@ fn handle_part_update(
                         ToolCallStatus::Failed
                     };
 
-                    if translate::is_shell_tool(name) {
-                        let tid = translate::terminal_id_for_call(call_id);
-                        let mut term = TerminalUpdate::new(tid.as_str())
-                            .exit_status(translate::terminal_exit_status(p))
-                            .capabilities(MaybeUndefined::Null);
-                        if let Some(output) = p.get("output").and_then(Value::as_str) {
-                            term = term.output(TerminalOutput::new(
-                                BASE64.encode(output.as_bytes()),
-                            ));
-                        }
-                        out.push((sid.to_owned(), SessionUpdate::TerminalUpdate(term)));
+                    for upd in translate::completed_tool_updates(
+                        name, call_id, &input, p, status, &cwd, false, true,
+                    ) {
+                        out.push((sid.to_owned(), upd));
                     }
-
-                    let locations = translate::tool_locations(&input, p, &cwd);
-                    let content = translate::tool_final_content(name, call_id, &input, p, &cwd);
+                }
+                "pending" => {
+                    sess.active_tools
+                        .insert(call_id.to_owned(), (name.to_owned(), false));
                     let mut tc = ToolCallUpdate::new(call_id)
                         .name(name)
                         .title(translate::tool_title(name, &input))
                         .kind(translate::tool_kind(name))
-                        .status(status)
-                        .capabilities(MaybeUndefined::Null);
+                        .status(ToolCallStatus::Pending)
+                        .raw_input(input.clone());
+                    let locations = translate::tool_locations(&input, p, &cwd);
                     if !locations.is_empty() {
                         tc = tc.locations(locations);
-                    }
-                    if !content.is_empty() {
-                        tc = tc.content(content);
-                    }
-                    if let Some(output) = p.get("output")
-                        && !output.is_null()
-                    {
-                        tc = tc.raw_output(json!({
-                            "output": output,
-                            "exit": p.get("exit"),
-                            "metadata": p.get("metadata"),
-                        }));
                     }
                     out.push((sid.to_owned(), SessionUpdate::ToolCallUpdate(tc)));
                 }
                 _ => {
-                    sess.active_tools.insert(call_id.to_owned(), name.to_owned());
+                    let is_shell_cmd = translate::is_shell_command_tool(name, &input);
+                    sess.active_tools
+                        .insert(call_id.to_owned(), (name.to_owned(), is_shell_cmd));
                     let mut tc = ToolCallUpdate::new(call_id)
                         .name(name)
                         .title(translate::tool_title(name, &input))
@@ -416,14 +474,16 @@ fn handle_part_update(
                         .status(ToolCallStatus::InProgress)
                         .raw_input(input.clone());
 
-                    if translate::is_shell_tool(name) {
+                    if is_shell_cmd {
                         let tid = translate::terminal_id_for_call(call_id);
                         let mut term = TerminalUpdate::new(tid.as_str()).cwd(cwd);
                         if let Some(cmd) = input.get("command").and_then(Value::as_str) {
                             term = term.command(cmd);
                         }
                         out.push((sid.to_owned(), SessionUpdate::TerminalUpdate(term)));
-                        tc = tc.content(vec![ToolCallContent::Terminal(Terminal::new(tid.as_str()))]);
+                        tc = tc.content(vec![ToolCallContent::Terminal(Terminal::new(
+                            tid.as_str(),
+                        ))]);
                     } else {
                         let locations = translate::tool_locations(&input, p, &cwd);
                         if !locations.is_empty() {
@@ -445,32 +505,29 @@ fn handle_task_update(
     task: &Task,
     out: &mut Vec<(String, SessionUpdate)>,
 ) {
-    let Some(sess) = reg.sessions.get_mut(sid) else {
+    let Some(parent_cwd) = reg.sessions.get(sid).map(|s| s.cwd.clone()) else {
         return;
     };
 
     if task.kind == "shell" {
+        let Some(sess) = reg.sessions.get_mut(sid) else {
+            return;
+        };
         let tid = task.id.clone();
         let mut term = TerminalUpdate::new(tid.as_str())
             .command(&task.prompt)
-            .cwd(sess.cwd.clone());
+            .cwd(parent_cwd);
         if task.done() {
             sess.cancellable_terminals.remove(&tid);
-            let exit = if task.status == "completed" {
-                TerminalExitStatus::new().exit_code(0)
-            } else if task.status == "cancelled" {
-                TerminalExitStatus::new().signal("SIGTERM")
-            } else {
-                TerminalExitStatus::new().exit_code(1)
-            };
             term = term
-                .exit_status(exit)
+                .exit_status(translate::parse_bg_shell_exit(task))
                 .capabilities(MaybeUndefined::Null);
             if let Some(res) = task.result.as_deref() {
                 term = term.output(TerminalOutput::new(BASE64.encode(res.as_bytes())));
             }
         } else {
-            sess.cancellable_terminals.insert(tid.clone(), task.id.clone());
+            sess.cancellable_terminals
+                .insert(tid.clone(), task.id.clone());
             term = term.capabilities(
                 TerminalCapabilities::new().cancel(TerminalCancelCapabilities::new()),
             );
@@ -496,36 +553,44 @@ fn handle_task_update(
         _ => StateUpdate::Running(RunningStateUpdate::new()),
     };
 
-    if let Some(call_id) = task.call_id.as_deref() {
+    if let Some(sess) = reg.sessions.get_mut(sid)
+        && let Some(call_id) = task.call_id.as_deref()
+    {
         if task.done() {
             sess.cancellable_tools.remove(call_id);
-        } else {
+        } else if sess.active_tools.contains_key(call_id) {
             sess.cancellable_tools
                 .insert(call_id.to_owned(), task.id.clone());
-            out.push((
-                sid.to_owned(),
-                SessionUpdate::ToolCallUpdate(
-                    ToolCallUpdate::new(call_id).capabilities(
-                        ToolCallCapabilities::new().cancel(ToolCallCancelCapabilities::new()),
-                    ),
-                ),
-            ));
+            let mut tc = ToolCallUpdate::new(call_id).capabilities(
+                ToolCallCapabilities::new().cancel(ToolCallCancelCapabilities::new()),
+            );
+            if !task.session_id.is_empty() {
+                tc = tc.content(vec![ToolCallContent::Session(SessionReference::new(
+                    task.session_id.as_str(),
+                ))]);
+            }
+            out.push((sid.to_owned(), SessionUpdate::ToolCallUpdate(tc)));
         }
     }
 
-    let mut sub = SubagentUpdate::new(task.session_id.as_str())
-        .title(&task.title)
-        .state(child_state);
-    if !task.done() {
-        sub = sub.capabilities(SubagentSessionCapabilities::new());
-    }
-    out.push((sid.to_owned(), SessionUpdate::SubagentUpdate(sub)));
+    if !task.session_id.is_empty() {
+        let mut sub = SubagentUpdate::new(task.session_id.as_str())
+            .title(&task.title)
+            .state(child_state);
+        if !task.done() {
+            sub = sub.capabilities(SubagentSessionCapabilities::new());
+        }
+        out.push((sid.to_owned(), SessionUpdate::SubagentUpdate(sub)));
 
-    if !task.done() {
+        // Keep child subagent attached for the lifetime of the parent so its
+        // live/durable updates stream on `task.session_id` per ACP v2 semantics.
         reg.child_parents
             .insert(task.session_id.clone(), sid.to_owned());
-    } else {
-        reg.child_parents.remove(&task.session_id);
+        reg.sessions
+            .entry(task.session_id.clone())
+            .or_insert_with(|| {
+                AttachedSession::new(parent_cwd, 0, task.model.clone(), !task.done(), 0.0)
+            });
     }
 }
 
@@ -540,7 +605,7 @@ async fn handle_live(
         return Vec::new();
     };
 
-    if sig_kind == kind::MCP_FAILED {
+    let out = if sig_kind == kind::MCP_FAILED {
         let server = d
             .get("server")
             .and_then(Value::as_str)
@@ -552,99 +617,114 @@ async fn handle_live(
         if let Some(err) = d.get("error").and_then(Value::as_str) {
             notice = notice.description(err);
         }
-        return vec![(sid.to_owned(), SessionUpdate::Notice(notice))];
-    }
+        vec![(sid.to_owned(), SessionUpdate::Notice(notice))]
+    } else if sig_kind != kind::PART_DELTA {
+        return Vec::new();
+    } else {
+        let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+        let delta = d.get("delta").and_then(Value::as_str).unwrap_or("");
+        let pid = d.get("part_id").and_then(Value::as_str).unwrap_or("");
 
-    if sig_kind != kind::PART_DELTA {
+        match pid {
+            "text" => {
+                if delta.is_empty() || mid.is_empty() {
+                    Vec::new()
+                } else {
+                    sess.streamed_text.insert(mid.to_owned());
+                    vec![(
+                        sid.to_owned(),
+                        SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                            ContentBlock::from(delta),
+                            mid,
+                        )),
+                    )]
+                }
+            }
+            "reasoning" => {
+                let Some(ordinal) = d.get("ordinal").and_then(Value::as_u64) else {
+                    return Vec::new();
+                };
+                if delta.is_empty() || mid.is_empty() {
+                    Vec::new()
+                } else {
+                    sess.streamed_reasoning.insert((mid.to_owned(), ordinal));
+                    let tid = format!("{mid}:reasoning:{ordinal}");
+                    vec![(
+                        sid.to_owned(),
+                        SessionUpdate::AgentThoughtChunk(ContentChunk::new(
+                            ContentBlock::from(delta),
+                            tid,
+                        )),
+                    )]
+                }
+            }
+            _ if pid.starts_with("tool_input:") => {
+                let Some(call_id) = pid.strip_prefix("tool_input:") else {
+                    return Vec::new();
+                };
+                let Some(name) = d.get("name").and_then(Value::as_str) else {
+                    return Vec::new();
+                };
+                if !sess
+                    .tool_inputs_started
+                    .insert((mid.to_owned(), call_id.to_owned()))
+                {
+                    Vec::new()
+                } else {
+                    sess.active_tools
+                        .insert(call_id.to_owned(), (name.to_owned(), false));
+                    vec![(
+                        sid.to_owned(),
+                        SessionUpdate::ToolCallUpdate(
+                            ToolCallUpdate::new(call_id)
+                                .name(name)
+                                .title(translate::tool_title(name, &Value::Null))
+                                .kind(translate::tool_kind(name))
+                                .status(ToolCallStatus::Pending),
+                        ),
+                    )]
+                }
+            }
+            _ if pid.starts_with("tool:") => {
+                let Some(call_id) = pid.strip_prefix("tool:") else {
+                    return Vec::new();
+                };
+                if delta.is_empty() {
+                    Vec::new()
+                } else {
+                    let is_terminal = sess
+                        .active_tools
+                        .get(call_id)
+                        .is_some_and(|(_, has_term)| *has_term);
+                    if is_terminal {
+                        let tid = translate::terminal_id_for_call(call_id);
+                        vec![(
+                            sid.to_owned(),
+                            SessionUpdate::TerminalOutputChunk(TerminalOutputChunk::new(
+                                tid,
+                                BASE64.encode(delta.as_bytes()),
+                            )),
+                        )]
+                    } else {
+                        vec![(
+                            sid.to_owned(),
+                            SessionUpdate::ToolCallContentChunk(ToolCallContentChunk::new(
+                                call_id,
+                                ContentBlock::from(delta),
+                            )),
+                        )]
+                    }
+                }
+            }
+            _ => Vec::new(),
+        }
+    };
+
+    if sess.replaying {
+        sess.pending_updates.extend(out);
         return Vec::new();
     }
-
-    let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
-    let delta = d.get("delta").and_then(Value::as_str).unwrap_or("");
-    let pid = d.get("part_id").and_then(Value::as_str).unwrap_or("");
-
-    match pid {
-        "text" => {
-            if delta.is_empty() || mid.is_empty() {
-                return Vec::new();
-            }
-            sess.streamed_text.insert(mid.to_owned());
-            vec![(
-                sid.to_owned(),
-                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(delta), mid)),
-            )]
-        }
-        "reasoning" => {
-            let Some(ordinal) = d.get("ordinal").and_then(Value::as_u64) else {
-                return Vec::new();
-            };
-            if delta.is_empty() || mid.is_empty() {
-                return Vec::new();
-            }
-            sess.streamed_reasoning.insert((mid.to_owned(), ordinal));
-            let tid = format!("{mid}:reasoning:{ordinal}");
-            vec![(
-                sid.to_owned(),
-                SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::from(delta), tid)),
-            )]
-        }
-        _ if pid.starts_with("tool_input:") => {
-            let Some(call_id) = pid.strip_prefix("tool_input:") else {
-                return Vec::new();
-            };
-            let Some(name) = d.get("name").and_then(Value::as_str) else {
-                return Vec::new();
-            };
-            if !sess
-                .tool_inputs_started
-                .insert((mid.to_owned(), call_id.to_owned()))
-            {
-                return Vec::new();
-            }
-            sess.active_tools.insert(call_id.to_owned(), name.to_owned());
-            vec![(
-                sid.to_owned(),
-                SessionUpdate::ToolCallUpdate(
-                    ToolCallUpdate::new(call_id)
-                        .name(name)
-                        .title(translate::tool_title(name, &Value::Null))
-                        .kind(translate::tool_kind(name))
-                        .status(ToolCallStatus::Pending),
-                ),
-            )]
-        }
-        _ if pid.starts_with("tool:") => {
-            let Some(call_id) = pid.strip_prefix("tool:") else {
-                return Vec::new();
-            };
-            if delta.is_empty() {
-                return Vec::new();
-            }
-            let is_shell = sess
-                .active_tools
-                .get(call_id)
-                .is_some_and(|n| translate::is_shell_tool(n));
-            if is_shell {
-                let tid = translate::terminal_id_for_call(call_id);
-                vec![(
-                    sid.to_owned(),
-                    SessionUpdate::TerminalOutputChunk(TerminalOutputChunk::new(
-                        tid,
-                        BASE64.encode(delta.as_bytes()),
-                    )),
-                )]
-            } else {
-                vec![(
-                    sid.to_owned(),
-                    SessionUpdate::ToolCallContentChunk(ToolCallContentChunk::new(
-                        call_id,
-                        ContentBlock::from(delta),
-                    )),
-                )]
-            }
-        }
-        _ => Vec::new(),
-    }
+    out
 }
 
 fn map_stop_reason(data: &Value, last_finish: Option<&str>) -> StopReason {

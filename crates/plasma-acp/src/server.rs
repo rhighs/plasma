@@ -1,10 +1,10 @@
 //! ACP v2 JSON-RPC request and notification handlers backed by Plasma's `Kernel`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v2::{
@@ -36,14 +36,38 @@ use crate::translate;
 const LIST_PAGE_SIZE: usize = 50;
 const CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Outcome of a JSON-RPC request handler: either a protocol error to send back
+/// or an underlying transport I/O error that ends the connection.
+enum CallErr {
+    Rpc(Error),
+    Io(std::io::Error),
+}
+
+impl From<Error> for CallErr {
+    fn from(e: Error) -> Self {
+        Self::Rpc(e)
+    }
+}
+
+impl From<std::io::Error> for CallErr {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
 /// Stateful ACP v2 connection handler.
 pub(crate) struct Server<W> {
     kernel: Kernel,
     version: String,
     base_mcp: Vec<McpServerCfg>,
+    base_mcp_off: Vec<(String, String)>,
+    session_mcp: HashMap<String, Vec<McpServerCfg>>,
+    applied_mcp: Vec<McpServerCfg>,
     registry: Arc<Mutex<SessionRegistry>>,
     wire: Wire<W>,
     initialized: bool,
+    used: bool,
+    run_nonce: String,
     prompt_seq: AtomicU64,
 }
 
@@ -55,13 +79,30 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         registry: Arc<Mutex<SessionRegistry>>,
         wire: Wire<W>,
     ) -> Self {
+        let base_mcp_off = kernel
+            .mcp_status()
+            .into_iter()
+            .filter(|s| s.state == "disabled")
+            .map(|s| (s.name, s.error.unwrap_or_default()))
+            .collect();
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let run_nonce = format!("{now_ms:x}_{}", std::process::id());
+        let applied_mcp = base_mcp.clone();
         Self {
             kernel,
             version,
             base_mcp,
+            base_mcp_off,
+            session_mcp: HashMap::new(),
+            applied_mcp,
             registry,
             wire,
             initialized: false,
+            used: false,
+            run_nonce,
             prompt_seq: AtomicU64::new(1),
         }
     }
@@ -87,7 +128,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 return;
             };
             let sid = req.session_id.0.as_ref();
-            let _ = self.kernel.interrupt(sid);
+            let _ = self.kernel.cancel_all(sid).await;
         } else if method == PROTOCOL_LEVEL_METHOD_NAMES.cancel_request {
             // `$/cancel_request`: ignore unknown or already-answered request IDs per spec.
             let _ = parse_params::<CancelRequestNotification>(params);
@@ -101,6 +142,16 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         params: Option<Value>,
     ) -> std::io::Result<()> {
         if method == AGENT_METHOD_NAMES.initialize {
+            if self.used {
+                return self
+                    .wire
+                    .send_error(
+                        Some(id),
+                        Error::invalid_request()
+                            .data("initialize cannot be called after session requests have started"),
+                    )
+                    .await;
+            }
             match self.initialize(params) {
                 Ok(resp) => return self.wire.send_result(id, resp).await,
                 Err(err) => return self.wire.send_error(Some(id), err).await,
@@ -112,10 +163,12 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 .wire
                 .send_error(
                     Some(id),
-                    Error::invalid_request().data("connection must be initialized before calling session methods"),
+                    Error::invalid_request()
+                        .data("connection must be initialized before calling session methods"),
                 )
                 .await;
         }
+        self.used = true;
 
         match method {
             m if m == AGENT_METHOD_NAMES.session_new => {
@@ -127,11 +180,11 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 self.reply(id, res).await
             }
             m if m == AGENT_METHOD_NAMES.session_list => {
-                let res = self.session_list(params).await;
+                let res = self.session_list(params).await.map_err(CallErr::from);
                 self.reply(id, res).await
             }
             m if m == AGENT_METHOD_NAMES.session_delete => {
-                let res = self.session_delete(params).await;
+                let res = self.session_delete(params).await.map_err(CallErr::from);
                 self.reply(id, res).await
             }
             m if m == AGENT_METHOD_NAMES.session_close => {
@@ -143,15 +196,18 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 self.reply(id, res).await
             }
             m if m == AGENT_METHOD_NAMES.session_set_config_option => {
-                let res = self.session_set_config_option(params).await;
+                let res = self
+                    .session_set_config_option(params)
+                    .await
+                    .map_err(CallErr::from);
                 self.reply(id, res).await
             }
             m if m == AGENT_METHOD_NAMES.tool_call_cancel => {
-                let res = self.tool_call_cancel(params).await;
+                let res = self.tool_call_cancel(params).await.map_err(CallErr::from);
                 self.reply(id, res).await
             }
             m if m == AGENT_METHOD_NAMES.terminal_cancel => {
-                let res = self.terminal_cancel(params).await;
+                let res = self.terminal_cancel(params).await.map_err(CallErr::from);
                 self.reply(id, res).await
             }
             _ => {
@@ -165,11 +221,12 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
     async fn reply<T: serde::Serialize>(
         &self,
         id: RequestId,
-        res: Result<T, Error>,
+        res: Result<T, CallErr>,
     ) -> std::io::Result<()> {
         match res {
             Ok(v) => self.wire.send_result(id, v).await,
-            Err(e) => self.wire.send_error(Some(id), e).await,
+            Err(CallErr::Rpc(e)) => self.wire.send_error(Some(id), e).await,
+            Err(CallErr::Io(e)) => Err(e),
         }
     }
 
@@ -202,17 +259,15 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         Ok(InitializeResponse::new(ProtocolVersion::V2, info).capabilities(capabilities))
     }
 
-    async fn session_new(&mut self, params: Option<Value>) -> Result<NewSessionResponse, Error> {
+    async fn session_new(&mut self, params: Option<Value>) -> Result<NewSessionResponse, CallErr> {
         let req: NewSessionRequest = parse_params(params)?;
         validate_abs_dir(&req.cwd.0)?;
         if req.system_prompt.is_some() {
-            return Err(Error::invalid_params()
-                .data("systemPrompt is not supported by this agent"));
+            return Err(
+                Error::invalid_params().data("systemPrompt is not supported by this agent").into(),
+            );
         }
         let extra_mcp = validate_mcp_servers(&req.mcp_servers, &req.cwd.0)?;
-        if !extra_mcp.is_empty() {
-            self.apply_mcp_servers(extra_mcp).await;
-        }
 
         let cwd_str = req.cwd.0.to_string_lossy().into_owned();
         let sid = self
@@ -235,9 +290,16 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             let mut reg = self.registry.lock().await;
             reg.sessions.insert(
                 sid.clone(),
-                AttachedSession::new(req.cwd.0.clone(), snap.at, active_model.clone(), false),
+                AttachedSession::new(
+                    req.cwd.0.clone(),
+                    snap.at,
+                    active_model.clone(),
+                    false,
+                    0.0,
+                ),
             );
         }
+        self.set_session_mcp(&sid, extra_mcp).await;
 
         let config_options = config::config_options(&self.kernel, active_model.as_deref());
         let available_commands = config::available_commands(&self.kernel, &req.cwd.0);
@@ -250,95 +312,129 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
     async fn session_resume(
         &mut self,
         params: Option<Value>,
-    ) -> Result<ResumeSessionResponse, Error> {
+    ) -> Result<ResumeSessionResponse, CallErr> {
         let req: ResumeSessionRequest = parse_params(params)?;
         if !req.cwd.0.is_absolute() {
-            return Err(Error::invalid_params().data("cwd must be an absolute path"));
+            return Err(Error::invalid_params().data("cwd must be an absolute path").into());
         }
         if req.system_prompt.is_some() {
-            return Err(Error::invalid_params()
-                .data("systemPrompt is not supported by this agent"));
+            return Err(
+                Error::invalid_params().data("systemPrompt is not supported by this agent").into(),
+            );
         }
         let replay_start = match &req.replay_from {
             None => false,
             Some(ReplayFrom::Start(_)) => true,
             Some(_) => {
                 return Err(Error::invalid_params()
-                    .data("unsupported replayFrom cursor; only `start` is supported"));
+                    .data("unsupported replayFrom cursor; only `start` is supported")
+                    .into());
             }
         };
         let extra_mcp = validate_mcp_servers(&req.mcp_servers, &req.cwd.0)?;
-        if !extra_mcp.is_empty() {
-            self.apply_mcp_servers(extra_mcp).await;
-        }
 
         let sid = req.session_id.0.to_string();
         let reader = self.kernel.reader().await.map_err(map_kernel_error)?;
         let Some(sess_info) = reader.session(&sid).map_err(map_store_error)?.val else {
-            return Err(Error::session_not_found(req.session_id));
+            return Err(Error::session_not_found(req.session_id).into());
         };
 
         let stored_dir = PathBuf::from(&sess_info.directory);
         if !same_dir(&req.cwd.0, &stored_dir) {
             return Err(Error::invalid_params()
-                .data("cwd does not match the resumed session's working directory"));
+                .data("cwd does not match the resumed session's working directory")
+                .into());
         }
 
+        // Snapshot messages and seed cumulative cost before registering the
+        // replay barrier so no events arriving during replay can be dropped.
         let msg_snap = reader.messages(&sid).map_err(map_store_error)?;
         let replay_floor = msg_snap.at;
-
-        if replay_start {
-            for msg in &msg_snap.val {
-                for upd in translate::replay_message(msg, &stored_dir) {
-                    let _ = self.wire.send_update(sid.as_str(), upd).await;
-                }
-            }
-            if let Ok(todo_evs) = reader.aggregate_of(&sid, &[kind::TODO_UPDATED])
-                && let Some(last) = todo_evs.last()
-                && let Some(items) = last
-                    .data
-                    .get("todos")
-                    .and_then(|v| serde_json::from_value::<Vec<TodoItem>>(v.clone()).ok())
-                && !items.is_empty()
-            {
-                let _ = self
-                    .wire
-                    .send_update(
-                        sid.as_str(),
-                        SessionUpdate::PlanUpdate(translate::todos_to_plan(&items)),
-                    )
-                    .await;
-            }
-            let _ = self
-                .wire
-                .send_update(sid.as_str(), SessionUpdate::ReplayComplete(ReplayComplete::new()))
-                .await;
-        }
-
+        let seeded_cost: f64 = reader
+            .aggregate_of(&sid, &[kind::STEP_FINISHED, kind::STEP_FAILED])
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|e| e.data.get("cost").and_then(Value::as_f64))
+            .filter(|c| c.is_finite() && *c > 0.0)
+            .sum();
         let running = self.kernel.running(&sid);
-        // ACP v2 requirement: MUST send a current `state_update` after any replay and
-        // before responding to `session/resume`, even when no replay was requested.
-        let current_state = if running {
-            StateUpdate::Running(RunningStateUpdate::new())
-        } else {
-            StateUpdate::Idle(IdleStateUpdate::new())
-        };
-        let _ = self
-            .wire
-            .send_update(sid.as_str(), SessionUpdate::StateUpdate(current_state))
-            .await;
 
         {
             let mut reg = self.registry.lock().await;
-            reg.sessions.insert(
-                sid.clone(),
+            let entry = reg.sessions.entry(sid.clone()).or_insert_with(|| {
                 AttachedSession::new(
                     stored_dir.clone(),
                     replay_floor,
                     sess_info.model.clone(),
                     running,
-                ),
-            );
+                    seeded_cost,
+                )
+            });
+            entry.cwd.clone_from(&stored_dir);
+            entry.replay_floor = replay_floor;
+            entry.model.clone_from(&sess_info.model);
+            entry.running = running;
+            entry.cumulative_cost = entry.cumulative_cost.max(seeded_cost);
+            entry.replaying = true;
+            entry.pending_updates.clear();
+        }
+        self.set_session_mcp(&sid, extra_mcp).await;
+
+        let replay_result: std::io::Result<()> = async {
+            if replay_start {
+                for msg in &msg_snap.val {
+                    for upd in translate::replay_message(msg, &stored_dir) {
+                        self.wire.send_update(sid.as_str(), upd).await?;
+                    }
+                }
+                if let Ok(todo_evs) = reader.aggregate_of(&sid, &[kind::TODO_UPDATED])
+                    && let Some(last) = todo_evs.last()
+                    && let Some(items) = last
+                        .data
+                        .get("todos")
+                        .and_then(|v| serde_json::from_value::<Vec<TodoItem>>(v.clone()).ok())
+                    && !items.is_empty()
+                {
+                    self.wire
+                        .send_update(
+                            sid.as_str(),
+                            SessionUpdate::PlanUpdate(translate::todos_to_plan(&items)),
+                        )
+                        .await?;
+                }
+                self.wire
+                    .send_update(
+                        sid.as_str(),
+                        SessionUpdate::ReplayComplete(ReplayComplete::new()),
+                    )
+                    .await?;
+            }
+
+            // ACP v2 requirement: MUST send a current `state_update` after any replay and
+            // before responding to `session/resume`, even when no replay was requested.
+            let current_state = if running {
+                StateUpdate::Running(RunningStateUpdate::new())
+            } else {
+                StateUpdate::Idle(IdleStateUpdate::new())
+            };
+            self.wire
+                .send_update(sid.as_str(), SessionUpdate::StateUpdate(current_state))
+                .await
+        }
+        .await;
+
+        let buffered = {
+            let mut reg = self.registry.lock().await;
+            if let Some(sess) = reg.sessions.get_mut(&sid) {
+                sess.replaying = false;
+                std::mem::take(&mut sess.pending_updates)
+            } else {
+                Vec::new()
+            }
+        };
+        replay_result?;
+        for (target_sid, upd) in buffered {
+            self.wire.send_update(target_sid, upd).await?;
         }
 
         let config_options = config::config_options(&self.kernel, sess_info.model.as_deref());
@@ -409,11 +505,8 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let req: DeleteSessionRequest = parse_params(params)?;
         let sid = req.session_id.0.to_string();
 
-        {
-            let mut reg = self.registry.lock().await;
-            reg.sessions.remove(&sid);
-            reg.child_parents.retain(|_, parent| parent != &sid);
-        }
+        self.detach_session(&sid).await;
+        self.remove_session_mcp(&sid).await;
 
         self.kernel
             .delete(&sid)
@@ -426,21 +519,11 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
     async fn session_close(
         &mut self,
         params: Option<Value>,
-    ) -> Result<CloseSessionResponse, Error> {
+    ) -> Result<CloseSessionResponse, CallErr> {
         let req: CloseSessionRequest = parse_params(params)?;
         let sid = req.session_id.0.to_string();
 
-        // Cancel background tasks owned by this session.
-        if let Ok(tasks) = self.kernel.tasks(&sid).await {
-            for t in tasks {
-                if !t.done() {
-                    let _ = self.kernel.cancel_task(&t.id);
-                }
-            }
-        }
-
-        // If foreground work is active on this attached session, cancel it and wait
-        // for the bridge to emit final updates + `idle` with `stopReason: "cancelled"`.
+        // Cancel active turn, queued prompts, and child tasks owned by this session.
         let waiter = {
             let mut reg = self.registry.lock().await;
             let Some(sess) = reg.sessions.get_mut(&sid) else {
@@ -456,38 +539,35 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             }
         };
 
-        if let Some(rx) = waiter {
-            let _ = self.kernel.interrupt(&sid);
-            if tokio::time::timeout(CLOSE_DRAIN_TIMEOUT, rx).await.is_err() {
-                let _ = self
-                    .wire
-                    .send_update(
-                        sid.as_str(),
-                        SessionUpdate::StateUpdate(StateUpdate::Idle(
-                            IdleStateUpdate::new().stop_reason(StopReason::Cancelled),
-                        )),
-                    )
-                    .await;
-            }
+        let _ = self.kernel.cancel_all(&sid).await;
+
+        if let Some(rx) = waiter
+            && tokio::time::timeout(CLOSE_DRAIN_TIMEOUT, rx).await.is_err()
+        {
+            self.wire
+                .send_update(
+                    sid.as_str(),
+                    SessionUpdate::StateUpdate(StateUpdate::Idle(
+                        IdleStateUpdate::new().stop_reason(StopReason::Cancelled),
+                    )),
+                )
+                .await?;
         }
 
-        {
-            let mut reg = self.registry.lock().await;
-            reg.sessions.remove(&sid);
-            reg.child_parents.retain(|_, parent| parent != &sid);
-        }
+        self.detach_session(&sid).await;
+        self.remove_session_mcp(&sid).await;
 
         Ok(CloseSessionResponse::new())
     }
 
-    async fn session_prompt(&mut self, params: Option<Value>) -> Result<PromptResponse, Error> {
+    async fn session_prompt(&mut self, params: Option<Value>) -> Result<PromptResponse, CallErr> {
         let req: PromptRequest = parse_params(params)?;
         let sid = req.session_id.0.to_string();
 
         let (cwd, cached_id) = {
             let reg = self.registry.lock().await;
             let Some(sess) = reg.sessions.get(&sid) else {
-                return Err(Error::session_not_found(req.session_id));
+                return Err(Error::session_not_found(req.session_id).into());
             };
             let cached = req
                 .idempotency_key
@@ -501,26 +581,25 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             return Ok(PromptResponse::new(existing_msg_id));
         }
 
-        let (text, files) = translate::prompt_to_plasma(&req.prompt)?;
+        let (text, files) = translate::prompt_to_plasma(&req.prompt).await?;
 
         let request_id = match req.idempotency_key.as_ref() {
             Some(key) => format!("acp:{}", key.as_str()),
             None => {
                 let n = self.prompt_seq.fetch_add(1, Ordering::Relaxed);
-                format!("acp_n_{n}")
+                format!("acp_n_{}_{n}", self.run_nonce)
             }
         };
         let message_id = format!("usr_{request_id}");
 
         let trimmed = text.trim();
-        let admission = if trimmed == "/compact" || trimmed.starts_with("/compact ") {
-            let _cid = self
-                .kernel
-                .compact(&sid)
+        let slash = parse_slash_command(trimmed);
+        let admission = if slash.is_some_and(|(name, _)| name == "compact") {
+            self.kernel
+                .compact_with_id(&sid, &request_id)
                 .await
-                .map_err(|e| map_session_error(e, &req.session_id))?;
-            Admission::Started
-        } else if let Some((cmd_name, cmd_args)) = parse_slash_command(trimmed)
+                .map_err(|e| map_session_error(e, &req.session_id))?
+        } else if let Some((cmd_name, cmd_args)) = slash
             && self
                 .kernel
                 .skills(&cwd)
@@ -548,15 +627,14 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
 
         // Echo the user message once (duplicates were already echoed when originally inserted).
         if admission != Admission::Duplicate {
-            let _ = self
-                .wire
+            self.wire
                 .send_update(
                     sid.as_str(),
                     SessionUpdate::UserMessage(
                         UserMessage::new(message_id.as_str()).content(req.prompt),
                     ),
                 )
-                .await;
+                .await?;
         }
 
         Ok(PromptResponse::new(message_id))
@@ -585,7 +663,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 self.kernel
                     .select_model_for(Some(&sid), Some(val.0.as_ref()), None)
                     .await
-                    .map_err(|e| map_config_error(e, &req.session_id))?
+                    .map_err(|e| map_session_error(e, &req.session_id))?
                     .1
             }
             CONFIG_THOUGHT_LEVEL => {
@@ -596,7 +674,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 self.kernel
                     .select_model_for(Some(&sid), None, Some(val.0.as_ref()))
                     .await
-                    .map_err(|e| map_config_error(e, &req.session_id))?
+                    .map_err(|e| map_session_error(e, &req.session_id))?
                     .1
             }
             other => {
@@ -672,17 +750,58 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         Ok(CancelTerminalResponse::new())
     }
 
-    async fn apply_mcp_servers(&self, extra: Vec<McpServerCfg>) {
-        let mut combined = self.base_mcp.clone();
-        for server in extra {
-            combined.retain(|s| s.name != server.name);
-            combined.push(server);
+    async fn detach_session(&self, sid: &str) {
+        let mut reg = self.registry.lock().await;
+        let mut drop_ids = vec![sid.to_owned()];
+        let mut idx = 0;
+        while idx < drop_ids.len() {
+            let parent = drop_ids[idx].clone();
+            idx += 1;
+            for (child, p) in &reg.child_parents {
+                if p == &parent && !drop_ids.contains(child) {
+                    drop_ids.push(child.clone());
+                }
+            }
         }
+        for id in &drop_ids {
+            reg.sessions.remove(id);
+            reg.child_parents.remove(id);
+        }
+        reg.child_parents.retain(|_, p| !drop_ids.contains(p));
+    }
+
+    async fn set_session_mcp(&mut self, sid: &str, extra: Vec<McpServerCfg>) {
+        self.session_mcp.insert(sid.to_owned(), extra);
+        self.recompute_mcp().await;
+    }
+
+    async fn remove_session_mcp(&mut self, sid: &str) {
+        if self.session_mcp.remove(sid).is_some() {
+            self.recompute_mcp().await;
+        }
+    }
+
+    async fn recompute_mcp(&mut self) {
+        let mut combined = self.base_mcp.clone();
+        for servers in self.session_mcp.values() {
+            for server in servers {
+                combined.retain(|s| s.name != server.name);
+                combined.push(server.clone());
+            }
+        }
+        if combined == self.applied_mcp {
+            return;
+        }
+        self.applied_mcp.clone_from(&combined);
+        let active_names: HashSet<&str> = combined.iter().map(|s| s.name.as_str()).collect();
+        let off = self
+            .base_mcp_off
+            .iter()
+            .filter(|(n, _)| !active_names.contains(n.as_str()))
+            .cloned()
+            .collect();
         self.kernel
-            .mcp_apply(plasma_kernel::mcpcfg::Resolved {
-                run: combined,
-                off: Vec::new(),
-            })
+            .mcp_apply(plasma_kernel::mcpcfg::Resolved { run: combined, off })
             .await;
     }
 }
@@ -740,6 +859,8 @@ fn validate_mcp_servers(servers: &[McpServer], cwd: &Path) -> Result<Vec<McpServ
     for server in servers {
         match server {
             McpServer::Stdio(s) => {
+                plasma_mcp::check_name(&s.name)
+                    .map_err(|e| Error::invalid_params().data(e))?;
                 if !seen.insert(s.name.clone()) {
                     return Err(Error::invalid_params()
                         .data(format!("duplicate MCP server name `{}`", s.name)));
@@ -768,9 +889,21 @@ fn validate_mcp_servers(servers: &[McpServer], cwd: &Path) -> Result<Vec<McpServ
                 });
             }
             McpServer::Http(h) => {
+                plasma_mcp::check_name(&h.name)
+                    .map_err(|e| Error::invalid_params().data(e))?;
                 if !seen.insert(h.name.clone()) {
                     return Err(Error::invalid_params()
                         .data(format!("duplicate MCP server name `{}`", h.name)));
+                }
+                let parsed = url::Url::parse(&h.url).map_err(|e| {
+                    Error::invalid_params()
+                        .data(format!("MCP HTTP server `{}` has invalid url: {e}", h.name))
+                })?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return Err(Error::invalid_params().data(format!(
+                        "MCP HTTP server `{}` url must use http or https",
+                        h.name
+                    )));
                 }
                 let headers: Vec<(String, String)> = h
                     .headers
@@ -804,9 +937,12 @@ fn map_store_error(err: plasma_store::Error) -> Error {
 fn map_kernel_error(err: KernelError) -> Error {
     match err {
         KernelError::UnknownSession(sid) => Error::session_not_found(sid),
-        KernelError::Invalid(msg) | KernelError::UnknownCommand(msg) => {
-            Error::invalid_params().data(msg)
-        }
+        KernelError::NoModel(msg)
+        | KernelError::Invalid(msg)
+        | KernelError::UnknownCommand(msg) => Error::invalid_params().data(msg),
+        KernelError::Provider(
+            e @ (plasma_provider::Error::MissingKey { .. } | plasma_provider::Error::Auth(_)),
+        ) => Error::auth_required().data(e.to_string()),
         other => Error::internal_error().data(other.to_string()),
     }
 }
@@ -818,16 +954,5 @@ fn map_session_error(
     match err {
         KernelError::UnknownSession(_) => Error::session_not_found(session_id.clone()),
         other => map_kernel_error(other),
-    }
-}
-
-fn map_config_error(
-    err: KernelError,
-    session_id: &agent_client_protocol_schema::v2::SessionId,
-) -> Error {
-    match err {
-        KernelError::UnknownSession(_) => Error::session_not_found(session_id.clone()),
-        KernelError::NoModel(msg) | KernelError::Invalid(msg) => Error::invalid_params().data(msg),
-        other => Error::internal_error().data(other.to_string()),
     }
 }
