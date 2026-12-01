@@ -243,8 +243,8 @@ impl Assistant {
             if !matches!(tool.status, ToolStatus::Streaming | ToolStatus::Running) {
                 continue;
             }
-            if matches!(tool.input, ToolInput::Streaming(_)) {
-                tool.input = ToolInput::Ready(serde_json::Value::Object(serde_json::Map::new()));
+            if let ToolInput::Streaming(raw) = &tool.input {
+                tool.input = ToolInput::Ready(settle_streaming_input(&tool.name, raw));
             }
             tool.status = ToolStatus::Error;
             if tool.error.is_none() {
@@ -813,6 +813,68 @@ impl SessionTranscript {
             self.cache = Arc::default();
         }
     }
+
+    /// Incrementally update cached block projections when only the last
+    /// message changed, avoiding a full-session rebuild on every streamed delta.
+    fn update_tail_cache(&mut self, tail_index: usize) {
+        if tail_index + 1 != self.messages.len() {
+            self.invalidate_cache();
+            return;
+        }
+        let Some(message) = self.messages.get(tail_index) else {
+            self.invalidate_cache();
+            return;
+        };
+        if self.hidden.contains(&message.id) {
+            self.invalidate_cache();
+            return;
+        }
+        let Some(cache) = Arc::get_mut(&mut self.cache) else {
+            self.cache = Arc::default();
+            return;
+        };
+        for reasoning_visible in [false, true] {
+            let idx = usize::from(reasoning_visible);
+            let raw_has = cache.raw[idx].get().is_some();
+            let grouped_has = cache.grouped[idx].get().is_some();
+            let held_has = cache.held[idx].get().is_some();
+            if !raw_has && !grouped_has && !held_has {
+                continue;
+            }
+            let tail_blocks: Vec<Arc<Block>> = message_blocks(message, reasoning_visible)
+                .into_iter()
+                .map(Arc::new)
+                .collect();
+            if let Some(raw) = cache.raw[idx].get_mut() {
+                while raw.last().is_some_and(|b| b.id.message_id == message.id) {
+                    raw.pop();
+                }
+                raw.extend(tail_blocks.iter().cloned());
+            }
+            if let Some(grouped) = cache.grouped[idx].get_mut() {
+                while grouped
+                    .last()
+                    .is_some_and(|b| b.id.message_id == message.id)
+                {
+                    grouped.pop();
+                }
+                let prev_is_tool = grouped
+                    .last()
+                    .is_some_and(|b| matches!(b.kind, BlockKind::ToolRun(_)));
+                if prev_is_tool {
+                    cache.grouped[idx] = OnceLock::new();
+                } else {
+                    grouped.extend(group_tools(tail_blocks.clone()));
+                }
+            }
+            if let Some(held) = cache.held[idx].get_mut() {
+                while held.last().is_some_and(|b| b.id.message_id == message.id) {
+                    held.pop();
+                }
+                held.extend(hold(tail_blocks));
+            }
+        }
+    }
 }
 
 /// Every retained session transcript.
@@ -959,7 +1021,7 @@ impl Transcript {
             match session
                 .messages
                 .iter()
-                .position(|existing| existing.id == message.id)
+                .rposition(|existing| existing.id == message.id)
             {
                 Some(index) => session.messages[index] = message,
                 None if session.pending(&message) => session.messages.push(message),
@@ -1395,10 +1457,10 @@ impl Transcript {
         let revision = self.bump();
         {
             let session = self.sessions.entry(session_id.to_string()).or_default();
-            match session
+            let index = match session
                 .messages
                 .iter()
-                .position(|message| message.id == message_id)
+                .rposition(|message| message.id == message_id)
             {
                 Some(index) => {
                     let message = &mut session.messages[index];
@@ -1410,6 +1472,7 @@ impl Transcript {
                         apply(assistant);
                     }
                     message.revision = revision;
+                    index
                 }
                 None => {
                     let mut assistant = Assistant::new(created);
@@ -1421,9 +1484,10 @@ impl Transcript {
                         local: false,
                         revision,
                     });
+                    session.messages.len().saturating_sub(1)
                 }
-            }
-            session.invalidate_cache();
+            };
+            session.update_tail_cache(index);
         }
         self.trim(session_id);
     }
@@ -1439,17 +1503,17 @@ impl Transcript {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return;
         };
-        let Some(message) = session
+        let Some(index) = session
             .messages
-            .iter_mut()
-            .find(|message| message.id == message_id)
+            .iter()
+            .rposition(|message| message.id == message_id)
         else {
             return;
         };
-        if let MessageKind::Assistant(assistant) = &mut message.kind {
+        if let MessageKind::Assistant(assistant) = &mut session.messages[index].kind {
             apply(assistant);
-            message.revision = revision;
-            session.invalidate_cache();
+            session.messages[index].revision = revision;
+            session.update_tail_cache(index);
         }
     }
 
@@ -1905,6 +1969,23 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
     blocks
 }
 
+/// Prefix/suffix for wait-only shell tool details (no `command`, only `wait`).
+const SHELL_WAIT_PREFIX: &str = "waiting up to ";
+const SHELL_WAIT_SUFFIX: &str = "s for a background task";
+
+/// Format a wait-only shell detail, e.g. `waiting up to 30s for a background task`.
+pub fn shell_wait_detail(secs: u64) -> String {
+    format!("{SHELL_WAIT_PREFIX}{secs}{SHELL_WAIT_SUFFIX}")
+}
+
+/// Whether `detail` is a formatted wait-only shell status rather than a command.
+pub fn is_shell_wait_detail(detail: &str) -> bool {
+    detail
+        .strip_prefix(SHELL_WAIT_PREFIX)
+        .and_then(|rest| rest.strip_suffix(SHELL_WAIT_SUFFIX))
+        .is_some_and(|num| !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// The detail cell of a tool call: the key argument the header shows, such as
 /// the file path, the command or the pattern. Input still streaming as JSON
 /// text is scanned for the key so the row names its target before it parses.
@@ -1920,6 +2001,9 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     }
     if tool.name == "image" {
         return image_detail(tool);
+    }
+    if matches!(tool.name.as_str(), "shell" | "bash") {
+        return shell_detail(tool);
     }
     let key = detail_key(&tool.name);
     let value = match &tool.input {
@@ -1937,6 +2021,59 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
         return Some(code_calls(&value));
     }
     Some(value)
+}
+
+fn wait_seconds(value: &serde_json::Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|secs| secs.is_finite() && *secs >= 0.0)
+            .map(|secs| secs.round() as u64)
+    })
+}
+
+fn shell_detail(tool: &ToolPart) -> Option<String> {
+    match &tool.input {
+        ToolInput::Ready(value) => {
+            if let Some(cmd) = value
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .filter(|cmd| !cmd.trim().is_empty())
+            {
+                return Some(cmd.to_string());
+            }
+            if let Some(secs) = value.get("wait").and_then(wait_seconds) {
+                return Some(shell_wait_detail(secs));
+            }
+            value
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .filter(|desc| !desc.trim().is_empty())
+                .map(ToString::to_string)
+        }
+        ToolInput::Streaming(text) => partial_string(text, "command")
+            .filter(|cmd| !cmd.trim().is_empty())
+            .or_else(|| partial_u64(text, "wait").map(shell_wait_detail))
+            .or_else(|| partial_string(text, "description").filter(|desc| !desc.trim().is_empty())),
+    }
+}
+
+fn settle_streaming_input(name: &str, raw: &str) -> serde_json::Value {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw)
+        && value.is_object()
+    {
+        return value;
+    }
+    let mut map = serde_json::Map::new();
+    let key = detail_key(name);
+    if let Some(val) = partial_string(raw, key) {
+        map.insert(key.to_string(), serde_json::Value::String(val));
+    } else if matches!(name, "shell" | "bash")
+        && let Some(secs) = partial_u64(raw, "wait")
+    {
+        map.insert("wait".to_string(), serde_json::Value::from(secs));
+    }
+    serde_json::Value::Object(map)
 }
 
 fn span_detail(tool: &ToolPart) -> Option<String> {
@@ -2322,32 +2459,66 @@ fn patch_target(patch: &str) -> Option<String> {
 /// far as it arrived. `None` until the value's opening quote is in.
 fn partial_string(text: &str, key: &str) -> Option<String> {
     let needle = format!("\"{key}\"");
-    let at = text.find(&needle)? + needle.len();
-    let rest = text[at..].trim_start().strip_prefix(':')?.trim_start();
-    let mut chars = rest.strip_prefix('"')?.chars();
-    let mut out = String::new();
-    while let Some(value) = chars.next() {
-        match value {
-            '"' => break,
-            '\\' => match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('r') => {}
-                Some('u') => {
-                    let code: String = chars.by_ref().take(4).collect();
-                    if let Some(decoded) =
-                        u32::from_str_radix(&code, 16).ok().and_then(char::from_u32)
-                    {
-                        out.push(decoded);
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find(&needle) {
+        let after_key = offset + pos + needle.len();
+        offset = after_key;
+        let Some(after_colon) = text[after_key..].trim_start().strip_prefix(':') else {
+            continue;
+        };
+        let Some(rest) = after_colon.trim_start().strip_prefix('"') else {
+            continue;
+        };
+        let mut chars = rest.chars();
+        let mut out = String::new();
+        while let Some(value) = chars.next() {
+            match value {
+                '"' => break,
+                '\\' => match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some('r') => {}
+                    Some('u') => {
+                        let code: String = chars.by_ref().take(4).collect();
+                        if code.len() == 4
+                            && let Some(decoded) =
+                                u32::from_str_radix(&code, 16).ok().and_then(char::from_u32)
+                        {
+                            out.push(decoded);
+                        }
                     }
-                }
-                Some(other) => out.push(other),
-                None => break,
-            },
-            other => out.push(other),
+                    Some(other) => out.push(other),
+                    None => break,
+                },
+                other => out.push(other),
+            }
+        }
+        if !out.is_empty() {
+            return Some(out);
         }
     }
-    (!out.is_empty()).then_some(out)
+    None
+}
+
+/// The non-negative integer value of `key` in partial JSON text.
+fn partial_u64(text: &str, key: &str) -> Option<u64> {
+    let needle = format!("\"{key}\"");
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find(&needle) {
+        let after_key = offset + pos + needle.len();
+        offset = after_key;
+        let Some(after_colon) = text[after_key..].trim_start().strip_prefix(':') else {
+            continue;
+        };
+        let rest = after_colon.trim_start();
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if !digits.is_empty()
+            && let Ok(value) = digits.parse::<u64>()
+        {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// One file a write, edit or patch changed, from the call's `metadata.files`.
@@ -2672,6 +2843,124 @@ mod tests {
             tool_detail(&tool("write", ToolInput::Streaming(r#"{"pa"#.to_string()))),
             None
         );
+
+        // Escapes (\n, \t, \\, \", incomplete \u) and earlier mention of "command" in another field.
+        let escaped = r#"{"description":"mentions \"command\" here","command":"echo \"ok\"\\path\tcol\nline2\u00"#;
+        assert_eq!(
+            tool_detail(&tool("shell", ToolInput::Streaming(escaped.to_string()))).as_deref(),
+            Some("echo \"ok\"\\path\tcol\nline2")
+        );
+
+        // Wait-only shell calls (ready and streaming, including empty command).
+        assert_eq!(
+            tool_detail(&tool("shell", ToolInput::Ready(json!({ "wait": 30 })))).as_deref(),
+            Some("waiting up to 30s for a background task")
+        );
+        assert_eq!(
+            tool_detail(&tool(
+                "shell",
+                ToolInput::Ready(json!({ "command": "   ", "wait": 15 }))
+            ))
+            .as_deref(),
+            Some("waiting up to 15s for a background task")
+        );
+        assert_eq!(
+            tool_detail(&tool(
+                "shell",
+                ToolInput::Streaming(r#"{"wait": 45"#.to_string())
+            ))
+            .as_deref(),
+            Some("waiting up to 45s for a background task")
+        );
+        assert!(super::is_shell_wait_detail(
+            "waiting up to 30s for a background task"
+        ));
+        assert!(!super::is_shell_wait_detail("cargo test"));
+    }
+
+    #[test]
+    fn settle_open_tools_preserves_streamed_shell_command() {
+        use super::{Assistant, AssistantPart};
+        let mut assistant = Assistant::new(1.0);
+        let t = assistant.ensure_tool("c1", "shell", 1.0);
+        assert!(t.is_some());
+        if let Some(t) = t {
+            t.input = ToolInput::Streaming(r#"{"command": "cargo test -p pla"#.to_string());
+        }
+        let err = plasma_protocol::StructuredError {
+            kind: "interrupted".to_string(),
+            message: "interrupted".to_string(),
+            status: None,
+        };
+        assert!(assistant.settle_open_tools(2.0, &err));
+        let Some(AssistantPart::Tool(settled)) = assistant.content.first() else {
+            panic!("expected tool part");
+        };
+        assert!(matches!(settled.input, ToolInput::Ready(_)));
+        assert_eq!(tool_detail(settled).as_deref(), Some("cargo test -p pla"));
+    }
+
+    #[test]
+    fn incremental_tail_cache_preserves_prefix_arcs_and_handles_tool_grouping() {
+        use super::{
+            Assistant, AssistantPart, BlockKind, MessageKind, Shape, TextPart, Transcript,
+            TranscriptMessage,
+        };
+        use std::sync::Arc;
+
+        let mut transcript = Transcript::new();
+        transcript.upsert(
+            "ses_1",
+            TranscriptMessage {
+                id: "u1".to_string(),
+                created: 1.0,
+                kind: MessageKind::User {
+                    text: "hello".to_string(),
+                },
+                local: false,
+                revision: 0,
+            },
+        );
+        let mut a1 = Assistant::new(2.0);
+        a1.content.push(AssistantPart::Text(TextPart {
+            ordinal: 0,
+            text: "start".to_string(),
+        }));
+        transcript.upsert(
+            "ses_1",
+            TranscriptMessage {
+                id: "a1".to_string(),
+                created: 2.0,
+                kind: MessageKind::Assistant(Box::new(a1)),
+                local: false,
+                revision: 0,
+            },
+        );
+
+        let raw_before = transcript.blocks("ses_1", false);
+        let grouped_before = transcript.shaped_blocks("ses_1", false, Shape::Grouped);
+        assert_eq!(raw_before.len(), 2);
+        assert_eq!(grouped_before.len(), 2);
+
+        transcript.edit_assistant("ses_1", "a1", |a| {
+            if let Some(text) = a.text_mut(Some(0)) {
+                text.text.push_str(" more");
+            }
+        });
+
+        let raw_after = transcript.blocks("ses_1", false);
+        let grouped_after = transcript.shaped_blocks("ses_1", false, Shape::Grouped);
+        assert!(Arc::ptr_eq(&raw_before[0], &raw_after[0]));
+        assert!(Arc::ptr_eq(&grouped_before[0], &grouped_after[0]));
+        assert!(!Arc::ptr_eq(&raw_before[1], &raw_after[1]));
+        assert!(matches!(
+            &raw_after[1].kind,
+            BlockKind::Text { text, .. } if text == "start more"
+        ));
+        assert!(matches!(
+            &grouped_after[1].kind,
+            BlockKind::Text { text, .. } if text == "start more"
+        ));
     }
 
     fn written(input: serde_json::Value, patch: serde_json::Value) -> ToolPart {

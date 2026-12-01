@@ -299,14 +299,24 @@ impl Item<'_> {
 /// Each subagent is one block: the spawning calls of a run that anchors a
 /// subagent are left out, and a run of nothing else is left out whole.
 pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]) -> Vec<Item<'a>> {
-    let mut anchored: Vec<Vec<&SubagentBlock>> = vec![Vec::new(); blocks.len()];
+    if subagents.is_empty() {
+        return blocks.iter().map(|block| Item::Block(block)).collect();
+    }
+    let mut anchored: Vec<(usize, &SubagentBlock<'a>)> = Vec::with_capacity(subagents.len());
     for subagent in subagents {
         if let Some(index) = anchor(blocks, subagent) {
-            anchored[index].push(subagent);
+            anchored.push((index, subagent));
         }
     }
-    let mut items = Vec::with_capacity(blocks.len() + subagents.len());
-    for (block, children) in blocks.iter().zip(anchored) {
+    anchored.sort_by_key(|(index, _)| *index);
+    let mut items = Vec::with_capacity(blocks.len() + anchored.len());
+    let mut cursor = 0usize;
+    for (block_index, block) in blocks.iter().enumerate() {
+        let start = cursor;
+        while cursor < anchored.len() && anchored[cursor].0 == block_index {
+            cursor += 1;
+        }
+        let children = &anchored[start..cursor];
         match &block.kind {
             BlockKind::ToolRun(run) if !children.is_empty() => {
                 let replaced: Vec<_> = run
@@ -315,7 +325,7 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
                     .filter(|call| {
                         spawning(call)
                             && blocked_resumes(call).is_empty()
-                            && children.iter().any(|child| match &child.task.call_id {
+                            && children.iter().any(|(_, child)| match &child.task.call_id {
                                 Some(id) => id == &call.id && child.postdates(call),
                                 None => call.name != "session_resume",
                             })
@@ -330,7 +340,7 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
             }
             _ => items.push(Item::Block(block)),
         }
-        items.extend(children.into_iter().map(Item::Subagent));
+        items.extend(children.iter().map(|(_, child)| Item::Subagent(child)));
     }
     items
 }
@@ -423,6 +433,14 @@ struct Cached {
     targets: Vec<(Range<usize>, Fold)>,
 }
 
+#[derive(Debug, Clone)]
+struct MeasuredItem {
+    id: BlockId,
+    key: CacheKey,
+    folds: u64,
+    lines_len: usize,
+}
+
 /// The transcript renderer, its committed set and the wrapped rows of every
 /// item it rendered.
 pub struct Renderer {
@@ -432,6 +450,10 @@ pub struct Renderer {
     cache: HashMap<BlockId, Cached>,
     /// Starting row of each item from the last [`Self::measure`], for O(log N) lookup.
     offsets: Vec<usize>,
+    /// Item stamps parallel to [`Self::offsets`] so unchanged items skip
+    /// `HashMap` probes and markdown fence scans on subsequent frames.
+    measured: Vec<MeasuredItem>,
+    measured_width: u16,
     wraps: u64,
     open_items: BTreeSet<BlockId>,
     open_calls: BTreeSet<String>,
@@ -453,6 +475,8 @@ impl Renderer {
             committed: BTreeSet::new(),
             cache: HashMap::new(),
             offsets: Vec::new(),
+            measured: Vec::new(),
+            measured_width: 0,
             wraps: 0,
             open_items: BTreeSet::new(),
             open_calls: BTreeSet::new(),
@@ -528,6 +552,7 @@ impl Renderer {
         self.markdown.clear();
         self.cache.clear();
         self.offsets.clear();
+        self.measured.clear();
     }
 
     /// Forget what was committed so history can be re-emitted at a new width.
@@ -537,6 +562,7 @@ impl Renderer {
         self.markdown.clear();
         self.cache.clear();
         self.offsets.clear();
+        self.measured.clear();
     }
 
     pub fn committed(&self) -> usize {
@@ -551,6 +577,7 @@ impl Renderer {
             self.streamed_text.remove(id);
         }
         self.offsets.clear();
+        self.measured.clear();
         self.committed.extend(ids.iter().cloned());
     }
 
@@ -567,6 +594,11 @@ impl Renderer {
     /// Off-screen code fences skip syntax highlighting until rendered into the
     /// visible viewport via [`Self::append_view`].
     pub fn measure(&mut self, items: &[Item<'_>], now: f64, width: u16) -> usize {
+        let same_width = self.measured_width == width;
+        if !same_width {
+            self.measured.clear();
+            self.measured_width = width;
+        }
         self.offsets.clear();
         self.offsets.reserve(items.len());
         let mut rows = 0usize;
@@ -575,8 +607,36 @@ impl Renderer {
                 rows = rows.saturating_add(1);
             }
             self.offsets.push(rows);
-            rows = rows.saturating_add(self.lines_with(item, now, width, false, true).len());
+            let key = item_cache_key(item);
+            let folds = item_folds(item, self.folds);
+            let len = if same_width
+                && key != CacheKey::Live
+                && let Some(entry) = self.measured.get(index)
+                && entry.key == key
+                && entry.folds == folds
+                && entry.id == *item.id()
+            {
+                entry.lines_len
+            } else {
+                let len = self
+                    .lines_with_key(item, (key, folds), now, width, false, true)
+                    .len();
+                let updated = MeasuredItem {
+                    id: item.id().clone(),
+                    key,
+                    folds,
+                    lines_len: len,
+                };
+                if let Some(slot) = self.measured.get_mut(index) {
+                    *slot = updated;
+                } else {
+                    self.measured.push(updated);
+                }
+                len
+            };
+            rows = rows.saturating_add(len);
         }
+        self.measured.truncate(items.len());
         if self.cache.len() > items.len() || self.markdown.frozen_len() > items.len() {
             let live: BTreeSet<&BlockId> = items.iter().map(Item::id).collect();
             self.cache.retain(|id, _| live.contains(id));
@@ -669,7 +729,12 @@ impl Renderer {
                 row = end;
             }
             for idx in to_highlight {
-                let _ = self.lines_with(&items[idx], now, width, true, false);
+                let len = self.lines_with(&items[idx], now, width, true, false).len();
+                if self.measured_width == width
+                    && let Some(entry) = self.measured.get_mut(idx)
+                {
+                    entry.lines_len = len;
+                }
             }
         }
         self.visit(items, range, |row| {
@@ -745,59 +810,31 @@ impl Renderer {
         visible: bool,
         count_wrap: bool,
     ) -> &[Line<'static>] {
-        let key = match item {
-            Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
-                BlockKind::ToolRun(run) if run.live => CacheKey::Live,
-                BlockKind::Compaction {
-                    status: plasma_protocol::CompactionState::Running,
-                    ..
-                } => CacheKey::Live,
-                _ => match item {
-                    Item::Spawner(_, ids) => {
-                        let mut hasher = DefaultHasher::new();
-                        ids.hash(&mut hasher);
-                        CacheKey::Spawner(block.version, block.complete, hasher.finish())
-                    }
-                    _ => CacheKey::Block(block.version, block.complete),
-                },
-            },
-            Item::Subagent(block) if block.complete() => CacheKey::Subagent {
-                status: block.task.status,
-                started: block.task.time.started.map(f64::to_bits),
-                completed: block.task.time.completed.map(f64::to_bits),
-                title: text_hash(&block.task.title),
-                name: text_hash(&block.name),
-                result: block.task.result.as_deref().map_or(0, text_hash),
-                error: block.task.error.as_deref().map_or(0, text_hash),
-            },
-            Item::Subagent(_) => CacheKey::Live,
-        };
-        let foldable = match item {
-            Item::Block(block) => {
-                matches!(
-                    block.kind,
-                    BlockKind::ToolRun(_)
-                        | BlockKind::TaskNote { .. }
-                        | BlockKind::Injection { .. }
-                        | BlockKind::Skill { .. }
-                )
-            }
-            Item::Spawner(..) | Item::Subagent(_) => true,
-        };
-        let folds = if foldable { self.folds } else { 0 };
-        let needs_hl = item_has_fence(item);
-        let want_hl = visible && needs_hl;
+        let stamp = (item_cache_key(item), item_folds(item, self.folds));
+        self.lines_with_key(item, stamp, now, width, visible, count_wrap)
+    }
+
+    fn lines_with_key(
+        &mut self,
+        item: &Item<'_>,
+        (key, folds): (CacheKey, u64),
+        now: f64,
+        width: u16,
+        visible: bool,
+        count_wrap: bool,
+    ) -> &[Line<'static>] {
         let hit = key != CacheKey::Live
             && self.cache.get(item.id()).is_some_and(|cached| {
                 cached.width == width
                     && cached.key == key
                     && cached.folds == folds
-                    && (!want_hl || cached.highlighted)
+                    && (!visible || cached.highlighted || !item_has_fence(item))
             });
         if !hit {
             if count_wrap {
                 self.wraps = self.wraps.saturating_add(1);
             }
+            let needs_hl = item_has_fence(item);
             let inner = width.saturating_sub(GUTTER);
             let (lines, targets) = match item {
                 Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
@@ -1835,8 +1872,9 @@ fn call_exit(call: &ToolCall) -> Option<String> {
         .filter(|code| code != "0")
 }
 
-/// One call row: state glyph and tool name. Pending rows add only elapsed
-/// time; settled rows can also show arguments and result details.
+/// One call row: state glyph, tool name and key argument. Pending rows shimmer
+/// and append live elapsed time; settled rows also add diff counts, exit codes
+/// and result facts.
 fn call_line(
     call: &ToolCall,
     exit: Option<&str>,
@@ -1866,16 +1904,9 @@ fn call_line(
     }
     let detail_start = spans.len();
     let mut extra_cmd_lines: Vec<String> = Vec::new();
-    if pending {
-        if let Some(elapsed) = elapsed_between(call.started, Some(now)) {
-            spans.push(Span::styled(
-                format!("  {}", duration(elapsed)),
-                theme.style(TextRole::Faint),
-            ));
-        }
-    } else if let Some(detail) = &call.detail {
+    if let Some(detail) = &call.detail {
         spans.push(Span::raw(" "));
-        if shell {
+        if shell && !plasma_tui_core::transcript::is_shell_wait_detail(detail) {
             spans.push(Span::styled(
                 "$ ",
                 theme
@@ -1922,9 +1953,15 @@ fn call_line(
             theme.style(TextRole::DiffRemoved),
         ));
     }
-    if !pending
-        && let Some(elapsed) =
-            elapsed_between(call.started, call.completed).filter(|ms| *ms >= SHOWN_DURATION)
+    if pending {
+        if let Some(elapsed) = elapsed_between(call.started, Some(now)) {
+            spans.push(Span::styled(
+                format!("  {}", duration(elapsed)),
+                theme.style(TextRole::Faint),
+            ));
+        }
+    } else if let Some(elapsed) =
+        elapsed_between(call.started, call.completed).filter(|ms| *ms >= SHOWN_DURATION)
     {
         spans.push(Span::styled(
             format!("  {}", duration(elapsed)),
@@ -1974,7 +2011,7 @@ fn call_line(
         rows.extend(wrapped);
     }
     let row_cap = if shell { EXPANDED_LINES } else { CALL_LINES };
-    if !pending && !expanded && rows.len() > row_cap {
+    if !expanded && rows.len() > row_cap {
         rows.truncate(row_cap);
         if let Some(last) = rows.last_mut() {
             *last = clip_line(std::mem::take(last), wrap_width, theme);
@@ -2369,6 +2406,52 @@ fn is_failed(call: &ToolCall) -> bool {
 
 fn is_user_shell(call: &ToolCall) -> bool {
     is_shell(&call.name) && call.id.starts_with("shell_")
+}
+
+fn item_cache_key(item: &Item<'_>) -> CacheKey {
+    match item {
+        Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
+            BlockKind::ToolRun(run) if run.live => CacheKey::Live,
+            BlockKind::Compaction {
+                status: plasma_protocol::CompactionState::Running,
+                ..
+            } => CacheKey::Live,
+            _ => match item {
+                Item::Spawner(_, ids) => {
+                    let mut hasher = DefaultHasher::new();
+                    ids.hash(&mut hasher);
+                    CacheKey::Spawner(block.version, block.complete, hasher.finish())
+                }
+                _ => CacheKey::Block(block.version, block.complete),
+            },
+        },
+        Item::Subagent(block) if block.complete() => CacheKey::Subagent {
+            status: block.task.status,
+            started: block.task.time.started.map(f64::to_bits),
+            completed: block.task.time.completed.map(f64::to_bits),
+            title: text_hash(&block.task.title),
+            name: text_hash(&block.name),
+            result: block.task.result.as_deref().map_or(0, text_hash),
+            error: block.task.error.as_deref().map_or(0, text_hash),
+        },
+        Item::Subagent(_) => CacheKey::Live,
+    }
+}
+
+fn item_folds(item: &Item<'_>, current: u64) -> u64 {
+    let foldable = match item {
+        Item::Block(block) => {
+            matches!(
+                block.kind,
+                BlockKind::ToolRun(_)
+                    | BlockKind::TaskNote { .. }
+                    | BlockKind::Injection { .. }
+                    | BlockKind::Skill { .. }
+            )
+        }
+        Item::Spawner(..) | Item::Subagent(_) => true,
+    };
+    if foldable { current } else { 0 }
 }
 
 fn item_has_fence(item: &Item<'_>) -> bool {

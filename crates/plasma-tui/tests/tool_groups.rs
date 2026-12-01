@@ -114,11 +114,9 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
         "{shown:#?}"
     );
     assert!(
-        shown.iter().any(|l| l.contains("shell  3.1s")),
-        "{shown:#?}"
-    );
-    assert!(
-        !shown.iter().any(|l| l.contains("cargo test")),
+        shown
+            .iter()
+            .any(|l| l.contains("shell $ cargo test") && l.contains("3.1s")),
         "{shown:#?}"
     );
 }
@@ -602,8 +600,8 @@ fn render_summary_running_call_toggle_and_expand_all_preserve_privacy() -> Resul
         &mut state,
         fixture::tool_running(
             "c6",
-            "shell",
-            json!({ "command": "secret_cmd --token=xyz" }),
+            "mcp__tracker__lookup",
+            json!({ "token": "secret-token-xyz" }),
             1_900.0,
         ),
     );
@@ -619,9 +617,10 @@ fn render_summary_running_call_toggle_and_expand_all_preserve_privacy() -> Resul
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
+    let expected_name = format!("tracker {} lookup  3.1s", theme.arrow());
     let call_idx = rows
         .iter()
-        .position(|l| l.contains("shell  3.1s"))
+        .position(|l| l.contains(&expected_name))
         .ok_or(format!("missing running call: {rows:#?}"))?;
     let fold = renderer.targets(&items, 0..total)[call_idx]
         .clone()
@@ -642,7 +641,7 @@ fn render_summary_running_call_toggle_and_expand_all_preserve_privacy() -> Resul
         "{toggled_rows:#?}"
     );
     assert!(
-        !toggled_rows.iter().any(|l| l.contains("secret_cmd")),
+        !toggled_rows.iter().any(|l| l.contains("secret-token-xyz")),
         "running call must stay private even when toggled: {toggled_rows:#?}"
     );
 
@@ -658,7 +657,7 @@ fn render_summary_running_call_toggle_and_expand_all_preserve_privacy() -> Resul
         "{exp_rows:#?}"
     );
     assert!(
-        !exp_rows.iter().any(|l| l.contains("secret_cmd")),
+        !exp_rows.iter().any(|l| l.contains("secret-token-xyz")),
         "running call must stay private under expand_all: {exp_rows:#?}"
     );
     Ok(())

@@ -4199,3 +4199,167 @@ fn measure_skips_offscreen_highlighting_and_prunes_frozen_markdown() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user_shell() -> Test {
+    // 1. Streaming partial JSON command (including basic escapes) shows immediately.
+    let streaming_part = plasma_protocol::AssistantPart::Tool {
+        id: "call_stream".to_string(),
+        name: "shell".to_string(),
+        executed: Some(false),
+        state: plasma_protocol::ToolState::Streaming {
+            input: r#"{"command": "cargo test -p pla && echo \"hi\"\tnow"#.to_string(),
+        },
+        time: plasma_protocol::MessageTime {
+            created: 1_000.0,
+            completed: None,
+        },
+    };
+    // 2. Running shell call shows `$ <command>` + elapsed time while shimmering.
+    let running_part = fixture::tool_running(
+        "call_run",
+        "shell",
+        json!({ "command": "cargo test --workspace" }),
+        1_100.0,
+    );
+    // 3. Wait-only shell call (no command, only wait) shows `waiting up to Ns for a background task`
+    //    without bare `shell` or a `$ ` prefix.
+    let wait_running_part =
+        fixture::tool_running("call_wait_run", "shell", json!({ "wait": 30 }), 1_200.0);
+    let wait_done_part = fixture::tool_completed(
+        "call_wait_done",
+        "shell",
+        json!({ "wait": 15 }),
+        "still running after 15 s",
+        1_300.0,
+        1_500.0,
+    );
+    // 4. User `!shell` row (running & completed) and background shell row always show command.
+    let user_shell_running = fixture::tool_running(
+        "shell_user_1",
+        "shell",
+        json!({ "command": "git status --short" }),
+        1_400.0,
+    );
+    let bg_shell_done = fixture::tool_with_facts(
+        "call_bg",
+        "shell",
+        json!({ "command": "cargo watch -x test", "run_in_background": true }),
+        false,
+        "Running in the background as task task_bg1",
+        json!({ "task_id": "task_bg1" }),
+    );
+
+    let mut state = fixture::ready();
+    let mut open_msg = fixture::assistant(
+        "a_shell_cases",
+        1_000.0,
+        2_000.0,
+        vec![
+            streaming_part,
+            running_part,
+            wait_running_part,
+            user_shell_running,
+            bg_shell_done,
+        ],
+    );
+    if let plasma_protocol::SessionMessage::Assistant(ref mut a) = open_msg {
+        a.time.completed = None;
+        a.finish = None;
+    }
+    let settled_wait_msg = fixture::assistant(
+        "a_wait_done",
+        950.0,
+        990.0,
+        vec![wait_done_part, fixture::text("continuing after wait")],
+    );
+    let echo_shell = plasma_protocol::SessionMessage::Shell(plasma_protocol::ShellMessage {
+        id: "msg_shell_echo".to_string(),
+        time: plasma_protocol::ShellTime {
+            created: 900.0,
+            completed: None,
+        },
+        command: "ls -la".to_string(),
+        status: plasma_protocol::ShellStatus::Exited,
+        exit: Some(plasma_protocol::ShellExit::Finite(0.0)),
+        output: None,
+    });
+    fixture::load(&mut state, vec![echo_shell, settled_wait_msg, open_msg]);
+    let blocks = state.blocks();
+    let items = transcript::sequence(&blocks, &[]);
+
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let t = Theme::new(color, glyphs);
+            for compact in [false, true] {
+                let mut renderer = Renderer::new(t);
+                renderer.set_compact(compact);
+                let total = renderer.measure(&items, 2_500.0, 100);
+                let lines = renderer.rows(&items, 0..total);
+                let rendered = all_text(&lines);
+                assert_no_controls(&lines);
+                assert!(
+                    lines.iter().all(|l| measured(l) <= 100),
+                    "{color:?} {glyphs:?} compact={compact}: width overflow\n{rendered}"
+                );
+                // Echo row
+                assert!(rendered.contains("$ ls -la"), "{rendered}");
+                // 1. Streaming partial JSON command
+                assert!(
+                    rendered.contains("shell $ cargo test -p pla && echo \"hi\""),
+                    "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
+                );
+                assert!(
+                    rendered.contains("1.5s"),
+                    "streaming shell should still show elapsed time:\n{rendered}"
+                );
+                // 2. Running shell call
+                assert!(
+                    rendered.contains("shell $ cargo test --workspace"),
+                    "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
+                );
+                assert!(
+                    rendered.contains("1.4s"),
+                    "running shell should still show elapsed time:\n{rendered}"
+                );
+                // 3. Wait-only shell calls (no `$ ` prefix!)
+                assert!(
+                    rendered.contains("shell waiting up to 30s for a background task"),
+                    "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
+                );
+                assert!(
+                    !rendered.contains("$ waiting up to 30s"),
+                    "wait-only shell must not render a `$ ` prompt:\n{rendered}"
+                );
+                if !compact {
+                    assert!(
+                        rendered.contains("shell waiting up to 15s for a background task"),
+                        "{color:?} {glyphs:?}:\n{rendered}"
+                    );
+                }
+                // 4. User `!shell` running + background shell row
+                assert!(
+                    rendered.contains("shell $ git status --short"),
+                    "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
+                );
+                assert!(
+                    rendered.contains("$ cargo watch -x test"),
+                    "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
+                );
+                assert!(
+                    rendered.contains("started in background"),
+                    "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
+                );
+                if glyphs == GlyphTier::Ascii {
+                    assert!(rendered.is_ascii(), "{color:?}: {rendered:?}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
