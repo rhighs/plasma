@@ -73,6 +73,33 @@ pub fn open_url(url: &str) {
         .stderr(std::process::Stdio::null())
         .spawn();
 }
+
+/// Each running child holds open files (session lock, store reads, sockets).
+/// macOS starts processes at 256, which a burst of subagents exhausts; their
+/// writes then fail with EMFILE and tasks fail or stay `running`.
+fn raise_file_limit() {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        let lim = getrlimit(Resource::Nofile);
+        // macOS refuses a soft limit above OPEN_MAX even when hard is unlimited.
+        let cap = if cfg!(target_os = "macos") {
+            10_240
+        } else {
+            u64::MAX
+        };
+        let want = lim.maximum.map_or(cap, |hard| hard.min(cap));
+        if lim.current.is_some_and(|soft| soft < want) {
+            let _ = setrlimit(
+                Resource::Nofile,
+                Rlimit {
+                    current: Some(want),
+                    maximum: lim.maximum,
+                },
+            );
+        }
+    }
+}
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Provider, Reply, Search, Web};
 pub use questions::{Asked, Question, Status as QuestionStatus, validate as validate_answer};
@@ -518,6 +545,7 @@ impl Kernel {
     }
 
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
+        raise_file_limit();
         let mut store = Store::open(dir)?;
         pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
         // Resumed subagents answer their parent's agent call before recover

@@ -5452,3 +5452,152 @@ async fn retry_after_usage_keeps_prior_attempt_usage_when_later_attempt_has_none
     k.shutdown().await;
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hung_mcp_server_delays_the_first_turn_by_10s_and_later_turns_by_2s() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("one"), text("two")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.mcp.push(plasma_mcp::ServerCfg {
+        name: "hung".into(),
+        transport: plasma_mcp::Transport::Stdio {
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), "sleep 60".into()],
+            env: Vec::new(),
+            cwd: None,
+        },
+        tools: None,
+        timeout: Duration::from_secs(60),
+    });
+    let (k, sid, mut rx) = open(&e, c).await?;
+    let t = std::time::Instant::now();
+    k.prompt(&sid, "r1", "go").await?;
+    tokio::time::timeout(
+        Duration::from_secs(14),
+        until_in_unbounded(&mut rx, &sid, kind::TURN_FINISHED),
+    )
+    .await??;
+    let first = t.elapsed();
+    assert!(first >= Duration::from_secs(9) && first < Duration::from_secs(13));
+    let t = std::time::Instant::now();
+    turn(&k, &mut rx, &sid, "r2", "again").await?;
+    assert!(t.elapsed() < Duration::from_secs(4));
+    let t = std::time::Instant::now();
+    k.shutdown().await;
+    assert!(t.elapsed() < Duration::from_secs(1));
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn until_in_unbounded(
+    rx: &mut broadcast::Receiver<Signal>,
+    sid: &str,
+    want: &str,
+) -> Result<(), broadcast::error::RecvError> {
+    loop {
+        match rx.recv().await {
+            Ok(Signal::Durable(e)) if e.aggregate_id == sid && e.kind == want => return Ok(()),
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+enum Ending {
+    Normal,
+    Interrupt,
+    Shutdown,
+}
+
+#[cfg(unix)]
+async fn recorded_pid(e: &Env, file: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let read = async {
+        loop {
+            if let Ok(p) = std::fs::read_to_string(e.work.join(file))
+                && p.ends_with('\n')
+            {
+                return p.trim().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    Ok(tokio::time::timeout(Duration::from_secs(10), read).await?)
+}
+
+/// A background shell and a subagent's shell each leave a `sleep` behind; no
+/// ending may leave either one running.
+#[cfg(unix)]
+async fn leaves_no_children(ending: Ending) -> Test {
+    let e = env()?;
+    let tail = match ending {
+        Ending::Normal => "sleep 1",
+        _ => "wait",
+    };
+    let own = format!("sleep 300 & echo $! > own.pid; {tail}");
+    let sub = format!("sleep 300 & echo $! > sub.pid; {tail}");
+    let (url, _) = serve_routes(vec![
+        route(
+            "launch everything",
+            calls(&[
+                (
+                    "c1",
+                    "shell",
+                    json!({"command": own, "run_in_background": true}),
+                ),
+                (
+                    "c2",
+                    "agent",
+                    json!({"description": "d", "prompt": "find the thing"}),
+                ),
+            ]),
+        ),
+        route(
+            "find the thing",
+            tool("c3", "shell", json!({"command": sub})),
+        ),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url)).await?;
+    k.prompt(&sid, "r1", "launch everything").await?;
+    let own = recorded_pid(&e, "own.pid").await?;
+    let sub = recorded_pid(&e, "sub.pid").await?;
+    assert!(alive(&own) && alive(&sub));
+    match ending {
+        Ending::Normal => {
+            until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+            task_status(&k, &sid, "completed").await?;
+        }
+        Ending::Interrupt => {
+            assert!(k.interrupt(&sid));
+            until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+        }
+        Ending::Shutdown => {}
+    }
+    k.shutdown().await;
+    drop(k);
+    for pid in [&own, &sub] {
+        eventually(Duration::from_secs(5), async || !alive(pid)).await?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_normal_end_leaves_no_shell_children() -> Test {
+    leaves_no_children(Ending::Normal).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interrupt_leaves_no_shell_children() -> Test {
+    leaves_no_children(Ending::Interrupt).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shutdown_leaves_no_shell_children() -> Test {
+    leaves_no_children(Ending::Shutdown).await
+}

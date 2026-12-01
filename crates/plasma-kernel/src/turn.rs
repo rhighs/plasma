@@ -33,6 +33,7 @@ const PARALLEL: usize = 10;
 /// How long a turn waits for MCP servers still connecting before its first
 /// request; a server that is slower joins a later request.
 const MCP_WAIT: Duration = Duration::from_secs(2);
+const MCP_FIRST_WAIT: Duration = Duration::from_secs(10);
 
 /// Model calls that may continue a response cut off by the output limit.
 const CONTINUATIONS: u32 = 3;
@@ -792,7 +793,16 @@ impl Kernel {
     ) -> Result<(String, Vec<Tool>, PathBuf)> {
         let s0 = self.session(sid)?;
         self.inner.mcp.ensure_started();
-        self.inner.mcp.settled(MCP_WAIT).await;
+        let first = !self
+            .inner
+            .mcp_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(sid);
+        self.inner
+            .mcp
+            .settled(if first { MCP_FIRST_WAIT } else { MCP_WAIT })
+            .await;
         self.mcp_note(sid, turn_id).await?;
         for (server, error) in self.inner.mcp.take_failures() {
             self.live(

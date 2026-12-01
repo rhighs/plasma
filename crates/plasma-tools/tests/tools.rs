@@ -986,6 +986,15 @@ async fn confine_writes_refuses_outside_paths_while_allowing_inside_writes_and_o
     .await?;
     assert_eq!(std::fs::read_to_string(&abs_inside_new)?, "ok\n");
 
+    let shell_err = run("shell", json!({ "command": "pwd", "cwd": sibling }), &c)
+        .await
+        .err()
+        .ok_or("expected shell cwd outside worktree to fail")?;
+    assert!(
+        shell_err.to_string().contains("outside worktree"),
+        "unexpected error: {shell_err}"
+    );
+
     // Default (confine_writes = false) still allows writing to sibling paths.
     c.confine_writes = false;
     run(

@@ -46,6 +46,12 @@ fn workdir(args: &ShellArgs, ctx: &Ctx) -> Result<(PathBuf, bool), Error> {
     match &args.cwd {
         Some(cwd) => {
             let t = crate::fs::resolve(ctx, cwd);
+            if ctx.confine_writes && t.outside {
+                return Err(Error::Failed(format!(
+                    "shell cwd outside worktree {} is not allowed; stay inside your worktree",
+                    ctx.root.display()
+                )));
+            }
             if !t.path.is_dir() {
                 return Err(Error::Failed(format!("{} is not a directory", t.subject)));
             }
