@@ -328,16 +328,48 @@ async fn resolve(web: &Web, u: &Url) -> Result<Pin, Error> {
     Ok(name.map(|n| (n, addrs)))
 }
 
-fn client(pin: Pin) -> Result<Client, Error> {
+pub(crate) fn webpki_tls_config() -> rustls::ClientConfig {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let mut b = Client::builder()
-        .redirect(Policy::none())
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(10));
-    if let Some((name, addrs)) = pin {
-        b = b.resolve_to_addrs(&name, &addrs);
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth()
+}
+
+pub(crate) fn build_http_client(
+    make: impl Fn() -> reqwest::ClientBuilder,
+) -> Result<Client, reqwest::Error> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    #[cfg(target_os = "android")]
+    {
+        return make()
+            .tls_backend_preconfigured(webpki_tls_config())
+            .build();
     }
-    b.build().map_err(net)
+    #[cfg(not(target_os = "android"))]
+    {
+        match make().build() {
+            Ok(client) => Ok(client),
+            Err(_) => make()
+                .tls_backend_preconfigured(webpki_tls_config())
+                .build(),
+        }
+    }
+}
+
+fn client(pin: Pin) -> Result<Client, Error> {
+    build_http_client(|| {
+        let mut b = Client::builder()
+            .redirect(Policy::none())
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(10));
+        if let Some((ref name, ref addrs)) = pin {
+            b = b.resolve_to_addrs(name, addrs);
+        }
+        b
+    })
+    .map_err(net)
 }
 
 pub(crate) fn blocked(ip: IpAddr) -> bool {

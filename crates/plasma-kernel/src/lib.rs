@@ -47,31 +47,64 @@ pub use activity::ACTIVITY;
 pub use plasma_mcp::Status as McpStatus;
 
 /// Opens `url` with `$BROWSER`, else the default browser (`termux-open-url`
-/// under Termux); no answer is waited for.
+/// under Termux, `wslview`/`explorer.exe` under WSL); no answer is waited for.
 pub fn open_url(url: &str) {
-    let browser = std::env::var("BROWSER").ok();
-    let tool = browser.clone().unwrap_or_else(|| {
-        if cfg!(target_os = "macos") {
-            "open"
-        } else if cfg!(target_os = "android") {
-            "termux-open-url"
-        } else if cfg!(windows) {
-            "rundll32"
-        } else {
-            "xdg-open"
+    let browser = std::env::var("BROWSER")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    let spawn = |tool: &str, extra_arg: Option<&str>| -> Option<std::process::Child> {
+        let mut cmd = std::process::Command::new(tool);
+        if let Some(arg) = extra_arg {
+            cmd.arg(arg);
         }
-        .to_owned()
-    });
-    let mut cmd = std::process::Command::new(tool);
-    if browser.is_none() && cfg!(windows) {
-        cmd.arg("url.dll,FileProtocolHandler");
+        cmd.arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()
+    };
+    let child = if let Some(b) = browser {
+        // On Unix, `$BROWSER` may be a `:`-separated fallback list.
+        #[cfg(unix)]
+        let candidates: Vec<&str> = if std::path::Path::new(&b).exists() {
+            vec![b.as_str()]
+        } else {
+            b.split(':').map(str::trim).filter(|s| !s.is_empty()).collect()
+        };
+        #[cfg(not(unix))]
+        let candidates: Vec<&str> = vec![b.as_str()];
+        candidates.into_iter().find_map(|c| spawn(c, None))
+    } else if cfg!(target_os = "macos") {
+        spawn("open", None)
+    } else if cfg!(target_os = "android") {
+        spawn("termux-open-url", None)
+    } else if cfg!(windows) {
+        spawn("rundll32", Some("url.dll,FileProtocolHandler"))
+    } else {
+        let is_wsl = std::env::var_os("WSL_DISTRO_NAME").is_some()
+            || std::env::var_os("WSL_INTEROP").is_some();
+        if is_wsl {
+            spawn("wslview", None)
+                .or_else(|| spawn("explorer.exe", None))
+                .or_else(|| spawn("xdg-open", None))
+        } else {
+            spawn("xdg-open", None)
+        }
+    };
+    // Reap the launcher subprocess on Unix so it doesn't stay a zombie for the
+    // lifetime of the TUI process.
+    #[cfg(unix)]
+    if let Some(mut child) = child {
+        let _ = std::thread::Builder::new()
+            .name("open-url-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
     }
-    let _ = cmd
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    #[cfg(not(unix))]
+    let _ = child;
 }
 
 /// Each running child holds open files (session lock, store reads, sockets).
@@ -83,10 +116,12 @@ fn raise_file_limit() {
         use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
         let lim = getrlimit(Resource::Nofile);
         // macOS refuses a soft limit above OPEN_MAX even when hard is unlimited.
+        // Cap Linux/Docker below huge systemd/containerd hard limits (up to 2^30)
+        // so subprocesses that iterate `3..rlim_cur` to close FDs do not stall.
         let cap = if cfg!(target_os = "macos") {
             10_240
         } else {
-            u64::MAX
+            65_536
         };
         let want = lim.maximum.map_or(cap, |hard| hard.min(cap));
         if lim.current.is_some_and(|soft| soft < want) {

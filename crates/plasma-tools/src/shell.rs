@@ -65,8 +65,9 @@ fn launch(
     command: &str,
     dir: &Path,
 ) -> Result<(tokio::process::Child, Group, mpsc::Receiver<Chunk>), Error> {
+    let dir = crate::fs::simplify_path(dir);
     let mut cmd = Command::from(flavor::shell_command(command));
-    cmd.current_dir(dir)
+    cmd.current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -262,10 +263,35 @@ async fn collect(
 
 pub(crate) fn sleep_secs(command: &str) -> Option<f64> {
     let c = command.trim();
-    let rest = c
-        .strip_prefix("sleep")
-        .filter(|r| r.starts_with(char::is_whitespace))?;
-    let rest = rest.trim_start();
+    let lower = c.to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("sleep") {
+        r.starts_with(char::is_whitespace).then_some(r.trim_start())
+    } else if let Some(r) = lower.strip_prefix("start-sleep") {
+        let mut r = r
+            .starts_with(char::is_whitespace)
+            .then_some(r.trim_start())?;
+        for flag in ["-seconds", "-s"] {
+            if let Some(after) = r.strip_prefix(flag)
+                && after.starts_with(char::is_whitespace)
+            {
+                r = after.trim_start();
+                break;
+            }
+        }
+        Some(r)
+    } else if let Some(r) = lower.strip_prefix("timeout") {
+        let mut r = r
+            .starts_with(char::is_whitespace)
+            .then_some(r.trim_start())?;
+        if let Some(after) = r.strip_prefix("/t")
+            && after.starts_with(char::is_whitespace)
+        {
+            r = after.trim_start();
+        }
+        Some(r)
+    } else {
+        None
+    }?;
     let end = rest
         .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
         .unwrap_or(rest.len());
@@ -281,10 +307,12 @@ pub(crate) fn sleep_secs(command: &str) -> Option<f64> {
         tail = &tail[1..];
     }
     let tail = tail.trim_start();
+    let tail = tail.strip_prefix("/nobreak").map_or(tail, str::trim_start);
     let ok = tail.is_empty()
         || tail
             .strip_prefix("&&")
             .or_else(|| tail.strip_prefix(';'))
+            .or_else(|| tail.strip_prefix('&'))
             .is_some_and(|r| !r.trim().is_empty());
     ok.then_some(n * unit)
 }
@@ -426,13 +454,18 @@ fn reap_group(pid: Option<u32>) {
 fn kill_group(pid: Option<u32>) {
     use std::os::windows::process::CommandExt;
     if let Some(pid) = pid {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        // Offload synchronous `taskkill` off Tokio's 2-worker runtime.
+        let _ = std::thread::Builder::new()
+            .name("kill-group".into())
+            .spawn(move || {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            });
     }
 }
 

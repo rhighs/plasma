@@ -681,14 +681,30 @@ fn shell_word_for(
         if v.chars().all(safe_windows_path_char) {
             return Some(v.to_owned());
         }
-        if v.chars()
-            .any(|c| matches!(c, '"' | '\'' | '$' | '`' | '%' | '\r' | '\n' | '\0'))
+        if tricky
+            || v.chars()
+                .any(|c| matches!(c, '"' | '\'' | '$' | '`' | '%' | '\r' | '\n' | '\0'))
         {
             return None;
         }
+        // Under `cmd.exe` single quotes are literal, so metacharacters inside
+        // `Quote::Single` would execute commands; reject them cleanly.
+        let has_cmd_meta = v
+            .chars()
+            .any(|c| matches!(c, '&' | '|' | ';' | '(' | ')' | '<' | '>' | '^' | '!'));
         return match q {
-            Quote::Bare => Some(format!("\"{v}\"")),
-            Quote::Double | Quote::Single => Some(v.to_owned()),
+            Quote::Bare => {
+                // Avoid a trailing backslash escaping the closing quote in Win32 argv.
+                let escaped = if v.ends_with('\\') {
+                    format!("{v}\\")
+                } else {
+                    v.to_owned()
+                };
+                Some(format!("\"{escaped}\""))
+            }
+            Quote::Double => Some(v.to_owned()),
+            Quote::Single if !has_cmd_meta => Some(v.to_owned()),
+            Quote::Single => None,
         };
     }
     let safe = v.chars().all(safe_char);

@@ -323,7 +323,21 @@ fn stage_write(
     if existing {
         file.persist(path).map_err(|error| error.error)?;
     } else {
-        file.persist_noclobber(path).map_err(|error| error.error)?;
+        match file.persist_noclobber(path) {
+            Ok(_) => {}
+            Err(err)
+                if matches!(
+                    err.error.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported
+                ) && !path.exists() =>
+            {
+                // Filesystems without hardlink support (FAT32, exFAT, Android
+                // `/sdcard`, some BSD/FUSE mounts) fail `persist_noclobber`'s
+                // `hard_link` fallback; fall back to `persist` when absent.
+                err.file.persist(path).map_err(|error| error.error)?;
+            }
+            Err(err) => return Err(err.error),
+        }
     }
     Ok(())
 }
@@ -533,11 +547,35 @@ pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Target {
     }
 }
 
+/// Strips a Windows `\\?\` verbatim prefix when the path fits standard Win32
+/// limits so `cmd.exe` and other Windows tools accept it as a working directory.
+pub(crate) fn simplify_path(p: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = p.to_str() {
+            if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{unc}"));
+            }
+            if let Some(plain) = s.strip_prefix(r"\\?\")
+                && plain.len() < 248
+            {
+                return PathBuf::from(plain);
+            }
+        }
+    }
+    p.to_path_buf()
+}
+
 /// The path as rules see it: on Windows with `/` separators and no `\\?\` prefix.
 fn subject(p: &Path) -> String {
     let s = p.display().to_string();
     if cfg!(windows) {
-        return s.trim_start_matches(r"\\?\").replace('\\', "/");
+        let stripped = if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            format!("//{unc}")
+        } else {
+            s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned()
+        };
+        return stripped.replace('\\', "/");
     }
     s
 }

@@ -5,11 +5,28 @@ pub struct Paint(bool);
 
 impl Paint {
     pub fn stdout() -> Self {
-        Self::detect(std::io::stdout().is_terminal(), |k| std::env::var(k).ok())
+        Self::detect(
+            std::io::stdout().is_terminal() && Self::vt_ready(),
+            |k| std::env::var(k).ok(),
+        )
     }
 
     pub fn stderr() -> Self {
-        Self::detect(std::io::stderr().is_terminal(), |k| std::env::var(k).ok())
+        Self::detect(
+            std::io::stderr().is_terminal() && Self::vt_ready(),
+            |k| std::env::var(k).ok(),
+        )
+    }
+
+    fn vt_ready() -> bool {
+        #[cfg(windows)]
+        {
+            crossterm::ansi_support::supports_ansi()
+        }
+        #[cfg(not(windows))]
+        {
+            true
+        }
     }
 
     pub fn detect(tty: bool, get: impl Fn(&str) -> Option<String>) -> Self {

@@ -31,6 +31,11 @@ fn xdg() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("APPDATA")
+                .filter(|v| !v.is_empty() && cfg!(windows))
+                .map(PathBuf::from)
+        })
         .or_else(|| home().map(|h| h.join(".config")))
 }
 
@@ -203,11 +208,6 @@ fn opencode_entry(v: &Value) -> Result<Draft, String> {
             })
         }
         Some("remote") => {
-            if v.get("oauth")
-                .is_some_and(|o| !matches!(o, Value::Bool(false)))
-            {
-                return Err("needs OAuth, which plasma does not do".into());
-            }
             let u = v.get("url").and_then(Value::as_str).ok_or("no url")?;
             Ok(Draft {
                 url: Some(u.to_owned()),

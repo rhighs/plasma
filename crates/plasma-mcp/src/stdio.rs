@@ -91,13 +91,18 @@ fn kill_tree(pid: Option<u32>) {
     #[cfg(windows)]
     if let Some(pid) = pid {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        // Offload synchronous `taskkill` off Tokio's 2-worker runtime.
+        let _ = std::thread::Builder::new()
+            .name("mcp-kill-tree".into())
+            .spawn(move || {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            });
     }
 }
 
@@ -110,7 +115,7 @@ impl Link {
         changed: mpsc::UnboundedSender<()>,
     ) -> Result<Self, Fail> {
         #[cfg(windows)]
-        let mut cmd = crate::launch::command(command, args, env).map_err(Fail::Closed)?;
+        let mut cmd = crate::launch::command(command, args, env, cwd).map_err(Fail::Closed)?;
         #[cfg(not(windows))]
         let mut cmd = {
             let mut c = tokio::process::Command::new(command);

@@ -53,7 +53,9 @@ fn collect(mut next: impl FnMut() -> io::Result<Event>) -> Result<String, String
         if kind == KeyEventKind::Release {
             continue;
         }
-        let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+        let altgr = modifiers.contains(KeyModifiers::CONTROL)
+            && modifiers.contains(KeyModifiers::ALT);
+        let ctrl = modifiers.contains(KeyModifiers::CONTROL) && !altgr;
         match code {
             KeyCode::Enter => return Ok(key.trim().to_owned()),
             KeyCode::Char('c' | 'd') if ctrl => return Err("cancelled".into()),

@@ -151,20 +151,38 @@ fn shown(p: &Path) -> String {
     }
 }
 
+fn unique_tmp(file: &Path) -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = file
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_owned());
+    file.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()))
+}
+
 fn private(file: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     let err = |e: std::io::Error| format!("{}: {e}", file.display());
     let dir = file.parent().ok_or("no parent directory")?;
     std::fs::create_dir_all(dir).map_err(err)?;
-    let tmp = file.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
+    let tmp = unique_tmp(file);
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     let mut f = opts.open(&tmp).map_err(err)?;
-    f.write_all(text.as_bytes()).map_err(err)?;
-    std::fs::rename(&tmp, file).map_err(err)
+    if let Err(e) = f.write_all(text.as_bytes()).and_then(|()| f.flush()) {
+        drop(f);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err(e));
+    }
+    drop(f);
+    if let Err(e) = std::fs::rename(&tmp, file) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err(e));
+    }
+    Ok(())
 }
 
 fn secure(creds: &Path, name: &str, key: &str, raw: &str) -> Result<String, String> {
@@ -332,12 +350,19 @@ pub fn save(file: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(err)?;
     }
-    let tmp = file.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let tmp = unique_tmp(file);
+    if let Err(e) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", tmp.display()));
+    }
     if let Ok(m) = std::fs::metadata(file) {
         let _ = std::fs::set_permissions(&tmp, m.permissions());
     }
-    std::fs::rename(&tmp, file).map_err(err)
+    if let Err(e) = std::fs::rename(&tmp, file) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err(e));
+    }
+    Ok(())
 }
 
 fn defines(text: &str, name: &str) -> bool {
@@ -425,14 +450,13 @@ pub fn remove(cwd: &Path, creds: &Path, name: &str) -> Result<Option<PathBuf>, S
     }
     toml::from_str::<Doc>(&out).map_err(|e| format!("{}: {e}", f.file.display()))?;
     save(&f.file, &out)?;
-    let pre = format!("mcp-{}-", slug(name));
-    if let Ok(rd) = std::fs::read_dir(creds) {
-        for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with(&pre) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
+    // Remove only credential files belonging to this exact server (not sibling
+    // servers sharing a prefix like `db` vs `db-prod`), plus its OAuth token file.
+    let srv = slug(name);
+    for key in f.cfg.headers.keys().chain(f.cfg.env.keys()) {
+        let _ = std::fs::remove_file(creds.join(format!("mcp-{srv}-{}", slug(key))));
     }
+    let _ = std::fs::remove_file(creds.join(format!("mcp-oauth-{srv}.toml")));
     Ok(Some(f.file.clone()))
 }
 

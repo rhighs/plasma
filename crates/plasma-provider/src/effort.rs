@@ -453,7 +453,11 @@ pub(crate) fn save(dir: &Path, provider: &Provider) {
     if std::fs::create_dir_all(dir).is_ok()
         && let Ok(t) = serde_json::to_string(&s)
     {
-        let _ = std::fs::write(file(dir, provider), t);
+        let target = file(dir, provider);
+        let tmp = target.with_extension(format!("json.{}.tmp", std::process::id()));
+        if std::fs::write(&tmp, t).is_ok() && std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }
 

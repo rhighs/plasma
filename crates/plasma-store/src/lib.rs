@@ -360,6 +360,27 @@ impl State {
         self.index_version = idx.version;
         self.head = self.head.max(idx.head);
         self.floor = self.floor.max(idx.floor);
+        // Prune sessions removed by another process so deletions cannot be
+        // resurrected on our next `write_index_atomic()`.
+        let removed: Vec<String> = self
+            .sessions
+            .keys()
+            .filter(|sid| !idx.sessions.contains_key(*sid))
+            .cloned()
+            .collect();
+        for sid in &removed {
+            self.agg_kinds.remove(sid);
+            self.agg_max_seq.remove(sid);
+            self.loaded_aggs.remove(sid);
+            self.loaded_agg_max_seq.remove(sid);
+            self.file_offsets.remove(sid);
+            self.messages.remove(sid);
+            self.recovery_trackers.remove(sid);
+        }
+        self.agg_kinds
+            .retain(|agg, _| is_meta_aggregate(agg) || idx.agg_kinds.contains_key(agg));
+        self.agg_max_seq
+            .retain(|agg, _| is_meta_aggregate(agg) || idx.agg_max_seq.contains_key(agg));
         self.sessions = idx.sessions;
         self.recovery = idx.recovery;
         for (agg, kinds) in idx.agg_kinds {
@@ -972,6 +993,10 @@ impl Store {
         for sid in &deleted_sessions {
             let path = session_file_path(&self.store_dir, sid);
             let _ = fs::remove_file(&path);
+            // Leave the session `.lock` file in place on Unix: unlinking an
+            // active `flock(2)` inode lets another process create and lock a
+            // second inode simultaneously.
+            #[cfg(not(unix))]
             let _ = fs::remove_file(session_lock_path(&self.store_dir, sid));
             state.file_offsets.remove(sid);
             state.agg_kinds.remove(sid);

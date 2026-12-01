@@ -74,11 +74,35 @@ pub type DeltaStream = Pin<Box<dyn Stream<Item = Result<Delta, Error>> + Send>>;
 
 type Body = Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>>;
 
+fn webpki_tls_config() -> rustls::ClientConfig {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth()
+}
+
 pub fn http_client() -> Result<reqwest::Client, Error> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(30))
-        .build()?)
+    let base = || reqwest::Client::builder().connect_timeout(Duration::from_secs(30));
+    #[cfg(target_os = "android")]
+    {
+        // rustls-platform-verifier requires a JVM/JNI context on Android and
+        // panics in standalone Termux binaries; use Mozilla roots directly.
+        return Ok(base()
+            .tls_backend_preconfigured(webpki_tls_config())
+            .build()?);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        match base().build() {
+            Ok(client) => Ok(client),
+            Err(_) => Ok(base()
+                .tls_backend_preconfigured(webpki_tls_config())
+                .build()?),
+        }
+    }
 }
 
 /// `idle` bounds the wait for the response head, error body, and time between emitted deltas.

@@ -49,6 +49,22 @@ pub(crate) fn resolve(prog: &str, path: &OsStr, pathext: &str) -> Option<Resolve
         .map(classify)
 }
 
+#[cfg(windows)]
+fn resolve_in(
+    prog: &str,
+    path: &std::ffi::OsStr,
+    pathext: &str,
+    cwd: &Path,
+) -> Option<Resolved> {
+    if prog.contains(['/', '\\']) && !Path::new(prog).is_absolute() {
+        let joined = cwd.join(prog);
+        if let Some(found) = resolve(&joined.to_string_lossy(), path, pathext) {
+            return Some(found);
+        }
+    }
+    resolve(prog, path, pathext)
+}
+
 pub(crate) fn cmd_line(shim: &Path, args: &[String]) -> Result<String, String> {
     let mut line = String::from("\"");
     let parts = std::iter::once(shim.to_string_lossy().into_owned()).chain(args.iter().cloned());
@@ -76,6 +92,7 @@ pub(crate) fn command(
     prog: &str,
     args: &[String],
     env: &[(String, String)],
+    cwd: &Path,
 ) -> Result<tokio::process::Command, String> {
     let path = env
         .iter()
@@ -84,7 +101,7 @@ pub(crate) fn command(
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();
     let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-    match resolve(prog, &path, &pathext) {
+    match resolve_in(prog, &path, &pathext, cwd) {
         Some(Resolved::Shim(p)) => {
             let mut c = tokio::process::Command::new("cmd");
             c.args(["/D", "/S", "/C"]).raw_arg(cmd_line(&p, args)?);

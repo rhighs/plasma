@@ -1129,20 +1129,20 @@ async fn attachments(files: &[PromptFile]) -> plasma_protocol::Result<Vec<Attach
     use tokio::io::AsyncReadExt;
     let mut out = Vec::new();
     for f in files {
-        let path = decode_pct(
-            f.uri
-                .strip_prefix("file://")
-                .ok_or_else(|| bad_request(&format!("unsupported attachment {}", f.uri)))?,
-        );
+        let path = url::Url::parse(&f.uri)
+            .ok()
+            .filter(|u| u.scheme() == "file")
+            .and_then(|u| u.to_file_path().ok())
+            .ok_or_else(|| bad_request(&format!("unsupported attachment {}", f.uri)))?;
         let file = tokio::fs::File::open(&path)
             .await
-            .map_err(|e| bad_request(&format!("cannot read {path}: {e}")))?;
+            .map_err(|e| bad_request(&format!("cannot read {}: {e}", path.display())))?;
         let len = file.metadata().await.map_or(0, |m| m.len());
         let mut buf = Vec::new();
         file.take(ATTACHMENT_CAP)
             .read_to_end(&mut buf)
             .await
-            .map_err(|e| bad_request(&format!("cannot read {path}: {e}")))?;
+            .map_err(|e| bad_request(&format!("cannot read {}: {e}", path.display())))?;
         let mut text = if buf.contains(&0) {
             "(binary file not shown)".to_owned()
         } else {
@@ -1151,7 +1151,10 @@ async fn attachments(files: &[PromptFile]) -> plasma_protocol::Result<Vec<Attach
         if len > ATTACHMENT_CAP {
             text.push_str(&format!("\n(truncated at {ATTACHMENT_CAP} of {len} bytes)"));
         }
-        out.push(Attachment { path, text });
+        out.push(Attachment {
+            path: path.to_string_lossy().into_owned(),
+            text,
+        });
     }
     Ok(out)
 }
@@ -1295,15 +1298,18 @@ async fn vcs_status(dir: &str) -> Vec<Value> {
 }
 
 async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>) -> Vec<Value> {
+    use std::sync::atomic::AtomicBool;
     log::debug!("fs.find walk root {}", root.display());
     let wait = Duration::from_secs(5);
     let found = Arc::new(Mutex::new((Vec::<(String, bool)>::new(), String::new())));
+    let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let (walk_found, walk_root) = (Arc::clone(&found), root.clone());
+    let (walk_found, walk_root, walk_stop) = (Arc::clone(&found), root.clone(), Arc::clone(&stop));
     let spawned = std::thread::Builder::new()
         .name("walk".into())
         .spawn(move || {
             let q: Vec<char> = query
+                .replace('\\', "/")
                 .to_lowercase()
                 .chars()
                 .filter(|c| !c.is_whitespace())
@@ -1315,7 +1321,10 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
                 .flatten()
                 .take(50_000)
             {
-                let Some(rel) = e
+                if walk_stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Some(raw_rel) = e
                     .path()
                     .strip_prefix(&walk_root)
                     .ok()
@@ -1323,21 +1332,27 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
                 else {
                     continue;
                 };
-                let mut f = walk_found.lock().unwrap_or_else(PoisonError::into_inner);
-                f.1.clear();
-                f.1.push_str(rel);
-                if rel.is_empty() {
+                if raw_rel.is_empty() {
                     continue;
                 }
+                let rel = if std::path::MAIN_SEPARATOR == '\\' {
+                    raw_rel.replace('\\', "/")
+                } else {
+                    raw_rel.to_owned()
+                };
+                let mut f = walk_found.lock().unwrap_or_else(PoisonError::into_inner);
+                f.1.clear();
+                f.1.push_str(&rel);
                 let lower = rel.to_lowercase();
                 let mut it = lower.chars();
                 if q.iter().all(|c| it.any(|x| x == *c)) {
-                    f.0.push((rel.to_owned(), e.file_type().is_some_and(|t| t.is_dir())));
+                    f.0.push((rel, e.file_type().is_some_and(|t| t.is_dir())));
                 }
             }
             let _ = tx.send(());
         });
     if spawned.is_ok() && tokio::time::timeout(wait, rx).await.is_err() {
+        stop.store(true, Ordering::Relaxed);
         let at = found
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1351,28 +1366,6 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
         .take(limit)
         .map(|(p, d)| json!({ "path": p, "type": if d { "directory" } else { "file" } }))
         .collect()
-}
-
-fn decode_pct(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |x: u8| char::from(x).to_digit(16);
-        match b[i] {
-            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
-                (Some(h), Some(l)) => {
-                    out.extend(u8::try_from(h * 16 + l).ok());
-                    i += 3;
-                    continue;
-                }
-                _ => out.push(b'%'),
-            },
-            x => out.push(x),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Unique within the process and ordered by creation.

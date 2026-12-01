@@ -120,12 +120,39 @@ struct Store {
     dirty: bool,
 }
 
+fn webpki_tls_config() -> rustls::ClientConfig {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth()
+}
+
 fn oauth_client() -> Result<Client, String> {
-    Client::builder()
-        .connect_timeout(STEP)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| format!("cannot build OAuth HTTP client: {e}"))
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let base = || {
+        Client::builder()
+            .connect_timeout(STEP)
+            .redirect(reqwest::redirect::Policy::none())
+    };
+    #[cfg(target_os = "android")]
+    {
+        return base()
+            .tls_backend_preconfigured(webpki_tls_config())
+            .build()
+            .map_err(|e| format!("cannot build OAuth HTTP client: {e}"));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        match base().build() {
+            Ok(client) => Ok(client),
+            Err(_) => base()
+                .tls_backend_preconfigured(webpki_tls_config())
+                .build()
+                .map_err(|e| format!("cannot build OAuth HTTP client: {e}")),
+        }
+    }
 }
 
 /// One server's login: the tokens on disk, refreshed one caller at a time so

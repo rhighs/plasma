@@ -1,7 +1,13 @@
 use std::path::{Path, PathBuf};
 
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|v| !v.is_empty() && cfg!(windows))
+        })
+        .map(PathBuf::from)
 }
 
 /// Predicate for `filter_entry` that prunes `<home>/Library` when a walk from

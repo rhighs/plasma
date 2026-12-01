@@ -11,8 +11,11 @@ pub enum Flavor {
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const UTF8: &str =
-    "$OutputEncoding=[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);";
+// Windows PowerShell 5.1 throws IOException on `[Console]::OutputEncoding = ...`
+// when spawned with CREATE_NO_WINDOW and redirected stdio; guard it so stderr
+// stays clean while still configuring UTF-8 whenever a console handle exists.
+const UTF8: &str = "$OutputEncoding=[System.Text.UTF8Encoding]::new($false);try{[Console]::OutputEncoding=$OutputEncoding}catch{};$global:LASTEXITCODE=0;";
+const EXIT_PROPAGATE: &str = ";if($LASTEXITCODE -and $LASTEXITCODE -ne 0){exit $LASTEXITCODE}";
 
 impl Flavor {
     pub fn program(self) -> &'static str {
@@ -33,13 +36,13 @@ impl Flavor {
                 "-NoProfile".into(),
                 "-NonInteractive".into(),
                 "-Command".into(),
-                format!("{UTF8} {command}"),
+                format!("{UTF8} {command}{EXIT_PROPAGATE}"),
             ],
             Self::Cmd => vec![
                 "/D".into(),
                 "/S".into(),
                 "/C".into(),
-                format!("\"{command}\""),
+                format!("\"chcp 65001>nul & {command}\""),
             ],
         }
     }
@@ -116,10 +119,11 @@ mod tests {
             &ps[..4],
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
         );
-        assert!(ps[4].ends_with(" ls"));
+        assert!(ps[4].contains("try{[Console]::OutputEncoding="));
+        assert!(ps[4].contains(" ls;if($LASTEXITCODE"));
         assert_eq!(
             Flavor::Cmd.args("dir & echo 1"),
-            ["/D", "/S", "/C", "\"dir & echo 1\""]
+            ["/D", "/S", "/C", "\"chcp 65001>nul & dir & echo 1\""]
         );
     }
 }

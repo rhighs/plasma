@@ -112,12 +112,10 @@ fn owned(p: &Path, _: Option<u32>) -> bool {
     p.is_dir()
 }
 
-/// The owner of `$HOME`, taken as the current user.
+/// The effective UID of the running process.
 #[cfg(unix)]
 fn owner() -> Option<u32> {
-    use std::os::unix::fs::MetadataExt;
-    let home = plasma_store::home_dir()?;
-    std::fs::metadata(home).ok().map(|m| m.uid())
+    Some(rustix::process::geteuid().as_raw())
 }
 
 #[cfg(not(unix))]
@@ -145,7 +143,7 @@ pub fn root(cwd: &Path) -> PathBuf {
         .to_owned()
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn agents(
     cwd: &Path,
     project: &Path,
@@ -165,7 +163,7 @@ fn agents(
         if seen.contains(&real) {
             return None;
         }
-        let text = read_rule(scope, relative)?;
+        let text = read_confined(scope, relative, AGENTS_BYTES)?;
         if text.len() as u64 > remaining || text.trim().is_empty() {
             return None;
         }
@@ -201,18 +199,14 @@ fn agents(
     rules
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn agents(_: &Path, _: &Path, _: Option<&Path>, _: Option<&Path>) -> Vec<(PathBuf, String)> {
-    // Without a safe directory-relative open, skip direct rules.
     Vec::new()
 }
 
-#[cfg(unix)]
+#[cfg(all(test, any(unix, windows)))]
 fn read_rule(scope: &Path, relative: &Path) -> Option<String> {
-    // Canonicalization resolves in-scope symlinks. Open each resolved component
-    // without following links so replacements cannot redirect the read.
-    let dir = open_absolute(scope, true)?;
-    bounded_text(open_beneath(dir, relative, false)?, AGENTS_BYTES)
+    read_confined(scope, relative, AGENTS_BYTES)
 }
 
 #[cfg(unix)]
@@ -231,10 +225,23 @@ fn open_beneath(mut dir: File, path: &Path, directory: bool) -> Option<File> {
         let Component::Normal(name) = part else {
             return None;
         };
-        let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        if directory || parts.peek().is_some() {
-            flags |= OFlags::DIRECTORY;
-        }
+        let is_dir = directory || parts.peek().is_some();
+        // On Linux/Android, execute-only ancestors (e.g. Android `/data` 0771
+        // or shared `/home` 0711) forbid O_RDONLY; O_PATH traverses them safely.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let flags = if is_dir {
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+        } else {
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let flags = {
+            let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            if is_dir {
+                flags |= OFlags::DIRECTORY;
+            }
+            flags
+        };
         dir = openat(&dir, name, flags, Mode::empty()).ok()?.into();
     }
     (directory || !path.as_os_str().is_empty()).then_some(dir)
@@ -362,17 +369,12 @@ fn git_text(path: &Path) -> Option<String> {
 
 #[cfg(windows)]
 fn git_text(path: &Path) -> Option<String> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    const REPARSE_POINT: u32 = 0x0400;
-    let file = File::options()
-        .read(true)
-        .custom_flags(OPEN_REPARSE_POINT)
-        .open(path)
-        .ok()?;
-    if file.metadata().ok()?.file_attributes() & REPARSE_POINT != 0 {
+    // std::fs::FileType::is_symlink inspects reparse tags on Windows, so it
+    // rejects symlinks/junctions while still permitting OneDrive cloud files.
+    if std::fs::symlink_metadata(path).ok()?.file_type().is_symlink() {
         return None;
     }
+    let file = File::open(path).ok()?;
     bounded_text(file, GIT_MARKER_BYTES)
 }
 
@@ -405,17 +407,11 @@ fn read_confined(scope: &Path, relative: &Path, limit: u64) -> Option<String> {
 
 #[cfg(windows)]
 fn read_confined(scope: &Path, relative: &Path, limit: u64) -> Option<String> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    const REPARSE_POINT: u32 = 0x0400;
-    let file = File::options()
-        .read(true)
-        .custom_flags(OPEN_REPARSE_POINT)
-        .open(scope.join(relative))
-        .ok()?;
-    if file.metadata().ok()?.file_attributes() & REPARSE_POINT != 0 {
+    let path = scope.join(relative);
+    if std::fs::symlink_metadata(&path).ok()?.file_type().is_symlink() {
         return None;
     }
+    let file = File::open(path).ok()?;
     bounded_text(file, limit)
 }
 

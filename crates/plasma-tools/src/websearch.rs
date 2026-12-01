@@ -185,13 +185,12 @@ fn host_ok(url: &str, allow: &[String], block: &[String]) -> bool {
 }
 
 async fn query(cfg: &Search, a: &SearchArgs, count: usize, cap: usize) -> Result<Found, Error> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(10))
-        .build()
-        .map_err(net)?;
+    let http = crate::web::build_http_client(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+    })
+    .map_err(net)?;
     let key = cfg.key.as_deref().unwrap_or("");
     let base = |default: &str| {
         Url::parse(cfg.url.as_deref().unwrap_or(default))

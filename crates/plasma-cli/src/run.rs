@@ -151,10 +151,14 @@ fn model_ref(s: &str) -> Result<ModelRef, String> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(dir).args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
@@ -164,8 +168,10 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn worktree(dir: &Path, name: Option<&str>) -> Result<PathBuf, String> {
-    let top = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?);
-    let rel = dir.strip_prefix(&top).unwrap_or(Path::new("")).to_owned();
+    let top_raw = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?);
+    let top = std::fs::canonicalize(&top_raw).unwrap_or(top_raw);
+    let dir_real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let rel = dir_real.strip_prefix(&top).unwrap_or(Path::new("")).to_owned();
     let name = name
         .map(str::to_owned)
         .unwrap_or_else(|| format!("run-{}", crate::now_ms()));

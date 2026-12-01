@@ -1,9 +1,16 @@
-#!/bin/sh
+#!/usr/bin/env sh
 set -eu
 
 repo=${PLASMA_REPO:-rhighs/plasma}
-dst=${PLASMA_INSTALL_DIR:-$HOME/.local/share/plasma/bin}
-bin=${PLASMA_BIN_DIR:-$HOME/.local/bin}
+data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+dst=${PLASMA_INSTALL_DIR:-$data_home/plasma/bin}
+if [ -n "${PLASMA_BIN_DIR:-}" ]; then
+  bin=$PLASMA_BIN_DIR
+elif [ -n "${TERMUX_VERSION:-}" ] && [ -n "${PREFIX:-}" ]; then
+  bin=$PREFIX/bin
+else
+  bin=$HOME/.local/bin
+fi
 
 pick_id() {
   id=${PLASMA_CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' | head -n 1)}
@@ -39,6 +46,14 @@ install_binary() {
 detect_target() {
   os=$(uname -s)
   arch=$(uname -m)
+  if [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null || true)" = "Android" ]; then
+    echo "Termux/Android has no prebuilt glibc release binary; build from source (pkg install rust clang git && ./install.sh)" >&2
+    exit 1
+  fi
+  if [ "$os" = "Linux" ] && command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
+    echo "musl Linux detected (no prebuilt glibc release will run here); build from source with cargo" >&2
+    exit 1
+  fi
   case "$os:$arch" in
     Darwin:arm64|Darwin:aarch64) echo "aarch64-apple-darwin" ;;
     Darwin:x86_64) echo "x86_64-apple-darwin" ;;

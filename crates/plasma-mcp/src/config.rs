@@ -68,10 +68,17 @@ pub struct Server {
 /// The trimmed contents of a secret file: a regular file only its owner can
 /// read, with a leading `~/` meaning the home directory.
 pub fn read_secret(path: &str) -> Result<String, String> {
-    let p = match path.strip_prefix("~/") {
+    let home_rest = path
+        .strip_prefix("~/")
+        .or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows)));
+    let p = match home_rest {
         Some(rest) => PathBuf::from(
             std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE").filter(|_| cfg!(windows)))
+                .filter(|v| !v.is_empty())
+                .or_else(|| {
+                    std::env::var_os("USERPROFILE")
+                        .filter(|v| !v.is_empty() && cfg!(windows))
+                })
                 .ok_or("set HOME")?,
         )
         .join(rest),

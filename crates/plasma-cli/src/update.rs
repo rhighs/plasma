@@ -208,6 +208,18 @@ fn api_base() -> Result<String, String> {
     Ok(raw)
 }
 
+fn binary_name() -> String {
+    format!("plasma{}", std::env::consts::EXE_SUFFIX)
+}
+
+fn github_token() -> Option<String> {
+    std::env::var("GITHUB_TOKEN")
+        .ok()
+        .or_else(|| std::env::var("GH_TOKEN").ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
 fn target_triple() -> Result<&'static str, String> {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
@@ -217,19 +229,29 @@ fn target_triple() -> Result<&'static str, String> {
     {
         Ok("x86_64-apple-darwin")
     }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     {
         Ok("x86_64-unknown-linux-gnu")
     }
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
     {
         Ok("aarch64-unknown-linux-gnu")
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        Ok("x86_64-pc-windows-msvc")
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        Ok("aarch64-pc-windows-msvc")
     }
     #[cfg(not(any(
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "macos", target_arch = "x86_64"),
-        all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"),
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
     )))]
     {
         Err("prebuilt binaries are not published for this target; pass --source <repo-dir> to build from git".to_owned())
@@ -292,10 +314,14 @@ async fn download_and_hash(
     limit: usize,
     label: &str,
 ) -> Result<String, String> {
-    let mut res = http
+    let mut req = http
         .get(url)
         .header(reqwest::header::USER_AGENT, user_agent)
-        .timeout(DOWNLOAD_TIMEOUT)
+        .timeout(DOWNLOAD_TIMEOUT);
+    if let Some(token) = github_token() {
+        req = req.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let mut res = req
         .send()
         .await
         .map_err(|e| format!("failed downloading {label}: {e}"))?;
@@ -377,11 +403,9 @@ async fn update_from_release(
         .header(reqwest::header::USER_AGENT, &user_agent)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .timeout(META_TIMEOUT);
-    if let Ok(token) = std::env::var("GITHUB_TOKEN") {
-        let token = token.trim();
-        if !token.is_empty() {
-            req = req.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
-        }
+    let token = github_token();
+    if let Some(ref token) = token {
+        req = req.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
     }
     let res = req
         .send()
@@ -446,10 +470,14 @@ async fn update_from_release(
         .find(|a| a.name == "checksums.txt")
         .ok_or_else(|| format!("release {} is missing checksums.txt", release.tag_name))?;
 
-    let checksums_res = http
+    let mut checksums_req = http
         .get(&checksums_asset.browser_download_url)
         .header(reqwest::header::USER_AGENT, &user_agent)
-        .timeout(META_TIMEOUT)
+        .timeout(META_TIMEOUT);
+    if let Some(ref token) = token {
+        checksums_req = checksums_req.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let checksums_res = checksums_req
         .send()
         .await
         .map_err(|e| format!("failed downloading checksums.txt: {e}"))?;
@@ -493,12 +521,13 @@ async fn update_from_release(
     std::fs::create_dir(&extract_dir).map_err(|e| format!("{}: {e}", extract_dir.display()))?;
     extract_tar_gz(&archive_path, &extract_dir).await?;
 
-    let extracted_bin = extract_dir.join("plasma");
+    let bin_name = binary_name();
+    let extracted_bin = extract_dir.join(&bin_name);
     let meta = std::fs::symlink_metadata(&extracted_bin)
-        .map_err(|_| format!("{asset_name} did not contain a `plasma` binary"))?;
+        .map_err(|_| format!("{asset_name} did not contain a `{bin_name}` binary"))?;
     if !meta.is_file() {
         return Err(format!(
-            "{asset_name} extracted `plasma`, but it is not a regular file"
+            "{asset_name} extracted `{bin_name}`, but it is not a regular file"
         ));
     }
 
@@ -510,7 +539,7 @@ async fn update_from_release(
             normalize_version(current_version),
             next_version,
             channel.as_str(),
-            install_dir.join("plasma").display()
+            install_dir.join(&bin_name).display()
         ))
     );
     Ok(0)
@@ -604,7 +633,8 @@ async fn update_from_source(
     )
     .await?;
 
-    let built = repo.join("target/release/plasma");
+    let bin_name = binary_name();
+    let built = repo.join("target/release").join(&bin_name);
     if !built.is_file() {
         return Err(format!("expected built binary at {}", built.display()));
     }
@@ -617,22 +647,44 @@ async fn update_from_source(
             repo.display(),
             target_ref,
             target_sha,
-            install_dir.join("plasma").display()
+            install_dir.join(&bin_name).display()
         ))
     );
     Ok(0)
 }
 
 fn install_dirs() -> Result<(PathBuf, PathBuf), String> {
+    let default_install = || {
+        #[cfg(windows)]
+        {
+            std::env::var_os("LOCALAPPDATA")
+                .filter(|v| !v.is_empty())
+                .map(|v| PathBuf::from(v).join("plasma").join("bin"))
+                .or_else(|| plasma_store::home_dir().map(|h| h.join(".local/share/plasma/bin")))
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
+                .map(|v| PathBuf::from(v).join("plasma/bin"))
+                .or_else(|| plasma_store::home_dir().map(|h| h.join(".local/share/plasma/bin")))
+        }
+    };
     let install_dir = std::env::var_os("PLASMA_INSTALL_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| plasma_store::home_dir().map(|h| h.join(".local/share/plasma/bin")))
+        .or_else(default_install)
         .ok_or("set HOME or PLASMA_INSTALL_DIR")?;
     let bin_dir = std::env::var_os("PLASMA_BIN_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| plasma_store::home_dir().map(|h| h.join(".local/bin")))
+        .or_else(|| {
+            if cfg!(windows) {
+                Some(install_dir.clone())
+            } else {
+                plasma_store::home_dir().map(|h| h.join(".local/bin"))
+            }
+        })
         .ok_or("set HOME or PLASMA_BIN_DIR")?;
     Ok((install_dir, bin_dir))
 }
@@ -706,7 +758,32 @@ async fn install_binary(
         #[cfg(not(target_os = "macos"))]
         let _ = codesign;
 
-        let dst = install_dir.join("plasma");
+        let bin_name = binary_name();
+        let dst = install_dir.join(&bin_name);
+        #[cfg(windows)]
+        {
+            // Clean up leftovers from prior self-updates, then rename any
+            // running `.exe` aside because Windows refuses in-place overwrites.
+            if let Ok(rd) = std::fs::read_dir(&install_dir) {
+                for entry in rd.flatten() {
+                    if entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".plasma.old.")
+                    {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+            if dst.exists() {
+                let old = install_dir.join(format!(".plasma.old.{}.exe", std::process::id()));
+                let _ = std::fs::remove_file(&old);
+                if let Err(e) = std::fs::rename(&dst, &old) {
+                    let _ = std::fs::remove_file(&staged);
+                    return Err(format!("{}: {e}", dst.display()));
+                }
+            }
+        }
         if let Err(e) = std::fs::rename(&staged, &dst) {
             let _ = std::fs::remove_file(&staged);
             return Err(format!("{}: {e}", dst.display()));
@@ -720,7 +797,7 @@ async fn install_binary(
             _ => install_dir == bin_dir,
         };
         if !same_dir {
-            let link = bin_dir.join("plasma");
+            let link = bin_dir.join(&bin_name);
             replace_symlink(&dst, &link)?;
         }
         Ok(())
@@ -746,9 +823,21 @@ fn replace_symlink(target: &Path, link: &Path) -> Result<(), String> {
 
 #[cfg(not(unix))]
 fn replace_symlink(target: &Path, link: &Path) -> Result<(), String> {
-    std::fs::copy(target, link)
-        .map(|_| ())
-        .map_err(|e| format!("{}: {e}", link.display()))
+    let Some(parent) = link.parent() else {
+        return Err(format!("{}: missing parent directory", link.display()));
+    };
+    let tmp = parent.join(format!(".plasma.copy.{}", std::process::id()));
+    std::fs::copy(target, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    if link.exists() {
+        let old = parent.join(format!(".plasma.old.{}.exe", std::process::id()));
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::rename(link, &old);
+    }
+    if let Err(e) = std::fs::rename(&tmp, link) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", link.display()));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
