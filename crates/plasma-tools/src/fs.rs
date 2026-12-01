@@ -261,7 +261,7 @@ pub(crate) struct WriteArgs {
 }
 
 pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
-    let t = resolve(ctx, &args.path);
+    let t = resolve_write(ctx, &args.path)?;
     unread(ctx, &t)?;
     let before = tokio::fs::read_to_string(&t.path).await.ok();
     if let Some(parent) = t.path.parent() {
@@ -373,7 +373,7 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
     if args.old == args.new {
         return Err(Error::Args("old and new are identical".into()));
     }
-    let t = resolve(ctx, &args.path);
+    let t = resolve_write(ctx, &args.path)?;
     unread(ctx, &t)?;
     let before = tokio::fs::read_to_string(&t.path)
         .await
@@ -466,6 +466,28 @@ fn near(file: &str, old: &str, new: &str) -> String {
         .map(|j| format!("{}\t{}", j + 1, cut(lines[j])))
         .collect();
     format!("; closest lines:\n{}", shown.join("\n"))
+}
+
+/// Resolves a path for `write` or `edit`. When `ctx.confine_writes` is set,
+/// refuses targets that resolve outside `ctx.root` (after following symlinks
+/// and `..` components, including across missing ancestors).
+fn resolve_write(ctx: &Ctx, path: &str) -> Result<Target, Error> {
+    let t = resolve(ctx, path);
+    if ctx.confine_writes {
+        let unresolved = t
+            .path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+            || std::fs::symlink_metadata(&t.path).is_ok_and(|m| m.is_symlink());
+        if t.outside || unresolved {
+            let root = real(&ctx.root);
+            return Err(Error::Failed(format!(
+                "write outside worktree {} is not allowed; edit files inside your worktree",
+                subject(&root)
+            )));
+        }
+    }
+    Ok(t)
 }
 
 /// With `ctx.read` set, an existing file must have been read first, so a

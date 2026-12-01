@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -186,6 +186,30 @@ pub(crate) async fn worktree(
     })
 }
 
+/// Resolves as much of `path` as exists on disk via `canonicalize`, keeping
+/// missing trailing components so a deleted worktree is still recognized.
+fn canonicalize_loose(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(cur) {
+            let mut out = real;
+            for part in tail.into_iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        let Some(name) = cur.file_name() else {
+            return path.to_path_buf();
+        };
+        tail.push(name.to_os_string());
+        match cur.parent() {
+            Some(p) if !p.as_os_str().is_empty() => cur = p,
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 /// The newest snapshot of each task in `evs`, oldest task first.
 pub fn fold(evs: &[Event]) -> Vec<Task> {
     let mut out: Vec<Task> = Vec::new();
@@ -218,6 +242,18 @@ pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
 }
 
 impl Kernel {
+    /// If `dir` lives inside a Plasma-managed worktree (`<data>/worktrees/<name>`),
+    /// returns that worktree's canonical root directory.
+    pub(crate) fn worktree_root(&self, dir: &Path) -> Option<PathBuf> {
+        let base = canonicalize_loose(&self.inner.dir.join("worktrees"));
+        let real = canonicalize_loose(dir);
+        let rel = real.strip_prefix(&base).ok()?;
+        match rel.components().next()? {
+            Component::Normal(name) => Some(base.join(name)),
+            _ => None,
+        }
+    }
+
     pub async fn tasks(&self, parent: &str) -> Result<Vec<Task>> {
         let parent = parent.to_owned();
         self.query(move |r| Ok(fold(&r.aggregate_of(&parent, &[kind::TASK_UPDATED])?)))

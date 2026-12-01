@@ -91,20 +91,43 @@ fn follow(abs: &Path, hops: u8) -> Result<PathBuf, Error> {
 
 /// `path` under `cwd`, following symlinks (including dangling ones) and
 /// confining the resolved destination inside `root`.
-fn resolve_target(root: &Path, cwd: &Path, path: &Path) -> Result<ResolvedTarget, Error> {
+fn resolve_target(
+    root: &Path,
+    cwd: &Path,
+    path: &Path,
+    confine_writes: bool,
+) -> Result<ResolvedTarget, Error> {
+    let real_root = follow(root, 40)?;
+    let outside_err = || {
+        if confine_writes {
+            Error::Denied(format!(
+                "write outside worktree {} is not allowed; save images inside your worktree",
+                subject(&real_root)
+            ))
+        } else {
+            Error::Denied("image path resolves outside the working tree".into())
+        }
+    };
     if path.as_os_str().is_empty()
         || path.is_absolute()
         || path.components().any(|c| matches!(c, Component::ParentDir))
     {
+        if confine_writes && !path.as_os_str().is_empty() {
+            let abs = follow(&cwd.join(path), 40)?;
+            let unresolved = abs.components().any(|c| matches!(c, Component::ParentDir));
+            if unresolved || abs.strip_prefix(&real_root).is_err() {
+                return Err(outside_err());
+            }
+        }
         return Err(Error::Args(
             "path must be relative to the working directory, without `..`".into(),
         ));
     }
     let abs = follow(&cwd.join(path), 40)?;
-    let real_root = follow(root, 40)?;
-    let rel = abs
-        .strip_prefix(&real_root)
-        .map_err(|_| Error::Denied("image path resolves outside the working tree".into()))?;
+    if abs.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(outside_err());
+    }
+    let rel = abs.strip_prefix(&real_root).map_err(|_| outside_err())?;
     if rel.as_os_str().is_empty() {
         return Err(Error::Args("path must name a file".into()));
     }
@@ -187,7 +210,7 @@ impl Kernel {
         } else {
             with_extension(raw, "png")
         };
-        let mut resolved = resolve_target(&ctx.root, &ctx.cwd, &initial_rel)?;
+        let mut resolved = resolve_target(&ctx.root, &ctx.cwd, &initial_rel, ctx.confine_writes)?;
         let key = plasma_provider::key(&self.inner.http, &provider, &self.inner.cfg.cred_dir)
             .await
             .map_err(|e| Error::Failed(e.to_string()))?;
@@ -199,7 +222,7 @@ impl Kernel {
         };
         if !had_ext && img.extension() != "png" {
             let final_rel = with_extension(raw, img.extension());
-            resolved = resolve_target(&ctx.root, &ctx.cwd, &final_rel)?;
+            resolved = resolve_target(&ctx.root, &ctx.cwd, &final_rel, ctx.confine_writes)?;
         }
         let path = resolved.path;
         if let Some(dir) = path.parent() {
@@ -233,12 +256,22 @@ mod tests {
     fn images_stay_inside_the_working_tree() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
-        let ok = resolve_target(&root, &root, Path::new("assets/a.png"))?;
+        let ok = resolve_target(&root, &root, Path::new("assets/a.png"), false)?;
         assert_eq!(ok.path, root.join("assets/a.png"));
         assert_eq!(ok.subject, "assets/a.png");
-        assert!(resolve_target(&root, &root, Path::new("/etc/a.png")).is_err());
-        assert!(resolve_target(&root, &root, Path::new("../a.png")).is_err());
-        assert!(resolve_target(&root, &root, Path::new("")).is_err());
+        assert!(resolve_target(&root, &root, Path::new("/etc/a.png"), false).is_err());
+        assert!(resolve_target(&root, &root, Path::new("../a.png"), false).is_err());
+        assert!(resolve_target(&root, &root, Path::new(""), false).is_err());
+
+        for bad in [Path::new("/etc/a.png"), Path::new("../a.png")] {
+            let err = resolve_target(&root, &root, bad, true)
+                .err()
+                .ok_or("expected confinement error")?;
+            assert!(
+                matches!(&err, Error::Denied(msg) if msg.contains("write outside worktree") && msg.contains(&root.display().to_string())),
+                "{err}"
+            );
+        }
         Ok(())
     }
 
@@ -257,14 +290,16 @@ mod tests {
         symlink(&outside, root.join("linkdir"))?;
         symlink(outside.join("pwn.png"), root.join("dangling.png"))?;
 
-        assert!(matches!(
-            resolve_target(&root, &root, Path::new("linkdir/a.png")),
-            Err(Error::Denied(_))
-        ));
-        assert!(matches!(
-            resolve_target(&root, &root, Path::new("dangling.png")),
-            Err(Error::Denied(_))
-        ));
+        for confine in [false, true] {
+            assert!(matches!(
+                resolve_target(&root, &root, Path::new("linkdir/a.png"), confine),
+                Err(Error::Denied(_))
+            ));
+            assert!(matches!(
+                resolve_target(&root, &root, Path::new("dangling.png"), confine),
+                Err(Error::Denied(_))
+            ));
+        }
         Ok(())
     }
 }

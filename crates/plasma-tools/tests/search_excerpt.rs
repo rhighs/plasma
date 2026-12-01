@@ -16,6 +16,7 @@ async fn excerpts_show_the_regex_match_and_mark_unicode_clipping() -> Test {
         ask: Arc::new(|_| Box::pin(async { Reply::Cancel })),
         out: None,
         read: None,
+        confine_writes: false,
         web: Arc::default(),
     };
     for (line, pattern, visible) in [

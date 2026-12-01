@@ -559,6 +559,7 @@ impl Kernel {
             }),
             out: None,
             read: None,
+            confine_writes: false,
             web: Arc::clone(&self.inner.cfg.web),
         }
     }
@@ -583,7 +584,7 @@ impl Kernel {
         };
         let mut outs = Vec::new();
         for cmd in skills::commands(name, args, &idx.skills, &vars).map_err(fail)? {
-            let quiet = self.quiet(&ctx.root, &ctx.cancel);
+            let quiet = self.quiet(&ctx.cwd, &ctx.cancel);
             outs.push(self.skill_shell(&quiet, &cmd).await.map_err(fail)?);
         }
         let text = skills::fill(name, args, &idx.skills, &vars, outs).map_err(fail)?;
@@ -1328,7 +1329,7 @@ impl Kernel {
     async fn run_tool(
         &self,
         mid: &str,
-        root: &Path,
+        cwd: &Path,
         owner: Owner,
         cancel: &CancellationToken,
         operator: Option<bool>,
@@ -1350,9 +1351,13 @@ impl Kernel {
         };
         let owner = Arc::new(owner);
         let ask_owner = Arc::clone(&owner);
+        let (root, confine_writes) = match self.worktree_root(cwd) {
+            Some(wt) => (wt, true),
+            None => (cwd.to_owned(), false),
+        };
         let ctx = Ctx {
-            root: root.to_owned(),
-            cwd: root.to_owned(),
+            root,
+            cwd: cwd.to_owned(),
             cancel: cancel.clone(),
             ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
                 let (k, owner) = (k.clone(), Arc::clone(&ask_owner));
@@ -1360,6 +1365,7 @@ impl Kernel {
             }),
             out: Some(tx),
             read,
+            confine_writes,
             web: Arc::clone(&self.inner.cfg.web),
         };
         let delta = |ch: Chunk| {

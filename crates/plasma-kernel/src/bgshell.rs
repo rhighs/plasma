@@ -477,6 +477,7 @@ mod tests {
             ask: std::sync::Arc::new(|_| Box::pin(async { plasma_tools::Reply::Cancel })),
             out: None,
             read: None,
+            confine_writes: false,
             web: std::sync::Arc::clone(&k.inner.cfg.web),
         };
         let input = serde_json::json!({

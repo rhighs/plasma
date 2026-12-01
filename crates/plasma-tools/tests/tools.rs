@@ -18,6 +18,7 @@ fn ctx(root: &Path, ask: Ask) -> Ctx {
         ask,
         out: None,
         read: None,
+        confine_writes: false,
         web: Arc::default(),
     }
 }
@@ -882,5 +883,190 @@ async fn edit_preserves_crlf_and_read_handles_oversized_single_lines() -> R {
     assert!(lines[0].ends_with('…'));
     assert_eq!(lines[0].chars().count(), 2 + 2000 + 1);
     assert_eq!(lines[1], "2\tshort");
+    Ok(())
+}
+
+#[tokio::test]
+async fn confine_writes_refuses_outside_paths_while_allowing_inside_writes_and_outside_reads() -> R
+{
+    let base = tempfile::tempdir()?;
+    let wt = base.path().join("wt");
+    let sibling = base.path().join("wt-sibling");
+    std::fs::create_dir_all(&wt)?;
+    std::fs::create_dir_all(&sibling)?;
+    let wt_real = std::fs::canonicalize(&wt)?;
+
+    let outside_file = sibling.join("main.txt");
+    std::fs::write(&outside_file, "main-original\n")?;
+    let inside_file = wt.join("local.txt");
+    std::fs::write(&inside_file, "local-original\n")?;
+
+    let mut c = ctx(&wt, answer(Reply::Cancel).0);
+    c.confine_writes = true;
+
+    // (e) read outside root still succeeds.
+    let read_out = run("read", json!({ "path": outside_file }), &c).await?;
+    assert!(read_out.text.contains("main-original"), "{}", read_out.text);
+
+    // (a) absolute path to sibling directory (including shared string prefix) is refused for write & edit.
+    let err = fail(
+        &c,
+        "write",
+        json!({ "path": outside_file, "content": "pwned\n" }),
+    )
+    .await;
+    assert!(
+        err.contains("write outside worktree") && err.contains(&wt_real.display().to_string()),
+        "{err}"
+    );
+    let err = fail(
+        &c,
+        "edit",
+        json!({ "path": outside_file, "old": "main-original", "new": "pwned" }),
+    )
+    .await;
+    assert!(
+        err.contains("write outside worktree") && err.contains(&wt_real.display().to_string()),
+        "{err}"
+    );
+    let outside_new = sibling.join("brand/new.txt");
+    let err = fail(
+        &c,
+        "write",
+        json!({ "path": outside_new, "content": "nope\n" }),
+    )
+    .await;
+    assert!(err.contains("write outside worktree"), "{err}");
+    assert!(!outside_new.exists());
+
+    // (b) ../ traversal outside root (direct and via nonexistent intermediate dir) is refused.
+    for path in [
+        "../wt-sibling/main.txt",
+        "../wt-sibling/created.txt",
+        "missing/../../wt-sibling/created.txt",
+    ] {
+        let err = fail(&c, "write", json!({ "path": path, "content": "nope\n" })).await;
+        assert!(err.contains("write outside worktree"), "{path}: {err}");
+    }
+    let err = fail(
+        &c,
+        "edit",
+        json!({ "path": "../wt-sibling/main.txt", "old": "main-original", "new": "pwned" }),
+    )
+    .await;
+    assert!(err.contains("write outside worktree"), "{err}");
+    assert_eq!(std::fs::read_to_string(&outside_file)?, "main-original\n");
+
+    // (d) relative and absolute paths inside root succeed (including new nested files).
+    run(
+        "write",
+        json!({ "path": "nested/new.txt", "content": "hello\n" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(
+        std::fs::read_to_string(wt.join("nested/new.txt"))?,
+        "hello\n"
+    );
+
+    run(
+        "edit",
+        json!({ "path": inside_file, "old": "local-original", "new": "local-edited" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(std::fs::read_to_string(&inside_file)?, "local-edited\n");
+
+    let abs_inside_new = wt.join("abs_inside.txt");
+    run(
+        "write",
+        json!({ "path": abs_inside_new, "content": "ok\n" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(std::fs::read_to_string(&abs_inside_new)?, "ok\n");
+
+    // Default (confine_writes = false) still allows writing to sibling paths.
+    c.confine_writes = false;
+    run(
+        "write",
+        json!({ "path": outside_file, "content": "allowed-when-unconfined\n" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(
+        std::fs::read_to_string(&outside_file)?,
+        "allowed-when-unconfined\n"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn confine_writes_refuses_symlinks_pointing_outside_root() -> R {
+    use std::os::unix::fs::symlink;
+
+    let base = tempfile::tempdir()?;
+    let wt = base.path().join("wt");
+    let outside = base.path().join("outside");
+    std::fs::create_dir_all(&wt)?;
+    std::fs::create_dir_all(&outside)?;
+    let wt_real = std::fs::canonicalize(&wt)?;
+
+    let outside_file = outside.join("secret.txt");
+    std::fs::write(&outside_file, "untouched\n")?;
+    let inside_file = wt.join("inside.txt");
+    std::fs::write(&inside_file, "before\n")?;
+
+    symlink(&outside_file, wt.join("link_file"))?;
+    symlink(&outside, wt.join("link_dir"))?;
+    symlink(outside.join("dangling_new.txt"), wt.join("dangling_out"))?;
+    symlink("inside.txt", wt.join("link_inside"))?;
+
+    let mut c = ctx(&wt, answer(Reply::Cancel).0);
+    c.confine_writes = true;
+
+    // (c) symlinks pointing outside root (existing file, dir symlink, dangling symlink) are refused.
+    for (tool, args) in [
+        ("write", json!({ "path": "link_file", "content": "bad\n" })),
+        (
+            "edit",
+            json!({ "path": "link_file", "old": "untouched", "new": "bad" }),
+        ),
+        (
+            "write",
+            json!({ "path": "link_dir/new.txt", "content": "bad\n" }),
+        ),
+        (
+            "write",
+            json!({ "path": "link_dir/nested/new.txt", "content": "bad\n" }),
+        ),
+        (
+            "write",
+            json!({ "path": "dangling_out", "content": "bad\n" }),
+        ),
+    ] {
+        let err = fail(&c, tool, args).await;
+        assert!(
+            err.contains("write outside worktree") && err.contains(&wt_real.display().to_string()),
+            "{tool}: {err}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&outside_file)?, "untouched\n");
+    assert!(!outside.join("new.txt").exists());
+    assert!(!outside.join("dangling_new.txt").exists());
+
+    // Reading through an outside symlink is still allowed.
+    let out = run("read", json!({ "path": "link_file" }), &c).await?;
+    assert!(out.text.contains("untouched"), "{}", out.text);
+
+    // Writing through a symlink whose target stays inside root succeeds.
+    run(
+        "edit",
+        json!({ "path": "link_inside", "old": "before", "new": "after" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(std::fs::read_to_string(&inside_file)?, "after\n");
     Ok(())
 }

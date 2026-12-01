@@ -399,6 +399,7 @@ mod tests {
             ask: Arc::new(|_| Box::pin(async { Reply::Deny(None) })),
             out: None,
             read: None,
+            confine_writes: false,
             web: Arc::default(),
         };
         let wait = Duration::from_millis(500);
@@ -449,6 +450,7 @@ mod tests {
             ask: Arc::new(|_| Box::pin(async { Reply::Cancel })),
             out: None,
             read: None,
+            confine_writes: false,
             web: Arc::default(),
         }
     }

@@ -335,6 +335,13 @@ impl Kernel {
         if !hparts.is_empty() {
             let _ = write!(out, " host=\"{}\"", hparts.join(" "));
         }
+        if let Some(wt) = self.worktree_root(dir) {
+            let _ = write!(
+                out,
+                " worktree=\"{}\" writes=\"confined to worktree\"",
+                wt.display()
+            );
+        }
 
         if !is_subagent {
             let now_ms = now();

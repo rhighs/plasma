@@ -44,6 +44,8 @@ pub struct Ctx {
     /// Resolved paths the session has read or written. When set, edit and
     /// write refuse an existing file outside it.
     pub read: Option<HashSet<PathBuf>>,
+    /// When true, `write` and `edit` refuse paths that resolve outside `root`.
+    pub confine_writes: bool,
     pub web: Arc<Web>,
 }
 

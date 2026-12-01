@@ -126,6 +126,7 @@ fn ctx(web: Web, ask: Ask) -> Ctx {
         ask,
         out: None,
         read: None,
+        confine_writes: false,
         web: Arc::new(web),
     }
 }
