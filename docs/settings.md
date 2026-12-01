@@ -53,7 +53,7 @@ key_env = "BRAVE_API_KEY"    # env var for API key; falls back to credentials/we
 url = "http://localhost:8080" # required for searxng; optional endpoint override for others
 ```
 
-`[web]` loads strictly from `~/.plasma` and trusted layers so cloned repositories cannot redirect searches or open private networks. Startup fails on missing keys (`brave`, `tavily`), unknown providers, or `searxng` without `url`.
+`[web]` loads from `~/.plasma` and project `.plasma/config.toml` layers directly (innermost wins). Startup fails on missing keys (`brave`, `tavily`), unknown providers, or `searxng` without `url`.
 
 ### Subagent concurrency and compaction
 
@@ -74,11 +74,11 @@ Channel priority: `--channel` flag, then `[update] channel` in `~/.plasma/config
 
 Every `.plasma/` folder from `~/.plasma` down to your working directory stacks outermost first (`~/.plasma`, `~/code/.plasma`, `~/code/app/.plasma`). Run `plasma init` to generate a commented template `.plasma/config.toml` (run it in `~` for your global config). The project root is the innermost directory below `~` containing `.plasma/`, or else your working directory. Any `.plasma/` owned by another OS user (such as `/tmp/.plasma`) is skipped.
 
-Because cloned repositories may ship `.plasma/`, `[mcp.<name>]` and `[web]` entries load only from `~/.plasma` and explicitly trusted directories so untrusted repos cannot spawn commands or open private networks on startup. Run `plasma trust` to record the project root in `~/.plasma/trusted` (`plasma trust --list` prints trusted paths).
+Project `.plasma/config.toml` layers apply directly, including `[mcp.<name>]` and `[web]` settings. User-only sections (`[providers]`, `[tui]`, and `[update]`) load strictly from `~/.plasma/config.toml`.
 
 | File in layer | Merging behavior |
 | --- | --- |
-| `config.toml` | `model` and `effort`: innermost wins (`PLASMA_MODEL` beats all). `[mcp.<name>]`: trusted inner tables override outer tables with the same name; untrusted entries stay visible and cannot disable or shadow trusted servers. |
+| `config.toml` | `model`, `effort`, and `[web]`: innermost wins (`PLASMA_MODEL` beats all). `[mcp.<name>]`: inner tables override outer tables with the same name. |
 | `SYSTEM.md` | Replaces the built-in system prompt; innermost wins. |
 | `APPEND.md` | Appends to the system prompt from every layer, outermost first. |
 | `agents/*.md` | Custom agent types; inner files replace outer ones with the same name. |
@@ -87,7 +87,7 @@ Because cloned repositories may ship `.plasma/`, `[mcp.<name>]` and `[web]` entr
 
 The prompt begins with the innermost `SYSTEM.md` (or built-in prompt) plus environment context. On Unix, Plasma then loads `~/.plasma/AGENTS.md` followed by each `AGENTS.md` from the canonical Git checkout root down to the session directory, outermost first (linked worktrees use their own root; outside Git, only project root and session directory are checked). Windows skips direct `AGENTS.md` loading because scoped directory opens are unavailable. Layer `APPEND.md` files load afterward, outermost first.
 
-Each canonical `AGENTS.md` loads at most once, symlink targets must stay within their respective scope, and files share a 16 KiB UTF-8 budget (files exceeding remaining budget are skipped whole rather than truncated). `AGENTS.md` never alters project trust. Prompt files reload on every turn.
+Each canonical `AGENTS.md` loads at most once, symlink targets must stay within their respective scope, and files share a 16 KiB UTF-8 budget (files exceeding remaining budget are skipped whole rather than truncated). Prompt files reload on every turn.
 
 Inspect active layers and prompt contents with `plasma config` and `plasma config --prompt`.
 
@@ -110,7 +110,7 @@ enabled = true                                 # false disables an outer layer's
 
 Every server defines either `command` or `url`. Server names cannot include `__` or end with `_` (single internal underscores are fine) so `mcp__<server>__<tool>` names stay unambiguous.
 
-In `env` and `headers`, `${NAME}` reads an environment variable (unset variables error naming the server) and `${file:PATH}` reads a trimmed secret from a regular mode-`0600` file (`~/` expands to home; untrusted layers never read files). `plasma mcp add` and `/mcp` automatically save entered secrets under `<data>/credentials` and write `${file:PATH}` into TOML.
+In `env` and `headers`, `${NAME}` reads an environment variable (unset variables error naming the server) and `${file:PATH}` reads a trimmed secret from a regular mode-`0600` file (`~/` expands to home). `plasma mcp add` and `/mcp` automatically save entered secrets under `<data>/credentials` and write `${file:PATH}` into TOML.
 
 Servers connect in the background at startup (shared across sessions in the process; first turns wait up to 10 s, subsequent turns up to 2 s). When tools join or leave between turns, the next request includes a brief synthetic notice naming the changes. Plasma negotiates MCP `2026-07-28` first and falls back to `initialize` revisions (`2025-11-25`, `2025-06-18`, `2025-03-26`); `plasma doctor` shows negotiated versions, tool counts, and prompt token costs. Resources, prompts, sampling, roots, elicitation, and tasks are unsupported.
 
@@ -121,6 +121,19 @@ Inside the TUI, `/mcp` manages servers live:
 - `enter` connects or disconnects a server immediately (disconnecting stops its stdio process and removes its tools on the next turn).
 - `a` adds a server, `e` edits, `d` deletes (`y` confirms), `i` imports from Codex or OpenCode via a checklist, `l` starts OAuth login, `x` logs out, and `r` reloads config.
 - When no servers are configured, `/mcp` offers add and import actions directly.
+
+### Memory via MCP
+
+Plasma has no built-in memory system. Connect external memory servers (such as BFM or any other MCP memory service) as ordinary `[mcp.<name>]` entries and use `tools` to expose only the operations you want so prompt token cost stays low:
+
+```toml
+[mcp.memory]
+url = "https://memory.example.com/mcp"
+headers = { Authorization = "Bearer ${MEMORY_API_KEY}" }
+tools = ["search_memory", "save_memory"]
+```
+
+Stdio memory servers work the same way with `command` and `args`. Inspect a server's tool count and prompt token cost with `plasma doctor` or `/mcp`.
 
 ## Providers
 
@@ -151,7 +164,7 @@ effort = "high"                         # legacy ladder up to this level
 wire = "openai-responses"               # optional per-model wire override
 ```
 
-Preset overrides merge field by field; brand-new provider names require `wire` and `base_url`. Project `.plasma/config.toml` files cannot define `[providers]` so untrusted repos cannot redirect API keys.
+Preset overrides merge field by field; brand-new provider names require `wire` and `base_url`. Project `.plasma/config.toml` files cannot define `[providers]` so cloned repositories cannot redirect API keys.
 
 `openai-chat` providers pointing at `https://api.openai.com` automatically select `style = "openai"` (all other origins default to `"default"` unless overridden). Built-in `openai` and `chatgpt` use `openai-responses`; ChatGPT subscription calls omit `max_output_tokens`.
 

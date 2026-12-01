@@ -9,6 +9,7 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 - Keep tool descriptions short; `crates/plasma-kernel/tests/prompt.rs` checks the prompt budget.
 - Do not call Anomaly/OpenCode-operated services at runtime. Provider integrations require user configuration, except the one default hosted call: `web_search` to Exa (`mcp.exa.ai`), disabled with `[web.search] provider = "none"`. Retain upstream spelling for external identifiers.
 - Persist irreducible facts and derive projections from events. A step is one logical model call; a turn lasts from prompt promotion until the session is idle.
+- Memory is external MCP only: Plasma has no built-in memory system. Connect memory services (such as BFM or any other memory server) as ordinary MCP servers under `[mcp.<name>]`; do not add recall injection, capture, `/memory` commands, or memory-vendor-specific code to Plasma.
 
 ## Development
 
