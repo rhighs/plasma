@@ -220,7 +220,7 @@ impl Config {
             system: None,
             effort: Effort::HIGH,
             queue: 32,
-            idle: Duration::from_secs(600),
+            idle: Duration::from_secs(120),
             bus: 1024,
             mcp: Vec::new(),
             mcp_lazy: true,
@@ -1274,7 +1274,7 @@ impl Kernel {
         for t in tasks {
             let _ = t.await;
         }
-        self.abort_tasks();
+        self.abort_tasks().await;
         self.inner.mcp.shutdown().await;
         let _ = self.inner.tx.send(Cmd::Stop);
         let writer = self

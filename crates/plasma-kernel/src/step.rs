@@ -9,6 +9,16 @@ use tokio_util::sync::CancellationToken;
 
 /// Retries of a step that failed with a retryable error.
 pub(crate) const RETRIES: u32 = 8;
+/// Retries of a step that timed out waiting on the provider stream.
+pub(crate) const TIMEOUT_RETRIES: u32 = 2;
+
+/// Maximum retries allowed for `error`.
+pub(crate) fn retry_limit(error: &Error) -> u32 {
+    match error {
+        Error::Timeout(_) => TIMEOUT_RETRIES,
+        _ => RETRIES,
+    }
+}
 
 const FIRST_WAIT: Duration = Duration::from_secs(2);
 const MAX_WAIT: Duration = Duration::from_secs(30);
@@ -154,7 +164,7 @@ where
 /// How long to wait before retry number `tries + 1`, or `None` when the
 /// failure should end the step.
 pub(crate) fn retry_wait(error: &Error, tries: u32) -> Option<Duration> {
-    if tries >= RETRIES || !error.retryable() {
+    if tries >= retry_limit(error) || !error.retryable() {
         return None;
     }
     let wait = match error {
@@ -167,4 +177,48 @@ pub(crate) fn retry_wait(error: &Error, tries: u32) -> Option<Duration> {
             .min(MAX_WAIT),
     };
     (wait <= MAX_RETRY_AFTER).then_some(wait)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use plasma_provider::Error;
+
+    use super::{RETRIES, TIMEOUT_RETRIES, retry_limit, retry_wait};
+
+    #[test]
+    fn retry_wait_caps_timeout_retries_at_two() {
+        let timeout = Error::Timeout(Duration::from_secs(120));
+        assert_eq!(retry_limit(&timeout), TIMEOUT_RETRIES);
+        for tries in 0..TIMEOUT_RETRIES {
+            assert_eq!(retry_wait(&timeout, tries).is_some(), timeout.retryable());
+        }
+        assert_eq!(retry_wait(&timeout, TIMEOUT_RETRIES), None);
+    }
+
+    #[test]
+    fn retry_wait_keeps_eight_retries_for_rate_limits_and_overloads() {
+        for status in [429, 503, 529] {
+            let err = Error::Http {
+                status,
+                body: String::new(),
+                retry_after: None,
+            };
+            assert_eq!(retry_limit(&err), RETRIES);
+            for tries in 0..RETRIES {
+                assert!(
+                    retry_wait(&err, tries).is_some(),
+                    "HTTP {status} should retry on attempt {tries}"
+                );
+            }
+            assert_eq!(retry_wait(&err, RETRIES), None);
+        }
+        let permanent = Error::Http {
+            status: 400,
+            body: String::new(),
+            retry_after: None,
+        };
+        assert_eq!(retry_wait(&permanent, 0), None);
+    }
 }

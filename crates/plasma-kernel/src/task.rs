@@ -2,7 +2,7 @@
 //! a full `task.updated` snapshot on the parent's log, so replay and a
 //! reconnecting client never need earlier events to render a task.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, PoisonError};
@@ -238,10 +238,18 @@ impl Kernel {
 
     /// Returns false when the task is not running.
     pub fn cancel_task(&self, task_id: &str) -> bool {
-        self.live_tasks()
-            .get(task_id)
-            .map(|l| l.cancel.cancel())
-            .is_some()
+        let child = {
+            let live = self.live_tasks();
+            let Some(l) = live.get(task_id) else {
+                return false;
+            };
+            l.cancel.cancel();
+            (!l.task.session_id.is_empty()).then(|| l.task.session_id.clone())
+        };
+        if let Some(child) = child {
+            self.cancel_children(&child);
+        }
+        true
     }
 
     /// Runs a finished task again in its child session, in the background.
@@ -472,24 +480,44 @@ impl Kernel {
         }
     }
 
-    /// Cancels every running task of `parent`, foreground or background.
+    /// Cancels every running task under `parent`, foreground or background,
+    /// including nested tasks (such as background shells) owned by child sessions.
     pub(crate) fn cancel_children(&self, parent: &str) {
-        for l in self
-            .live_tasks()
-            .values()
-            .filter(|l| l.task.parent_id == parent)
-        {
-            l.cancel.cancel();
+        let live = self.live_tasks();
+        let mut queue = VecDeque::new();
+        let mut seen = HashSet::new();
+        queue.push_back(parent.to_owned());
+        seen.insert(parent.to_owned());
+        while let Some(owner) = queue.pop_front() {
+            for l in live.values().filter(|l| l.task.parent_id == owner) {
+                l.cancel.cancel();
+                if !l.task.session_id.is_empty() && seen.insert(l.task.session_id.clone()) {
+                    queue.push_back(l.task.session_id.clone());
+                }
+            }
         }
     }
 
     /// Stops background waiters without recording an outcome, so the next
-    /// start marks their tasks interrupted.
-    pub(crate) fn abort_tasks(&self) {
-        for l in self.live_tasks().values_mut() {
-            if let Some(h) = l.bg.take() {
-                h.abort();
+    /// start marks their tasks interrupted, and awaits their cancellation so
+    /// child shell process groups are reaped before shutdown returns.
+    pub(crate) async fn abort_tasks(&self) {
+        let handles: Vec<_> = {
+            let mut live = self.live_tasks();
+            let mut handles = Vec::new();
+            for l in live.values_mut() {
+                if let Some(h) = l.bg.take() {
+                    h.abort();
+                    handles.push(h);
+                }
             }
+            handles
+        };
+        for h in handles {
+            let _ = h.await;
+        }
+        for l in self.live_tasks().values() {
+            l.cancel.cancel();
         }
     }
 
@@ -719,6 +747,9 @@ impl Kernel {
     }
 
     async fn settle(&self, t: Task, res: Result<String>) -> Result<AgentResult> {
+        if !t.session_id.is_empty() {
+            self.cancel_children(&t.session_id);
+        }
         let mut t = self.live_tasks().get(&t.id).map_or(t, |l| l.task.clone());
         let text = self.final_text(&t.session_id).await;
         let (status, error) = match res {
@@ -790,20 +821,29 @@ impl Kernel {
         }
     }
 
-    /// Drops the child's queue and cancels its turn. True when a turn is
-    /// running and will still record its end.
+    /// Drops the child's queue and cancels its turn and any nested tasks.
+    /// True when a turn is running and will still record its end.
     fn stop(&self, child: &str) -> bool {
-        let mut runs = self.runs();
-        let Some(r) = runs.get_mut(child) else {
-            return false;
+        let running = {
+            let mut runs = self.runs();
+            let Some(r) = runs.get_mut(child) else {
+                drop(runs);
+                self.cancel_children(child);
+                return false;
+            };
+            let pending = !r.queue.is_empty();
+            r.queue.clear();
+            if let Some(c) = r.cancel.take() {
+                c.cancel();
+                true
+            } else {
+                !pending && r.task.is_some()
+            }
         };
-        let pending = !r.queue.is_empty();
-        r.queue.clear();
-        if let Some(c) = r.cancel.take() {
-            c.cancel();
-            return true;
-        }
-        !pending && r.task.is_some()
+        // Close the turn token under `runs` before sweeping nested live tasks
+        // so a background shell handoff cannot slip past cancellation.
+        self.cancel_children(child);
+        running
     }
 
     fn background(&self, t: Task, token: CancellationToken) {

@@ -21,7 +21,11 @@ use crate::{
 /// Retries come from [`crate::step::retry_wait`]. Nothing of a failed
 /// attempt is stored or run: its parts are written and its tools called only
 /// after the retry loop, so a stream cut off midway is requested again whole.
-use crate::step::RETRIES;
+use crate::step::retry_limit;
+
+/// Step cap for a subagent turn so a looping child fails instead of running
+/// forever; top-level sessions are uncapped.
+const MAX_SUBAGENT_STEPS: u32 = 200;
 
 /// Read-only calls and foreground agents running at once within one step.
 const PARALLEL: usize = 10;
@@ -286,7 +290,6 @@ impl Kernel {
             (None, Some(a), Some(t)) => self.mentioned_agent(sid, turn_id, a, t, cancel).await,
             _ => self.steps(sid, turn_id, cancel, &mut out).await,
         };
-        self.clear_activity(sid);
         let (reason, err) = match res {
             Ok(r) => (r, None),
             Err(e) => ("failed", Some(e)),
@@ -294,6 +297,7 @@ impl Kernel {
         if let Some(run) = self.runs().get_mut(sid) {
             run.cancel = None;
         }
+        self.clear_activity(sid);
         let mut done = json!({ "turn_id": turn_id, "reason": reason });
         if reason == "interrupted" {
             done["by"] = json!("user");
@@ -348,6 +352,7 @@ impl Kernel {
         if let Some(run) = self.runs().get_mut(sid) {
             run.cancel = None;
         }
+        self.clear_activity(sid);
         let cause = FailureCause::from(e);
         if recorded.started {
             log::error!("could not record the end of turn {turn_id} of session {sid}: {e}");
@@ -849,6 +854,7 @@ impl Kernel {
                 spent = Some(add_usage(spent, u));
             }
             log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
+            self.clear_activity(sid);
             let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
             self.append(vec![ev(
                 sid,
@@ -856,7 +862,7 @@ impl Kernel {
                 json!({
                     "model_call_id": mid,
                     "attempt": tries,
-                    "of": RETRIES,
+                    "of": retry_limit(e),
                     "wait_ms": wait_ms,
                     "next_at": crate::now().saturating_add(wait_ms),
                     "error": FailureCause::from(e).message,
@@ -1092,10 +1098,18 @@ impl Kernel {
         out: &mut Outcome,
     ) -> Result<&'static str> {
         let (system, tools, shown) = self.prepare_turn_prefix(sid, turn_id).await?;
+        let is_subagent = self.session(sid)?.parent_id.is_some();
         let mut continued = 0;
         let mut step: u32 = 0;
         loop {
             step += 1;
+            if is_subagent && step > MAX_SUBAGENT_STEPS {
+                let e = Error::Agent(format!(
+                    "subagent stopped after reaching the {MAX_SUBAGENT_STEPS}-step limit"
+                ));
+                self.fail(sid, turn_id, step, None, None, &e).await?;
+                return Err(e);
+            }
             self.remind(sid, turn_id, &shown).await?;
             let s = self.session(sid)?;
             let m = match self.model_for(&s).await {

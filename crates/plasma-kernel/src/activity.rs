@@ -63,9 +63,11 @@ fn clean(reply: &str) -> Option<String> {
 }
 
 impl Kernel {
-    /// Blanks the strip when a turn starts, so the last turn's words never show.
+    /// Blanks the strip when a turn starts, enters retry, or ends, so stale
+    /// words never stay frozen on the status strip.
     pub(crate) fn clear_activity(&self, sid: &str) {
-        if let Some(run) = self.runs().get_mut(sid) {
+        let mut runs = self.runs();
+        if let Some(run) = runs.get_mut(sid) {
             run.activity_gen = run.activity_gen.wrapping_add(1);
             run.activity_busy = false;
             run.activity_at = None;
@@ -101,17 +103,15 @@ impl Kernel {
                 .await
                 .ok()
                 .flatten();
-            let emit = {
-                let mut runs = k.runs();
-                runs.get_mut(&sid).is_some_and(|run| {
-                    if run.activity_gen == generation {
-                        run.activity_busy = false;
-                        run.cancel.is_some()
-                    } else {
-                        false
-                    }
-                })
-            };
+            let mut runs = k.runs();
+            let emit = runs.get_mut(&sid).is_some_and(|run| {
+                if run.activity_gen == generation {
+                    run.activity_busy = false;
+                    run.cancel.is_some()
+                } else {
+                    false
+                }
+            });
             if emit && let Some(text) = text {
                 k.live(&sid, ACTIVITY, json!({ "sessionID": sid, "text": text }));
             }
@@ -145,7 +145,7 @@ impl Kernel {
             &model.provider,
             model.key.as_ref(),
             &req,
-            self.inner.cfg.idle,
+            DEADLINE.min(self.inner.cfg.idle),
         )
         .await
         .ok()?;

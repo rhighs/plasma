@@ -228,10 +228,19 @@ impl Kernel {
             loop {
                 tokio::time::sleep(wait).await;
                 if k.inner.stopping.load(Ordering::Acquire) {
+                    if let Some(e) = k.notes().get_mut(&sid) {
+                        e.active = false;
+                    }
                     break;
                 }
                 match k.flush_notes(&sid).await {
-                    Ok(false) | Err(Error::Stopped) => break,
+                    Ok(false) => break,
+                    Err(Error::Stopped) => {
+                        if let Some(e) = k.notes().get_mut(&sid) {
+                            e.active = false;
+                        }
+                        break;
+                    }
                     Ok(true) => wait = WINDOW,
                     Err(e) => {
                         if !said {
@@ -241,9 +250,6 @@ impl Kernel {
                         wait = (wait * 2).min(MINUTE);
                     }
                 }
-            }
-            if let Some(e) = k.notes().get_mut(&sid) {
-                e.active = false;
             }
         });
     }
