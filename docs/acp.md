@@ -1,0 +1,46 @@
+# Agent Client Protocol (ACP v2)
+
+Plasma ships a built-in foreground [Agent Client Protocol](https://agentclientprotocol.com/) **version 2** server under `plasma acp`. It speaks newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` with the kernel running in-process, keeping all diagnostics and errors on `stderr`. Exiting or closing stdio stops active work cleanly.
+
+## Usage
+
+```sh
+plasma acp [--dir <path>] [--model <provider>/<model>[#<effort>]]
+```
+
+- `--dir <path>`: load `.plasma` configuration layers from `<path>` instead of the current directory.
+- `--model <provider>/<model>[#<effort>]`: override the default model (and optional reasoning effort) for new sessions.
+
+## Zed configuration
+
+Add Plasma as a custom ACP agent in Zed's `settings.json`:
+
+```json
+{
+  "agent_servers": {
+    "Plasma": {
+      "command": "plasma",
+      "args": ["acp"]
+    }
+  }
+}
+```
+
+## Protocol v2 support
+
+Plasma negotiates `protocolVersion: 2` and rejects v1 clients with `-32022` (`Unsupported protocol version`) carrying `{ "requested": 1, "supported": [2] }`. In accordance with ACP v2, JSON-RPC batch arrays and `null` request IDs are rejected with `-32600`.
+
+### Capabilities advertised
+
+- `session`: baseline session lifecycle (`session/new`, `session/list`, `session/resume`, `session/close`, `session/prompt`, `session/cancel`, `session/update`)
+- `session.delete`: `session/delete`
+- `session.prompt.embeddedContext`: `text`, `resource_link`, and embedded text `resource` blocks
+- `session.mcp.stdio` and `session.mcp.http`: client-supplied stdio and HTTP MCP servers merged alongside Plasma's configured servers
+
+### Methods and updates
+
+- **Non-blocking prompts:** `session/prompt` echoes `user_message` and returns `{ "messageId": ... }` once admitted (including idempotency-key deduplication across reconnects). Foreground progress streams via `state_update` (`running` -> `idle` with `stopReason`).
+- **Streaming content:** model output streams as `agent_message_chunk`, reasoning as `agent_thought_chunk`, and context/cost accounting as `usage_update`.
+- **Tool calls, diffs, and terminals:** file edits emit `tool_call_update` with ACP v2 `git_patch` diffs using native absolute paths; `shell` calls and background shell tasks emit agent-owned `terminal_update` and base64 `terminal_output_chunk` updates (`terminal/cancel` cancels running background shells).
+- **Plans, compaction, subagents, commands, and config:** `todo` maps to `plan_update`/`plan_removed`, `/compact` maps to `compaction_update`, subagents report via `subagent_update`, user-invocable skills appear in `availableCommands`, and `model` / `thought_level` are configurable via `session/set_config_option`.
+- **History replay:** `session/resume` with `replayFrom: { "type": "start" }` replays retained history followed by `replay_complete` and a current `state_update` before returning.

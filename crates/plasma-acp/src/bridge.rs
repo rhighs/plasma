@@ -1,0 +1,690 @@
+//! Bridges Plasma `Kernel` broadcast signals to ACP v2 `session/update` notifications.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use agent_client_protocol_schema::MaybeUndefined;
+use agent_client_protocol_schema::v2::{
+    AgentMessage, AgentThought, CompactionStatus, CompactionUpdate, ConfigOptionUpdate,
+    ContentBlock, ContentChunk, Cost, Error, ErrorStopReason, IdleStateUpdate, Notice,
+    NoticeSeverity, PlanRemoved, RunningStateUpdate, SessionInfoUpdate, SessionUpdate, StateUpdate,
+    StopReason, SubagentSessionCapabilities, SubagentUpdate, Terminal, TerminalCancelCapabilities,
+    TerminalCapabilities, TerminalExitStatus, TerminalOutput, TerminalOutputChunk, TerminalUpdate,
+    ToolCallCancelCapabilities, ToolCallCapabilities, ToolCallContent, ToolCallContentChunk,
+    ToolCallStatus, ToolCallUpdate, UsageUpdate,
+};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use plasma_kernel::todo::TodoItem;
+use plasma_kernel::{Kernel, Signal, Task, kind};
+use plasma_store::Event;
+use serde_json::{Value, json};
+use tokio::io::AsyncWrite;
+use tokio::sync::{Mutex, broadcast, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::config;
+use crate::rpc::Wire;
+use crate::translate;
+
+/// Tracks sessions currently attached to this ACP v2 connection.
+#[derive(Default)]
+pub(crate) struct SessionRegistry {
+    pub(crate) sessions: HashMap<String, AttachedSession>,
+    /// Maps a child subagent session ID to its parent session ID.
+    pub(crate) child_parents: HashMap<String, String>,
+}
+
+/// Per-session live state maintained by the ACP bridge.
+pub(crate) struct AttachedSession {
+    pub(crate) cwd: PathBuf,
+    pub(crate) replay_floor: i64,
+    pub(crate) cumulative_cost: f64,
+    pub(crate) last_finish: Option<String>,
+    pub(crate) active_tools: HashMap<String, String>,
+    pub(crate) streamed_text: HashSet<String>,
+    pub(crate) streamed_reasoning: HashSet<(String, u64)>,
+    pub(crate) tool_inputs_started: HashSet<(String, String)>,
+    pub(crate) cancellable_terminals: HashMap<String, String>,
+    pub(crate) cancellable_tools: HashMap<String, String>,
+    pub(crate) idempotency: HashMap<String, String>,
+    pub(crate) idle_waiter: Option<oneshot::Sender<()>>,
+    pub(crate) running: bool,
+    pub(crate) user_messages: HashSet<String>,
+    pub(crate) model: Option<String>,
+}
+
+impl AttachedSession {
+    pub(crate) fn new(cwd: PathBuf, replay_floor: i64, model: Option<String>, running: bool) -> Self {
+        Self {
+            cwd,
+            replay_floor,
+            cumulative_cost: 0.0,
+            last_finish: None,
+            active_tools: HashMap::new(),
+            streamed_text: HashSet::new(),
+            streamed_reasoning: HashSet::new(),
+            tool_inputs_started: HashSet::new(),
+            cancellable_terminals: HashMap::new(),
+            cancellable_tools: HashMap::new(),
+            idempotency: HashMap::new(),
+            idle_waiter: None,
+            running,
+            user_messages: HashSet::new(),
+            model,
+        }
+    }
+}
+
+/// Runs the background loop translating `Kernel` signals into ACP v2 notifications.
+pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
+    kernel: Kernel,
+    mut rx: broadcast::Receiver<Signal>,
+    registry: Arc<Mutex<SessionRegistry>>,
+    wire: Wire<W>,
+    cancel: CancellationToken,
+) {
+    loop {
+        let sig = tokio::select! {
+            () = cancel.cancelled() => break,
+            res = rx.recv() => match res {
+                Ok(s) => s,
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    log::warn!("plasma-acp event bridge lagged by {n} signals");
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+        };
+
+        let out = match sig {
+            Signal::Durable(event) => handle_durable(&kernel, &registry, &event).await,
+            Signal::Live {
+                session_id,
+                kind: sig_kind,
+                data,
+                ..
+            } => handle_live(&registry, &session_id, sig_kind, &data).await,
+        };
+
+        for (sid, update) in out {
+            if let Err(e) = wire.send_update(sid, update).await {
+                log::warn!("plasma-acp failed to send session/update: {e}");
+                return;
+            }
+        }
+    }
+}
+
+async fn handle_durable(
+    kernel: &Kernel,
+    registry: &Arc<Mutex<SessionRegistry>>,
+    e: &Event,
+) -> Vec<(String, SessionUpdate)> {
+    let sid = e.aggregate_id.as_str();
+    let d = &e.data;
+
+    // Auto-dismiss interactive questions on headless ACP connections so turns do not stall.
+    if e.kind == kind::REQUEST_OPENED
+        && d.get("type").and_then(Value::as_str) == Some("question")
+        && let Some(req_id) = d.get("request_id").and_then(Value::as_str)
+    {
+        let is_attached = {
+            let reg = registry.lock().await;
+            reg.sessions.contains_key(sid) || reg.child_parents.contains_key(sid)
+        };
+        if is_attached {
+            let k = kernel.clone();
+            let rid = req_id.to_owned();
+            tokio::spawn(async move {
+                let _ = k.dismiss_question(&rid).await;
+            });
+            return vec![(
+                sid.to_owned(),
+                SessionUpdate::Notice(
+                    Notice::new(
+                        NoticeSeverity::Info,
+                        "Interactive question automatically dismissed",
+                    )
+                    .description("This ACP client does not handle interactive Plasma forms."),
+                ),
+            )];
+        }
+    }
+
+    let mut reg = registry.lock().await;
+    let Some(sess) = reg.sessions.get_mut(sid) else {
+        return Vec::new();
+    };
+    if e.stream_seq <= sess.replay_floor {
+        return Vec::new();
+    }
+
+    let mut out: Vec<(String, SessionUpdate)> = Vec::new();
+    let emit = |list: &mut Vec<(String, SessionUpdate)>, u: SessionUpdate| {
+        list.push((sid.to_owned(), u));
+    };
+
+    let compaction = d.get("compaction") == Some(&json!(true));
+    let warming = d.get("warming") == Some(&json!(true));
+
+    match e.kind.as_str() {
+        kind::MESSAGE_CREATED if d.get("role").and_then(Value::as_str) == Some("user") => {
+            if let Some(mid) = d.get("id").and_then(Value::as_str) {
+                sess.user_messages.insert(mid.to_owned());
+            }
+        }
+        kind::TURN_STARTED => {
+            sess.running = true;
+            sess.last_finish = None;
+            emit(
+                &mut out,
+                SessionUpdate::StateUpdate(StateUpdate::Running(RunningStateUpdate::new())),
+            );
+        }
+        kind::TURN_FINISHED => {
+            sess.running = false;
+            let stop = map_stop_reason(d, sess.last_finish.as_deref());
+            emit(
+                &mut out,
+                SessionUpdate::StateUpdate(StateUpdate::Idle(
+                    IdleStateUpdate::new().stop_reason(stop),
+                )),
+            );
+            if let Some(waiter) = sess.idle_waiter.take() {
+                let _ = waiter.send(());
+            }
+        }
+        kind::STEP_STARTED if !compaction && !warming => {
+            if let Some(m) = d.get("model").and_then(Value::as_str) {
+                sess.model = Some(m.to_owned());
+            }
+        }
+        kind::STEP_FINISHED if !compaction && !warming => {
+            let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+            sess.streamed_text.remove(mid);
+            sess.streamed_reasoning.retain(|(m, _)| m != mid);
+            sess.tool_inputs_started.retain(|(m, _)| m != mid);
+            sess.last_finish = d.get("finish").and_then(Value::as_str).map(str::to_owned);
+
+            let cost = d.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+            if cost.is_finite() && cost > 0.0 {
+                sess.cumulative_cost += cost;
+            }
+            if let Some(used) = extract_used_tokens(d) {
+                let size = config::context_window(kernel, sess.model.as_deref());
+                let mut usage = UsageUpdate::new(used, size);
+                if sess.cumulative_cost > 0.0 {
+                    usage = usage.cost(Cost::new(sess.cumulative_cost, "USD"));
+                }
+                emit(&mut out, SessionUpdate::UsageUpdate(usage));
+            }
+        }
+        kind::STEP_FAILED if !compaction && !warming => {
+            let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+            sess.streamed_text.remove(mid);
+            sess.streamed_reasoning.retain(|(m, _)| m != mid);
+            sess.tool_inputs_started.retain(|(m, _)| m != mid);
+        }
+        kind::STEP_RETRYING => {
+            let mid = d.get("model_call_id").and_then(Value::as_str).unwrap_or("");
+            sess.streamed_text.remove(mid);
+            sess.streamed_reasoning.retain(|(m, _)| m != mid);
+            sess.tool_inputs_started.retain(|(m, _)| m != mid);
+            let attempt = d.get("attempt").and_then(Value::as_u64).unwrap_or(1);
+            let of = d.get("of").and_then(Value::as_u64).unwrap_or(attempt);
+            let mut notice = Notice::new(
+                NoticeSeverity::Warning,
+                format!("Retrying model request ({attempt}/{of})"),
+            );
+            if let Some(err) = d.get("error").and_then(Value::as_str) {
+                notice = notice.description(err);
+            }
+            emit(&mut out, SessionUpdate::Notice(notice));
+        }
+        kind::MESSAGE_PART_UPDATED => {
+            handle_part_update(sid, sess, d, &mut out);
+        }
+        kind::TODO_UPDATED => {
+            let items: Vec<TodoItem> = d
+                .get("todos")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            if items.is_empty() {
+                emit(&mut out, SessionUpdate::PlanRemoved(PlanRemoved::new("default")));
+            } else {
+                emit(&mut out, SessionUpdate::PlanUpdate(translate::todos_to_plan(&items)));
+            }
+        }
+        kind::SESSION_COMPACTED => {
+            let cid = d.get("id").and_then(Value::as_str).unwrap_or("compaction");
+            let summary = d.get("summary").and_then(Value::as_str).unwrap_or("");
+            let mut upd = CompactionUpdate::new(cid).status(CompactionStatus::Completed);
+            if !summary.is_empty() {
+                upd = upd.summary(vec![ContentBlock::from(summary)]);
+            }
+            emit(&mut out, SessionUpdate::CompactionUpdate(upd));
+        }
+        kind::SESSION_UPDATED => {
+            if let Some(title) = d.get("title").and_then(Value::as_str)
+                && !title.is_empty()
+            {
+                emit(
+                    &mut out,
+                    SessionUpdate::SessionInfoUpdate(
+                        SessionInfoUpdate::new()
+                            .title(title)
+                            .updated_at(translate::format_rfc3339_ms(e.created)),
+                    ),
+                );
+            }
+            if let Some(model) = d.get("model").and_then(Value::as_str) {
+                sess.model = Some(model.to_owned());
+                let opts = config::config_options(kernel, Some(model));
+                emit(
+                    &mut out,
+                    SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate::new(opts)),
+                );
+            }
+        }
+        kind::TASK_UPDATED => {
+            if let Some(task) = d
+                .get("task")
+                .and_then(|v| serde_json::from_value::<Task>(v.clone()).ok())
+            {
+                handle_task_update(sid, &mut reg, &task, &mut out);
+            }
+        }
+        _ => {}
+    }
+
+    out
+}
+
+fn handle_part_update(
+    sid: &str,
+    sess: &mut AttachedSession,
+    d: &Value,
+    out: &mut Vec<(String, SessionUpdate)>,
+) {
+    let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+    if sess.user_messages.contains(mid) {
+        return;
+    }
+    let p = d.get("data").unwrap_or(&Value::Null);
+    match d.get("kind").and_then(Value::as_str) {
+        Some("text") => {
+            if !sess.streamed_text.contains(mid)
+                && let Some(text) = p.get("text").and_then(Value::as_str)
+                && !text.is_empty()
+            {
+                out.push((
+                    sid.to_owned(),
+                    SessionUpdate::AgentMessage(
+                        AgentMessage::new(mid).content(vec![ContentBlock::from(text)]),
+                    ),
+                ));
+            }
+        }
+        Some("reasoning") => {
+            let hidden = p.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+            let ordinal = p.get("ordinal").and_then(Value::as_u64).unwrap_or(0);
+            if !hidden
+                && !sess.streamed_reasoning.contains(&(mid.to_owned(), ordinal))
+                && let Some(text) = p.get("text").and_then(Value::as_str)
+                && !text.trim().is_empty()
+            {
+                let tid = format!("{mid}:reasoning:{ordinal}");
+                out.push((
+                    sid.to_owned(),
+                    SessionUpdate::AgentThought(
+                        AgentThought::new(tid).content(vec![ContentBlock::from(text)]),
+                    ),
+                ));
+            }
+        }
+        Some("tool") => {
+            let Some(call_id) = p.get("call_id").and_then(Value::as_str) else {
+                return;
+            };
+            let name = p.get("name").and_then(Value::as_str).unwrap_or("tool");
+            let input = p.get("input").cloned().unwrap_or_else(|| json!({}));
+            let status_str = p.get("status").and_then(Value::as_str).unwrap_or("running");
+            let cwd = sess.cwd.clone();
+
+            match status_str {
+                "completed" | "error" => {
+                    sess.active_tools.remove(call_id);
+                    sess.cancellable_tools.remove(call_id);
+                    let status = if status_str == "completed" {
+                        ToolCallStatus::Completed
+                    } else if p
+                        .pointer("/metadata/aborted")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        ToolCallStatus::Cancelled
+                    } else {
+                        ToolCallStatus::Failed
+                    };
+
+                    if translate::is_shell_tool(name) {
+                        let tid = translate::terminal_id_for_call(call_id);
+                        let mut term = TerminalUpdate::new(tid.as_str())
+                            .exit_status(translate::terminal_exit_status(p))
+                            .capabilities(MaybeUndefined::Null);
+                        if let Some(output) = p.get("output").and_then(Value::as_str) {
+                            term = term.output(TerminalOutput::new(
+                                BASE64.encode(output.as_bytes()),
+                            ));
+                        }
+                        out.push((sid.to_owned(), SessionUpdate::TerminalUpdate(term)));
+                    }
+
+                    let locations = translate::tool_locations(&input, p, &cwd);
+                    let content = translate::tool_final_content(name, call_id, &input, p, &cwd);
+                    let mut tc = ToolCallUpdate::new(call_id)
+                        .name(name)
+                        .title(translate::tool_title(name, &input))
+                        .kind(translate::tool_kind(name))
+                        .status(status)
+                        .capabilities(MaybeUndefined::Null);
+                    if !locations.is_empty() {
+                        tc = tc.locations(locations);
+                    }
+                    if !content.is_empty() {
+                        tc = tc.content(content);
+                    }
+                    if let Some(output) = p.get("output")
+                        && !output.is_null()
+                    {
+                        tc = tc.raw_output(json!({
+                            "output": output,
+                            "exit": p.get("exit"),
+                            "metadata": p.get("metadata"),
+                        }));
+                    }
+                    out.push((sid.to_owned(), SessionUpdate::ToolCallUpdate(tc)));
+                }
+                _ => {
+                    sess.active_tools.insert(call_id.to_owned(), name.to_owned());
+                    let mut tc = ToolCallUpdate::new(call_id)
+                        .name(name)
+                        .title(translate::tool_title(name, &input))
+                        .kind(translate::tool_kind(name))
+                        .status(ToolCallStatus::InProgress)
+                        .raw_input(input.clone());
+
+                    if translate::is_shell_tool(name) {
+                        let tid = translate::terminal_id_for_call(call_id);
+                        let mut term = TerminalUpdate::new(tid.as_str()).cwd(cwd);
+                        if let Some(cmd) = input.get("command").and_then(Value::as_str) {
+                            term = term.command(cmd);
+                        }
+                        out.push((sid.to_owned(), SessionUpdate::TerminalUpdate(term)));
+                        tc = tc.content(vec![ToolCallContent::Terminal(Terminal::new(tid.as_str()))]);
+                    } else {
+                        let locations = translate::tool_locations(&input, p, &cwd);
+                        if !locations.is_empty() {
+                            tc = tc.locations(locations);
+                        }
+                    }
+
+                    out.push((sid.to_owned(), SessionUpdate::ToolCallUpdate(tc)));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_task_update(
+    sid: &str,
+    reg: &mut SessionRegistry,
+    task: &Task,
+    out: &mut Vec<(String, SessionUpdate)>,
+) {
+    let Some(sess) = reg.sessions.get_mut(sid) else {
+        return;
+    };
+
+    if task.kind == "shell" {
+        let tid = task.id.clone();
+        let mut term = TerminalUpdate::new(tid.as_str())
+            .command(&task.prompt)
+            .cwd(sess.cwd.clone());
+        if task.done() {
+            sess.cancellable_terminals.remove(&tid);
+            let exit = if task.status == "completed" {
+                TerminalExitStatus::new().exit_code(0)
+            } else if task.status == "cancelled" {
+                TerminalExitStatus::new().signal("SIGTERM")
+            } else {
+                TerminalExitStatus::new().exit_code(1)
+            };
+            term = term
+                .exit_status(exit)
+                .capabilities(MaybeUndefined::Null);
+            if let Some(res) = task.result.as_deref() {
+                term = term.output(TerminalOutput::new(BASE64.encode(res.as_bytes())));
+            }
+        } else {
+            sess.cancellable_terminals.insert(tid.clone(), task.id.clone());
+            term = term.capabilities(
+                TerminalCapabilities::new().cancel(TerminalCancelCapabilities::new()),
+            );
+        }
+        out.push((sid.to_owned(), SessionUpdate::TerminalUpdate(term)));
+        return;
+    }
+
+    // Subagent child session update.
+    let child_state = match task.status.as_str() {
+        "completed" => StateUpdate::Idle(IdleStateUpdate::new().stop_reason(StopReason::EndTurn)),
+        "cancelled" => StateUpdate::Idle(IdleStateUpdate::new().stop_reason(StopReason::Cancelled)),
+        "failed" => {
+            let err = match task.error.as_deref() {
+                Some(msg) => Error::internal_error().data(msg),
+                None => Error::internal_error(),
+            };
+            StateUpdate::Idle(
+                IdleStateUpdate::new()
+                    .stop_reason(StopReason::Error(ErrorStopReason::new().error(err))),
+            )
+        }
+        _ => StateUpdate::Running(RunningStateUpdate::new()),
+    };
+
+    if let Some(call_id) = task.call_id.as_deref() {
+        if task.done() {
+            sess.cancellable_tools.remove(call_id);
+        } else {
+            sess.cancellable_tools
+                .insert(call_id.to_owned(), task.id.clone());
+            out.push((
+                sid.to_owned(),
+                SessionUpdate::ToolCallUpdate(
+                    ToolCallUpdate::new(call_id).capabilities(
+                        ToolCallCapabilities::new().cancel(ToolCallCancelCapabilities::new()),
+                    ),
+                ),
+            ));
+        }
+    }
+
+    let mut sub = SubagentUpdate::new(task.session_id.as_str())
+        .title(&task.title)
+        .state(child_state);
+    if !task.done() {
+        sub = sub.capabilities(SubagentSessionCapabilities::new());
+    }
+    out.push((sid.to_owned(), SessionUpdate::SubagentUpdate(sub)));
+
+    if !task.done() {
+        reg.child_parents
+            .insert(task.session_id.clone(), sid.to_owned());
+    } else {
+        reg.child_parents.remove(&task.session_id);
+    }
+}
+
+async fn handle_live(
+    registry: &Arc<Mutex<SessionRegistry>>,
+    sid: &str,
+    sig_kind: &str,
+    d: &Value,
+) -> Vec<(String, SessionUpdate)> {
+    let mut reg = registry.lock().await;
+    let Some(sess) = reg.sessions.get_mut(sid) else {
+        return Vec::new();
+    };
+
+    if sig_kind == kind::MCP_FAILED {
+        let server = d
+            .get("server")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let mut notice = Notice::new(
+            NoticeSeverity::Warning,
+            format!("MCP server `{server}` failed"),
+        );
+        if let Some(err) = d.get("error").and_then(Value::as_str) {
+            notice = notice.description(err);
+        }
+        return vec![(sid.to_owned(), SessionUpdate::Notice(notice))];
+    }
+
+    if sig_kind != kind::PART_DELTA {
+        return Vec::new();
+    }
+
+    let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+    let delta = d.get("delta").and_then(Value::as_str).unwrap_or("");
+    let pid = d.get("part_id").and_then(Value::as_str).unwrap_or("");
+
+    match pid {
+        "text" => {
+            if delta.is_empty() || mid.is_empty() {
+                return Vec::new();
+            }
+            sess.streamed_text.insert(mid.to_owned());
+            vec![(
+                sid.to_owned(),
+                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(delta), mid)),
+            )]
+        }
+        "reasoning" => {
+            let Some(ordinal) = d.get("ordinal").and_then(Value::as_u64) else {
+                return Vec::new();
+            };
+            if delta.is_empty() || mid.is_empty() {
+                return Vec::new();
+            }
+            sess.streamed_reasoning.insert((mid.to_owned(), ordinal));
+            let tid = format!("{mid}:reasoning:{ordinal}");
+            vec![(
+                sid.to_owned(),
+                SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::from(delta), tid)),
+            )]
+        }
+        _ if pid.starts_with("tool_input:") => {
+            let Some(call_id) = pid.strip_prefix("tool_input:") else {
+                return Vec::new();
+            };
+            let Some(name) = d.get("name").and_then(Value::as_str) else {
+                return Vec::new();
+            };
+            if !sess
+                .tool_inputs_started
+                .insert((mid.to_owned(), call_id.to_owned()))
+            {
+                return Vec::new();
+            }
+            sess.active_tools.insert(call_id.to_owned(), name.to_owned());
+            vec![(
+                sid.to_owned(),
+                SessionUpdate::ToolCallUpdate(
+                    ToolCallUpdate::new(call_id)
+                        .name(name)
+                        .title(translate::tool_title(name, &Value::Null))
+                        .kind(translate::tool_kind(name))
+                        .status(ToolCallStatus::Pending),
+                ),
+            )]
+        }
+        _ if pid.starts_with("tool:") => {
+            let Some(call_id) = pid.strip_prefix("tool:") else {
+                return Vec::new();
+            };
+            if delta.is_empty() {
+                return Vec::new();
+            }
+            let is_shell = sess
+                .active_tools
+                .get(call_id)
+                .is_some_and(|n| translate::is_shell_tool(n));
+            if is_shell {
+                let tid = translate::terminal_id_for_call(call_id);
+                vec![(
+                    sid.to_owned(),
+                    SessionUpdate::TerminalOutputChunk(TerminalOutputChunk::new(
+                        tid,
+                        BASE64.encode(delta.as_bytes()),
+                    )),
+                )]
+            } else {
+                vec![(
+                    sid.to_owned(),
+                    SessionUpdate::ToolCallContentChunk(ToolCallContentChunk::new(
+                        call_id,
+                        ContentBlock::from(delta),
+                    )),
+                )]
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn map_stop_reason(data: &Value, last_finish: Option<&str>) -> StopReason {
+    match data.get("reason").and_then(Value::as_str) {
+        Some("interrupted") => StopReason::Cancelled,
+        Some("failed") => {
+            let msg = data
+                .get("error")
+                .and_then(Value::as_str)
+                .or_else(|| data.pointer("/cause/message").and_then(Value::as_str))
+                .map(str::to_owned);
+            let err = match msg {
+                Some(m) => Error::internal_error().data(m),
+                None => Error::internal_error(),
+            };
+            StopReason::Error(ErrorStopReason::new().error(err))
+        }
+        _ => match last_finish {
+            Some("length") => StopReason::MaxTokens,
+            Some("content_filter") => StopReason::Refusal,
+            _ => StopReason::EndTurn,
+        },
+    }
+}
+
+fn extract_used_tokens(step_finished: &Value) -> Option<u64> {
+    let usage = step_finished.get("usage")?;
+    if usage.is_null() {
+        return None;
+    }
+    let input = usage.get("input").and_then(Value::as_u64).unwrap_or(0);
+    let output = usage.get("output").and_then(Value::as_u64).unwrap_or(0);
+    let cache_read = usage.get("cache_read").and_then(Value::as_u64).unwrap_or(0);
+    let cache_write = usage
+        .get("cache_write")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total = input
+        .saturating_add(output)
+        .saturating_add(cache_read)
+        .saturating_add(cache_write);
+    (total > 0).then_some(total)
+}

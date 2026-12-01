@@ -1,5 +1,5 @@
 use crate::paint::Paint;
-use crate::{keys, mcp, run, update};
+use crate::{acp, keys, mcp, run, update};
 
 const WIDTH: usize = 80;
 const COL: usize = 26;
@@ -33,6 +33,7 @@ const TOP: &[(&str, Rows)] = &[
         &[
             ("run", "Run one prompt without the TUI"),
             ("ask", "Print only the final reply to one prompt"),
+            ("acp", "Run an Agent Client Protocol (ACP v2) server on stdio"),
         ],
     ),
     (
@@ -102,6 +103,19 @@ fn page(name: &str) -> Option<Page> {
                 ],
             )],
             example: Some("plasma ask --max-chars 200 \"what does this project do?\""),
+        },
+        "acp" => Page {
+            usage: vec![acp::USAGE],
+            about: "Run a foreground Agent Client Protocol (ACP v2) server over stdin/stdout for editors such as Zed. Runs the kernel in-process and stops when the client closes stdio.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--dir <path>", "Directory to load .plasma config from"),
+                    MODEL,
+                    HELP,
+                ],
+            )],
+            example: Some("plasma acp --model anthropic/claude-sonnet-4-6"),
         },
         "doctor" => Page {
             usage: vec!["plasma doctor"],

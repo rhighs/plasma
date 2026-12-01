@@ -11,6 +11,7 @@ use plasma_provider::{Effort, Provider};
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+mod acp;
 mod diagnostics;
 mod help;
 mod keys;
@@ -44,6 +45,7 @@ fn main() -> ExitCode {
             }
             Some("run") => run::exec(&args[1..]).await,
             Some("ask") => run::ask(&args[1..]).await,
+            Some("acp") => acp::exec(&args[1..]).await,
             Some("login") => login(&args[1..]).await,
             Some("logout") => logout(args.get(1).map(String::as_str)),
             Some("doctor") => doctor().await,
@@ -231,13 +233,17 @@ struct Loaded {
 /// `config.toml` from every `.plasma` layer, outermost first: innermost
 /// settings win. `[providers]` and `[update]` apply only from `~/.plasma`.
 fn load() -> Result<Loaded, String> {
-    let paths = Paths::get()?;
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
+    load_in(&cwd)
+}
+
+fn load_in(cwd: &Path) -> Result<Loaded, String> {
+    let paths = Paths::get()?;
     let global = plasma_kernel::prompt::global();
-    let mcp_all = plasma_kernel::mcpcfg::find(&cwd)?;
-    let layer_dirs = plasma_kernel::prompt::layers(&cwd);
-    load_from(&cwd, paths, global, layer_dirs, &mcp_all)
+    let mcp_all = plasma_kernel::mcpcfg::find(cwd)?;
+    let layer_dirs = plasma_kernel::prompt::layers(cwd);
+    load_from(cwd, paths, global, layer_dirs, &mcp_all)
 }
 
 fn load_from(

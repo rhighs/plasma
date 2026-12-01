@@ -1,0 +1,773 @@
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use agent_client_protocol_schema::v2::{
+    AvailableCommand, ContentBlock, DiffChangeOperation, DiffPatchFormat, InitializeResponse,
+    ListSessionsResponse, NewSessionResponse, PlanEntryStatus, PlanUpdateContent, PromptResponse,
+    ResumeSessionResponse, SessionConfigOptionCategory, SessionUpdate,
+    SetSessionConfigOptionResponse, StateUpdate, StopReason, ToolCallContent, ToolCallStatus,
+    ToolKind, UpdateSessionNotification,
+};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use plasma_kernel::{Config, Kernel};
+use plasma_provider::{Auth, Effort, Model, Price, Provider, Reasoning, Wire};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const SSE_HEAD: &str =
+    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+
+struct Script {
+    chunks: Vec<String>,
+    hang: bool,
+}
+
+fn chunk(v: Value) -> String {
+    format!("data: {v}\n\n")
+}
+
+fn script_text(text: &str) -> Script {
+    Script {
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"content":text}}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})),
+            chunk(json!({"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":8}})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    }
+}
+
+fn script_thought_and_tool(thought: &str, call_id: &str, name: &str, args: Value) -> Script {
+    Script {
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"reasoning_content":thought}}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
+            chunk(json!({"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":12}})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    }
+}
+
+fn script_tool(call_id: &str, name: &str, args: Value) -> Script {
+    Script {
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
+            chunk(json!({"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":6}})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    }
+}
+
+fn script_hang(partial: &str) -> Script {
+    Script {
+        chunks: vec![chunk(
+            json!({"choices":[{"index":0,"delta":{"content":partial}}]}),
+        )],
+        hang: true,
+    }
+}
+
+async fn start_replay(scripts: Vec<Script>) -> std::io::Result<String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let mut queue = VecDeque::from(scripts);
+    tokio::spawn(async move {
+        while let Some(script) = queue.pop_front() {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            loop {
+                let Ok(n) = sock.read(&mut tmp).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                let text = String::from_utf8_lossy(&buf);
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            if sock.write_all(SSE_HEAD.as_bytes()).await.is_err() {
+                return;
+            }
+            for c in script.chunks {
+                if sock.write_all(c.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+            let _ = sock.flush().await;
+            if script.hang {
+                // Keep socket open until peer drops (when cancelled).
+                let mut sink = [0u8; 64];
+                let _ = sock.read(&mut sink).await;
+            }
+        }
+    });
+    Ok(url)
+}
+
+fn test_provider(base_url: String) -> Provider {
+    Provider {
+        name: "replay".into(),
+        wire: Wire::OpenaiChat,
+        base_url,
+        auth: Auth::None,
+        headers: Vec::new(),
+        reasoning: Reasoning::default(),
+        models: vec![Model {
+            id: "test-1".into(),
+            price: Some(Price {
+                input: 1.0,
+                output: 2.0,
+                cache_read: 0.0,
+                cache_write: 0.0,
+            }),
+            max_output: Some(4096),
+            context: Some(128_000),
+            effort: Some(Effort::HIGH),
+            efforts: Some(vec![Effort::LOW, Effort::MEDIUM, Effort::HIGH]),
+            default: Some(Effort::MEDIUM),
+            mandatory: false,
+            reasoning: Some(true),
+            wire: None,
+        }],
+    }
+}
+
+struct AcpHarness {
+    _data: tempfile::TempDir,
+    work: tempfile::TempDir,
+    kernel: Kernel,
+    cancel: CancellationToken,
+    server_task: tokio::task::JoinHandle<Result<(), String>>,
+    tx: tokio::io::WriteHalf<DuplexStream>,
+    rx: BufReader<tokio::io::ReadHalf<DuplexStream>>,
+}
+
+impl AcpHarness {
+    async fn start(scripts: Vec<Script>) -> Result<Self, Box<dyn std::error::Error>> {
+        let data = tempfile::tempdir()?;
+        let work = tempfile::tempdir()?;
+        let url = start_replay(scripts).await?;
+        let mut cfg = Config::new(vec![test_provider(url)], data.path().join("creds"));
+        cfg.model = Some("replay/test-1".into());
+        cfg.effort = Effort::MEDIUM;
+        let kernel = Kernel::open(data.path(), cfg)?;
+
+        let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+        let (server_r, server_w) = tokio::io::split(server_io);
+        let (client_r, client_w) = tokio::io::split(client_io);
+
+        let cancel = CancellationToken::new();
+        let server_task = tokio::spawn(plasma_acp::serve_io(
+            kernel.clone(),
+            "0.2.0-test".into(),
+            Vec::new(),
+            server_r,
+            server_w,
+            cancel.clone(),
+        ));
+
+        Ok(Self {
+            _data: data,
+            work,
+            kernel,
+            cancel,
+            server_task,
+            tx: client_w,
+            rx: BufReader::new(client_r),
+        })
+    }
+
+    fn cwd(&self) -> PathBuf {
+        std::fs::canonicalize(self.work.path()).unwrap_or_else(|_| self.work.path().to_path_buf())
+    }
+
+    async fn send_raw(&mut self, value: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        let mut line = serde_json::to_string(value)?;
+        line.push('\n');
+        self.tx.write_all(line.as_bytes()).await?;
+        self.tx.flush().await?;
+        Ok(())
+    }
+
+    async fn recv_raw(&mut self) -> Result<Value, Box<dyn std::error::Error>> {
+        let mut line = String::new();
+        let n = tokio::time::timeout(Duration::from_secs(15), self.rx.read_line(&mut line))
+            .await
+            .map_err(|_| "timed out waiting for ACP message")??;
+        assert!(n > 0, "ACP stream closed unexpectedly");
+        Ok(serde_json::from_str(&line)?)
+    }
+
+    /// Sends a JSON-RPC request and collects any interleaved `session/update`
+    /// notifications until the matching response `id` arrives.
+    async fn call(
+        &mut self,
+        id: i64,
+        method: &str,
+        params: Value,
+    ) -> Result<(Value, Vec<UpdateSessionNotification>), Box<dyn std::error::Error>> {
+        self.send_raw(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }))
+        .await?;
+        let mut updates = Vec::new();
+        loop {
+            let msg = self.recv_raw().await?;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                let notif: UpdateSessionNotification =
+                    serde_json::from_value(msg["params"].clone())?;
+                updates.push(notif);
+                continue;
+            }
+            if msg.get("id").and_then(Value::as_i64) == Some(id) {
+                return Ok((msg, updates));
+            }
+            return Err(format!("unexpected message while waiting for id {id}: {msg}").into());
+        }
+    }
+
+    /// Reads `session/update` notifications until `StateUpdate::Idle` arrives.
+    async fn drain_until_idle(
+        &mut self,
+        session_id: &str,
+    ) -> Result<Vec<SessionUpdate>, Box<dyn std::error::Error>> {
+        let mut collected = Vec::new();
+        loop {
+            let msg = self.recv_raw().await?;
+            assert_eq!(
+                msg.get("method").and_then(Value::as_str),
+                Some("session/update"),
+                "expected session/update notification, got {msg}"
+            );
+            let notif: UpdateSessionNotification = serde_json::from_value(msg["params"].clone())?;
+            if notif.session_id.0.as_ref() != session_id {
+                continue;
+            }
+            let is_idle = matches!(notif.update, SessionUpdate::StateUpdate(StateUpdate::Idle(_)));
+            collected.push(notif.update);
+            if is_idle {
+                return Ok(collected);
+            }
+        }
+    }
+
+    async fn init_v2(&mut self, id: i64) -> Result<InitializeResponse, Box<dyn std::error::Error>> {
+        let (resp, _) = self
+            .call(
+                id,
+                "initialize",
+                json!({
+                    "protocolVersion": 2,
+                    "info": { "name": "test-client", "version": "1.0.0" },
+                    "capabilities": {}
+                }),
+            )
+            .await?;
+        assert!(resp.get("error").is_none(), "initialize failed: {resp}");
+        Ok(serde_json::from_value(resp["result"].clone())?)
+    }
+
+    async fn shutdown(self) {
+        self.cancel.cancel();
+        drop(self.tx);
+        let _ = self.server_task.await;
+        self.kernel.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
+    let mut h = AcpHarness::start(Vec::new()).await?;
+
+    // ACP v2 forbids JSON-RPC batching.
+    h.send_raw(&json!([{"jsonrpc": "2.0", "id": 1, "method": "initialize"}]))
+        .await?;
+    let batch_err = h.recv_raw().await?;
+    assert_eq!(batch_err["id"], Value::Null);
+    assert_eq!(batch_err["error"]["code"], -32600);
+
+    // ACP v1 client MUST receive -32022 with { requested: 1, supported: [2] }.
+    let (v1_resp, _) = h
+        .call(
+            2,
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "info": { "name": "old-client", "version": "0.1.0" }
+            }),
+        )
+        .await?;
+    assert_eq!(v1_resp["error"]["code"], -32022);
+    assert_eq!(v1_resp["error"]["data"]["requested"], 1);
+    assert_eq!(v1_resp["error"]["data"]["supported"], json!([2]));
+
+    // ACP v2 client negotiates v2 and discovers Plasma capabilities.
+    let init = h.init_v2(3).await?;
+    assert_eq!(init.protocol_version.as_u16(), 2);
+    assert_eq!(init.info.name, "plasma");
+    assert_eq!(init.info.title.as_deref(), Some("Plasma"));
+    let sess_cap = init.capabilities.session.expect("session capability");
+    assert!(sess_cap.delete.is_some());
+    assert!(
+        sess_cap
+            .prompt
+            .as_ref()
+            .and_then(|p| p.embedded_context.as_ref())
+            .is_some()
+    );
+    assert!(sess_cap.mcp.as_ref().and_then(|m| m.stdio.as_ref()).is_some());
+    assert!(sess_cap.mcp.as_ref().and_then(|m| m.http.as_ref()).is_some());
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> TestResult {
+    let write_script = script_thought_and_tool(
+        "Let me create hello.txt first.",
+        "call_write_1",
+        "write",
+        json!({ "path": "hello.txt", "content": "hello from acp v2\n" }),
+    );
+    let shell_script = script_tool(
+        "call_shell_1",
+        "shell",
+        json!({ "command": "echo acp_v2_ok" }),
+    );
+    let todo_script = script_tool(
+        "call_todo_1",
+        "todo",
+        json!({
+            "action": "set",
+            "steps": [
+                { "id": "1", "title": "Write file", "status": "done" },
+                { "id": "2", "title": "Verify output", "status": "in_progress" }
+            ]
+        }),
+    );
+    let final_script = script_text("All tasks completed.");
+
+    let mut h = AcpHarness::start(vec![write_script, shell_script, todo_script, final_script])
+        .await?;
+    h.init_v2(1).await?;
+
+    let cwd = h.cwd();
+    let (new_resp, _) = h
+        .call(2, "session/new", json!({ "cwd": cwd }))
+        .await?;
+    let created: NewSessionResponse = serde_json::from_value(new_resp["result"].clone())?;
+    let sid = created.session_id.0.to_string();
+
+    // Config options expose both model and thought_level.
+    assert!(
+        created
+            .config_options
+            .iter()
+            .any(|o| o.category == Some(SessionConfigOptionCategory::Model))
+    );
+    assert!(
+        created
+            .config_options
+            .iter()
+            .any(|o| o.category == Some(SessionConfigOptionCategory::ThoughtLevel))
+    );
+    assert!(
+        created
+            .available_commands
+            .iter()
+            .any(|c| matches!(c, AvailableCommand::Command(cmd) if cmd.name == "compact"))
+    );
+
+    // Send prompt with idempotencyKey; response acknowledges immediately.
+    let (prompt_resp, mut updates) = h
+        .call(
+            3,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "idempotencyKey": "idem-001",
+                "prompt": [{ "type": "text", "text": "Create hello.txt and check it." }]
+            }),
+        )
+        .await?;
+    assert!(prompt_resp.get("error").is_none(), "prompt failed: {prompt_resp}");
+    let ack: PromptResponse = serde_json::from_value(prompt_resp["result"].clone())?;
+    let msg_id = ack.message_id.0.to_string();
+
+    let mut all_updates: Vec<SessionUpdate> = updates.drain(..).map(|n| n.update).collect();
+    if !all_updates
+        .iter()
+        .any(|u| matches!(u, SessionUpdate::StateUpdate(StateUpdate::Idle(_))))
+    {
+        all_updates.extend(h.drain_until_idle(&sid).await?);
+    }
+
+    // 1. User message echoed with the exact messageId returned by PromptResponse.
+    assert!(all_updates.iter().any(|u| matches!(
+        u,
+        SessionUpdate::UserMessage(m) if m.message_id.0.as_ref() == msg_id
+    )));
+
+    // 2. State transitioned through Running to Idle(EndTurn).
+    assert!(
+        all_updates
+            .iter()
+            .any(|u| matches!(u, SessionUpdate::StateUpdate(StateUpdate::Running(_))))
+    );
+    assert!(all_updates.iter().any(|u| matches!(
+        u,
+        SessionUpdate::StateUpdate(StateUpdate::Idle(idle))
+            if idle.stop_reason == Some(StopReason::EndTurn)
+    )));
+
+    // 3. Thought chunks streamed.
+    assert!(all_updates.iter().any(|u| matches!(
+        u,
+        SessionUpdate::AgentThoughtChunk(c)
+            if matches!(&c.content, ContentBlock::Text(t) if t.text.contains("hello.txt"))
+    )));
+
+    // 4. Write tool emitted ToolCallUpdate with ACP v2 GitPatch Diff and absolute path.
+    let abs_hello = cwd.join("hello.txt");
+    let found_diff = all_updates.iter().any(|u| {
+        let SessionUpdate::ToolCallUpdate(tc) = u else {
+            return false;
+        };
+        if tc.tool_call_id.0.as_ref() != "call_write_1"
+            || tc.status.value() != Some(&ToolCallStatus::Completed)
+        {
+            return false;
+        }
+        assert_eq!(tc.kind.value(), Some(&ToolKind::Edit));
+        tc.content.value().is_some_and(|items| {
+            items.iter().any(|item| {
+                let ToolCallContent::Diff(diff) = item else {
+                    return false;
+                };
+                let has_add = diff.changes.iter().any(|c| {
+                    matches!(&c.operation, DiffChangeOperation::Add(p) if p.path.0 == abs_hello)
+                });
+                let has_git_patch = diff.patch.as_ref().is_some_and(|p| {
+                    p.format == DiffPatchFormat::GitPatch
+                        && p.text.starts_with("diff --git ")
+                        && p.text.contains("+hello from acp v2")
+                });
+                has_add && has_git_patch
+            })
+        })
+    });
+    assert!(found_diff, "expected completed write ToolCallUpdate with ACP v2 Diff");
+
+    // 5. Shell tool emitted Agent-owned TerminalUpdate with base64 output & exit code 0.
+    let found_terminal = all_updates.iter().any(|u| {
+        let SessionUpdate::TerminalUpdate(term) = u else {
+            return false;
+        };
+        if term.terminal_id.0.as_ref() != "term_call_shell_1" {
+            return false;
+        }
+        let exit_ok = term
+            .exit_status
+            .value()
+            .and_then(|e| e.exit_code)
+            == Some(0);
+        let out_ok = term
+            .output
+            .value()
+            .and_then(|o| BASE64.decode(&o.data).ok())
+            .and_then(|b| String::from_utf8(b).ok())
+            .is_some_and(|s| s.contains("acp_v2_ok"));
+        exit_ok && out_ok
+    });
+    assert!(found_terminal, "expected completed TerminalUpdate for shell tool");
+
+    // 6. Todo tool emitted PlanUpdate with items.
+    let found_plan = all_updates.iter().any(|u| {
+        let SessionUpdate::PlanUpdate(plan) = u else {
+            return false;
+        };
+        let PlanUpdateContent::Items(items) = &plan.plan else {
+            return false;
+        };
+        items.entries.len() == 2
+            && items.entries[0].status == PlanEntryStatus::Completed
+            && items.entries[1].status == PlanEntryStatus::InProgress
+    });
+    assert!(found_plan, "expected PlanUpdate from todo tool");
+
+    // 7. Final assistant text and usage emitted.
+    let final_text: String = all_updates
+        .iter()
+        .filter_map(|u| match u {
+            SessionUpdate::AgentMessageChunk(c) => match &c.content {
+                ContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert!(final_text.contains("All tasks completed."));
+    assert!(all_updates.iter().any(|u| matches!(
+        u,
+        SessionUpdate::UsageUpdate(usage) if usage.used > 0 && usage.size == 128_000
+    )));
+
+    // 8. Retrying with the same idempotencyKey returns the exact same messageId.
+    let (retry_resp, _) = h
+        .call(
+            4,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "idempotencyKey": "idem-001",
+                "prompt": [{ "type": "text", "text": "Create hello.txt and check it." }]
+            }),
+        )
+        .await?;
+    let retry_ack: PromptResponse = serde_json::from_value(retry_resp["result"].clone())?;
+    assert_eq!(retry_ack.message_id.0.as_ref(), msg_id);
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_cancel_ends_turn_with_cancelled_stop_reason() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_hang("working...")]).await?;
+    h.init_v2(1).await?;
+
+    let (new_resp, _) = h
+        .call(2, "session/new", json!({ "cwd": h.cwd() }))
+        .await?;
+    let created: NewSessionResponse = serde_json::from_value(new_resp["result"].clone())?;
+    let sid = created.session_id.0.to_string();
+
+    let (_, mut updates) = h
+        .call(
+            3,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "prompt": [{ "type": "text", "text": "Start long task" }]
+            }),
+        )
+        .await?;
+
+    // Wait until Running state arrives.
+    let mut saw_running = updates
+        .drain(..)
+        .any(|n| matches!(n.update, SessionUpdate::StateUpdate(StateUpdate::Running(_))));
+    while !saw_running {
+        let msg = h.recv_raw().await?;
+        if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+            let notif: UpdateSessionNotification = serde_json::from_value(msg["params"].clone())?;
+            if matches!(notif.update, SessionUpdate::StateUpdate(StateUpdate::Running(_))) {
+                saw_running = true;
+            }
+        }
+    }
+
+    // Send `session/cancel` NOTIFICATION (no `id`).
+    h.send_raw(&json!({
+        "jsonrpc": "2.0",
+        "method": "session/cancel",
+        "params": { "sessionId": sid }
+    }))
+    .await?;
+
+    let tail = h.drain_until_idle(&sid).await?;
+    assert!(tail.iter().any(|u| matches!(
+        u,
+        SessionUpdate::StateUpdate(StateUpdate::Idle(idle))
+            if idle.stop_reason == Some(StopReason::Cancelled)
+    )));
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_text("Hello from Plasma!")]).await?;
+    h.init_v2(1).await?;
+
+    let cwd = h.cwd();
+    let (new_resp, _) = h
+        .call(2, "session/new", json!({ "cwd": cwd }))
+        .await?;
+    let created: NewSessionResponse = serde_json::from_value(new_resp["result"].clone())?;
+    let sid = created.session_id.0.to_string();
+
+    // Update thought_level via `session/set_config_option`.
+    let (cfg_resp, _) = h
+        .call(
+            3,
+            "session/set_config_option",
+            json!({
+                "sessionId": sid,
+                "configId": "thought_level",
+                "type": "id",
+                "value": "high"
+            }),
+        )
+        .await?;
+    let cfg_out: SetSessionConfigOptionResponse =
+        serde_json::from_value(cfg_resp["result"].clone())?;
+    assert!(cfg_out.config_options.iter().any(|o| {
+        o.config_id.0.as_ref() == "thought_level"
+            && serde_json::to_value(o).ok().and_then(|v| v["currentValue"].as_str().map(str::to_owned)).as_deref() == Some("high")
+    }));
+
+    // Unknown configId MUST return -32602.
+    let (bad_cfg, _) = h
+        .call(
+            4,
+            "session/set_config_option",
+            json!({
+                "sessionId": sid,
+                "configId": "nonexistent",
+                "type": "id",
+                "value": "x"
+            }),
+        )
+        .await?;
+    assert_eq!(bad_cfg["error"]["code"], -32602);
+
+    // Run one turn to populate history.
+    let (p_resp, p_updates) = h
+        .call(
+            5,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "idempotencyKey": "turn-1",
+                "prompt": [{ "type": "text", "text": "Say hi" }]
+            }),
+        )
+        .await?;
+    let ack: PromptResponse = serde_json::from_value(p_resp["result"].clone())?;
+    if !p_updates
+        .iter()
+        .any(|n| matches!(n.update, SessionUpdate::StateUpdate(StateUpdate::Idle(_))))
+    {
+        let _ = h.drain_until_idle(&sid).await?;
+    }
+
+    // Close the session on this connection.
+    let (close_resp, _) = h
+        .call(6, "session/close", json!({ "sessionId": sid }))
+        .await?;
+    assert!(close_resp.get("error").is_none());
+
+    // List sessions filtered by cwd.
+    let (list_resp, _) = h
+        .call(7, "session/list", json!({ "cwd": cwd }))
+        .await?;
+    let listed: ListSessionsResponse = serde_json::from_value(list_resp["result"].clone())?;
+    assert_eq!(listed.sessions.len(), 1);
+    assert_eq!(listed.sessions[0].session_id.0.as_ref(), sid);
+    assert!(listed.sessions[0].updated_at.as_deref().is_some_and(|t| t.ends_with('Z')));
+
+    // Unsupported replayFrom cursor MUST fail with -32602.
+    let (bad_resume, _) = h
+        .call(
+            8,
+            "session/resume",
+            json!({
+                "sessionId": sid,
+                "cwd": cwd,
+                "replayFrom": { "type": "_unsupported_cursor" }
+            }),
+        )
+        .await?;
+    assert_eq!(bad_resume["error"]["code"], -32602);
+
+    // Resume with replayFrom: { type: "start" }.
+    // Replayed messages, ReplayComplete, and current StateUpdate MUST arrive BEFORE response.
+    let (resume_resp, replay_notifs) = h
+        .call(
+            9,
+            "session/resume",
+            json!({
+                "sessionId": sid,
+                "cwd": cwd,
+                "replayFrom": { "type": "start" }
+            }),
+        )
+        .await?;
+    assert!(resume_resp.get("error").is_none(), "resume failed: {resume_resp}");
+    let _resumed: ResumeSessionResponse = serde_json::from_value(resume_resp["result"].clone())?;
+
+    let replayed: Vec<SessionUpdate> = replay_notifs.into_iter().map(|n| n.update).collect();
+    assert!(replayed.iter().any(|u| matches!(
+        u,
+        SessionUpdate::UserMessage(m) if m.message_id == ack.message_id
+    )));
+    assert!(replayed.iter().any(|u| matches!(
+        u,
+        SessionUpdate::AgentMessage(m)
+            if m.content.value().is_some_and(|cs| cs.iter().any(|c| matches!(c, ContentBlock::Text(t) if t.text.contains("Hello from Plasma!"))))
+    )));
+    let replay_done_pos = replayed
+        .iter()
+        .position(|u| matches!(u, SessionUpdate::ReplayComplete(_)))
+        .expect("ReplayComplete must be emitted");
+    let state_pos = replayed
+        .iter()
+        .position(|u| matches!(u, SessionUpdate::StateUpdate(StateUpdate::Idle(_))))
+        .expect("StateUpdate must be emitted after ReplayComplete and before ResumeSessionResponse");
+    assert!(state_pos > replay_done_pos);
+
+    // Delete session and confirm subsequent resume returns -32002 with SessionNotFoundErrorData.
+    let (del_resp, _) = h
+        .call(10, "session/delete", json!({ "sessionId": sid }))
+        .await?;
+    assert!(del_resp.get("error").is_none());
+
+    let (missing_resp, _) = h
+        .call(
+            11,
+            "session/resume",
+            json!({
+                "sessionId": sid,
+                "cwd": cwd
+            }),
+        )
+        .await?;
+    assert_eq!(missing_resp["error"]["code"], -32002);
+    assert_eq!(missing_resp["error"]["data"]["sessionId"], sid);
+
+    h.shutdown().await;
+    Ok(())
+}

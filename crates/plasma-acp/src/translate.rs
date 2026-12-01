@@ -1,0 +1,655 @@
+//! Pure translation helpers between Plasma kernel/store types and ACP v2 protocol types.
+
+use std::path::{Path, PathBuf};
+
+use agent_client_protocol_schema::v2::{
+    AgentMessage, AgentThought, CompactionStatus, CompactionUpdate, ContentBlock, Diff, DiffChange,
+    DiffFileType, EmbeddedResourceResource, Error, PlanEntry, PlanEntryPriority, PlanEntryStatus,
+    PlanUpdate, PlanUpdateContent, SessionUpdate, Terminal, TerminalExitStatus, TerminalOutput,
+    TerminalUpdate, ToolCallContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolKind,
+    UserMessage,
+};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use plasma_kernel::Attachment;
+use plasma_kernel::todo::{TodoItem, TodoStatus};
+use plasma_store::Message;
+use serde_json::{Value, json};
+use url::Url;
+
+/// Maximum bytes read when resolving a local `file://` `resource_link` attachment.
+const RESOURCE_LINK_MAX_BYTES: usize = 512 * 1024;
+
+/// Formats a Unix timestamp in milliseconds as an RFC 3339 UTC timestamp string.
+pub(crate) fn format_rfc3339_ms(ms: i64) -> String {
+    let secs = ms.div_euclid(1_000);
+    let millis = ms.rem_euclid(1_000);
+    let days = secs.div_euclid(86_400);
+    let sec_of_day = secs.rem_euclid(86_400);
+    let hour = sec_of_day / 3_600;
+    let minute = (sec_of_day % 3_600) / 60;
+    let second = sec_of_day % 60;
+
+    // Howard Hinnant's civil_from_days algorithm (proleptic Gregorian calendar).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+/// Converts ACP v2 `session/prompt` content blocks into Plasma prompt text and attachments.
+///
+/// Rejects unadvertised content block types (`image`, `audio`, `other`) with `-32602`
+/// per the ACP v2 specification.
+pub(crate) fn prompt_to_plasma(
+    blocks: &[ContentBlock],
+) -> Result<(String, Vec<Attachment>), Error> {
+    if blocks.is_empty() {
+        return Err(Error::invalid_params().data("prompt must contain at least one content block"));
+    }
+
+    let mut text = String::new();
+    let mut files: Vec<Attachment> = Vec::new();
+
+    for block in blocks {
+        match block {
+            ContentBlock::Text(t) => {
+                if !text.is_empty() && !t.text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&t.text);
+            }
+            ContentBlock::Resource(embedded) => match &embedded.resource {
+                EmbeddedResourceResource::TextResourceContents(res) => {
+                    let path = uri_to_path_string(&res.uri);
+                    files.push(Attachment {
+                        path,
+                        text: res.text.clone(),
+                    });
+                }
+                EmbeddedResourceResource::BlobResourceContents(_) => {
+                    return Err(Error::invalid_params()
+                        .data("binary embedded resources are not supported"));
+                }
+                _ => {
+                    return Err(
+                        Error::invalid_params().data("unsupported embedded resource variant")
+                    );
+                }
+            },
+            ContentBlock::ResourceLink(link) => {
+                if let Some(local_path) = file_uri_path(&link.uri)
+                    && let Ok(bytes) = std::fs::read(&local_path)
+                    && bytes.len() <= RESOURCE_LINK_MAX_BYTES
+                    && let Ok(content) = String::from_utf8(bytes)
+                {
+                    files.push(Attachment {
+                        path: local_path.to_string_lossy().into_owned(),
+                        text: content,
+                    });
+                } else {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&format!("[resource: {} ({})]", link.name, link.uri));
+                }
+            }
+            ContentBlock::Image(_) => {
+                return Err(Error::invalid_params()
+                    .data("image content blocks are not supported by this agent"));
+            }
+            ContentBlock::Audio(_) => {
+                return Err(Error::invalid_params()
+                    .data("audio content blocks are not supported by this agent"));
+            }
+            _ => {
+                return Err(Error::invalid_params().data("unsupported content block type"));
+            }
+        }
+    }
+
+    if text.trim().is_empty() && !files.is_empty() {
+        text.push_str("Please inspect the attached files.");
+    }
+
+    Ok((text, files))
+}
+
+fn file_uri_path(uri: &str) -> Option<PathBuf> {
+    let parsed = Url::parse(uri).ok()?;
+    if parsed.scheme() != "file" {
+        return None;
+    }
+    parsed.to_file_path().ok()
+}
+
+fn uri_to_path_string(uri: &str) -> String {
+    file_uri_path(uri)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| uri.to_owned())
+}
+
+/// Maps a Plasma tool name to an ACP v2 `ToolKind`.
+pub(crate) fn tool_kind(name: &str) -> ToolKind {
+    match name {
+        "read" | "ls" | "list" => ToolKind::Read,
+        "edit" | "write" | "patch" => ToolKind::Edit,
+        "grep" | "glob" | "find" | "web_search" => ToolKind::Search,
+        "web_fetch" => ToolKind::Fetch,
+        "shell" | "bash" => ToolKind::Execute,
+        "todo" => ToolKind::Think,
+        _ => ToolKind::Other,
+    }
+}
+
+/// Returns true when the Plasma tool executes a shell command and maps to an ACP terminal.
+pub(crate) fn is_shell_tool(name: &str) -> bool {
+    matches!(name, "shell" | "bash")
+}
+
+/// Stable ACP v2 terminal identifier for a shell tool call.
+pub(crate) fn terminal_id_for_call(call_id: &str) -> String {
+    format!("term_{call_id}")
+}
+
+/// Human-readable plain-text title for a Plasma tool call.
+pub(crate) fn tool_title(name: &str, input: &Value) -> String {
+    match name {
+        "read" => input
+            .get("path")
+            .and_then(Value::as_str)
+            .map_or_else(|| "Read file".to_owned(), |p| format!("Read {p}")),
+        "edit" => input
+            .get("path")
+            .and_then(Value::as_str)
+            .map_or_else(|| "Edit file".to_owned(), |p| format!("Edit {p}")),
+        "write" => input
+            .get("path")
+            .and_then(Value::as_str)
+            .map_or_else(|| "Write file".to_owned(), |p| format!("Write {p}")),
+        "shell" | "bash" => input
+            .get("command")
+            .and_then(Value::as_str)
+            .map(|c| {
+                let first = c.lines().next().unwrap_or(c).trim();
+                let short = truncate_chars(first, 80);
+                format!("Run {short}")
+            })
+            .unwrap_or_else(|| "Run shell command".to_owned()),
+        "grep" => input
+            .get("pattern")
+            .and_then(Value::as_str)
+            .map_or_else(
+                || "Search files".to_owned(),
+                |p| format!("Search {}", truncate_chars(p, 60)),
+            ),
+        "glob" | "find" => input
+            .get("pattern")
+            .and_then(Value::as_str)
+            .map_or_else(
+                || "Find files".to_owned(),
+                |p| format!("Find {}", truncate_chars(p, 60)),
+            ),
+        "web_search" => input
+            .get("query")
+            .and_then(Value::as_str)
+            .map_or_else(
+                || "Web search".to_owned(),
+                |q| format!("Search web: {}", truncate_chars(q, 60)),
+            ),
+        "web_fetch" => input
+            .get("url")
+            .and_then(Value::as_str)
+            .map_or_else(
+                || "Fetch URL".to_owned(),
+                |u| format!("Fetch {}", truncate_chars(u, 60)),
+            ),
+        "todo" => "Update plan".to_owned(),
+        "agent" => input
+            .get("description")
+            .and_then(Value::as_str)
+            .map_or_else(|| "Run subagent".to_owned(), |d| truncate_chars(d, 80)),
+        "skill" => input
+            .get("name")
+            .and_then(Value::as_str)
+            .map_or_else(|| "Load skill".to_owned(), |n| format!("Load skill {n}")),
+        _ => name.to_owned(),
+    }
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        format!("{head}...")
+    } else {
+        head
+    }
+}
+
+/// Resolves a path from a tool input or metadata against the session working directory.
+pub(crate) fn resolve_abs_path(raw: &str, cwd: &Path) -> PathBuf {
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        cwd.join(p)
+    }
+}
+
+/// Extracts ACP v2 `ToolCallLocation` entries from tool input and output data.
+pub(crate) fn tool_locations(input: &Value, data: &Value, cwd: &Path) -> Vec<ToolCallLocation> {
+    let path_str = data
+        .pointer("/file/path")
+        .and_then(Value::as_str)
+        .or_else(|| input.get("path").and_then(Value::as_str));
+    let Some(path_str) = path_str.filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let abs = resolve_abs_path(path_str, cwd);
+    let mut loc = ToolCallLocation::new(abs);
+    if let Some(line) = input
+        .get("offset")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n > 0)
+    {
+        loc = loc.line(line);
+    }
+    vec![loc]
+}
+
+/// Formats a Plasma unified diff into ACP v2 `DiffPatchFormat::GitPatch`:
+/// prepends `diff --git <abs> <abs>` with unprefixed native absolute paths.
+pub(crate) fn build_acp_diff(
+    tool_name: &str,
+    abs_path: &Path,
+    raw_patch: &str,
+) -> Option<Diff> {
+    if raw_patch.trim().is_empty() {
+        return None;
+    }
+    let path_str = abs_path.to_string_lossy();
+    let quoted = git_quote_path(&path_str);
+
+    // Determine whether this is an add (empty old side on `write`) or a modify.
+    let is_add = tool_name == "write"
+        && raw_patch
+            .lines()
+            .any(|l| l.starts_with("@@ -0,0 ") || l.starts_with("@@ -1,0 "));
+    let change = if is_add {
+        DiffChange::add(abs_path.to_path_buf()).file_type(DiffFileType::Text)
+    } else {
+        DiffChange::modify(abs_path.to_path_buf()).file_type(DiffFileType::Text)
+    };
+
+    let mut git_patch = String::with_capacity(raw_patch.len() + quoted.len() * 4 + 64);
+    git_patch.push_str("diff --git ");
+    git_patch.push_str(&quoted);
+    git_patch.push(' ');
+    git_patch.push_str(&quoted);
+    git_patch.push('\n');
+
+    let mut lines = raw_patch.lines();
+    let first = lines.next();
+    let second = lines.next();
+    match (first, second) {
+        (Some(l1), Some(l2)) if l1.starts_with("--- ") && l2.starts_with("+++ ") => {
+            if is_add {
+                git_patch.push_str("--- /dev/null\n");
+            } else {
+                git_patch.push_str("--- ");
+                git_patch.push_str(&quoted);
+                git_patch.push('\n');
+            }
+            git_patch.push_str("+++ ");
+            git_patch.push_str(&quoted);
+            git_patch.push('\n');
+            for rest in lines {
+                git_patch.push_str(rest);
+                git_patch.push('\n');
+            }
+        }
+        _ => {
+            git_patch.push_str(raw_patch);
+            if !git_patch.ends_with('\n') {
+                git_patch.push('\n');
+            }
+        }
+    }
+
+    Some(Diff::patch(git_patch, vec![change]))
+}
+
+/// Quotes a path according to Git's C-style quoting when it contains whitespace,
+/// quotes, backslashes, or control characters.
+fn git_quote_path(path: &str) -> String {
+    let needs_quote = path
+        .chars()
+        .any(|c| c.is_whitespace() || c == '"' || c == '\\' || c.is_control());
+    if !needs_quote {
+        return path.to_owned();
+    }
+    let mut out = String::with_capacity(path.len() + 2);
+    out.push('"');
+    for ch in path.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Converts a POSIX signal number to its conventional signal name when known.
+pub(crate) fn signal_name(sig: i64) -> String {
+    match sig {
+        1 => "SIGHUP".to_owned(),
+        2 => "SIGINT".to_owned(),
+        3 => "SIGQUIT".to_owned(),
+        9 => "SIGKILL".to_owned(),
+        13 => "SIGPIPE".to_owned(),
+        14 => "SIGALRM".to_owned(),
+        15 => "SIGTERM".to_owned(),
+        n => format!("SIG{n}"),
+    }
+}
+
+/// Builds a `TerminalExitStatus` from Plasma tool output fields.
+pub(crate) fn terminal_exit_status(data: &Value) -> TerminalExitStatus {
+    let mut status = TerminalExitStatus::new();
+    if let Some(code) = data.get("exit").and_then(Value::as_i64) {
+        status = status.exit_code(code);
+    }
+    if let Some(sig) = data.pointer("/metadata/signal").and_then(Value::as_i64) {
+        status = status.signal(signal_name(sig));
+    }
+    status
+}
+
+/// Translates Plasma `TodoItem`s into an ACP v2 `PlanUpdate`.
+pub(crate) fn todos_to_plan(items: &[TodoItem]) -> PlanUpdate {
+    let entries = items
+        .iter()
+        .map(|item| {
+            let status = match item.status {
+                TodoStatus::Pending => PlanEntryStatus::Pending,
+                TodoStatus::InProgress => PlanEntryStatus::InProgress,
+                TodoStatus::Done => PlanEntryStatus::Completed,
+                TodoStatus::Skipped | TodoStatus::Failed => PlanEntryStatus::Cancelled,
+            };
+            let content = match item.owner.as_deref().filter(|o| !o.is_empty()) {
+                Some(owner) => format!("[{owner}] {}", item.title),
+                None => item.title.clone(),
+            };
+            PlanEntry::new(content, PlanEntryPriority::Medium, status)
+        })
+        .collect();
+    PlanUpdate::new(PlanUpdateContent::items("default", entries))
+}
+
+/// Builds final `ToolCallContent` items for a completed/errored tool call part.
+pub(crate) fn tool_final_content(
+    name: &str,
+    call_id: &str,
+    input: &Value,
+    data: &Value,
+    cwd: &Path,
+) -> Vec<ToolCallContent> {
+    let mut content = Vec::new();
+    if is_shell_tool(name) {
+        content.push(ToolCallContent::Terminal(Terminal::new(
+            terminal_id_for_call(call_id),
+        )));
+        return content;
+    }
+
+    if let Some(raw_patch) = data.get("patch").and_then(Value::as_str)
+        && let Some(path_str) = data
+            .pointer("/file/path")
+            .and_then(Value::as_str)
+            .or_else(|| input.get("path").and_then(Value::as_str))
+        && let Some(diff) = build_acp_diff(name, &resolve_abs_path(path_str, cwd), raw_patch)
+    {
+        content.push(ToolCallContent::Diff(Box::new(diff)));
+    }
+
+    if let Some(output) = data.get("output").and_then(Value::as_str)
+        && !output.is_empty()
+        && content.is_empty()
+    {
+        content.push(ToolCallContent::from(ContentBlock::from(output)));
+    }
+
+    content
+}
+
+/// Builds the ACP v2 `SessionUpdate` replay sequence for a stored Plasma `Message`.
+pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
+    let mut updates = Vec::new();
+    match msg.role.as_str() {
+        "user" => {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            for part in &msg.parts {
+                if part.kind == "text"
+                    && let Some(text) = part.data.get("text").and_then(Value::as_str)
+                    && !text.is_empty()
+                {
+                    blocks.push(ContentBlock::from(text));
+                }
+            }
+            if !blocks.is_empty() {
+                let id = msg
+                    .data
+                    .get("request_id")
+                    .and_then(Value::as_str)
+                    .filter(|rid| rid.starts_with("acp:") || rid.starts_with("acp_n_"))
+                    .map(|rid| format!("usr_{rid}"))
+                    .unwrap_or_else(|| msg.id.clone());
+                updates.push(SessionUpdate::UserMessage(
+                    UserMessage::new(id).content(blocks),
+                ));
+            }
+        }
+        "assistant" => {
+            let mut thought_idx: usize = 0;
+            for part in &msg.parts {
+                match part.kind.as_str() {
+                    "reasoning" => {
+                        let hidden = part
+                            .data
+                            .get("hidden")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        if !hidden
+                            && let Some(text) = part.data.get("text").and_then(Value::as_str)
+                            && !text.trim().is_empty()
+                        {
+                            let tid = format!("{}:reasoning:{thought_idx}", msg.id);
+                            thought_idx += 1;
+                            updates.push(SessionUpdate::AgentThought(
+                                AgentThought::new(tid).content(vec![ContentBlock::from(text)]),
+                            ));
+                        }
+                    }
+                    "text" => {
+                        if let Some(text) = part.data.get("text").and_then(Value::as_str)
+                            && !text.is_empty()
+                        {
+                            updates.push(SessionUpdate::AgentMessage(
+                                AgentMessage::new(msg.id.as_str())
+                                    .content(vec![ContentBlock::from(text)]),
+                            ));
+                        }
+                    }
+                    "tool" => {
+                        let Some(call_id) = part.data.get("call_id").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let name = part
+                            .data
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("tool");
+                        let input = part
+                            .data
+                            .get("input")
+                            .cloned()
+                            .unwrap_or_else(|| json!({}));
+                        let status = match part.data.get("status").and_then(Value::as_str) {
+                            Some("completed") => ToolCallStatus::Completed,
+                            Some("error") => {
+                                let aborted = part
+                                    .data
+                                    .pointer("/metadata/aborted")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                if aborted {
+                                    ToolCallStatus::Cancelled
+                                } else {
+                                    ToolCallStatus::Failed
+                                }
+                            }
+                            _ => ToolCallStatus::InProgress,
+                        };
+
+                        if is_shell_tool(name) {
+                            let tid = terminal_id_for_call(call_id);
+                            let mut term = TerminalUpdate::new(tid.as_str()).cwd(cwd.to_path_buf());
+                            if let Some(cmd) = input.get("command").and_then(Value::as_str) {
+                                term = term.command(cmd);
+                            }
+                            if let Some(output) = part.data.get("output").and_then(Value::as_str) {
+                                term = term.output(TerminalOutput::new(
+                                    BASE64.encode(output.as_bytes()),
+                                ));
+                            }
+                            if matches!(
+                                status,
+                                ToolCallStatus::Completed
+                                    | ToolCallStatus::Failed
+                                    | ToolCallStatus::Cancelled
+                            ) {
+                                term = term.exit_status(terminal_exit_status(&part.data));
+                            }
+                            updates.push(SessionUpdate::TerminalUpdate(term));
+                        }
+
+                        let locations = tool_locations(&input, &part.data, cwd);
+                        let content = tool_final_content(name, call_id, &input, &part.data, cwd);
+                        let mut tc = ToolCallUpdate::new(call_id)
+                            .name(name)
+                            .title(tool_title(name, &input))
+                            .kind(tool_kind(name))
+                            .status(status)
+                            .raw_input(input);
+                        if !locations.is_empty() {
+                            tc = tc.locations(locations);
+                        }
+                        if !content.is_empty() {
+                            tc = tc.content(content);
+                        }
+                        if let Some(output) = part.data.get("output")
+                            && !output.is_null()
+                        {
+                            tc = tc.raw_output(json!({
+                                "output": output,
+                                "exit": part.data.get("exit"),
+                                "metadata": part.data.get("metadata"),
+                            }));
+                        }
+                        updates.push(SessionUpdate::ToolCallUpdate(tc));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "compaction" => {
+            let summary = msg
+                .parts
+                .iter()
+                .find_map(|p| p.data.get("text").and_then(Value::as_str))
+                .or_else(|| msg.data.get("summary").and_then(Value::as_str))
+                .unwrap_or("");
+            let mut upd =
+                CompactionUpdate::new(msg.id.as_str()).status(CompactionStatus::Completed);
+            if !summary.is_empty() {
+                upd = upd.summary(vec![ContentBlock::from(summary)]);
+            }
+            updates.push(SessionUpdate::CompactionUpdate(upd));
+        }
+        _ => {}
+    }
+    updates
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_client_protocol_schema::v2::{
+        DiffChangeOperation, DiffPatchFormat, EmbeddedResource, ErrorCode, ImageContent,
+        TextResourceContents,
+    };
+
+    use super::*;
+
+    #[test]
+    fn formats_rfc3339_utc_timestamps() {
+        assert_eq!(format_rfc3339_ms(0), "1970-01-01T00:00:00.000Z");
+        // 2024-02-29T12:34:56.789Z (leap day)
+        assert_eq!(
+            format_rfc3339_ms(1_709_210_096_789),
+            "2024-02-29T12:34:56.789Z"
+        );
+    }
+
+    #[test]
+    fn builds_git_patch_diff_with_unprefixed_absolute_paths_and_quoting() {
+        let raw = "--- /tmp/my dir/a.txt\n+++ /tmp/my dir/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+        let diff = build_acp_diff("edit", Path::new("/tmp/my dir/a.txt"), raw)
+            .expect("diff should build");
+        assert!(matches!(
+            &diff.changes[0].operation,
+            DiffChangeOperation::Modify(p) if p.path.0 == Path::new("/tmp/my dir/a.txt")
+        ));
+        let patch = diff.patch.expect("patch text");
+        assert_eq!(patch.format, DiffPatchFormat::GitPatch);
+        assert!(
+            patch
+                .text
+                .starts_with("diff --git \"/tmp/my dir/a.txt\" \"/tmp/my dir/a.txt\"\n")
+        );
+        assert!(patch.text.contains("--- \"/tmp/my dir/a.txt\"\n+++ \"/tmp/my dir/a.txt\"\n"));
+    }
+
+    #[test]
+    fn prompt_conversion_accepts_text_and_embedded_resources_and_rejects_images() {
+        let embedded = ContentBlock::Resource(EmbeddedResource::new(
+            EmbeddedResourceResource::TextResourceContents(TextResourceContents::new(
+                "fn main() {}",
+                "file:///workspace/src/main.rs",
+            )),
+        ));
+        let (text, files) =
+            prompt_to_plasma(&[ContentBlock::from("Explain this"), embedded]).expect("valid");
+        assert_eq!(text, "Explain this");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].text, "fn main() {}");
+
+        let err = prompt_to_plasma(&[ContentBlock::Image(ImageContent::new("AA==", "image/png"))])
+            .expect_err("image must be rejected");
+        assert_eq!(err.code, ErrorCode::InvalidParams);
+    }
+}

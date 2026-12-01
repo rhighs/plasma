@@ -19,7 +19,8 @@ flowchart LR
 | `plasma-mcp` | Native MCP client for stdio and streamable HTTP servers (MCP `2026-07-28`, falling back to `initialize` revisions `2025-11-25` through `2025-03-26`), exposing tools as `mcp__<server>__<tool>`. |
 | `plasma-tools` | Built-in `read`, `write`, `edit`, `glob`, `grep`, `shell` (with optional `cwd`), `question`, `web_fetch`, and `web_search` (keyless Exa unless `[web.search]` sets another provider or `none`), and read-only VCS status/diff helpers. |
 | `plasma-kernel` | Sessions, prompt admission, step execution, crash/restart recovery, system prompt assembly, skills, compaction, subagents, and background task orchestration. |
-| `plasma-cli` | The `plasma` entrypoint: config loading, interactive launch, `run`/`ask`, `doctor`, `mcp`, `login`, `update`, and utility subcommands. |
+| `plasma-acp` | Foreground Agent Client Protocol (ACP v2) stdio server bridging ACP v2 session lifecycle and updates onto `plasma-kernel`. See [ACP](acp.md). |
+| `plasma-cli` | The `plasma` entrypoint: config loading, interactive launch, `run`/`ask`/`acp`, `doctor`, `mcp`, `login`, `update`, and utility subcommands. |
 | `plasma-protocol` | Shared request, response, and event types across the in-process kernel boundary. |
 | `plasma-tui-core` | Pure `AppState` reducer (`Msg`, `Effect`) with zero I/O. |
 | `plasma-tui` | Terminal lifecycle, key/mouse input, layout, rendering, background shell viewer, host telemetry sampling, and diagnostic logging. |

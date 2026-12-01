@@ -269,6 +269,10 @@ pub struct AssistantMessage {
 }
 
 /// One ordered assistant content part.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "ToolState embeds serde_json::Value, which grows when preserve_order is unified across the workspace"
+)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(
     tag = "type",

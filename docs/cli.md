@@ -19,6 +19,7 @@ Open `/sessions` inside the TUI to browse past conversations. `-c` (`--continue`
 | --- | --- |
 | `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, and a `plasma -s <id>` resume line to stderr. Pass `--json` to emit newline-delimited JSON events instead. |
 | `plasma ask <prompt>` | Prints only the final reply to stdout in an archived session. Supports `--max-chars <n>` to cap reply length and `--json-schema <json-or-file>` to validate structured output. |
+| `plasma acp` | Runs a foreground Agent Client Protocol (ACP v2) server over stdin/stdout for editors such as Zed. See [ACP](acp.md). |
 
 Both commands read from stdin when `<prompt>` is omitted or `-`.
 
