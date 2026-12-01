@@ -9,19 +9,36 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/rhighs/plasma/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/rhighs/plasma/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/rhighs/plasma/releases"><img alt="Release" src="https://img.shields.io/github/v/release/rhighs/plasma?include_prereleases&label=release&sort=semver"></a>
+  <a href="https://github.com/rhighs/plasma"><img alt="License" src="https://img.shields.io/crates/l/MIT?label=license"></a>
+  <a href="https://github.com/rhighs/plasma"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.93-orange"></a>
+</p>
+
+<p align="center">
   <a href="#install">Install</a> |
   <a href="docs/cheatsheet.md">Keys &amp; commands</a> |
   <a href="docs/settings.md">Settings</a> |
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/rhighs/plasma/discussions">
+    <img alt="Discussions" src="https://img.shields.io/badge/discussions-open-3fb950">
+  </a>
+  <a href="https://github.com/rhighs/plasma/issues">
+    <img alt="Issues" src="https://img.shields.io/github/issues/rhighs/plasma?label=issues">
+  </a>
+</p>
+
 ## Why Plasma
 
 - **Terminal-first UI.** Run fullscreen or inline with keyboard navigation, live host stats, expandable tool output, and a live viewer for background shell logs.
-- **Bring your own model.** Connect Anthropic, OpenAI, a ChatGPT subscription, OpenRouter, or any OpenAI-compatible server.
+- **Bring your own model.** Connect Anthropic, OpenAI, a ChatGPT subscription, OpenRouter, or any OpenAI-compatible server. Local models over Ollama or LM Studio too.
 - **Parallel subagents.** Delegate tasks to child sessions and inspect or stop them from the prompt.
 - **Explicit rules.** Control file writes, shell commands, and MCP tools with layered allow, ask, and deny rules. Project allow rules apply only after you trust the directory.
 - **Local sessions.** Conversations, tool output, and token counts are stored in plain JSONL files on disk so you can reopen any session later.
+- **MCP native.** Import servers from Codex or OpenCode, OAuth from the prompt, and per-tool rules.
 
 ## Install
 
@@ -47,20 +64,16 @@ git clone https://github.com/rhighs/plasma && cd plasma && ./install.sh
 
 ## Quickstart
 
-Set an API key and start Plasma inside a repository:
+Start Plasma inside a repository and connect a model when prompted:
 
 ```sh
-export ANTHROPIC_API_KEY=...
 plasma
+/connect
 ```
 
-Or sign in with a ChatGPT subscription:
+`/connect` walks you through a ChatGPT subscription (OAuth) or a provider API key; you can also run `plasma login <provider>` from the shell. Sessions, credentials, and logs persist locally under `~/.local/share/plasma`.
 
-```sh
-plasma login chatgpt
-```
-
-Sessions, credentials, and logs persist locally under `~/.local/share/plasma`. The built-in `web_search` tool sends search queries to Exa (`mcp.exa.ai`) by default; disable it with `[web.search] provider = "none"` in `~/.plasma/config.toml`.
+The built-in `web_search` tool sends search queries to Exa (`mcp.exa.ai`) by default; disable it with `[web.search] provider = "none"` in `~/.plasma/config.toml`.
 
 Common commands:
 
@@ -108,10 +121,22 @@ Plasma runs tool calls automatically without permission prompts. See [settings](
 - [Upstream history](docs/upstream.md)
 - [Agent instructions](AGENTS.md)
 
-## Development
+## Contributing
+
+PRs welcome. Run the tests before pushing — they cover the crates a change reaches and their dependents, not the whole workspace:
 
 ```sh
 script/affected test --worktree
 ```
+
+For bigger changes, open an issue first so we can agree on the shape. Keep it fast, lightweight and minimal — see [AGENTS.md](AGENTS.md) for the house rules.
+
+## Community
+
+- **Questions & ideas:** [GitHub Discussions](https://github.com/rhighs/plasma/discussions)
+- **Bug reports:** [GitHub Issues](https://github.com/rhighs/plasma/issues)
+- **Security:** private disclosure via [security advisories](https://github.com/rhighs/plasma/security/advisories/new)
+
+## License
 
 MIT licensed. See [LICENSE](LICENSE).
