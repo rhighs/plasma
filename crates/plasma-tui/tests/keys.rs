@@ -287,35 +287,24 @@ fn escape_interrupts_only_a_running_turn() {
 
 #[test]
 fn escape_leaves_a_focused_agent_panel_instead_of_interrupting_the_run() {
-    expect(
-        &KeyContext {
-            running: true,
-            agents: true,
-            ..KeyContext::default()
-        },
-        &[(key(KeyCode::Esc), Some(Action::Back))],
-    );
-}
-
-#[test]
-fn escape_in_a_running_child_goes_back_and_never_interrupts() {
     for draft_empty in [false, true] {
-        let ctx = KeyContext {
-            running: true,
-            child: true,
-            draft_empty,
-            ..KeyContext::default()
-        };
-        expect(&ctx, &[(key(KeyCode::Esc), Some(Action::Back))]);
+        expect(
+            &KeyContext {
+                running: true,
+                agents: true,
+                draft_empty,
+                ..KeyContext::default()
+            },
+            &[(key(KeyCode::Esc), Some(Action::Back))],
+        );
     }
 }
 
 #[test]
-fn a_rebound_interrupt_still_stops_a_running_child() -> Result<(), Box<dyn std::error::Error>> {
+fn a_rebound_interrupt_still_stops_a_running_session() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"session.interrupt\" = \"f12\"")?;
     let ctx = KeyContext {
         running: true,
-        child: true,
         ..drafting()
     };
     let mut keys = KeyState::default();
@@ -381,12 +370,14 @@ fn ctrl_a_depends_on_the_draft() {
 }
 
 #[test]
-fn escape_precedence_runs_popup_then_request_then_overlay() {
+fn escape_precedence_runs_popup_agents_form_overlay_home_then_interrupt() {
     expect(
         &KeyContext {
             popup: true,
+            agents: true,
             form: true,
             overlay: true,
+            home_selected: true,
             running: true,
             ..KeyContext::default()
         },
@@ -394,8 +385,20 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
     );
     expect(
         &KeyContext {
+            agents: true,
             form: true,
             overlay: true,
+            home_selected: true,
+            running: true,
+            ..drafting()
+        },
+        &[(key(KeyCode::Esc), Some(Action::Back))],
+    );
+    expect(
+        &KeyContext {
+            form: true,
+            overlay: true,
+            home_selected: true,
             running: true,
             ..KeyContext::default()
         },
@@ -404,6 +407,7 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
     expect(
         &KeyContext {
             overlay: true,
+            home_selected: true,
             running: true,
             ..drafting()
         },
@@ -416,6 +420,21 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
     );
     expect(
         &KeyContext {
+            home_selected: true,
+            running: true,
+            ..KeyContext::default()
+        },
+        &[(key(KeyCode::Esc), Some(Action::HomeClear))],
+    );
+    expect(
+        &KeyContext {
+            running: true,
+            ..drafting()
+        },
+        &[(key(KeyCode::Esc), Some(Action::Interrupt))],
+    );
+    expect(
+        &KeyContext {
             overlay: true,
             sideways: true,
             ..KeyContext::default()
@@ -425,6 +444,28 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
             (key(KeyCode::BackTab), Some(Action::Sideways(-1))),
             (key(KeyCode::Tab), Some(Action::Sideways(1))),
             (key(KeyCode::Esc), Some(Action::Back)),
+        ],
+    );
+}
+
+#[test]
+fn focused_agents_with_a_non_empty_draft_handles_enter_esc_stop_and_typing() {
+    let shift_x = KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT);
+    expect(
+        &KeyContext {
+            agents: true,
+            running: true,
+            ..drafting()
+        },
+        &[
+            (key(KeyCode::Esc), Some(Action::Back)),
+            (key(KeyCode::Enter), Some(Action::OpenChild)),
+            (key(KeyCode::Up), Some(Action::Up)),
+            (key(KeyCode::Down), Some(Action::Down)),
+            (ch('x'), Some(Action::StopAgent)),
+            (shift_x, Some(Action::StopAgents)),
+            (ch('a'), Some(Action::Insert('a'))),
+            (ch('!'), Some(Action::Insert('!'))),
         ],
     );
 }

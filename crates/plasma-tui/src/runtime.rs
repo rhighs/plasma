@@ -118,7 +118,6 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
         guard: false,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
         agents: false,
-        child: false,
         draft_empty: state.composer.draft().is_empty(),
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
         stop_ask: state.stop_ask.is_some(),
@@ -268,8 +267,7 @@ pub fn emission(
     Some(output)
 }
 
-/// The sessions a child was opened from, innermost last. Escape walks back
-/// one level at a time.
+/// The sessions a child was opened from, innermost last, for breadcrumbs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Trail {
     parents: Vec<String>,
@@ -296,7 +294,7 @@ impl Trail {
         }
     }
 
-    /// The session escape returns to.
+    /// Pop the most recent parent from the trail.
     pub fn back(&mut self) -> Option<String> {
         self.parents.pop()
     }
@@ -310,18 +308,29 @@ impl Trail {
     }
 }
 
+/// The single atomic effect of `Action::Back`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BackOutcome {
+    DismissedPopup,
+    LeftAgents,
+    PopOverlay,
+    Nothing,
+}
+
 /// Inline display state that is not part of the core model.
 #[derive(Debug, Clone, Default)]
 struct View {
     popup: Option<Popup>,
     /// Escape closed the popup; editing opens it again.
     popup_dismissed: bool,
-    /// The sessions escape returns to.
+    /// The sessions a child was opened from, for breadcrumbs.
     trail: Trail,
     /// The `@` query the last file lookup was sent for.
     file_query: Option<String>,
     /// The agent identity the arrows moved to, even if the row has disappeared.
     agent_focus: Option<AgentFocus>,
+    /// Composer revision when `agent_focus` was set, so any edit drops focus.
+    agent_focus_rev: u64,
     /// Stateful top row index of the agents panel window while navigating.
     agent_scroll: usize,
 }
@@ -335,17 +344,26 @@ enum AgentFocus {
 impl View {
     fn key_context(&self, state: &AppState) -> KeyContext {
         let mut context = key_context(state, self.popup.is_some());
-        context.child = !self.trail.is_empty();
         context.slash_popup = context.popup
             && self
                 .popup
                 .as_ref()
                 .is_some_and(|popup| popup.kind != composer::PopupKind::Mention);
-        context.agents = self.agent_focus.is_some() && context.draft_empty;
+        context.agents = self
+            .active_agent_index(state, &agents::panel(state))
+            .is_some();
         context
     }
 
-    fn focus_agent(&mut self, panel: &agents::AgentPanel, idx: Option<usize>) {
+    fn agent_focus_active(&self, state: &AppState) -> bool {
+        self.agent_focus.is_some() && self.agent_focus_rev == state.composer.revision()
+    }
+
+    fn clear_agent_focus(&mut self) {
+        self.agent_focus = None;
+    }
+
+    fn focus_agent(&mut self, panel: &agents::AgentPanel, idx: Option<usize>, revision: u64) {
         self.agent_focus = idx.and_then(|idx| {
             let row = panel.agents.get(idx)?;
             if let Some(id) = &row.session_id {
@@ -354,6 +372,7 @@ impl View {
                 row.task_id.clone().map(AgentFocus::Task)
             }
         });
+        self.agent_focus_rev = revision;
         if let Some(idx) = idx.filter(|idx| *idx < panel.agents.len()) {
             self.agent_scroll = agents::window(panel, Some(idx), Some(self.agent_scroll)).start;
         }
@@ -367,6 +386,54 @@ impl View {
         })
     }
 
+    fn active_agent_index(&self, state: &AppState, panel: &agents::AgentPanel) -> Option<usize> {
+        self.agent_focus_active(state)
+            .then(|| self.agent_index(panel))
+            .flatten()
+    }
+
+    fn move_agent(&mut self, state: &AppState, delta: isize) {
+        let panel = agents::panel(state);
+        let focus = match self.active_agent_index(state, &panel) {
+            Some(0) if delta < 0 => None,
+            Some(idx) => Some(idx.saturating_add_signed(delta).min(panel.agents.len() - 1)),
+            None if delta > 0 => initial_agent_focus(&panel),
+            None => None,
+        };
+        self.focus_agent(&panel, focus, state.composer.revision());
+    }
+
+    fn step_down_into_agents(&mut self, state: &AppState) -> bool {
+        let panel = agents::panel(state);
+        if !down_reaches_agents(state, &panel) {
+            return false;
+        }
+        self.focus_agent(
+            &panel,
+            initial_agent_focus(&panel),
+            state.composer.revision(),
+        );
+        true
+    }
+
+    /// Perform at most one atomic back step (never switches back to a parent session).
+    fn back(&mut self, state: &AppState) -> BackOutcome {
+        if self.popup.take().is_some() {
+            self.popup_dismissed = true;
+            return BackOutcome::DismissedPopup;
+        }
+        let panel = agents::panel(state);
+        if self.active_agent_index(state, &panel).is_some() {
+            self.clear_agent_focus();
+            return BackOutcome::LeftAgents;
+        }
+        self.clear_agent_focus();
+        if !state.overlays.is_empty() {
+            return BackOutcome::PopOverlay;
+        }
+        BackOutcome::Nothing
+    }
+
     fn focused_agent_session<'a>(&self, panel: &'a agents::AgentPanel) -> Option<&'a str> {
         panel
             .agents
@@ -378,7 +445,7 @@ impl View {
     /// Outer `Some` owns the action, even when there is no session to open.
     fn agent_open_target(&self, state: &AppState, action: &Action) -> Option<Option<String>> {
         match action {
-            Action::OpenChild => Some(if self.agent_focus.is_some() {
+            Action::OpenChild => Some(if self.agent_focus_active(state) {
                 self.focused_agent_session(&agents::panel(state))
                     .map(str::to_owned)
             } else {
@@ -959,9 +1026,6 @@ impl Runtime {
             }
             return;
         }
-        if self.view.agent_focus.is_some() && !self.state.overlays.is_empty() {
-            self.view.agent_focus = None;
-        }
         match action {
             Action::Quit => self.quit = true,
             Action::Interrupt => self.send(Msg::Interrupt),
@@ -970,6 +1034,7 @@ impl Runtime {
                     || self.state.composer.mode() == plasma_tui_core::Mode::Shell
                 {
                     self.state.composer.clear_draft();
+                    self.view.clear_agent_focus();
                 }
                 self.view.popup = None;
                 self.view.popup_dismissed = false;
@@ -1057,6 +1122,7 @@ impl Runtime {
                 self.dirty = true;
             }
             Action::ToggleShell => {
+                self.view.clear_agent_focus();
                 self.state.home_sel = None;
                 self.state.home_on = false;
                 self.state.home_return = None;
@@ -1073,7 +1139,7 @@ impl Runtime {
                 let panel = agents::panel(&self.state);
                 let row = self
                     .view
-                    .agent_index(&panel)
+                    .active_agent_index(&self.state, &panel)
                     .and_then(|idx| panel.agents.get(idx));
                 let label = row
                     .map(|row| {
@@ -1116,19 +1182,15 @@ impl Runtime {
                 self.send(Msg::AskStop { tasks, label });
             }
             Action::StopAnswer(yes) => self.send(Msg::AnswerStop { yes }),
-            Action::Back => {
-                if self.view.popup.take().is_some() || self.view.agent_focus.take().is_some() {
+            Action::Back => match self.view.back(&self.state) {
+                BackOutcome::DismissedPopup | BackOutcome::LeftAgents => {
                     self.dirty = true;
-                    return;
                 }
-                if !self.state.overlays.is_empty() {
+                BackOutcome::PopOverlay => {
                     self.send(Msg::PopOverlay);
-                    return;
                 }
-                if let Some(parent) = self.view.trail.back() {
-                    self.switch_session(parent);
-                }
-            }
+                BackOutcome::Nothing => {}
+            },
             Action::HomeMove(delta) => self.send(Msg::HomeMove { delta }),
             Action::HomeClear => self.send(Msg::HomeClear),
             Action::HomeOpen => {
@@ -1252,11 +1314,11 @@ impl Runtime {
                 self.dirty = true;
             }
             Action::OpenChild | Action::OverlayAccept => {
-                if action == Action::OpenChild && self.view.agent_focus.is_some() {
+                if action == Action::OpenChild && self.view.agent_focus_active(&self.state) {
                     let panel = agents::panel(&self.state);
                     if let Some(row) = self
                         .view
-                        .agent_index(&panel)
+                        .active_agent_index(&self.state, &panel)
                         .and_then(|idx| panel.agents.get(idx))
                         && row.kind == agents::RowKind::Shell
                         && let Some(task_id) = row.task_id.clone()
@@ -1265,7 +1327,7 @@ impl Runtime {
                         return;
                     }
                 }
-                // The runtime owns these drill-downs so Escape returns to the parent.
+                // The runtime owns these drill-downs to keep the session breadcrumb trail updated.
                 if let Some(target) = self.view.agent_open_target(&self.state, &action) {
                     if let Some(id) = target {
                         if let Some(task_id) = id.strip_prefix("task:") {
@@ -1280,7 +1342,7 @@ impl Runtime {
                     }
                     return;
                 }
-                // Escape returns to the session left behind when a list opens a new one.
+                // Record the session left behind in the breadcrumb trail when a list opens a new one.
                 let prev = self.state.active_session().map(str::to_owned);
                 self.send(Msg::OverlayAccept);
                 if let Some(cur) = self.state.active_session().map(str::to_owned)
@@ -1427,18 +1489,17 @@ impl Runtime {
             self.move_agent(delta);
             return;
         }
-        // Down from an empty draft moves focus into the agents panel.
-        let panel = agents::panel(&self.state);
-        let focus = if delta > 0 && panel.agents.len() > 1 && self.state.composer.draft().is_empty()
-        {
-            initial_agent_focus(&panel)
-        } else if delta < 0 {
-            return self.edit_with_history(|editor| editor.move_up_or_history());
+        // Down from the last line of the draft (when not browsing history)
+        // moves focus into the agents panel while preserving the draft.
+        if delta > 0 && self.view.step_down_into_agents(&self.state) {
+            self.dirty = true;
+            return;
+        }
+        if delta < 0 {
+            self.edit_with_history(|editor| editor.move_up_or_history());
         } else {
-            return self.edit_with_history(|editor| editor.move_down_or_history());
-        };
-        self.view.focus_agent(&panel, focus);
-        self.dirty = true;
+            self.edit_with_history(|editor| editor.move_down_or_history());
+        }
     }
 
     fn scroll(&mut self, delta: isize) {
@@ -1489,6 +1550,7 @@ impl Runtime {
     }
 
     fn push(&mut self, overlay: Overlay) {
+        self.view.clear_agent_focus();
         self.send(Msg::PushOverlay { overlay });
     }
 
@@ -1531,14 +1593,7 @@ impl Runtime {
     }
 
     fn move_agent(&mut self, delta: isize) {
-        let panel = agents::panel(&self.state);
-        let focus = match self.view.agent_index(&panel) {
-            Some(0) if delta < 0 => None,
-            Some(idx) => Some(idx.saturating_add_signed(delta).min(panel.agents.len() - 1)),
-            None if delta > 0 => initial_agent_focus(&panel),
-            None => None,
-        };
-        self.view.focus_agent(&panel, focus);
+        self.view.move_agent(&self.state, delta);
         self.dirty = true;
     }
 
@@ -1569,7 +1624,8 @@ impl Runtime {
             .agents
             .iter()
             .position(|agent| agent.session_id.as_deref() == Some(session_id.as_str()));
-        self.view.focus_agent(&panel, idx);
+        self.view
+            .focus_agent(&panel, idx, self.state.composer.revision());
     }
 
     fn switch_session(&mut self, session_id: String) {
@@ -2329,7 +2385,7 @@ impl Runtime {
         let pending_requests = pending(&self.state);
         let interrupt = self.keymap.interrupt.label();
         let live = agents::working(&self.state, now, &interrupt, width, self.theme);
-        let agent_index = self.view.agent_index(panel);
+        let agent_index = self.view.active_agent_index(&self.state, panel);
         let agents = agents::panel_lines(
             panel,
             agent_index,
@@ -2369,7 +2425,7 @@ impl Runtime {
                         && self.state.overlays.is_empty()
                         && !self.history_view
                         && self.view.popup.is_none()
-                        && self.view.agent_focus.is_none(),
+                        && agent_index.is_none(),
                 ),
             ),
         };
@@ -2561,7 +2617,33 @@ pub fn welcome_tick_for(remote: bool) -> Duration {
     }
 }
 
-/// Which row in the agents panel `Down` from an empty composer should focus:
+/// Whether the editor's cursor sits on the last logical line of the draft.
+fn editor_at_last_line(editor: &plasma_tui_core::Editor) -> bool {
+    !editor
+        .text()
+        .chars()
+        .skip(editor.cursor())
+        .any(|ch| ch == '\n')
+}
+
+/// Whether the editor is currently stepping through submitted prompt history.
+fn editor_browsing_history(editor: &plasma_tui_core::Editor) -> bool {
+    if editor.history().is_empty() {
+        return false;
+    }
+    let mut probe = editor.clone();
+    probe.history_next();
+    probe != *editor
+}
+
+/// Whether pressing `Down` from the composer should focus the agents panel.
+fn down_reaches_agents(state: &AppState, panel: &agents::AgentPanel) -> bool {
+    panel.agents.len() > 1
+        && editor_at_last_line(state.composer.editor())
+        && !editor_browsing_history(state.composer.editor())
+}
+
+/// Which row in the agents panel `Down` from the composer should focus:
 /// the first child when `main` is row 0 and already open, else row 0.
 fn initial_agent_focus(panel: &agents::AgentPanel) -> Option<usize> {
     if panel.agents.len() <= 1 {
@@ -2949,7 +3031,7 @@ mod runtime_tests {
             .tasks
             .apply_task(&agent_task("scout", TaskStatus::Running, 1.0)?);
         let mut view = View::default();
-        view.focus_agent(&agents::panel(&state), Some(0));
+        view.focus_agent(&agents::panel(&state), Some(0), state.composer.revision());
         assert!(
             view.key_context(&state).agents,
             "empty draft keeps the agent hotkeys"
@@ -2981,7 +3063,7 @@ mod runtime_tests {
                 .apply_task(&agent_task(id, TaskStatus::Running, idx as f64)?);
         }
         let mut view = View::default();
-        view.focus_agent(&agents::panel(&state), Some(2));
+        view.focus_agent(&agents::panel(&state), Some(2), state.composer.revision());
 
         state
             .tasks
@@ -3128,13 +3210,13 @@ mod runtime_tests {
             crate::theme::GlyphTier::Ascii,
         );
         let panel = agents::panel(&state);
-        view.focus_agent(&panel, Some(1));
+        view.focus_agent(&panel, Some(1), state.composer.revision());
         assert_eq!(
             view.agent_open_target(&state, &enter),
             Some(Some("other".into()))
         );
 
-        view.focus_agent(&panel, Some(3));
+        view.focus_agent(&panel, Some(3), state.composer.revision());
         assert!(matches!(&view.agent_focus, Some(AgentFocus::Task(id)) if id == &task_only.id));
         assert_eq!(view.agent_index(&panel), Some(3));
         assert_eq!(view.agent_open_target(&state, &enter), Some(None));
@@ -3156,7 +3238,7 @@ mod runtime_tests {
             (3, task_only),
             (2, agent_task("target", TaskStatus::Running, 2.0)?),
         ] {
-            view.focus_agent(&agents::panel(&state), Some(idx));
+            view.focus_agent(&agents::panel(&state), Some(idx), state.composer.revision());
             assert_eq!(view.agent_index(&agents::panel(&state)), Some(idx));
             let mut completed = task;
             completed.status = TaskStatus::Completed;
@@ -3338,11 +3420,12 @@ mod runtime_tests {
 
         let room = usize::from(layout::AGENT_ROWS) - 2;
         let mut view = View::default();
-        view.focus_agent(&panel, Some(1));
+        let rev = state.composer.revision();
+        view.focus_agent(&panel, Some(1), rev);
         assert_eq!(view.agent_scroll, 0);
 
         // Moving down past the visible window advances scroll minimally.
-        view.focus_agent(&panel, Some(room + 1));
+        view.focus_agent(&panel, Some(room + 1), rev);
         let after_down = view.agent_scroll;
         assert_eq!(
             after_down,
@@ -3352,14 +3435,14 @@ mod runtime_tests {
         );
 
         // Moving up by 1 within the visible window keeps scroll steady (no snap-back).
-        view.focus_agent(&panel, Some(room));
+        view.focus_agent(&panel, Some(room), rev);
         assert_eq!(view.agent_scroll, after_down);
 
         // Moving back to row 0 pulls scroll to 0, and stepping above 0 releases focus to composer.
-        view.focus_agent(&panel, Some(0));
+        view.focus_agent(&panel, Some(0), rev);
         assert_eq!(view.agent_scroll, 0);
         assert_eq!(view.agent_index(&panel), Some(0));
-        view.focus_agent(&panel, None);
+        view.focus_agent(&panel, None, rev);
         assert_eq!(view.agent_index(&panel), None);
         Ok(())
     }
@@ -3397,5 +3480,268 @@ mod runtime_tests {
             trail.enter(Some("ses_b"), "ses_a");
             assert!(trail.is_empty());
         }
+    }
+
+    #[test]
+    fn escape_in_running_child_interrupts_and_back_never_switches_to_parent()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use plasma_tui_core::SessionStatus;
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "child".into(),
+            },
+        );
+        state.sessions.set_status("child", SessionStatus::Running);
+
+        let mut view = View::default();
+        view.trail.enter(Some("parent"), "child");
+        assert_eq!(view.trail.parents(), ["parent"]);
+
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let map = KeyMap::default();
+        let mut keys = KeyState::default();
+        assert_eq!(
+            keys.dispatch(esc, &map, &view.key_context(&state)),
+            Some(Action::Interrupt),
+            "Esc inside a running child session must interrupt it"
+        );
+        assert_eq!(state.active_session(), Some("child"));
+
+        // Even when the child becomes idle, Action::Back must never pop the
+        // trail or switch back to the parent session.
+        state.sessions.set_status("child", SessionStatus::Idle);
+        assert_eq!(
+            keys.dispatch(esc, &map, &view.key_context(&state)),
+            Some(Action::Back)
+        );
+        assert_eq!(view.back(&state), BackOutcome::Nothing);
+        assert_eq!(view.trail.parents(), ["parent"]);
+        assert_eq!(state.active_session(), Some("child"));
+        Ok(())
+    }
+
+    #[test]
+    fn each_escape_press_performs_exactly_one_atomic_step() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use plasma_tui_core::SessionStatus;
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        state.sessions.set_status("parent", SessionStatus::Running);
+        state
+            .tasks
+            .apply_task(&agent_task("scout", TaskStatus::Running, 1.0)?);
+        state.composer.set_draft("/he");
+
+        let mut view = View {
+            popup: composer::popup(&state, 0),
+            ..View::default()
+        };
+        assert!(view.popup.is_some());
+        let panel = agents::panel(&state);
+        view.focus_agent(&panel, Some(1), state.composer.revision());
+        state.overlays.push(Overlay::Help);
+
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let map = KeyMap::default();
+        let mut keys = KeyState::default();
+
+        // 1st Esc: dismisses completion popup only.
+        assert_eq!(
+            keys.dispatch(esc, &map, &view.key_context(&state)),
+            Some(Action::PopupDismiss)
+        );
+        view.popup = None;
+        view.popup_dismissed = true;
+        assert!(view.active_agent_index(&state, &panel).is_some());
+        assert!(!state.overlays.is_empty());
+        assert_eq!(state.composer.draft(), "/he");
+
+        // 2nd Esc: leaves focused agents panel only (overlay and draft intact).
+        assert_eq!(
+            keys.dispatch(esc, &map, &view.key_context(&state)),
+            Some(Action::Back)
+        );
+        assert_eq!(view.back(&state), BackOutcome::LeftAgents);
+        assert_eq!(view.active_agent_index(&state, &panel), None);
+        assert!(!state.overlays.is_empty());
+        assert_eq!(state.composer.draft(), "/he");
+
+        // 3rd Esc: closes top overlay only (running session and draft intact).
+        assert_eq!(
+            keys.dispatch(esc, &map, &view.key_context(&state)),
+            Some(Action::Back)
+        );
+        assert_eq!(view.back(&state), BackOutcome::PopOverlay);
+        update(&mut state, Msg::PopOverlay);
+        assert!(state.overlays.is_empty());
+        assert_eq!(state.composer.draft(), "/he");
+
+        // 4th Esc: interrupts the running session.
+        assert_eq!(
+            keys.dispatch(esc, &map, &view.key_context(&state)),
+            Some(Action::Interrupt)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn down_reaches_agents_from_non_empty_single_and_multiline_drafts_preserving_draft()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        state
+            .tasks
+            .apply_task(&agent_task("scout", TaskStatus::Running, 1.0)?);
+
+        // Single-line non-empty draft: Down focuses agents while keeping the draft intact.
+        state.composer.set_draft("ship the fix");
+        let mut view = View::default();
+        assert!(view.step_down_into_agents(&state));
+        let panel = agents::panel(&state);
+        assert_eq!(view.active_agent_index(&state, &panel), Some(1));
+        assert_eq!(state.composer.draft(), "ship the fix");
+        assert!(view.key_context(&state).agents);
+
+        // Multi-line draft with cursor on line 1: Down moves to line 2, not agents.
+        view.clear_agent_focus();
+        state.composer.set_draft("line one\nline two");
+        state.composer.editor_mut().set_cursor(4);
+        assert!(!view.step_down_into_agents(&state));
+        assert_eq!(view.active_agent_index(&state, &panel), None);
+        state.composer.editor_mut().move_down_or_history();
+        assert_eq!(state.composer.editor().cursor(), 13);
+
+        // Now on line 2 (last line): Down focuses agents and preserves draft + cursor.
+        assert!(view.step_down_into_agents(&state));
+        assert_eq!(view.active_agent_index(&state, &panel), Some(1));
+        assert_eq!(state.composer.draft(), "line one\nline two");
+        assert_eq!(state.composer.editor().cursor(), 13);
+
+        // Browsing prompt history: Down steps forward through history instead of jumping to agents.
+        view.clear_agent_focus();
+        state.composer.editor_mut().record_history("older prompt");
+        state.composer.set_draft("current draft");
+        state.composer.editor_mut().move_up_or_history();
+        assert_eq!(state.composer.draft(), "older prompt");
+        assert!(!view.step_down_into_agents(&state));
+        state.composer.editor_mut().move_down_or_history();
+        assert_eq!(state.composer.draft(), "current draft");
+        assert!(view.step_down_into_agents(&state));
+        assert_eq!(view.active_agent_index(&state, &panel), Some(1));
+        assert_eq!(state.composer.draft(), "current draft");
+        Ok(())
+    }
+
+    #[test]
+    fn up_from_row_zero_escape_and_typing_return_to_prompt_preserving_draft()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        state
+            .tasks
+            .apply_task(&agent_task("scout", TaskStatus::Running, 1.0)?);
+        state.composer.set_draft("hello");
+
+        let panel = agents::panel(&state);
+        let mut view = View::default();
+        assert!(view.step_down_into_agents(&state));
+        assert_eq!(view.active_agent_index(&state, &panel), Some(1));
+
+        // Up from row 1 -> row 0 (main), draft untouched.
+        view.move_agent(&state, -1);
+        assert_eq!(view.active_agent_index(&state, &panel), Some(0));
+        assert_eq!(state.composer.draft(), "hello");
+
+        // Up from row 0 -> returns focus to prompt, draft untouched.
+        view.move_agent(&state, -1);
+        assert_eq!(view.active_agent_index(&state, &panel), None);
+        assert!(!view.key_context(&state).agents);
+        assert_eq!(state.composer.draft(), "hello");
+
+        // Re-focus agents, then Esc returns focus to prompt without clearing draft.
+        assert!(view.step_down_into_agents(&state));
+        assert_eq!(view.active_agent_index(&state, &panel), Some(1));
+        assert_eq!(view.back(&state), BackOutcome::LeftAgents);
+        assert_eq!(view.active_agent_index(&state, &panel), None);
+        assert_eq!(state.composer.draft(), "hello");
+
+        // Re-focus agents: x/X trigger stop confirm, Enter opens focused row,
+        // and typing a regular char returns focus to prompt and appends to draft.
+        assert!(view.step_down_into_agents(&state));
+        let map = KeyMap::default();
+        let mut keys = KeyState::default();
+        let ctx = view.key_context(&state);
+        assert!(ctx.agents && !ctx.draft_empty);
+        assert_eq!(
+            keys.dispatch(
+                KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+                &map,
+                &ctx
+            ),
+            Some(Action::StopAgent)
+        );
+        assert_eq!(
+            keys.dispatch(
+                KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT),
+                &map,
+                &ctx
+            ),
+            Some(Action::StopAgents)
+        );
+        let enter = keys
+            .dispatch(
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                &map,
+                &ctx,
+            )
+            .ok_or("Enter did not dispatch")?;
+        assert_eq!(enter, Action::OpenChild);
+        assert_eq!(
+            view.agent_open_target(&state, &enter),
+            Some(Some("scout".into()))
+        );
+
+        let typed = keys.dispatch(
+            KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE),
+            &map,
+            &ctx,
+        );
+        assert_eq!(typed, Some(Action::Insert('!')));
+        state.composer.editor_mut().insert_char('!');
+        view.clear_agent_focus();
+        assert_eq!(state.composer.draft(), "hello!");
+        assert!(!view.key_context(&state).agents);
+        assert_eq!(
+            keys.dispatch(
+                KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+                &map,
+                &view.key_context(&state)
+            ),
+            Some(Action::Insert('x'))
+        );
+        Ok(())
     }
 }

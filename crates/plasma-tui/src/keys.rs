@@ -223,11 +223,9 @@ pub struct KeyContext {
     pub guard: bool,
     /// The active session has a turn in flight.
     pub running: bool,
-    /// The agent panel has keyboard focus, so escape leaves it and `x` and
-    /// `X` stop agents.
+    /// The agent panel has keyboard focus, so escape leaves it, enter opens
+    /// the focused row, and `x` and `X` stop agents.
     pub agents: bool,
-    /// The active session was opened from a parent, so escape returns to it.
-    pub child: bool,
     pub draft_empty: bool,
     /// The editor is in shell mode.
     pub shell: bool,
@@ -368,18 +366,23 @@ impl KeyState {
             }
             return popup_key(key);
         }
-        // 2. A pending form owns the request zone; the draft is untouched.
+        // 2. A focused agents panel leaves focus on Escape without disturbing
+        //    forms, overlays or a running turn (unless answering a stop prompt).
+        if context.agents && !context.stop_ask && key.code == KeyCode::Esc {
+            return Some(Action::Back);
+        }
+        // 3. A pending form owns the request zone; the draft is untouched.
         if context.guard && context.form && !aborts(key) {
             return held_key(key, map, context);
         }
         if context.form {
             return form_key(key);
         }
-        // 3. An overlay owns navigation and filtering.
+        // 4. An overlay owns navigation and filtering.
         if context.overlay {
             return overlay_key(key, context.sideways);
         }
-        // 4. The transcript, a running turn and finally the draft.
+        // 5. The transcript, a running turn and finally the draft.
         global_key(key, map, context)
     }
 
@@ -538,8 +541,7 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
     if let Some(action) = home_key(key, context) {
         return Some(action);
     }
-    let backs_out = (context.agents || context.child) && key.code == KeyCode::Esc;
-    if context.running && !backs_out && map.interrupt.matches_direct(key) {
+    if context.running && map.interrupt.matches_direct(key) {
         return Some(Action::Interrupt);
     }
     if key.code == KeyCode::Esc {
@@ -561,7 +563,7 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
         {
             return Some(Action::Newline);
         }
-        if context.draft_empty {
+        if context.agents || context.draft_empty {
             return Some(Action::OpenChild);
         }
         return Some(Action::Submit);
@@ -627,7 +629,10 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
 
 /// The home's own keys: a selection over its rows while the draft is empty.
 fn home_key(key: KeyEvent, context: &KeyContext) -> Option<Action> {
-    if context.home_shown && key.code == KeyCode::Esc && key.modifiers.is_empty() {
+    if (context.home_shown || context.home_selected)
+        && key.code == KeyCode::Esc
+        && key.modifiers.is_empty()
+    {
         return Some(Action::HomeClear);
     }
     if !context.home
