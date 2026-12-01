@@ -258,13 +258,8 @@ pub type Imported = (String, Result<(), String>);
 
 /// Writes the chosen entries to `~/.plasma/config.toml`, each result apart so
 /// one bad entry never stops the rest. `ids` empty means every importable one.
-pub fn import(
-    cwd: &Path,
-    trusted: &[PathBuf],
-    creds: &Path,
-    ids: &[String],
-) -> Result<Vec<Imported>, String> {
-    let have: Vec<String> = crate::mcpcfg::find(cwd, trusted)?
+pub fn import(cwd: &Path, creds: &Path, ids: &[String]) -> Result<Vec<Imported>, String> {
+    let have: Vec<String> = crate::mcpcfg::find(cwd)?
         .into_iter()
         .map(|f| f.name)
         .collect();
@@ -273,15 +268,10 @@ pub fn import(
         .filter(|c| ids.is_empty() || ids.contains(&c.id))
         .map(|c| {
             let res = match &c.draft {
-                Some(d) => crate::mcpcfg::add(
-                    cwd,
-                    trusted,
-                    creds,
-                    d,
-                    Some(crate::mcpcfg::Layer::Global),
-                    false,
-                )
-                .map(|_| ()),
+                Some(d) => {
+                    crate::mcpcfg::add(cwd, creds, d, Some(crate::mcpcfg::Layer::Global), false)
+                        .map(|_| ())
+                }
                 None => Err(c.note.clone().unwrap_or_default()),
             };
             (c.id, res)

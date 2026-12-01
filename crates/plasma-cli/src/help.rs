@@ -43,7 +43,6 @@ const TOP: &[(&str, Rows)] = &[
         "Configure",
         &[
             ("init", "Create the user config"),
-            ("trust", "Trust this project's .plasma config"),
             ("config", "Show or change settings"),
             ("login", "Log in to a provider"),
             ("logout", "Remove a provider login"),
@@ -113,12 +112,6 @@ fn page(name: &str) -> Option<Page> {
             usage: vec!["plasma init"],
             about: "Create the user config in ~/.plasma.",
             sections: &[("Options", &[HELP])],
-            example: None,
-        },
-        "trust" => Page {
-            usage: vec!["plasma trust [--list]"],
-            about: "Trust this project's .plasma config so it applies.",
-            sections: &[("Options", &[("--list", "List trusted projects"), HELP])],
             example: None,
         },
         "config" => Page {

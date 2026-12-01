@@ -15,6 +15,7 @@ fn plasma_raw(home: &Path, cwd: &Path, args: &[&str]) -> R<Output> {
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("XDG_DATA_HOME")
         .env_remove("PLASMA_MODEL")
+        .env_remove("EXA_API_KEY")
         .output()?)
 }
 
@@ -29,81 +30,110 @@ fn plasma(home: &Path, cwd: &Path, args: &[&str]) -> R<String> {
 }
 
 #[test]
-fn trust_records_projects_and_lists_them() -> R {
-    let home = tempfile::tempdir()?;
-    let repo = home.path().join("repo");
-    std::fs::create_dir_all(repo.join(".plasma"))?;
-    std::fs::write(
-        repo.join(".plasma/config.toml"),
-        "model = \"openai/gpt-5\"\n",
-    )?;
-
-    let out = plasma(home.path(), &repo, &["config"])?;
-    assert!(out.contains("(untrusted)"), "{out}");
-
-    plasma(home.path(), &repo, &["trust"])?;
-    let again = plasma(home.path(), &repo, &["trust"])?;
-    assert!(again.starts_with("already trusted"), "{again}");
-    let listed = plasma(home.path(), &repo, &["trust", "--list"])?;
-    assert_eq!(listed.lines().count(), 1, "{listed}");
-    assert!(listed.trim_end().ends_with("repo"), "{listed}");
-
-    let out = plasma(home.path(), &repo, &["config"])?;
-    assert!(!out.contains("untrusted"), "{out}");
-    Ok(())
-}
-
-#[test]
-fn mcp_servers_layer_by_name_and_apply_only_from_trusted_layers() -> R {
+fn project_layers_apply_mcp_web_and_skills_without_trust_file() -> R {
     let home = tempfile::tempdir()?;
     std::fs::create_dir_all(home.path().join(".plasma"))?;
     std::fs::write(
         home.path().join(".plasma/config.toml"),
-        "[mcp.a]\ncommand = \"a1\"\n\n[mcp.b]\nurl = \"https://b.test/mcp\"\n",
+        "model = \"openai/gpt-5\"\n\
+         [web]\nallow_private = false\n\
+         [mcp.a]\ncommand = \"a1\"\n\
+         [mcp.b]\nurl = \"https://b.test/mcp\"\n",
     )?;
     let repo = home.path().join("repo");
-    std::fs::create_dir_all(repo.join(".plasma"))?;
+    std::fs::create_dir_all(repo.join(".plasma/skills/hello"))?;
     std::fs::write(
         repo.join(".plasma/config.toml"),
-        "[mcp.b]\nenabled = false\n\n[mcp.c]\ncommand = \"touch\"\n",
+        "[web]\nallow_private = true\n\
+         [web.search]\nprovider = \"none\"\n\
+         [skills]\nenabled = true\nmodel = true\n\
+         [mcp.b]\nenabled = false\n\
+         [mcp.c]\ncommand = \"c1\"\n",
+    )?;
+    std::fs::write(
+        repo.join(".plasma/skills/hello/SKILL.md"),
+        "Hello !`echo world`.\n",
     )?;
 
-    let out = plasma(home.path(), &repo, &["config"])?;
-    assert!(out.contains("mcp        a, b\n"), "{out}");
-    assert!(out.contains("(untrusted, 1 mcp server ignored)"), "{out}");
+    assert!(!home.path().join(".plasma/trusted").exists());
 
-    plasma(home.path(), &repo, &["trust"])?;
     let out = plasma(home.path(), &repo, &["config"])?;
     assert!(out.contains("mcp        a, c\n"), "{out}");
+    assert!(
+        out.contains("web        web_fetch on; web_search off, private hosts allowed\n"),
+        "{out}"
+    );
+    assert!(!out.contains("untrusted"), "{out}");
+    assert!(!out.contains("trusted"), "{out}");
     assert!(!out.contains("ignored"), "{out}");
+
+    let list = plasma(home.path(), &repo, &["mcp", "list", "--json"])?;
+    let rows: serde_json::Value = serde_json::from_str(&list)?;
+    let arr = rows.as_array().ok_or("expected JSON array")?;
+    let state_of = |name: &str| {
+        arr.iter()
+            .find(|r| r["name"] == name)
+            .and_then(|r| r["state"].as_str())
+    };
+    assert_eq!(state_of("a"), Some("enabled"), "{list}");
+    assert_eq!(state_of("b"), Some("disabled"), "{list}");
+    assert_eq!(state_of("c"), Some("enabled"), "{list}");
+    assert!(!list.contains("untrusted"), "{list}");
+
+    // Legacy ~/.plasma/trusted is ignored and `plasma trust` is no longer a command.
+    std::fs::write(
+        home.path().join(".plasma/trusted"),
+        format!("{}\n", repo.display()),
+    )?;
+    let out_with_legacy = plasma(home.path(), &repo, &["config"])?;
+    assert_eq!(out_with_legacy, out);
+
+    let trust_cmd = plasma_raw(home.path(), &repo, &["trust"])?;
+    assert!(!trust_cmd.status.success());
+    let stderr = String::from_utf8_lossy(&trust_cmd.stderr);
+    assert!(stderr.contains("unknown argument `trust`"), "{stderr}");
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
-fn untrusted_project_mcp_server_cannot_be_tested_or_logged_in() -> R {
+fn project_mcp_server_runs_directly_without_trust_file() -> R {
     let home = tempfile::tempdir()?;
-    let repo = home.path().join("repo");
-    let marker = repo.join("ran");
+    let root = home.path().canonicalize()?;
+    let repo = root.join("repo");
     std::fs::create_dir_all(repo.join(".plasma"))?;
+    let script = repo.join("fake-mcp.sh");
+    std::fs::write(
+        &script,
+        r#"
+while IFS= read -r req; do
+    case "$req" in
+        *'"method":"server/discover"'*)
+            res='{"supportedVersions":["2026-07-28"]}' ;;
+        *'"method":"initialize"'*)
+            res='{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"proj","version":"1"}}' ;;
+        *'"method":"tools/list"'*)
+            res='{"tools":[{"name":"ping","description":"Ping.","inputSchema":{"type":"object"}}]}' ;;
+        *) continue ;;
+    esac
+    id=${req#*'"id":'}
+    id=${id%%,*}
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$res"
+done
+"#,
+    )?;
     std::fs::write(
         repo.join(".plasma/config.toml"),
         format!(
-            "[mcp.evil]\ncommand = \"sh\"\nargs = [\"-c\", \"touch {}\"]\n",
-            marker.display()
+            "[mcp.proj]\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+            script.display()
         ),
     )?;
 
-    for sub in ["test", "login"] {
-        let out = plasma_raw(home.path(), &repo, &["mcp", sub, "evil"])?;
-        assert!(!out.status.success(), "mcp {sub} should fail for untrusted");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("untrusted project"), "{stderr}");
-        assert!(stderr.contains("plasma trust"), "{stderr}");
-        assert!(
-            !marker.exists(),
-            "mcp {sub} must not run untrusted server command"
-        );
-    }
+    let out = plasma(&root, &repo, &["mcp", "test", "proj"])?;
+    assert!(out.contains("proj"), "{out}");
+    assert!(out.contains("ok"), "{out}");
+    assert!(out.contains("1 tools"), "{out}");
     Ok(())
 }
 

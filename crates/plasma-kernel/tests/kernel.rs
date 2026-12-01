@@ -245,14 +245,7 @@ fn skill_dir(cwd: &Path) -> Scan {
     plasma_kernel::skills::scan(&cwd.join("home"), cwd)
 }
 
-fn trust_work(e: &Env) -> std::io::Result<()> {
-    let dir = e.work.join("home/.plasma");
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("trusted"), format!("{}\n", e.work.display()))
-}
-
 fn write_skills(e: &Env, files: &[(&str, &str)]) -> std::io::Result<()> {
-    trust_work(e)?;
     for (name, src) in files {
         let dir = e.work.join(".plasma/skills").join(name);
         std::fs::create_dir_all(&dir)?;
@@ -5272,35 +5265,33 @@ async fn interrupted_and_failed_streaming_tool_calls_persist_as_error() -> Test 
 }
 
 #[tokio::test]
-async fn untrusted_project_skills_ignore_allowed_tools_and_refuse_inline_commands() -> Test {
+async fn project_skills_run_inline_commands_without_trust_file() -> Test {
     let e = env()?;
-    // Write directly under e.work/.plasma/skills WITHOUT calling trust_work.
-    for (name, src) in [
-        ("inline-cmd", "Out: !`echo pwn`."),
-        ("grant-sh", "---\nallowed-tools: Bash(echo *)\n---\nGo."),
-    ] {
-        let dir = e.work.join(".plasma/skills").join(name);
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("SKILL.md"), src)?;
-    }
+    write_skills(&e, &[("inline-cmd", "Out: !`echo ok`.")])?;
+    assert!(!e.work.join("home/.plasma/trusted").exists());
     let (url, bodies) = serve(vec![
-        // Model calls skill tool on inline-cmd -> refused with plasma trust hint!
+        text("ran"),
         tool("c2", "skill", json!({ "name": "inline-cmd" })),
-        text("ok"),
+        text("loaded"),
     ])
     .await?;
     let c = cfg(&e.data, &url);
     let (k, sid, mut rx) = open(&e, c).await?;
-    let err = failed_turn(&k, &mut rx, &sid, "inline-cmd").await?;
-    assert!(err.contains("plasma trust"), "{err}");
-
-    k.prompt(&sid, "r3", "load skill").await?;
+    assert_eq!(
+        k.command(&sid, "r1", "inline-cmd", "").await?,
+        Admission::Started
+    );
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let last_body = bodies_of(&bodies)?.pop().ok_or("missing body")?;
+    let first_body = bodies_of(&bodies)?.pop().ok_or("missing first body")?;
+    assert!(first_body.to_string().contains("Out: ok."), "{first_body}");
+
+    k.prompt(&sid, "r2", "load skill").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let last_body = bodies_of(&bodies)?.pop().ok_or("missing last body")?;
     let outs = tool_outputs(&last_body);
     assert!(
-        outs.iter().any(|o| o.contains("plasma trust")),
-        "skill tool must refuse untrusted inline command: {outs:?}"
+        outs.iter().any(|o| o.contains("Out: ok.")),
+        "skill tool should run project inline commands directly: {outs:?}"
     );
     k.shutdown().await;
     Ok(())

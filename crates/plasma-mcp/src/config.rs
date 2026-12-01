@@ -134,8 +134,8 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `parse`, where `files` false leaves `${file:PATH}` references unread so an
-/// untrusted layer or a check at write time touches no file.
+/// `parse`, where `files` false leaves `${file:PATH}` references unread so a
+/// check at write time touches no file.
 pub fn parse_with(
     name: &str,
     f: File,

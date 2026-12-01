@@ -944,7 +944,7 @@ fn a_symlinked_skill_file_is_skipped_with_a_warning() -> Test {
 }
 
 #[test]
-fn untrusted_project_skills_and_plugin_components_stay_untrusted_until_trusted() -> Test {
+fn project_skills_and_plugin_components_load_without_trust_file() -> Test {
     let t = Tree::new()?;
     t.file("home/.plasma/skills/mine/SKILL.md", "Mine")?;
     t.file("repo/.git/HEAD", "ref: refs/heads/main\n")?;
@@ -953,21 +953,15 @@ fn untrusted_project_skills_and_plugin_components_stay_untrusted_until_trusted()
     t.file("repo/.plasma/commands/cmd.md", "Cmd")?;
     let repo = t.root.join("repo");
     let idx = t.index(&repo);
-    assert!(idx.find("review").ok_or("review")?.trusted);
-    assert!(idx.find("mine").ok_or("mine")?.trusted);
-    assert!(!idx.find("proj").ok_or("proj")?.trusted);
-    assert!(!idx.find("proj:sub").ok_or("proj:sub")?.trusted);
-    assert!(!idx.find("cmd").ok_or("cmd")?.trusted);
+    assert!(idx.find("review").is_some());
+    assert!(idx.find("mine").is_some());
+    assert!(idx.find("proj").is_some());
+    assert!(idx.find("proj:sub").is_some());
+    assert!(idx.find("cmd").is_some());
 
+    // Legacy ~/.plasma/trusted is ignored and does not invalidate the skill index.
     t.file("home/.plasma/trusted", &format!("{}\n", repo.display()))?;
-    assert!(
-        !idx.fresh(),
-        "adding trusted file must invalidate cached skill index"
-    );
-    let idx2 = t.index(&repo);
-    assert!(idx2.find("proj").ok_or("proj")?.trusted);
-    assert!(idx2.find("proj:sub").ok_or("proj:sub")?.trusted);
-    assert!(idx2.find("cmd").ok_or("cmd")?.trusted);
+    assert!(idx.fresh());
     Ok(())
 }
 

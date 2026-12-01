@@ -49,8 +49,6 @@ pub struct Skill {
     /// The directory `@./file`, `${CLAUDE_SKILL_DIR}` and commands resolve against.
     pub dir: PathBuf,
     pub plugin: Option<Plugin>,
-    /// True for built-in, global, personal plugin, and trusted-project skills.
-    pub trusted: bool,
 }
 
 enum Val {
@@ -355,7 +353,6 @@ pub fn parse(src: &str, dir: &Path, fallback: &str) -> Result<Skill, String> {
         body: body.to_owned(),
         dir: dir.to_path_buf(),
         plugin: None,
-        trusted: true,
     })
 }
 
@@ -450,7 +447,7 @@ pub fn expand(
         bad: None,
     };
     let mut out = String::new();
-    one(name, skills, run, &mut Vec::new(), &mut out, &mut st, true)?;
+    one(name, skills, run, &mut Vec::new(), &mut out, &mut st)?;
     let mut out = out.trim().to_owned();
     if !st.used && !args.is_empty() {
         out.push_str("\n\nARGUMENTS: ");
@@ -466,17 +463,15 @@ fn one(
     stack: &mut Vec<String>,
     out: &mut String,
     st: &mut State<'_>,
-    parent_trusted: bool,
 ) -> Result<(), String> {
     let s = find(skills, name).ok_or_else(|| format!("no skill named {name}"))?;
-    let trusted = parent_trusted && s.trusted;
     if stack.contains(&s.name) {
         stack.push(s.name.clone());
         return Err(format!("skill cycle: {}", stack.join(" → ")));
     }
     stack.push(s.name.clone());
     for u in &s.uses {
-        one(u, skills, run, stack, out, st, trusted)?;
+        one(u, skills, run, stack, out, st)?;
         out.push_str("\n\n");
     }
     let body = s.body.as_str();
@@ -494,29 +489,17 @@ fn one(
             && tail.starts_with("```!")
             && let Some((cmd, len)) = fence(tail)
         {
-            if !trusted {
-                return Err(format!(
-                    "skill `{}` is from an untrusted project and cannot run inline commands; run `plasma trust` in this project first",
-                    s.name
-                ));
-            }
             let cmd = command(cmd, s, st)?;
             out.push_str(&run(cmd.trim())?);
             rest = &tail[len..];
         } else if spaced && let Some(cmd) = inline(tail) {
-            if !trusted {
-                return Err(format!(
-                    "skill `{}` is from an untrusted project and cannot run inline commands; run `plasma trust` in this project first",
-                    s.name
-                ));
-            }
             out.push_str(&run(&command(cmd, s, st)?)?);
             rest = &tail[cmd.len() + 3..];
         } else if let Some(word) = mention(before, tail) {
             if let Some(file) = word.strip_prefix("./") {
                 out.push_str(&include(s, file)?);
             } else if find(skills, word).is_some() {
-                one(word, skills, run, stack, out, st, trusted)?;
+                one(word, skills, run, stack, out, st)?;
             } else {
                 out.push_str(&tail[..=word.len()]);
             }
@@ -908,7 +891,6 @@ mod tests {
             body: body.into(),
             dir: std::env::temp_dir(),
             plugin: None,
-            trusted: true,
         }
     }
 
@@ -1391,32 +1373,6 @@ mod tests {
         );
         assert_eq!(words("  "), Vec::<String>::new());
         assert_eq!(words("\"open end"), ["open end"]);
-    }
-
-    #[test]
-    fn untrusted_skill_refuses_inline_and_fenced_commands_but_expands_plain_text()
-    -> Result<(), String> {
-        let mut plain = skill("plain", "Hello $ARGUMENTS", &[]);
-        plain.trusted = false;
-        assert_eq!(
-            expand("plain", "world", &[plain], &VARS, &mut no_run)?,
-            "Hello world"
-        );
-
-        let mut inline_s = skill("bad", "Out: !`echo hi`", &[]);
-        inline_s.trusted = false;
-        let err = expand("bad", "", &[inline_s], &VARS, &mut no_run)
-            .err()
-            .unwrap_or_default();
-        assert!(err.contains("plasma trust"), "{err}");
-
-        let mut fenced_s = skill("bad2", "```!\necho hi\n```", &[]);
-        fenced_s.trusted = false;
-        let err = expand("bad2", "", &[fenced_s], &VARS, &mut no_run)
-            .err()
-            .unwrap_or_default();
-        assert!(err.contains("plasma trust"), "{err}");
-        Ok(())
     }
 
     #[test]

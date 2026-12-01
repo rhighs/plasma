@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::mcpcfg::{self, Draft, Layer};
-use crate::{McpStatus as KernelMcpStatus, mcpimport, prompt};
+use crate::{McpStatus as KernelMcpStatus, mcpimport};
 use plasma_protocol::{
     Error as ProtocolError, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpRef,
     McpSaved, McpServer, McpStatus,
@@ -61,7 +61,7 @@ fn server_row(s: &KernelMcpStatus) -> McpServer {
 /// Runs what the config layers hold now: a server that is new or changed
 /// starts, one that is gone stops, the rest are left alone.
 pub(super) async fn reload(app: &App, dir: &str) -> Result<(), ProtocolError> {
-    let all = mcpcfg::find(Path::new(dir), &prompt::trusted()).map_err(|e| bad_request(&e))?;
+    let all = mcpcfg::find(Path::new(dir)).map_err(|e| bad_request(&e))?;
     app.k.mcp_apply(mcpcfg::resolve_each(&all)).await;
     Ok(())
 }
@@ -143,8 +143,8 @@ fn creds() -> Result<std::path::PathBuf, ProtocolError> {
 }
 
 pub(super) fn get(name: &str, dir: &str) -> Result<McpConfig, ProtocolError> {
-    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
-    let all = mcpcfg::find(cwd, &trusted).map_err(|e| bad_request(&e))?;
+    let cwd = Path::new(dir);
+    let all = mcpcfg::find(cwd).map_err(|e| bad_request(&e))?;
     let f = mcpcfg::select(&all, name)
         .map_err(|e| bad_request(&e))?
         .ok_or_else(|| not_found(&format!("no mcp server named {name}")))?;
@@ -163,12 +163,12 @@ pub(super) async fn set(
         Some("project") => Some(Layer::Project),
         Some(l) => return Err(bad_request(&format!("layer is global or project, not {l}"))),
     };
-    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
-    let all = mcpcfg::find(cwd, &trusted).map_err(|e| bad_request(&e))?;
+    let cwd = Path::new(dir);
+    let all = mcpcfg::find(cwd).map_err(|e| bad_request(&e))?;
     let cur = mcpcfg::select(&all, name).map_err(|e| bad_request(&e))?;
     let d = to_draft(name, incoming, cur)?;
-    let file = mcpcfg::add(cwd, &trusted, &creds()?, &d, layer, incoming.replace)
-        .map_err(|e| bad_request(&e))?;
+    let file =
+        mcpcfg::add(cwd, &creds()?, &d, layer, incoming.replace).map_err(|e| bad_request(&e))?;
     reload(app, dir).await?;
     Ok(McpSaved {
         name: name.to_owned(),
@@ -177,16 +177,16 @@ pub(super) async fn set(
 }
 
 pub(super) async fn remove(app: &App, name: &str, dir: &str) -> Result<(), ProtocolError> {
-    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
-    mcpcfg::remove(cwd, &trusted, &creds()?, name)
+    let cwd = Path::new(dir);
+    mcpcfg::remove(cwd, &creds()?, name)
         .map_err(|e| bad_request(&e))?
         .ok_or_else(|| not_found(&format!("no mcp server named {name}")))?;
     reload(app, dir).await
 }
 
 pub(super) fn candidates(dir: &str) -> Result<Vec<McpCandidate>, ProtocolError> {
-    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
-    let have: Vec<String> = mcpcfg::find(cwd, &trusted)
+    let cwd = Path::new(dir);
+    let have: Vec<String> = mcpcfg::find(cwd)
         .map_err(|e| bad_request(&e))?
         .into_iter()
         .map(|f| f.name)
@@ -211,8 +211,8 @@ pub(super) async fn import(
     if ids.is_empty() {
         return Err(bad_request("ids names at least one candidate"));
     }
-    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
-    let done = mcpimport::import(cwd, &trusted, &creds()?, ids).map_err(|e| bad_request(&e))?;
+    let cwd = Path::new(dir);
+    let done = mcpimport::import(cwd, &creds()?, ids).map_err(|e| bad_request(&e))?;
     reload(app, dir).await?;
     Ok(done
         .into_iter()

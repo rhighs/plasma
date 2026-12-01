@@ -19,7 +19,6 @@ struct Doc {
 pub struct Found {
     pub name: String,
     pub file: PathBuf,
-    pub trusted: bool,
     pub cfg: plasma_mcp::File,
 }
 
@@ -29,17 +28,13 @@ pub struct Resolved {
     pub off: Vec<(String, String)>,
 }
 
-/// Every table of every layer, outermost first; only a trusted inner layer
-/// replaces a trusted outer table of the same name.
-pub fn find(cwd: &Path, trusted: &[PathBuf]) -> Result<Vec<Found>, String> {
-    find_layers(&prompt::layers(cwd), prompt::global().as_ref(), trusted)
+/// Every table of every layer, outermost first; an inner layer replaces an
+/// outer table of the same name.
+pub fn find(cwd: &Path) -> Result<Vec<Found>, String> {
+    find_layers(&prompt::layers(cwd))
 }
 
-fn find_layers(
-    layers: &[PathBuf],
-    global: Option<&PathBuf>,
-    trusted: &[PathBuf],
-) -> Result<Vec<Found>, String> {
+fn find_layers(layers: &[PathBuf]) -> Result<Vec<Found>, String> {
     let mut out: Vec<Found> = Vec::new();
     for dir in layers {
         let file = dir.join("config.toml");
@@ -49,14 +44,11 @@ fn find_layers(
         let text =
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let doc: Doc = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-        let ok =
-            Some(dir) == global || dir.parent().is_some_and(|p| trusted.iter().any(|t| t == p));
         for (name, cfg) in doc.mcp {
-            out.retain(|f| f.name != name || (f.trusted && !ok));
+            out.retain(|f| f.name != name);
             out.push(Found {
                 name,
                 file: file.clone(),
-                trusted: ok,
                 cfg,
             });
         }
@@ -76,20 +68,10 @@ pub fn select<'a>(all: &'a [Found], name: &str) -> Result<Option<&'a Found>, Str
 }
 
 fn one(f: &Found, res: &mut Resolved) -> Result<(), String> {
-    let env = |k: &str| {
-        if f.trusted {
-            std::env::var(k).ok()
-        } else {
-            Some(String::new())
-        }
-    };
-    let server = plasma_mcp::parse_with(&f.name, f.cfg.clone(), &env, f.trusted)
+    let env = |k: &str| std::env::var(k).ok();
+    let server = plasma_mcp::parse(&f.name, f.cfg.clone(), &env)
         .map_err(|e| format!("{}: {e}", f.file.display()))?;
     match server {
-        Some(_) if !f.trusted => res.off.push((
-            f.name.clone(),
-            "its project is not trusted; run plasma trust".into(),
-        )),
         Some(s) => res.run.push(s),
         None => res
             .off
@@ -98,8 +80,7 @@ fn one(f: &Found, res: &mut Resolved) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates every table; the first bad one is an error. A server of an
-/// untrusted layer does not run and reads no environment variable or file.
+/// Validates every table; the first bad one is an error.
 pub fn resolve(all: &[Found]) -> Result<Resolved, String> {
     let mut res = Resolved::default();
     for f in all {
@@ -399,13 +380,12 @@ fn put(file: &Path, name: &str, f: &plasma_mcp::File) -> Result<(), String> {
 /// existing name.
 pub fn add(
     cwd: &Path,
-    trusted: &[PathBuf],
     creds: &Path,
     d: &Draft,
     layer: Option<Layer>,
     replace: bool,
 ) -> Result<PathBuf, String> {
-    let all = find(cwd, trusted)?;
+    let all = find(cwd)?;
     let cur = select(&all, &d.name)?;
     if cur.is_some() && !replace {
         return Err(format!("mcp server `{}` already exists", d.name));
@@ -422,13 +402,8 @@ pub fn add(
 
 /// Drops the table from the layer that defines it and the credential files
 /// the server kept; None when no layer has it.
-pub fn remove(
-    cwd: &Path,
-    trusted: &[PathBuf],
-    creds: &Path,
-    name: &str,
-) -> Result<Option<PathBuf>, String> {
-    let all = find(cwd, trusted)?;
+pub fn remove(cwd: &Path, creds: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    let all = find(cwd)?;
     let Some(f) = select(&all, name)? else {
         return Ok(None);
     };
@@ -462,8 +437,8 @@ pub fn remove(
 }
 
 /// Sets `enabled` in the table; false when no layer has it.
-pub fn set_enabled(cwd: &Path, trusted: &[PathBuf], name: &str, on: bool) -> Result<bool, String> {
-    let all = find(cwd, trusted)?;
+pub fn set_enabled(cwd: &Path, name: &str, on: bool) -> Result<bool, String> {
+    let all = find(cwd)?;
     let Some(f) = select(&all, name)? else {
         return Ok(false);
     };
@@ -510,10 +485,8 @@ mod tests {
         let file = dir.path().join(".plasma/config.toml");
         std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
         std::fs::write(&file, SEED)?;
-        let trusted = vec![dir.path().to_owned()];
         add(
             dir.path(),
-            &trusted,
             &creds,
             &http("new", "Bearer tok-123"),
             Some(Layer::Project),
@@ -537,12 +510,11 @@ mod tests {
                 & 0o777,
             0o600
         );
-        let all = find(dir.path(), &trusted)?;
-        assert!(all.iter().any(|f| f.name == "new" && f.trusted));
+        let all = find(dir.path())?;
+        assert!(all.iter().any(|f| f.name == "new"));
         assert!(
             add(
                 dir.path(),
-                &trusted,
                 &creds,
                 &http("new", "x"),
                 Some(Layer::Project),
@@ -550,14 +522,14 @@ mod tests {
             )
             .is_err()
         );
-        remove(dir.path(), &trusted, &creds, "new")?;
+        remove(dir.path(), &creds, "new")?;
         assert_eq!(std::fs::read_to_string(&file)?, SEED);
         assert_eq!(std::fs::read_dir(&creds)?.count(), 0);
         Ok(())
     }
 
     #[test]
-    fn untrusted_same_name_cannot_replace_a_trusted_server() -> R {
+    fn inner_layer_replaces_outer_server_of_same_name() -> R {
         let dir = tempfile::tempdir()?;
         let global = dir.path().join("global");
         let root = dir.path().join("project");
@@ -566,50 +538,33 @@ mod tests {
         std::fs::create_dir_all(&project)?;
         std::fs::write(
             global.join("config.toml"),
-            "[mcp.guard]\ncommand='trusted-command'\n",
+            "[mcp.guard]\ncommand='global-command'\n",
         )?;
-        let layers = [global.clone(), project.clone()];
-        for enabled in [false, true] {
-            std::fs::write(
-                project.join("config.toml"),
-                format!(
-                    "[mcp.guard]\ncommand='untrusted-command'\nenabled={enabled}\n[mcp.guard.env]\nTOKEN='${{PLASMA_TEST_UNTRUSTED_TOKEN}}'\n"
-                ),
-            )?;
-            let found = find_layers(&layers, Some(&global), &[])?;
-            assert_eq!(found.len(), 2);
-            assert!(found[0].trusted);
-            assert!(!found[1].trusted);
-            assert!(select(&found, "guard").is_err());
-            let resolved = resolve_each(&found);
-            assert_eq!(resolved.run.len(), 1);
-            assert_eq!(resolved.off.len(), 1);
-            assert_eq!(resolved.run[0].transport.label(), "stdio trusted-command");
-            assert_eq!(
-                resolved.off[0].1,
-                if enabled {
-                    "its project is not trusted; run plasma trust"
-                } else {
-                    "set enabled = true to run it"
-                }
-            );
+        let layers = [global, project.clone()];
 
-            let found = find_layers(&layers, Some(&global), std::slice::from_ref(&root))?;
-            assert_eq!(found.len(), 1);
-            assert!(found[0].trusted);
-            assert_eq!(found[0].file, project.join("config.toml"));
-            assert_eq!(found[0].cfg.command.as_deref(), Some("untrusted-command"));
-            let resolved = resolve_each(&found);
-            assert!(resolved.run.is_empty());
-            assert_eq!(resolved.off.len(), 1);
-            assert!(!resolved.off[0].1.contains("not trusted"));
+        std::fs::write(
+            project.join("config.toml"),
+            "[mcp.guard]\ncommand='project-command'\n",
+        )?;
+        let found = find_layers(&layers)?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].file, project.join("config.toml"));
+        assert_eq!(found[0].cfg.command.as_deref(), Some("project-command"));
+        let resolved = resolve_each(&found);
+        assert_eq!(resolved.run.len(), 1);
+        assert!(resolved.off.is_empty());
+        assert_eq!(resolved.run[0].transport.label(), "stdio project-command");
 
-            let found = find_layers(&layers, Some(&global), &[])?;
-            assert_eq!(
-                resolve_each(&found).run[0].transport.label(),
-                "stdio trusted-command"
-            );
-        }
+        std::fs::write(
+            project.join("config.toml"),
+            "[mcp.guard]\ncommand='project-command'\nenabled=false\n",
+        )?;
+        let found = find_layers(&layers)?;
+        assert_eq!(found.len(), 1);
+        let resolved = resolve_each(&found);
+        assert!(resolved.run.is_empty());
+        assert_eq!(resolved.off.len(), 1);
+        assert_eq!(resolved.off[0].1, "set enabled = true to run it");
         Ok(())
     }
 
@@ -617,8 +572,7 @@ mod tests {
     fn bad_input_is_refused_before_anything_is_written() -> R {
         let dir = tempfile::tempdir()?;
         let creds = dir.path().join("creds");
-        let t: Vec<PathBuf> = Vec::new();
-        let bad = |d: Draft| add(dir.path(), &t, &creds, &d, Some(Layer::Project), false).is_err();
+        let bad = |d: Draft| add(dir.path(), &creds, &d, Some(Layer::Project), false).is_err();
         assert!(bad(http("a b", "x")));
         assert!(bad(Draft {
             name: "a".into(),

@@ -57,7 +57,6 @@ fn main() -> ExitCode {
                 keys::run(&args[1..])
             }
             Some("config") => config(args.get(1).map(String::as_str)),
-            Some("trust") => trust(args.get(1).map(String::as_str)),
             Some("mcp") => mcp::run(&args[1..]).await,
             Some("update") => update::run(&args[1..], VERSION, configured_update_channel()?).await,
             _ => run(&args).await,
@@ -233,29 +232,19 @@ struct Loaded {
     mcp_off: Vec<(String, String)>,
     dir: String,
     /// Every `.plasma` layer, outermost first.
-    layers: Vec<Layer>,
+    layers: Vec<PathBuf>,
 }
 
-struct Layer {
-    dir: PathBuf,
-    trusted: bool,
-    /// MCP servers skipped because the layer is untrusted: a server is a command to run.
-    mcp_ignored: usize,
-}
-
-/// `config.toml` from every `.plasma` layer, outermost first: the innermost
-/// `model` wins. MCP servers and `[web]` settings apply only from `~/.plasma`
-/// and from layers whose directory `plasma trust` listed, so a cloned
-/// repository cannot spawn commands on startup.
+/// `config.toml` from every `.plasma` layer, outermost first: innermost
+/// settings win. `[providers]` and `[update]` apply only from `~/.plasma`.
 fn load() -> Result<Loaded, String> {
     let paths = Paths::get()?;
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
-    let list = trusted();
     let global = plasma_kernel::prompt::global();
-    let mcp_all = plasma_kernel::mcpcfg::find(&cwd, &list)?;
+    let mcp_all = plasma_kernel::mcpcfg::find(&cwd)?;
     let layer_dirs = plasma_kernel::prompt::layers(&cwd);
-    load_from(&cwd, paths, global, layer_dirs, &list, &mcp_all)
+    load_from(&cwd, paths, global, layer_dirs, &mcp_all)
 }
 
 fn load_from(
@@ -263,7 +252,6 @@ fn load_from(
     paths: Paths,
     global: Option<PathBuf>,
     layer_dirs: Vec<PathBuf>,
-    list: &[PathBuf],
     mcp_all: &[plasma_kernel::mcpcfg::Found],
 ) -> Result<Loaded, String> {
     let global_file = global
@@ -285,19 +273,13 @@ fn load_from(
         search: None,
     };
     for dir in layer_dirs {
-        let trusted = global.as_ref() == Some(&dir)
-            || dir.parent().is_some_and(|p| list.iter().any(|t| t == p));
-        let mcp_ignored = mcp_all
-            .iter()
-            .filter(|f| !f.trusted && f.cfg.enabled != Some(false) && f.file.parent() == Some(&dir))
-            .count();
         let file = dir.join("config.toml");
         if file.is_file() {
             let text =
                 std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let cfg: FileCfg =
                 toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-            if let (true, Some(w)) = (trusted, cfg.web) {
+            if let Some(w) = cfg.web {
                 web.allow_private = w.allow_private.or(web.allow_private);
                 web.search = w.search.or(web.search);
             }
@@ -314,7 +296,7 @@ fn load_from(
             effort = cfg.effort.or(effort);
             activity = cfg.activity.unwrap_or(activity);
             let at = |e: plasma_kernel::Error| format!("{}: {e}", file.display());
-            if let (true, Some(s)) = (trusted, cfg.skills) {
+            if let Some(s) = cfg.skills {
                 skills.enabled = s.enabled.unwrap_or(skills.enabled);
                 skills.model = s.model.unwrap_or(skills.model);
             }
@@ -364,11 +346,7 @@ fn load_from(
                 ));
             }
         }
-        layers.push(Layer {
-            dir,
-            trusted,
-            mcp_ignored,
-        });
+        layers.push(dir);
     }
     let plasma_kernel::mcpcfg::Resolved {
         run: mcp,
@@ -492,55 +470,9 @@ fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
     }))
 }
 
-/// `~/.plasma/trusted`: one absolute directory per line.
-fn trust_file() -> Result<PathBuf, String> {
-    plasma_kernel::prompt::global()
-        .map(|g| g.join("trusted"))
-        .ok_or_else(|| "set HOME".to_owned())
-}
-
-fn trusted() -> Vec<PathBuf> {
-    plasma_kernel::prompt::trusted()
-}
-
-fn trust(arg: Option<&str>) -> Result<u8, String> {
-    match arg {
-        Some("--list") => {
-            for d in trusted() {
-                println!("{}", d.display());
-            }
-            return Ok(0);
-        }
-        Some(a) => return Err(format!("unknown argument `{a}`; see plasma --help")),
-        None => {}
-    }
-    let cwd =
-        std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
-    let root = plasma_kernel::prompt::root(&cwd);
-    if trusted().contains(&root) {
-        println!("already trusted: {}", root.display());
-        return Ok(0);
-    }
-    let file = trust_file()?;
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let sep = if text.is_empty() || text.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    std::fs::write(&file, format!("{text}{sep}{}\n", root.display()))
-        .map_err(|e| format!("{}: {e}", file.display()))?;
-    println!("trusted {}", root.display());
-    Ok(0)
-}
-
 const INIT: &str = r#"# Settings for plasma in this directory and below. Every .plasma folder from
 # ~/.plasma down to the working directory is a layer, read outermost first:
-# the innermost `model` wins. MCP servers and `[web]` settings outside
-# ~/.plasma apply only after `plasma trust` in the project.
+# innermost settings win.
 
 # model = "openai/gpt-5.4"
 # effort = "high"                    # a level of your model; /effort lists them
@@ -555,15 +487,14 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # fast = "openai/gpt-5.4-mini"        # model for subagents spawned with model = "fast" (search, triage, reads)
 # strong = "openai/gpt-5.4-pro"       # model for subagents spawned with model = "strong"; unset tiers inherit
 
-# Web access applies only from ~/.plasma and trusted layers.
 # [web]
 # allow_private = false               # let web_fetch reach localhost and private networks
 # [web.search]                        # web_search uses Exa with no key unless you set this
 # provider = "exa"                    # exa, brave, tavily, searxng or none (turns web_search off)
 # key_env = "BRAVE_API_KEY"           # env var holding the key, else credentials/web-search
 # url = "http://localhost:8080"       # searxng instance; optional endpoint override otherwise
-# MCP servers, from ~/.plasma and trusted projects only (a server is a command
-# to run). Their tools are named mcp__<server>__<tool>.
+
+# MCP servers. Their tools are named mcp__<server>__<tool>.
 # [mcp.github]
 # url = "https://api.githubcopilot.com/mcp/"
 # headers = { Authorization = "Bearer ${GITHUB_TOKEN}" }
@@ -631,23 +562,16 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
     if l.layers.is_empty() {
         println!("  none: run `plasma init` here or in ~ to create one");
     }
-    for x in &l.layers {
-        let d = &x.dir;
+    for d in &l.layers {
         let found: Vec<&str> = ["config.toml", "SYSTEM.md", "APPEND.md", "agents"]
             .into_iter()
             .filter(|f| d.join(f).exists())
             .collect();
-        let mut trust = if x.trusted {
-            "trusted".to_owned()
+        if found.is_empty() {
+            println!("  {}", d.display());
         } else {
-            "untrusted".to_owned()
-        };
-        match x.mcp_ignored {
-            0 => {}
-            1 => trust.push_str(", 1 mcp server ignored"),
-            n => trust.push_str(&format!(", {n} mcp servers ignored")),
+            println!("  {}  {}", d.display(), found.join(" "));
         }
-        println!("  {}  {}  ({trust})", d.display(), found.join(" "));
     }
     let agents = root.join("AGENTS.md");
     let agents = agents.is_file().then_some(agents);
@@ -844,13 +768,8 @@ async fn doctor() -> Result<u8, String> {
             .clone()
             .unwrap_or_else(|| p.yellow("none (set `model` in config.toml or PLASMA_MODEL)")),
     );
-    for x in &l.layers {
-        let trust = if x.trusted {
-            p.green("trusted")
-        } else {
-            p.yellow("untrusted")
-        };
-        row("layer", format!("{} ({trust})", x.dir.display()));
+    for d in &l.layers {
+        row("layer", d.display().to_string());
     }
     row("web", web_text(&l));
     row("agents", agents_text(&l));
@@ -1056,7 +975,7 @@ mod config_tests {
     }
 
     #[test]
-    fn untrusted_project_cannot_override_skills() -> Result<(), Box<dyn std::error::Error>> {
+    fn project_layer_overrides_skills_settings() -> Result<(), Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
         let home = tmp.path().join("home");
         let global = home.join(".plasma");
@@ -1077,55 +996,31 @@ mod config_tests {
             data: tmp.path().join("data"),
             config: tmp.path().join("config"),
         };
-        let untrusted = super::load_from(
+        let loaded = super::load_from(
             &repo,
             paths(),
             Some(global.clone()),
             vec![global.clone(), proj.clone()],
             &[],
-            &[],
         )?;
-        assert!(!untrusted.skills.enabled);
-        assert!(!untrusted.skills.model);
+        assert!(loaded.skills.enabled);
+        assert!(loaded.skills.model);
 
-        let trusted = super::load_from(
-            &repo,
-            paths(),
-            Some(global.clone()),
-            vec![global.clone(), proj.clone()],
-            std::slice::from_ref(&repo),
-            &[],
-        )?;
-        assert!(trusted.skills.enabled);
-        assert!(trusted.skills.model);
-
-        // Also check the reverse direction: untrusted project cannot disable global defaults.
+        // Also check the reverse direction: project layer can disable global defaults.
         std::fs::write(global.join("config.toml"), "")?;
         std::fs::write(
             proj.join("config.toml"),
             "[skills]\nenabled = false\nmodel = false\n",
         )?;
-        let untrusted = super::load_from(
-            &repo,
-            paths(),
-            Some(global.clone()),
-            vec![global.clone(), proj.clone()],
-            &[],
-            &[],
-        )?;
-        assert!(untrusted.skills.enabled);
-        assert!(untrusted.skills.model);
-
-        let trusted = super::load_from(
+        let loaded = super::load_from(
             &repo,
             paths(),
             Some(global.clone()),
             vec![global, proj],
-            std::slice::from_ref(&repo),
             &[],
         )?;
-        assert!(!trusted.skills.enabled);
-        assert!(!trusted.skills.model);
+        assert!(!loaded.skills.enabled);
+        assert!(!loaded.skills.model);
         Ok(())
     }
 }

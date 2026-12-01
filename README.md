@@ -82,15 +82,14 @@ plasma ask "What does this project do?"
 
 ## Configure a project
 
-Settings layer from `~/.plasma/` down to your working directory. Deny and ask rules always apply; project allow rules and MCP servers require explicit trust.
+Settings layer from `~/.plasma/` down to your working directory. Project `.plasma/config.toml` MCP servers, `[web]` settings, skills, and prompt files apply automatically; `[providers]`, `[tui]`, and `[update]` stay in `~/.plasma/config.toml`.
 
 ```sh
 plasma init
-plasma trust
 plasma config
 ```
 
-Plasma runs tool calls automatically without permission prompts; explicit deny rules and tool safety checks still apply. See [settings](docs/settings.md) for rule patterns, prompt files, skills, providers, and MCP servers.
+Plasma runs tool calls automatically without permission prompts. See [settings](docs/settings.md) for prompt files, skills, providers, and MCP servers.
 
 ## Documentation
 

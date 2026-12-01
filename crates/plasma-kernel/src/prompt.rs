@@ -77,24 +77,6 @@ pub fn global() -> Option<PathBuf> {
     plasma_store::home_dir().map(|h| h.join(".plasma"))
 }
 
-/// Project directories `plasma trust` listed, from `home/.plasma/trusted`.
-pub(crate) fn trusted_in(home: &Path) -> Vec<PathBuf> {
-    std::fs::read_to_string(home.join(".plasma").join("trusted"))
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(PathBuf::from)
-        .collect()
-}
-
-/// Project directories `plasma trust` listed, from `~/.plasma/trusted`.
-pub fn trusted() -> Vec<PathBuf> {
-    plasma_store::home_dir()
-        .map(|h| trusted_in(&h))
-        .unwrap_or_default()
-}
-
 /// Every `.plasma` folder that applies to `cwd`, outermost first: `~/.plasma`,
 /// then each one between the home directory and `cwd`.
 pub fn layers(cwd: &Path) -> Vec<PathBuf> {
@@ -199,7 +181,7 @@ fn agents(
         load(&dir, &scope, &scope);
     }
 
-    // The checkout bounds AGENTS.md discovery, not settings or project trust.
+    // The checkout bounds AGENTS.md discovery, not settings.
     if let (Some(dir), Some(repo)) = (resolved, repo) {
         let chain: Vec<_> = dir
             .ancestors()

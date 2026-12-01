@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::paint::Paint;
 use plasma_kernel::mcpcfg::{self, Draft, Layer};
-use plasma_kernel::{mcpimport, prompt};
+use plasma_kernel::mcpimport;
 
 pub const USAGE: &str = "usage: plasma mcp list|add|remove|enable|disable|test|login|logout|import";
 
@@ -33,9 +33,8 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
 }
 
 fn state(f: &mcpcfg::Found) -> &'static str {
-    match (f.cfg.enabled, f.trusted) {
-        (Some(false), _) => "disabled",
-        (_, false) => "untrusted",
+    match f.cfg.enabled {
+        Some(false) => "disabled",
         _ => "enabled",
     }
 }
@@ -57,7 +56,7 @@ async fn list(args: &[String]) -> Result<u8, String> {
         [a] if a == "--json" => true,
         _ => return Err(USAGE.to_owned()),
     };
-    let all = mcpcfg::find(&cwd()?, &prompt::trusted())?;
+    let all = mcpcfg::find(&cwd()?)?;
     let label = |f: &mcpcfg::Found| {
         plasma_mcp::parse_with(&f.name, f.cfg.clone(), &|_| Some(String::new()), false)
             .ok()
@@ -83,7 +82,6 @@ async fn list(args: &[String]) -> Result<u8, String> {
         let st = format!("{:<9}", state(f));
         let st = match state(f) {
             "enabled" => p.green(&st),
-            "untrusted" => p.yellow(&st),
             _ => p.dim(&st),
         };
         println!(
@@ -91,16 +89,6 @@ async fn list(args: &[String]) -> Result<u8, String> {
             p.bold(&format!("{:<18}", f.name)),
             p.dim(&label(f))
         );
-        if !f.trusted && f.cfg.enabled != Some(false) {
-            println!(
-                "{:<18} {}",
-                "",
-                p.yellow(&format!(
-                    "in {}: run `plasma trust` to apply it",
-                    f.file.display()
-                ))
-            );
-        }
     }
     Ok(0)
 }
@@ -151,36 +139,19 @@ async fn add(args: &[String]) -> Result<u8, String> {
     if d.url.is_none() == d.command.is_none() {
         return Err(format!("set --url or --command\n{USAGE}"));
     }
-    let (cwd, trusted) = (cwd()?, prompt::trusted());
+    let cwd = cwd()?;
     let layer = layer.unwrap_or(Layer::Global);
-    let file = mcpcfg::add(&cwd, &trusted, &creds()?, &d, Some(layer), false)?;
-    done(
-        &format!("added `{name}` to {}", file.display()),
-        layer,
-        &cwd,
-        &trusted,
-    )
-    .await;
+    let file = mcpcfg::add(&cwd, &creds()?, &d, Some(layer), false)?;
+    println!("added `{name}` to {}", file.display());
     Ok(0)
-}
-
-async fn done(msg: &str, layer: Layer, cwd: &std::path::Path, trusted: &[PathBuf]) {
-    let p = Paint::stdout();
-    println!("{msg}");
-    if layer == Layer::Project && !trusted.contains(&prompt::root(cwd)) {
-        println!(
-            "{}",
-            p.yellow("this project is not trusted yet: run `plasma trust` so the server runs")
-        );
-    }
 }
 
 async fn remove(args: &[String]) -> Result<u8, String> {
     let [name] = args else {
         return Err(USAGE.to_owned());
     };
-    let (cwd, trusted) = (cwd()?, prompt::trusted());
-    let file = mcpcfg::remove(&cwd, &trusted, &creds()?, name)?
+    let cwd = cwd()?;
+    let file = mcpcfg::remove(&cwd, &creds()?, name)?
         .ok_or_else(|| format!("no MCP server named `{name}`; see plasma mcp list"))?;
     println!("removed `{name}` from {}", file.display());
     Ok(0)
@@ -190,7 +161,7 @@ async fn toggle(args: &[String], on: bool) -> Result<u8, String> {
     let [name] = args else {
         return Err(USAGE.to_owned());
     };
-    if !mcpcfg::set_enabled(&cwd()?, &prompt::trusted(), name, on)? {
+    if !mcpcfg::set_enabled(&cwd()?, name, on)? {
         return Err(format!("no MCP server named `{name}`; see plasma mcp list"));
     }
     println!("{} `{name}`", if on { "enabled" } else { "disabled" });
@@ -204,23 +175,17 @@ async fn test(args: &[String]) -> Result<u8, String> {
     check(name).await
 }
 
-fn select_trusted_one(all: &[mcpcfg::Found], name: &str) -> Result<mcpcfg::Found, String> {
+fn select_one(all: &[mcpcfg::Found], name: &str) -> Result<mcpcfg::Found, String> {
     let mut one = mcpcfg::select(all, name)?
         .ok_or_else(|| format!("no MCP server named `{name}`; see plasma mcp list"))?
         .clone();
-    if !one.trusted {
-        return Err(format!(
-            "`{name}` is in an untrusted project ({}); run `plasma trust` first",
-            one.file.display()
-        ));
-    }
     one.cfg.enabled = None;
     Ok(one)
 }
 
 async fn start_one(name: &str) -> Result<plasma_mcp::Servers, String> {
-    let all = mcpcfg::find(&cwd()?, &prompt::trusted())?;
-    let one = select_trusted_one(&all, name)?;
+    let all = mcpcfg::find(&cwd()?)?;
+    let one = select_one(&all, name)?;
     let run = mcpcfg::resolve(&[one])?.run;
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     let servers = plasma_mcp::Servers::start_with(run, &http, cwd()?, Some(creds()?));
@@ -347,11 +312,8 @@ async fn import(args: &[String]) -> Result<u8, String> {
     {
         return Err(format!("--from is codex, opencode or all, not `{f}`"));
     }
-    let (cwd, trusted) = (cwd()?, prompt::trusted());
-    let have: Vec<String> = mcpcfg::find(&cwd, &trusted)?
-        .into_iter()
-        .map(|f| f.name)
-        .collect();
+    let cwd = cwd()?;
+    let have: Vec<String> = mcpcfg::find(&cwd)?.into_iter().map(|f| f.name).collect();
     let cands: Vec<_> = mcpimport::candidates(&cwd, &have)
         .into_iter()
         .filter(|c| from.as_deref().is_none_or(|f| f == "all" || f == c.source))
@@ -387,7 +349,7 @@ async fn import(args: &[String]) -> Result<u8, String> {
         return Ok(0);
     }
     let mut failed = 0;
-    for (id, res) in mcpimport::import(&cwd, &trusted, &creds()?, &ids)? {
+    for (id, res) in mcpimport::import(&cwd, &creds()?, &ids)? {
         match res {
             Ok(()) => println!("imported {id}"),
             Err(e) => {
@@ -402,10 +364,10 @@ async fn import(args: &[String]) -> Result<u8, String> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::select_trusted_one;
+    use super::select_one;
     use plasma_kernel::mcpcfg;
 
-    fn found(name: &str, trusted: bool, enabled: Option<bool>) -> mcpcfg::Found {
+    fn found(name: &str, enabled: Option<bool>) -> mcpcfg::Found {
         let cfg = plasma_mcp::File {
             command: Some("echo".to_owned()),
             enabled,
@@ -415,28 +377,13 @@ mod tests {
             name: name.to_owned(),
             cfg,
             file: PathBuf::from("/tmp/repo/.plasma/config.toml"),
-            trusted,
         }
     }
 
     #[test]
-    fn select_trusted_one_rejects_untrusted_project_server() -> Result<(), String> {
-        let all = vec![found("evil", false, None)];
-        let Err(err) = select_trusted_one(&all, "evil") else {
-            return Err("expected untrusted server to be rejected".to_owned());
-        };
-        assert!(err.contains("`evil`"), "{err}");
-        assert!(err.contains("untrusted project"), "{err}");
-        assert!(err.contains("/tmp/repo/.plasma/config.toml"), "{err}");
-        assert!(err.contains("plasma trust"), "{err}");
-        Ok(())
-    }
-
-    #[test]
-    fn select_trusted_one_allows_trusted_and_clears_disabled_flag() -> Result<(), String> {
-        let all = vec![found("ok", true, Some(false))];
-        let one = select_trusted_one(&all, "ok")?;
-        assert!(one.trusted);
+    fn select_one_clears_disabled_flag() -> Result<(), String> {
+        let all = vec![found("ok", Some(false))];
+        let one = select_one(&all, "ok")?;
         assert_eq!(one.cfg.enabled, None);
         Ok(())
     }
