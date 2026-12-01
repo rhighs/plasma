@@ -148,6 +148,23 @@ impl SessionTracker {
                 );
                 true
             }
+            "task.notified" => {
+                if let Some(list) = ev.data.get("tasks").and_then(Value::as_array) {
+                    for t in list {
+                        if let (Some(id), Some(attempt)) = (
+                            t.get("id").and_then(Value::as_str),
+                            t.get("attempt")
+                                .and_then(Value::as_u64)
+                                .and_then(|n| u32::try_from(n).ok()),
+                        ) {
+                            self.notified_tasks.insert((id.to_owned(), attempt));
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             "turn.started" => {
                 self.last_turn_restarted = false;
                 true

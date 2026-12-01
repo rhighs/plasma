@@ -1071,7 +1071,7 @@ impl Kernel {
     ) -> Result<Admission> {
         let s = self.session(sid)?;
         let event_id = format!("prompt:{sid}:{request_id}");
-        if self.read(|r| Ok(r.has(&event_id)?))? {
+        if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
             return Ok(Admission::Duplicate);
         }
         self.model_for(&s).await?;
