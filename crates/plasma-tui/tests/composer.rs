@@ -658,3 +658,51 @@ fn home_placeholder_sanitises_unclean_directory() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn composer_sanitises_completions_and_expands_tabs_with_cursor_on_first_space() -> Test {
+    use plasma_tui::sanitise::is_clean;
+    use ratatui::style::Modifier;
+
+    // Accepting a completion containing ANSI escapes, bidi override, and control chars strips them.
+    let mut state = ready();
+    let mut command = fixture::command("deploy\x1b[31m\u{202e}\x07now");
+    command.description = Some("safe".into());
+    update(&mut state, Msg::CommandsLoaded(vec![command]));
+    state.composer.set_draft("/dep");
+    let popup = composer::popup(&state, 0).ok_or("missing slash popup")?;
+    assert!(composer::accept(&mut state, &popup));
+    let draft = state.composer.draft();
+    assert!(
+        is_clean(draft),
+        "accepted completion leaked controls: {draft:?}"
+    );
+    assert_eq!(draft, "/deploynow");
+
+    // `prompt_lines` sanitises control/bidi/escape bytes and expands `\t` to spaces, highlighting only the first space under cursor.
+    let mut state = ready();
+    state.composer.set_draft("a\tb\x1b\u{202e}\x07c");
+    // Move cursor onto the `\t` at char index 1.
+    state.composer.editor_mut().move_home();
+    state.composer.editor_mut().move_right();
+    let lines = composer::prompt_lines(&state, 40, theme());
+    let rendered = line_text(&lines[0]);
+    assert!(is_clean(&rendered), "prompt leaked controls: {rendered:?}");
+    assert!(!rendered.contains('\t'), "raw tab leaked: {rendered:?}");
+    assert!(
+        rendered.contains("a   bc"),
+        "expected 4-col tab stop with control/bidi/esc stripped: {rendered:?}"
+    );
+    let cursor_spans: Vec<_> = lines[0]
+        .spans
+        .iter()
+        .filter(|span| span.style.add_modifier.contains(Modifier::REVERSED))
+        .collect();
+    assert_eq!(
+        cursor_spans.len(),
+        1,
+        "only first space of tab should carry cursor: {cursor_spans:?}"
+    );
+    assert_eq!(cursor_spans[0].content.as_ref(), " ");
+    Ok(())
+}

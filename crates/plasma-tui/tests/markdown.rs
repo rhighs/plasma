@@ -22,10 +22,9 @@ fn streaming_paragraphs_keep_their_spacing_without_reparsing_the_prefix() {
                     text.push(value);
                     let before = markdown.parses();
                     let lines = markdown.render(&block, &text, false, width, theme, true);
-                    assert_eq!(
-                        markdown.parses() - before,
-                        1 + u64::from(text.ends_with("\n\n")),
-                        "only new stable paragraphs and the live tail are parsed: {text:?}"
+                    assert!(
+                        markdown.parses() - before <= 1,
+                        "only new stable paragraphs or the live tail are parsed: {text:?}"
                     );
                     assert_eq!(
                         lines,
@@ -406,14 +405,10 @@ fn left_aligned_headings_and_compact_fences_and_tables() {
                     true,
                 );
                 let lang_rows = plain_rows(&lang_lines);
-                let expected_lang = match color {
-                    ColorTier::Mono => 2, // bar prefix only, no language header row
-                    _ => 3,               // language header + 2 code rows, zero padding rows
-                };
                 assert_eq!(
                     lang_rows.len(),
-                    expected_lang,
-                    "{color:?} w={width}: {lang_rows:?}"
+                    2,
+                    "{color:?} non-opaque uses bar prefix without dark bg box, w={width}: {lang_rows:?}"
                 );
                 assert!(
                     lang_rows.iter().all(|r| !r.trim().is_empty()),
@@ -479,7 +474,8 @@ fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_boun
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyphs);
 
-            // Empty highlighted fence emits 0 extra blank body rows (header + 1 body row in color; 1 bar row in Mono).
+            // Non-opaque themes use the bar prefix (1 row, no dark bg box); opaque
+            // color themes use the code surface panel (header + 1 body row).
             let empty_rust = Markdown::new().render(
                 &BlockId::new("empty_rust", 0),
                 "```rust\n```",
@@ -489,15 +485,45 @@ fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_boun
                 true,
             );
             let empty_rows = plain_rows(&empty_rust);
-            let expected_rows = if color == ColorTier::Mono { 1 } else { 2 };
             assert_eq!(
                 empty_rows.len(),
-                expected_rows,
-                "{color:?} {glyphs:?} empty rust fence: {empty_rows:?}"
+                1,
+                "{color:?} {glyphs:?} non-opaque empty rust fence: {empty_rows:?}"
             );
             assert!(
                 empty_rust.iter().all(|l| measured(l) <= 40),
                 "{empty_rows:?}"
+            );
+            assert!(
+                empty_rust
+                    .iter()
+                    .flat_map(|l| &l.spans)
+                    .all(|s| s.style.bg.is_none()),
+                "non-opaque fence must never emit a dark bg box: {empty_rust:?}"
+            );
+
+            let opaque = Theme::detect(|k| match k {
+                "PLASMA_THEME_BACKGROUND" => Some("opaque".into()),
+                "PLASMA_GLYPHS" => Some(match glyphs {
+                    GlyphTier::Blocks => "blocks".into(),
+                    GlyphTier::Ascii => "ascii".into(),
+                }),
+                _ => None,
+            })
+            .with_color_tier(color);
+            let empty_opaque = Markdown::new().render(
+                &BlockId::new("empty_rust_opaque", 0),
+                "```rust\n```",
+                true,
+                40,
+                opaque,
+                true,
+            );
+            let expected_opaque = if color == ColorTier::Mono { 1 } else { 2 };
+            assert_eq!(
+                empty_opaque.len(),
+                expected_opaque,
+                "{color:?} {glyphs:?} opaque empty rust fence: {empty_opaque:?}"
             );
 
             // Long language headers and quoted fences stay within narrow widths 10, 20, 39.

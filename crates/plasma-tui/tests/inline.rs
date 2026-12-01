@@ -58,9 +58,12 @@ fn setup_turns_capabilities_on_and_restore_turns_them_off() {
 
     let full = legacy.with_fullscreen(true);
     assert!(full.startup().starts_with(terminal::ALT_SCREEN_ON));
-    assert!(full.startup().contains(terminal::MOUSE_ON));
+    assert!(
+        !full.startup().contains("?1000h"),
+        "fullscreen startup leaves the mouse to the terminal"
+    );
     assert!(full.restore().ends_with(terminal::ALT_SCREEN_OFF));
-    assert!(full.restore().contains(terminal::MOUSE_OFF));
+    assert!(!full.restore().contains("?1000l"));
 
     let clear = terminal::CLEAR_ALL;
     assert!(clear.find("\x1b[2J") < clear.find("\x1b[3J"));
@@ -748,8 +751,13 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 );
             }
             assert!(
-                focused_rows[1].starts_with(&format!("{} ", t.bullet())),
-                "w={width} focused marker at col 0: {:?}",
+                focused_rows[0].starts_with("  "),
+                "w={width} unfocused current row drops duplicate arrow: {:?}",
+                focused_rows[0]
+            );
+            assert!(
+                focused_rows[1].starts_with(&format!("{} ", t.arrow())),
+                "w={width} focused marker at col 0 uses single arrow: {:?}",
                 focused_rows[1]
             );
             assert!(
@@ -1018,12 +1026,13 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
         let blocks = state.blocks();
         let mut renderer = Renderer::new(t);
         renderer.set_compact(true);
-        renderer.set_clickable(false);
         let plan = renderer.plan(&blocks, &[], false, 2_500.0, 80);
         let tail = transcript::tail_lines(&plan);
         let tail_text: Vec<String> = tail.iter().map(text).collect();
 
-        // No grouped chevron summary in inline mode, and first 5 quiet calls stack with zero blanks.
+        // Because this run contains a user-typed `shell_*` command, it is NOT
+        // collapsed into a summary row; its calls render directly and user
+        // stdout, diffs, and errors stay visible.
         assert!(
             !tail_text.iter().any(|l| l.contains(t.chevron(false))),
             "{tail_text:#?}"
@@ -1071,7 +1080,6 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
         // Ctrl+O (`set_expand_all(true)`) expands uncommitted inline tail calls.
         let mut open_renderer = Renderer::new(t);
         open_renderer.set_compact(true);
-        open_renderer.set_clickable(false);
         open_renderer.set_expand_all(true);
         let open_plan = open_renderer.plan(&blocks, &[], false, 2_500.0, 80);
         let open_text: Vec<String> = transcript::tail_lines(&open_plan)

@@ -2,15 +2,11 @@
 //! bracketed paste, focus events, a keyboard-protocol probe and a restore that
 //! survives panics and signals.
 //!
-//! Fullscreen owns the alternate screen and reports the mouse so the
-//! transcript can scroll and a click can expand a tool call. Inline leaves the
-//! mouse to native scrollback except while the operator opens retained history.
-//! Reporting covers the whole terminal, not just the bottom viewport.
+//! Neither fullscreen nor inline captures the mouse: terminal selection,
+//! copy/paste and scrollback stay native.
 
 use crate::layout::inline_height;
 use crate::link;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use plasma_tui_core::ScreenMode;
 use ratatui::backend::{Backend, ClearType, CrosstermBackend, WindowSize};
 use ratatui::buffer::Cell;
@@ -22,6 +18,7 @@ use ratatui::crossterm::terminal::{
     disable_raw_mode, enable_raw_mode,
 };
 use ratatui::layout::{Position, Rect, Size};
+use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::io::{self, Write};
@@ -30,15 +27,25 @@ use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 
 /// Terminal queries and key reads share one input parser.
 static TERMINAL_IO: Mutex<()> = Mutex::new(());
+/// Number of callers currently waiting to acquire [`TERMINAL_IO`].
+static IO_WAITERS: AtomicU32 = AtomicU32::new(0);
 
 /// Serialise terminal queries with key reads.
 pub fn lock_io() -> MutexGuard<'static, ()> {
-    match TERMINAL_IO.lock() {
+    IO_WAITERS.fetch_add(1, Ordering::AcqRel);
+    let guard = match TERMINAL_IO.lock() {
         Ok(guard) => guard,
         // A panic while holding the lock does not corrupt the terminal; the
         // panic hook restored it before unwinding.
         Err(poisoned) => poisoned.into_inner(),
-    }
+    };
+    IO_WAITERS.fetch_sub(1, Ordering::AcqRel);
+    guard
+}
+
+/// Whether another thread is waiting for [`TERMINAL_IO`].
+pub(crate) fn io_waiting() -> bool {
+    IO_WAITERS.load(Ordering::Acquire) > 0
 }
 
 /// Bracketed paste is on for the whole session.
@@ -54,12 +61,6 @@ pub const KEYBOARD_OFF: &str = "\x1b[<u";
 /// The alternate screen, entered only in fullscreen mode.
 pub const ALT_SCREEN_ON: &str = "\x1b[?1049h";
 pub const ALT_SCREEN_OFF: &str = "\x1b[?1049l";
-/// Button and drag reporting with SGR coordinates, for the wheel, clicks and
-/// mouse selection in fullscreen mode.
-pub const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h";
-pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
-const HISTORY_MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
-const HISTORY_MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
 pub const CURSOR_ON: &str = "\x1b[?25h";
 pub const CURSOR_OFF: &str = "\x1b[?25l";
 /// Clear the visible screen, home the cursor and then drop the scrollback, so
@@ -69,9 +70,6 @@ pub const CLEAR_ALL: &str = "\x1b[2J\x1b[H\x1b[3J";
 pub const TITLE_PUSH: &str = "\x1b[22;0t";
 /// Restore the window title saved by [`TITLE_PUSH`].
 pub const TITLE_POP: &str = "\x1b[23;0t";
-/// OSC 52 writes the system clipboard through the terminal.
-pub const OSC52_PREFIX: &str = "\x1b]52;c;";
-pub const OSC52_SUFFIX: &str = "\x07";
 
 /// The terminal capabilities this client turns on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,9 +80,8 @@ pub struct Setup {
     /// The client writes the window title, so the previous one is saved on the
     /// title stack at startup and restored on every exit path.
     pub title: bool,
-    /// The alternate screen and fullscreen mouse reporting are on.
+    /// The alternate screen is on.
     pub fullscreen: bool,
-    history_mouse: bool,
 }
 
 impl Setup {
@@ -95,7 +92,6 @@ impl Setup {
             focus_events: true,
             title: false,
             fullscreen: false,
-            history_mouse: false,
         }
     }
 
@@ -107,12 +103,11 @@ impl Setup {
         Self { fullscreen, ..self }
     }
 
-    /// The startup sequence. Only fullscreen mode reports the mouse.
+    /// The startup sequence.
     pub fn startup(&self) -> String {
         let mut sequence = String::new();
         if self.fullscreen {
             sequence.push_str(ALT_SCREEN_ON);
-            sequence.push_str(MOUSE_ON);
         }
         if self.bracketed_paste {
             sequence.push_str(BRACKETED_PASTE_ON);
@@ -146,13 +141,41 @@ impl Setup {
             sequence.push_str(BRACKETED_PASTE_OFF);
         }
         if self.fullscreen {
-            sequence.push_str(MOUSE_OFF);
             sequence.push_str(ALT_SCREEN_OFF);
-        } else if self.history_mouse {
-            sequence.push_str(HISTORY_MOUSE_OFF);
         }
         sequence
     }
+}
+
+/// Whether this session is running over SSH or mosh.
+pub fn is_remote_with(get: &impl Fn(&str) -> Option<String>) -> bool {
+    ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "MOSH_CONNECTION"]
+        .into_iter()
+        .any(|var| get(var).is_some_and(|value| !value.is_empty()))
+}
+
+/// Whether the live process environment is running over SSH or mosh.
+pub fn is_remote() -> bool {
+    is_remote_with(&|name| std::env::var(name).ok())
+}
+
+fn is_dec_vt(term_lower: &str) -> bool {
+    term_lower
+        .strip_prefix("vt")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Whether synchronized output (`CSI ? 2026 h/l`) should be emitted.
+/// Skipped on Linux console, DEC `vt*`, GNU `screen`, and over SSH/mosh.
+pub fn supports_sync_update(get: &impl Fn(&str) -> Option<String>) -> bool {
+    if is_remote_with(get) {
+        return false;
+    }
+    let term = get("TERM").unwrap_or_default();
+    let term_lower = term.trim().to_ascii_lowercase();
+    !(matches!(term_lower.as_str(), "dumb" | "linux" | "vt")
+        || is_dec_vt(&term_lower)
+        || term_lower.starts_with("screen"))
 }
 
 /// Whether the terminal might support the Kitty keyboard enhancement protocol.
@@ -160,6 +183,16 @@ impl Setup {
 /// Skipping terminals known not to implement `CSI ? u` avoids a blocking
 /// terminal round-trip timeout on startup.
 pub fn should_probe_keyboard(get: &impl Fn(&str) -> Option<String>) -> bool {
+    should_probe_keyboard_with(get, || "", false)
+}
+
+/// Like [`should_probe_keyboard`], taking tmux's client features and whether
+/// `kitty_keyboard = true` was explicitly configured.
+pub fn should_probe_keyboard_with(
+    get: &impl Fn(&str) -> Option<String>,
+    tmux_features: impl FnOnce() -> &'static str,
+    explicit: bool,
+) -> bool {
     let term_program = get("TERM_PROGRAM").unwrap_or_default();
     let term_program = term_program.trim();
     if term_program.eq_ignore_ascii_case("Apple_Terminal") {
@@ -167,11 +200,23 @@ pub fn should_probe_keyboard(get: &impl Fn(&str) -> Option<String>) -> bool {
     }
     let term = get("TERM").unwrap_or_default();
     let term_lower = term.trim().to_ascii_lowercase();
-    let dec = term_lower
-        .strip_prefix("vt")
-        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
-    if matches!(term_lower.as_str(), "dumb" | "linux") || dec {
+    if matches!(term_lower.as_str(), "dumb" | "linux") || is_dec_vt(&term_lower) {
         return false;
+    }
+    let in_tmux = get("TMUX").is_some_and(|v| !v.is_empty())
+        || term_lower.starts_with("tmux")
+        || term_program.eq_ignore_ascii_case("tmux");
+    if in_tmux {
+        return tmux_features().split(',').any(|have| have == "extkeys");
+    }
+    if is_remote_with(get) {
+        if explicit {
+            return true;
+        }
+        return matches!(
+            term_lower.as_str(),
+            "xterm-kitty" | "xterm-ghostty" | "wezterm" | "foot" | "foot-extra" | "rio" | "contour"
+        );
     }
     if term_lower.starts_with("screen") {
         let term_program_lower = term_program.to_ascii_lowercase();
@@ -188,7 +233,11 @@ pub fn should_probe_keyboard(get: &impl Fn(&str) -> Option<String>) -> bool {
 /// Probe the keyboard protocol once, before the input thread starts. The probe
 /// enables raw mode itself when it is not already on.
 pub fn probe_keyboard() -> bool {
-    if !should_probe_keyboard(&|name| std::env::var(name).ok()) {
+    probe_keyboard_with(false)
+}
+
+fn probe_keyboard_with(explicit: bool) -> bool {
+    if !should_probe_keyboard_with(&|name| std::env::var(name).ok(), tmux_features, explicit) {
         return false;
     }
     ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
@@ -360,64 +409,6 @@ pub fn environment(name: &str) -> Option<String> {
         .or_else(|| tmux_fallback(name, tmux_features))
 }
 
-/// What a clipboard write can honestly claim.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClipboardWrite {
-    /// A host clipboard was written and can be read back.
-    Confirmed,
-    /// Only an OSC 52 sequence was sent; the terminal did not report success.
-    Unconfirmed,
-}
-
-/// The OSC 52 sequence for one string. `c` selects the system clipboard.
-pub fn clipboard_sequence(text: &str) -> String {
-    format!("{OSC52_PREFIX}{}{OSC52_SUFFIX}", STANDARD.encode(text))
-}
-
-/// Send one OSC 52 write. There is no reply to wait for, so a write is always
-/// reported as unconfirmed rather than pretending the clipboard changed.
-pub fn copy_to_clipboard(text: &str) -> io::Result<ClipboardWrite> {
-    // tmux drops an app's OSC 52 under its default `set-clipboard external`.
-    // Its own buffer always takes the text, and `-w` forwards it to the outer
-    // terminal's clipboard when that terminal has tmux's `clipboard` feature.
-    if std::env::var_os("TMUX").is_some()
-        && tmux_load_buffer(text)
-        && tmux_features().split(',').any(|have| have == "clipboard")
-    {
-        return Ok(ClipboardWrite::Confirmed);
-    }
-    let mut stdout = io::stdout();
-    stdout.write_all(clipboard_sequence(text).as_bytes())?;
-    stdout.flush()?;
-    Ok(ClipboardWrite::Unconfirmed)
-}
-
-fn tmux_load_buffer(text: &str) -> bool {
-    let child = std::process::Command::new("tmux")
-        .args(["load-buffer", "-w", "-"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return false;
-    };
-    let written = child
-        .stdin
-        .take()
-        .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
-    child.wait().is_ok_and(|status| status.success()) && written
-}
-
-/// The notice for a copy. An OSC 52 write has no reply, so it only claims
-/// the request was sent.
-pub fn clipboard_notice(result: ClipboardWrite) -> &'static str {
-    match result {
-        ClipboardWrite::Confirmed => "copied",
-        ClipboardWrite::Unconfirmed => "copy sent",
-    }
-}
-
 /// No inline viewport is on screen.
 const NO_VIEWPORT: u32 = u32::MAX;
 /// The top row of the inline viewport the last frame drew, so every exit
@@ -426,6 +417,9 @@ static VIEWPORT_TOP: AtomicU32 = AtomicU32::new(NO_VIEWPORT);
 /// The history rows written above the inline viewport since the screen was
 /// last cleared, so an exit can erase the ones still on screen.
 static INSERTED: AtomicU32 = AtomicU32::new(0);
+/// The top-of-screen welcome banner rows currently painted in inline mode, so
+/// normal exit, panic and signal restores always erase them.
+static WELCOME_ROWS: AtomicU32 = AtomicU32::new(0);
 /// The capabilities currently on, for the panic and signal restores.
 static ACTIVE: Mutex<Option<Setup>> = Mutex::new(None);
 /// Set by a stop signal; the runtime loop quits through its normal path.
@@ -446,6 +440,10 @@ fn record_inserted(rows: u32) {
     INSERTED.store(rows, Ordering::Relaxed);
 }
 
+fn record_welcome_rows(rows: u16) {
+    WELCOME_ROWS.store(u32::from(rows), Ordering::Relaxed);
+}
+
 /// Whether a stop signal asked the client to quit.
 pub fn stop_requested() -> bool {
     STOP.load(Ordering::Relaxed)
@@ -457,10 +455,38 @@ pub fn stop_requested() -> bool {
 /// capabilities are turned off. Rows that scrolled into the terminal's
 /// scrollback stay there.
 pub fn restore_sequence(setup: Setup, viewport_top: Option<u16>, inserted: u16) -> String {
+    restore_sequence_with_welcome(setup, viewport_top, inserted, 0)
+}
+
+/// Like [`restore_sequence`], also erasing any painted top-of-screen welcome
+/// banner rows and parking the cursor cleanly at row 1 when no history was
+/// committed.
+pub fn restore_sequence_with_welcome(
+    setup: Setup,
+    viewport_top: Option<u16>,
+    inserted: u16,
+    welcome_rows: u16,
+) -> String {
     let mut sequence = String::new();
-    if let Some(top) = viewport_top.filter(|_| !setup.fullscreen) {
-        let first = top - inserted.min(top);
-        sequence.push_str(&format!("\x1b[{};1H\x1b[J", u32::from(first) + 1));
+    if !setup.fullscreen {
+        if let Some(top) = viewport_top {
+            if welcome_rows > 0 && inserted == 0 {
+                sequence.push_str("\x1b[1;1H\x1b[J");
+            } else {
+                if welcome_rows > 0 {
+                    for row in 0..welcome_rows {
+                        sequence.push_str(&format!("\x1b[{};1H\x1b[2K", u32::from(row) + 1));
+                    }
+                }
+                let first = top - inserted.min(top);
+                sequence.push_str(&format!("\x1b[{};1H\x1b[J", u32::from(first) + 1));
+            }
+        } else if welcome_rows > 0 {
+            for row in 0..welcome_rows {
+                sequence.push_str(&format!("\x1b[{};1H\x1b[2K", u32::from(row) + 1));
+            }
+            sequence.push_str("\x1b[1;1H");
+        }
     }
     sequence.push_str(&setup.restore());
     sequence
@@ -472,8 +498,10 @@ pub fn restore_now(setup: Setup) {
     let top = VIEWPORT_TOP.swap(NO_VIEWPORT, Ordering::Relaxed);
     let top = u16::try_from(top).ok();
     let inserted = u16::try_from(INSERTED.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
+    let welcome = u16::try_from(WELCOME_ROWS.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
     let mut stdout = io::stdout();
-    let _ = stdout.write_all(restore_sequence(setup, top, inserted).as_bytes());
+    let _ =
+        stdout.write_all(restore_sequence_with_welcome(setup, top, inserted, welcome).as_bytes());
     let _ = stdout.flush();
     let _ = disable_raw_mode();
 }
@@ -563,6 +591,7 @@ pub type Screen = Terminal<FrameBackend<io::BufWriter<io::Stdout>>>;
 pub struct FrameBackend<W: Write> {
     inner: CrosstermBackend<W>,
     batch: Batch,
+    sync_update: bool,
     cursor_hidden: bool,
     restoring: bool,
     frame_size: Option<Size>,
@@ -581,11 +610,17 @@ impl<W: Write> FrameBackend<W> {
         Self {
             inner: CrosstermBackend::new(writer),
             batch: Batch::Off,
+            sync_update: true,
             cursor_hidden: false,
             restoring: false,
             frame_size: None,
             inline_origin: None,
         }
+    }
+
+    pub fn with_sync_update(mut self, sync_update: bool) -> Self {
+        self.sync_update = sync_update;
+        self
     }
 
     /// Start a frame: the synchronized update opens before its first write.
@@ -599,7 +634,9 @@ impl<W: Write> FrameBackend<W> {
         let open = self.batch == Batch::Open;
         self.batch = Batch::Off;
         if open {
-            queue!(self.inner, EndSynchronizedUpdate)?;
+            if self.sync_update {
+                queue!(self.inner, EndSynchronizedUpdate)?;
+            }
             Backend::flush(&mut self.inner)?;
         }
         Ok(())
@@ -634,7 +671,9 @@ impl<W: Write> FrameBackend<W> {
     fn open(&mut self) -> io::Result<()> {
         if self.batch == Batch::Armed {
             self.batch = Batch::Open;
-            queue!(self.inner, BeginSynchronizedUpdate)?;
+            if self.sync_update {
+                queue!(self.inner, BeginSynchronizedUpdate)?;
+            }
         }
         Ok(())
     }
@@ -710,7 +749,6 @@ impl<W: Write> Backend for FrameBackend<W> {
         if let Some(origin) = self.inline_origin {
             return Ok(origin);
         }
-        self.open()?;
         // Crossterm writes CSI 6 n directly to stdout and flushes it; drain any
         // buffered output first so the query sees current terminal state.
         Backend::flush(&mut self.inner)?;
@@ -800,9 +838,10 @@ pub struct TerminalSession {
     terminal: Screen,
     setup: Setup,
     mode: ScreenMode,
+    remote: bool,
     restored: bool,
-    /// Last inline top-of-screen welcome banner painted above the viewport.
-    welcome_top: Option<(u16, u16, Vec<Line<'static>>)>,
+    /// Last inline top-of-screen welcome banner buffer painted above the viewport.
+    welcome_buf: Option<ratatui::buffer::Buffer>,
     /// Number of top rows currently occupied by the painted welcome banner.
     welcome_rows: u16,
 }
@@ -811,35 +850,54 @@ impl TerminalSession {
     /// Enter the default screen with the keyboard protocol enabled, after the
     /// probe. Used by tests and by a default configuration.
     pub fn start() -> io::Result<Self> {
-        Self::start_with(true, false, ScreenMode::default())
+        Self::start_with_config(None, false, ScreenMode::default())
     }
 
-    /// Enter the screen `mode` names. `kitty_keyboard` comes from `[tui]`;
-    /// the capability probe still has to succeed before the escape is sent,
-    /// and it always runs before the input thread is spawned.
-    ///
-    /// Raw mode is on from the moment ratatui initialises, so every later
-    /// failure restores the terminal before it returns.
+    /// Enter the screen `mode` names, probing keyboard enhancement when
+    /// `kitty_keyboard` is true.
     pub fn start_with(kitty_keyboard: bool, title: bool, mode: ScreenMode) -> io::Result<Self> {
+        Self::start_with_config(if kitty_keyboard { None } else { Some(false) }, title, mode)
+    }
+
+    /// Enter the screen `mode` names with optional explicit `kitty_keyboard`
+    /// config (`Some(true)` forces probing over SSH, `Some(false)` disables).
+    pub fn start_with_config(
+        kitty_keyboard: Option<bool>,
+        title: bool,
+        mode: ScreenMode,
+    ) -> io::Result<Self> {
+        let keyboard = match kitty_keyboard {
+            Some(false) => false,
+            Some(true) => probe_keyboard_with(true),
+            None => probe_keyboard_with(false),
+        };
+        let setup = Setup::new(keyboard)
+            .with_title(title)
+            .with_fullscreen(mode == ScreenMode::Fullscreen);
+        Self::start_with_setup(setup, mode)
+    }
+
+    /// Enter `mode` using an already-probed [`Setup`] without re-probing.
+    pub(crate) fn start_with_setup(setup: Setup, mode: ScreenMode) -> io::Result<Self> {
+        let setup = setup.with_fullscreen(mode == ScreenMode::Fullscreen);
         let (width, height) = ratatui::crossterm::terminal::size()?;
         let size = Size::new(width.max(1), height.max(1));
         record_viewport(None);
         record_inserted(0);
+        record_welcome_rows(0);
         arm_restore()?;
         enable_raw_mode()?;
         let terminal = Self::screen(mode, size).inspect_err(|_| {
             let _ = disable_raw_mode();
         })?;
-        let setup = Setup::new(kitty_keyboard && probe_keyboard())
-            .with_title(title)
-            .with_fullscreen(mode == ScreenMode::Fullscreen);
         enter(setup).inspect_err(|_| restore_now(setup))?;
         let mut session = Self {
             terminal,
             setup,
             mode,
+            remote: is_remote(),
             restored: false,
-            welcome_top: None,
+            welcome_buf: None,
             welcome_rows: 0,
         };
         if mode == ScreenMode::Inline {
@@ -858,7 +916,8 @@ impl TerminalSession {
     }
 
     fn screen(mode: ScreenMode, size: Size) -> io::Result<Screen> {
-        let mut backend = FrameBackend::new(io::BufWriter::with_capacity(64 * 1024, io::stdout()));
+        let mut backend = FrameBackend::new(io::BufWriter::with_capacity(64 * 1024, io::stdout()))
+            .with_sync_update(supports_sync_update(&environment));
         backend.frame_size = Some(size);
         let viewport = match mode {
             ScreenMode::Fullscreen => Viewport::Fullscreen,
@@ -899,16 +958,18 @@ impl TerminalSession {
             self.terminal.backend_mut().begin_frame();
             return Ok(());
         }
-        self.welcome_top = None;
+        self.welcome_buf = None;
         let mut old = self.terminal.get_frame().area();
         let old_screen = self.terminal.backend().frame_size;
         let inserted = INSERTED.load(Ordering::Relaxed);
         if self.mode == ScreenMode::Inline && inserted > 0 {
-            // Terminals can move screen rows into or out of scrollback before
-            // delivering the resize. Locate the parked cursor before opening
-            // the synchronized update so we erase the viewport, not history.
-            let _guard = lock_io();
-            let pos = self.terminal.backend_mut().get_cursor_position().ok();
+            // Avoid blocking CSI 6 n round-trips over SSH/mosh during resize.
+            let pos = if self.remote {
+                None
+            } else {
+                let _guard = lock_io();
+                self.terminal.backend_mut().get_cursor_position().ok()
+            };
             old.y = resolve_inline_origin(pos, old, old_screen, size, inserted);
         }
         self.rebuild_screen(size)?;
@@ -918,6 +979,7 @@ impl TerminalSession {
         }
 
         self.welcome_rows = 0;
+        record_welcome_rows(0);
         if inserted == 0 {
             // Zero committed history: erase visible rows in place so resize
             // never appends blank lines into terminal scrollback.
@@ -978,29 +1040,12 @@ impl TerminalSession {
         self.setup
     }
 
-    /// Report clicks and wheel notches only while inline retained history is open.
-    pub(crate) fn set_history_mouse(&mut self, enabled: bool) -> io::Result<()> {
-        if self.setup.fullscreen || self.setup.history_mouse == enabled {
-            return Ok(());
-        }
-        // Arm cleanup before enabling and keep it armed until disabling succeeds.
-        if enabled {
-            self.setup.history_mouse = true;
-            set_active(Some(self.setup));
-        }
-        let mut stdout = io::stdout();
-        let sequence = if enabled {
-            HISTORY_MOUSE_ON
-        } else {
-            HISTORY_MOUSE_OFF
-        };
-        stdout.write_all(sequence.as_bytes())?;
-        stdout.flush()?;
-        if !enabled {
-            self.setup.history_mouse = false;
-            set_active(Some(self.setup));
-        }
-        Ok(())
+    pub(crate) fn has_top(&self) -> bool {
+        self.welcome_rows > 0
+    }
+
+    pub(crate) fn inserted(&self) -> u32 {
+        INSERTED.load(Ordering::Relaxed)
     }
 
     /// Clear the screen and scrollback before a switch re-emits a page.
@@ -1015,16 +1060,22 @@ impl TerminalSession {
         stdout.write_all(CLEAR_ALL.as_bytes())?;
         stdout.flush()?;
         self.rebuild_screen(size)?;
-        self.welcome_top = None;
+        self.welcome_buf = None;
         self.welcome_rows = 0;
+        record_welcome_rows(0);
         record_inserted(0);
         record_viewport(self.viewport_top());
         Ok(())
     }
 
-    /// Paint `lines` at row 0 above the inline viewport, updating only when the
-    /// content or terminal geometry changes.
-    pub fn paint_top(&mut self, lines: &[Line<'static>], size: Size) -> io::Result<()> {
+    /// Paint `lines` at row 0 above the inline viewport, diffing against the
+    /// previously painted top buffer so animation frames only emit changed cells.
+    pub fn paint_top(
+        &mut self,
+        lines: &[Line<'static>],
+        size: Size,
+        background: Option<Color>,
+    ) -> io::Result<()> {
         if self.mode != ScreenMode::Inline {
             return Ok(());
         }
@@ -1033,31 +1084,41 @@ impl TerminalSession {
         if height == 0 {
             return self.clear_top();
         }
-        let key = (size.width, size.height, lines.to_vec());
-        if self.welcome_top.as_ref() == Some(&key) && self.welcome_rows == height {
-            return Ok(());
-        }
+        let buf = render_top_buffer(lines, size.width, height, background);
         if self.welcome_rows > height {
             self.erase_inline_rows(height..self.welcome_rows)?;
         }
-        let buf = render_top_buffer(lines, size.width, height);
-        let cells = top_draw_cells(&buf);
-        let backend = self.terminal.backend_mut();
-        backend.draw(cells.into_iter())?;
-        self.welcome_top = Some(key);
+        if let Some(prev) = &self.welcome_buf
+            && prev.area == buf.area
+        {
+            if prev == &buf && self.welcome_rows == height {
+                return Ok(());
+            }
+            let diff = prev.diff(&buf);
+            if !diff.is_empty() {
+                self.terminal.backend_mut().draw(diff.into_iter())?;
+            }
+        } else {
+            let cells = top_draw_cells(&buf);
+            self.terminal.backend_mut().draw(cells.into_iter())?;
+        }
+        self.welcome_buf = Some(buf);
         self.welcome_rows = height;
+        record_welcome_rows(height);
         Ok(())
     }
 
     /// Erase any previously painted top-of-screen welcome banner rows.
     pub fn clear_top(&mut self) -> io::Result<()> {
-        self.welcome_top = None;
+        self.welcome_buf = None;
         if self.mode != ScreenMode::Inline || self.welcome_rows == 0 {
             self.welcome_rows = 0;
+            record_welcome_rows(0);
             return Ok(());
         }
         let rows = self.welcome_rows;
         self.welcome_rows = 0;
+        record_welcome_rows(0);
         self.erase_inline_rows(0..rows)
     }
 
@@ -1092,10 +1153,12 @@ impl TerminalSession {
             return;
         }
         self.restored = true;
-        // The restore sequence shows the cursor. Clear Ratatui's hidden flag
-        // without I/O so its destructor won't retry and print to broken stderr.
+        // The restore sequence shows the cursor and erases any painted welcome
+        // banner via WELCOME_ROWS. Clear Ratatui's hidden flag without I/O so
+        // its destructor won't retry and print to broken stderr.
         self.terminal.backend_mut().restoring = true;
-        let _ = self.clear_top();
+        self.welcome_buf = None;
+        self.welcome_rows = 0;
         let _ = self.terminal.show_cursor();
         let _ = self.terminal.backend_mut().end_frame();
         let _ = Backend::flush(&mut self.terminal.backend_mut().inner);
@@ -1109,9 +1172,17 @@ impl TerminalSession {
     }
 }
 
-fn render_top_buffer(lines: &[Line<'static>], width: u16, height: u16) -> ratatui::buffer::Buffer {
+fn render_top_buffer(
+    lines: &[Line<'static>],
+    width: u16,
+    height: u16,
+    background: Option<Color>,
+) -> ratatui::buffer::Buffer {
     let area = Rect::new(0, 0, width, height);
     let mut buf = ratatui::buffer::Buffer::empty(area);
+    if let Some(bg) = background {
+        buf.set_style(area, Style::default().bg(bg));
+    }
     for (index, line) in lines.iter().take(usize::from(height)).enumerate() {
         let Ok(y) = u16::try_from(index) else {
             break;
@@ -1265,10 +1336,49 @@ mod tests {
         assert!(check(&[("TERM", "xterm-kitty")]));
         assert!(check(&[("TERM", "alacritty")]));
         assert!(check(&[("TERM", "foot")]));
-        assert!(check(&[
+        // tmux without extkeys skips the blocking probe; with extkeys probes.
+        assert!(!check(&[
             ("TERM", "tmux-256color"),
             ("TERM_PROGRAM", "tmux")
         ]));
+        let tmux_map: HashMap<&str, &str> = [
+            ("TERM", "tmux-256color"),
+            ("TMUX", "/tmp/tmux-1000/default"),
+        ]
+        .into_iter()
+        .collect();
+        assert!(!super::should_probe_keyboard_with(
+            &|k| tmux_map.get(k).map(|v| (*v).to_string()),
+            || "RGB,hyperlinks",
+            false
+        ));
+        assert!(super::should_probe_keyboard_with(
+            &|k| tmux_map.get(k).map(|v| (*v).to_string()),
+            || "RGB,extkeys",
+            false
+        ));
+
+        // Over SSH only explicit supporting TERMs or explicit config probe.
+        assert!(!check(&[
+            ("SSH_CONNECTION", "1.2.3.4 22 5.6.7.8 22"),
+            ("TERM", "xterm-256color"),
+        ]));
+        assert!(check(&[
+            ("SSH_CONNECTION", "1.2.3.4 22 5.6.7.8 22"),
+            ("TERM", "xterm-ghostty"),
+        ]));
+        assert!(check(
+            &[("SSH_TTY", "/dev/pts/0"), ("TERM", "xterm-kitty"),]
+        ));
+        assert!(super::should_probe_keyboard_with(
+            &|k| match k {
+                "SSH_CONNECTION" => Some("1.2.3.4 22 5.6.7.8 22".to_string()),
+                "TERM" => Some("xterm-256color".to_string()),
+                _ => None,
+            },
+            || "",
+            true
+        ));
     }
 
     #[cfg(unix)]
@@ -1348,7 +1458,7 @@ mod tests {
         use ratatui::text::Line;
 
         let lines = vec![Line::from("feat/日本語ブランチ 🚀")];
-        let buf = super::render_top_buffer(&lines, 30, 1);
+        let buf = super::render_top_buffer(&lines, 30, 1, None);
         let cells = super::top_draw_cells(&buf);
 
         // Trailing placeholder columns of 2-column CJK/emoji graphemes (6, 8, 10, 12,
@@ -1415,5 +1525,94 @@ mod tests {
             "unexpected space injected between wide graphemes: {plain:?}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn sync_update_disabled_over_ssh_and_legacy_terms() -> Result<(), Box<dyn std::error::Error>> {
+        use ratatui::layout::Rect;
+        use ratatui::widgets::Paragraph;
+        use ratatui::{Terminal, TerminalOptions, Viewport};
+
+        let check = |pairs: &[(&str, &str)]| {
+            let map: HashMap<&str, &str> = pairs.iter().copied().collect();
+            super::supports_sync_update(&|k| map.get(k).map(|v| (*v).to_string()))
+        };
+        assert!(!check(&[("TERM", "linux")]));
+        assert!(!check(&[("TERM", "vt100")]));
+        assert!(!check(&[("TERM", "screen")]));
+        assert!(!check(&[("TERM", "screen-256color")]));
+        assert!(!check(&[
+            ("TERM", "xterm-ghostty"),
+            ("SSH_CONNECTION", "1.2.3.4 22 5.6.7.8 22")
+        ]));
+        assert!(!check(&[
+            ("TERM", "xterm-256color"),
+            ("MOSH_CONNECTION", "1")
+        ]));
+        assert!(check(&[("TERM", "xterm-ghostty")]));
+
+        let mut out = Vec::<u8>::new();
+        {
+            let backend = super::FrameBackend::new(&mut out).with_sync_update(false);
+            let mut screen = Terminal::with_options(
+                backend,
+                TerminalOptions {
+                    viewport: Viewport::Fixed(Rect::new(0, 0, 20, 2)),
+                },
+            )?;
+            screen.backend_mut().begin_frame();
+            screen.draw(|frame| frame.render_widget(Paragraph::new("hello"), frame.area()))?;
+            screen.backend_mut().end_frame()?;
+        }
+        let rendered = String::from_utf8(out)?;
+        assert!(!rendered.contains("\x1b[?2026h"), "{rendered:?}");
+        assert!(!rendered.contains("\x1b[?2026l"), "{rendered:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn restore_sequence_with_welcome_erases_banner_and_parks_cursor_at_row_one() {
+        let setup = super::Setup::new(false);
+        let empty_inline = super::restore_sequence_with_welcome(setup, Some(18), 0, 7);
+        assert!(
+            empty_inline.starts_with("\x1b[1;1H\x1b[J"),
+            "inserted=0 with welcome_rows>0 must erase from row 1 col 1: {empty_inline:?}"
+        );
+
+        let with_history = super::restore_sequence_with_welcome(setup, Some(18), 4, 7);
+        assert!(
+            with_history.contains("\x1b[1;1H\x1b[2K"),
+            "{with_history:?}"
+        );
+        assert!(
+            with_history.contains("\x1b[15;1H\x1b[J"),
+            "{with_history:?}"
+        );
+
+        let fullscreen =
+            super::restore_sequence_with_welcome(setup.with_fullscreen(true), None, 0, 7);
+        assert!(
+            !fullscreen.contains("\x1b[1;1H\x1b[J"),
+            "fullscreen leaves alt-screen cleanly without inline erase: {fullscreen:?}"
+        );
+    }
+
+    #[test]
+    fn render_top_buffer_applies_background_and_diff_emits_only_changed_cells() {
+        use ratatui::style::Color;
+        use ratatui::text::Line;
+
+        let bg = Some(Color::Rgb(30, 30, 30));
+        let frame_a =
+            super::render_top_buffer(&[Line::from(" orb_a "), Line::from(" info  ")], 20, 2, bg);
+        let frame_b =
+            super::render_top_buffer(&[Line::from(" orb_b "), Line::from(" info  ")], 20, 2, bg);
+
+        assert_eq!(frame_a[(0, 0)].bg, Color::Rgb(30, 30, 30));
+        assert_eq!(frame_a[(19, 1)].bg, Color::Rgb(30, 30, 30));
+
+        let diff = frame_a.diff(&frame_b);
+        assert_eq!(diff.len(), 1, "only changed cell should diff: {diff:?}");
+        assert_eq!((diff[0].0, diff[0].1, diff[0].2.symbol()), (5, 0, "b"));
     }
 }

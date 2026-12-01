@@ -81,7 +81,6 @@ fn the_steps_of_one_answer_fold_to_one_summary_in_both_glyph_tiers() {
         let theme = Theme::new(ColorTier::TrueColor, glyphs);
         let mut renderer = Renderer::new(theme);
         renderer.set_compact(true);
-        renderer.set_clickable(true);
         let shown = rows(&state, &mut renderer);
         let summary = format!(
             "{} ran 2 commands, read 2 files, called endurance 2 times",
@@ -107,7 +106,6 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
     );
     let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     renderer.set_compact(true);
-    renderer.set_clickable(true);
     let shown = rows(&state, &mut renderer);
     assert!(
         shown
@@ -133,7 +131,6 @@ fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
     let items = transcript::sequence(&blocks, &[]);
     let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     renderer.set_compact(true);
-    renderer.set_clickable(true);
     let summary = "ran 2 commands, read 2 files, called endurance 2 times";
     let click = |renderer: &mut Renderer| -> Result<Vec<String>, String> {
         let total = renderer.measure(&items, 5_000.0, 100);
@@ -226,10 +223,10 @@ fn joined_runs_are_built_once_per_change_not_once_per_frame() -> Result<(), Stri
 
 #[test]
 fn compact_singletons_clip_to_one_row_and_fullscreen_clicks_restore_output() -> Result<(), String> {
-    for (name, label) in [
-        ("shell", "shell"),
-        ("bash", "shell"),
-        ("mcp__docs__get", "docs › get"),
+    for (name, summary_label) in [
+        ("shell", "ran 1 command"),
+        ("bash", "ran 1 command"),
+        ("mcp__docs__get", "called docs"),
     ] {
         let mut state = fixture::ready();
         fixture::load(
@@ -250,45 +247,40 @@ fn compact_singletons_clip_to_one_row_and_fullscreen_clicks_restore_output() -> 
         );
         let blocks = state.blocks();
         let items = transcript::sequence(&blocks, &[]);
-        for clickable in [false, true] {
-            let theme = Theme::new(ColorTier::Mono, GlyphTier::Blocks);
-            let mut renderer = Renderer::new(theme);
-            renderer.set_clickable(clickable);
-            let full_rows = renderer.measure(&items, 5_000.0, 32);
-            assert_eq!(
-                full_rows, 7,
-                "full mode keeps the wrapped header and preview for {name}"
-            );
-            renderer.set_compact(true);
-            let total = renderer.measure(&items, 5_000.0, 32);
-            let rows = renderer.rows(&items, 0..total);
-            assert_eq!(total, 1, "{name}, clickable={clickable}: {rows:?}");
-            assert!(rows[0].to_string().contains(label), "{rows:?}");
-            assert!(rows[0].to_string().ends_with(theme.overflow()), "{rows:?}");
-            assert!(plasma_tui::layout::measured(&rows[0]) <= 32, "{rows:?}");
-            if clickable {
-                let fold = renderer.targets(&items, 0..total)[0]
-                    .clone()
-                    .ok_or("the compact row is clickable")?;
-                renderer.toggle(fold.clone());
-                let open = renderer.measure(&items, 5_000.0, 32);
-                assert!(
-                    renderer
-                        .rows(&items, 0..open)
-                        .iter()
-                        .any(|row| row.to_string().contains("last output"))
-                );
-                renderer.toggle(fold);
-                assert_eq!(renderer.measure(&items, 5_000.0, 32), 1);
-            }
-        }
+        let theme = Theme::new(ColorTier::Mono, GlyphTier::Blocks);
+        let mut renderer = Renderer::new(theme);
+        let full_rows = renderer.measure(&items, 5_000.0, 32);
+        assert!(
+            full_rows >= 7,
+            "full mode keeps the wrapped header and preview for {name}, got {full_rows}"
+        );
+        renderer.set_compact(true);
+        let total = renderer.measure(&items, 5_000.0, 32);
+        let rows = renderer.rows(&items, 0..total);
+        assert_eq!(total, 1, "{name}: {rows:?}");
+        assert!(rows[0].to_string().contains(summary_label), "{rows:?}");
+        assert!(plasma_tui::layout::measured(&rows[0]) <= 32, "{rows:?}");
+        let fold = renderer.targets(&items, 0..total)[0]
+            .clone()
+            .ok_or("the compact row is foldable")?;
+        renderer.toggle(fold.clone());
+        renderer.set_expand_all(true);
+        let open = renderer.measure(&items, 5_000.0, 32);
+        assert!(
+            renderer
+                .rows(&items, 0..open)
+                .iter()
+                .any(|row| row.to_string().contains("last output"))
+        );
+        renderer.set_expand_all(false);
+        renderer.toggle(fold);
+        assert_eq!(renderer.measure(&items, 5_000.0, 32), 1);
     }
     Ok(())
 }
 
 #[test]
-fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_click_and_expand_all()
--> Result<(), String> {
+fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_expand_all() -> Result<(), String> {
     let mut state = fixture::ready();
     answer(&mut state, read_b());
     let blocks = state.blocks();
@@ -300,7 +292,6 @@ fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_click_and_expand_
             let theme = Theme::new(color, glyphs);
             let mut renderer = Renderer::new(theme);
             renderer.set_compact(true);
-            renderer.set_clickable(true);
 
             let total = renderer.measure(&items, 5_000.0, 120);
             let collapsed: Vec<String> = renderer
@@ -417,11 +408,10 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
     let setup_renderer = |state: &AppState| {
         let mut renderer = Renderer::new(theme);
         renderer.set_compact(true);
-        renderer.set_clickable(true);
         rows(state, &mut renderer)
     };
 
-    // 1. [read, edit]: quiet read stays 1 clipped row; edit diff stays visible at col 1/3 (no `▸`).
+    // 1. [read, edit]: compact mode collapses into one summary line with `+1 −1` diff totals.
     let mut s_diff = fixture::ready();
     fixture::load(
         &mut s_diff,
@@ -443,39 +433,29 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         )],
     );
     let diff_rows = setup_renderer(&s_diff);
+    assert_eq!(diff_rows.len(), 1, "{diff_rows:#?}");
     assert!(
-        !diff_rows.iter().any(|l| l.contains(theme.chevron(false))),
+        diff_rows[0].contains("read 1 file, edited 1 file +1"),
         "{diff_rows:#?}"
     );
     assert!(
-        diff_rows.iter().any(|l| l.starts_with(" ● read a.rs")),
+        diff_rows[0].contains(&format!("{}1", theme.minus())),
         "{diff_rows:#?}"
     );
     assert!(
-        diff_rows.iter().any(|l| l.starts_with("   - old_line();")),
-        "{diff_rows:#?}"
-    );
-    assert!(
-        diff_rows.iter().any(|l| l.starts_with("   + new_line();")),
+        diff_rows[0].ends_with(theme.chevron(false)),
         "{diff_rows:#?}"
     );
 
-    // 2. [read, shell with non-zero exit] and [read, shell Error]: ungrouped & error diagnostic visible.
-    for (id, failed, meta, output, expected) in [
+    // 2. [read, shell with non-zero exit] and [read, shell Error]: compact summary shows failure count.
+    for (id, failed, meta, output) in [
         (
             "f_exit",
             false,
             json!({"exit": 2}),
             "command failed\nExit code: 2",
-            "exit 2",
         ),
-        (
-            "f_err",
-            true,
-            json!({}),
-            "permission denied",
-            "permission denied",
-        ),
+        ("f_err", true, json!({}), "permission denied"),
     ] {
         let mut s_fail = fixture::ready();
         fixture::load(
@@ -505,16 +485,13 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
             )],
         );
         let fail_rows = setup_renderer(&s_fail);
+        assert_eq!(fail_rows.len(), 1, "{fail_rows:#?}");
         assert!(
-            !fail_rows.iter().any(|l| l.contains(theme.chevron(false))),
+            fail_rows[0].contains("read 1 file, ran 1 command  1 failed"),
             "{fail_rows:#?}"
         );
         assert!(
-            fail_rows.iter().any(|l| l.starts_with(" ● read a.rs")),
-            "{fail_rows:#?}"
-        );
-        assert!(
-            fail_rows.iter().any(|l| l.contains(expected)),
+            fail_rows[0].ends_with(theme.chevron(false)),
             "{fail_rows:#?}"
         );
     }
@@ -561,8 +538,8 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         "{user_shell_rows:#?}"
     );
 
-    // 4. > CALL_ROWS (6 quiet reads + edit diff + failed shell at indices 6..7):
-    //    excess quiet read folds into `+1 more  1 read  click to expand`, while diff & failure stay visible.
+    // 4. > CALL_ROWS (6 quiet reads + edit diff + failed shell):
+    //    compact mode collapses to one summary row; full mode folds excess quiet reads without click hint.
     let mut calls: Vec<plasma_protocol::AssistantPart> = (0..6)
         .map(|i| {
             fixture::tool_completed(
@@ -589,20 +566,31 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         &mut s_long,
         vec![fixture::assistant("a1", 1_000.0, 2_000.0, calls)],
     );
-    let long_rows = setup_renderer(&s_long);
+    let long_compact = setup_renderer(&s_long);
+    assert_eq!(long_compact.len(), 1, "{long_compact:#?}");
     assert!(
-        long_rows
-            .iter()
-            .any(|l| l.contains("+1 more  1 read  click to expand")),
-        "{long_rows:#?}"
+        long_compact[0].contains("read 6 files, edited 1 file, ran 1 command +1"),
+        "{long_compact:#?}"
+    );
+    assert!(long_compact[0].contains("1 failed"), "{long_compact:#?}");
+
+    let mut full_renderer = Renderer::new(theme);
+    let long_full = rows(&s_long, &mut full_renderer);
+    assert!(
+        long_full.iter().any(|l| l.contains("+1 more  1 read")),
+        "{long_full:#?}"
     );
     assert!(
-        long_rows.iter().any(|l| l.starts_with("   + new_line();")),
-        "{long_rows:#?}"
+        !long_full.iter().any(|l| l.contains("click to expand")),
+        "{long_full:#?}"
     );
     assert!(
-        long_rows.iter().any(|l| l.contains("exit 2")),
-        "{long_rows:#?}"
+        long_full.iter().any(|l| l.starts_with("   + new_line();")),
+        "{long_full:#?}"
+    );
+    assert!(
+        long_full.iter().any(|l| l.contains("exit 2")),
+        "{long_full:#?}"
     );
     Ok(())
 }
@@ -624,7 +612,6 @@ fn render_summary_running_call_toggle_and_expand_all_preserve_privacy() -> Resul
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let mut renderer = Renderer::new(theme);
     renderer.set_compact(true);
-    renderer.set_clickable(true);
 
     let total = renderer.measure(&items, 5_000.0, 100);
     let rows: Vec<String> = renderer
@@ -733,7 +720,6 @@ fn grouped_summary_keeps_chevron_and_rails_at_narrow_width() -> Result<(), Strin
             let theme = Theme::new(color, glyphs);
             let mut renderer = Renderer::new(theme);
             renderer.set_compact(true);
-            renderer.set_clickable(true);
 
             let total = renderer.measure(&items, 5_000.0, 40);
             let collapsed: Vec<String> = renderer

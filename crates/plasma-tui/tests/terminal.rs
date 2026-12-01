@@ -1,8 +1,8 @@
-//! Terminal lifecycle: capabilities, the OSC 52
-//! clipboard and the refusal paths that must work without a terminal.
+//! Terminal lifecycle: capabilities, frame batching and the refusal paths
+//! that must work without a terminal.
 
 use plasma_tui::keys::{Action, KeyMap, KeyState};
-use plasma_tui::terminal::{self, ClipboardWrite, FrameBackend};
+use plasma_tui::terminal::{self, FrameBackend};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
@@ -10,23 +10,6 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::process::{Command, Stdio};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
-
-#[test]
-fn the_clipboard_sequence_is_osc52_and_only_claims_what_it_knows() {
-    assert_eq!(
-        terminal::clipboard_sequence("hello"),
-        "\x1b]52;c;aGVsbG8=\x07"
-    );
-    assert!(terminal::clipboard_sequence("two\nlines").contains("dHdvCmxpbmVz"));
-    assert_eq!(
-        terminal::clipboard_notice(ClipboardWrite::Confirmed),
-        "copied"
-    );
-    assert_eq!(
-        terminal::clipboard_notice(ClipboardWrite::Unconfirmed),
-        "copy sent"
-    );
-}
 
 #[test]
 fn keybindings_from_config_replace_the_defaults() -> Result<(), String> {
@@ -380,4 +363,29 @@ fn synchronized_frame_flushes_once_and_unchanged_frame_writes_nothing() -> std::
     let out = String::from_utf8_lossy(&buf_sink.0.borrow()).into_owned();
     assert!(out.starts_with("\x1b[?2026h") && out.ends_with("\x1b[?2026l"));
     Ok(())
+}
+
+#[test]
+fn link_split_rejects_non_http_urls_and_accepts_https() {
+    use plasma_tui::link;
+
+    let valid = link::mark("d", "https://example.com/guide");
+    assert_eq!(
+        link::split(&valid),
+        ("d", Some("https://example.com/guide".to_string()))
+    );
+
+    for bad in [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "data:text/html,hi",
+        &format!("https://example.com/{}", "a".repeat(3000)),
+    ] {
+        let marked = link::mark("x", bad);
+        assert_eq!(
+            link::split(&marked),
+            ("x", None),
+            "non-clickable url must be rejected: {bad:?}"
+        );
+    }
 }

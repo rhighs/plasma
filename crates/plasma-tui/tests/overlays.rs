@@ -1012,3 +1012,36 @@ fn permission_dialog_and_manage_form_render_across_every_tier() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn choice_lines_and_one_line_collapse_tabs_and_newlines() {
+    use plasma_tui::overlays::models::choice_lines;
+    use plasma_tui::sanitise::one_line;
+    use plasma_tui_core::{Row, RowState};
+
+    assert_eq!(one_line("a\tb\nc\r\nd"), "a b c d");
+
+    let rows = vec![Row {
+        id: "opt_1".into(),
+        title: "alpha\tbeta\ngamma".into(),
+        detail: Some("detail\tcol\nmore".into()),
+        state: RowState::Running,
+        cost: None,
+        updated: None,
+        kind: plasma_tui_core::RowKind::Item,
+        missing: false,
+        branches: Vec::new(),
+        resumed: false,
+        subagent: false,
+    }];
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let t = Theme::new(ColorTier::TrueColor, glyphs);
+        for width in [20u16, 80u16] {
+            let lines = choice_lines(&rows, 0, width, t);
+            assert_eq!(lines.len(), 1);
+            let s = text(&lines);
+            assert!(!s.contains('\t') && !s.contains('\n'), "w={width}: {s:?}");
+            assert!(layout::measured(&lines[0]) <= usize::from(width));
+        }
+    }
+}

@@ -361,3 +361,85 @@ fn transcript_dot_icons_pulse_and_stay_distinct_in_mono_and_ascii() {
         assert!(a_frames.iter().all(|s| s.is_ascii()));
     }
 }
+
+#[test]
+fn ssh_modern_and_direct_terms_detect_truecolor_without_colorterm() {
+    for term in [
+        "xterm-ghostty",
+        "xterm-kitty",
+        "alacritty",
+        "foot",
+        "foot-extra",
+        "wezterm",
+        "rio",
+        "contour",
+        "mintty",
+        "tmux-direct",
+        "xterm-direct",
+    ] {
+        let theme = detect(&[("TERM", term), ("SSH_CONNECTION", "1.2.3.4 22 5.6.7.8 22")]);
+        assert_eq!(
+            theme.color_tier(),
+            ColorTier::TrueColor,
+            "TERM={term} over SSH without COLORTERM should detect TrueColor"
+        );
+    }
+    assert_eq!(detect(&[("TERM", "xterm")]).color_tier(), ColorTier::Ansi16);
+    assert_eq!(
+        detect(&[("TERM", "xterm-ghostty"), ("NO_COLOR", "1")]).color_tier(),
+        ColorTier::Mono
+    );
+}
+
+#[test]
+fn inline_code_omits_background_when_non_opaque_and_reads_cleanly_in_all_tiers() {
+    for (tier_str, tier) in [
+        ("truecolor", ColorTier::TrueColor),
+        ("256", ColorTier::Ansi256),
+        ("16", ColorTier::Ansi16),
+        ("mono", ColorTier::Mono),
+    ] {
+        for polarity in ["dark", "light"] {
+            // Transparent/SSH terminals (!opaque) must never paint a dark background box
+            // behind InlineCode or pair Color::Reset fg with a forced bg.
+            let transparent =
+                detect(&[("PLASMA_COLOR", tier_str), ("PLASMA_BACKGROUND", polarity)]);
+            let style = transparent.style(TextRole::InlineCode);
+            assert_eq!(
+                style.bg, None,
+                "{tier:?} {polarity} non-opaque must omit InlineCode bg"
+            );
+            if tier == ColorTier::Mono {
+                assert_eq!(style.fg, None);
+            } else {
+                assert!(
+                    style.fg.is_some() && style.fg != Some(Color::Reset),
+                    "{tier:?} {polarity} should have explicit contrasting fg, got {:?}",
+                    style.fg
+                );
+            }
+
+            // Opaque mode explicitly owns the terminal background, so code_background applies.
+            let opaque = detect(&[
+                ("PLASMA_COLOR", tier_str),
+                ("PLASMA_BACKGROUND", polarity),
+                ("PLASMA_THEME_BACKGROUND", "opaque"),
+            ]);
+            let opaque_style = opaque.style(TextRole::InlineCode);
+            if tier == ColorTier::Mono {
+                assert_eq!(opaque_style.bg, None);
+                assert_eq!(opaque_style.fg, None);
+            } else {
+                assert!(
+                    opaque_style.bg.is_some(),
+                    "{tier:?} {polarity} opaque should apply code_background"
+                );
+                assert!(
+                    opaque_style.fg.is_some() && opaque_style.fg != Some(Color::Reset),
+                    "{tier:?} {polarity} opaque fg must not be Color::Reset: {:?}",
+                    opaque_style.fg
+                );
+            }
+        }
+    }
+}

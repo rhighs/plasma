@@ -601,3 +601,18 @@ async fn rejected_background_reads_surface_errors() -> Test {
     assert_eq!(recording.finish().len(), 6);
     Ok(())
 }
+
+#[test]
+fn resume_line_sanitises_control_bidi_and_newline_bytes() {
+    use plasma_tui::sanitise::is_clean;
+    let dirty = "ses_1\x1b[31m\u{202e}\nrm -rf\t/tmp";
+    let line = plasma_tui::wiring::resume_line(dirty, false);
+    assert!(is_clean(&line), "resume_line leaked controls: {line:?}");
+    assert!(!line.contains('\x1b') && !line.contains('\u{202e}'));
+    assert!(!line.contains('\n') && !line.contains('\t'));
+    assert!(line.contains("ses_1 rm -rf /tmp"), "{line:?}");
+
+    let colored = plasma_tui::wiring::resume_line(dirty, true);
+    assert!(colored.contains("ses_1 rm -rf /tmp"), "{colored:?}");
+    assert!(!colored.contains('\u{202e}') && !colored.contains('\n') && !colored.contains('\t'));
+}

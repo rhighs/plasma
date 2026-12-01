@@ -727,6 +727,16 @@ fn welcome_retains_truncated_long_cjk_directory_at_80x24() -> Test {
             }))?)),
         );
 
+        // Before models/config report no model, welcome omits the warning.
+        let before_load = home::welcome_lines(&state, "0.2.0", 1000.0, 80, theme);
+        assert!(
+            !text(&before_load[2]).contains("no model selected"),
+            "warning must be gated on footer.no_model: {:?}",
+            text(&before_load[2])
+        );
+
+        // Once models load with none configured, footer.no_model is true and the warning appears.
+        state.catalog.models.loaded = true;
         let welcome = home::welcome_lines(&state, "0.2.0", 1000.0, 80, theme);
         let rows: Vec<String> = welcome.iter().map(text).collect();
         for row in &rows {
@@ -748,6 +758,53 @@ fn welcome_retains_truncated_long_cjk_directory_at_80x24() -> Test {
             meta.contains("main"),
             "branch should remain visible: {meta:?}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn welcome_lines_in_degrades_vertically_and_uses_palette_show_chord() -> Test {
+    let mut state = connected()?;
+    state.home_on = false;
+    state.location.branch = Some("main".to_string());
+    state
+        .keybinds
+        .insert("command.palette.show".to_string(), "ctrl+k".to_string());
+
+    for tier in TIERS {
+        for glyphs in GLYPHS {
+            let theme = Theme::new(tier, glyphs);
+            assert!(home::welcome_lines_in(&state, VERSION, 0.0, 80, 0, theme).is_empty());
+
+            for h in [1u16, 2, 3, 4, 6, 7, 10] {
+                let lines = home::welcome_lines_in(&state, VERSION, 0.0, 80, h, theme);
+                assert!(
+                    lines.len() <= usize::from(h),
+                    "{tier:?} {glyphs:?} h={h}: got {} lines",
+                    lines.len()
+                );
+                assert!(!lines.is_empty(), "{tier:?} {glyphs:?} h={h}");
+                for line in &lines {
+                    let s = text(line);
+                    assert!(layout::measure(&s) <= 80, "{s:?}");
+                    if glyphs == GlyphTier::Ascii {
+                        assert!(s.is_ascii(), "{tier:?} h={h}: {s:?}");
+                    }
+                }
+                let joined = lines.iter().map(text).collect::<Vec<_>>().join("\n");
+                if h >= 7 {
+                    assert_eq!(lines.len(), plasma_tui::orb::ORB_HEIGHT);
+                    assert!(
+                        joined.contains("ctrl+k"),
+                        "custom command.palette.show chord must appear in welcome shortcuts: {joined:?}"
+                    );
+                } else if h >= 4 {
+                    assert_eq!(lines.len(), 4);
+                } else {
+                    assert!(joined.contains("plasma 0.0.0"), "h={h}: {joined:?}");
+                }
+            }
+        }
     }
     Ok(())
 }

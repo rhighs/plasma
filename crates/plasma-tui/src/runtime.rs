@@ -31,7 +31,7 @@ use plasma_tui_core::{
     update,
 };
 use ratatui::Frame;
-use ratatui::crossterm::event::{self, KeyEvent, KeyEventKind, MouseButton, MouseEventKind};
+use ratatui::crossterm::event::{self, KeyEvent, KeyEventKind};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
@@ -45,6 +45,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 /// The tick that keeps elapsed timers moving while a turn is live. It also
 /// bounds how often stream messages can redraw.
 const TICK: Duration = Duration::from_millis(33);
+/// Throttled live tick over SSH/mosh to avoid saturating remote links.
+const REMOTE_TICK: Duration = Duration::from_millis(100);
 /// The least time between a frame and the next one a stream message asks for.
 const DRAW_GAP: Duration = Duration::from_millis(16);
 /// The tick while nothing moves on screen. It only advances the clock and
@@ -52,10 +54,12 @@ const DRAW_GAP: Duration = Duration::from_millis(16);
 const IDLE_TICK: Duration = Duration::from_millis(250);
 /// The frame cadence (~15 FPS) for the morphing plasma orb on the welcome intro.
 const WELCOME_TICK: Duration = Duration::from_millis(66);
+/// Throttled orb animation cadence (~4 FPS) over SSH/mosh.
+const REMOTE_WELCOME_TICK: Duration = Duration::from_millis(250);
 /// How long the composer cursor stays shown, then hidden, while idle.
 const BLINK: Duration = Duration::from_millis(530);
-/// Rows one wheel notch scrolls the transcript.
-const WHEEL_ROWS: isize = 3;
+/// Maximum length of an overlay filter string after a bracketed paste.
+const MAX_OVERLAY_FILTER_CHARS: usize = 256;
 /// How long after a request appears, or after the last typed-ahead key, the
 /// keys that would answer it are held back.
 const REQUEST_GUARD: Duration = Duration::from_millis(500);
@@ -75,7 +79,7 @@ fn take_queued<T>(rx: &mut UnboundedReceiver<T>, remaining: &mut usize) -> Optio
 }
 
 fn is_interactive_input(input: &Input) -> bool {
-    !matches!(input, Input::Mouse(Press::Move, _, _) | Input::Resize)
+    !matches!(input, Input::Resize)
 }
 
 /// Everything one draw pass renders. It is built before the terminal is
@@ -427,20 +431,8 @@ fn head_rows(lines: &[Line<'static>], height: u16) -> Vec<Line<'static>> {
 enum Input {
     Key(KeyEvent),
     Paste(String),
-    /// Wheel rows; negative scrolls toward older output.
-    Wheel(isize, u16, u16),
-    /// A left-button press, drag or release at a (column, row) cell.
-    Mouse(Press, u16, u16),
     Resize,
     Focus(bool),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Press {
-    Down,
-    Drag,
-    Up,
-    Move,
 }
 
 /// The page a switch or a re-emit writes to scrollback.
@@ -569,7 +561,8 @@ struct View {
     file_query: Option<String>,
     /// The agent identity the arrows moved to, even if the row has disappeared.
     agent_focus: Option<AgentFocus>,
-    agent_scroll: Option<usize>,
+    /// Stateful top row index of the agents panel window while navigating.
+    agent_scroll: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -600,7 +593,9 @@ impl View {
                 row.task_id.clone().map(AgentFocus::Task)
             }
         });
-        self.agent_scroll = None;
+        if let Some(idx) = idx.filter(|idx| *idx < panel.agents.len()) {
+            self.agent_scroll = agents::window(panel, Some(idx), Some(self.agent_scroll)).start;
+        }
     }
 
     fn agent_index(&self, panel: &agents::AgentPanel) -> Option<usize> {
@@ -701,27 +696,11 @@ pub(crate) struct Runtime {
     keys: KeyState,
     guard: RequestGuard,
     guard_held: bool,
-    hover: Option<(u16, u16)>,
-    /// The fullscreen mouse selection, and whether the next frame copies it.
-    selection: Option<crate::select::Selection>,
-    copy_selection: bool,
-    /// The copyable cells of the last fullscreen frame, computed lazily when a
-    /// selection starts or is active, and the snapshot to build it from.
-    select_map: crate::select::Map,
-    select_snapshot: Option<(Screen, crate::select::Prompt, Rect)>,
-    chrome_press: Option<(u16, u16)>,
     view: View,
     mode: ScreenMode,
+    remote: bool,
     /// Transcript rows the last fullscreen frame showed, for paging.
     page_rows: usize,
-    /// What a click on each transcript row of the last fullscreen frame
-    /// toggles, from the screen row `click_top` down.
-    click_rows: Vec<Option<Fold>>,
-    click_top: u16,
-    agent_hits: Vec<(u16, String)>,
-    mouse_view: Option<layout::Viewport>,
-    popup_area: Option<Rect>,
-    breadcrumb_row: Option<u16>,
     quit: bool,
     dirty: bool,
     drawn: tokio::time::Instant,
@@ -734,14 +713,13 @@ pub(crate) struct Runtime {
     tail_rows: (u16, usize),
     /// The session whose recent page was already written.
     emitted: Option<String>,
-    /// The session whose top orb banner was emitted to inline scrollback.
-    banner_committed: Option<String>,
+    /// Whether the top orb banner has already been committed to inline scrollback.
+    banner_committed: bool,
     /// Whether the live morphing Plasma orb header was on screen in the last frame.
     banner_visible: bool,
     /// Rewrite every retained block on the next draw (`ctrl+l`).
     reemit_all: bool,
     history_view: bool,
-    history_body: Option<Rect>,
     /// The width of the last draw, used for request-zone scrolling.
     last_width: u16,
     /// `terminal.title` from `[tui]`.
@@ -793,8 +771,8 @@ impl Runtime {
             .unwrap_or_default();
         let theme = themed(theme, &settings);
         ratatui::crossterm::style::force_color_output(theme.color_tier() != ColorTier::Mono);
-        let terminal = TerminalSession::start_with(
-            config.terminal.kitty_keyboard.unwrap_or(true),
+        let terminal = TerminalSession::start_with_config(
+            config.terminal.kitty_keyboard,
             config.terminal.title.unwrap_or(false),
             mode,
         )
@@ -838,8 +816,8 @@ impl Runtime {
                 .set_reasoning_visible(&session_id, reasoning_default);
         }
         let effects = vec![Effect::FetchLocation, Effect::FetchConfig];
-        let mut renderer = Renderer::new(theme);
-        renderer.set_clickable(mode == ScreenMode::Fullscreen);
+        let renderer = Renderer::new(theme);
+        let remote = terminal::is_remote();
         Ok(Self {
             state,
             renderer,
@@ -857,21 +835,10 @@ impl Runtime {
             keys: KeyState::default(),
             guard: RequestGuard::default(),
             guard_held: false,
-            hover: None,
-            selection: None,
-            copy_selection: false,
-            select_map: crate::select::Map::default(),
-            select_snapshot: None,
-            chrome_press: None,
             view: View::default(),
             mode,
+            remote,
             page_rows: 0,
-            click_rows: Vec::new(),
-            click_top: 0,
-            agent_hits: Vec::new(),
-            mouse_view: None,
-            popup_area: None,
-            breadcrumb_row: None,
             quit: false,
             dirty: true,
             drawn: tokio::time::Instant::now(),
@@ -880,11 +847,10 @@ impl Runtime {
             attention: false,
             tail_rows: (0, 0),
             emitted: None,
-            banner_committed: None,
+            banner_committed: false,
             banner_visible: true,
             reemit_all: false,
             history_view: false,
-            history_body: None,
             last_width: 80,
             terminal_title: config.terminal.title.unwrap_or(false),
             reasoning_default,
@@ -897,17 +863,21 @@ impl Runtime {
     /// Run until the operator quits or the local event stream closes.
     pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
         terminal::record_tmux_session(self.state.active_session());
-        let mut next_tick = tokio::time::Instant::now() + TICK;
-        let mut next_welcome = tokio::time::Instant::now() + WELCOME_TICK;
+        let welcome_step = welcome_tick_for(self.remote);
+        let mut next_tick = tokio::time::Instant::now() + tick_period_for(true, self.remote);
+        let mut next_welcome = tokio::time::Instant::now() + welcome_step;
         let mut was_animating = false;
         self.spawn_effects();
         let result = loop {
             // A stream message only marks the screen dirty; the next input or
             // tick draws it, so a burst of deltas costs one frame.
-            let animate_welcome =
-                self.focused && self.banner_visible && crate::home::welcome_visible(&self.state);
+            // Suppress WELCOME_TICK when the main live tick is already active.
+            let animate_welcome = self.focused
+                && self.banner_visible
+                && crate::home::welcome_visible(&self.state)
+                && !tick_redraws(&self.state);
             if animate_welcome && !was_animating {
-                next_welcome = tokio::time::Instant::now() + WELCOME_TICK;
+                next_welcome = tokio::time::Instant::now() + welcome_step;
             }
             was_animating = animate_welcome;
             let (frame, ticked) = tokio::select! {
@@ -960,10 +930,8 @@ impl Runtime {
                 }
                 () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
                 () = tokio::time::sleep_until(next_welcome), if animate_welcome => {
-                    let effects = self.reduce(Msg::Tick { now: now_ms() });
-                    self.effects.extend(effects);
                     self.dirty = true;
-                    next_welcome = tokio::time::Instant::now() + WELCOME_TICK;
+                    next_welcome = tokio::time::Instant::now() + welcome_step;
                     (true, None)
                 }
                 () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
@@ -977,7 +945,7 @@ impl Runtime {
             // a second instead of thirty.
             let now = tokio::time::Instant::now();
             if let Some(redraws) = ticked {
-                next_tick = now + tick_period(redraws);
+                next_tick = now + tick_period_for(redraws, self.remote);
             } else if self.dirty && !frame {
                 next_tick = next_tick.min(now + draw_wait(now.duration_since(self.drawn)));
             }
@@ -1036,72 +1004,12 @@ impl Runtime {
     }
 
     fn on_input(&mut self, input: Input) {
-        if !matches!(input, Input::Mouse(..) | Input::Focus(_)) && self.selection.take().is_some() {
+        if matches!(input, Input::Key(_) | Input::Paste(_)) && !self.focused {
+            self.focused = true;
+            self.write_title(false);
             self.dirty = true;
         }
         match input {
-            Input::Mouse(press, column, row) => {
-                match press {
-                    Press::Move => {
-                        let position = (column, row);
-                        if self.hover == Some(position) {
-                            return;
-                        }
-                        let enabled = self.view.popup.is_none() && self.state.overlays.is_empty();
-                        let latest = enabled.then(|| self.latest_hit()).flatten();
-                        let map = HoverMap {
-                            enabled,
-                            latest,
-                            width: self.last_width,
-                            agents: &self.agent_hits,
-                            breadcrumb: self.breadcrumb_row,
-                            click_top: self.click_top,
-                            clicks: &self.click_rows,
-                        };
-                        if move_hover(&mut self.hover, position, &map) {
-                            self.dirty = true;
-                        }
-                        return;
-                    }
-                    Press::Down => {
-                        self.hover = None;
-                        self.chrome_press = None;
-                        if let Some((screen, prompt, area)) = self.select_snapshot.take() {
-                            self.select_map = crate::select::selectable(&screen, &prompt, area);
-                        }
-                        match crate::select::Selection::start(&self.select_map, column, row) {
-                            Some(selection) => self.selection = Some(selection),
-                            None => self.chrome_press = Some((column, row)),
-                        }
-                    }
-                    Press::Drag | Press::Up => {
-                        if press == Press::Up {
-                            self.hover = Some((column, row));
-                        }
-                        if self.chrome_press.is_none()
-                            && let Some(selection) = &mut self.selection
-                        {
-                            selection.drag(&self.select_map, column, row);
-                        }
-                    }
-                }
-                if press == Press::Up {
-                    // A click selects nothing and toggles the item under it;
-                    // a drag copies on the next frame. A gesture that began
-                    // on chrome is only ever a click.
-                    if let Some(origin) = self.chrome_press.take() {
-                        if origin == (column, row) {
-                            self.click(column, row);
-                        }
-                    } else if self.selection.is_some_and(|selection| selection.is_empty()) {
-                        self.selection = None;
-                        self.click(column, row);
-                    } else if self.selection.is_some() {
-                        self.copy_selection = true;
-                    }
-                }
-                self.dirty = true;
-            }
             Input::Key(key) => {
                 self.guard_held =
                     key.kind == KeyEventKind::Press && self.guard.holds(Instant::now());
@@ -1116,17 +1024,12 @@ impl Runtime {
                 }
             }
             Input::Paste(text) => self.paste(&text),
-            Input::Wheel(delta, column, row) => self.wheel(delta, column, row),
             Input::Resize => {
-                self.hover = None;
                 self.keys.cancel();
                 self.dirty = true;
             }
             Input::Focus(focused) => {
                 self.focused = focused;
-                if !focused {
-                    self.hover = None;
-                }
                 if focused {
                     self.write_title(false);
                 }
@@ -1168,8 +1071,10 @@ impl Runtime {
             return;
         }
         if context.overlay {
-            for value in text.chars().filter(|value| *value != '\n') {
-                self.filter_push(value);
+            if let Some(msg) = paste_into_overlay(&mut self.state, &text) {
+                self.send(msg);
+            } else if self.state.overlays.top() == Some(Overlay::Form) {
+                self.dirty = true;
             }
             return;
         }
@@ -1189,7 +1094,6 @@ impl Runtime {
             match action {
                 Action::Back | Action::Quit => {
                     self.history_view = false;
-                    self.history_body = None;
                     self.send(Msg::FollowTranscript);
                 }
                 Action::TranscriptPageUp => self.scroll_transcript(-page(self.page_rows)),
@@ -1248,6 +1152,7 @@ impl Runtime {
                 let _ = self.terminal.clear_scrollback();
                 self.renderer.reset();
                 self.emitted = None;
+                self.banner_committed = false;
                 self.reemit_all = true;
                 self.dirty = true;
             }
@@ -1268,13 +1173,21 @@ impl Runtime {
             Action::ToggleExpand => {
                 if self.mode == ScreenMode::Fullscreen {
                     let now = self.state.connection.now();
-                    toggle_expand_all(
+                    let banner_rows = fullscreen_banner_rows(
+                        &self.state,
+                        self.last_width,
+                        self.page_rows,
+                        self.theme,
+                    );
+                    refold_with_banner(
                         &mut self.renderer,
                         &mut self.state,
                         now,
                         self.last_width,
                         self.page_rows,
                         self.theme,
+                        banner_rows,
+                        |renderer| renderer.set_expand_all(!renderer.expand_all()),
                     );
                 } else {
                     let on = !self.renderer.expand_all();
@@ -1591,7 +1504,14 @@ impl Runtime {
             return;
         }
         if context.overlay {
-            if value == 'r' && self.state.overlays.top() == Some(Overlay::Sessions) {
+            if value == 'r'
+                && self.state.overlays.top() == Some(Overlay::Sessions)
+                && self
+                    .state
+                    .overlays
+                    .top_surface()
+                    .is_some_and(|surface| surface.filter().is_empty())
+            {
                 self.send(Msg::OverlayKey { key: value });
             } else {
                 self.filter_push(value);
@@ -1668,11 +1588,11 @@ impl Runtime {
             self.move_agent(delta);
             return;
         }
-        // Down from an empty draft moves focus into the agents.
+        // Down from an empty draft moves focus into the agents panel.
         let panel = agents::panel(&self.state);
         let focus = if delta > 0 && panel.agents.len() > 1 && self.state.composer.draft().is_empty()
         {
-            Some(agents::window(&panel, None, self.view.agent_scroll).start)
+            initial_agent_focus(&panel)
         } else if delta < 0 {
             return self.edit_with_history(|editor| editor.move_up_or_history());
         } else {
@@ -1680,45 +1600,6 @@ impl Runtime {
         };
         self.view.focus_agent(&panel, focus);
         self.dirty = true;
-    }
-
-    fn wheel(&mut self, delta: isize, column: u16, row: u16) {
-        if self.mode == ScreenMode::Inline {
-            if self.history_view
-                && self
-                    .history_body
-                    .is_some_and(|body| body.contains((column, row).into()))
-            {
-                self.scroll_transcript(delta);
-            }
-            return;
-        }
-        let Some(view) = self.mouse_view else {
-            return;
-        };
-        match wheel_target(view, self.popup_area, column, row) {
-            Some(WheelTarget::Transcript) => self.scroll_transcript(delta),
-            Some(WheelTarget::Agents) => {
-                let panel = agents::panel(&self.state);
-                let shown = agents::window(
-                    &panel,
-                    self.view.agent_index(&panel),
-                    self.view.agent_scroll,
-                );
-                self.view.agent_scroll = Some(shown.start.saturating_add_signed(delta));
-                self.dirty = true;
-            }
-            Some(WheelTarget::Request) => self.scroll(delta.signum()),
-            Some(WheelTarget::Prompt) => self.scroll(delta.signum()),
-            Some(WheelTarget::Popup) => {
-                self.apply(if delta < 0 {
-                    Action::PopupPrevious
-                } else {
-                    Action::PopupNext
-                });
-            }
-            None => {}
-        }
     }
 
     fn scroll(&mut self, delta: isize) {
@@ -1742,69 +1623,6 @@ impl Runtime {
                 total_rows: total,
             });
         }
-    }
-
-    /// Toggle the tool call, run or subagent drawn on screen `row`. Only the
-    /// fullscreen view captures the mouse; a completion popup covers the
-    /// transcript rows under it.
-    fn click(&mut self, column: u16, row: u16) {
-        if self.mode != ScreenMode::Fullscreen
-            || self.view.popup.is_some()
-            || !self.state.overlays.is_empty()
-        {
-            return;
-        }
-        if column >= self.last_width {
-            return;
-        }
-        if self
-            .mouse_view
-            .is_some_and(|view| view.prompt.contains((column, row).into()))
-        {
-            self.view.agent_focus = None;
-            self.dirty = true;
-            return;
-        }
-        if let Some(message) = goal_click(&self.state, self.mode, self.mouse_view, column, row) {
-            self.send(message);
-            return;
-        }
-        if self
-            .latest_hit()
-            .is_some_and(|area| area.contains((column, row).into()))
-        {
-            self.send(Msg::FollowTranscript);
-            return;
-        }
-        if let Some((_, session)) = self.agent_hits.iter().find(|(y, _)| *y == row) {
-            self.open_session(session.clone());
-            return;
-        }
-        if self.breadcrumb_row == Some(row) {
-            if let Some(parent) = self.view.trail.back() {
-                self.switch_session(parent);
-            }
-            return;
-        }
-        let Some(fold) = row
-            .checked_sub(self.click_top)
-            .and_then(|index| self.click_rows.get(usize::from(index)))
-            .cloned()
-            .flatten()
-        else {
-            return;
-        };
-        let now = self.state.connection.now();
-        toggle_fold(
-            &mut self.renderer,
-            &mut self.state,
-            fold,
-            now,
-            self.last_width,
-            self.page_rows,
-            self.theme,
-        );
-        self.dirty = true;
     }
 
     fn scroll_transcript(&mut self, delta: isize) {
@@ -1914,14 +1732,12 @@ impl Runtime {
 
     fn move_agent(&mut self, delta: isize) {
         let panel = agents::panel(&self.state);
-        let focus = self
-            .view
-            .agent_index(&panel)
-            .map(|idx| idx.saturating_add_signed(delta).min(panel.agents.len() - 1))
-            .or_else(|| {
-                (delta > 0 && panel.agents.len() > 1)
-                    .then(|| agents::window(&panel, None, self.view.agent_scroll).start)
-            });
+        let focus = match self.view.agent_index(&panel) {
+            Some(0) if delta < 0 => None,
+            Some(idx) => Some(idx.saturating_add_signed(delta).min(panel.agents.len() - 1)),
+            None if delta > 0 => initial_agent_focus(&panel),
+            None => None,
+        };
         self.view.focus_agent(&panel, focus);
         self.dirty = true;
     }
@@ -1995,16 +1811,16 @@ impl Runtime {
         let active_after = self.state.active_session().map(str::to_string);
         if active_after != active_before {
             self.view.agent_focus = None;
-            self.view.agent_scroll = None;
+            self.view.agent_scroll = 0;
             if active_after.is_none() {
                 self.view.trail = Trail::default();
             }
             terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;
-            self.history_body = None;
             self.state.history_prepended = false;
             self.renderer.reset();
             self.emitted = None;
+            self.banner_committed = false;
             self.reemit_all = false;
             self.view.popup = None;
             // `session.thinking` from `[tui]` is the default for a session
@@ -2166,21 +1982,18 @@ impl Runtime {
             return;
         }
         let setup = self.terminal.setup();
-        // The input thread must not consume replies to the keyboard probe.
         let guard = terminal::lock_io();
         self.terminal.restore();
-        let started = TerminalSession::start_with(setup.keyboard_enhancement, setup.title, next)
-            .or_else(|error| {
-                self.log
-                    .event(&format!("could not enter {next:?}: {error}"));
-                TerminalSession::start_with(setup.keyboard_enhancement, setup.title, self.mode)
-            });
+        let started = TerminalSession::start_with_setup(setup, next).or_else(|error| {
+            self.log
+                .event(&format!("could not enter {next:?}: {error}"));
+            TerminalSession::start_with_setup(setup, self.mode)
+        });
         match started {
             Ok(session) => {
                 if session.mode() == next {
                     self.mode = next;
                     self.history_view = false;
-                    self.history_body = None;
                 }
                 self.terminal = session;
             }
@@ -2198,13 +2011,8 @@ impl Runtime {
             let _ = self.terminal.clear_scrollback();
         }
         self.renderer.reset();
-        self.renderer
-            .set_clickable(self.mode == ScreenMode::Fullscreen);
-        self.click_rows.clear();
-        self.hover = None;
-        self.select_snapshot = None;
-        self.select_map = crate::select::Map::default();
         self.emitted = None;
+        self.banner_committed = false;
         self.state.scroll.follow();
         self.state.screen = self.mode;
         self.dirty = true;
@@ -2214,8 +2022,8 @@ impl Runtime {
     fn clear_screen(&mut self) {
         let _ = self.terminal.clear_scrollback();
         self.renderer.reset();
-        self.select_snapshot = None;
         self.emitted = None;
+        self.banner_committed = false;
         self.dirty = true;
     }
 
@@ -2237,9 +2045,6 @@ impl Runtime {
     fn draw(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
         self.renderer
             .set_compact(self.state.settings.compact_tools());
-        if !self.history_view {
-            self.terminal.set_history_mouse(false)?;
-        }
         let drawn = self
             .terminal
             .begin_frame(size)
@@ -2248,11 +2053,7 @@ impl Runtime {
                 ScreenMode::Inline => self.draw_inline(size),
             });
         self.terminal.end_frame()?;
-        drawn?;
-        if self.history_view {
-            self.terminal.set_history_mouse(true)?;
-        }
-        Ok(())
+        drawn
     }
 
     /// Drives the footer's `new output` marker: it turns on when output
@@ -2271,7 +2072,7 @@ impl Runtime {
         self.last_width = width;
         let now = self.state.connection.now();
         let panel = agents::panel(&self.state);
-        let (mut screen, prompt) = self.screen(Vec::new(), width, size.height, &panel);
+        let mut screen = self.screen(Vec::new(), width, size.height, &panel);
 
         let area = Rect::new(0, 0, width, size.height);
         let view = layout::viewport_with_pending(
@@ -2297,13 +2098,14 @@ impl Runtime {
         let height = usize::from(avail_tail.saturating_sub(todo_take));
         let theme = self.theme;
         let banner = if !self.state.home_visible() {
-            crate::home::welcome_lines(
+            crate::home::welcome_lines_in(
                 &self.state,
                 wiring::VERSION
                     .split_once('+')
                     .map_or(wiring::VERSION, |(v, _)| v),
                 now_ms(),
                 area.width,
+                u16::try_from(height).unwrap_or(u16::MAX),
                 theme,
             )
         } else {
@@ -2322,19 +2124,6 @@ impl Runtime {
         self.note_output(grew, self.state.scroll.following() && self.focused);
         self.tail_rows = (width, tail.rows);
         self.page_rows = height;
-        self.click_top = view.tail.y + u16::from(screen.breadcrumb.is_some());
-        self.click_rows = tail.targets;
-        self.breadcrumb_row =
-            (screen.breadcrumb.is_some() && view.tail.height > 0).then_some(view.tail.y);
-        self.mouse_view = Some(view);
-        self.popup_area = popup_area(area, view.rule.y, screen.popup.len());
-        self.agent_hits = agent_hits(
-            &panel,
-            self.view.agent_index(&panel),
-            self.view.agent_scroll,
-            view.agents,
-            screen.agents.len(),
-        );
         screen.tail = tail.lines;
         if self.state.home_visible() {
             screen.tail = self.home_tail(&screen, area);
@@ -2351,39 +2140,9 @@ impl Runtime {
                 theme,
             ));
         }
-        let selection = self.selection;
-        let copy = std::mem::take(&mut self.copy_selection);
-        if selection.is_some() {
-            self.select_map = crate::select::selectable(&screen, &prompt, area);
-            self.select_snapshot = None;
-        }
-        let hover = self.current_hover();
-        let map = &self.select_map;
-        let mut copied = None;
-        self.terminal.terminal_mut().draw(|frame| {
-            render_screen(frame, &screen, theme);
-            if let Some(selection) = selection
-                && copy
-            {
-                copied = Some(selection.text(map, frame.buffer_mut()));
-            }
-            if let Some(hover) = hover {
-                paint_hover(frame.buffer_mut(), hover, theme);
-            }
-            if let Some(selection) = selection {
-                selection.paint(map, frame.buffer_mut());
-            }
-        })?;
-        if selection.is_none() {
-            self.select_snapshot = Some((screen, prompt, area));
-        }
-        if let Some(text) = copied.filter(|text| !text.trim().is_empty()) {
-            let copied = terminal::copy_to_clipboard(&text)?;
-            self.send(Msg::Notice {
-                text: terminal::clipboard_notice(copied).to_string(),
-                error: false,
-            });
-        }
+        self.terminal
+            .terminal_mut()
+            .draw(|frame| render_screen(frame, &screen, theme))?;
         Ok(())
     }
 
@@ -2393,6 +2152,7 @@ impl Runtime {
         let active = self.state.active_session().map(str::to_string);
         let now = self.state.connection.now();
         if self.history_view {
+            self.banner_visible = false;
             self.terminal.clear_top()?;
             let height = layout::inline_height(size.height);
             self.page_rows = usize::from(height.saturating_sub(1));
@@ -2413,14 +2173,12 @@ impl Runtime {
                 self.theme.down()
             ))
             .style(self.theme.style(TextRole::Dim));
-            let mut history_body = None;
             self.terminal.terminal_mut().draw(|frame| {
                 let area = frame.area();
                 let body = Rect {
                     height: area.height.saturating_sub(1),
                     ..area
                 };
-                history_body = Some(body);
                 frame.render_widget(Paragraph::new(tail.lines), body);
                 frame.render_widget(
                     Paragraph::new(hint),
@@ -2431,7 +2189,6 @@ impl Runtime {
                     },
                 );
             })?;
-            self.history_body = history_body;
             return Ok(());
         }
 
@@ -2456,7 +2213,8 @@ impl Runtime {
         if let Some(page) = page {
             self.reemit_all = false;
             let mut rows = Vec::new();
-            if self.banner_committed != active {
+            let has_page = !page.rows.is_empty() || page.omitted.is_some();
+            if has_page && !self.banner_committed {
                 let banner = crate::home::welcome_lines(
                     &self.state,
                     wiring::VERSION
@@ -2469,8 +2227,8 @@ impl Runtime {
                 if !banner.is_empty() {
                     rows.extend(banner);
                     rows.push(Line::default());
+                    self.banner_committed = true;
                 }
-                self.banner_committed = active.clone();
             }
             if let Some(omitted) = page.omitted {
                 rows.push(omitted);
@@ -2496,7 +2254,7 @@ impl Runtime {
         );
         if !plan.commit.is_empty() {
             let mut rows = Vec::new();
-            if self.banner_committed != active {
+            if !self.banner_committed {
                 let banner = crate::home::welcome_lines(
                     &self.state,
                     wiring::VERSION
@@ -2509,8 +2267,8 @@ impl Runtime {
                 if !banner.is_empty() {
                     rows.extend(banner);
                     rows.push(Line::default());
+                    self.banner_committed = true;
                 }
-                self.banner_committed = active.clone();
             }
             rows.extend(transcript::commit_lines(&plan));
             self.terminal.clear_top()?;
@@ -2526,34 +2284,60 @@ impl Runtime {
         let mut tail_lines = transcript::tail_lines(&plan);
         let mut painted_top = false;
         let mut tail_from_top = false;
-        if self.banner_committed != active && crate::home::welcome_visible(&self.state) {
-            let welcome = crate::home::welcome_lines(
-                &self.state,
-                wiring::VERSION
+        let mut banner_active = false;
+        if !self.banner_committed && !self.state.home_visible() {
+            if !self.state.overlays.is_empty() {
+                // Keep the already-painted top banner visible (paused) while an
+                // overlay is open rather than erasing and flashing it.
+                if self.terminal.has_top() {
+                    painted_top = true;
+                }
+            } else {
+                let version = wiring::VERSION
                     .split_once('+')
-                    .map_or(wiring::VERSION, |(v, _)| v),
-                now_ms(),
-                width,
-                self.theme,
-            );
-            let above = size.height.saturating_sub(inline);
-            if !welcome.is_empty()
-                && self.emitted.is_none()
-                && plan.commit.is_empty()
-                && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
-            {
-                self.terminal.paint_top(&welcome, size)?;
-                painted_top = true;
-            } else if tail_lines.is_empty() {
-                tail_lines = welcome;
-                tail_from_top = true;
+                    .map_or(wiring::VERSION, |(v, _)| v);
+                let above = size.height.saturating_sub(inline);
+                if self.terminal.inserted() == 0 && plan.commit.is_empty() && above >= 1 {
+                    let welcome = crate::home::welcome_lines_in(
+                        &self.state,
+                        version,
+                        now_ms(),
+                        width,
+                        above,
+                        self.theme,
+                    );
+                    if !welcome.is_empty()
+                        && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
+                    {
+                        self.terminal
+                            .paint_top(&welcome, size, self.theme.background())?;
+                        painted_top = true;
+                        banner_active = true;
+                    }
+                }
+                if !painted_top && tail_lines.is_empty() {
+                    let tail_budget = inline.saturating_sub(5).max(1);
+                    let welcome = crate::home::welcome_lines_in(
+                        &self.state,
+                        version,
+                        now_ms(),
+                        width,
+                        tail_budget,
+                        self.theme,
+                    );
+                    if !welcome.is_empty() {
+                        tail_lines = welcome;
+                        tail_from_top = true;
+                        banner_active = true;
+                    }
+                }
             }
         }
-        self.banner_visible = painted_top || tail_from_top;
+        self.banner_visible = banner_active;
         if !painted_top {
             self.terminal.clear_top()?;
         }
-        let (mut screen, _) = self.screen(tail_lines, width, inline, &panel);
+        let mut screen = self.screen(tail_lines, width, inline, &panel);
         screen.tail_from_top = tail_from_top;
         if self.state.home_visible() {
             screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline));
@@ -2575,7 +2359,7 @@ impl Runtime {
         width: u16,
         height: u16,
         panel: &agents::AgentPanel,
-    ) -> (Screen, crate::select::Prompt) {
+    ) -> Screen {
         let now = self.state.connection.now();
         let pending_requests = pending(&self.state);
         let interrupt = self.keymap.interrupt.label();
@@ -2584,7 +2368,7 @@ impl Runtime {
         let agents = agents::panel_lines(
             panel,
             agent_index,
-            self.view.agent_scroll,
+            agent_index.map(|_| self.view.agent_scroll),
             now,
             width,
             self.theme,
@@ -2644,15 +2428,6 @@ impl Runtime {
                 ),
             ),
         };
-        let kind = if overlay.is_some() || requested {
-            crate::select::Prompt::Chrome
-        } else {
-            crate::select::Prompt::Draft(composer::copy_rows(
-                &self.state,
-                width.saturating_sub(layout::COMPOSER_INSET),
-                self.theme,
-            ))
-        };
         let pending_height = layout::viewport_with_pending(
             Rect::new(0, 0, width, height),
             u16::try_from(prompt.len()).unwrap_or(1),
@@ -2663,7 +2438,7 @@ impl Runtime {
         )
         .pending
         .height;
-        let screen = Screen {
+        Screen {
             breadcrumb: self.breadcrumb(width),
             tail,
             tail_from_top: false,
@@ -2680,8 +2455,7 @@ impl Runtime {
             }),
             prompt,
             status: self.status_line(pending_requests, width, panel),
-        };
-        (screen, kind)
+        }
     }
 
     /// The home's rows for the tail the composer leaves free in `area`.
@@ -2707,34 +2481,6 @@ impl Runtime {
             height,
             self.theme,
         )
-    }
-
-    fn current_hover(&self) -> Option<Hover> {
-        let position = self.hover?;
-        let enabled = self.view.popup.is_none() && self.state.overlays.is_empty();
-        HoverMap {
-            enabled,
-            latest: enabled.then(|| self.latest_hit()).flatten(),
-            width: self.last_width,
-            agents: &self.agent_hits,
-            breadcrumb: self.breadcrumb_row,
-            click_top: self.click_top,
-            clicks: &self.click_rows,
-        }
-        .resolve(position)
-    }
-
-    fn latest_hit(&self) -> Option<Rect> {
-        let view = self.mouse_view?;
-        let hit = latest_hit(Some(view), self.state.scroll.offset(), self.theme)?;
-        let room = self
-            .retry_line(view.rule.width)
-            .map_or(view.rule.width, |line| {
-                view.rule
-                    .width
-                    .saturating_sub(layout::measured(&line) as u16 + 1)
-            });
-        (hit.right() <= view.rule.x + room).then_some(hit)
     }
 
     fn retry_line(&self, width: u16) -> Option<Line<'static>> {
@@ -2856,9 +2602,88 @@ pub fn draw_wait(since_draw: Duration) -> Duration {
     DRAW_GAP.saturating_sub(since_draw)
 }
 
-/// How long the loop sleeps before the next tick.
+/// How long the loop sleeps before the next tick (local terminal).
 pub fn tick_period(redraws: bool) -> Duration {
-    if redraws { TICK } else { IDLE_TICK }
+    tick_period_for(redraws, false)
+}
+
+/// How long the loop sleeps before the next tick, throttled over SSH/mosh.
+pub fn tick_period_for(redraws: bool, remote: bool) -> Duration {
+    if !redraws {
+        IDLE_TICK
+    } else if remote {
+        REMOTE_TICK
+    } else {
+        TICK
+    }
+}
+
+/// Cadence for welcome orb frames, throttled over SSH/mosh.
+pub fn welcome_tick_for(remote: bool) -> Duration {
+    if remote {
+        REMOTE_WELCOME_TICK
+    } else {
+        WELCOME_TICK
+    }
+}
+
+/// Which row in the agents panel `Down` from an empty composer should focus:
+/// the first child when `main` is row 0 and already open, else row 0.
+fn initial_agent_focus(panel: &agents::AgentPanel) -> Option<usize> {
+    if panel.agents.len() <= 1 {
+        return None;
+    }
+    if panel.agents[0].current {
+        Some(1)
+    } else {
+        Some(0)
+    }
+}
+
+/// Handle a prepared bracketed paste while an overlay is open.
+///
+/// Ignores action/read-only overlays, appends directly to text fields in
+/// `Overlay::Form`, and emits one capped `Msg::OverlayFilter` on filterable
+/// pickers.
+fn paste_into_overlay(state: &mut AppState, text: &str) -> Option<Msg> {
+    let single: String = text.chars().filter(|&c| c != '\n' && c != '\r').collect();
+    if single.is_empty() {
+        return None;
+    }
+    match state.overlays.top() {
+        Some(
+            Overlay::Mcp | Overlay::Import | Overlay::Questions | Overlay::Goal | Overlay::Settings,
+        )
+        | None => None,
+        Some(Overlay::Form) => {
+            let row = state
+                .overlays
+                .top_surface()
+                .map_or(0, plasma_tui_core::Surface::selected);
+            if let Some(form) = state.manage.form.as_mut()
+                && let Some(&idx) = form.visible().get(row)
+            {
+                let field = &mut form.fields[idx];
+                if field.choices.is_empty() && !field.locked {
+                    field.value.push_str(&single);
+                    form.error = None;
+                }
+            }
+            None
+        }
+        Some(_) => {
+            let current = state
+                .overlays
+                .top_surface()
+                .map_or("", plasma_tui_core::Surface::filter);
+            let filter: String = current
+                .chars()
+                .chain(single.chars())
+                .take(MAX_OVERLAY_FILTER_CHARS)
+                .collect();
+            Some(Msg::OverlayFilter { filter })
+        }
+    }
 }
 
 /// Whether a timer tick must repaint: only a moving clock (a running turn, a
@@ -2941,11 +2766,12 @@ fn fullscreen_tail_with_banner(
     let banner_rows = banner.len();
     let mut head = banner;
     let transcript_head = transcript_head(state, width, theme);
+    let transcript_head_empty = transcript_head.is_empty();
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let body_rows = renderer.measure(&items, now, width);
-    if !head.is_empty() && (!transcript_head.is_empty() || body_rows > 0) {
+    if !head.is_empty() && (!transcript_head_empty || body_rows > 0) {
         head.push(Line::default());
     }
     head.extend(transcript_head);
@@ -2955,8 +2781,12 @@ fn fullscreen_tail_with_banner(
     } else {
         state.scroll.measure(total, height);
     }
-    let end = total - state.scroll.offset();
-    let start = end.saturating_sub(height);
+    let (start, end) = if body_rows == 0 && transcript_head_empty {
+        (0, total.min(height))
+    } else {
+        let end = total - state.scroll.offset();
+        (end.saturating_sub(height), end)
+    };
     let banner_visible = banner_rows > 0 && start < banner_rows;
     let shown = start.min(head.len())..end.min(head.len());
     let mut lines: Vec<Line<'static>> = head
@@ -2965,7 +2795,7 @@ fn fullscreen_tail_with_banner(
         .unwrap_or_default();
     let mut targets = vec![None; shown.len()];
     let rows = start.saturating_sub(head.len())..end.saturating_sub(head.len());
-    renderer.append_view(&items, rows, &mut lines, &mut targets);
+    renderer.append_view(&items, rows, now, width, &mut lines, &mut targets);
     (
         FullscreenTail {
             lines,
@@ -2976,8 +2806,25 @@ fn fullscreen_tail_with_banner(
     )
 }
 
+fn fullscreen_banner_rows(state: &AppState, width: u16, height: usize, theme: Theme) -> usize {
+    if state.home_visible() {
+        return 0;
+    }
+    crate::home::welcome_lines_in(
+        state,
+        wiring::VERSION
+            .split_once('+')
+            .map_or(wiring::VERSION, |(v, _)| v),
+        0.0,
+        width,
+        u16::try_from(height).unwrap_or(u16::MAX),
+        theme,
+    )
+    .len()
+}
+
 /// Expand or collapse `fold` in the fullscreen view and keep the rows above
-/// it where they were, so the clicked row stays under the pointer.
+/// it where they were.
 pub fn toggle_fold(
     renderer: &mut Renderer,
     state: &mut AppState,
@@ -2987,7 +2834,7 @@ pub fn toggle_fold(
     height: usize,
     theme: Theme,
 ) {
-    refold(renderer, state, now, width, height, theme, |renderer| {
+    refold_with_banner(renderer, state, now, width, height, theme, 0, |renderer| {
         renderer.toggle(fold);
     });
 }
@@ -3002,27 +2849,31 @@ pub fn toggle_expand_all(
     height: usize,
     theme: Theme,
 ) {
-    refold(renderer, state, now, width, height, theme, |renderer| {
+    refold_with_banner(renderer, state, now, width, height, theme, 0, |renderer| {
         renderer.set_expand_all(!renderer.expand_all());
     });
 }
 
-fn refold(
+#[allow(clippy::too_many_arguments)]
+fn refold_with_banner(
     renderer: &mut Renderer,
     state: &mut AppState,
     now: f64,
     width: u16,
     height: usize,
     theme: Theme,
+    banner_rows: usize,
     apply: impl FnOnce(&mut Renderer),
 ) {
-    let head = transcript_head(state, width, theme).len();
+    let transcript_head_len = transcript_head(state, width, theme).len();
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let before = renderer.measure(&items, now, width);
     apply(renderer);
     let after = renderer.measure(&items, now, width);
+    let banner_gap = usize::from(banner_rows > 0 && (transcript_head_len > 0 || after > 0));
+    let head = banner_rows + banner_gap + transcript_head_len;
     let following = state.scroll.following();
     // A scrolled view already keeps its top row when the transcript grows.
     state.scroll.measure(head + after, height);
@@ -3108,199 +2959,54 @@ fn spawn_ordered(
 fn spawn_input(tx: UnboundedSender<Input>) {
     std::thread::spawn(move || {
         while !tx.is_closed() {
-            let mut idle = false;
+            if terminal::io_waiting() {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
             let ready = {
                 // Keep terminal query replies out of both poll and read.
+                // 50ms poll timeout (~20 Hz idle) wakes immediately on input.
                 let _guard = terminal::lock_io();
-                match event::poll(Duration::ZERO) {
+                match event::poll(Duration::from_millis(50)) {
                     Ok(true) => Some(event::read()),
-                    Ok(false) => {
-                        idle = true;
-                        None
-                    }
+                    Ok(false) => None,
                     Err(_) => break,
                 }
             };
-            if idle {
-                std::thread::sleep(Duration::from_millis(2));
+            let Some(ready) = ready else {
                 continue;
-            }
+            };
             match ready {
-                Some(Ok(event::Event::Key(key))) => {
+                Ok(event::Event::Key(key)) => {
                     if tx.send(Input::Key(key)).is_err() {
                         break;
                     }
                 }
-                Some(Ok(event::Event::Paste(text))) => {
+                Ok(event::Event::Paste(text)) => {
                     if tx.send(Input::Paste(text)).is_err() {
                         break;
                     }
                 }
-                Some(Ok(event::Event::Resize(_, _))) => {
+                Ok(event::Event::Resize(_, _)) => {
                     if tx.send(Input::Resize).is_err() {
                         break;
                     }
                 }
-                Some(Ok(event::Event::FocusGained)) => {
+                Ok(event::Event::FocusGained) => {
                     if tx.send(Input::Focus(true)).is_err() {
                         break;
                     }
                 }
-                Some(Ok(event::Event::FocusLost)) => {
+                Ok(event::Event::FocusLost) => {
                     if tx.send(Input::Focus(false)).is_err() {
                         break;
                     }
                 }
-                Some(Ok(event::Event::Mouse(mouse))) => {
-                    let input = match mouse.kind {
-                        MouseEventKind::ScrollUp => {
-                            Input::Wheel(-WHEEL_ROWS, mouse.column, mouse.row)
-                        }
-                        MouseEventKind::ScrollDown => {
-                            Input::Wheel(WHEEL_ROWS, mouse.column, mouse.row)
-                        }
-                        MouseEventKind::Down(MouseButton::Left) => {
-                            Input::Mouse(Press::Down, mouse.column, mouse.row)
-                        }
-                        MouseEventKind::Drag(MouseButton::Left) => {
-                            Input::Mouse(Press::Drag, mouse.column, mouse.row)
-                        }
-                        MouseEventKind::Moved => Input::Mouse(Press::Move, mouse.column, mouse.row),
-                        MouseEventKind::Up(MouseButton::Left) => {
-                            Input::Mouse(Press::Up, mouse.column, mouse.row)
-                        }
-                        _ => continue,
-                    };
-                    if tx.send(input).is_err() {
-                        break;
-                    }
-                }
-                Some(Err(_)) | None => break,
+                Ok(event::Event::Mouse(_)) => {}
+                Err(_) => break,
             }
         }
     });
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Hover {
-    Agent(u16),
-    Action(u16),
-    Latest(Rect),
-}
-
-struct HoverMap<'a> {
-    enabled: bool,
-    latest: Option<Rect>,
-    width: u16,
-    agents: &'a [(u16, String)],
-    breadcrumb: Option<u16>,
-    click_top: u16,
-    clicks: &'a [Option<transcript::Fold>],
-}
-
-impl HoverMap<'_> {
-    fn resolve(&self, position: (u16, u16)) -> Option<Hover> {
-        if !self.enabled {
-            return None;
-        }
-        self.latest
-            .filter(|area| area.contains(position.into()))
-            .map(Hover::Latest)
-            .or_else(|| {
-                hover_target(
-                    position,
-                    self.width,
-                    self.agents,
-                    self.breadcrumb,
-                    self.click_top,
-                    self.clicks,
-                )
-            })
-    }
-}
-
-fn move_hover(hover: &mut Option<(u16, u16)>, position: (u16, u16), map: &HoverMap<'_>) -> bool {
-    if *hover == Some(position) {
-        return false;
-    }
-    let before = (*hover).and_then(|pos| map.resolve(pos));
-    *hover = Some(position);
-    let after = map.resolve(position);
-    before != after
-}
-
-fn latest_hit(view: Option<layout::Viewport>, below: usize, theme: Theme) -> Option<Rect> {
-    layout::latest_area(view?.rule, below, theme)
-}
-
-fn hover_target(
-    (column, row): (u16, u16),
-    width: u16,
-    agents: &[(u16, String)],
-    breadcrumb: Option<u16>,
-    click_top: u16,
-    clicks: &[Option<transcript::Fold>],
-) -> Option<Hover> {
-    if column >= width {
-        return None;
-    }
-    if agents.iter().any(|(y, _)| *y == row) {
-        return Some(Hover::Agent(row));
-    }
-    if breadcrumb == Some(row)
-        || row
-            .checked_sub(click_top)
-            .and_then(|index| clicks.get(usize::from(index)))
-            .is_some_and(Option::is_some)
-    {
-        return Some(Hover::Action(row));
-    }
-    None
-}
-
-fn paint_hover(buffer: &mut ratatui::buffer::Buffer, hover: Hover, theme: Theme) {
-    let area = buffer.area;
-    match hover {
-        Hover::Agent(row) if row >= area.top() && row < area.bottom() && area.width > 0 => {
-            let cell = &mut buffer[(area.x, row)];
-            if cell.symbol().trim().is_empty() {
-                cell.set_symbol(theme.arrow())
-                    .set_style(theme.style(TextRole::Dim));
-            }
-        }
-        Hover::Latest(target) => {
-            let target = target.intersection(area);
-            for column in target.left()..target.right() {
-                let cell = &mut buffer[(column, target.y)];
-                cell.set_style(cell.style().patch(theme.style(TextRole::Hover)));
-            }
-        }
-        Hover::Action(row) if row >= area.top() && row < area.bottom() => {
-            for column in area.left()..area.right() {
-                let cell = &mut buffer[(column, row)];
-                if !cell.symbol().trim().is_empty() {
-                    cell.set_style(cell.style().patch(theme.style(TextRole::Hover)));
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn goal_click(
-    state: &AppState,
-    mode: ScreenMode,
-    view: Option<layout::Viewport>,
-    column: u16,
-    row: u16,
-) -> Option<Msg> {
-    let view = view?;
-    (mode == ScreenMode::Fullscreen
-        && layout::goal_area(view.status, state.footer().goal.as_ref())
-            .contains((column, row).into()))
-    .then_some(Msg::PushOverlay {
-        overlay: plasma_tui_core::Overlay::Goal,
-    })
 }
 
 fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
@@ -3312,57 +3018,6 @@ fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
         .min(area.height.saturating_sub(2).max(1));
     let y = rule_y.saturating_sub(height).max(area.y);
     Some(Rect::new(area.x, y, area.width, height))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WheelTarget {
-    Transcript,
-    Agents,
-    Request,
-    Prompt,
-    Popup,
-}
-
-fn wheel_target(
-    view: layout::Viewport,
-    popup: Option<Rect>,
-    column: u16,
-    row: u16,
-) -> Option<WheelTarget> {
-    let position = (column, row).into();
-    if popup.is_some_and(|area| area.contains(position)) {
-        return Some(WheelTarget::Popup);
-    }
-    [
-        (view.agents, WheelTarget::Agents),
-        (view.request, WheelTarget::Request),
-        (view.prompt, WheelTarget::Prompt),
-        (view.tail, WheelTarget::Transcript),
-    ]
-    .into_iter()
-    .find_map(|(area, target)| area.contains(position).then_some(target))
-}
-
-fn agent_hits(
-    panel: &agents::AgentPanel,
-    focus: Option<usize>,
-    scroll: Option<usize>,
-    area: Rect,
-    rendered_rows: usize,
-) -> Vec<(u16, String)> {
-    if rendered_rows == 0 {
-        return Vec::new();
-    }
-    agents::window(panel, focus, scroll)
-        .enumerate()
-        .filter_map(|(offset, index)| {
-            let row = area.y.saturating_add(u16::try_from(offset).ok()?);
-            if row >= area.y.saturating_add(area.height) {
-                return None;
-            }
-            panel.agents[index].session_id.clone().map(|id| (row, id))
-        })
-        .collect()
 }
 
 fn now_ms() -> f64 {
@@ -3506,58 +3161,9 @@ mod dialog_tests {
 }
 
 #[cfg(test)]
-mod mouse_tests {
+mod runtime_tests {
     use super::*;
     use plasma_protocol::TaskStatus;
-    use ratatui::buffer::Buffer;
-
-    #[test]
-    fn latest_mouse_target_matches_the_label_and_hover_changes_no_text() {
-        for color in [
-            crate::theme::ColorTier::TrueColor,
-            crate::theme::ColorTier::Ansi256,
-            crate::theme::ColorTier::Ansi16,
-            crate::theme::ColorTier::Mono,
-        ] {
-            for glyph in [
-                crate::theme::GlyphTier::Blocks,
-                crate::theme::GlyphTier::Ascii,
-            ] {
-                let theme = Theme::new(color, glyph);
-                for width in [0, 1, 5, 6, 10, 20, 40, 80] {
-                    let area = Rect::new(0, 0, width, 8);
-                    let view = layout::viewport_layout(area, 1, 0, false, 0);
-                    let hit = latest_hit(Some(view), 37, theme);
-                    assert!(latest_hit(Some(view), 0, theme).is_none());
-                    assert!(latest_hit(None, 37, theme).is_none());
-                    if let Some(hit) = hit {
-                        assert!(!hit.contains((hit.x - 1, hit.y).into()));
-                        assert!(!hit.contains((hit.right(), hit.y).into()));
-                        let mut buffer = Buffer::empty(area);
-                        buffer.set_line(
-                            0,
-                            view.rule.y,
-                            &layout::latest_rule(37, width, theme),
-                            width,
-                        );
-                        let before = buffer.clone();
-                        paint_hover(&mut buffer, Hover::Latest(hit), theme);
-                        for row in area.top()..area.bottom() {
-                            for column in area.left()..area.right() {
-                                assert_eq!(
-                                    buffer[(column, row)].symbol(),
-                                    before[(column, row)].symbol()
-                                );
-                                if !hit.contains((column, row).into()) {
-                                    assert_eq!(buffer[(column, row)], before[(column, row)]);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     #[test]
     fn history_prepend_keeps_rows_anchored_without_reemitting_inline_history()
@@ -3617,121 +3223,6 @@ mod mouse_tests {
         assert!(plan.commit.is_empty());
         assert!(plan.tail.is_empty());
         Ok(())
-    }
-
-    #[test]
-    fn goal_right_edge_opens_details_but_inline_never_captures_clicks()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let mut state = AppState::default();
-        plasma_tui_core::update(
-            &mut state,
-            Msg::SelectSession {
-                session_id: "main".into(),
-            },
-        );
-        state.sessions.set_metadata("main", serde_json::json!({
-            "goal": { "text": "ship the release", "status": "paused", "reason": "budget reached" }
-        }));
-        let view = layout::viewport_layout(Rect::new(0, 0, 80, 24), 1, 0, false, 0);
-        let message = goal_click(&state, ScreenMode::Fullscreen, Some(view), 79, 23);
-        assert!(matches!(
-            message,
-            Some(Msg::PushOverlay {
-                overlay: plasma_tui_core::Overlay::Goal
-            })
-        ));
-        assert!(goal_click(&state, ScreenMode::Fullscreen, Some(view), 68, 23).is_none());
-        assert!(goal_click(&state, ScreenMode::Inline, Some(view), 79, 23).is_none());
-        assert!(goal_click(&state, ScreenMode::Fullscreen, None, 79, 23).is_none());
-        plasma_tui_core::update(&mut state, message.ok_or("goal click")?);
-        let surface = state.overlays.top_surface().ok_or("goal details")?;
-        let rows = plasma_tui_core::surface_rows(&state, surface);
-        assert!(rows.items()[0].title.contains("ship the release"));
-        assert!(rows.items()[0].title.contains("budget reached"));
-        Ok(())
-    }
-
-    #[test]
-    fn hover_uses_actionable_rows() {
-        let agents = vec![(2, "child".to_owned())];
-        let clicks = vec![None, Some(transcript::Fold::Call("tool".to_owned()))];
-        let target = |position| hover_target(position, 80, &agents, Some(4), 6, &clicks);
-        assert_eq!(target((0, 2)), Some(Hover::Agent(2)));
-        assert_eq!(target((79, 4)), Some(Hover::Action(4)));
-        assert_eq!(target((10, 7)), Some(Hover::Action(7)));
-        assert_eq!(target((10, 6)), None);
-        assert_eq!(target((80, 2)), None);
-    }
-
-    #[test]
-    fn hover_paints_with_theme_across_tiers() {
-        use crate::theme::{ColorTier, GlyphTier};
-        use ratatui::style::Modifier;
-
-        for color in [
-            ColorTier::TrueColor,
-            ColorTier::Ansi256,
-            ColorTier::Ansi16,
-            ColorTier::Mono,
-        ] {
-            for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-                let theme = Theme::new(color, glyph);
-                let mut buffer = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 8, 2));
-                buffer[(1, 1)]
-                    .set_symbol("x")
-                    .set_style(theme.style(TextRole::Error));
-                let original = buffer[(1, 1)].style();
-                paint_hover(&mut buffer, Hover::Agent(0), theme);
-                paint_hover(&mut buffer, Hover::Action(1), theme);
-                assert_eq!(buffer[(0, 0)].symbol(), theme.arrow());
-                buffer[(0, 0)].set_style(theme.style(TextRole::FormSelected));
-                let focused = buffer[(0, 0)].clone();
-                paint_hover(&mut buffer, Hover::Agent(0), theme);
-                assert_eq!(buffer[(0, 0)], focused);
-                assert_eq!(
-                    buffer[(1, 1)].fg,
-                    original.fg.unwrap_or(ratatui::style::Color::Reset)
-                );
-                assert!(buffer[(1, 1)].modifier.contains(Modifier::BOLD));
-                assert!(!buffer[(1, 1)].modifier.contains(Modifier::UNDERLINED));
-                assert!(!buffer[(0, 1)].modifier.contains(Modifier::BOLD));
-            }
-        }
-    }
-
-    #[test]
-    fn wheel_targets_the_panel_under_the_pointer() {
-        let area = Rect::new(2, 3, 80, 40);
-        let view = layout::viewport_layout(area, 4, 3, true, 10);
-        for (rect, target) in [
-            (view.tail, WheelTarget::Transcript),
-            (view.request, WheelTarget::Request),
-            (view.prompt, WheelTarget::Prompt),
-            (view.agents, WheelTarget::Agents),
-        ] {
-            assert!(rect.height > 0);
-            assert_eq!(wheel_target(view, None, rect.x, rect.y), Some(target));
-            assert_eq!(
-                wheel_target(view, None, rect.right() - 1, rect.bottom() - 1),
-                Some(target)
-            );
-        }
-        assert_eq!(wheel_target(view, None, area.x, view.rule.y), None);
-        assert_eq!(wheel_target(view, None, area.x, view.status.y), None);
-        assert_eq!(wheel_target(view, None, area.right(), view.tail.y), None);
-        assert_eq!(wheel_target(view, None, area.x, area.bottom()), None);
-
-        let popup = popup_area(area, view.rule.y, 3);
-        let row = view.rule.y - 1;
-        assert_eq!(
-            wheel_target(view, popup, area.x, row),
-            Some(WheelTarget::Popup)
-        );
-        assert_eq!(
-            wheel_target(view, popup, view.agents.x, view.agents.y),
-            Some(WheelTarget::Agents)
-        );
-        assert_eq!(popup_area(area, view.rule.y, 0), None);
     }
 
     #[test]
@@ -4006,97 +3497,6 @@ mod mouse_tests {
     }
 
     #[test]
-    fn agent_hit_rows_follow_window_and_clipping() {
-        let panel = agents::AgentPanel {
-            agents: (0..10)
-                .map(|i| agents::AgentRow {
-                    kind: agents::RowKind::Agent,
-                    name: String::new(),
-                    resumed: false,
-                    title: String::new(),
-                    status: TaskStatus::Running,
-                    started: None,
-                    completed: None,
-                    input: None,
-                    output: None,
-                    activity: None,
-                    session_id: (i != 3).then(|| i.to_string()),
-                    task_id: None,
-                    log: None,
-                    branch: String::new(),
-                    current: false,
-                })
-                .collect(),
-        };
-        assert_eq!(
-            agent_hits(&panel, None, None, Rect::new(0, 10, 80, 4), 10),
-            vec![(10, "2".into()), (12, "4".into()), (13, "5".into())]
-        );
-        assert_eq!(
-            agent_hits(&panel, None, Some(0), Rect::new(0, 10, 80, 4), 10),
-            vec![(10, "0".into()), (11, "1".into()), (12, "2".into())]
-        );
-        assert!(agent_hits(&panel, None, None, Rect::new(0, 10, 80, 0), 0).is_empty());
-        assert_eq!(
-            agent_hits(&panel, Some(0), None, Rect::new(0, 10, 80, 2), 10),
-            vec![(10, "0".into()), (11, "1".into())]
-        );
-    }
-
-    #[test]
-    fn mouse_move_skips_non_interactive_redraws_and_flags_target_transitions() {
-        let agents = vec![(2, "child".to_owned())];
-        let clicks = vec![
-            None,
-            Some(transcript::Fold::Call("tool_a".to_owned())),
-            Some(transcript::Fold::Call("tool_b".to_owned())),
-        ];
-        let latest_rect = Rect::new(30, 10, 12, 1);
-        let map = HoverMap {
-            enabled: true,
-            latest: Some(latest_rect),
-            width: 80,
-            agents: &agents,
-            breadcrumb: Some(4),
-            click_top: 6,
-            clicks: &clicks,
-        };
-        let mut hover = None;
-
-        // Moving across empty space (`None -> None`) triggers no redraw.
-        assert!(!move_hover(&mut hover, (1, 0), &map));
-        assert!(!move_hover(&mut hover, (2, 0), &map));
-        assert!(!move_hover(&mut hover, (10, 6), &map));
-        // Duplicate cell is a no-op.
-        assert!(!move_hover(&mut hover, (10, 6), &map));
-
-        // Entering an interactive row (`None -> Some(Action(7))`) triggers a redraw.
-        assert!(move_hover(&mut hover, (10, 7), &map));
-        // Moving within the same hovered row (`Action(7) -> Action(7)`) does not.
-        assert!(!move_hover(&mut hover, (25, 7), &map));
-
-        // Switching targets (`Action(7) -> Action(8) -> Agent(2) -> Latest`) triggers redraws.
-        assert!(move_hover(&mut hover, (25, 8), &map));
-        assert!(move_hover(&mut hover, (4, 2), &map));
-        assert!(!move_hover(&mut hover, (8, 2), &map));
-        assert!(move_hover(&mut hover, (32, 10), &map));
-        assert!(!move_hover(&mut hover, (38, 10), &map));
-
-        // Leaving an interactive target (`Latest -> None`) triggers a redraw.
-        assert!(move_hover(&mut hover, (0, 10), &map));
-        assert!(!move_hover(&mut hover, (5, 10), &map));
-
-        // When suppressed by a popup/overlay, all moves resolve to `None` and skip redraws.
-        let suppressed = HoverMap {
-            enabled: false,
-            ..map
-        };
-        assert_eq!(suppressed.resolve((10, 7)), None);
-        assert!(!move_hover(&mut hover, (10, 7), &suppressed));
-        assert!(!move_hover(&mut hover, (25, 8), &suppressed));
-    }
-
-    #[test]
     fn take_queued_batches_up_to_cap_and_leaves_remaining_items()
     -> Result<(), Box<dyn std::error::Error>> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -4129,12 +3529,7 @@ mod mouse_tests {
     }
 
     #[test]
-    fn interactive_input_distinguishes_hover_moves_from_real_interaction() {
-        assert!(!is_interactive_input(&Input::Mouse(Press::Move, 4, 5)));
-        assert!(is_interactive_input(&Input::Mouse(Press::Down, 4, 5)));
-        assert!(is_interactive_input(&Input::Mouse(Press::Drag, 4, 5)));
-        assert!(is_interactive_input(&Input::Mouse(Press::Up, 4, 5)));
-        assert!(is_interactive_input(&Input::Wheel(3, 4, 5)));
+    fn interactive_input_excludes_resize() {
         assert!(is_interactive_input(&Input::Key(KeyEvent::new(
             event::KeyCode::Char('a'),
             event::KeyModifiers::NONE
@@ -4142,5 +3537,128 @@ mod mouse_tests {
         assert!(is_interactive_input(&Input::Paste("hi".to_owned())));
         assert!(!is_interactive_input(&Input::Resize));
         assert!(is_interactive_input(&Input::Focus(true)));
+    }
+
+    #[test]
+    fn ssh_cadences_throttle_live_and_welcome_ticks() {
+        assert_eq!(tick_period_for(true, false), TICK);
+        assert_eq!(tick_period_for(true, true), REMOTE_TICK);
+        assert_eq!(tick_period_for(false, true), IDLE_TICK);
+        assert_eq!(welcome_tick_for(false), WELCOME_TICK);
+        assert_eq!(welcome_tick_for(true), REMOTE_WELCOME_TICK);
+        assert!(REMOTE_TICK > TICK);
+        assert!(REMOTE_WELCOME_TICK > WELCOME_TICK);
+    }
+
+    #[test]
+    fn fullscreen_tail_with_banner_anchors_top_when_body_is_empty() {
+        let mut state = AppState::default();
+        let theme = Theme::new(
+            crate::theme::ColorTier::Mono,
+            crate::theme::GlyphTier::Ascii,
+        );
+        let mut renderer = Renderer::new(theme);
+        let banner: Vec<Line<'static>> =
+            (0..7).map(|i| Line::from(format!("orb row {i}"))).collect();
+        let (view, _) =
+            fullscreen_tail_with_banner(&mut renderer, &mut state, 100.0, 80, 4, theme, banner);
+        assert_eq!(view.lines.len(), 4);
+        assert_eq!(view.lines[0].to_string(), "orb row 0");
+        assert_eq!(view.lines[3].to_string(), "orb row 3");
+    }
+
+    #[test]
+    fn paste_into_overlay_ignores_action_overlays_appends_form_text_and_caps_filter()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Action/read-only overlays ignore bracketed pastes.
+        for overlay in [
+            Overlay::Mcp,
+            Overlay::Import,
+            Overlay::Questions,
+            Overlay::Goal,
+            Overlay::Settings,
+        ] {
+            let mut state = AppState::default();
+            state.overlays.push(overlay);
+            assert!(
+                paste_into_overlay(&mut state, "ignored paste").is_none(),
+                "{overlay:?} must ignore paste"
+            );
+        }
+
+        // Overlay::Form appends single-line text directly to unlocked text fields and ignores choice fields.
+        let mut state = AppState::default();
+        state.composer.set_draft("/connect custom");
+        update(&mut state, Msg::SubmitPrompt);
+        assert_eq!(state.overlays.top(), Some(Overlay::Form));
+        // Field 0 is Provider ID (unlocked text field).
+        assert!(paste_into_overlay(&mut state, "my-\nprovider\r").is_none());
+        let form = state.manage.form.as_ref().ok_or("missing custom form")?;
+        assert_eq!(form.fields[0].value, "my-provider");
+
+        // Filterable pickers emit ONE capped Msg::OverlayFilter.
+        let mut state = AppState::default();
+        state.overlays.push(Overlay::Sessions);
+        let huge = "a\n".repeat(300);
+        let msg = paste_into_overlay(&mut state, &huge).ok_or("expected filter msg")?;
+        let Msg::OverlayFilter { filter } = msg else {
+            return Err(format!("expected OverlayFilter, got {msg:?}").into());
+        };
+        assert_eq!(filter.chars().count(), MAX_OVERLAY_FILTER_CHARS);
+        assert!(!filter.contains('\n'));
+        Ok(())
+    }
+
+    #[test]
+    fn agent_navigation_scrolls_statefully_and_exits_to_composer_on_up_at_zero()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        for i in 0..12usize {
+            state.tasks.apply_task(&agent_task(
+                &format!("kid_{i}"),
+                TaskStatus::Running,
+                i as f64,
+            )?);
+        }
+        let panel = agents::panel(&state);
+        assert!(panel.agents[0].current);
+        assert_eq!(
+            initial_agent_focus(&panel),
+            Some(1),
+            "when main is row 0 and current, Down focuses first child"
+        );
+
+        let room = usize::from(layout::AGENT_ROWS) - 2;
+        let mut view = View::default();
+        view.focus_agent(&panel, Some(1));
+        assert_eq!(view.agent_scroll, 0);
+
+        // Moving down past the visible window advances scroll minimally.
+        view.focus_agent(&panel, Some(room + 1));
+        let after_down = view.agent_scroll;
+        assert_eq!(
+            after_down,
+            2,
+            "scroll must advance minimally to keep row {} visible",
+            room + 1
+        );
+
+        // Moving up by 1 within the visible window keeps scroll steady (no snap-back).
+        view.focus_agent(&panel, Some(room));
+        assert_eq!(view.agent_scroll, after_down);
+
+        // Moving back to row 0 pulls scroll to 0, and stepping above 0 releases focus to composer.
+        view.focus_agent(&panel, Some(0));
+        assert_eq!(view.agent_scroll, 0);
+        assert_eq!(view.agent_index(&panel), Some(0));
+        view.focus_agent(&panel, None);
+        assert_eq!(view.agent_index(&panel), None);
+        Ok(())
     }
 }

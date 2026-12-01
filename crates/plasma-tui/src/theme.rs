@@ -42,8 +42,23 @@ impl ColorTier {
                 return Self::TrueColor;
             }
         }
-        let term = term.to_ascii_lowercase();
-        if term.contains("truecolor") || term.contains("24bit") {
+        let term = term.trim().to_ascii_lowercase();
+        if term.contains("truecolor")
+            || term.contains("24bit")
+            || term.ends_with("-direct")
+            || matches!(
+                term.as_str(),
+                "xterm-ghostty"
+                    | "xterm-kitty"
+                    | "alacritty"
+                    | "foot"
+                    | "foot-extra"
+                    | "wezterm"
+                    | "rio"
+                    | "contour"
+                    | "mintty"
+            )
+        {
             return Self::TrueColor;
         }
         if term.contains("256color") || term.contains("256") {
@@ -242,7 +257,10 @@ impl TextRole {
             Self::Queued => (0x8b, 0x90, 0x9c),
             Self::Blocked => (0xd9, 0x8c, 0x5f),
             Self::BarTrack => (0x5c, 0x63, 0x70),
-            Self::Code | Self::InlineCode => (0xd4, 0xd8, 0xe2),
+            Self::Code => (0xd4, 0xd8, 0xe2),
+            // Balanced teal with ~4:1 contrast on both dark and light terminals
+            // when the terminal's background is unknown (e.g. over SSH).
+            Self::InlineCode => (0x26, 0x8b, 0x99),
             Self::Warning => (0xe5, 0xc0, 0x7b),
             Self::Error => (0xf2, 0x6d, 0x6d),
             Self::ComposerMarker | Self::ComposerText => (0xe8, 0xea, 0xef),
@@ -322,6 +340,7 @@ impl TextRole {
             Self::DiffAddedEmphasis => (0x0d, 0x5c, 0x33),
             Self::DiffRemovedEmphasis => (0x8f, 0x1f, 0x1a),
             Self::BarTrack => (0xb8, 0xbc, 0xc4),
+            Self::InlineCode => (0x0d, 0x6e, 0x7d),
             other => other.rgb(),
         }
     }
@@ -330,9 +349,8 @@ impl TextRole {
     /// Console palette is closer to grey than to its own hue.
     pub fn ansi16(self) -> Color {
         match self {
-            Self::Primary | Self::User | Self::Code | Self::InlineCode | Self::Hover => {
-                Color::Reset
-            }
+            Self::Primary | Self::User | Self::Code | Self::Hover => Color::Reset,
+            Self::InlineCode => Color::Cyan,
             Self::ComposerMarker | Self::ComposerText => Color::Reset,
             Self::ProseStrong => Color::LightCyan,
             Self::Link => Color::LightBlue,
@@ -535,7 +553,6 @@ impl Theme {
                 TextRole::Primary
                     | TextRole::User
                     | TextRole::Code
-                    | TextRole::InlineCode
                     | TextRole::ComposerMarker
                     | TextRole::ComposerText
                     | TextRole::FormText
@@ -602,8 +619,13 @@ impl Theme {
         }
     }
 
-    /// A background a step off the terminal's own, light or dark; none in mono.
+    /// A subtle code background only when Plasma owns the full screen
+    /// background (`opaque`). Never paints a mismatched dark/light box when
+    /// the terminal's background polarity may be unknown (e.g. over SSH).
     fn code_background(self) -> Option<Color> {
+        if !self.opaque {
+            return None;
+        }
         let (red, green, blue) = if self.light {
             (0xe8, 0xea, 0xee)
         } else {
@@ -993,6 +1015,7 @@ fn on_light(color: Color) -> Color {
         Color::LightMagenta => Color::Magenta,
         Color::Gray => Color::DarkGray,
         Color::DarkGray => Color::Gray,
+        Color::White => Color::Black,
         other => other,
     }
 }

@@ -1,12 +1,8 @@
 use plasma_tui::layout;
-use plasma_tui::runtime::Screen;
-use plasma_tui::runtime::render_screen;
-use plasma_tui::select::Prompt;
-use plasma_tui::select::{Selection, selectable};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui::transcript::Renderer;
 use plasma_tui_core::{AppState, Msg, Overlay, update};
-use ratatui::{Terminal, backend::TestBackend, layout::Rect, text::Line};
+use ratatui::layout::Rect;
 
 #[test]
 fn latest_rule_and_hit_area_fit_tiny_layouts_in_every_tier() {
@@ -77,21 +73,6 @@ fn palette_latest_preserves_draft_selection_and_does_not_reemit_inline_history()
             .collect::<Vec<_>>(),
     );
     state.composer.set_draft("unfinished draft");
-    let prompt = Prompt::Chrome;
-    let screen = Screen {
-        prompt: vec![Line::from("unfinished draft")],
-        tail: vec![Line::from("retained output")],
-        ..Screen::default()
-    };
-    let area = Rect::new(0, 0, 80, 8);
-    let map = selectable(&screen, &prompt, area);
-    let view = layout::viewport_layout(area, 1, 0, false, 0);
-    let mut selection = Selection::start(&map, 0, view.tail.y).ok_or("selection")?;
-    selection.drag(&map, 7, view.tail.y);
-    let mut terminal = Terminal::new(TestBackend::new(80, 8))?;
-    terminal.draw(|frame| render_screen(frame, &screen, theme))?;
-    let before = selection.text(&map, terminal.backend().buffer());
-    assert_eq!(before, "retained");
 
     for overlay in [Overlay::Palette, Overlay::Help] {
         state.scroll.measure(100, 8);
@@ -123,7 +104,6 @@ fn palette_latest_preserves_draft_selection_and_does_not_reemit_inline_history()
         let plan = renderer.plan(&state.blocks(), &[], false, 1.0, 80);
         assert!(plan.commit.is_empty());
         assert!(plan.tail.is_empty());
-        assert_eq!(selection.text(&map, terminal.backend().buffer()), before);
     }
     Ok(())
 }

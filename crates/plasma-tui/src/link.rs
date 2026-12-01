@@ -48,12 +48,13 @@ pub fn split(symbol: &str) -> (&str, Option<String>) {
     let Some(at) = symbol.find(MARK) else {
         return (symbol, None);
     };
-    let url = symbol[at + MARK.len_utf8()..]
+    let url: String = symbol[at + MARK.len_utf8()..]
         .chars()
         .filter_map(|ch| char::from_u32(u32::from(ch).wrapping_sub(TAG)))
         .filter(char::is_ascii_graphic)
         .collect();
-    (&symbol[..at], Some(url))
+    let url = clickable(&url).then_some(url);
+    (&symbol[..at], url)
 }
 
 /// The host a link points at, shown beside clickable text so a link never

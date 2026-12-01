@@ -30,8 +30,8 @@ fn phase_rad(sec: f64, rad_per_sec: f64) -> f32 {
     (sec * rad_per_sec).rem_euclid(TAU) as f32
 }
 
-/// Standard header orb dimensions in terminal cells (16 cols x 7 rows = 16x14 subpixels).
-pub const ORB_WIDTH: usize = 16;
+/// Standard header orb dimensions in terminal cells (14 cols x 7 rows = 14x14 subpixels).
+pub const ORB_WIDTH: usize = 14;
 pub const ORB_HEIGHT: usize = 7;
 
 /// Render the morphing plasma orb at timestamp `now_ms` (milliseconds).
@@ -167,8 +167,11 @@ fn sample_pixel(nx: f32, ny: f32, p: OrbPhase) -> Sample {
 
 fn render_orb(cols: usize, rows: usize, now_ms: f64, theme: Theme) -> Vec<Line<'static>> {
     let p = OrbPhase::at(now_ms);
-    let use_halfblocks =
-        theme.glyph_tier() == GlyphTier::Blocks && theme.color_tier() != ColorTier::Mono;
+    let use_halfblocks = theme.glyph_tier() == GlyphTier::Blocks
+        && matches!(
+            theme.color_tier(),
+            ColorTier::TrueColor | ColorTier::Ansi256
+        );
 
     let mut out = Vec::with_capacity(rows);
     for row in 0..rows {

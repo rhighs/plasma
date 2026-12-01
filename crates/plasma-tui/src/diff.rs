@@ -10,10 +10,6 @@ use crate::sanitise::sanitise;
 use crate::theme::{TextRole, Theme};
 use ratatui::text::{Line, Span};
 
-/// How an omission hint offers the full rendering where clicks reach the
-/// transcript.
-pub const EXPAND_HINT: &str = "click to expand";
-
 /// One parsed row of a unified diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffLine {
@@ -48,13 +44,11 @@ pub fn parse(patch: &str) -> Vec<DiffLine> {
 }
 
 /// Render a diff. `compact` keeps only changed lines and draws one faint row
-/// between hunks; `limit` caps the rows and names how many were left out,
-/// with the [`EXPAND_HINT`] when `hint` is set.
+/// between hunks; `limit` caps the rows and names how many were left out.
 pub fn render(
     patch: &str,
     compact: bool,
     limit: usize,
-    hint: bool,
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
@@ -72,26 +66,23 @@ pub fn render(
             rows.pop();
         }
     }
-    let emphasis = emphasis(&rows);
     let total = rows.len();
-    let mut lines: Vec<Line<'static>> = rows
+    let visible = &rows[..total.min(limit)];
+    let emphasis = emphasis(visible);
+    let mut lines: Vec<Line<'static>> = visible
         .iter()
         .zip(emphasis)
-        .take(limit)
         .map(|(row, span)| row_line(row, span, compact, width, theme))
         .collect();
     if total > limit {
-        lines.push(omitted(total - limit, hint, width, theme));
+        lines.push(omitted(total - limit, width, theme));
     }
     lines
 }
 
-/// The `+N more lines` hint, with `  click to expand` when `hint` is set.
-pub fn omitted(count: usize, hint: bool, width: u16, theme: Theme) -> Line<'static> {
-    let mut text = format!("  +{count} more line{}", if count == 1 { "" } else { "s" });
-    if hint {
-        text.push_str(&format!("  {EXPAND_HINT}"));
-    }
+/// The `+N more lines` omission line.
+pub fn omitted(count: usize, width: u16, theme: Theme) -> Line<'static> {
+    let text = format!("  +{count} more line{}", if count == 1 { "" } else { "s" });
     clip_line(
         Line::from(Span::styled(text, theme.style(TextRole::Faint))),
         width,
@@ -218,7 +209,7 @@ mod tests {
         assert_eq!(rows[3], DiffLine::Added("    let x = 42;".to_string()));
         assert_eq!(rows.len(), 7);
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
-        let lines: Vec<String> = render(PATCH, false, 100, false, 80, theme)
+        let lines: Vec<String> = render(PATCH, false, 100, 80, theme)
             .iter()
             .map(text)
             .collect();
@@ -229,10 +220,7 @@ mod tests {
     #[test]
     fn the_compact_preview_keeps_changed_lines_and_highlights_changed_spans() {
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
-        let lines: Vec<String> = render(PATCH, true, 8, false, 80, theme)
-            .iter()
-            .map(text)
-            .collect();
+        let lines: Vec<String> = render(PATCH, true, 8, 80, theme).iter().map(text).collect();
         assert_eq!(
             lines,
             vec![
@@ -242,7 +230,7 @@ mod tests {
                 "  + // tail"
             ]
         );
-        let lines = render(PATCH, true, 8, false, 80, theme);
+        let lines = render(PATCH, true, 8, 80, theme);
         let strong = |line: &ratatui::text::Line<'_>, role: TextRole| {
             line.spans
                 .iter()
@@ -259,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_diff_names_the_omitted_lines_and_offers_a_click() {
+    fn a_long_diff_names_the_omitted_lines_without_click_hint() {
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
         let patch = format!(
             "@@ -1 +1,12 @@\n{}",
@@ -267,8 +255,8 @@ mod tests {
                 .map(|index| format!("+line {index}\n"))
                 .collect::<String>()
         );
-        let lines = render(&patch, true, 8, true, 80, theme);
+        let lines = render(&patch, true, 8, 80, theme);
         assert_eq!(lines.len(), 9);
-        assert_eq!(text(&lines[8]), "  +4 more lines  click to expand");
+        assert_eq!(text(&lines[8]), "  +4 more lines");
     }
 }

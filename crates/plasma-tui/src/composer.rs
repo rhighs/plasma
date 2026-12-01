@@ -6,7 +6,6 @@
 //! the inserted token.
 
 use crate::layout::{clip_line, wrap_spans};
-use crate::select::CopyRow;
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::{AppState, Mode, ModeState, commands, fuzzy};
 use ratatui::style::Modifier;
@@ -351,18 +350,17 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     let end = popup.end.min(chars.len()).max(start);
     let before: String = chars[..start].iter().collect();
     let after: String = chars[end..].iter().collect();
+    let clean = crate::sanitise::sanitise(&item.value).replace(['\n', '\t'], " ");
     let insertion = match popup.kind {
-        PopupKind::Slash => format!("/{}", item.value),
-        PopupKind::Mention => format!("@{} ", item.value),
-        PopupKind::Arg => item.value.clone(),
+        PopupKind::Slash => format!("/{clean}"),
+        PopupKind::Mention => format!("@{clean} "),
+        PopupKind::Arg => clean.clone(),
     };
     let next = format!("{before}{insertion}{after}");
     editor.set_text(next);
     editor.set_cursor(start + insertion.chars().count());
     if let Some(absolute) = &item.file {
-        state
-            .composer
-            .attach_file(item.value.clone(), absolute.clone());
+        state.composer.attach_file(clean, absolute.clone());
     }
     true
 }
@@ -679,73 +677,6 @@ fn placeholder(state: &AppState, room: u16, theme: Theme) -> Option<String> {
     Some(format!("{head} in {dir}"))
 }
 
-/// What a copy takes from each prompt row `prompt_lines` draws: the width of
-/// the draft text on it, without the cursor or padding, and, for a
-/// row that only continues a wrapped line, the whitespace the wrap dropped
-/// before it, so a copy joins the rows back into the line that was typed.
-pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
-    let marker_width = u16::try_from(crate::layout::measure(&marker_of(state, theme))).unwrap_or(2);
-    let available = width.saturating_sub(marker_width).max(1);
-    if state.composer.editor().text().is_empty() {
-        return vec![CopyRow::default()];
-    }
-    let cursor = theme.cursor().to_string();
-    let cursor_style = theme
-        .style(TextRole::ComposerText)
-        .add_modifier(Modifier::BOLD);
-    let (chars, grouped) = groups(state, available, theme, true, true);
-    let mut out = Vec::new();
-    for (start, rows) in grouped {
-        let end = chars[start..]
-            .iter()
-            .position(|value| *value == '\n')
-            .map_or(chars.len(), |index| start + index);
-        let line: String = chars[start..end].iter().collect();
-        let graphemes: Vec<&str> = line.graphemes(true).collect();
-        let mut at = 0usize;
-        for (index, row) in rows.iter().enumerate() {
-            let mut spans = row.spans.as_slice();
-            if let Some((last, rest)) = spans.split_last()
-                && last.content == cursor
-                && last.style == cursor_style
-            {
-                spans = rest;
-            }
-            let text: String = spans.iter().map(|span| span.content.as_ref()).collect();
-            let gap = (index > 0).then(|| {
-                let from = at.min(graphemes.len());
-                let skipped = graphemes[from..]
-                    .iter()
-                    .take_while(|grapheme| grapheme.chars().all(char::is_whitespace))
-                    .count()
-                    .saturating_sub(
-                        text.graphemes(true)
-                            .take_while(|grapheme| grapheme.chars().all(char::is_whitespace))
-                            .count(),
-                    );
-                at = from + skipped;
-                graphemes[from..at].concat()
-            });
-            at += text.graphemes(true).count();
-            let trailing = if index + 1 == rows.len() {
-                graphemes[at.min(graphemes.len())..]
-                    .iter()
-                    .take_while(|grapheme| grapheme.chars().all(char::is_whitespace))
-                    .copied()
-                    .collect::<String>()
-            } else {
-                String::new()
-            };
-            let width = crate::layout::measure(&text) + crate::layout::measure(&trailing);
-            out.push(CopyRow {
-                width: u16::try_from(width).unwrap_or(u16::MAX).min(available),
-                gap,
-            });
-        }
-    }
-    out
-}
-
 type Marks<'a> = (&'a [(usize, usize)], &'a [(usize, usize)]);
 
 fn line_spans(
@@ -759,6 +690,7 @@ fn line_spans(
     let text: String = line.iter().collect();
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut index = 0usize;
+    let mut column = 0usize;
     for grapheme in text.graphemes(true) {
         let start = offset + index;
         let end = start + grapheme.chars().count();
@@ -778,12 +710,34 @@ fn line_spans(
         if selected {
             style = style.add_modifier(Modifier::REVERSED);
         }
-        if under_cursor && caret {
-            style = style
-                .add_modifier(Modifier::REVERSED)
-                .add_modifier(Modifier::BOLD);
+        if grapheme == "\t" {
+            let stop = 4 - column % 4;
+            column += stop;
+            if under_cursor && caret {
+                spans.push(Span::styled(
+                    " ".to_string(),
+                    style
+                        .add_modifier(Modifier::REVERSED)
+                        .add_modifier(Modifier::BOLD),
+                ));
+                if stop > 1 {
+                    spans.push(Span::styled(" ".repeat(stop - 1), style));
+                }
+            } else {
+                spans.push(Span::styled(" ".repeat(stop), style));
+            }
+        } else {
+            let clean = crate::sanitise::sanitise(grapheme);
+            if !clean.is_empty() {
+                column += crate::layout::measure(&clean);
+                if under_cursor && caret {
+                    style = style
+                        .add_modifier(Modifier::REVERSED)
+                        .add_modifier(Modifier::BOLD);
+                }
+                spans.push(Span::styled(clean, style));
+            }
         }
-        spans.push(Span::styled(grapheme.to_string(), style));
         index = end - offset;
     }
     let line_end = offset + line.len();

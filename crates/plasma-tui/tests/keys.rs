@@ -605,3 +605,59 @@ fn shifted_navigation_uses_selection_actions() {
         ],
     );
 }
+
+#[test]
+fn shift_question_and_bang_require_empty_draft_and_leader_and_plain_bindings_dispatch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let shift_q = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT);
+    let shift_bang = KeyEvent::new(KeyCode::Char('!'), KeyModifiers::SHIFT);
+    expect(
+        &KeyContext::idle(),
+        &[
+            (shift_q, Some(Action::OpenHelp)),
+            (shift_bang, Some(Action::ToggleShell)),
+        ],
+    );
+    expect(
+        &drafting(),
+        &[
+            (shift_q, Some(Action::Insert('?'))),
+            (shift_bang, Some(Action::Insert('!'))),
+        ],
+    );
+
+    // Custom `<leader>` sequence bindings and direct `Chord::Plain` bindings work across all KeyMap slots.
+    let cfg = plasma_tui_core::CliConfig::parse(
+        r#"
+[tui.keybinds]
+leader = "ctrl+x"
+"session.list" = "<leader>s"
+"model.list" = "<leader>m"
+"command.palette.show" = "<leader>p"
+"help.show" = "<leader>h"
+"transcript.expand" = "f2"
+"session.retry" = "f3"
+"#,
+    )?;
+    let map = KeyMap::from_config(&cfg)?;
+    let ctx = KeyContext::idle();
+    let mut keys = KeyState::default();
+    for (suffix, want) in [
+        ('s', Action::OpenSessions),
+        ('m', Action::OpenModels),
+        ('p', Action::OpenPalette),
+        ('h', Action::OpenHelp),
+    ] {
+        assert_eq!(keys.dispatch(ctrl('x'), &map, &ctx), None);
+        assert_eq!(keys.dispatch(ch(suffix), &map, &ctx), Some(want));
+    }
+    assert_eq!(
+        keys.dispatch(key(KeyCode::F(2)), &map, &ctx),
+        Some(Action::ToggleExpand)
+    );
+    assert_eq!(
+        keys.dispatch(key(KeyCode::F(3)), &map, &ctx),
+        Some(Action::RetryRejected)
+    );
+    Ok(())
+}

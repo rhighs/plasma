@@ -18,7 +18,6 @@ pub mod orb;
 pub mod overlays;
 pub mod runtime;
 pub mod sanitise;
-pub mod select;
 pub mod state;
 pub mod terminal;
 pub mod theme;

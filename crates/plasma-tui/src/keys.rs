@@ -28,6 +28,17 @@ impl Chord {
         }
     }
 
+    fn sequence_prefix(self) -> Option<KeyCode> {
+        match self {
+            Self::Sequence(first, _) => Some(first),
+            Self::None | Self::Ctrl(_) | Self::Plain(_) => None,
+        }
+    }
+
+    fn matches_direct(self, key: KeyEvent) -> bool {
+        !matches!(self, Self::Sequence(..)) && self.completes(key)
+    }
+
     fn completes(self, key: KeyEvent) -> bool {
         match self {
             Self::None => false,
@@ -331,7 +342,7 @@ pub enum Action {
 /// The prefix state of a chord.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyState {
-    prefix: bool,
+    prefix: Option<KeyCode>,
 }
 
 impl KeyState {
@@ -350,18 +361,14 @@ impl KeyState {
         if key.kind != KeyEventKind::Press {
             return None;
         }
-        if self.prefix {
-            self.prefix = false;
-            if map.reasoning.completes(key) {
-                return Some(Action::ToggleReasoning);
-            }
+        if let Some(first) = self.prefix.take() {
+            return complete_sequence(first, key, map, context);
+        }
+        if let Some(first) = start_sequence(key, map, context) {
+            self.prefix = Some(first);
             return None;
         }
-        if map.reasoning.starts(key) {
-            self.prefix = true;
-            return None;
-        }
-        if !matches!(map.reasoning, Chord::Sequence(..)) && map.reasoning.completes(key) {
+        if map.reasoning.matches_direct(key) {
             return Some(Action::ToggleReasoning);
         }
 
@@ -392,13 +399,53 @@ impl KeyState {
 
     /// Whether a chord prefix is waiting for its second key.
     pub fn pending(&self) -> bool {
-        self.prefix
+        self.prefix.is_some()
     }
 
     /// Drop a pending prefix, for example when a resize interleaves.
     pub fn cancel(&mut self) {
-        self.prefix = false;
+        self.prefix = None;
     }
+}
+
+fn sequence_bindings(map: &KeyMap, context: &KeyContext) -> [(Chord, Option<Action>); 12] {
+    [
+        (map.reasoning, Some(Action::ToggleReasoning)),
+        (map.interrupt, context.running.then_some(Action::Interrupt)),
+        (map.reemit, Some(Action::Reemit)),
+        (map.agents, Some(Action::OpenAgents)),
+        (map.sessions, Some(Action::OpenSessions)),
+        (map.models, Some(Action::OpenModels)),
+        (map.palette, Some(Action::OpenPalette)),
+        (map.help, Some(Action::OpenHelp)),
+        (map.retry, Some(Action::RetryRejected)),
+        (map.expand, Some(Action::ToggleExpand)),
+        (map.page_up, Some(Action::TranscriptPageUp)),
+        (map.page_down, Some(Action::TranscriptPageDown)),
+    ]
+}
+
+fn start_sequence(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<KeyCode> {
+    sequence_bindings(map, context)
+        .into_iter()
+        .find_map(|(chord, action)| {
+            action?;
+            chord.starts(key).then(|| chord.sequence_prefix()).flatten()
+        })
+}
+
+fn complete_sequence(
+    first: KeyCode,
+    key: KeyEvent,
+    map: &KeyMap,
+    context: &KeyContext,
+) -> Option<Action> {
+    sequence_bindings(map, context)
+        .into_iter()
+        .find_map(|(chord, action)| {
+            let action = action?;
+            (chord.sequence_prefix() == Some(first) && chord.completes(key)).then_some(action)
+        })
 }
 
 /// Clean bracketed-paste content. The terminator and every control byte are
@@ -522,7 +569,7 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
         return Some(action);
     }
     let backs_out = (context.agents || context.child) && key.code == KeyCode::Esc;
-    if context.running && !backs_out && map.interrupt.completes(key) {
+    if context.running && !backs_out && map.interrupt.matches_direct(key) {
         return Some(Action::Interrupt);
     }
     if key.code == KeyCode::Esc {
@@ -531,10 +578,10 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
         }
         return Some(Action::Back);
     }
-    if map.page_up.completes(key) {
+    if map.page_up.matches_direct(key) {
         return Some(Action::TranscriptPageUp);
     }
-    if map.page_down.completes(key) {
+    if map.page_down.matches_direct(key) {
         return Some(Action::TranscriptPageDown);
     }
     if key.code == KeyCode::Enter {
@@ -559,14 +606,20 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
             _ => None,
         };
     }
+    if key.modifiers == KeyModifiers::CONTROL
+        && key.code == KeyCode::Char('a')
+        && !context.draft_empty
+    {
+        return Some(Action::SelectAll);
+    }
+    if let Some(action) = bound_key(key, map) {
+        return Some(action);
+    }
     if key.modifiers.contains(KeyModifiers::CONTROL) {
-        if key.modifiers == KeyModifiers::CONTROL
-            && key.code == KeyCode::Char('a')
-            && !context.draft_empty
-        {
-            return Some(Action::SelectAll);
+        if is_ctrl(key, KeyCode::Char('u')) {
+            return Some(Action::ClearDraft);
         }
-        return control_key(key, map);
+        return None;
     }
     if key.modifiers.contains(KeyModifiers::SHIFT) {
         return match key.code {
@@ -576,7 +629,8 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
             KeyCode::Down => Some(Action::SelectDown),
             KeyCode::Home => Some(Action::SelectHome),
             KeyCode::End => Some(Action::SelectEnd),
-            KeyCode::Char('?') => Some(Action::OpenHelp),
+            KeyCode::Char('?') if context.draft_empty => Some(Action::OpenHelp),
+            KeyCode::Char('!') if context.draft_empty => Some(Action::ToggleShell),
             KeyCode::Char('X') if context.agents => Some(Action::StopAgents),
             KeyCode::Char(value) => Some(Action::Insert(value)),
             _ => None,
@@ -623,33 +677,30 @@ fn home_key(key: KeyEvent, context: &KeyContext) -> Option<Action> {
     }
 }
 
-fn control_key(key: KeyEvent, map: &KeyMap) -> Option<Action> {
-    if map.reemit.completes(key) {
+fn bound_key(key: KeyEvent, map: &KeyMap) -> Option<Action> {
+    if map.reemit.matches_direct(key) {
         return Some(Action::Reemit);
     }
-    if map.agents.completes(key) {
+    if map.agents.matches_direct(key) {
         return Some(Action::OpenAgents);
     }
-    if map.sessions.completes(key) {
+    if map.sessions.matches_direct(key) {
         return Some(Action::OpenSessions);
     }
-    if map.models.completes(key) {
+    if map.models.matches_direct(key) {
         return Some(Action::OpenModels);
     }
-    if map.palette.completes(key) {
+    if map.palette.matches_direct(key) {
         return Some(Action::OpenPalette);
     }
-    if map.help.completes(key) {
+    if map.help.matches_direct(key) {
         return Some(Action::OpenHelp);
     }
-    if map.retry.completes(key) {
+    if map.retry.matches_direct(key) {
         return Some(Action::RetryRejected);
     }
-    if map.expand.completes(key) {
+    if map.expand.matches_direct(key) {
         return Some(Action::ToggleExpand);
-    }
-    if is_ctrl(key, KeyCode::Char('u')) {
-        return Some(Action::ClearDraft);
     }
     None
 }

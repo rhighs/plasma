@@ -214,13 +214,24 @@ fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_ma
     assert_eq!(panel.running(), 3);
 
     let lines = panel_text(&panel, None);
+    assert!(lines[0].starts_with(theme().arrow()), "{lines:#?}");
     assert!(
         lines[2].contains("└─") && lines[2].contains("grep code"),
         "{lines:#?}"
     );
     let focused = panel_text(&panel, Some(2));
-    assert!(focused[0].starts_with(theme().arrow()), "{focused:#?}");
-    assert!(focused[2].starts_with(theme().bullet()), "{focused:#?}");
+    assert!(
+        focused[0].starts_with("  "),
+        "focus moves the single arrow off current row: {focused:#?}"
+    );
+    assert!(
+        focused[2].starts_with(theme().arrow()),
+        "focused row gets the single arrow: {focused:#?}"
+    );
+    assert!(
+        !focused[2].starts_with(theme().bullet()),
+        "no duplicated bullet focus marker: {focused:#?}"
+    );
 }
 
 #[test]
@@ -298,12 +309,17 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                     .into_iter()
                     .chain((0..panel.agents.len()).map(Some))
                 {
+                    let valid_focus = focus.filter(|f| *f < panel.agents.len());
                     let lines =
                         plasma_tui::agents::panel_lines(&panel, focus, None, 5_000.0, 120, theme);
                     for (index, line) in lines.iter().take(panel.agents.len()).enumerate() {
+                        let expected_arrow = match valid_focus {
+                            Some(f) => index == f,
+                            None => panel.agents[index].current,
+                        };
                         assert_eq!(
                             text(line).starts_with(&format!("{} ", theme.arrow())),
-                            panel.agents[index].current,
+                            expected_arrow,
                             "{active} {color:?} {glyph:?} {focus:?}: {lines:?}"
                         );
                     }
@@ -421,8 +437,13 @@ fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
     assert_eq!(plasma_tui::agents::window(&panel, Some(0), None), 0..8);
     assert_eq!(plasma_tui::agents::window(&panel, None, Some(0)), 0..8);
     assert_eq!(
-        plasma_tui::agents::window(&panel, Some(0), Some(usize::MAX)),
+        plasma_tui::agents::window(&panel, None, Some(usize::MAX)),
         1..9
+    );
+    assert_eq!(
+        plasma_tui::agents::window(&panel, Some(0), Some(usize::MAX)),
+        0..8,
+        "focused row shifts stateful scroll minimally into view"
     );
     let lines = plasma_tui::agents::panel_lines(&panel, None, Some(0), 5_000.0, 120, theme());
     assert!(lines[0].to_string().contains("main"));
@@ -476,7 +497,6 @@ fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
     ));
     fixture::load(&mut state, messages);
     let mut renderer = Renderer::new(theme());
-    renderer.set_clickable(true);
     let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS, theme());
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, 16))?;
     let screen = Screen {

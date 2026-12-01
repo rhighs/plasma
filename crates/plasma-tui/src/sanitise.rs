@@ -40,6 +40,7 @@ pub fn is_clean(input: &str) -> bool {
 /// details, where a wrapped server description would otherwise break a row.
 pub fn one_line(input: &str) -> String {
     sanitise(input)
+        .replace('\t', " ")
         .split('\n')
         .map(str::trim)
         .filter(|part| !part.is_empty())

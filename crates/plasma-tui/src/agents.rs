@@ -397,12 +397,20 @@ fn transcript_step_usage<'a>(state: &'a AppState, session_id: &str) -> Option<&'
 }
 
 /// The rows of the tree on screen: the newest active rows when nothing is
-/// focused, scrolled just enough to keep a focused row in view.
+/// focused, scrolled minimally to keep a focused row in view.
 pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -> Range<usize> {
     let count = panel.agents.len();
     let room = usize::from(AGENT_ROWS) - 2;
+    let max_start = count.saturating_sub(room);
     if let Some(scroll) = scroll {
-        let start = scroll.min(count.saturating_sub(room));
+        let mut start = scroll.min(max_start);
+        if let Some(focus) = focus.filter(|focus| *focus < count) {
+            if focus < start {
+                start = focus;
+            } else if focus >= start + room {
+                start = (focus + 1).saturating_sub(room);
+            }
+        }
         return start..count.min(start + room);
     }
     let anchor = panel
@@ -435,10 +443,20 @@ pub fn panel_lines(
     }
     let shown = window(panel, focus, scroll);
     let hidden = panel.agents.len() - shown.len();
+    let panel_focused = focus.is_some();
     let mut lines: Vec<_> = panel.agents[shown.clone()]
         .iter()
         .zip(shown)
-        .map(|(agent, index)| row(agent, focus == Some(index), now, width, theme))
+        .map(|(agent, index)| {
+            row(
+                agent,
+                focus == Some(index),
+                panel_focused,
+                now,
+                width,
+                theme,
+            )
+        })
         .collect();
     let mut summary = Vec::new();
     if hidden > 0 {
@@ -499,7 +517,14 @@ pub fn panel_lines(
     lines
 }
 
-fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> Line<'static> {
+fn row(
+    agent: &AgentRow,
+    focused: bool,
+    panel_focused: bool,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Line<'static> {
     let width = width.saturating_sub(MARGIN);
     if width < MARGIN {
         return Line::default();
@@ -525,12 +550,15 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
             (theme.dotted(), TextRole::Queued)
         }
     };
+    let show_arrow = if panel_focused {
+        focused
+    } else {
+        agent.current
+    };
     let mut spans = vec![
         Span::styled(
-            if agent.current {
+            if show_arrow {
                 format!("{} ", theme.arrow())
-            } else if focused {
-                format!("{} ", theme.bullet())
             } else {
                 "  ".to_string()
             },

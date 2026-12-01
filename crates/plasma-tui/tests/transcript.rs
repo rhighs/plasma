@@ -668,7 +668,6 @@ fn a_click_expands_one_call_in_place_and_a_second_click_collapses_it() -> Test {
     let blocks = state.blocks();
     let items = transcript::sequence(&blocks, &[]);
     let mut renderer = Renderer::new(theme());
-    renderer.set_clickable(true);
     let view = |renderer: &mut Renderer| {
         let total = renderer.measure(&items, 5_000.0, 80);
         let rows: Vec<String> = renderer
@@ -682,7 +681,7 @@ fn a_click_expands_one_call_in_place_and_a_second_click_collapses_it() -> Test {
     assert_eq!(
         collapsed
             .iter()
-            .filter(|row| row.ends_with("+5 more lines  click to expand"))
+            .filter(|row| row.ends_with("+5 more lines"))
             .count(),
         2,
         "{collapsed:?}"
@@ -940,11 +939,10 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview_that_expands()
     );
 
     let fold = Fold::Item(subagents[0].id.clone());
-    renderer.set_clickable(true);
     let item = transcript::Item::Subagent(&subagents[0]);
-    let collapsed = all_text(&renderer.render_item(item.clone(), 5_000.0, 100));
-    assert!(!collapsed.contains("The date is"), "{collapsed}");
-    assert!(collapsed.contains("click to expand"), "{collapsed}");
+    let preview = all_text(&renderer.render_item(item.clone(), 5_000.0, 100));
+    assert!(preview.contains("The date is"), "{preview}");
+    assert!(!preview.contains("click to expand"), "{preview}");
     let total = renderer.measure(std::slice::from_ref(&item), 5_000.0, 100);
     assert!(
         renderer
@@ -2127,8 +2125,10 @@ fn prose_wraps_at_the_prose_width_and_code_keeps_its_width() {
         true,
     );
     let text: Vec<String> = lines.iter().map(line_text).collect();
-    let surface =
-        |line: &ratatui::text::Line<'_>| line.spans.iter().any(|span| span.style.bg.is_some());
+    let bar = format!("{} ", theme().pipe());
+    let surface = |line: &ratatui::text::Line<'_>| {
+        line.spans.iter().any(|span| span.style.bg.is_some()) || line_text(line).starts_with(&bar)
+    };
     assert!(
         lines
             .iter()
@@ -2911,17 +2911,21 @@ fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
         (Some("timed out"), "no response"),
         (None, "document not found"),
     ]) {
-        let rows = renderer.render_item(transcript::Item::Block(block), 5_000.0, 32);
+        // Collapsed compact mode: one crisp summary row naming the failure.
+        let collapsed = renderer.render_item(transcript::Item::Block(block), 5_000.0, 32);
+        assert_eq!(collapsed.len(), 1, "compact failure summary: {collapsed:?}");
         assert!(
-            tag.is_none_or(|tag| line_text(&rows[0]).contains(tag)),
-            "{rows:?}"
+            line_text(&collapsed[0]).contains("1 failed"),
+            "{collapsed:?}"
         );
-        assert_eq!(
-            rows.len(),
-            2,
-            "one clipped header plus the diagnostic: {rows:?}"
-        );
-        assert!(line_text(&rows[1]).contains(error), "{rows:?}");
+
+        // Expanded (`ctrl+o`) or full mode exposes the exit/tag and diagnostic line.
+        let mut full = Renderer::new(theme());
+        full.set_compact(false);
+        let rows = full.render_item(transcript::Item::Block(block), 5_000.0, 32);
+        let joined = all_text(&rows);
+        assert!(tag.is_none_or(|tag| joined.contains(tag)), "{rows:?}");
+        assert!(joined.contains(error), "{rows:?}");
     }
     assert_eq!(blocks.len(), 3);
     Ok(())
@@ -2966,8 +2970,8 @@ fn inline_compact_commits_each_step_once_and_keeps_user_shell_output() -> Test {
     assert_eq!(ids, [BlockId::new("a1", 0)]);
     let rows = all_text(&transcript::commit_lines(&plan));
     assert!(
-        rows.contains("shell") && rows.contains("docs › get"),
-        "{rows}"
+        rows.contains("ran 1 command, called docs"),
+        "inline compact summarizes model tool runs: {rows}"
     );
     assert!(
         !rows.contains("model-shell-output") && !rows.contains("mcp-output"),
@@ -3048,20 +3052,25 @@ fn wrapped_user_prompt_keeps_hanging_indent_and_compact_calls_stack_tightly() ->
 
     let run_a = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_000.0, 80);
     let run_b = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_160.0, 80);
-    // All 3 compact/pending calls sit on 3 tightly stacked rows with no blank lines between them.
-    assert_eq!(run_a.len(), 3, "{run_a:?}");
+    // Compact mode collapses the 2 finished calls to 1 summary row and shows the
+    // live pulsing call right under it with no blank lines between them.
+    assert_eq!(run_a.len(), 2, "{run_a:?}");
+    assert!(
+        line_text(&run_a[0]).contains("ran 1 command, ran 1 search"),
+        "{run_a:?}"
+    );
     assert!(
         run_a.iter().all(|l| !line_text(l).trim().is_empty()),
         "{run_a:?}"
     );
     // Running tool call pulses its dot between beats.
     assert_ne!(
-        line_text(&run_a[2]),
-        line_text(&run_b[2]),
+        line_text(&run_a[1]),
+        line_text(&run_b[1]),
         "running tool pulses"
     );
-    assert!(line_text(&run_a[2]).contains(theme().spinner(2_000.0)));
-    assert!(line_text(&run_b[2]).contains(theme().spinner(2_160.0)));
+    assert!(line_text(&run_a[1]).contains(theme().spinner(2_000.0)));
+    assert!(line_text(&run_b[1]).contains(theme().spinner(2_160.0)));
     Ok(())
 }
 
@@ -3464,26 +3473,23 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                 };
                 let mut compact_r = Renderer::new(t);
                 compact_r.set_compact(true);
-                let stack_lines =
+                let compact_lines =
                     compact_r.render_item(transcript::Item::Block(&single_stack), 2_000.0, width);
                 assert_eq!(
-                    stack_lines.len(),
-                    3,
-                    "END-3720 single-line stacking: {stack_lines:?}"
+                    compact_lines.len(),
+                    1,
+                    "compact mode collapses to one summary row: {compact_lines:?}"
                 );
-                check_bounds(&stack_lines, usize::from(width), "ToolRun stack");
-                for line in &stack_lines {
-                    let s = line_text(line);
-                    assert!(
-                        s.starts_with(&format!(" {} ", t.check())),
-                        "ToolRun col 1/3: {s:?}"
-                    );
-                }
+                check_bounds(&compact_lines, usize::from(width), "ToolRun compact");
+                assert!(
+                    line_text(&compact_lines[0]).starts_with(&format!(" {} ", t.check())),
+                    "ToolRun col 1/3: {:?}",
+                    line_text(&compact_lines[0])
+                );
 
                 // Grouped open ToolRun: summary at col 1/3, nested calls at col 3/5, zero blank lines.
                 let mut grouped_r = Renderer::new(t);
                 grouped_r.set_compact(true);
-                grouped_r.set_clickable(true);
                 grouped_r.toggle(Fold::Item(single_stack.id.clone()));
                 let grouped_open =
                     grouped_r.render_item(transcript::Item::Block(&single_stack), 2_000.0, width);
@@ -3765,7 +3771,21 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
             };
             let mut compact_r = Renderer::new(t);
             compact_r.set_compact(true);
-            let mixed_lines = compact_r.render_item(transcript::Item::Block(&mixed), 2_000.0, 80);
+            let compact_lines = compact_r.render_item(transcript::Item::Block(&mixed), 2_000.0, 80);
+            assert_eq!(
+                compact_lines.len(),
+                1,
+                "compact collapses mixed run to one summary line with diff totals: {compact_lines:?}"
+            );
+            let summary_text = line_text(&compact_lines[0]);
+            assert!(
+                summary_text.contains("read 1 file, edited 1 file, ran 1 search, ran 1 command +1"),
+                "{summary_text:?}"
+            );
+
+            let mut full_r = Renderer::new(t);
+            full_r.set_compact(false);
+            let mixed_lines = full_r.render_item(transcript::Item::Block(&mixed), 2_000.0, 80);
             let mixed_rows: Vec<String> = mixed_lines.iter().map(line_text).collect();
             assert_eq!(mixed_rows.len(), 8, "mixed stack rows: {mixed_rows:?}");
             assert!(mixed_rows[1].is_empty(), "{mixed_rows:?}");
@@ -3773,8 +3793,7 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
             assert!(
                 !mixed_rows[0].is_empty() && !mixed_rows[6].is_empty() && !mixed_rows[7].is_empty()
             );
-            let targets =
-                compact_r.targets(&[transcript::Item::Block(&mixed)], 0..mixed_rows.len());
+            let targets = full_r.targets(&[transcript::Item::Block(&mixed)], 0..mixed_rows.len());
             assert_eq!(targets[1], None);
             assert_eq!(targets[5], None);
             assert!(targets[0].is_some() && targets[6].is_some() && targets[7].is_some());
@@ -4056,38 +4075,33 @@ fn compact_mode_collapses_all_settled_non_diff_model_tools_to_one_row() -> Test 
             let blocks = state.blocks();
             let items = transcript::sequence(&blocks, &[]);
 
-            for clickable in [false, true] {
-                let mut renderer = Renderer::new(t);
-                renderer.set_compact(true);
-                renderer.set_clickable(clickable);
+            let mut renderer = Renderer::new(t);
+            renderer.set_compact(true);
 
-                let total = renderer.measure(&items, 2_000.0, 60);
-                assert_eq!(total, 1, "{name} {glyphs:?} clickable={clickable}");
-                let rows = renderer.rows(&items, 0..total);
-                let row = line_text(&rows[0]);
-                assert!(measured(&rows[0]) <= 60, "{name}: {row:?}");
-                assert!(
-                    !row.contains("first line of output") && !row.contains("Compact tool calls"),
-                    "{name} leaked body/card in compact mode: {row:?}"
-                );
+            let total = renderer.measure(&items, 2_000.0, 60);
+            assert_eq!(total, 1, "{name} {glyphs:?}");
+            let rows = renderer.rows(&items, 0..total);
+            let row = line_text(&rows[0]);
+            assert!(measured(&rows[0]) <= 60, "{name}: {row:?}");
+            assert!(
+                !row.contains("first line of output") && !row.contains("Compact tool calls"),
+                "{name} leaked body/card in compact mode: {row:?}"
+            );
 
-                if clickable {
-                    let fold = renderer.targets(&items, 0..total)[0]
-                        .clone()
-                        .ok_or("compact call row should be clickable")?;
-                    renderer.toggle(fold.clone());
-                    let open_total = renderer.measure(&items, 2_000.0, 60);
-                    assert!(open_total > 1, "{name} failed to expand on click");
-                    renderer.toggle(fold);
-                    assert_eq!(renderer.measure(&items, 2_000.0, 60), 1);
-                }
+            let fold = renderer.targets(&items, 0..total)[0]
+                .clone()
+                .ok_or("compact summary row should be foldable")?;
+            renderer.toggle(fold.clone());
+            let open_total = renderer.measure(&items, 2_000.0, 60);
+            assert!(open_total > 1, "{name} failed to expand on toggle");
+            renderer.toggle(fold);
+            assert_eq!(renderer.measure(&items, 2_000.0, 60), 1);
 
-                renderer.set_expand_all(true);
-                assert!(
-                    renderer.measure(&items, 2_000.0, 60) > 1,
-                    "{name} failed to expand under expand_all"
-                );
-            }
+            renderer.set_expand_all(true);
+            assert!(
+                renderer.measure(&items, 2_000.0, 60) > 1,
+                "{name} failed to expand under expand_all"
+            );
         }
     }
     Ok(())
@@ -4146,7 +4160,6 @@ fn runtime_toggle_fold_and_toggle_expand_all_keep_scroll_anchor_valid() -> Test 
     let t = theme();
     let mut renderer = Renderer::new(t);
     renderer.set_compact(true);
-    renderer.set_clickable(true);
 
     let collapsed = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
     let fold = collapsed
@@ -4182,5 +4195,136 @@ fn runtime_toggle_fold_and_toggle_expand_all_keep_scroll_anchor_valid() -> Test 
     assert!(!renderer.expand_all());
     let collapsed_again = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
     assert_eq!(collapsed_again.rows, collapsed.rows);
+    Ok(())
+}
+
+#[test]
+fn full_mode_renders_multiline_shell_commands_without_dark_bg_or_cramped_cut() -> Test {
+    let cmd = "git status --short &&\ncargo test -p plasma-tui -- --nocapture &&\necho all-four-lines-visible &&\necho fourth-line-tail";
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "a1",
+            1_000.0,
+            1_400.0,
+            vec![fixture::tool_completed(
+                "sh1",
+                "shell",
+                json!({"command": cmd}),
+                "ok\n",
+                1_000.0,
+                1_300.0,
+            )],
+        )],
+    );
+    let blocks = state.blocks();
+
+    for tier in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let t = Theme::new(tier, glyphs);
+            let mut renderer = Renderer::new(t);
+            renderer.set_compact(false);
+            let plan = renderer.plan(&blocks, &[], false, 2_000.0, 80);
+            let mut lines = transcript::commit_lines(&plan);
+            lines.extend(transcript::tail_lines(&plan));
+            let rendered = all_text(&lines);
+            assert!(
+                rendered.contains("$ git status --short &&"),
+                "{tier:?} {glyphs:?}: {rendered}"
+            );
+            assert!(
+                rendered.contains("cargo test -p plasma-tui"),
+                "{tier:?} {glyphs:?}: {rendered}"
+            );
+            assert!(
+                rendered.contains("echo all-four-lines-visible"),
+                "{tier:?} {glyphs:?}: {rendered}"
+            );
+            assert!(
+                rendered.contains("echo fourth-line-tail"),
+                "{tier:?} {glyphs:?}: {rendered}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .flat_map(|l| &l.spans)
+                    .all(|s| s.style.bg.is_none()),
+                "{tier:?} {glyphs:?}: shell commands must not paint forced dark bg boxes"
+            );
+            if glyphs == GlyphTier::Ascii {
+                assert!(rendered.is_ascii(), "{tier:?}: {rendered:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn measure_skips_offscreen_highlighting_and_prunes_frozen_markdown() -> Test {
+    use plasma_tui::runtime::fullscreen_tail;
+    use plasma_tui_core::ScreenMode;
+
+    let mut state = fixture::ready();
+    state.screen = ScreenMode::Fullscreen;
+    let messages: Vec<_> = (0..30)
+        .map(|i| {
+            fixture::assistant(
+                &format!("a_{i}"),
+                1_000.0 + f64::from(i) * 10.0,
+                1_005.0 + f64::from(i) * 10.0,
+                vec![fixture::text(&format!(
+                    "Block {i}\n\n```rust\nfn f_{i}() -> usize {{ {i} }}\n```"
+                ))],
+            )
+        })
+        .collect();
+    fixture::load(&mut state, messages);
+    let blocks = state.blocks();
+    let items = transcript::sequence(&blocks, &[]);
+
+    let t = theme();
+    let mut renderer = Renderer::new(t);
+    let _total = renderer.measure(&items, 2_000.0, 80);
+    assert_eq!(
+        renderer.highlighter().computed(),
+        0,
+        "measure() must skip syntax highlighting for off-screen code fences"
+    );
+
+    // Fullscreen tail highlights only the small visible tail slice, not all 30 blocks.
+    let _tail = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 12, t);
+    let highlighted = renderer.highlighter().computed();
+    assert!(
+        highlighted > 0 && highlighted < 10,
+        "expected only visible tail blocks highlighted, got {highlighted}"
+    );
+
+    // Streaming markdown freezes blocks; pruning stale blocks drops them from Markdown::frozen.
+    let mut streaming = Renderer::new(t);
+    let stream_block = std::sync::Arc::new(plasma_tui_core::Block {
+        id: plasma_tui_core::BlockId::new("stream_1", 0),
+        kind: BlockKind::Text {
+            text: "First paragraph.\n\nSecond paragraph still streaming".into(),
+            streaming: true,
+        },
+        complete: false,
+        version: 1,
+    });
+    let stream_blocks = [stream_block];
+    let stream_items = transcript::sequence(&stream_blocks, &[]);
+    streaming.measure(&stream_items, 2_000.0, 80);
+    assert_eq!(streaming.frozen_markdown_blocks(), 1);
+    streaming.measure(&[], 2_000.0, 80);
+    assert_eq!(
+        streaming.frozen_markdown_blocks(),
+        0,
+        "pruning renderer cache must also prune Markdown::frozen"
+    );
     Ok(())
 }

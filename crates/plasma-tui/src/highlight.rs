@@ -19,7 +19,7 @@ use syntect::highlighting::{FontStyle, Theme as SyntectTheme};
 use syntect::parsing::SyntaxSet;
 use two_face::theme::{EmbeddedThemeName, extra};
 
-/// How many highlighted fences are retained before the cache is cleared.
+/// How many highlighted fences are retained under LRU eviction.
 const CACHE_LIMIT: usize = 128;
 
 struct Assets {
@@ -83,7 +83,8 @@ pub struct Code<'a> {
 /// first frame draws), so startup never pays for them before rendering.
 pub struct Highlighter {
     loaded: bool,
-    cache: HashMap<Key, Vec<Line<'static>>>,
+    cache: HashMap<Key, (u64, Vec<Line<'static>>)>,
+    clock: u64,
     computed: u64,
 }
 
@@ -98,8 +99,14 @@ impl Highlighter {
         Self {
             loaded: false,
             cache: HashMap::new(),
+            clock: 0,
             computed: 0,
         }
+    }
+
+    fn tick(&mut self) -> u64 {
+        self.clock = self.clock.wrapping_add(1);
+        self.clock
     }
 
     /// How many fences were actually highlighted. Tests assert that an
@@ -138,11 +145,19 @@ impl Highlighter {
             width,
             theme,
         };
-        if let Some(lines) = self.cache.get(&key) {
+        let tick = self.tick();
+        if let Some((last_used, lines)) = self.cache.get_mut(&key) {
+            *last_used = tick;
             return lines.clone();
         }
-        if self.cache.len() >= CACHE_LIMIT {
-            self.cache.clear();
+        if self.cache.len() >= CACHE_LIMIT
+            && let Some(evict) = self
+                .cache
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(k, _)| k.clone())
+        {
+            self.cache.remove(&evict);
         }
         self.computed = self.computed.saturating_add(1);
         self.loaded = true;
@@ -160,7 +175,7 @@ impl Highlighter {
             width,
             theme,
         );
-        self.cache.insert(key, lines.clone());
+        self.cache.insert(key, (tick, lines.clone()));
         lines
     }
 }
@@ -377,5 +392,90 @@ mod tests {
         );
         assert_eq!(python_cached, python_lines);
         assert_eq!(hl.computed(), 3);
+    }
+
+    #[test]
+    fn highlighter_evicts_least_recently_used_entry_without_clearing_cache() {
+        use super::CACHE_LIMIT;
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+        let mut hl = Highlighter::new();
+        let blocks: Vec<BlockId> = (0..=CACHE_LIMIT)
+            .map(|i| BlockId::new(format!("msg_{i}"), 0))
+            .collect();
+
+        for (i, block) in blocks.iter().take(CACHE_LIMIT).enumerate() {
+            let text = format!("let x = {i};");
+            hl.highlight(
+                Code {
+                    block,
+                    fence: 0,
+                    language: Some("rust"),
+                    text: &text,
+                },
+                80,
+                theme,
+                true,
+            );
+        }
+        let limit = CACHE_LIMIT as u64;
+        assert_eq!(hl.cached(), CACHE_LIMIT);
+        assert_eq!(hl.computed(), limit);
+
+        // Touch block 0 so block 1 becomes the least recently used entry.
+        hl.highlight(
+            Code {
+                block: &blocks[0],
+                fence: 0,
+                language: Some("rust"),
+                text: "let x = 0;",
+            },
+            80,
+            theme,
+            true,
+        );
+        assert_eq!(hl.computed(), limit);
+
+        // Insert one more entry past CACHE_LIMIT: evicts only 1 entry (block 1), keeping CACHE_LIMIT entries.
+        let extra = format!("let x = {CACHE_LIMIT};");
+        hl.highlight(
+            Code {
+                block: &blocks[CACHE_LIMIT],
+                fence: 0,
+                language: Some("rust"),
+                text: &extra,
+            },
+            80,
+            theme,
+            true,
+        );
+        assert_eq!(hl.cached(), CACHE_LIMIT);
+        assert_eq!(hl.computed(), limit + 1);
+
+        // Block 0 must still hit cache; block 1 was evicted and recomputes.
+        hl.highlight(
+            Code {
+                block: &blocks[0],
+                fence: 0,
+                language: Some("rust"),
+                text: "let x = 0;",
+            },
+            80,
+            theme,
+            true,
+        );
+        assert_eq!(hl.computed(), limit + 1);
+
+        hl.highlight(
+            Code {
+                block: &blocks[1],
+                fence: 0,
+                language: Some("rust"),
+                text: "let x = 1;",
+            },
+            80,
+            theme,
+            true,
+        );
+        assert_eq!(hl.computed(), limit + 2);
     }
 }

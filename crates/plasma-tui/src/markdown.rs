@@ -19,8 +19,6 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 
 /// Prose wraps at this column on wide terminals; code and tables use full width.
 pub(crate) const PROSE_WIDTH: u16 = 120;
@@ -47,29 +45,36 @@ fn clean_source(text: &str) -> Cow<'_, str> {
 struct Frozen {
     /// Byte offset in the sanitised source where the frozen prefix ends.
     boundary: usize,
-    /// Content hash of `&text[..boundary]` so prefix edits invalidate the cache.
-    hash: u64,
+    /// Exact clean prefix `&text[..boundary]` so appends avoid rescanning it.
+    prefix: String,
     width: u16,
     theme: Theme,
+    visible: bool,
     lines: Vec<Line<'static>>,
 }
 
 impl Frozen {
-    fn new(width: u16, theme: Theme) -> Self {
+    fn new(width: u16, theme: Theme, visible: bool) -> Self {
         Self {
             boundary: 0,
-            hash: hash_str(""),
+            prefix: String::new(),
             width,
             theme,
+            visible,
             lines: Vec::new(),
         }
     }
 }
 
-fn hash_str(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
+fn starts_indented(text: &str) -> bool {
+    for line in text.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\n', '\r']);
+        if content.trim().is_empty() {
+            continue;
+        }
+        return content.starts_with("  ") || content.starts_with('\t');
+    }
+    false
 }
 
 /// The streaming markdown renderer.
@@ -113,6 +118,15 @@ impl Markdown {
         self.frozen.clear();
     }
 
+    /// Prune frozen streaming prefixes for blocks no longer live.
+    pub fn retain(&mut self, mut keep: impl FnMut(&BlockId) -> bool) {
+        self.frozen.retain(|id, _| keep(id));
+    }
+
+    pub fn frozen_len(&self) -> usize {
+        self.frozen.len()
+    }
+
     /// Render one markdown block.
     ///
     /// `closed` means the block can no longer change. `visible` is false only
@@ -126,7 +140,6 @@ impl Markdown {
         theme: Theme,
         visible: bool,
     ) -> Vec<Line<'static>> {
-        let text = clean_source(text);
         let widths = Widths {
             viewport: width,
             prose: if width >= UNWRAPPED - 8 {
@@ -137,46 +150,81 @@ impl Markdown {
         };
         if closed {
             self.frozen.remove(block);
+            let text = clean_source(text);
             return self.parse(block, &text, widths, theme, visible, true);
         }
+
+        // Fast path for pure appends onto an already-frozen clean prefix: avoid
+        // rescanning or re-sanitising the prefix.
+        if let Some(mut frozen) = self.frozen.remove(block)
+            && frozen.width == width
+            && frozen.theme == theme
+            && (!visible || frozen.visible)
+            && frozen.boundary > 0
+            && text.len() >= frozen.boundary
+            && text.is_char_boundary(frozen.boundary)
+            && text.as_bytes()[..frozen.boundary] == *frozen.prefix.as_bytes()
+        {
+            let rest = clean_source(&text[frozen.boundary..]);
+            if !starts_indented(&rest) {
+                let advance = stable_boundary(&rest);
+                if advance > 0 {
+                    let segment = &rest[..advance];
+                    let mut seg_lines = self.parse(block, segment, widths, theme, visible, false);
+                    trim_trailing_blank(&mut seg_lines);
+                    if !frozen.lines.is_empty() && !seg_lines.is_empty() {
+                        frozen.lines.push(Line::default());
+                    }
+                    frozen.lines.extend(seg_lines);
+                    frozen.boundary += advance;
+                    frozen.prefix.push_str(segment);
+                }
+                let tail = held_tail(&rest[advance..]);
+                let tail_lines = if tail.is_empty() {
+                    Vec::new()
+                } else {
+                    self.parse(block, tail, widths, theme, visible, false)
+                };
+                let mut lines = Vec::with_capacity(frozen.lines.len() + tail_lines.len() + 1);
+                lines.extend(frozen.lines.iter().cloned());
+                if !lines.is_empty() && !tail_lines.is_empty() {
+                    lines.push(Line::default());
+                }
+                append_lines(&mut lines, tail_lines);
+                self.frozen.insert(block.clone(), frozen);
+                trim_trailing_blank(&mut lines);
+                return lines;
+            }
+        }
+
+        let text = clean_source(text);
         let boundary = stable_boundary(&text);
         if boundary == 0 {
             let tail = held_tail(&text);
             return self.parse(block, tail, widths, theme, visible, false);
         }
 
-        let mut frozen = match self.frozen.remove(block) {
-            Some(frozen)
-                if frozen.width == width
-                    && frozen.theme == theme
-                    // A newly streamed indented line can pull a paragraph back into a list.
-                    && frozen.boundary <= boundary
-                    && text.is_char_boundary(frozen.boundary)
-                    && hash_str(&text[..frozen.boundary]) == frozen.hash =>
-            {
-                frozen
-            }
-            _ => Frozen::new(width, theme),
-        };
-        if boundary > frozen.boundary {
-            let segment = &text[frozen.boundary..boundary];
-            let mut lines = self.parse(block, segment, widths, theme, visible, false);
-            trim_trailing_blank(&mut lines);
-            if !frozen.lines.is_empty() && !lines.is_empty() {
-                frozen.lines.push(Line::default());
-            }
-            frozen.lines.extend(lines);
-            frozen.boundary = boundary;
-            frozen.hash = hash_str(&text[..boundary]);
-        }
-        let mut lines = frozen.lines.clone();
+        let mut frozen = Frozen::new(width, theme, visible);
+        let segment = &text[..boundary];
+        let mut seg_lines = self.parse(block, segment, widths, theme, visible, false);
+        trim_trailing_blank(&mut seg_lines);
+        frozen.lines = seg_lines;
+        frozen.boundary = boundary;
+        frozen.prefix.push_str(segment);
+
         let tail = held_tail(&text[frozen.boundary..]);
-        let tail_lines = self.parse(block, tail, widths, theme, visible, false);
+        let tail_lines = if tail.is_empty() {
+            Vec::new()
+        } else {
+            self.parse(block, tail, widths, theme, visible, false)
+        };
         // The frozen prefix ends at a blank line, but a parse never emits a
         // leading or trailing gap, so the break the source carries between the
         // prefix and the live tail has to be put back here. Without it the tail
         // sits directly under the last frozen line until the block closes and
         // is parsed in one piece.
+        let mut lines = Vec::with_capacity(frozen.lines.len() + tail_lines.len() + 1);
+        lines.extend(frozen.lines.iter().cloned());
         if !lines.is_empty() && !tail_lines.is_empty() {
             lines.push(Line::default());
         }
@@ -193,6 +241,7 @@ impl Markdown {
         text: &str,
         width: u16,
         theme: Theme,
+        visible: bool,
     ) -> Vec<Line<'static>> {
         self.frozen.remove(block);
         self.parse(
@@ -203,7 +252,7 @@ impl Markdown {
                 prose: width,
             },
             theme,
-            true,
+            visible,
             true,
         )
     }

@@ -48,7 +48,20 @@ pub fn welcome_lines(
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
-    if width < 10 {
+    welcome_lines_in(state, version, now, width, u16::MAX, theme)
+}
+
+/// Welcome intro bounded vertically to `height` rows: full 14x7 orb at `>= 7`,
+/// compact 8x4 orb at `>= 4`, and inline mark at `>= 1`.
+pub fn welcome_lines_in(
+    state: &AppState,
+    version: &str,
+    now: f64,
+    width: u16,
+    height: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    if width < 10 || height == 0 {
         return Vec::new();
     }
     let inner = width.saturating_sub(2 * MARGIN).max(1);
@@ -67,39 +80,51 @@ pub fn welcome_lines(
     let footer = state.footer();
     let meta_line = |room: u16| {
         let room = usize::from(room);
-        let (model_text, model_role) = if let Some(model) = &footer.model {
+        let mut meta = Vec::new();
+        let mut used = 0usize;
+        let model_part = if let Some(model) = &footer.model {
             let model = model.split_once('/').map_or(model.as_str(), |(_, m)| m);
-            (clean_line(model), TextRole::Dim)
+            Some((clean_line(model), TextRole::Dim))
+        } else if footer.no_model {
+            Some(("no model selected".to_string(), TextRole::Warning))
         } else {
-            ("no model selected".to_string(), TextRole::Warning)
+            None
         };
-        let mut used = measure(&model_text);
-        let mut meta = vec![Span::styled(model_text, theme.style(model_role))];
-        if let Some(dir) = state.location.directory()
-            && let Some(avail) = room.checked_sub(used + 2)
-        {
-            let clean_dir = clean_line(dir);
-            let full = short_dir(&clean_dir, usize::MAX, theme.overflow());
-            let cap = (room / 2).max(14).min(avail);
-            let dir = if measure(&full) <= avail {
-                Some(full)
-            } else if avail >= 10 {
-                Some(short_dir(&clean_dir, cap, theme.overflow()))
-            } else {
-                None
-            };
-            if let Some(dir) = dir
-                && measure(&dir) <= avail
-            {
-                used += 2 + measure(&dir);
-                meta.push(Span::raw("  "));
-                meta.push(Span::styled(dir, theme.style(TextRole::Faint)));
+        if let Some((model_text, model_role)) = model_part {
+            used = measure(&model_text);
+            meta.push(Span::styled(model_text, theme.style(model_role)));
+        }
+        if let Some(dir) = state.location.directory() {
+            let sep_w = if meta.is_empty() { 0 } else { 2 };
+            if let Some(avail) = room.checked_sub(used + sep_w) {
+                let clean_dir = clean_line(dir);
+                let full = short_dir(&clean_dir, usize::MAX, theme.overflow());
+                let cap = (room / 2).max(14).min(avail);
+                let dir = if measure(&full) <= avail {
+                    Some(full)
+                } else if avail >= 10 {
+                    Some(short_dir(&clean_dir, cap, theme.overflow()))
+                } else {
+                    None
+                };
+                if let Some(dir) = dir
+                    && measure(&dir) <= avail
+                {
+                    if sep_w > 0 {
+                        meta.push(Span::raw("  "));
+                    }
+                    used += sep_w + measure(&dir);
+                    meta.push(Span::styled(dir, theme.style(TextRole::Faint)));
+                }
             }
         }
         if let Some(branch) = state.location.branch.as_deref() {
             let branch = clean_line(branch);
-            if !branch.is_empty() && used + 2 + measure(&branch) <= room {
-                meta.push(Span::raw("  "));
+            let sep_w = if meta.is_empty() { 0 } else { 2 };
+            if !branch.is_empty() && used + sep_w + measure(&branch) <= room {
+                if sep_w > 0 {
+                    meta.push(Span::raw("  "));
+                }
                 meta.push(Span::styled(branch, theme.style(TextRole::Info)));
             }
         }
@@ -126,7 +151,7 @@ pub fn welcome_lines(
     if let Some(chord) = chord_label(state, "session.list", "ctrl+s") {
         secondary_shortcuts.push(format!("{chord} sessions"));
     }
-    if let Some(chord) = chord_label(state, "command.palette", "ctrl+p") {
+    if let Some(chord) = chord_label(state, "command.palette.show", "ctrl+p") {
         secondary_shortcuts.push(format!("{chord} palette"));
     }
     if let Some(chord) = chord_label(state, "help.show", "ctrl+g") {
@@ -134,7 +159,7 @@ pub fn welcome_lines(
     }
 
     // Wide terminal: full 14x7 morphing plasma orb beside structured intro copy.
-    if inner >= 50 {
+    if inner >= 50 && usize::from(height) >= crate::orb::ORB_HEIGHT {
         let orb = crate::orb::orb_lines(now, theme);
         let gap = 3usize;
         let info_room = inner.saturating_sub((crate::orb::ORB_WIDTH + gap) as u16);
@@ -163,7 +188,7 @@ pub fn welcome_lines(
     }
 
     // Medium terminal: compact 8x4 morphing plasma orb beside intro copy.
-    if inner >= 32 {
+    if inner >= 32 && height >= 4 {
         let orb = crate::orb::mini_orb_lines(now, theme);
         let gap = 2usize;
         let info_room = inner.saturating_sub((8 + gap) as u16);
@@ -188,14 +213,16 @@ pub fn welcome_lines(
             .collect();
     }
 
-    // Ultra-narrow terminal: animated inline plasma glyph + compact lines.
+    // Ultra-narrow or short terminal: animated inline plasma glyph + compact lines.
     let mut head = vec![crate::orb::inline_mark(now, theme), Span::raw(" ")];
     head.extend(title_spans);
-    vec![
+    let mut lines = vec![
         indent(Line::from(head)),
         indent(meta_line(inner)),
         indent(fit_shortcuts(primary_shortcuts, inner)),
-    ]
+    ];
+    lines.truncate(usize::from(height));
+    lines
 }
 
 /// The home in `height` rows: never more, so the composer keeps its place.

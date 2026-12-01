@@ -144,15 +144,23 @@ fn orb_renders_all_color_and_glyph_tiers_with_transparent_outer_cells() {
                 }
 
                 match (tier, glyphs) {
-                    (ColorTier::Mono, GlyphTier::Blocks) => {
+                    (ColorTier::Mono | ColorTier::Ansi16, GlyphTier::Blocks) => {
                         assert!(
                             joined.chars().any(|c| "░▒▓█".contains(c)),
-                            "mono blocks should use shaded density blocks: {joined:?}"
+                            "{tier:?} blocks should use shaded density blocks: {joined:?}"
                         );
                         assert!(
                             !joined.chars().any(|c| "▀▄".contains(c)),
-                            "mono blocks should not use halfblocks: {joined:?}"
+                            "{tier:?} blocks should not use halfblocks: {joined:?}"
                         );
+                        for line in &orb {
+                            for span in &line.spans {
+                                assert_eq!(
+                                    span.style.bg, None,
+                                    "{tier:?} blocks orb must be foreground-only: {span:?}"
+                                );
+                            }
+                        }
                     }
                     (_, GlyphTier::Blocks) => {
                         assert!(

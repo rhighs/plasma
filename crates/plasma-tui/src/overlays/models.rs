@@ -2,7 +2,7 @@
 
 use crate::layout::clip_line;
 use crate::overlays::{marker, row_line};
-use crate::sanitise::{one_line, sanitise};
+use crate::sanitise::one_line;
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::{Row, RowState};
 use ratatui::style::Modifier;
@@ -25,7 +25,7 @@ pub fn choice_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> 
         .enumerate()
         .map(|(index, row)| {
             let chosen = index == selected;
-            let title = sanitise(&row.title);
+            let title = one_line(&row.title);
             let check = (row.state == RowState::Running).then(|| format!(" {}", theme.check()));
             let check_w = check.as_deref().map_or(0, crate::layout::measure);
             let mut spans = vec![Span::styled(
