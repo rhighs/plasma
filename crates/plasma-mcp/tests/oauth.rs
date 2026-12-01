@@ -605,6 +605,7 @@ async fn relogin_closes_the_previous_http_reader_and_replaces_the_connection() -
     let second_reader = tokio::time::timeout(Duration::from_secs(2), rx.recv())
         .await?
         .ok_or("missing second GET reader")?;
+    until("the server to reconnect", || s.status()[0].state == "ready").await?;
     assert_eq!(echo(&s, "fresh").await?, "echo:fresh");
 
     // A 401 during a tool call also closes the old HTTP reader when moving to needs_auth.
