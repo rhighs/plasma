@@ -392,14 +392,14 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
         msgs.push(execute(&client, None, effect).await);
     }
     assert!(matches!(&msgs[0], Msg::SessionPatched { session_id } if session_id == "ses_1"));
-    let notices: Vec<&str> = msgs[1..]
+    let diffs: Vec<(&str, &str)> = msgs[1..]
         .iter()
         .filter_map(|msg| match msg {
-            Msg::Notice { text, error: false } => Some(text.as_str()),
+            Msg::DiffLoaded { session_id, text } => Some((session_id.as_str(), text.as_str())),
             _ => None,
         })
         .collect();
-    assert_eq!(notices, ["1 file changed, +3 -1\n  M src/lib.rs +3 -1"]);
+    assert_eq!(diffs, [("ses_1", "1 file changed, +3 -1\n  M src/lib.rs +3 -1")]);
     let requests = recording.finish();
     let operations: Vec<_> = requests.iter().map(|call| call.operation).collect();
     assert_eq!(operations, ["session.update", "session.diff"]);

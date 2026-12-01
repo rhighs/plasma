@@ -36,7 +36,11 @@ pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Lin
             }
             let raw_title = one_line(&row.title);
             let title = match col {
-                None => format!("{raw_title:<COLUMN$}"),
+                None => {
+                    let fitted = fit_end(&raw_title, COLUMN, theme.overflow());
+                    let pad = COLUMN.saturating_sub(measure(&fitted));
+                    format!("{fitted}{}", " ".repeat(pad))
+                }
                 Some(col) => {
                     let fitted = fit_end(&raw_title, col, theme.overflow());
                     let pad = col.saturating_sub(measure(&fitted));

@@ -142,13 +142,13 @@ pub fn tool_completed(
         id: id.to_string(),
         name: name.to_string(),
         executed: Some(true),
-        state: ToolState::Completed {
+        state: Box::new(ToolState::Completed {
             input,
             content: vec![ToolContent::Text {
                 text: output.to_string(),
             }],
             metadata: None,
-        },
+        }),
         time: MessageTime {
             created,
             completed: Some(completed),
@@ -191,7 +191,7 @@ pub fn tool_with_facts(
         id: id.to_string(),
         name: name.to_string(),
         executed: Some(true),
-        state,
+        state: Box::new(state),
         time: MessageTime {
             created: 10.0,
             completed: Some(11.0),
@@ -204,10 +204,10 @@ pub fn tool_running(id: &str, name: &str, input: Value, created: f64) -> Assista
         id: id.to_string(),
         name: name.to_string(),
         executed: Some(true),
-        state: ToolState::Running {
+        state: Box::new(ToolState::Running {
             input,
             metadata: None,
-        },
+        }),
         time: MessageTime {
             created,
             completed: None,

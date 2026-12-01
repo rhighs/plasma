@@ -238,6 +238,11 @@ impl Editor {
         self.cursor
     }
 
+    /// Whether the editor is currently displaying a recalled history entry.
+    pub fn browsing_history(&self) -> bool {
+        self.history_at.is_some()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
     }
@@ -1132,7 +1137,7 @@ fn mentioned(picked: &[(String, String)], text: &str) -> Vec<AttachedFile> {
 
 /// C0 (except newline and tab), DEL, C1, Unicode bidi controls and Unicode Tag
 /// characters, which could reorder or spoof pasted text on a terminal.
-fn is_control(value: char) -> bool {
+pub fn is_control(value: char) -> bool {
     let code = u32::from(value);
     (code < 0x20 && value != '\n' && value != '\t')
         || code == 0x7f
@@ -1147,7 +1152,7 @@ fn is_control(value: char) -> bool {
 /// Consume one escape sequence, leaving the iterator after it. OSC, DCS, SOS,
 /// PM and APC end at BEL or ST; CSI ends at its final byte. Any other escape is
 /// dropped.
-fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+pub fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
     let Some(kind) = chars.peek().copied() else {
         return;
     };

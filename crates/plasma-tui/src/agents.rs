@@ -950,16 +950,18 @@ pub fn working(
 
 /// Dim text with a bright sweeping highlight (bold in mono).
 pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
+    use unicode_segmentation::UnicodeSegmentation;
+
     const SPEED: f64 = 55.0;
     const LEAD: usize = 4;
-    let chars: Vec<char> = text.chars().collect();
-    let cycle = chars.len() + 2 * LEAD;
+    let graphemes: Vec<&str> = text.graphemes(true).collect();
+    let cycle = graphemes.len() + 2 * LEAD;
     let head = ((now.max(0.0) / SPEED) % (cycle as f64)) as usize;
     let base_phase = ((now.max(0.0) / 3600.0) % 1.0) as f32;
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
     let mut run_style = None;
-    for (index, ch) in chars.iter().enumerate() {
+    for (index, grapheme) in graphemes.iter().enumerate() {
         let from_head = (index + LEAD).abs_diff(head);
         let style = match from_head {
             0 | 1 => match theme.plasma_color(base_phase + index as f32 * 0.03, 0.85) {
@@ -980,7 +982,7 @@ pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> 
             }
             run_style = Some(style);
         }
-        run.push(*ch);
+        run.push_str(grapheme);
     }
     if let Some(style) = run_style {
         spans.push(Span::styled(run, style));
@@ -1004,18 +1006,12 @@ fn activity(state: &AppState, session_id: &str) -> Option<String> {
             MessageKind::Assistant(assistant) => Some(assistant),
             _ => None,
         })?;
-    if let Some(tool) = assistant.content.iter().rev().find_map(|part| match part {
+    assistant.content.iter().rev().find_map(|part| match part {
         AssistantPart::Tool(tool)
             if matches!(tool.status, ToolStatus::Running | ToolStatus::Streaming) =>
         {
-            Some(tool)
+            Some(tool.name.clone())
         }
         _ => None,
-    }) {
-        return Some(tool.name.clone());
-    }
-    match assistant.content.last()? {
-        AssistantPart::Tool(_) => None,
-        AssistantPart::Reasoning(_) | AssistantPart::Text(_) => None,
-    }
+    })
 }

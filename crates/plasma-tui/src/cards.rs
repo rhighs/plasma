@@ -22,7 +22,7 @@ enum Cell {
 impl Cell {
     fn text(&self) -> String {
         match self {
-            Self::Text(text) => one_line(text).replace('\t', " "),
+            Self::Text(text) => one_line(text),
             Self::Number(number) => number.to_string(),
             Self::Bool(value) => value.to_string(),
             Self::Empty => String::new(),
@@ -116,10 +116,7 @@ pub(crate) fn fence(source: &str, width: u16, theme: Theme) -> Option<Vec<Line<'
                 rows,
             } => {
                 panel.heading(caption.as_deref().unwrap_or("Table"));
-                let columns: Vec<_> = columns
-                    .iter()
-                    .map(|s| one_line(s).replace('\t', " "))
-                    .collect();
+                let columns: Vec<_> = columns.iter().map(|s| one_line(s)).collect();
                 let mut widths: Vec<_> = columns.iter().map(|s| measure(s)).collect();
                 for row in &rows {
                     for (width, cell) in widths.iter_mut().zip(row) {
@@ -210,15 +207,12 @@ impl Panel {
             .theme
             .style(TextRole::Primary)
             .add_modifier(Modifier::BOLD);
-        self.push(vec![Span::styled(one_line(text).replace('\t', " "), style)]);
+        self.push(vec![Span::styled(one_line(text), style)]);
     }
 
     fn fact(&mut self, key: &str, value: &Cell) {
         self.push(vec![
-            Span::styled(
-                format!("{}: ", one_line(key).replace('\t', " ")),
-                self.theme.style(TextRole::Dim),
-            ),
+            Span::styled(format!("{}: ", one_line(key)), self.theme.style(TextRole::Dim)),
             Span::styled(value.text(), self.theme.style(TextRole::Primary)),
         ]);
     }

@@ -167,7 +167,7 @@ impl AppState {
         let c = self.location.config.compaction?;
         if let Some(at) = c.at {
             let w = context_window(&self.catalog.models.items, slug)?;
-            return Some(w - w / 100 * u64::from(at));
+            return Some(w.saturating_sub(w / 100 * u64::from(at.min(100))));
         }
         match c.buffer_percent {
             Some(p) => Some(context_window(&self.catalog.models.items, slug)? / 100 * u64::from(p)),

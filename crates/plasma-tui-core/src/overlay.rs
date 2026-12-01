@@ -76,6 +76,14 @@ impl Overlay {
         true
     }
 
+    /// Whether typing filters the rows of this overlay.
+    pub fn filterable(self) -> bool {
+        !matches!(
+            self,
+            Self::Mcp | Self::Form | Self::Import | Self::Questions | Self::Settings | Self::Goal
+        )
+    }
+
     /// The line shown before the first read completes.
     pub fn empty_message(self) -> &'static str {
         match self {
@@ -254,6 +262,12 @@ impl Surface {
 
     pub fn clear_selection(&mut self) {
         self.selected = usize::MAX;
+    }
+
+    /// Reset row selection back to the first item, e.g. when a scope toggle
+    /// changes the displayed rows without changing the filter text.
+    pub fn reset_selection(&mut self) {
+        self.selected = 0;
     }
 
     pub fn loading(&self) -> bool {

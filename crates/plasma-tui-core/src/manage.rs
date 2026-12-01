@@ -289,22 +289,32 @@ impl Form {
     }
 
     pub fn show(&self, f: &Field) -> String {
+        self.show_with(f, "\u{2022}")
+    }
+
+    /// Render a field value with `mask` replacing secret characters.
+    pub fn show_with(&self, f: &Field, mask: &str) -> String {
         if !f.secret {
             return f.value.clone();
         }
-        match f.value.split_once('=') {
-            Some((k, v)) if !(v.starts_with("${") || v.starts_with('@') || v.is_empty()) => {
-                format!("{k}={}", "\u{2022}".repeat(v.chars().count().min(12)))
+        if let Some(at) = f.value.find(['=', ':']) {
+            let sep = &f.value[at..at + 1];
+            let k = &f.value[..at];
+            let rest = &f.value[at + 1..];
+            let trimmed = rest.trim_start();
+            let pad = &rest[..rest.len() - trimmed.len()];
+            if !(trimmed.starts_with("${") || trimmed.starts_with('@') || trimmed.is_empty()) {
+                return format!(
+                    "{k}{sep}{pad}{}",
+                    mask.repeat(trimmed.chars().count().min(12))
+                );
             }
-            Some(_) => f.value.clone(),
-            None if !(f.value.starts_with("${")
-                || f.value.starts_with('@')
-                || f.value.is_empty()) =>
-            {
-                "\u{2022}".repeat(f.value.chars().count().min(20))
-            }
-            None => f.value.clone(),
+            return f.value.clone();
         }
+        if !(f.value.starts_with("${") || f.value.starts_with('@') || f.value.is_empty()) {
+            return mask.repeat(f.value.chars().count().min(20));
+        }
+        f.value.clone()
     }
 
     pub fn summary(&self) -> String {
@@ -413,6 +423,9 @@ impl Form {
                 .find(['=', ':'])
                 .ok_or_else(|| format!("{what} `{}` needs the form NAME=value", f.key))?;
             let (k, v) = (line[..at].trim(), line[at + 1..].trim());
+            if k.is_empty() {
+                return Err(format!("{what} `{}` needs a name before `=`", f.key));
+            }
             out.push((k.to_owned(), (!v.is_empty()).then(|| Secret(v.to_owned()))));
         }
         Ok(out)

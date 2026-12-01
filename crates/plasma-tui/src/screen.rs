@@ -109,7 +109,7 @@ pub(crate) fn dialog_height(
     )
 }
 
-/// What the composer box holds: a pending permission or form in the active
+/// What the composer box holds: a pending form in the active
 /// session's scope takes the draft's place, so the question sits where the
 /// answer is typed. The rows are wrapped to the box's inner width.
 pub fn composer_contents(

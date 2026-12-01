@@ -42,9 +42,10 @@ fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
     let inner = usize::from(width).saturating_sub(2);
     let title = one_line(&row.title);
     let (title_text, col_used) = if usize::from(width) >= 48 {
-        let formatted = format!("{title:<COLUMN$}");
-        let used = measure(&formatted);
-        (formatted, used)
+        let fitted = fit_end(&title, COLUMN, theme.overflow());
+        let pad = COLUMN.saturating_sub(measure(&fitted));
+        let used = measure(&fitted) + pad;
+        (format!("{fitted}{}", " ".repeat(pad)), used)
     } else {
         let col = (inner * 40 / 100).clamp(8, COLUMN);
         let fitted = fit_end(&title, col, theme.overflow());
@@ -61,13 +62,17 @@ fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
     let choices: Option<Vec<String>> = match Setting::from_id(&row.id) {
         Some(setting) => Some(setting.choices().into_iter().map(str::to_owned).collect()),
         None if row.id == "compact:at" => {
-            Some(COMPACT_AT.iter().map(|p| format!("{p}%")).collect())
+            let mut list: Vec<String> = COMPACT_AT.iter().map(|p| format!("{p}%")).collect();
+            if !value.is_empty() && !list.iter().any(|c| c == value) {
+                list.insert(0, value.to_string());
+            }
+            Some(list)
         }
         None => None,
     };
     match choices {
         Some(choices) => {
-            let gap = if usize::from(width) >= 48 || measure(&choices.join("  ")) <= value_room {
+            let gap = if measure(&choices.join("  ")) <= value_room {
                 Some("  ")
             } else if measure(&choices.join(" ")) <= value_room {
                 Some(" ")

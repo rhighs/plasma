@@ -253,7 +253,6 @@ impl KeyContext {
 /// What a key asks the runtime to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    Quit,
     Interrupt,
     ClearDraft,
     Submit,
@@ -532,6 +531,9 @@ fn form_key(key: KeyEvent) -> Option<Action> {
 }
 
 fn overlay_key(key: KeyEvent, sideways: bool) -> Option<Action> {
+    if is_ctrl(key, KeyCode::Char('c')) {
+        return Some(Action::Back);
+    }
     match key.code {
         KeyCode::Esc => Some(Action::Back),
         KeyCode::Left | KeyCode::BackTab if sideways => Some(Action::Sideways(-1)),
@@ -734,9 +736,8 @@ fn parse_chord(text: &str, leader: Chord) -> Result<Option<Chord>, KeybindError>
     };
     let second = parse_single_chord(rest)?;
     let first = match leader {
-        Chord::Ctrl(code) | Chord::Plain(code) => code,
-        Chord::Sequence(code, _) => code,
-        Chord::None => return Ok(None),
+        Chord::Ctrl(code) | Chord::Sequence(code, _) => code,
+        Chord::None | Chord::Plain(_) => return Ok(None),
     };
     Ok(match second {
         // A second chord with a control modifier cannot be expressed by a

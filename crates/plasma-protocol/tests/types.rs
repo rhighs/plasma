@@ -32,10 +32,7 @@ fn every_session_message_variant_decodes() -> Test {
     assert_eq!(assistant.finish, Some(FinishReason::ToolCalls));
     assert!(matches!(
         &assistant.content[5],
-        AssistantPart::Tool {
-            state: ToolState::Error { .. },
-            ..
-        }
+        AssistantPart::Tool { state, .. } if matches!(state.as_ref(), ToolState::Error { .. })
     ));
     let SessionMessage::Compaction(compaction) = &page.data[10] else {
         return Err("expected a compaction".into());

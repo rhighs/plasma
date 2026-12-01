@@ -54,8 +54,9 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             reduce_part_event(state, event);
             Vec::new()
         }
-        "permission.asked" | "permission.replied" | "form.created" | "form.replied"
-        | "form.cancelled" | "task.updated" => reduce_request_or_task_event(state, event),
+        "form.created" | "form.replied" | "form.cancelled" | "task.updated" => {
+            reduce_request_or_task_event(state, event)
+        }
         _ => reduce_session_or_inbox_event(state, event),
     }
 }
@@ -131,7 +132,7 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
 fn reduce_part_event(state: &mut AppState, event: &Event) {
     match event.event_type.as_str() {
         "session.text.started" => {
-            if let Some(data) = decode::<TextStarted>(state, event) {
+            if let Some(data) = decode::<PartStarted>(state, event) {
                 state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -143,7 +144,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
             }
         }
         "session.text.delta" => {
-            if let Some(data) = decode::<TextDelta>(state, event) {
+            if let Some(data) = decode::<PartDelta>(state, event) {
                 state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -157,7 +158,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
             }
         }
         "session.text.ended" => {
-            if let Some(data) = decode::<TextEnded>(state, event) {
+            if let Some(data) = decode::<PartEnded>(state, event) {
                 state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -171,7 +172,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
             }
         }
         "session.reasoning.started" => {
-            if let Some(data) = decode::<ReasoningStarted>(state, event) {
+            if let Some(data) = decode::<PartStarted>(state, event) {
                 state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -183,7 +184,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
             }
         }
         "session.reasoning.delta" => {
-            if let Some(data) = decode::<ReasoningDelta>(state, event) {
+            if let Some(data) = decode::<PartDelta>(state, event) {
                 state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -197,7 +198,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
             }
         }
         "session.reasoning.ended" => {
-            if let Some(data) = decode::<ReasoningEnded>(state, event) {
+            if let Some(data) = decode::<PartEnded>(state, event) {
                 state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -744,15 +745,11 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
     }
     let queued = state.queued.remove(&data.inbox_id);
     let session_id = &data.session_id;
-    let ours = state
-        .composer
-        .pending()
-        .any(|entry| entry.prompt_id == data.inbox_id);
     let known = state
         .transcript
         .message(session_id, &data.inbox_id)
         .is_some();
-    if ours || known {
+    if known {
         state.transcript.delivered(session_id, &data.inbox_id);
         return Vec::new();
     }
@@ -768,15 +765,11 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
         return Vec::new();
     };
     let goal = item.source.as_deref() == Some("goal");
-    let kind = if item.synthetic {
-        MessageKind::Synthetic {
-            text: item.text,
-            description: item.description,
-            source: item.source,
-            status: item.status,
-        }
-    } else {
-        MessageKind::User { text: item.text }
+    let kind = MessageKind::Synthetic {
+        text: item.text,
+        description: item.description,
+        source: item.source,
+        status: item.status,
     };
     state.transcript.upsert(
         session_id,
@@ -893,21 +886,23 @@ impl SessionStatusBody {
         matches!(self.kind.as_str(), "busy" | "retry")
     }
 
-    fn retry_status(&self, now: f64) -> Option<RetryStatus> {
-        if self.kind != "retry" {
-            return None;
-        }
-        let next_at = self
-            .wait
+    fn retry_deadline(&self, now: f64) -> Option<f64> {
+        self.wait
             .map(|wait| {
                 let end = now + wait;
                 self.next.map_or(end, |next| next.min(end))
             })
-            .or(self.next);
+            .or(self.next)
+    }
+
+    fn retry_status(&self, now: f64) -> Option<RetryStatus> {
+        if self.kind != "retry" {
+            return None;
+        }
         Some(RetryStatus {
             attempt: self.attempt,
             of: self.of,
-            next_at,
+            next_at: self.retry_deadline(now),
             message_id: self.message_id.clone(),
         })
     }
@@ -930,10 +925,7 @@ impl SessionStatusBody {
         if let Some(why) = why {
             tail.push_str(&format!(": {why}"));
         }
-        let deadline = self.wait.map(|wait| {
-            let end = now + wait;
-            self.next.map_or(end, |next| next.min(end))
-        });
+        let deadline = self.retry_deadline(now);
         let clock = RetryClock { deadline, tail };
         let text = clock.text(now);
         let notice = if why.is_some() {
@@ -947,7 +939,7 @@ impl SessionStatusBody {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TextStarted {
+struct PartStarted {
     #[serde(rename = "sessionID")]
     session_id: String,
     #[serde(rename = "assistantMessageID")]
@@ -957,39 +949,7 @@ struct TextStarted {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TextDelta {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    #[serde(rename = "assistantMessageID")]
-    assistant_message_id: String,
-    ordinal: u64,
-    delta: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TextEnded {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    #[serde(rename = "assistantMessageID")]
-    assistant_message_id: String,
-    ordinal: u64,
-    text: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReasoningStarted {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    #[serde(rename = "assistantMessageID")]
-    assistant_message_id: String,
-    ordinal: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReasoningDelta {
+struct PartDelta {
     #[serde(rename = "sessionID")]
     session_id: String,
     #[serde(rename = "assistantMessageID")]
@@ -1000,7 +960,7 @@ struct ReasoningDelta {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReasoningEnded {
+struct PartEnded {
     #[serde(rename = "sessionID")]
     session_id: String,
     #[serde(rename = "assistantMessageID")]

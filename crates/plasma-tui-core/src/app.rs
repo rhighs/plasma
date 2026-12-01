@@ -1375,6 +1375,7 @@ impl AppState {
 
     pub(crate) fn clear_progress(&mut self, session_id: &str) {
         self.last_progress.remove(session_id);
+        self.activity.remove(session_id);
     }
 
     pub(crate) fn clear_retry(&mut self, session: &str) {
@@ -1586,6 +1587,12 @@ impl AppState {
                 .queued
                 .values()
                 .any(|item| item.session_id == session_id && !item.synthetic)
+    }
+
+    /// Whether the active session is ready for an initial history emission.
+    pub fn can_emit(&self) -> bool {
+        self.active_session()
+            .is_some_and(|session_id| !self.awaiting_input(session_id))
     }
 
     /// The startup/session-switch page for the active session.

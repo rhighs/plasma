@@ -55,13 +55,33 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayFilter { filter } => {
-            if let Some(surface) = state.overlays.top_surface_mut() {
+            state.manage.confirm = None;
+            let changed = if let Some(surface) = state.overlays.top_surface_mut()
+                && surface.kind().filterable()
+            {
                 surface.set_filter(filter);
+                true
+            } else {
+                false
+            };
+            if changed {
+                let rows = state
+                    .overlays
+                    .top_surface()
+                    .map(|surface| surface_rows(state, surface).len())
+                    .unwrap_or(0);
+                skip_titles(state, 1, rows);
             }
             Vec::new()
         }
-        Msg::OverlayMove { delta } => overlay_move(state, delta),
-        Msg::OverlayAccept => overlay_accept(state, false),
+        Msg::OverlayMove { delta } => {
+            state.manage.confirm = None;
+            overlay_move(state, delta)
+        }
+        Msg::OverlayAccept => {
+            state.manage.confirm = None;
+            overlay_accept(state, false)
+        }
         Msg::OverlaySideways { delta } => overlay_sideways(state, delta),
         Msg::SessionsScope => {
             if state
@@ -71,8 +91,7 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             {
                 state.sessions.here_only = !state.sessions.here_only;
                 if let Some(surface) = state.overlays.surface_mut(Overlay::Sessions) {
-                    let filter = surface.filter().to_string();
-                    surface.set_filter(filter);
+                    surface.reset_selection();
                 }
             }
             Vec::new()
@@ -253,16 +272,12 @@ fn overlay_move(state: &mut AppState, delta: isize) -> Vec<Effect> {
 fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
     match state.overlays.top() {
         Some(Overlay::Settings) => {
-            let setting = state
-                .overlays
-                .top_surface()
-                .and_then(|s| surface_rows(state, s).items().get(s.selected()).cloned())
-                .and_then(|row| Setting::from_id(&row.id));
             let id = state
                 .overlays
                 .top_surface()
                 .and_then(|s| surface_rows(state, s).items().get(s.selected()).cloned())
                 .map(|row| row.id);
+            let setting = id.as_deref().and_then(Setting::from_id);
             match (setting, id.as_deref()) {
                 (Some(setting), _) => change_setting(state, setting, delta.signum()),
                 (None, Some(id @ "info:reasoning here")) => session_setting(state, id),
@@ -390,14 +405,14 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
     }
 }
 
-/// Moves on past a section title of `/settings`, which only names the rows
-/// under it.
+/// Moves on past a section title of `/settings` or `/help`, which only names
+/// the rows under it.
 fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {
     for _ in 0..rows {
         let title = state
             .overlays
             .top_surface()
-            .filter(|s| s.kind() == Overlay::Settings)
+            .filter(|s| matches!(s.kind(), Overlay::Settings | Overlay::Help))
             .and_then(|s| surface_rows(state, s).items().get(s.selected()).cloned())
             .is_some_and(|row| row.kind == RowKind::Header);
         if !title {
@@ -558,7 +573,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             Vec::new()
         }
         Overlay::Agents if row.id.starts_with("task:") => {
-            let task_id = row.id.trim_start_matches("task:");
+            let task_id = row.id.strip_prefix("task:").unwrap_or(&row.id);
             state.overlays.pop();
             let msg = state.tasks.tasks().find(|t| t.id == task_id).map(|task| {
                 let detail = task

@@ -204,8 +204,6 @@ pub enum TextRole {
     DiffRemovedEmphasis,
     /// A hunk header or the break between hunks.
     DiffHunk,
-    /// The live indicator of a model that is thinking.
-    Thinking,
     /// An informational outcome, such as a confirmation on the status line.
     Info,
     /// Host resource measurements (CPU, RAM, disk) in the status bar.
@@ -220,18 +218,12 @@ pub enum TextRole {
     OverlayBorder,
     /// The selected row of a navigable list.
     Selected,
-    /// An actionable row under the mouse.
-    Hover,
-    /// A surface title.
-    Title,
     /// Text plasma added to the conversation on its own.
     Injection,
     /// Shell command `$` prefix in tool call headers.
     CommandPrompt,
     /// Agent roster / speaker name badge in team panels and transcript.
     AgentName,
-    /// Team channel or message board tag (`#channel`).
-    TeamChannel,
     /// Ionized plasma purple (N2+/Ar discharge) for the plasma orb & shimmer.
     PlasmaPurple,
     /// Auroral plasma green ([O I] 557.7 nm) for the plasma orb & shimmer.
@@ -240,25 +232,14 @@ pub enum TextRole {
     PlasmaOrange,
     /// White-gold hot plasma core highlight.
     PlasmaCore,
-    ContextPartition(usize),
     Effort(u8),
 }
-
-/// Structural colours that distinguish the context partitions.
-const PARTITION_RAMP: [(u8, u8, u8); 6] = [
-    (0x5b, 0x8d, 0xef),
-    (0x4f, 0xb3, 0xbf),
-    (0x8b, 0x7c, 0xf6),
-    (0xc7, 0x7d, 0xba),
-    (0x6f, 0xa8, 0xa0),
-    (0x9a, 0x8f, 0x7a),
-];
 
 impl TextRole {
     /// The Console RGB value for a role.
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
-            Self::Primary | Self::User | Self::Hover => (0xe8, 0xea, 0xef),
+            Self::Primary | Self::User => (0xe8, 0xea, 0xef),
             Self::ProseStrong => (0xa6, 0xd8, 0xe8),
             Self::Link => (0x82, 0x9b, 0xff),
             Self::Prompt => (0xff, 0x94, 0x36),
@@ -289,11 +270,9 @@ impl TextRole {
             Self::DiffAddedEmphasis => (0x9b, 0xe8, 0xbb),
             Self::DiffRemovedEmphasis => (0xf6, 0x9a, 0x97),
             Self::DiffHunk => (0x7a, 0x8f, 0xb8),
-            Self::Thinking => (0xa7, 0x96, 0xe8),
             Self::Injection => (0xc0, 0x84, 0xfc),
             Self::CommandPrompt => (0x5f, 0xd7, 0xd8),
             Self::AgentName => (0x7a, 0xb3, 0xff),
-            Self::TeamChannel => (0xb8, 0x9a, 0xff),
             Self::PlasmaPurple => (0xb4, 0x4c, 0xff),
             Self::PlasmaGreen => (0x22, 0xf2, 0xa2),
             Self::PlasmaOrange => (0xff, 0x7a, 0x24),
@@ -303,8 +282,7 @@ impl TextRole {
             Self::FeedbackError => (0xef, 0x6f, 0x6b),
             Self::Attention => (0x5f, 0xc8, 0xd8),
             Self::OverlayBorder => (0x8b, 0x90, 0x9c),
-            Self::Selected | Self::Title | Self::ComposerCommand => (0x7a, 0xa7, 0xff),
-            Self::ContextPartition(index) => PARTITION_RAMP[index % PARTITION_RAMP.len()],
+            Self::Selected | Self::ComposerCommand => (0x7a, 0xa7, 0xff),
             Self::Effort(level) => match level {
                 0 => (0x8b, 0x90, 0x9c),
                 1 => (0x6f, 0xd3, 0x9a),
@@ -317,8 +295,7 @@ impl TextRole {
     }
 
     /// The value for a light background: every state and feedback role
-    /// darkened to at least 4.5:1 on white. Context partition hues read on both
-    /// backgrounds and keep their value.
+    /// darkened to at least 4.5:1 on white.
     pub fn light_rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Dim
@@ -330,11 +307,9 @@ impl TextRole {
             Self::ProseStrong => (0x26, 0x5d, 0x72),
             Self::Link => (0x43, 0x38, 0xca),
             Self::Running | Self::BarFill => (0xa3, 0x5c, 0x00),
-            Self::Waiting
-            | Self::FormSelected
-            | Self::Selected
-            | Self::Title
-            | Self::ComposerCommand => (0x2f, 0x62, 0xc9),
+            Self::Waiting | Self::FormSelected | Self::Selected | Self::ComposerCommand => {
+                (0x2f, 0x62, 0xc9)
+            }
             Self::Done | Self::DiffAdded | Self::ModeOn => (0x1a, 0x7f, 0x4b),
             Self::Failed | Self::Error | Self::DiffRemoved | Self::FeedbackError => {
                 (0xc0, 0x36, 0x2f)
@@ -345,8 +320,7 @@ impl TextRole {
             Self::Attention => (0x00, 0x78, 0x8a),
             Self::Info | Self::ModeValue | Self::ComposerPaste => (0x5b, 0x62, 0x70),
             Self::ResumedRunning => (0x6a, 0x3e, 0xab),
-            Self::Thinking => (0x6b, 0x4f, 0xc4),
-            Self::Injection | Self::TeamChannel => (0x7e, 0x22, 0xce),
+            Self::Injection => (0x7e, 0x22, 0xce),
             Self::CommandPrompt => (0x00, 0x78, 0x8a),
             Self::AgentName => (0x2f, 0x62, 0xc9),
             Self::PlasmaPurple => (0x6b, 0x21, 0xa8),
@@ -366,7 +340,7 @@ impl TextRole {
     /// Console palette is closer to grey than to its own hue.
     pub fn ansi16(self) -> Color {
         match self {
-            Self::Primary | Self::User | Self::Code | Self::Hover => Color::Reset,
+            Self::Primary | Self::User | Self::Code => Color::Reset,
             Self::InlineCode => Color::Cyan,
             Self::ComposerMarker | Self::ComposerText => Color::Reset,
             Self::ProseStrong => Color::LightCyan,
@@ -396,16 +370,13 @@ impl TextRole {
             Self::Failed => Color::LightRed,
             Self::FormText | Self::FormOption => Color::Reset,
             Self::FormOrdinal => Color::Gray,
-            Self::FormSelected | Self::Selected | Self::Title | Self::ComposerCommand => {
-                Color::LightBlue
-            }
+            Self::FormSelected | Self::Selected | Self::ComposerCommand => Color::LightBlue,
             Self::DiffAdded => Color::Green,
             Self::DiffRemoved => Color::Red,
             Self::DiffAddedEmphasis => Color::LightGreen,
             Self::DiffRemovedEmphasis => Color::LightRed,
             Self::DiffHunk => Color::Cyan,
-            Self::Thinking => Color::LightMagenta,
-            Self::Injection | Self::TeamChannel => Color::Magenta,
+            Self::Injection => Color::Magenta,
             Self::CommandPrompt => Color::Cyan,
             Self::AgentName => Color::LightBlue,
             Self::PlasmaPurple => Color::LightMagenta,
@@ -419,14 +390,6 @@ impl TextRole {
                 3 => Color::LightMagenta,
                 4 => Color::Yellow,
                 _ => Color::LightRed,
-            },
-            Self::ContextPartition(index) => match index % PARTITION_RAMP.len() {
-                0 => Color::Blue,
-                1 => Color::Cyan,
-                2 => Color::Magenta,
-                3 => Color::LightMagenta,
-                4 => Color::LightCyan,
-                _ => Color::Gray,
             },
         }
     }
@@ -609,9 +572,6 @@ impl Theme {
 
     /// The style for a semantic role. Emphasis survives mono.
     pub fn style(self, role: TextRole) -> Style {
-        if role == TextRole::Hover {
-            return Style::default().add_modifier(Modifier::BOLD);
-        }
         let style = match self.fg(role) {
             Some(color) => Style::default().fg(color),
             None => Style::default(),
@@ -797,15 +757,6 @@ impl Theme {
         match self.glyph {
             GlyphTier::Blocks => "–",
             GlyphTier::Ascii => "-",
-        }
-    }
-
-    /// Box tees where two panes share a border: down from the top edge, up
-    /// from the bottom edge.
-    pub fn tees(self) -> [&'static str; 2] {
-        match self.glyph {
-            GlyphTier::Blocks => ["┬", "┴"],
-            GlyphTier::Ascii => ["+", "+"],
         }
     }
 

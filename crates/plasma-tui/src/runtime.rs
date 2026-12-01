@@ -228,7 +228,9 @@ pub fn emission(
     now: f64,
     width: u16,
 ) -> Option<HistoryEmission> {
-    state.emission()?;
+    if !state.can_emit() {
+        return None;
+    }
     reemit(renderer, state, now, width)
 }
 
@@ -695,6 +697,12 @@ impl Runtime {
                 next_welcome = tokio::time::Instant::now() + welcome_step;
             }
             was_animating = animate_welcome;
+            let blink_active = self.focused
+                && !self.history_view
+                && self.shell_view.is_none()
+                && self.state.overlays.is_empty()
+                && self.form_id().is_none()
+                && !self.view.agent_focus_active(&self.state);
             let (frame, ticked) = tokio::select! {
                 biased;
                 input = self.inputs.recv() => {
@@ -759,7 +767,7 @@ impl Runtime {
                     next_welcome = tokio::time::Instant::now() + welcome_step;
                     (true, None)
                 }
-                () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
+                () = tokio::time::sleep_until(self.caret.1 + BLINK), if blink_active => {
                     self.caret = (!self.caret.0, tokio::time::Instant::now());
                     self.dirty = true;
                     (true, None)
@@ -872,6 +880,7 @@ impl Runtime {
             }
             Input::Resize => {
                 self.keys.cancel();
+                self.page_rows = 0;
                 self.dirty = true;
             }
             Input::Focus(focused) => {
@@ -937,7 +946,6 @@ impl Runtime {
         if self.shell_view.is_some() {
             match action {
                 Action::StopAnswer(yes) => self.send(Msg::AnswerStop { yes }),
-                Action::Quit => self.quit = true,
                 Action::Back => {
                     self.shell_view = None;
                     self.dirty = true;
@@ -999,7 +1007,7 @@ impl Runtime {
         }
         if self.history_view {
             match action {
-                Action::Back | Action::Quit => {
+                Action::Back => {
                     self.history_view = false;
                     self.send(Msg::FollowTranscript);
                 }
@@ -1009,18 +1017,12 @@ impl Runtime {
                 Action::End => self.scroll_transcript(isize::MAX / 2),
                 Action::TranscriptPageUp => self.scroll_transcript(-page(self.page_rows)),
                 Action::TranscriptPageDown => self.scroll_transcript(page(self.page_rows)),
-                Action::ToggleReasoning => {
-                    if let Some(session_id) = self.state.active_session().map(str::to_string) {
-                        self.reasoning_touched.insert(session_id);
-                    }
-                    self.send(Msg::ToggleReasoning);
-                }
+                Action::ToggleReasoning => self.send(Msg::ToggleReasoning),
                 _ => {}
             }
             return;
         }
         match action {
-            Action::Quit => self.quit = true,
             Action::Interrupt => self.send(Msg::Interrupt),
             Action::ClearDraft => {
                 if !self.state.composer.draft().is_empty()
@@ -1041,16 +1043,7 @@ impl Runtime {
                 self.send(Msg::SubmitPrompt);
             }
             Action::Newline => self.edit(|editor| editor.insert_newline()),
-            Action::ToggleReasoning => {
-                if let Some(session_id) = self.state.active_session().map(str::to_string) {
-                    self.reasoning_touched.insert(session_id);
-                }
-                self.send(Msg::ToggleReasoning);
-                // Reasoning that finished while hidden is history: it is never
-                // written below newer output. Only reasoning from now on shows.
-                self.renderer
-                    .mark_committed(&transcript::revealed_reasoning(&self.state));
-            }
+            Action::ToggleReasoning => self.send(Msg::ToggleReasoning),
             Action::TranscriptPageUp => {
                 let rows = self.effective_page_rows();
                 self.scroll_transcript(-page(rows));
@@ -1444,7 +1437,9 @@ impl Runtime {
             Some(Overlay::Mcp | Overlay::Import | Overlay::Questions) => {
                 return self.send(Msg::OverlayKey { key: value });
             }
-            _ => {}
+            Some(overlay) if !overlay.filterable() => return,
+            None => return,
+            Some(_) => {}
         }
         let filter = format!(
             "{}{value}",
@@ -1459,12 +1454,9 @@ impl Runtime {
     fn filter_pop(&mut self) {
         match self.state.overlays.top() {
             Some(plasma_tui_core::Overlay::Form) => return self.send(Msg::FormBackspace),
-            Some(
-                plasma_tui_core::Overlay::Mcp
-                | plasma_tui_core::Overlay::Import
-                | plasma_tui_core::Overlay::Questions,
-            ) => return,
-            _ => {}
+            Some(overlay) if !overlay.filterable() => return,
+            None => return,
+            Some(_) => {}
         }
         let mut filter = self
             .state
@@ -1697,13 +1689,18 @@ impl Runtime {
         }
         let active_after = self.state.active_session().map(str::to_string);
         if active_after == active_before
-            && !reasoning_before
             && let Some(session_id) = active_after.as_deref()
-            && self.state.overlays.reasoning_visible(session_id)
         {
-            self.reasoning_touched.insert(session_id.to_string());
-            self.renderer
-                .mark_committed(&transcript::revealed_reasoning(&self.state));
+            let reasoning_after = self.state.overlays.reasoning_visible(session_id);
+            if reasoning_after != reasoning_before {
+                self.reasoning_touched.insert(session_id.to_string());
+                if reasoning_after {
+                    // Reasoning that finished while hidden is history: it is never
+                    // written below newer output. Only reasoning from now on shows.
+                    self.renderer
+                        .mark_committed(&transcript::revealed_reasoning(&self.state));
+                }
+            }
         }
         if active_after != active_before {
             self.view.agent_focus = None;
@@ -1972,6 +1969,7 @@ impl Runtime {
             let _ = self.terminal.clear_scrollback();
         }
         self.renderer.reset();
+        self.page_rows = 0;
         self.emitted = None;
         self.banner_committed = false;
         self.banner_visible = true;
@@ -1984,6 +1982,7 @@ impl Runtime {
     fn clear_screen(&mut self) {
         let _ = self.terminal.clear_scrollback();
         self.renderer.reset();
+        self.page_rows = 0;
         self.emitted = None;
         self.banner_committed = false;
         self.banner_visible = true;
@@ -2152,15 +2151,7 @@ impl Runtime {
             .tail
             .height
             .saturating_sub(u16::from(screen.breadcrumb.is_some()));
-        let todo_take = if screen.todos.is_empty() || avail_tail <= 2 {
-            0
-        } else {
-            let r = u16::try_from(screen.todos.len())
-                .unwrap_or(u16::MAX)
-                .min(avail_tail.saturating_sub(1));
-            r + u16::from(avail_tail > r + 1)
-        };
-        let height = usize::from(avail_tail.saturating_sub(todo_take));
+        let height = tail_height_after_todos(avail_tail, screen.todos.len());
         let theme = self.theme;
         let banner = if !self.state.home_visible() {
             self.welcome_banner(area.width, u16::try_from(height).unwrap_or(u16::MAX))
@@ -2240,8 +2231,14 @@ impl Runtime {
                 width,
                 self.theme,
             );
+            let theme = self.theme;
             self.terminal.terminal_mut().draw(|frame| {
                 let area = frame.area();
+                if let Some(background) = theme.background() {
+                    frame
+                        .buffer_mut()
+                        .set_style(area, ratatui::style::Style::default().bg(background));
+                }
                 let body = Rect {
                     height: area.height.saturating_sub(1),
                     ..area
@@ -2274,12 +2271,11 @@ impl Runtime {
             u16::try_from(preview.agents.len()).unwrap_or(0),
             u16::try_from(preview.pending.len()).unwrap_or(0),
         );
-        let tail_budget = usize::from(
-            preview_view
-                .tail
-                .height
-                .saturating_sub(u16::from(preview.breadcrumb.is_some())),
-        );
+        let avail_tail = preview_view
+            .tail
+            .height
+            .saturating_sub(u16::from(preview.breadcrumb.is_some()));
+        let tail_budget = tail_height_after_todos(avail_tail, preview.todos.len());
         let page = if !can_commit {
             None
         } else if self.reemit_all {
@@ -2304,11 +2300,17 @@ impl Runtime {
                         after.push(Line::default());
                     }
                     after.extend(page.rows);
-                    self.terminal.insert_with_banner(&banner, &after, size)?;
+                    self.terminal.insert_with_banner(
+                        &banner,
+                        &after,
+                        size,
+                        self.theme.background(),
+                    )?;
                     self.banner_committed = !banner.is_empty();
                 } else {
                     self.terminal.clear_top()?;
-                    self.terminal.insert(&page.rows)?;
+                    self.terminal
+                        .insert_with_bg(&page.rows, self.theme.background())?;
                 }
                 self.note_output(true, self.focused);
             }
@@ -2335,11 +2337,17 @@ impl Runtime {
                         after.push(Line::default());
                     }
                     after.extend(committed);
-                    self.terminal.insert_with_banner(&banner, &after, size)?;
+                    self.terminal.insert_with_banner(
+                        &banner,
+                        &after,
+                        size,
+                        self.theme.background(),
+                    )?;
                     self.banner_committed = !banner.is_empty();
                 } else {
                     self.terminal.clear_top()?;
-                    self.terminal.insert(&committed)?;
+                    self.terminal
+                        .insert_with_bg(&committed, self.theme.background())?;
                 }
                 self.note_output(true, self.focused);
             }
@@ -2519,9 +2527,10 @@ impl Runtime {
         layout::border_notice(notice, width.saturating_sub(4) / 2, self.theme)
     }
 
-    /// The filter typed into the top list dialog.
+    /// The filter typed into the top filterable list dialog.
     fn dialog_filter(&self) -> Option<&str> {
-        Some(self.state.overlays.top_surface()?.filter())
+        let surface = self.state.overlays.top_surface()?;
+        surface.kind().filterable().then(|| surface.filter())
     }
 
     fn overlay(&self, width: u16, rows: usize) -> Option<OverlayView> {
@@ -2648,21 +2657,23 @@ fn editor_at_last_line(editor: &plasma_tui_core::Editor) -> bool {
         .any(|ch| ch == '\n')
 }
 
-/// Whether the editor is currently stepping through submitted prompt history.
-fn editor_browsing_history(editor: &plasma_tui_core::Editor) -> bool {
-    if editor.history().is_empty() {
-        return false;
-    }
-    let mut probe = editor.clone();
-    probe.history_next();
-    probe != *editor
+fn tail_height_after_todos(avail_tail: u16, todo_lines: usize) -> usize {
+    let todo_take = if todo_lines == 0 || avail_tail <= 2 {
+        0
+    } else {
+        let r = u16::try_from(todo_lines)
+            .unwrap_or(u16::MAX)
+            .min(avail_tail.saturating_sub(1));
+        r + u16::from(avail_tail > r + 1)
+    };
+    usize::from(avail_tail.saturating_sub(todo_take))
 }
 
 /// Whether pressing `Down` from the composer should focus the agents panel.
 fn down_reaches_agents(state: &AppState, panel: &agents::AgentPanel) -> bool {
     panel.agents.len() > 1
         && editor_at_last_line(state.composer.editor())
-        && !editor_browsing_history(state.composer.editor())
+        && !state.composer.editor().browsing_history()
 }
 
 /// Which row in the agents panel `Down` from the composer should focus:

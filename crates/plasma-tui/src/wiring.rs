@@ -312,9 +312,9 @@ async fn execute_session(client: &Client, location: Option<&LocationQuery>, effe
         },
         Effect::FetchDiff { session_id } => client.session_diff(&session_id).await.map_or_else(
             |error| failed(error.to_string()),
-            |files| Msg::Notice {
+            |files| Msg::DiffLoaded {
+                session_id,
                 text: plasma_tui_core::report::diff(&files),
-                error: false,
             },
         ),
         Effect::MoveSession {

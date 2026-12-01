@@ -124,7 +124,13 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     if text.is_ascii() {
         let bytes = text.as_bytes();
         let cursor = editor.cursor().min(bytes.len());
-        if bytes[0] == b'/'
+        let token_start = bytes[..cursor]
+            .iter()
+            .rposition(u8::is_ascii_whitespace)
+            .map_or(0, |index| index + 1);
+        let in_mention = token_start < cursor && bytes.get(token_start) == Some(&b'@');
+        if !in_mention
+            && bytes[0] == b'/'
             && let Some(gap) = bytes.iter().position(u8::is_ascii_whitespace)
             && gap < cursor
             && bytes[gap] == b' '
@@ -136,31 +142,33 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
                 return Some((PopupKind::Arg, start, cursor, query.to_owned()));
             }
         }
-        let start = bytes[..cursor]
-            .iter()
-            .rposition(u8::is_ascii_whitespace)
-            .map_or(0, |index| index + 1);
-        let kind = match bytes.get(start).filter(|_| start < cursor)? {
+        let kind = match bytes.get(token_start).filter(|_| token_start < cursor)? {
             b'/' => PopupKind::Slash,
             b'@' => PopupKind::Mention,
             _ => return None,
         };
-        if kind == PopupKind::Slash && bytes.get(start + 1) == Some(&b'/') {
+        if kind == PopupKind::Slash && bytes.get(token_start + 1) == Some(&b'/') {
             return None;
         }
-        return Some((kind, start, cursor, text[start + 1..cursor].to_owned()));
+        return Some((
+            kind,
+            token_start,
+            cursor,
+            text[token_start + 1..cursor].to_owned(),
+        ));
     }
     let chars: Vec<char> = text.chars().collect();
     let cursor = editor.cursor().min(chars.len());
-    if let Some((start, query)) = arg_trigger(&chars, cursor) {
-        return Some((PopupKind::Arg, start, cursor, query));
-    }
     // The trigger is the first character of the token under the cursor, so a
     // `/` inside an `@src/main.rs` path stays part of the mention.
     let start = chars[..cursor]
         .iter()
         .rposition(|value| value.is_whitespace())
         .map_or(0, |index| index + 1);
+    let in_mention = start < cursor && chars.get(start) == Some(&'@');
+    if !in_mention && let Some((arg_start, query)) = arg_trigger(&chars, cursor) {
+        return Some((PopupKind::Arg, arg_start, cursor, query));
+    }
     let kind = match chars.get(start).filter(|_| start < cursor)? {
         '/' => PopupKind::Slash,
         '@' => PopupKind::Mention,
@@ -665,7 +673,7 @@ fn placeholder(state: &AppState, room: u16, theme: Theme) -> Option<String> {
     }
     let head = "start a new session";
     let dir = state.location.directory()?;
-    let dir = crate::sanitise::one_line(dir).replace('\t', " ");
+    let dir = crate::sanitise::one_line(dir);
     if dir.trim().is_empty() {
         return Some(head.to_string());
     }

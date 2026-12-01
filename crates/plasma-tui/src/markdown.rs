@@ -245,14 +245,25 @@ impl Markdown {
     ) -> usize {
         let text = clean_source(text);
         let boundary = committed_boundary(&text);
-        if boundary == 0 {
+        self.prefix_rows(block, &text, boundary, width, theme)
+    }
+
+    /// Number of rendered rows produced by `&text[..boundary]` at `width`.
+    pub(crate) fn prefix_rows(
+        &mut self,
+        block: &BlockId,
+        text: &str,
+        boundary: usize,
+        width: u16,
+        theme: Theme,
+    ) -> usize {
+        if boundary == 0 || boundary > text.len() || !text.is_char_boundary(boundary) {
             return 0;
         }
         if let Some(frozen) = self.frozen.get(block)
             && frozen.width == width
             && frozen.theme == theme
             && frozen.boundary == boundary
-            && text.is_char_boundary(boundary)
             && text.as_bytes()[..boundary] == *frozen.prefix.as_bytes()
         {
             return frozen.lines.len();
@@ -1646,66 +1657,46 @@ fn fence_closed(source: &str) -> bool {
 }
 
 fn ui_fence_closed(source: &str) -> bool {
-    let mut lines = source.lines().map(strip_quote_markers);
-    let Some(open) = lines.next() else {
-        return false;
-    };
-    let count = open.bytes().take_while(|byte| *byte == b'`').count();
-    count >= 3
-        && lines.next_back().is_some_and(|line| {
-            let line = line.trim();
-            line.len() >= count && line.bytes().all(|byte| byte == b'`')
-        })
+    fence_closed(source)
+}
+
+/// Scans fence and paragraph breaks in `text`, returning `(last, pending)`:
+/// `last` is the last blank-line break already followed by a non-indented
+/// non-empty line; `pending` is any trailing blank-line break after it.
+fn paragraph_boundaries(text: &str) -> (usize, Option<usize>) {
+    let mut fence = None;
+    let mut last = 0usize;
+    let mut offset = 0usize;
+    let mut pending = None;
+    for line in text.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\n', '\r']);
+        update_fence_state(&mut fence, strip_quote_markers(content));
+        offset = offset.saturating_add(line.len());
+        if content.trim().is_empty() {
+            if fence.is_none() {
+                pending = Some(offset);
+            }
+        } else if let Some(pos) = pending.take()
+            && !content.starts_with("  ")
+            && !content.starts_with('\t')
+        {
+            last = pos;
+        }
+    }
+    (last, pending)
 }
 
 /// The last paragraph break outside a code fence that is already followed by a
 /// non-indented non-empty line, guaranteeing preceding paragraphs will not be
 /// pulled into a later list item or block continuation.
 pub fn committed_boundary(text: &str) -> usize {
-    let mut fence = None;
-    let mut last = 0usize;
-    let mut offset = 0usize;
-    let mut pending = None;
-    for line in text.split_inclusive('\n') {
-        let content = line.trim_end_matches(['\n', '\r']);
-        update_fence_state(&mut fence, strip_quote_markers(content));
-        offset = offset.saturating_add(line.len());
-        if content.trim().is_empty() {
-            if fence.is_none() {
-                pending = Some(offset);
-            }
-        } else if let Some(pos) = pending.take()
-            && !content.starts_with("  ")
-            && !content.starts_with('\t')
-        {
-            last = pos;
-        }
-    }
-    last
+    paragraph_boundaries(text).0
 }
 
 /// The last paragraph break outside a code fence that is not followed by an
 /// indented continuation line (such as a second paragraph inside a list item).
 fn stable_boundary(text: &str) -> usize {
-    let mut fence = None;
-    let mut last = 0usize;
-    let mut offset = 0usize;
-    let mut pending = None;
-    for line in text.split_inclusive('\n') {
-        let content = line.trim_end_matches(['\n', '\r']);
-        update_fence_state(&mut fence, strip_quote_markers(content));
-        offset = offset.saturating_add(line.len());
-        if content.trim().is_empty() {
-            if fence.is_none() {
-                pending = Some(offset);
-            }
-        } else if let Some(pos) = pending.take()
-            && !content.starts_with("  ")
-            && !content.starts_with('\t')
-        {
-            last = pos;
-        }
-    }
+    let (last, pending) = paragraph_boundaries(text);
     pending.unwrap_or(last)
 }
 

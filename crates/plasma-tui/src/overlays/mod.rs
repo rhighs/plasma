@@ -282,7 +282,7 @@ pub fn request_zone_in(
                 theme.style(TextRole::Waiting),
             ),
             Span::styled(
-                crate::sanitise::one_line(session_id).replace('\t', " "),
+                crate::sanitise::one_line(session_id),
                 theme.style(TextRole::AgentName),
             ),
         ])

@@ -22,15 +22,11 @@ pub const MESSAGE_WINDOW: usize = 100_000;
 pub const PAGE_SIZE: usize = 20;
 
 /// One ordered part of an assistant message.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "ToolPart embeds serde_json::Value, which grows when preserve_order is unified across the workspace"
-)]
 #[derive(Debug, Clone)]
 pub enum AssistantPart {
     Text(TextPart),
     Reasoning(ReasoningPart),
-    Tool(ToolPart),
+    Tool(Box<ToolPart>),
 }
 
 /// A streamed assistant text fragment.
@@ -206,7 +202,7 @@ impl Assistant {
         let index = match existing {
             Some(index) => index,
             None => {
-                self.content.push(AssistantPart::Tool(ToolPart {
+                self.content.push(AssistantPart::Tool(Box::new(ToolPart {
                     id: id.to_string(),
                     name: name.to_string(),
                     input: ToolInput::Streaming(String::new()),
@@ -218,7 +214,7 @@ impl Assistant {
                     created,
                     started: None,
                     completed: None,
-                }));
+                })));
                 self.content.len().saturating_sub(1)
             }
         };
@@ -230,7 +226,7 @@ impl Assistant {
 
     pub(crate) fn tool_mut(&mut self, id: &str) -> Option<&mut ToolPart> {
         self.content.iter_mut().find_map(|part| match part {
-            AssistantPart::Tool(tool) if tool.id == id => Some(tool),
+            AssistantPart::Tool(tool) if tool.id == id => Some(tool.as_mut()),
             _ => None,
         })
     }
@@ -492,9 +488,9 @@ impl TranscriptMessage {
                     executed,
                     state,
                     time,
-                } => content.push(AssistantPart::Tool(tool_from_wire(
+                } => content.push(AssistantPart::Tool(Box::new(tool_from_wire(
                     id, name, *executed, state, time,
-                ))),
+                )))),
             }
         }
         Self {
@@ -1473,14 +1469,28 @@ impl Transcript {
                 None => {
                     let mut assistant = Assistant::new(created);
                     apply(&mut assistant);
-                    session.messages.push(TranscriptMessage {
-                        id: message_id.to_string(),
-                        created,
-                        kind: MessageKind::Assistant(Box::new(assistant)),
-                        local: false,
-                        revision,
-                    });
-                    session.messages.len().saturating_sub(1)
+                    let tail = session
+                        .messages
+                        .iter()
+                        .rev()
+                        .take_while(|existing| session.pending(existing))
+                        .count();
+                    let at = session.messages.len() - tail;
+                    session.messages.insert(
+                        at,
+                        TranscriptMessage {
+                            id: message_id.to_string(),
+                            created,
+                            kind: MessageKind::Assistant(Box::new(assistant)),
+                            local: false,
+                            revision,
+                        },
+                    );
+                    if tail > 0 {
+                        session.invalidate_cache();
+                        return;
+                    }
+                    at
                 }
             };
             session.update_tail_cache(index);
@@ -3000,10 +3010,10 @@ mod tests {
 
         let mut transcript = Transcript::new();
         let mut assistant_1 = Assistant::new(1.0);
-        assistant_1.content.push(AssistantPart::Tool(tool(
+        assistant_1.content.push(AssistantPart::Tool(Box::new(tool(
             "read",
             ToolInput::Ready(json!({ "path": "a.rs" })),
-        )));
+        ))));
         transcript.upsert(
             "ses_1",
             TranscriptMessage {

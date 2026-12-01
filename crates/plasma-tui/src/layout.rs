@@ -203,7 +203,9 @@ pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
             }
             merged.push(span.clone());
         }
-        if let Some(last) = merged.last_mut() {
+        if let Some(last) = merged.last_mut()
+            && !last.style.add_modifier.contains(Modifier::REVERSED)
+        {
             let trimmed = last.content.trim_end_matches(' ').len();
             if trimmed != last.content.len() {
                 last.content.to_mut().truncate(trimmed);
@@ -367,13 +369,17 @@ struct Cluster<'a> {
 fn trim_leading(clusters: &mut Vec<Cluster<'_>>) {
     let leading = clusters
         .iter()
-        .take_while(|cluster| cluster.whitespace)
+        .take_while(|cluster| {
+            cluster.whitespace && !cluster.style.add_modifier.contains(Modifier::REVERSED)
+        })
         .count();
     clusters.drain(..leading);
 }
 
 fn trim_trailing(clusters: &mut Vec<Cluster<'_>>) {
-    while clusters.last().is_some_and(|cluster| cluster.whitespace) {
+    while clusters.last().is_some_and(|cluster| {
+        cluster.whitespace && !cluster.style.add_modifier.contains(Modifier::REVERSED)
+    }) {
         clusters.pop();
     }
 }
@@ -389,9 +395,11 @@ fn push_line(lines: &mut Vec<Line<'static>>, clusters: Vec<Cluster<'_>>) {
         }
         spans.push(Span::styled(cluster.text.to_string(), cluster.style));
     }
-    if let Some(last) = spans.last_mut() {
-        while last.content.ends_with(' ') {
-            let trimmed = last.content.trim_end_matches(' ').len();
+    if let Some(last) = spans.last_mut()
+        && !last.style.add_modifier.contains(Modifier::REVERSED)
+    {
+        let trimmed = last.content.trim_end_matches(' ').len();
+        if trimmed != last.content.len() {
             last.content.to_mut().truncate(trimmed);
         }
         if last.content.is_empty() {

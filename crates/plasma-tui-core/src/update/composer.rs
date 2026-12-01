@@ -190,9 +190,12 @@ pub(super) fn session_created(
     if let Some(draft) = carried {
         state.composer.editor_mut().restore(draft);
     }
-    if let Some((name, args)) = crate::composer::slash_command(&text)
-        .filter(|(name, _)| crate::composer::is_known_command(&state.catalog.commands.items, name))
-    {
+    if let Some((name, args)) = crate::composer::slash_command(&text).filter(|(name, _)| {
+        crate::commands::find(name)
+            .is_some_and(|spec| spec.scope == crate::commands::Scope::Kernel)
+            || crate::composer::is_known_command(&state.catalog.commands.items, name)
+            || crate::composer::is_known_skill(&state.catalog.skills.items, name)
+    }) {
         effects.push(Effect::RunCommand {
             session_id: info.id.clone(),
             name: name.to_string(),
@@ -493,7 +496,7 @@ pub(super) fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str)
         return Vec::new();
     }
     state.model_retry = Some(rejection);
-    state.set_notice(Notice::info("no model: /model".to_string()));
+    state.set_notice(Notice::info("no model: /models".to_string()));
     super::overlay::push_overlay(state, Overlay::Models)
 }
 

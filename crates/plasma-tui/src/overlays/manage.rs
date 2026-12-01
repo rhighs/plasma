@@ -74,16 +74,17 @@ pub fn form_lines(
                 }
                 out
             } else {
-                let choices = form.and_then(|f| {
-                    f.fields
-                        .iter()
-                        .find(|field| field.key == row.id && !field.choices.is_empty())
-                        .map(|field| field.choices)
-                });
+                let field_ref = form.and_then(|f| f.fields.iter().find(|field| field.key == row.id));
+                let choices = field_ref
+                    .filter(|field| !field.choices.is_empty())
+                    .map(|field| field.choices);
+                let title_clean = crate::sanitise::one_line(&row.title);
+                let title_fitted = crate::layout::fit_end(&title_clean, LABEL, theme.overflow());
+                let title_pad = LABEL.saturating_sub(crate::layout::measure(&title_fitted));
                 let mut out = vec![
                     head,
                     Span::styled(
-                        format!("{:<LABEL$}", crate::sanitise::one_line(&row.title)),
+                        format!("{title_fitted}{}", " ".repeat(title_pad)),
                         theme
                             .style(if on { TextRole::Primary } else { TextRole::Dim })
                             .add_modifier(if on {
@@ -148,8 +149,19 @@ pub fn form_lines(
                             theme.style(TextRole::Faint),
                         ));
                     } else {
+                        let shown = match (form, field_ref) {
+                            (Some(f), Some(field)) if field.secret => {
+                                let mask = if theme.glyph_tier() == crate::theme::GlyphTier::Ascii {
+                                    "*"
+                                } else {
+                                    theme.bullet()
+                                };
+                                f.show_with(field, mask)
+                            }
+                            _ => detail,
+                        };
                         out.push(Span::styled(
-                            crate::sanitise::one_line(&detail),
+                            crate::sanitise::one_line(&shown),
                             theme.style(TextRole::FormText),
                         ));
                         if on {

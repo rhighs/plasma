@@ -518,7 +518,7 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         id: id.into(),
         name: "edit".into(),
         executed: Some(true),
-        state: plasma_protocol::ToolState::Completed {
+        state: Box::new(plasma_protocol::ToolState::Completed {
             input: json!({"path": "src/lib.rs"}),
             content: vec![plasma_protocol::ToolContent::Text {
                 text: "edited".into(),
@@ -532,7 +532,7 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
                     "patch": "@@ -1,1 +1,1 @@\n-old_line();\n+new_line();\n"
                 }]
             })),
-        },
+        }),
         time: plasma_protocol::MessageTime {
             created: 1_100.0,
             completed: Some(1_200.0),

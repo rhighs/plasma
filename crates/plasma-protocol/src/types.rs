@@ -269,10 +269,6 @@ pub struct AssistantMessage {
 }
 
 /// One ordered assistant content part.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "ToolState embeds serde_json::Value, which grows when preserve_order is unified across the workspace"
-)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(
     tag = "type",
@@ -297,7 +293,7 @@ pub enum AssistantPart {
         name: String,
         #[serde(default)]
         executed: Option<bool>,
-        state: ToolState,
+        state: Box<ToolState>,
         time: MessageTime,
     },
 }
@@ -921,27 +917,6 @@ pub struct TaskTime {
     pub started: Option<f64>,
     #[serde(default)]
     pub completed: Option<f64>,
-}
-
-/// One changed file in the working tree.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VcsFileStatus {
-    pub file: String,
-    #[serde(default)]
-    pub additions: u64,
-    #[serde(default)]
-    pub deletions: u64,
-    pub status: VcsFileState,
-}
-
-/// How a file changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VcsFileState {
-    Added,
-    Deleted,
-    Modified,
 }
 
 /// One environment variable or header of a configured MCP server. `reference`

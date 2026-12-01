@@ -285,6 +285,11 @@ pub enum Msg {
         text: String,
         error: bool,
     },
+    /// A formatted `/diff` report appended as a multi-line transcript notice.
+    DiffLoaded {
+        session_id: String,
+        text: String,
+    },
     RetryFinished {
         session_id: String,
         result: Result<bool, String>,

@@ -13,7 +13,6 @@ fn local(kernel: &Kernel, dir: &std::path::Path) -> Local {
         kernel.clone(),
         Opts {
             dir: dir.to_string_lossy().into_owned(),
-            version: "test".into(),
             model: None,
             config: None,
             oauth: Default::default(),
@@ -358,7 +357,7 @@ async fn restart_terminalizes_unfinished_tools_before_ending_the_turn() -> Test 
         };
         assert_eq!(id, want_id);
         assert_eq!(name, "read");
-        match state {
+        match state.as_ref() {
             ToolState::Completed { input, content, .. } => {
                 assert_eq!(want_status, "completed");
                 assert_eq!(input, &json!({"path": want_id}));

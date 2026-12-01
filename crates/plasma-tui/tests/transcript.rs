@@ -1705,13 +1705,13 @@ fn tool_with_files(
         id: id.to_string(),
         name: name.to_string(),
         executed: Some(true),
-        state: plasma_protocol::ToolState::Completed {
+        state: Box::new(plasma_protocol::ToolState::Completed {
             input,
             content: vec![plasma_protocol::ToolContent::Text {
                 text: "Wrote the file.".to_string(),
             }],
             metadata: Some(json!({ "files": files })),
-        },
+        }),
         time: plasma_protocol::MessageTime {
             created: 1_000.0,
             completed: Some(1_400.0),
@@ -1876,7 +1876,7 @@ fn tool_part(id: &str, state: plasma_protocol::ToolState) -> plasma_protocol::As
         id: id.to_string(),
         name: "shell".to_string(),
         executed: None,
-        state,
+        state: Box::new(state),
         time: plasma_protocol::MessageTime {
             created: 1_200.0,
             completed: None,
@@ -4213,9 +4213,9 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
         id: "call_stream".to_string(),
         name: "shell".to_string(),
         executed: Some(false),
-        state: plasma_protocol::ToolState::Streaming {
+        state: Box::new(plasma_protocol::ToolState::Streaming {
             input: r#"{"command": "cargo test -p pla && echo \"hi\"\tnow"#.to_string(),
-        },
+        }),
         time: plasma_protocol::MessageTime {
             created: 1_000.0,
             completed: None,

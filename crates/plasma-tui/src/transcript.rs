@@ -189,8 +189,8 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
     rows
 }
 
-/// The child session enter should open: a subagent waiting on a question
-/// or question, then the newest subagent block, then the newest child session.
+/// The child session enter should open: a subagent waiting on a question,
+/// then the newest subagent block, then the newest child session.
 pub fn newest_child(state: &AppState) -> Option<String> {
     let blocks = subagents(&state.tasks, state.active_session());
     blocks
@@ -471,6 +471,9 @@ pub struct Renderer {
     /// Last seen byte length of each streaming text block so provider retries
     /// (which clear content on the same message ID) reset `streamed_text`.
     streamed_text_len: HashMap<BlockId, usize>,
+    /// Committed byte offset into each streaming text block so a mid-stream
+    /// terminal resize remaps the committed row count accurately to the new width.
+    streamed_text_bytes: HashMap<BlockId, usize>,
     /// Number of tool calls already committed to inline scrollback per run ID.
     committed_calls: HashMap<BlockId, usize>,
 }
@@ -493,6 +496,7 @@ impl Renderer {
             compact: false,
             streamed_text: HashMap::new(),
             streamed_text_len: HashMap::new(),
+            streamed_text_bytes: HashMap::new(),
             committed_calls: HashMap::new(),
         }
     }
@@ -571,6 +575,7 @@ impl Renderer {
         self.committed_calls.clear();
         self.streamed_text.clear();
         self.streamed_text_len.clear();
+        self.streamed_text_bytes.clear();
         self.markdown.clear();
         self.cache.clear();
         self.offsets.clear();
@@ -588,6 +593,7 @@ impl Renderer {
             self.markdown.forget(id);
             self.streamed_text.remove(id);
             self.streamed_text_len.remove(id);
+            self.streamed_text_bytes.remove(id);
         }
         self.offsets.clear();
         self.measured.clear();
@@ -1092,12 +1098,42 @@ impl Renderer {
                 if shrank {
                     self.streamed_text.remove(&block.id);
                     self.streamed_text_len.remove(&block.id);
+                    self.streamed_text_bytes.remove(&block.id);
                 }
-                let already = self
-                    .streamed_text
-                    .get(&block.id)
-                    .map_or(0, |(_, rows)| *rows)
-                    .min(lines.len());
+                let prose_w = width.saturating_sub(GUTTER + INDENT);
+                let already = match self.streamed_text.get(&block.id).copied() {
+                    Some((stored_width, rows)) if stored_width == width => rows.min(lines.len()),
+                    Some((stored_width, rows)) if rows > 0 => {
+                        let remapped = if let Some(&committed_bytes) =
+                            self.streamed_text_bytes.get(&block.id)
+                            && committed_bytes > 0
+                        {
+                            let clean = crate::sanitise::sanitise(text);
+                            let mut boundary = committed_bytes.min(clean.len());
+                            while boundary > 0 && !clean.is_char_boundary(boundary) {
+                                boundary -= 1;
+                            }
+                            let mut mapped = self
+                                .markdown
+                                .prefix_rows(&block.id, &clean, boundary, prose_w, self.theme)
+                                .min(lines.len());
+                            if mapped > 0
+                                && lines.get(mapped).is_some_and(blank)
+                                && mapped + 1 < lines.len()
+                            {
+                                mapped += 1;
+                            }
+                            mapped
+                        } else {
+                            rows.saturating_mul(usize::from(stored_width))
+                                .div_ceil(usize::from(width.max(1)))
+                                .min(lines.len())
+                        };
+                        self.streamed_text.insert(block.id.clone(), (width, remapped));
+                        remapped
+                    }
+                    _ => 0,
+                };
                 if already > 0 {
                     self.streamed_text_len
                         .entry(block.id.clone())
@@ -1116,7 +1152,6 @@ impl Renderer {
                     continue;
                 }
                 if !blocked && !block.complete {
-                    let prose_w = width.saturating_sub(GUTTER + INDENT);
                     let mut stable_rows = self
                         .markdown
                         .committed_prefix_rows(&block.id, text, prose_w, self.theme)
@@ -1139,6 +1174,24 @@ impl Renderer {
                     if commit_up_to > already {
                         self.streamed_text_len
                             .insert(block.id.clone(), text.len());
+                        let committed_bytes = if commit_up_to == stable_rows {
+                            let clean = crate::sanitise::sanitise(text);
+                            crate::markdown::committed_boundary(&clean)
+                        } else {
+                            let clean = crate::sanitise::sanitise(text);
+                            let mut approx = clean
+                                .len()
+                                .saturating_mul(commit_up_to)
+                                / lines.len().max(1);
+                            while approx > 0 && !clean.is_char_boundary(approx) {
+                                approx -= 1;
+                            }
+                            approx
+                        };
+                        self.streamed_text_bytes
+                            .entry(block.id.clone())
+                            .and_modify(|prev| *prev = (*prev).max(committed_bytes))
+                            .or_insert(committed_bytes);
                         plan.stream_commit
                             .extend(lines[already..commit_up_to].iter().cloned());
                         plan.stream_advances
@@ -1425,6 +1478,9 @@ impl Renderer {
             theme.style(TextRole::Dim),
         ));
         let mut lines = vec![clip_line(Line::from(head), width, theme)];
+        if body.trim().is_empty() {
+            return (lines, Vec::new());
+        }
         if self.expand_all || self.open_items.contains(&block.id) {
             let mut rows = wrap_text(
                 body,
@@ -1459,7 +1515,7 @@ impl Renderer {
         let mut spans = vec![bar.clone()];
         spans.extend(head);
         let mut lines = vec![clip_line(Line::from(spans), width, theme)];
-        if body.is_empty() {
+        if body.is_empty() || body.iter().all(blank) {
             return (lines, Vec::new());
         }
         if self.expand_all || self.open_items.contains(id) {
@@ -1923,7 +1979,7 @@ fn cap_rows(rows: &mut Vec<Line<'static>>, limit: usize, theme: Theme) -> bool {
     };
     rows.truncate(limit);
     rows.push(Line::from(Span::styled(
-        format!("+{more} more rows"),
+        format!("+{more} more row{}", if more == 1 { "" } else { "s" }),
         theme.style(TextRole::Faint),
     )));
     true
@@ -2124,7 +2180,17 @@ fn call_line(
     if !expanded && rows.len() > row_cap {
         rows.truncate(row_cap);
         if let Some(last) = rows.last_mut() {
-            *last = clip_line(std::mem::take(last), wrap_width, theme);
+            let marker = theme.overflow();
+            let marker_w = crate::layout::measure(marker);
+            let limit = usize::from(wrap_width);
+            if crate::layout::measured(last) + marker_w > limit {
+                let mut padded = std::mem::take(&mut last.spans);
+                padded.push(Span::raw(" ".repeat(marker_w)));
+                *last = clip_line(Line::from(padded), wrap_width, theme);
+            } else {
+                last.spans
+                    .push(Span::styled(marker.to_string(), theme.style(TextRole::Faint)));
+            }
         }
     }
     let count = rows.len();
@@ -2740,14 +2806,15 @@ fn did_text(calls: &[ToolCall]) -> String {
             "search" => format!("ran {}", s(n, "search", "searches")),
             "fetch" => format!("fetched {}", s(n, "page", "pages")),
             "agent" => format!("started {}", s(n, "agent", "agents")),
-            other if other.starts_with("skill:") => {
-                format!("called skill({})", other.trim_start_matches("skill:"))
-            }
             other => {
-                let name = other.strip_prefix("mcp:").unwrap_or(other);
-                match n {
-                    1 => format!("called {name}"),
-                    _ => format!("called {name} {n} times"),
+                if let Some(skill) = other.strip_prefix("skill:") {
+                    format!("called skill({skill})")
+                } else {
+                    let name = other.strip_prefix("mcp:").unwrap_or(other);
+                    match n {
+                        1 => format!("called {name}"),
+                        _ => format!("called {name} {n} times"),
+                    }
                 }
             }
         })

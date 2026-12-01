@@ -35,13 +35,13 @@ fn write_call(input: Value, patch: Value) -> AssistantPart {
         id: "call_w".to_string(),
         name: "write".to_string(),
         executed: Some(true),
-        state: ToolState::Completed {
+        state: Box::new(ToolState::Completed {
             input,
             content: vec![ToolContent::Text {
                 text: "wrote src/a.rs (12 lines)".to_string(),
             }],
             metadata: Some(json!({ "exit": null, "patch": patch })),
-        },
+        }),
         time: MessageTime {
             created: 1_200.0,
             completed: Some(1_500.0),

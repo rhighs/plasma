@@ -12,7 +12,7 @@ fn detect(pairs: &[(&str, &str)]) -> Theme {
     Theme::detect(move |name| map.get(name).cloned())
 }
 
-const ROLES: [TextRole; 20] = [
+const ROLES: [TextRole; 18] = [
     TextRole::Dim,
     TextRole::Faint,
     TextRole::Running,
@@ -26,13 +26,11 @@ const ROLES: [TextRole; 20] = [
     TextRole::DiffAdded,
     TextRole::DiffRemoved,
     TextRole::DiffHunk,
-    TextRole::Thinking,
     TextRole::FormSelected,
     TextRole::FormOrdinal,
     TextRole::Prompt,
     TextRole::ModeOn,
     TextRole::Selected,
-    TextRole::Title,
 ];
 
 #[test]
@@ -99,7 +97,6 @@ fn mono_and_no_color_emit_no_colour_and_keep_emphasis() {
             assert!(has(role, Modifier::DIM), "{role:?}");
         }
         assert!(!has(TextRole::Primary, Modifier::DIM));
-        assert_eq!(theme.style(TextRole::ContextPartition(2)).fg, None);
     }
     let color = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     assert!(
@@ -150,27 +147,6 @@ fn both_glyph_tiers_provide_chevrons() {
     let ascii = detect(&[("PLASMA_GLYPHS", "ascii")]);
     assert_eq!(ascii.glyph_tier(), GlyphTier::Ascii);
     assert_eq!((ascii.chevron(false), ascii.chevron(true)), (">", "v"));
-}
-
-#[test]
-fn the_context_partition_ramp_never_borrows_a_state_hue() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
-    for index in 0..6 {
-        assert!(theme.fg(TextRole::ContextPartition(index)).is_some());
-        for state in [
-            TextRole::Running,
-            TextRole::Waiting,
-            TextRole::Done,
-            TextRole::Failed,
-            TextRole::Queued,
-        ] {
-            assert_ne!(
-                TextRole::ContextPartition(index).rgb(),
-                state.rgb(),
-                "{state:?}"
-            );
-        }
-    }
 }
 
 fn contrast(left: (u8, u8, u8), right: (u8, u8, u8)) -> f64 {

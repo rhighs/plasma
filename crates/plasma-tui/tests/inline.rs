@@ -930,7 +930,7 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
             id: "edit_1".into(),
             name: "edit".into(),
             executed: Some(true),
-            state: ToolState::Completed {
+            state: Box::new(ToolState::Completed {
                 input: json!({"path": "src/lib.rs"}),
                 content: vec![ToolContent::Text { text: "ok".into() }],
                 metadata: Some(json!({
@@ -942,7 +942,7 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
                         "patch": "@@ -1,1 +1,1 @@\n-before();\n+after();\n"
                     }]
                 })),
-            },
+            }),
             time: MessageTime {
                 created: 1_500.0,
                 completed: Some(1_550.0),

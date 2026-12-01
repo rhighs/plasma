@@ -9,6 +9,7 @@ use crate::layout::{clip_line, expand_tabs};
 use crate::sanitise::sanitise;
 use crate::theme::{TextRole, Theme};
 use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// One parsed row of a unified diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,28 +120,29 @@ fn row_line(
             );
         }
     };
-    let text: Vec<char> = expand_tabs(&sanitise(text)).chars().collect();
+    let clean = expand_tabs(&sanitise(text));
+    let graphemes: Vec<&str> = clean.graphemes(true).collect();
     let mut spans = vec![Span::styled(format!("  {sign} "), theme.style(role))];
-    match emphasis.filter(|(start, end)| start < end && *end <= text.len()) {
+    match emphasis.filter(|(start, end)| start < end && *end <= graphemes.len()) {
         Some((start, end)) => {
-            let piece = |range: std::ops::Range<usize>| text[range].iter().collect::<String>();
+            let piece = |range: std::ops::Range<usize>| graphemes[range].concat();
             if start > 0 {
                 spans.push(Span::styled(piece(0..start), theme.style(role)));
             }
             spans.push(Span::styled(piece(start..end), theme.style(strong)));
-            if end < text.len() {
-                spans.push(Span::styled(piece(end..text.len()), theme.style(role)));
+            if end < graphemes.len() {
+                spans.push(Span::styled(
+                    piece(end..graphemes.len()),
+                    theme.style(role),
+                ));
             }
         }
-        None => spans.push(Span::styled(
-            text.iter().collect::<String>(),
-            theme.style(role),
-        )),
+        None => spans.push(Span::styled(clean, theme.style(role))),
     }
     clip_line(Line::from(spans), width, theme)
 }
 
-/// The changed char span of every row: a run of removed lines followed by a
+/// The changed grapheme span of every row: a run of removed lines followed by a
 /// run of added lines pairs up in order, and each pair highlights what lies
 /// between their common prefix and suffix. A pair with nothing in common
 /// highlights nothing, since the whole line changed.
@@ -167,8 +169,10 @@ fn emphasis(rows: &[&DiffLine]) -> Vec<Option<(usize, usize)>> {
             ) else {
                 continue;
             };
-            let old: Vec<char> = expand_tabs(&sanitise(old)).chars().collect();
-            let new: Vec<char> = expand_tabs(&sanitise(new)).chars().collect();
+            let old_clean = expand_tabs(&sanitise(old));
+            let new_clean = expand_tabs(&sanitise(new));
+            let old: Vec<&str> = old_clean.graphemes(true).collect();
+            let new: Vec<&str> = new_clean.graphemes(true).collect();
             let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
             let suffix = old[prefix..]
                 .iter()

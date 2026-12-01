@@ -433,6 +433,9 @@ static VIEWPORT_TOP: AtomicU32 = AtomicU32::new(NO_VIEWPORT);
 /// The history rows written above the inline viewport since the screen was
 /// last cleared, so an exit can erase the ones still on screen.
 static INSERTED: AtomicU32 = AtomicU32::new(0);
+/// Rows filled top-down from row 0 above the inline viewport before scrolling,
+/// tracked atomically so panic and signal restores erase them cleanly too.
+static TOP_FILLED: AtomicU32 = AtomicU32::new(0);
 /// The top-of-screen welcome banner rows currently painted in inline mode, so
 /// normal exit, panic and signal restores always erase them.
 static WELCOME_ROWS: AtomicU32 = AtomicU32::new(0);
@@ -454,6 +457,10 @@ pub fn record_viewport(top: Option<u16>) {
 
 fn record_inserted(rows: u32) {
     INSERTED.store(rows, Ordering::Relaxed);
+}
+
+fn record_top_filled(rows: u16) {
+    TOP_FILLED.store(u32::from(rows), Ordering::Relaxed);
 }
 
 fn record_welcome_rows(rows: u16) {
@@ -513,7 +520,14 @@ pub fn restore_sequence_with_welcome(
 pub fn restore_now(setup: Setup) {
     let top = VIEWPORT_TOP.swap(NO_VIEWPORT, Ordering::Relaxed);
     let top = u16::try_from(top).ok();
-    let inserted = u16::try_from(INSERTED.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
+    let mut inserted = u16::try_from(INSERTED.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
+    let top_filled = u16::try_from(TOP_FILLED.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
+    if let Some(top_y) = top
+        && top_filled > 0
+        && top_filled < top_y
+    {
+        inserted = inserted.max(top_y);
+    }
     let welcome = u16::try_from(WELCOME_ROWS.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
     let mut stdout = io::stdout();
     let _ =
@@ -913,6 +927,7 @@ impl TerminalSession {
         let size = Size::new(width.max(1), height.max(1));
         record_viewport(None);
         record_inserted(0);
+        record_top_filled(0);
         record_welcome_rows(0);
         arm_restore()?;
         // Ensure Windows stdout has ENABLE_VIRTUAL_TERMINAL_PROCESSING active
@@ -1018,6 +1033,7 @@ impl TerminalSession {
         record_welcome_rows(0);
         if inserted == 0 {
             self.top_filled = 0;
+            record_top_filled(0);
             // Zero committed history: erase visible rows in place so resize
             // never appends blank lines into terminal scrollback.
             self.erase_inline_rows(0..size.height)?;
@@ -1025,6 +1041,7 @@ impl TerminalSession {
             return Ok(());
         }
         self.top_filled = self.terminal.get_frame().area().y;
+        record_top_filled(self.top_filled);
 
         // Clear rows individually: tmux can push an erase-to-end-of-screen
         // into native scrollback. Scroll only if there is not enough room.
@@ -1098,6 +1115,7 @@ impl TerminalSession {
         self.welcome_rows = 0;
         record_welcome_rows(0);
         self.top_filled = 0;
+        record_top_filled(0);
         self.committed_banner = None;
         record_inserted(0);
         record_viewport(self.viewport_top());
@@ -1166,10 +1184,11 @@ impl TerminalSession {
         banner: &[Line<'static>],
         rest: &[Line<'static>],
         size: Size,
+        background: Option<Color>,
     ) -> io::Result<()> {
         if banner.is_empty() {
             self.clear_top()?;
-            return self.insert(rest);
+            return self.insert_with_bg(rest, background);
         }
         let prev_welcome_rows = self.welcome_rows;
         self.welcome_buf = None;
@@ -1177,8 +1196,8 @@ impl TerminalSession {
         record_welcome_rows(0);
         let inserted_before = INSERTED.load(Ordering::Relaxed);
         let banner_rows = u16::try_from(banner.len()).unwrap_or(u16::MAX);
-        self.insert(banner)?;
-        self.insert(rest)?;
+        self.insert_with_bg(banner, background)?;
+        self.insert_with_bg(rest, background)?;
         if inserted_before == 0 && prev_welcome_rows > self.top_filled {
             self.erase_inline_rows(self.top_filled..prev_welcome_rows)?;
         }
@@ -1264,6 +1283,16 @@ impl TerminalSession {
     /// so the welcome header stays anchored at the top of the terminal, then
     /// scrolls smoothly into native scrollback once the area is full.
     pub fn insert(&mut self, lines: &[Line<'static>]) -> io::Result<()> {
+        self.insert_with_bg(lines, None)
+    }
+
+    /// Like [`Self::insert`], preserving an opaque theme `background` on rows
+    /// written top-down above the inline viewport.
+    pub fn insert_with_bg(
+        &mut self,
+        lines: &[Line<'static>],
+        background: Option<Color>,
+    ) -> io::Result<()> {
         if lines.is_empty() {
             return Ok(());
         }
@@ -1275,10 +1304,11 @@ impl TerminalSession {
         if self.mode == ScreenMode::Inline && self.top_filled < top {
             let direct = usize::from(top - self.top_filled).min(remaining.len());
             let direct_u16 = u16::try_from(direct).unwrap_or(u16::MAX);
-            let buf = render_top_buffer(&remaining[..direct], width, direct_u16, None);
+            let buf = render_top_buffer(&remaining[..direct], width, direct_u16, background);
             let cells = top_draw_cells_at(&buf, self.top_filled);
             self.terminal.backend_mut().draw(cells.into_iter())?;
             self.top_filled = self.top_filled.saturating_add(direct_u16);
+            record_top_filled(self.top_filled);
             INSERTED.fetch_add(u32::from(direct_u16), Ordering::Relaxed);
             remaining = &remaining[direct..];
         }

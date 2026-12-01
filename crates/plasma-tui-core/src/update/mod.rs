@@ -270,6 +270,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::DiffLoaded { session_id, text } => {
+            state
+                .transcript
+                .append_notice(&session_id, state.connection.now(), &text);
+            Vec::new()
+        }
 
         msg => overlay::reduce_overlay(state, msg),
     }

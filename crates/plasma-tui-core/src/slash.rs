@@ -90,11 +90,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "home" => crate::home::show(state),
         "sessions" => open_filtered(state, Overlay::Sessions, arguments),
         "tasks" => push_overlay(state, Overlay::Agents),
-        "questions" => {
-            let mut effects = push_overlay(state, Overlay::Questions);
-            effects.push(Effect::FetchQuestions);
-            effects
-        }
+        "questions" => push_overlay(state, Overlay::Questions),
         "goal" => goal(state, arguments),
         "compact" => {
             let Some(session_id) = session(state, "compact") else {
@@ -338,11 +334,7 @@ fn models(state: &mut AppState, query: &str) -> Vec<Effect> {
         return switch_model(state, &model.provider_id, &model.id, model.variant);
     }
     if query.is_empty() || !state.catalog.models.loaded {
-        let effects = push_overlay(state, Overlay::Models);
-        if let Some(surface) = state.overlays.surface_mut(Overlay::Models) {
-            surface.set_filter(query.to_string());
-        }
-        return effects;
+        return open_filtered(state, Overlay::Models, query);
     }
     let slugs: Vec<String> = state
         .catalog
@@ -508,12 +500,42 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
     Vec::new()
 }
 
-/// The model the next prompt uses: the session's, or the carried pick.
+/// The model the next prompt uses: the session's, the latest assistant step's,
+/// the carried selection, or the configured default.
 pub(crate) fn current_model(state: &AppState) -> Option<plasma_protocol::ModelRef> {
-    match state.active_session() {
-        Some(session_id) => state.sessions.get(session_id)?.model_ref.clone(),
-        None => state.model_selection.as_ref()?.model.clone(),
+    if let Some(session_id) = state.active_session() {
+        let session_model = state
+            .sessions
+            .get(session_id)
+            .and_then(|summary| summary.model_ref.clone())
+            .or_else(|| {
+                state
+                    .transcript
+                    .messages(session_id)
+                    .iter()
+                    .rev()
+                    .find_map(|message| match &message.kind {
+                        crate::transcript::MessageKind::Assistant(assistant) => {
+                            assistant.model.clone()
+                        }
+                        _ => None,
+                    })
+            });
+        if session_model.is_some() {
+            return session_model;
+        }
     }
+    if let Some(selection) = &state.model_selection
+        && selection.model.is_some()
+    {
+        return selection.model.clone();
+    }
+    state
+        .location
+        .config
+        .model
+        .as_deref()
+        .and_then(crate::parse_model_slug)
 }
 
 /// The effort levels a model offers, in catalogue order.
