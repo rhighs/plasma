@@ -65,7 +65,11 @@ async fn serve(delegate: bool) -> std::io::Result<(std::net::SocketAddr, Routes)
                 .and_then(|m| m.last())
                 .cloned()
                 .unwrap_or_default();
-            let (delta, finish) = if delegate && last["content"] == "delegate" {
+            let (delta, finish) = if delegate
+                && last["content"]
+                    .as_str()
+                    .is_some_and(|s| s == "delegate" || s.starts_with("delegate\n<plasma-state "))
+            {
                 let args = json!({"description": "kid", "prompt": "child work"});
                 (
                     json!({"tool_calls": [{

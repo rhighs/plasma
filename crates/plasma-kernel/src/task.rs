@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use plasma_provider::{Effort, Usage};
@@ -286,7 +286,8 @@ impl Kernel {
         Ok(t)
     }
 
-    /// The `agent` tool: a plain subagent.
+    /// The `agent` tool: spawn a subagent (default), list models, switch self/subagent
+    /// model, or request self-compaction after this step.
     pub(crate) async fn agent_tool(
         &self,
         parent: &str,
@@ -294,51 +295,185 @@ impl Kernel {
         input: &Value,
         cancel: &CancellationToken,
     ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
+        let action = match input.get("action") {
+            None | Some(Value::Null) => "spawn",
+            Some(Value::String(s)) => s.as_str(),
+            Some(_) => return Err(plasma_tools::Error::Args("action must be a string".into())),
+        };
+        match action {
+            "spawn" => self.agent_spawn(parent, call_id, input, cancel).await,
+            "models" => self.agent_models(parent).await,
+            "set_model" => self.agent_set_model(parent, input).await,
+            "compact" => {
+                self.request_compact(parent);
+                Ok(plasma_tools::Output {
+                    text: "Compacting session context after this step.".into(),
+                    ..plasma_tools::Output::default()
+                })
+            }
+            other => Err(plasma_tools::Error::Args(format!(
+                "unknown action `{other}`: use spawn, models, set_model, or compact"
+            ))),
+        }
+    }
+
+    fn available_models_hint(&self) -> String {
+        let models = self.configured_models();
+        if !models.is_empty() {
+            return models.join(", ");
+        }
+        let providers: Vec<String> = self
+            .providers()
+            .into_iter()
+            .map(|p| format!("{}/*", p.name))
+            .collect();
+        if providers.is_empty() {
+            "none configured".into()
+        } else {
+            providers.join(", ")
+        }
+    }
+
+    /// Resolves a model string passed to `agent(action=spawn|set_model)`:
+    /// - `"fast"` / `"strong"` / `"inherit"` tiers
+    /// - `<provider>/<model>[#<effort>]` (validating provider exists; allows custom/unlisted models)
+    /// - bare `<model>[#<effort>]` when it uniquely matches a configured provider's model
+    fn resolve_agent_model(
+        &self,
+        requested: &str,
+        allow_inherit: bool,
+    ) -> std::result::Result<Option<String>, plasma_tools::Error> {
+        let requested = requested.trim();
+        if requested.is_empty() {
+            return Err(plasma_tools::Error::Args("model must not be empty".into()));
+        }
+        if requested == "inherit" {
+            return if allow_inherit {
+                Ok(None)
+            } else {
+                Err(plasma_tools::Error::Args(format!(
+                    "model `inherit` requires a subagent target; available models: {}",
+                    self.available_models_hint()
+                )))
+            };
+        }
+        let requested = match requested {
+            "fast" => match &self.inner.cfg.fast_model {
+                Some(m) => m.as_str(),
+                None if allow_inherit => return Ok(None),
+                None => {
+                    return Err(plasma_tools::Error::Args(format!(
+                        "tier `fast` is not configured; available models: {}",
+                        self.available_models_hint()
+                    )));
+                }
+            },
+            "strong" => match &self.inner.cfg.strong_model {
+                Some(m) => m.as_str(),
+                None if allow_inherit => return Ok(None),
+                None => {
+                    return Err(plasma_tools::Error::Args(format!(
+                        "tier `strong` is not configured; available models: {}",
+                        self.available_models_hint()
+                    )));
+                }
+            },
+            other => other,
+        };
+        let (base, effort) = match requested.split_once('#') {
+            Some((b, e)) => (
+                b,
+                Some(e.parse::<Effort>().map_err(plasma_tools::Error::Args)?),
+            ),
+            None => (requested, None),
+        };
+        let providers = self.providers();
+        let (provider, model_id) = if let Some((pname, mid)) = base.split_once('/') {
+            if pname.is_empty() || mid.is_empty() {
+                return Err(plasma_tools::Error::Args(format!(
+                    "invalid model `{requested}`; available models: {}",
+                    self.available_models_hint()
+                )));
+            }
+            let Some(p) = providers.into_iter().find(|p| p.name == pname) else {
+                return Err(plasma_tools::Error::Args(format!(
+                    "unknown provider `{pname}` in `{requested}`; available models: {}",
+                    self.available_models_hint()
+                )));
+            };
+            (p, mid.to_owned())
+        } else {
+            let mut matches: Vec<(plasma_provider::Provider, String)> = providers
+                .into_iter()
+                .filter_map(|p| {
+                    p.models
+                        .iter()
+                        .find(|m| m.id == base)
+                        .map(|m| (p.clone(), m.id.clone()))
+                })
+                .collect();
+            match matches.len() {
+                1 => matches.remove(0),
+                0 => {
+                    return Err(plasma_tools::Error::Args(format!(
+                        "unknown model `{requested}`; available models: {}",
+                        self.available_models_hint()
+                    )));
+                }
+                _ => {
+                    let choices: Vec<String> = matches
+                        .iter()
+                        .map(|(p, id)| format!("{}/{id}", p.name))
+                        .collect();
+                    return Err(plasma_tools::Error::Args(format!(
+                        "ambiguous model `{base}`; specify one of: {}",
+                        choices.join(", ")
+                    )));
+                }
+            }
+        };
+        if let Some(ref e) = effort {
+            let levels = provider.levels(&model_id);
+            if !levels.efforts.contains(e) {
+                let offered: Vec<&str> = levels.efforts.iter().map(Effort::as_str).collect();
+                let msg = if offered.is_empty() {
+                    format!("{}/{model_id} does not support effort `{e}`", provider.name)
+                } else {
+                    format!(
+                        "{}/{model_id} does not support effort `{e}`; offered: {}",
+                        provider.name,
+                        offered.join(", ")
+                    )
+                };
+                return Err(plasma_tools::Error::Args(msg));
+            }
+        }
+        let full = format!("{}/{model_id}", provider.name);
+        Ok(Some(match effort {
+            Some(e) => format!("{full}#{e}"),
+            None => full,
+        }))
+    }
+
+    async fn agent_spawn(
+        &self,
+        parent: &str,
+        call_id: &str,
+        input: &Value,
+        cancel: &CancellationToken,
+    ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
         let str_of = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_owned);
+        let model = match input.get("model") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(requested)) => self.resolve_agent_model(requested, true)?,
+            Some(_) => return Err(plasma_tools::Error::Args("model must be a string".into())),
+        };
         let spec = AgentSpec {
             agent: None,
             description: str_of("description").unwrap_or_default(),
             prompt: str_of("prompt")
                 .ok_or_else(|| plasma_tools::Error::Args("prompt is required".into()))?,
-            model: match input.get("model") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(tier))
-                    if matches!(tier.as_str(), "fast" | "strong" | "inherit") =>
-                {
-                    match tier.as_str() {
-                        "fast" => self.inner.cfg.fast_model.clone(),
-                        "strong" => self.inner.cfg.strong_model.clone(),
-                        _ => None,
-                    }
-                }
-                Some(Value::String(requested)) => {
-                    let base = if let Some((base, effort)) = requested.split_once('#') {
-                        effort
-                            .parse::<Effort>()
-                            .map_err(plasma_tools::Error::Args)?;
-                        base
-                    } else {
-                        requested.as_str()
-                    };
-                    let Some((provider, _)) = base
-                        .split_once('/')
-                        .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
-                    else {
-                        return Err(plasma_tools::Error::Args(format!(
-                            "unsupported model or tier `{requested}`: use `<provider>/<model>` or omit model to inherit the parent"
-                        )));
-                    };
-                    // Only model-issued overrides may fall back for an unknown provider.
-                    self.inner
-                        .providers
-                        .read()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .iter()
-                        .any(|configured| configured.name == provider)
-                        .then(|| requested.clone())
-                }
-                Some(_) => return Err(plasma_tools::Error::Args("model must be a string".into())),
-            },
+            model,
             call_id: Some(call_id.to_owned()),
             dir: None,
             name: str_of("name")
@@ -378,6 +513,262 @@ impl Kernel {
             );
         }
         out
+    }
+
+    async fn agent_models(
+        &self,
+        parent: &str,
+    ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
+        let s = self
+            .session(parent)
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+        let current = self
+            .selected_for(&s)
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?
+            .unwrap_or_else(|| "none".into());
+        let mut lines = vec![format!("current: {current}"), "models:".into()];
+        let providers = self.providers();
+        if providers.is_empty() {
+            lines.push("- (none configured)".into());
+        } else {
+            for p in &providers {
+                if p.models.is_empty() {
+                    lines.push(format!("- {}/* (custom models accepted)", p.name));
+                    continue;
+                }
+                for m in &p.models {
+                    let spec = p.spec(&m.id);
+                    let mut meta = Vec::new();
+                    if let Some(ctx) = spec.context {
+                        if ctx >= 1_000_000 && ctx % 1_000_000 == 0 {
+                            meta.push(format!("ctx={}M", ctx / 1_000_000));
+                        } else if ctx >= 1000 {
+                            meta.push(format!("ctx={}k", ctx / 1000));
+                        } else {
+                            meta.push(format!("ctx={ctx}"));
+                        }
+                    }
+                    if !spec.levels.efforts.is_empty() {
+                        let effs: Vec<&str> =
+                            spec.levels.efforts.iter().map(Effort::as_str).collect();
+                        meta.push(format!("efforts={}", effs.join(",")));
+                    }
+                    if meta.is_empty() {
+                        lines.push(format!("- {}/{}", p.name, m.id));
+                    } else {
+                        lines.push(format!("- {}/{} ({})", p.name, m.id, meta.join(", ")));
+                    }
+                }
+            }
+        }
+        let mut tasks = self
+            .tasks(parent)
+            .await
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+        {
+            let live = self.live_tasks();
+            for t in &mut tasks {
+                if let Some(l) = live.get(&t.id) {
+                    *t = l.task.clone();
+                }
+            }
+        }
+        let subagents: Vec<Task> = tasks.into_iter().filter(|t| t.kind != "shell").collect();
+        if !subagents.is_empty() {
+            lines.push("subagents:".into());
+            let active: Vec<&Task> = subagents.iter().filter(|t| !t.done()).collect();
+            let recent: Vec<&Task> = subagents
+                .iter()
+                .rev()
+                .filter(|t| t.done())
+                .take(10)
+                .collect();
+            for t in active.into_iter().chain(recent) {
+                let name = t.slug.as_deref().unwrap_or(&t.title);
+                let model = t.model.as_deref().unwrap_or(&current);
+                lines.push(format!(
+                    "- {name} (task_id={}, status={}, model={model})",
+                    t.id, t.status
+                ));
+            }
+        }
+        Ok(plasma_tools::Output {
+            text: lines.join("\n"),
+            ..plasma_tools::Output::default()
+        })
+    }
+
+    async fn agent_set_model(
+        &self,
+        parent: &str,
+        input: &Value,
+    ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
+        let requested = input
+            .get("model")
+            .and_then(Value::as_str)
+            .ok_or_else(|| plasma_tools::Error::Args("model is required for set_model".into()))?;
+        let target = match input.get("target") {
+            None | Some(Value::Null) => "self",
+            Some(Value::String(s)) if s.trim().is_empty() => "self",
+            Some(Value::String(s)) => s.trim(),
+            Some(_) => return Err(plasma_tools::Error::Args("target must be a string".into())),
+        };
+        let is_self = target.eq_ignore_ascii_case("self");
+        let resolved = match self.resolve_agent_model(requested, !is_self)? {
+            Some(m) => m,
+            None => {
+                // `inherit` on a subagent target resolves to the parent's current model.
+                let p = self
+                    .session(parent)
+                    .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+                self.selected_for(&p)
+                    .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?
+                    .ok_or_else(|| {
+                        plasma_tools::Error::Args(format!(
+                            "parent has no model to inherit; available models: {}",
+                            self.available_models_hint()
+                        ))
+                    })?
+            }
+        };
+        // Verify the provider's credentials are available before switching.
+        self.resolve(&resolved)
+            .await
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+
+        if is_self {
+            let s = self
+                .session(parent)
+                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            let old = self
+                .selected_for(&s)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "none".into());
+            if let Some(run) = self.runs().get_mut(parent) {
+                run.model = None;
+            }
+            self.append(vec![ev(
+                parent,
+                kind::SESSION_UPDATED,
+                json!({ "model": resolved }),
+            )])
+            .await
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            return Ok(plasma_tools::Output {
+                text: format!("Switched self model from {old} to {resolved} (active next step)."),
+                ..plasma_tools::Output::default()
+            });
+        }
+
+        let target_norm = target.trim_start_matches('@');
+        let matched = self
+            .find_subagent_task(parent, target_norm)
+            .await
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+        let Some(task) = matched else {
+            let known: Vec<String> = self
+                .tasks(parent)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|t| t.kind != "shell")
+                .map(|t| {
+                    let name = t.slug.as_deref().unwrap_or(&t.title);
+                    format!("{name} ({})", t.id)
+                })
+                .collect();
+            let suffix = if known.is_empty() {
+                "no subagents exist in this session".into()
+            } else {
+                format!("known subagents: {}", known.join(", "))
+            };
+            return Err(plasma_tools::Error::Args(format!(
+                "unknown subagent target `{target}`; {suffix}"
+            )));
+        };
+
+        let child_sid = task.session_id.clone();
+        let old = self
+            .session(&child_sid)
+            .ok()
+            .and_then(|s| self.selected_for(&s).ok().flatten())
+            .or_else(|| task.model.clone())
+            .unwrap_or_else(|| "none".into());
+        if let Some(run) = self.runs().get_mut(&child_sid) {
+            run.model = None;
+        }
+        let label = task.slug.as_deref().unwrap_or(&task.title).to_owned();
+        let task_id = task.id.clone();
+        {
+            let _snap = self.inner.snap.lock().await;
+            let now_ms = now();
+            let updated_task = if let Some(l) = self.live_tasks().get_mut(&task_id) {
+                l.task.model = Some(resolved.clone());
+                l.task.updated = now_ms;
+                l.task.clone()
+            } else {
+                let mut t = task;
+                t.model = Some(resolved.clone());
+                t.updated = now_ms;
+                t
+            };
+            self.append(vec![
+                ev(
+                    &child_sid,
+                    kind::SESSION_UPDATED,
+                    json!({ "model": resolved }),
+                ),
+                snapshot(&updated_task),
+            ])
+            .await
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+        }
+        Ok(plasma_tools::Output {
+            text: format!(
+                "Switched subagent {label} ({task_id}) model from {old} to {resolved} (active next step)."
+            ),
+            ..plasma_tools::Output::default()
+        })
+    }
+
+    async fn find_subagent_task(&self, parent: &str, target: &str) -> Result<Option<Task>> {
+        let matches = |t: &Task, exact: bool| -> bool {
+            if t.id == target || t.session_id == target {
+                return true;
+            }
+            let slug = t.slug.as_deref().unwrap_or_default();
+            if exact {
+                slug == target || t.title == target
+            } else {
+                slug.eq_ignore_ascii_case(target) || t.title.eq_ignore_ascii_case(target)
+            }
+        };
+        {
+            let live = self.live_tasks();
+            let mut active: Vec<Task> = live
+                .values()
+                .filter(|l| l.task.parent_id == parent && l.task.kind != "shell")
+                .map(|l| l.task.clone())
+                .collect();
+            active.sort_by_key(|t| t.created);
+            if let Some(t) = active.iter().rev().find(|t| matches(t, true)) {
+                return Ok(Some(t.clone()));
+            }
+            if let Some(t) = active.iter().rev().find(|t| matches(t, false)) {
+                return Ok(Some(t.clone()));
+            }
+        }
+        let tasks: Vec<Task> = self
+            .tasks(parent)
+            .await?
+            .into_iter()
+            .filter(|t| t.kind != "shell")
+            .collect();
+        if let Some(t) = tasks.iter().rev().find(|t| matches(t, true)) {
+            return Ok(Some(t.clone()));
+        }
+        Ok(tasks.into_iter().rev().find(|t| matches(t, false)))
     }
 
     /// Runs a subagent as a tool call. A failed or cancelled child is the

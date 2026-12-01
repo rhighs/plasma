@@ -61,6 +61,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             let cancel = CancellationToken::new();
             run.cancel = Some(cancel.clone());
             run.model = None;
+            run.compact_requested = false;
             (job, cancel)
         };
         let turn_id = if job.shell.is_none() && job.compact.is_none() {
@@ -106,6 +107,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.finish", "turn_id": turn_id, "reason": out.reason, "elapsed_ms": started.elapsed().as_millis()}));
         if let Some(run) = k.runs().get_mut(&sid) {
             run.model = None;
+            run.compact_requested = false;
         }
         out.cont = cont;
         if !out.reason.is_empty()
@@ -1090,6 +1092,40 @@ impl Kernel {
         Ok(false)
     }
 
+    async fn session_stats(&self, sid: &str) -> (Option<u64>, f64) {
+        let sid = sid.to_owned();
+        let Ok(evs) = self
+            .query(move |r| {
+                Ok(r.aggregate_of(&sid, &[kind::STEP_FINISHED, kind::SESSION_COMPACTED])?)
+            })
+            .await
+        else {
+            return (None, 0.0);
+        };
+        let mut last_ctx = None;
+        let mut cost = 0.0;
+        for e in evs {
+            if e.kind == kind::SESSION_COMPACTED {
+                last_ctx = None;
+                continue;
+            }
+            cost += e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+            if e.data.get("compaction") == Some(&json!(true)) {
+                continue;
+            }
+            if let Some(u) = e.data.get("usage").filter(|v| v.is_object()) {
+                let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+                let total = n("input")
+                    .saturating_add(n("cache_read"))
+                    .saturating_add(n("cache_write"));
+                if total > 0 {
+                    last_ctx = Some(total);
+                }
+            }
+        }
+        (last_ctx, cost)
+    }
+
     async fn steps(
         &self,
         sid: &str,
@@ -1099,6 +1135,7 @@ impl Kernel {
     ) -> Result<&'static str> {
         let (system, tools, shown) = self.prepare_turn_prefix(sid, turn_id).await?;
         let is_subagent = self.session(sid)?.parent_id.is_some();
+        let (mut last_ctx, mut session_cost) = self.session_stats(sid).await;
         let mut continued = 0;
         let mut step: u32 = 0;
         loop {
@@ -1135,6 +1172,19 @@ impl Kernel {
             if cancel.is_cancelled() {
                 return Ok("interrupted");
             }
+            let state_line = self
+                .runtime_state_line(
+                    sid,
+                    is_subagent,
+                    step,
+                    Path::new(&s.directory),
+                    &m,
+                    &system,
+                    &req.messages,
+                    last_ctx,
+                    session_cost,
+                )
+                .await;
             let mid = id("msg");
             self.append(vec![
                 ev(
@@ -1156,9 +1206,12 @@ impl Kernel {
                 return Ok("interrupted");
             }
             self.consume_inputs(sid, turn_id, &mid).await?;
-            let (acc, end) = self
+            let patch = crate::runtime_stats::attach(&mut req.messages, &state_line);
+            let step_res = self
                 .stream_step_with_retry(sid, turn_id, step, &mid, &m, &req, cancel)
-                .await?;
+                .await;
+            crate::runtime_stats::detach(&mut req.messages, patch);
+            let (acc, end) = step_res?;
             let outcome = match &end {
                 End::Done(_) => "completed",
                 End::Failed(_) => "failed",
@@ -1211,6 +1264,19 @@ impl Kernel {
                 return Ok("interrupted");
             }
             let u = acc.usage;
+            let step_cost = u.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p)));
+            if let Some(c) = step_cost {
+                session_cost += c;
+            }
+            if let Some(u) = u {
+                let used = u
+                    .input
+                    .saturating_add(u.cache_read)
+                    .saturating_add(u.cache_write);
+                if used > 0 {
+                    last_ctx = Some(used);
+                }
+            }
             self.append(vec![ev(
                 sid,
                 kind::STEP_FINISHED,
@@ -1220,15 +1286,23 @@ impl Kernel {
                     "message_id": mid,
                     "model": m.full,
                     "usage": u.as_ref().map(usage_json),
-                    "cost": u.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p))),
+                    "cost": step_cost,
                     "finish": finish_str(&finish),
                     "first_token_ms": acc.first.and_then(|t| u64::try_from(t.duration_since(started).as_millis()).ok()),
                 }),
             )])
             .await?;
-            if let Some(u) = u {
+            let compacted = if self.take_compact_request(sid) {
+                self.compact_now(sid, turn_id, step, &m, &req, cancel)
+                    .await?
+            } else if let Some(u) = u {
                 self.compact_after(sid, turn_id, step, &m, &req, at, &u, cancel)
-                    .await?;
+                    .await?
+            } else {
+                false
+            };
+            if compacted {
+                last_ctx = None;
             }
             if cancel.is_cancelled() {
                 return Ok("interrupted");

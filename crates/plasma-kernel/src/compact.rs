@@ -41,6 +41,18 @@ impl Buffer {
         }
     }
 
+    /// Percentage of `window` at which automatic compaction fires.
+    pub(crate) fn auto_compact_pct(self, window: u64) -> u8 {
+        match self {
+            Self::At(p) => p,
+            Self::Percent(p) => 100u8.saturating_sub(p),
+            Self::Tokens(n) => {
+                let pct = window.saturating_sub(n).saturating_mul(100) / window.max(1);
+                u8::try_from(pct.min(100)).unwrap_or(100)
+            }
+        }
+    }
+
     /// `[compaction] at`: a percentage from 50% to 95% of the window.
     pub fn at(s: &str) -> std::result::Result<Self, crate::Error> {
         let s = s.trim();
@@ -127,7 +139,7 @@ impl Kernel {
         at: i64,
         u: &Usage,
         cancel: &CancellationToken,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let new = {
             let sid = sid.to_owned();
             self.query(move |r| Ok(r.messages_after(&sid, at)?.val))
@@ -141,9 +153,24 @@ impl Kernel {
             .saturating_add(growth);
         let window = m.provider.spec(&m.id).context.map_or(200_000, u64::from);
         if used.saturating_add(self.compaction_buffer().tokens(window)) <= window {
-            return Ok(());
+            return Ok(false);
         }
         self.summarize(sid, turn_id, step, &id("msg"), m, req, "auto", cancel)
+            .await
+    }
+
+    /// Model-requested compaction between steps, after all tool results of the
+    /// current step have been recorded.
+    pub(crate) async fn compact_now(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        step: u32,
+        m: &Resolved,
+        req: &ModelRequest,
+        cancel: &CancellationToken,
+    ) -> Result<bool> {
+        self.summarize(sid, turn_id, step, &id("msg"), m, req, "self", cancel)
             .await
     }
 
@@ -187,6 +214,7 @@ impl Kernel {
                     m.provider.tune(&mut req, &m.effort);
                     self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)
                         .await
+                        .map(|_| ())
                 }
                 .await
             }
@@ -225,10 +253,10 @@ impl Kernel {
         req: &ModelRequest,
         reason: &str,
         cancel: &CancellationToken,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let (mut messages, _) = self.history(sid, m).await?;
         if messages.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         history::push(
             &mut messages,
@@ -306,6 +334,10 @@ impl Kernel {
                 (vec![ev(sid, kind::STEP_FAILED, data)], err)
             }
         };
+        let compacted = err.is_none()
+            && !cancel.is_cancelled()
+            && finish == Some(Finish::Stop)
+            && !summary.is_empty();
         self.append(evs).await?;
         if reason == "manual"
             && !cancel.is_cancelled()
@@ -313,7 +345,7 @@ impl Kernel {
         {
             return Err(err);
         }
-        Ok(())
+        Ok(compacted)
     }
 
     /// A full read whose output the model still sees from an earlier read of

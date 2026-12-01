@@ -461,17 +461,22 @@ async fn responses_retry_replays_a_committed_tool_result_without_rerunning_it() 
         if index == 0 {
             assert!(history.is_empty());
         } else {
+            assert_eq!(history.len(), 2, "{history:?}");
             assert_eq!(
-                history,
-                [
-                    &json!({
-                        "type": "function_call", "call_id": call_id,
-                        "name": "shell", "arguments": args.to_string()
-                    }),
-                    &json!({
-                        "type": "function_call_output", "call_id": call_id, "output": output
-                    }),
-                ],
+                history[0],
+                &json!({
+                    "type": "function_call", "call_id": call_id,
+                    "name": "shell", "arguments": args.to_string()
+                })
+            );
+            assert_eq!(history[1]["type"], "function_call_output");
+            assert_eq!(history[1]["call_id"], call_id);
+            assert!(
+                history[1]["output"].as_str().is_some_and(|s| {
+                    s == output || s.starts_with(&format!("{output}\n<plasma-state "))
+                }),
+                "{}",
+                history[1]
             );
         }
     }

@@ -19,6 +19,7 @@ pub mod mcpimport;
 mod notify;
 pub mod prompt;
 mod questions;
+mod runtime_stats;
 pub mod skill;
 pub mod skills;
 mod step;
@@ -353,6 +354,8 @@ struct Run {
     activity_gen: u64,
     /// Present while a step waits out its retry backoff; notifying it retries now.
     wake: Option<Arc<tokio::sync::Notify>>,
+    /// Deferred self-compaction requested by the model during the current step.
+    compact_requested: bool,
 }
 
 impl Run {
@@ -436,6 +439,31 @@ impl Kernel {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    pub(crate) fn configured_models(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for p in self.providers() {
+            for m in &p.models {
+                let full = format!("{}/{}", p.name, m.id);
+                if !out.contains(&full) {
+                    out.push(full);
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn request_compact(&self, sid: &str) {
+        if let Some(run) = self.runs().get_mut(sid) {
+            run.compact_requested = true;
+        }
+    }
+
+    pub(crate) fn take_compact_request(&self, sid: &str) -> bool {
+        self.runs()
+            .get_mut(sid)
+            .is_some_and(|run| std::mem::take(&mut run.compact_requested))
     }
 
     /// Where each provider's discovered reasoning levels are kept.

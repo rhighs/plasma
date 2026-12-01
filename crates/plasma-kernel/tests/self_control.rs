@@ -1,0 +1,853 @@
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
+use plasma_provider::{Auth, Discovery, Effort, Model, Provider, Reasoning, Wire};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+#[derive(Debug, Clone)]
+struct RecordedReq {
+    route: String,
+    body: Value,
+}
+
+async fn read_http(socket: &mut TcpStream) -> std::io::Result<RecordedReq> {
+    let mut buf = Vec::new();
+    loop {
+        let mut chunk = [0u8; 8192];
+        let n = socket.read(&mut chunk).await?;
+        if n == 0 {
+            return Err(std::io::Error::other("request ended before body"));
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        let headers = String::from_utf8_lossy(&buf);
+        if let Some(end) = headers.find("\r\n\r\n") {
+            let len = headers[..end]
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")?
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                })
+                .ok_or_else(|| std::io::Error::other("missing content-length"))?;
+            let start = end + 4;
+            if buf.len() >= start + len {
+                let route = headers.lines().next().unwrap_or_default().to_owned();
+                let body = serde_json::from_slice(&buf[start..start + len])?;
+                return Ok(RecordedReq { route, body });
+            }
+        }
+    }
+}
+
+async fn send_sse(
+    socket: &mut TcpStream,
+    delta: Value,
+    finish: &str,
+    prompt_tokens: u64,
+) -> std::io::Result<()> {
+    let f1 = json!({ "choices": [{ "index": 0, "delta": delta }] });
+    let f2 = json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }] });
+    let f3 = json!({ "choices": [], "usage": { "prompt_tokens": prompt_tokens, "completion_tokens": 8 } });
+    let body = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {f1}\n\ndata: {f2}\n\ndata: {f3}\n\ndata: [DONE]\n\n"
+    );
+    socket.write_all(body.as_bytes()).await?;
+    socket.shutdown().await
+}
+
+fn tool_call(index: usize, id: &str, name: &str, args: &Value) -> Value {
+    json!({
+        "index": index,
+        "id": id,
+        "type": "function",
+        "function": { "name": name, "arguments": args.to_string() },
+    })
+}
+
+fn make_provider(name: &str, addr: SocketAddr, models: Vec<Model>) -> Provider {
+    Provider {
+        name: name.into(),
+        wire: Wire::OpenaiChat,
+        base_url: format!("http://{addr}/{name}/v1"),
+        auth: Auth::None,
+        headers: Vec::new(),
+        models,
+        reasoning: Reasoning {
+            discovery: Discovery::None,
+            ..Reasoning::default()
+        },
+    }
+}
+
+fn model_spec(id: &str, context: u32, efforts: Vec<Effort>) -> Model {
+    Model {
+        id: id.into(),
+        context: Some(context),
+        efforts: (!efforts.is_empty()).then_some(efforts),
+        wire: Some(Wire::OpenaiChat),
+        ..Model::default()
+    }
+}
+
+async fn wait_turn_finished(rx: &mut tokio::sync::broadcast::Receiver<Signal>, sid: &str) -> Test {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Signal::Durable(e) = rx.recv().await?
+                && e.aggregate_id == sid
+                && e.kind == kind::TURN_FINISHED
+            {
+                return Ok::<(), tokio::sync::broadcast::error::RecvError>(());
+            }
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+fn last_msg_content(body: &Value) -> String {
+    body["messages"]
+        .as_array()
+        .and_then(|m| m.last())
+        .and_then(|m| m["content"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn agent_models_lists_configured_models_and_active_subagents() -> Test {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let sub_seen = Arc::new(Notify::new());
+    let release_sub = Arc::new(Notify::new());
+    let sub_seen_srv = Arc::clone(&sub_seen);
+    let release_sub_srv = Arc::clone(&release_sub);
+    let seen = Arc::new(Mutex::new(Vec::<RecordedReq>::new()));
+    let seen_srv = Arc::clone(&seen);
+
+    let srv = tokio::spawn(async move {
+        let mut root_step = 0usize;
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let Ok(req) = read_http(&mut sock).await else {
+                break;
+            };
+            if let Ok(mut g) = seen_srv.lock() {
+                g.push(req.clone());
+            }
+            let is_root = req.body["tools"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"));
+            if !is_root {
+                let release = Arc::clone(&release_sub_srv);
+                sub_seen_srv.notify_one();
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), release.notified()).await;
+                    let _ =
+                        send_sse(&mut sock, json!({ "content": "scout done" }), "stop", 40).await;
+                });
+                continue;
+            }
+            root_step += 1;
+            match root_step {
+                1 => {
+                    let call = tool_call(
+                        0,
+                        "c_spawn",
+                        "agent",
+                        &json!({
+                            "description": "background scout",
+                            "prompt": "inspect",
+                            "name": "scout",
+                            "model": "beta/m-fast",
+                            "run_in_background": true,
+                        }),
+                    );
+                    let _ = send_sse(
+                        &mut sock,
+                        json!({ "tool_calls": [call] }),
+                        "tool_calls",
+                        100,
+                    )
+                    .await;
+                }
+                2 => {
+                    let sub_seen = Arc::clone(&sub_seen_srv);
+                    tokio::spawn(async move {
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(5), sub_seen.notified()).await;
+                        let call =
+                            tool_call(0, "c_models", "agent", &json!({ "action": "models" }));
+                        let _ = send_sse(
+                            &mut sock,
+                            json!({ "tool_calls": [call] }),
+                            "tool_calls",
+                            120,
+                        )
+                        .await;
+                    });
+                }
+                _ => {
+                    release_sub_srv.notify_one();
+                    let _ =
+                        send_sse(&mut sock, json!({ "content": "all listed" }), "stop", 140).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    let tmp = tempfile::tempdir()?;
+    let mut cfg = Config::new(
+        vec![
+            make_provider(
+                "alpha",
+                addr,
+                vec![model_spec(
+                    "m-main",
+                    200_000,
+                    vec![Effort::LOW, Effort::HIGH],
+                )],
+            ),
+            make_provider(
+                "beta",
+                addr,
+                vec![model_spec("m-fast", 128_000, Vec::new())],
+            ),
+        ],
+        tmp.path().join("cred"),
+    );
+    cfg.model = Some("alpha/m-main".into());
+    let k = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let sid = k
+        .create(NewSession {
+            title: "list models".into(),
+            directory: tmp.path().display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "p1", "check models").await?;
+    wait_turn_finished(&mut rx, &sid).await?;
+    let _ = tokio::time::timeout(Duration::from_secs(5), srv).await;
+
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let models_out = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find(|p| p.kind == "tool" && p.data["call_id"] == "c_models")
+        .and_then(|p| p.data["output"].as_str())
+        .ok_or("missing models tool output")?;
+    assert!(models_out.contains("current: alpha/m-main"), "{models_out}");
+    assert!(
+        models_out.contains("alpha/m-main (ctx=200k, efforts=low,high)"),
+        "{models_out}"
+    );
+    assert!(
+        models_out.contains("beta/m-fast (ctx=128k)"),
+        "{models_out}"
+    );
+    assert!(
+        models_out.contains("scout") && models_out.contains("model=beta/m-fast"),
+        "{models_out}"
+    );
+
+    // Also verify `<plasma-state .../>` on root step 1 had available_models and step 2 had subagents.
+    let reqs = seen.lock().map_err(|_| "poisoned")?.clone();
+    let root_reqs: Vec<&RecordedReq> = reqs
+        .iter()
+        .filter(|r| {
+            r.body["tools"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"))
+        })
+        .collect();
+    assert!(root_reqs.len() >= 2);
+    let step1_tail = last_msg_content(&root_reqs[0].body);
+    assert!(
+        step1_tail.contains("<plasma-state model=alpha/m-main"),
+        "{step1_tail}"
+    );
+    assert!(
+        step1_tail.contains("available_models=[alpha/m-main, beta/m-fast]"),
+        "{step1_tail}"
+    );
+    let step2_tail = last_msg_content(&root_reqs[1].body);
+    assert!(
+        step2_tail.contains("subagents=[scout:") && step2_tail.contains("beta/m-fast"),
+        "{step2_tail}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn set_model_switches_self_and_next_step_uses_new_model() -> Test {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let seen = Arc::new(Mutex::new(Vec::<RecordedReq>::new()));
+    let seen_srv = Arc::clone(&seen);
+
+    let srv = tokio::spawn(async move {
+        for step in 0..2 {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let Ok(req) = read_http(&mut sock).await else {
+                break;
+            };
+            if let Ok(mut g) = seen_srv.lock() {
+                g.push(req);
+            }
+            if step == 0 {
+                let call = tool_call(
+                    0,
+                    "c_switch",
+                    "agent",
+                    &json!({ "action": "set_model", "target": "self", "model": "beta/m-b" }),
+                );
+                let _ =
+                    send_sse(&mut sock, json!({ "tool_calls": [call] }), "tool_calls", 50).await;
+            } else {
+                let _ = send_sse(
+                    &mut sock,
+                    json!({ "content": "running on beta" }),
+                    "stop",
+                    60,
+                )
+                .await;
+            }
+        }
+    });
+
+    let tmp = tempfile::tempdir()?;
+    let mut cfg = Config::new(
+        vec![
+            make_provider("alpha", addr, vec![model_spec("m-a", 200_000, Vec::new())]),
+            make_provider("beta", addr, vec![model_spec("m-b", 400_000, Vec::new())]),
+        ],
+        tmp.path().join("cred"),
+    );
+    cfg.model = Some("alpha/m-a".into());
+    let k = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let sid = k
+        .create(NewSession {
+            title: "self switch".into(),
+            directory: tmp.path().display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "p1", "switch yourself").await?;
+    wait_turn_finished(&mut rx, &sid).await?;
+    let _ = tokio::time::timeout(Duration::from_secs(5), srv).await;
+
+    let reqs = seen.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].route, "POST /alpha/v1/chat/completions HTTP/1.1");
+    assert_eq!(reqs[0].body["model"], "m-a");
+    assert_eq!(reqs[1].route, "POST /beta/v1/chat/completions HTTP/1.1");
+    assert_eq!(reqs[1].body["model"], "m-b");
+    let step2_tail = last_msg_content(&reqs[1].body);
+    assert!(
+        step2_tail.contains("<plasma-state model=beta/m-b ctx="),
+        "{step2_tail}"
+    );
+    assert!(step2_tail.contains("/400000 "), "{step2_tail}");
+
+    let session = k
+        .reader()
+        .await?
+        .session(&sid)?
+        .val
+        .ok_or("missing session")?;
+    assert_eq!(session.model.as_deref(), Some("beta/m-b"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn set_model_hot_swaps_running_subagent_and_updates_task_snapshot() -> Test {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let tmp = tempfile::tempdir()?;
+    std::fs::write(tmp.path().join("note.txt"), "hello subagent\n")?;
+
+    let sub_step1_started = Arc::new(Notify::new());
+    let allow_sub_step1 = Arc::new(Notify::new());
+    let sub_done = Arc::new(Notify::new());
+    let sub_reqs = Arc::new(Mutex::new(Vec::<RecordedReq>::new()));
+
+    let s1_srv = Arc::clone(&sub_step1_started);
+    let allow_srv = Arc::clone(&allow_sub_step1);
+    let done_srv = Arc::clone(&sub_done);
+    let sub_reqs_srv = Arc::clone(&sub_reqs);
+
+    let srv = tokio::spawn(async move {
+        let mut root_step = 0usize;
+        let mut sub_step = 0usize;
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let Ok(req) = read_http(&mut sock).await else {
+                break;
+            };
+            let is_root = req.body["tools"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"));
+            if is_root {
+                root_step += 1;
+                match root_step {
+                    1 => {
+                        let call = tool_call(
+                            0,
+                            "c_spawn",
+                            "agent",
+                            &json!({
+                                "description": "worker",
+                                "prompt": "read note.txt then reply",
+                                "name": "worker",
+                                "model": "alpha/m-a",
+                                "run_in_background": true,
+                            }),
+                        );
+                        let _ =
+                            send_sse(&mut sock, json!({ "tool_calls": [call] }), "tool_calls", 50)
+                                .await;
+                    }
+                    2 => {
+                        let s1 = Arc::clone(&s1_srv);
+                        tokio::spawn(async move {
+                            let _ =
+                                tokio::time::timeout(Duration::from_secs(5), s1.notified()).await;
+                            let call = tool_call(
+                                0,
+                                "c_swap",
+                                "agent",
+                                &json!({
+                                    "action": "set_model",
+                                    "target": "worker",
+                                    "model": "beta/m-b",
+                                }),
+                            );
+                            let _ = send_sse(
+                                &mut sock,
+                                json!({ "tool_calls": [call] }),
+                                "tool_calls",
+                                60,
+                            )
+                            .await;
+                        });
+                    }
+                    3 => {
+                        // Root has already applied set_model; release subagent step 1 so step 2 runs on beta/m-b.
+                        allow_srv.notify_one();
+                        let _ = send_sse(
+                            &mut sock,
+                            json!({ "content": "swapped worker" }),
+                            "stop",
+                            70,
+                        )
+                        .await;
+                    }
+                    _ => {
+                        let _ =
+                            send_sse(&mut sock, json!({ "content": "noted" }), "stop", 70).await;
+                    }
+                }
+            } else {
+                sub_step += 1;
+                if let Ok(mut g) = sub_reqs_srv.lock() {
+                    g.push(req);
+                }
+                if sub_step == 1 {
+                    let allow = Arc::clone(&allow_srv);
+                    s1_srv.notify_one();
+                    tokio::spawn(async move {
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(5), allow.notified()).await;
+                        let call = tool_call(0, "c_read", "read", &json!({ "path": "note.txt" }));
+                        let _ =
+                            send_sse(&mut sock, json!({ "tool_calls": [call] }), "tool_calls", 30)
+                                .await;
+                    });
+                } else {
+                    let _ = send_sse(
+                        &mut sock,
+                        json!({ "content": "finished on beta" }),
+                        "stop",
+                        40,
+                    )
+                    .await;
+                    done_srv.notify_one();
+                }
+            }
+        }
+    });
+
+    let mut cfg = Config::new(
+        vec![
+            make_provider("alpha", addr, vec![model_spec("m-a", 200_000, Vec::new())]),
+            make_provider("beta", addr, vec![model_spec("m-b", 200_000, Vec::new())]),
+        ],
+        tmp.path().join("cred"),
+    );
+    cfg.model = Some("alpha/m-a".into());
+    let k = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let sid = k
+        .create(NewSession {
+            title: "subagent swap".into(),
+            directory: tmp.path().display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "p1", "spawn and swap").await?;
+    wait_turn_finished(&mut rx, &sid).await?;
+    tokio::time::timeout(Duration::from_secs(5), sub_done.notified()).await?;
+
+    // Wait for subagent task to settle on parent log.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(tasks) = k.tasks(&sid).await
+                && tasks
+                    .iter()
+                    .any(|t| t.slug.as_deref() == Some("worker") && t.done())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+
+    let reqs = sub_reqs.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(reqs.len(), 2, "{reqs:?}");
+    assert_eq!(reqs[0].route, "POST /alpha/v1/chat/completions HTTP/1.1");
+    assert_eq!(reqs[0].body["model"], "m-a");
+    assert_eq!(reqs[1].route, "POST /beta/v1/chat/completions HTTP/1.1");
+    assert_eq!(reqs[1].body["model"], "m-b");
+
+    let evs = k
+        .reader()
+        .await?
+        .aggregate_of(&sid, &[kind::TASK_UPDATED])?;
+    let models: Vec<Option<String>> = evs
+        .iter()
+        .filter_map(|e| {
+            e.data
+                .pointer("/task/model")
+                .map(|v| v.as_str().map(str::to_owned))
+        })
+        .collect();
+    assert!(
+        models.contains(&Some("alpha/m-a".into())) && models.contains(&Some("beta/m-b".into())),
+        "expected TASK_UPDATED model transition: {models:?}"
+    );
+
+    let tasks = k.tasks(&sid).await?;
+    let worker = tasks
+        .iter()
+        .find(|t| t.slug.as_deref() == Some("worker"))
+        .ok_or("missing worker task")?;
+    assert_eq!(worker.model.as_deref(), Some("beta/m-b"));
+    assert_eq!(worker.status, "completed");
+
+    srv.abort();
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn spawn_resolves_full_and_bare_models_and_rejects_unknown_with_list() -> Test {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let seen = Arc::new(Mutex::new(Vec::<RecordedReq>::new()));
+    let seen_srv = Arc::clone(&seen);
+
+    let srv = tokio::spawn(async move {
+        let mut root_step = 0usize;
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let Ok(req) = read_http(&mut sock).await else {
+                break;
+            };
+            if let Ok(mut g) = seen_srv.lock() {
+                g.push(req.clone());
+            }
+            let is_root = req.body["tools"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"));
+            if !is_root {
+                let _ = send_sse(&mut sock, json!({ "content": "child ok" }), "stop", 30).await;
+                continue;
+            }
+            root_step += 1;
+            if root_step == 1 {
+                let calls = vec![
+                    tool_call(
+                        0,
+                        "c_full",
+                        "agent",
+                        &json!({
+                            "action": "spawn",
+                            "description": "full model",
+                            "prompt": "do full",
+                            "model": "beta/m-unique",
+                        }),
+                    ),
+                    tool_call(
+                        1,
+                        "c_bare",
+                        "agent",
+                        &json!({
+                            "description": "bare model",
+                            "prompt": "do bare",
+                            "model": "m-unique",
+                        }),
+                    ),
+                    tool_call(
+                        2,
+                        "c_bad",
+                        "agent",
+                        &json!({
+                            "description": "bad model",
+                            "prompt": "do bad",
+                            "model": "ghost/nope",
+                        }),
+                    ),
+                ];
+                let _ = send_sse(&mut sock, json!({ "tool_calls": calls }), "tool_calls", 50).await;
+            } else {
+                let _ = send_sse(&mut sock, json!({ "content": "done" }), "stop", 70).await;
+                break;
+            }
+        }
+    });
+
+    let tmp = tempfile::tempdir()?;
+    let mut cfg = Config::new(
+        vec![
+            make_provider(
+                "alpha",
+                addr,
+                vec![model_spec("m-main", 200_000, Vec::new())],
+            ),
+            make_provider(
+                "beta",
+                addr,
+                vec![model_spec("m-unique", 200_000, Vec::new())],
+            ),
+        ],
+        tmp.path().join("cred"),
+    );
+    cfg.model = Some("alpha/m-main".into());
+    let k = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let sid = k
+        .create(NewSession {
+            title: "spawn models".into(),
+            directory: tmp.path().display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "p1", "test spawns").await?;
+    wait_turn_finished(&mut rx, &sid).await?;
+    let _ = tokio::time::timeout(Duration::from_secs(5), srv).await;
+
+    let tasks = k.tasks(&sid).await?;
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert!(
+        tasks
+            .iter()
+            .all(|t| t.model.as_deref() == Some("beta/m-unique"))
+    );
+
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let bad = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find(|p| p.kind == "tool" && p.data["call_id"] == "c_bad")
+        .ok_or("missing bad tool part")?;
+    assert_eq!(bad.data["status"], "error");
+    let err_out = bad.data["output"].as_str().unwrap_or_default();
+    assert!(err_out.contains("unknown provider `ghost`"), "{err_out}");
+    assert!(err_out.contains("alpha/m-main"), "{err_out}");
+    assert!(err_out.contains("beta/m-unique"), "{err_out}");
+
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and_store() -> Test {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let seen = Arc::new(Mutex::new(Vec::<RecordedReq>::new()));
+    let seen_srv = Arc::clone(&seen);
+
+    let srv = tokio::spawn(async move {
+        for i in 0..4 {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let Ok(req) = read_http(&mut sock).await else {
+                break;
+            };
+            if let Ok(mut g) = seen_srv.lock() {
+                g.push(req);
+            }
+            match i {
+                0 => {
+                    // Simulate high context (70% of 200k = 140k) so next step sees hint and compacts.
+                    let call = tool_call(0, "c_list", "agent", &json!({ "action": "models" }));
+                    let _ = send_sse(
+                        &mut sock,
+                        json!({ "tool_calls": [call] }),
+                        "tool_calls",
+                        140_000,
+                    )
+                    .await;
+                }
+                1 => {
+                    let call = tool_call(0, "c_compact", "agent", &json!({ "action": "compact" }));
+                    let _ = send_sse(
+                        &mut sock,
+                        json!({ "tool_calls": [call] }),
+                        "tool_calls",
+                        142_000,
+                    )
+                    .await;
+                }
+                2 => {
+                    // Compaction summary call.
+                    let _ = send_sse(
+                        &mut sock,
+                        json!({ "content": "Goal: self compact. Next step: finish." }),
+                        "stop",
+                        1000,
+                    )
+                    .await;
+                }
+                _ => {
+                    // Post-compaction continuation step.
+                    let _ = send_sse(
+                        &mut sock,
+                        json!({ "content": "compacted and done" }),
+                        "stop",
+                        500,
+                    )
+                    .await;
+                }
+            }
+        }
+    });
+
+    let tmp = tempfile::tempdir()?;
+    let mut cfg = Config::new(
+        vec![make_provider(
+            "alpha",
+            addr,
+            vec![model_spec("m-main", 200_000, Vec::new())],
+        )],
+        tmp.path().join("cred"),
+    );
+    cfg.model = Some("alpha/m-main".into());
+    let k = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let sid = k
+        .create(NewSession {
+            title: "self compact".into(),
+            directory: tmp.path().display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "p1", "manage your own context").await?;
+    wait_turn_finished(&mut rx, &sid).await?;
+    let _ = tokio::time::timeout(Duration::from_secs(5), srv).await;
+
+    let reqs = seen.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(reqs.len(), 4);
+
+    // KV-cache safety: system prompt & tools are byte-identical across steps and compaction,
+    // and step 2's earlier user message [1] does NOT contain step 1's ephemeral <plasma-state>!
+    assert_eq!(reqs[0].body["messages"][0], reqs[1].body["messages"][0]);
+    assert_eq!(reqs[0].body["tools"], reqs[1].body["tools"]);
+    assert_eq!(reqs[0].body["messages"][0], reqs[2].body["messages"][0]);
+    assert_eq!(
+        reqs[1].body["messages"][1]["content"],
+        "manage your own context"
+    );
+
+    // Step 2 (after 140k/200k = 70%) receives the high-context self-management hint.
+    let step2_tail = last_msg_content(&reqs[1].body);
+    assert!(
+        step2_tail.contains("ctx=140000/200000 (70%"),
+        "{step2_tail}"
+    );
+    assert!(
+        step2_tail.contains("hint=\"context high; call agent(action=compact) if ready\""),
+        "{step2_tail}"
+    );
+
+    // Request 3 (summary call) has valid paired tool_call + tool output for c_compact.
+    let summary_msgs = reqs[2].body["messages"]
+        .as_array()
+        .ok_or("missing summary messages")?;
+    assert!(
+        summary_msgs.iter().any(|m| {
+            m["role"] == "tool"
+                && m["tool_call_id"] == "c_compact"
+                && m["content"] == "Compacting session context after this step."
+        }),
+        "{summary_msgs:?}"
+    );
+
+    // Request 4 (post-compaction step) starts cleanly from the compaction summary with low ctx%.
+    let post_msgs = reqs[3].body["messages"]
+        .as_array()
+        .ok_or("missing post-compaction messages")?;
+    assert_eq!(post_msgs.len(), 2, "{post_msgs:?}");
+    let post_content = post_msgs[1]["content"].as_str().unwrap_or_default();
+    assert!(
+        post_content.contains("Goal: self compact. Next step: finish."),
+        "{post_content}"
+    );
+    assert!(
+        post_content.contains("<plasma-state model=alpha/m-main"),
+        "{post_content}"
+    );
+    assert!(post_content.contains("step=3"), "{post_content}");
+    assert!(!post_content.contains("142000"), "{post_content}");
+
+    // Event store has SESSION_COMPACTED with reason="self" and NEVER persists `<plasma-state`.
+    let evs = k.reader().await?.aggregate(&sid)?;
+    let compacted: Vec<_> = evs
+        .iter()
+        .filter(|e| e.kind == kind::SESSION_COMPACTED)
+        .collect();
+    assert_eq!(compacted.len(), 1);
+    assert_eq!(compacted[0].data["reason"], "self");
+    for e in &evs {
+        assert!(
+            !e.data.to_string().contains("<plasma-state"),
+            "ephemeral state leaked into event store: {e:?}"
+        );
+    }
+
+    k.shutdown().await;
+    Ok(())
+}

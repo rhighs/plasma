@@ -246,19 +246,21 @@ pub fn mentioned<'a>(defs: &'a [Def], text: &str) -> Option<&'a Def> {
 
 /// The model-visible `agent` tool.
 pub fn spec() -> (String, Value) {
-    let desc = "Run a subagent on a self-contained prompt; returns its answer. Calls run in parallel; background ones notify when done.";
+    let desc =
+        "Spawn a subagent (default), list models, switch self/subagent model, or compact context.";
     let s = json!({ "type": "string" });
     let schema = json!({
         "type": "object",
         "properties": {
+            "action": { "enum": ["spawn", "models", "set_model", "compact"] },
             "description": { "type": "string", "description": "3-5 words" },
             "prompt": s,
             "run_in_background": { "type": "boolean" },
-            "model": { "type": "string", "description": "Omit, fast, strong or <provider>/<model>[#<effort>]" },
+            "model": { "type": "string", "description": "fast, strong, inherit, <provider>/<model>[#<effort>] or <model>" },
+            "target": { "type": "string", "description": "self or subagent name/id" },
             "name": { "type": "string" },
             "workspace": { "enum": ["inherit", "worktree"] },
         },
-        "required": ["description", "prompt"],
     });
     (desc.to_owned(), schema)
 }

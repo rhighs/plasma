@@ -99,7 +99,10 @@ async fn replay(
                 .last()
                 .ok_or_else(|| std::io::Error::other("missing last message"))?;
             // Match children by their prompts, never by socket arrival order.
-            let (i, provider, model, effort, delta, finish) = match last["content"].as_str() {
+            let content = last["content"]
+                .as_str()
+                .map(|s| s.split("\n<plasma-state ").next().unwrap_or(s));
+            let (i, provider, model, effort, delta, finish) = match content {
                 Some("Delegate both sums") => (
                     0,
                     "primary",
@@ -130,7 +133,10 @@ async fn replay(
                             messages.iter().any(|m| {
                                 m["role"] == "tool"
                                     && m["tool_call_id"] == id
-                                    && m["content"] == result
+                                    && m["content"]
+                                        .as_str()
+                                        .map(|s| s.split("\n<plasma-state ").next().unwrap_or(s))
+                                        == Some(result)
                             }),
                             "missing result for {id}: {messages:?}"
                         );
@@ -222,14 +228,14 @@ async fn replay(
 }
 
 #[tokio::test]
-async fn two_unconfigured_child_providers_inherit_the_parent() -> Test {
+async fn inherit_tier_keeps_the_parent_model_and_configured_model_overrides_it() -> Test {
     replay(
-        "openai-codex/gpt#low",
-        "mock/worker#high",
-        "primary",
-        "gpt-5.1",
-        "medium",
-        PARENT,
+        "inherit",
+        "alternate/gpt-5-mini#low",
+        "alternate",
+        "gpt-5-mini",
+        "low",
+        "alternate/gpt-5-mini#low",
     )
     .await
 }
@@ -237,7 +243,7 @@ async fn two_unconfigured_child_providers_inherit_the_parent() -> Test {
 #[tokio::test]
 async fn unlisted_gateway_model_on_configured_provider_overrides_the_parent() -> Test {
     replay(
-        "missing/worker",
+        "inherit",
         "alternate/openai/gpt-5.2#low",
         "alternate",
         "openai/gpt-5.2",

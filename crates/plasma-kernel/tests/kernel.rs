@@ -2817,7 +2817,14 @@ async fn a_steering_prompt_joins_the_running_turn_and_a_queued_one_waits() -> Te
     let second = b[1]["messages"].as_array().ok_or("no messages")?;
     let n = second.len();
     assert_eq!(second[n - 2]["role"], "tool");
-    assert_eq!(second[n - 1], json!({"role": "user", "content": "two"}));
+    assert_eq!(second[n - 1]["role"], "user");
+    assert!(
+        second[n - 1]["content"]
+            .as_str()
+            .is_some_and(|s| s == "two" || s.starts_with("two\n<plasma-state ")),
+        "{}",
+        second[n - 1]
+    );
     k.shutdown().await;
     Ok(())
 }
@@ -3025,9 +3032,13 @@ async fn a_step_near_the_window_compacts_and_the_next_request_starts_from_the_su
     let next = b[2]["messages"].as_array().ok_or("no messages")?;
     assert_eq!(next.len(), 2, "{next:?}");
     assert_eq!(next[0], b[0]["messages"][0]);
-    assert_eq!(
-        next[1]["content"],
-        "This session continues from a summary of earlier work:\n\nGoal: read a.txt. Next step: report."
+    let summary_text = "This session continues from a summary of earlier work:\n\nGoal: read a.txt. Next step: report.";
+    assert!(
+        next[1]["content"].as_str().is_some_and(
+            |s| s == summary_text || s.starts_with(&format!("{summary_text}\n<plasma-state "))
+        ),
+        "{}",
+        next[1]
     );
 
     let evs = events(&k, &sid).await?;
@@ -4256,7 +4267,12 @@ async fn a_skill_only_the_model_may_load_is_not_a_command_and_a_user_only_one_is
     let d = skill_tool(&b[0]).ok_or("no skill tool")?;
     assert!(d.contains("\n- agent-only: For the model"), "{d}");
     assert!(!d.contains("user-only"), "{d}");
-    assert_eq!(tool_outputs(&b[1]), ["Secret steps."]);
+    let outs = tool_outputs(&b[1]);
+    assert_eq!(outs.len(), 1, "{outs:?}");
+    assert!(
+        outs[0] == "Secret steps." || outs[0].starts_with("Secret steps.\n<plasma-state "),
+        "{outs:?}"
+    );
     k.shutdown().await;
     Ok(())
 }
