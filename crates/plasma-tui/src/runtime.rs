@@ -189,6 +189,7 @@ enum Input {
 pub struct HistoryEmission {
     pub rows: Vec<Line<'static>>,
     pub ids: Vec<BlockId>,
+    pub runs: Vec<(BlockId, usize)>,
 }
 
 /// Render every retained block for the active session. `ctrl+l` uses this so a
@@ -207,6 +208,11 @@ pub fn reemit(
         .into_iter()
         .take_while(|item| item.complete())
     {
+        if let transcript::Item::Block(block) | transcript::Item::Spawner(block, _) = &item
+            && let BlockKind::ToolRun(run) = &block.kind
+        {
+            output.runs.push((block.id.clone(), run.calls.len()));
+        }
         output.ids.push(item.id().clone());
         output.rows.extend(renderer.render_item(item, now, width));
         output.rows.push(Line::default());
@@ -472,6 +478,8 @@ pub(crate) struct Runtime {
     location: Option<LocationQuery>,
     inbox: UnboundedReceiver<Msg>,
     inputs: UnboundedReceiver<Input>,
+    input_stop: Arc<std::sync::atomic::AtomicBool>,
+    input_thread: Option<std::thread::JoinHandle<()>>,
     effect_tx: UnboundedSender<Msg>,
     /// Mutating effects run one at a time, in the order the reducer emitted
     /// them, so two prompts reach the kernel inbox in submission order.
@@ -516,6 +524,8 @@ pub(crate) struct Runtime {
     shell_view: Option<crate::shell_view::ShellView>,
     /// The width of the last draw, used for request-zone scrolling.
     last_width: u16,
+    /// The height of the last draw, used to seed inline history paging.
+    last_height: u16,
     /// `terminal.title` from `[tui]`.
     terminal_title: bool,
     /// `session.thinking` from `[tui]`, applied to a session the first time
@@ -589,7 +599,8 @@ impl Runtime {
 
         let (inbox_tx, inbox) = tokio::sync::mpsc::unbounded_channel();
         let (input_tx, inputs) = tokio::sync::mpsc::unbounded_channel();
-        spawn_input(input_tx);
+        let input_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let input_thread = Some(spawn_input(input_tx, Arc::clone(&input_stop)));
         let client = Arc::new(client);
         let ordered_tx = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
         let mut state = AppState::default();
@@ -621,6 +632,8 @@ impl Runtime {
             location: args.directory.map(LocationQuery::directory),
             inbox,
             inputs,
+            input_stop,
+            input_thread,
             ordered_tx,
             effect_tx: inbox_tx,
             inflight: Arc::default(),
@@ -651,6 +664,7 @@ impl Runtime {
             history_view: false,
             shell_view: None,
             last_width: 80,
+            last_height: 24,
             terminal_title: config.terminal.title.unwrap_or(false),
             reasoning_default,
             reasoning_touched: BTreeSet::new(),
@@ -683,7 +697,10 @@ impl Runtime {
             was_animating = animate_welcome;
             let (frame, ticked) = tokio::select! {
                 biased;
-                Some(input) = self.inputs.recv() => {
+                input = self.inputs.recv() => {
+                    let Some(input) = input else {
+                        break Ok(());
+                    };
                     let was_dirty = self.dirty;
                     let mut interacted = is_interactive_input(&input);
                     let mut user_acted = is_user_action(&input);
@@ -786,6 +803,14 @@ impl Runtime {
         if let Some(task) = self.stats_task.take() {
             task.abort();
         }
+        // Stop the stdin reader thread before restoring terminal mode so
+        // disable_raw_mode never races with event::poll/read.
+        self.input_stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.inputs.close();
+        if let Some(handle) = self.input_thread.take() {
+            let _ = handle.join();
+        }
         self.terminal.restore();
         if result.is_ok()
             && !terminal::stop_requested()
@@ -793,7 +818,8 @@ impl Runtime {
         {
             let color = std::io::stdout().is_terminal()
                 && self.theme.color_tier() != ColorTier::Mono
-                && std::env::var("TERM").is_ok_and(|t| t != "dumb");
+                && (std::env::var("TERM").is_ok_and(|t| t != "dumb")
+                    || std::env::var("WT_SESSION").is_ok_and(|v| !v.trim().is_empty()));
             println!("{}", wiring::resume_line(&session_id, color));
         }
         result
@@ -839,7 +865,11 @@ impl Runtime {
                     self.apply(action);
                 }
             }
-            Input::Paste(text) => self.paste(&text),
+            Input::Paste(text) => {
+                if !self.guard.holds(Instant::now()) {
+                    self.paste(&text);
+                }
+            }
             Input::Resize => {
                 self.keys.cancel();
                 self.dirty = true;
@@ -973,6 +1003,10 @@ impl Runtime {
                     self.history_view = false;
                     self.send(Msg::FollowTranscript);
                 }
+                Action::Up => self.scroll_transcript(-1),
+                Action::Down => self.scroll_transcript(1),
+                Action::Home => self.scroll_transcript(isize::MIN / 2),
+                Action::End => self.scroll_transcript(isize::MAX / 2),
                 Action::TranscriptPageUp => self.scroll_transcript(-page(self.page_rows)),
                 Action::TranscriptPageDown => self.scroll_transcript(page(self.page_rows)),
                 Action::ToggleReasoning => {
@@ -1018,10 +1052,12 @@ impl Runtime {
                     .mark_committed(&transcript::revealed_reasoning(&self.state));
             }
             Action::TranscriptPageUp => {
-                self.scroll_transcript(-page(self.page_rows));
+                let rows = self.effective_page_rows();
+                self.scroll_transcript(-page(rows));
             }
             Action::TranscriptPageDown => {
-                self.scroll_transcript(page(self.page_rows));
+                let rows = self.effective_page_rows();
+                self.scroll_transcript(page(rows));
             }
             Action::Reemit => {
                 let _ = self.terminal.clear_scrollback();
@@ -1435,7 +1471,14 @@ impl Runtime {
             .overlays
             .top_surface()
             .map_or(String::new(), |surface| surface.filter().to_string());
-        filter.pop();
+        if let Some((idx, _)) = unicode_segmentation::UnicodeSegmentation::grapheme_indices(
+            filter.as_str(),
+            true,
+        )
+        .next_back()
+        {
+            filter.truncate(idx);
+        }
         self.send(Msg::OverlayFilter { filter });
     }
 
@@ -1471,12 +1514,23 @@ impl Runtime {
         }
     }
 
+    fn effective_page_rows(&self) -> usize {
+        if self.page_rows > 0 {
+            self.page_rows
+        } else {
+            usize::from(layout::inline_height(self.last_height).saturating_sub(1)).max(1)
+        }
+    }
+
     fn scroll_transcript(&mut self, delta: isize) {
         if self.mode == ScreenMode::Inline && !self.history_view {
             if delta >= 0 || self.state.active_session().is_none() {
                 return;
             }
             self.history_view = true;
+            if self.page_rows == 0 {
+                self.page_rows = self.effective_page_rows();
+            }
             while self.state.overlays.pop().is_some() {}
             let now = self.state.connection.now();
             let _ = fullscreen_tail(
@@ -1598,6 +1652,9 @@ impl Runtime {
     fn reduce(&mut self, msg: Msg) -> Vec<Effect> {
         let pending_before = pending(&self.state);
         let active_before = self.state.active_session().map(str::to_string);
+        let reasoning_before = active_before
+            .as_deref()
+            .is_some_and(|id| self.state.overlays.reasoning_visible(id));
         let older_ids: BTreeSet<String> = match &msg {
             Msg::OlderMessagesLoaded {
                 session_id,
@@ -1639,6 +1696,15 @@ impl Runtime {
             self.write_title(false);
         }
         let active_after = self.state.active_session().map(str::to_string);
+        if active_after == active_before
+            && !reasoning_before
+            && let Some(session_id) = active_after.as_deref()
+            && self.state.overlays.reasoning_visible(session_id)
+        {
+            self.reasoning_touched.insert(session_id.to_string());
+            self.renderer
+                .mark_committed(&transcript::revealed_reasoning(&self.state));
+        }
         if active_after != active_before {
             self.view.agent_focus = None;
             self.view.agent_scroll = 0;
@@ -2065,6 +2131,7 @@ impl Runtime {
     fn draw_fullscreen(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
         let width = size.width;
         self.last_width = width;
+        self.last_height = size.height;
         if self.shell_view.is_some() {
             return self.draw_shell_view(size);
         }
@@ -2138,6 +2205,7 @@ impl Runtime {
     fn draw_inline(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
         let width = size.width;
         self.last_width = width;
+        self.last_height = size.height;
         let active = self.state.active_session().map(str::to_string);
         let now = self.state.connection.now();
         if self.shell_view.is_some() {
@@ -2245,6 +2313,7 @@ impl Runtime {
                 self.note_output(true, self.focused);
             }
             self.renderer.mark_committed(&page.ids);
+            self.renderer.mark_committed_runs(&page.runs);
             self.emitted = active;
         }
 
@@ -2275,6 +2344,7 @@ impl Runtime {
                 self.note_output(true, self.focused);
             }
             self.renderer.mark_committed(&plan.commit_ids());
+            self.renderer.mark_committed_runs(&plan.commit_runs);
             self.renderer.mark_streamed(&plan.stream_advances);
         }
         if self.focused {
@@ -2833,9 +2903,12 @@ fn spawn_ordered(
     ordered_tx
 }
 
-fn spawn_input(tx: UnboundedSender<Input>) {
+fn spawn_input(
+    tx: UnboundedSender<Input>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        while !tx.is_closed() {
+        while !tx.is_closed() && !stop.load(std::sync::atomic::Ordering::Acquire) {
             if terminal::io_waiting() {
                 std::thread::sleep(Duration::from_millis(5));
                 continue;
@@ -2883,7 +2956,7 @@ fn spawn_input(tx: UnboundedSender<Input>) {
                 Err(_) => break,
             }
         }
-    });
+    })
 }
 
 fn now_ms() -> f64 {

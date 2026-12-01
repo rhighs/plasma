@@ -22,6 +22,10 @@ pub const MESSAGE_WINDOW: usize = 100_000;
 pub const PAGE_SIZE: usize = 20;
 
 /// One ordered part of an assistant message.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "ToolPart embeds serde_json::Value, which grows when preserve_order is unified across the workspace"
+)]
 #[derive(Debug, Clone)]
 pub enum AssistantPart {
     Text(TextPart),
@@ -475,6 +479,7 @@ impl TranscriptMessage {
                         completed: time
                             .as_ref()
                             .and_then(|time| time.completed)
+                            .or(message.time.completed)
                             .or_else(|| (*hidden == Some(true)).then_some(message.time.created)),
                     }));
                     if *hidden != Some(true) {
@@ -758,6 +763,7 @@ struct SessionBlockCache {
     raw: [OnceLock<Vec<Arc<Block>>>; 2],
     grouped: [OnceLock<Vec<Arc<Block>>>; 2],
     held: [OnceLock<Vec<Arc<Block>>>; 2],
+    grouped_held: [OnceLock<Vec<Arc<Block>>>; 2],
 }
 
 impl SessionBlockCache {
@@ -824,7 +830,8 @@ impl SessionTranscript {
             let raw_has = cache.raw[idx].get().is_some();
             let grouped_has = cache.grouped[idx].get().is_some();
             let held_has = cache.held[idx].get().is_some();
-            if !raw_has && !grouped_has && !held_has {
+            let grouped_held_has = cache.grouped_held[idx].get().is_some();
+            if !raw_has && !grouped_has && !held_has && !grouped_held_has {
                 continue;
             }
             let tail_blocks: Vec<Arc<Block>> = message_blocks(message, reasoning_visible)
@@ -857,7 +864,23 @@ impl SessionTranscript {
                 while held.last().is_some_and(|b| b.id.message_id == message.id) {
                     held.pop();
                 }
-                held.extend(hold(tail_blocks));
+                held.extend(hold(tail_blocks.clone()));
+            }
+            if let Some(grouped_held) = cache.grouped_held[idx].get_mut() {
+                while grouped_held
+                    .last()
+                    .is_some_and(|b| b.id.message_id == message.id)
+                {
+                    grouped_held.pop();
+                }
+                let prev_is_tool = grouped_held
+                    .last()
+                    .is_some_and(|b| matches!(b.kind, BlockKind::ToolRun(_)));
+                if prev_is_tool {
+                    cache.grouped_held[idx] = OnceLock::new();
+                } else {
+                    grouped_held.extend(hold(group_tools(tail_blocks)));
+                }
             }
         }
     }
@@ -890,6 +913,8 @@ pub(crate) enum Shape {
     Grouped,
     /// Every block incomplete, so none is committed yet.
     Held,
+    /// Tool runs joined and every block held incomplete.
+    GroupedHeld,
 }
 
 impl Clone for BlockCache {
@@ -1644,6 +1669,7 @@ impl Transcript {
         let slot = match shape {
             Shape::Grouped => &session.cache.grouped[idx],
             Shape::Held => &session.cache.held[idx],
+            Shape::GroupedHeld => &session.cache.grouped_held[idx],
         };
         slot.get_or_init(|| {
             let raw = self
@@ -1652,6 +1678,7 @@ impl Transcript {
             match shape {
                 Shape::Grouped => group_tools(raw),
                 Shape::Held => hold(raw),
+                Shape::GroupedHeld => hold(group_tools(raw)),
             }
         })
         .clone()
@@ -1677,13 +1704,20 @@ impl Transcript {
     }
 }
 
+fn is_user_shell_run(run: &ToolRunBlock) -> bool {
+    run.calls.iter().any(|call| call.id.starts_with("shell_"))
+}
+
 /// Joins tool runs that follow each other across the steps of one answer,
 /// with nothing shown between them, into one run under the first one's id.
+/// Operator `!` shell commands (`shell_*`) always stay separate runs.
 pub fn group_tools(blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
     let mut out: Vec<Arc<Block>> = Vec::with_capacity(blocks.len());
     let mut run: Option<Block> = None;
     for block in blocks {
-        if let (Some(run), BlockKind::ToolRun(next)) = (run.as_mut(), &block.kind) {
+        if let (Some(run), BlockKind::ToolRun(next)) = (run.as_mut(), &block.kind)
+            && !is_user_shell_run(next)
+        {
             join(run, &block, next);
             continue;
         }
@@ -1692,8 +1726,14 @@ pub fn group_tools(blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
             out.push(block);
             continue;
         };
+        if is_user_shell_run(next) {
+            out.push(block);
+            continue;
+        }
         match out.pop() {
-            Some(prev) if matches!(prev.kind, BlockKind::ToolRun(_)) => {
+            Some(prev)
+                if matches!(&prev.kind, BlockKind::ToolRun(p) if !is_user_shell_run(p)) =>
+            {
                 let mut first = Arc::unwrap_or_clone(prev);
                 join(&mut first, &block, next);
                 run = Some(first);
@@ -2017,7 +2057,7 @@ fn shell_detail(tool: &ToolPart) -> Option<String> {
     }
 }
 
-fn settle_streaming_input(name: &str, raw: &str) -> serde_json::Value {
+pub(crate) fn settle_streaming_input(name: &str, raw: &str) -> serde_json::Value {
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw)
         && value.is_object()
     {
@@ -2585,21 +2625,21 @@ fn assistant_blocks(
     while index < assistant.content.len() {
         match &assistant.content[index] {
             AssistantPart::Text(text) => {
-                blocks.push(Block {
-                    id: BlockId::new(message.id.clone(), index),
-                    kind: BlockKind::Text {
-                        text: text.text.clone(),
-                        streaming: !message_complete,
-                    },
-                    complete: message_complete,
-                    version: message.revision,
-                });
+                if !message_complete || !text.text.trim().is_empty() {
+                    blocks.push(Block {
+                        id: BlockId::new(message.id.clone(), index),
+                        kind: BlockKind::Text {
+                            text: text.text.clone(),
+                            streaming: !message_complete,
+                        },
+                        complete: message_complete,
+                        version: message.revision,
+                    });
+                }
                 index = index.saturating_add(1);
             }
             AssistantPart::Reasoning(reasoning) => {
-                if reasoning_visible
-                    && !(reasoning.completed.is_some() && reasoning.text.is_empty())
-                {
+                if reasoning_visible && !reasoning.text.trim().is_empty() {
                     blocks.push(Block {
                         id: BlockId::new(message.id.clone(), index),
                         kind: BlockKind::Reasoning {

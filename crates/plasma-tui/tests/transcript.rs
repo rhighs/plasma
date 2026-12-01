@@ -2787,6 +2787,7 @@ fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
                     1_400.0,
                 )],
             ),
+            fixture::user("u2", "next", 1_500.0),
             fixture::assistant(
                 "a2",
                 1_600.0,
@@ -2800,6 +2801,7 @@ fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
                     json!({"timed_out": true}),
                 )],
             ),
+            fixture::user("u3", "third", 2_050.0),
             fixture::assistant(
                 "a3",
                 2_100.0,
@@ -2818,7 +2820,11 @@ fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
     state.screen = plasma_tui_core::ScreenMode::Inline;
     let mut renderer = Renderer::new(theme());
     renderer.set_compact(true);
-    let blocks = state.blocks();
+    let blocks: Vec<_> = state
+        .blocks()
+        .into_iter()
+        .filter(|b| matches!(b.kind, plasma_tui_core::BlockKind::ToolRun(_)))
+        .collect();
     for (block, (tag, error)) in blocks.iter().zip([
         (Some("exit 101"), "cannot open input"),
         (Some("timed out"), "no response"),

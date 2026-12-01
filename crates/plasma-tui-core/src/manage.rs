@@ -371,7 +371,14 @@ impl Form {
         if f.locked || !f.choices.is_empty() {
             return;
         }
-        f.value.pop();
+        if let Some((idx, _)) = unicode_segmentation::UnicodeSegmentation::grapheme_indices(
+            f.value.as_str(),
+            true,
+        )
+        .next_back()
+        {
+            f.value.truncate(idx);
+        }
         self.error = None;
     }
 

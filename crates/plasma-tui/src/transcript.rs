@@ -44,6 +44,9 @@ pub struct Rendered {
 pub struct Plan {
     /// Blocks eligible to be written to scrollback, in order.
     pub commit: Vec<Rendered>,
+    /// Tool-run call counts committed in this pass, so inline scrollback never
+    /// drops later calls folded onto an already-committed run ID.
+    pub commit_runs: Vec<(BlockId, usize)>,
     /// Incremental lines from an open streaming block to write above the inline
     /// viewport without a trailing blank separator.
     pub stream_commit: Vec<Line<'static>>,
@@ -465,6 +468,11 @@ pub struct Renderer {
     /// Lines already streamed to inline scrollback for an open text block,
     /// paired with the width they were laid out at.
     streamed_text: HashMap<BlockId, (u16, usize)>,
+    /// Last seen byte length of each streaming text block so provider retries
+    /// (which clear content on the same message ID) reset `streamed_text`.
+    streamed_text_len: HashMap<BlockId, usize>,
+    /// Number of tool calls already committed to inline scrollback per run ID.
+    committed_calls: HashMap<BlockId, usize>,
 }
 
 impl Renderer {
@@ -484,6 +492,8 @@ impl Renderer {
             folds: 0,
             compact: false,
             streamed_text: HashMap::new(),
+            streamed_text_len: HashMap::new(),
+            committed_calls: HashMap::new(),
         }
     }
 
@@ -558,7 +568,9 @@ impl Renderer {
     /// Forget what was committed so history can be re-emitted at a new width.
     pub fn reset(&mut self) {
         self.committed.clear();
+        self.committed_calls.clear();
         self.streamed_text.clear();
+        self.streamed_text_len.clear();
         self.markdown.clear();
         self.cache.clear();
         self.offsets.clear();
@@ -575,10 +587,22 @@ impl Renderer {
             self.cache.remove(id);
             self.markdown.forget(id);
             self.streamed_text.remove(id);
+            self.streamed_text_len.remove(id);
         }
         self.offsets.clear();
         self.measured.clear();
         self.committed.extend(ids.iter().cloned());
+    }
+
+    /// Record how many calls of each committed tool run were written to
+    /// scrollback, so later calls grouped under the same ID still render.
+    pub fn mark_committed_runs(&mut self, runs: &[(BlockId, usize)]) {
+        for (id, count) in runs {
+            self.committed_calls
+                .entry(id.clone())
+                .and_modify(|seen| *seen = (*seen).max(*count))
+                .or_insert(*count);
+        }
     }
 
     /// Record incremental streaming lines already written above the inline viewport.
@@ -952,6 +976,68 @@ impl Renderer {
 
         for (index, item) in items.iter().enumerate() {
             if self.committed.contains(item.id()) {
+                // If an earlier tool run was already committed (e.g. before a
+                // step retry cleared partial prose or reasoning was toggled
+                // off) and later steps folded more calls onto that same ID,
+                // render only the uncommitted suffix instead of dropping them.
+                if let Item::Block(block) | Item::Spawner(block, _) = item
+                    && let BlockKind::ToolRun(run) = &block.kind
+                    && let Some(&prev) = self.committed_calls.get(&block.id)
+                    && prev < run.calls.len()
+                {
+                    let extra_calls: Vec<ToolCall> = match item {
+                        Item::Spawner(_, ids) => run.calls[prev..]
+                            .iter()
+                            .filter(|call| !ids.contains(&call.id.as_str()))
+                            .cloned()
+                            .collect(),
+                        _ => run.calls[prev..].to_vec(),
+                    };
+                    if extra_calls.is_empty() {
+                        continue;
+                    }
+                    let tail_id = BlockId::new(
+                        format!("{}:tail", block.id.message_id),
+                        block.id.part_index.saturating_add(prev),
+                    );
+                    let live = extra_calls
+                        .iter()
+                        .any(|call| matches!(call.status, ToolStatus::Streaming | ToolStatus::Running));
+                    let settled = extra_calls
+                        .iter()
+                        .all(|call| matches!(call.status, ToolStatus::Completed | ToolStatus::Error));
+                    let tail_run = ToolRunBlock {
+                        started: extra_calls
+                            .iter()
+                            .filter_map(|call| call.started)
+                            .min_by(f64::total_cmp),
+                        completed: if settled {
+                            extra_calls
+                                .iter()
+                                .filter_map(|call| call.completed)
+                                .max_by(f64::total_cmp)
+                        } else {
+                            None
+                        },
+                        calls: extra_calls,
+                        live,
+                        complete: settled && !live,
+                    };
+                    let inner = width.saturating_sub(GUTTER);
+                    let tail_lines = indent(self.render_tool_run(&tail_id, &tail_run, now, inner).0, GUTTER);
+                    let rendered = Rendered {
+                        id: tail_id,
+                        lines: tail_lines,
+                    };
+                    let eligible = !blocked && block.complete && newest_run != Some(index);
+                    if eligible {
+                        plan.commit_runs.push((block.id.clone(), run.calls.len()));
+                        plan.commit.push(rendered);
+                    } else {
+                        blocked = true;
+                        plan.tail.push(rendered);
+                    }
+                }
                 continue;
             }
             if let Item::Subagent(child) = item {
@@ -999,12 +1085,25 @@ impl Renderer {
                 && let Item::Block(block) = item
                 && let BlockKind::Text { text, .. } = &block.kind
             {
+                let shrank = self
+                    .streamed_text_len
+                    .get(&block.id)
+                    .is_some_and(|&prev_len| text.len() < prev_len);
+                if shrank {
+                    self.streamed_text.remove(&block.id);
+                    self.streamed_text_len.remove(&block.id);
+                }
                 let already = self
                     .streamed_text
                     .get(&block.id)
-                    .filter(|(w, _)| *w == width)
                     .map_or(0, |(_, rows)| *rows)
                     .min(lines.len());
+                if already > 0 {
+                    self.streamed_text_len
+                        .entry(block.id.clone())
+                        .and_modify(|len| *len = (*len).max(text.len()))
+                        .or_insert(text.len());
+                }
                 if !blocked && block.complete {
                     if already > 0 || !lines.is_empty() {
                         plan.commit.push(Rendered {
@@ -1038,6 +1137,8 @@ impl Renderer {
                     };
                     let commit_up_to = stable_rows.max(overflow_target).min(lines.len());
                     if commit_up_to > already {
+                        self.streamed_text_len
+                            .insert(block.id.clone(), text.len());
                         plan.stream_commit
                             .extend(lines[already..commit_up_to].iter().cloned());
                         plan.stream_advances
@@ -1076,6 +1177,11 @@ impl Renderer {
                 && newest_run != Some(index)
                 && newest_text != Some(item.id());
             if eligible {
+                if let Item::Block(block) | Item::Spawner(block, _) = item
+                    && let BlockKind::ToolRun(run) = &block.kind
+                {
+                    plan.commit_runs.push((block.id.clone(), run.calls.len()));
+                }
                 plan.commit.push(rendered);
             } else {
                 blocked = true;
@@ -2614,6 +2720,10 @@ fn did_text(calls: &[ToolCall]) -> String {
     for call in calls {
         let key = match call.name.strip_prefix("mcp__") {
             Some(rest) => format!("mcp:{}", rest.split("__").next().unwrap_or(rest)),
+            None if call.name == "skill" => match call.detail.as_deref().map(str::trim) {
+                Some(name) if !name.is_empty() => format!("skill:{name}"),
+                _ => "skill".to_string(),
+            },
             None => tool_kind(&call.name).to_string(),
         };
         match done.iter_mut().find(|(seen, _)| *seen == key) {
@@ -2630,6 +2740,9 @@ fn did_text(calls: &[ToolCall]) -> String {
             "search" => format!("ran {}", s(n, "search", "searches")),
             "fetch" => format!("fetched {}", s(n, "page", "pages")),
             "agent" => format!("started {}", s(n, "agent", "agents")),
+            other if other.starts_with("skill:") => {
+                format!("called skill({})", other.trim_start_matches("skill:"))
+            }
             other => {
                 let name = other.strip_prefix("mcp:").unwrap_or(other);
                 match n {

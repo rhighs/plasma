@@ -784,10 +784,15 @@ pub fn is_ordered(effect: &Effect) -> bool {
 /// A typed directory with a leading `~` and every `$NAME` or `${NAME}`
 /// replaced from `var`, the way a shell would; an unset name is an error.
 pub fn expand_dir(dir: &str, var: impl Fn(&str) -> Option<String>) -> Result<String, String> {
-    let home = || var("HOME").ok_or_else(|| "HOME is not set".to_string());
+    let home = || {
+        var("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| var("USERPROFILE").filter(|v| !v.is_empty() && cfg!(windows)))
+            .ok_or_else(|| "HOME is not set".to_string())
+    };
     let (mut out, rest) = match dir.strip_prefix('~') {
         Some("") => return home(),
-        Some(rest) if rest.starts_with('/') => (home()?, rest),
+        Some(rest) if rest.starts_with(['/', '\\']) => (home()?, rest),
         _ => (String::new(), dir),
     };
     let mut chars = rest.chars().peekable();

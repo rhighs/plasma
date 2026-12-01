@@ -597,6 +597,7 @@ fn resolve_directory(base: Option<&str>, directory: &str) -> String {
     if path.is_absolute()
         || directory == "~"
         || directory.starts_with("~/")
+        || directory.starts_with("~\\")
         || directory.starts_with('$')
     {
         return directory.to_string();

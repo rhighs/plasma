@@ -171,6 +171,12 @@ pub fn supports_sync_update(get: &impl Fn(&str) -> Option<String>) -> bool {
     if is_remote_with(get) {
         return false;
     }
+    if get("STY").is_some_and(|v| !v.is_empty())
+        || get("ZELLIJ").is_some_and(|v| !v.is_empty())
+        || get("ZELLIJ_SESSION_NAME").is_some_and(|v| !v.is_empty())
+    {
+        return false;
+    }
     let term = get("TERM").unwrap_or_default();
     let term_lower = term.trim().to_ascii_lowercase();
     !(matches!(term_lower.as_str(), "dumb" | "linux" | "vt")
@@ -199,9 +205,15 @@ pub fn should_probe_keyboard_with(
         return false;
     }
     // Termux on Android does not implement the Kitty keyboard protocol;
-    // keep probing when attached over SSH from an external terminal.
-    if get("TERMUX_VERSION").is_some_and(|v| !v.trim().is_empty())
-        && get("SSH_TTY").is_none_or(|v| v.trim().is_empty())
+    // keep probing when attached over SSH/mosh from an external terminal.
+    if get("TERMUX_VERSION").is_some_and(|v| !v.trim().is_empty()) && !is_remote_with(get) {
+        return false;
+    }
+    // GNU screen (`$STY`) and Zellij do not implement Kitty keyboard probing;
+    // avoid blocking on inherited outer `TERM_PROGRAM`.
+    if get("STY").is_some_and(|v| !v.is_empty())
+        || get("ZELLIJ").is_some_and(|v| !v.is_empty())
+        || get("ZELLIJ_SESSION_NAME").is_some_and(|v| !v.is_empty())
     {
         return false;
     }
@@ -262,27 +274,20 @@ fn probe_keyboard_with(explicit: bool) -> bool {
 /// (`CONIN$`), not from the stdin handle, so a console on stdout is enough.
 pub fn attach_terminal() -> Result<(), String> {
     use std::io::IsTerminal;
+    if !std::io::stdout().is_terminal() {
+        return Err(
+            "plasma needs an interactive terminal on stdout; use `plasma run` or `plasma ask` for piped output."
+                .to_string(),
+        );
+    }
     if std::io::stdin().is_terminal() {
         return Ok(());
     }
-    if std::io::stdout().is_terminal() {
-        #[cfg(unix)]
-        return rustix::stdio::dup2_stdin(std::io::stdout())
-            .map_err(|error| format!("could not attach the terminal to stdin: {error}"));
-        #[cfg(not(unix))]
-        return Ok(());
-    }
-    if std::io::stderr().is_terminal() {
-        #[cfg(unix)]
-        return rustix::stdio::dup2_stdin(std::io::stderr())
-            .map_err(|error| format!("could not attach the terminal to stdin: {error}"));
-        #[cfg(not(unix))]
-        return Ok(());
-    }
-    Err(
-        "plasma needs an interactive terminal, but stdin, stdout and stderr are not one."
-            .to_string(),
-    )
+    #[cfg(unix)]
+    return rustix::stdio::dup2_stdin(std::io::stdout())
+        .map_err(|error| format!("could not attach the terminal to stdin: {error}"));
+    #[cfg(not(unix))]
+    Ok(())
 }
 
 /// Refuse a terminal that cannot run an interactive client.
@@ -388,7 +393,13 @@ fn tmux_features() -> &'static str {
             return String::new();
         }
         let mut command = std::process::Command::new("tmux");
-        command.args(["display-message", "-p", "#{client_termfeatures}"]);
+        command.arg("display-message");
+        if let Ok(pane) = std::env::var("TMUX_PANE")
+            && !pane.is_empty()
+        {
+            command.args(["-t", &pane]);
+        }
+        command.args(["-p", "#{client_termfeatures}"]);
         bounded_command_stdout(command, TMUX_FEATURES_TIMEOUT)
     })
 }
@@ -802,7 +813,7 @@ impl<W: Write> Backend for FrameBackend<W> {
         region: std::ops::Range<u16>,
         line_count: u16,
     ) -> io::Result<()> {
-        if line_count == 0 {
+        if line_count == 0 || region.end <= region.start.saturating_add(1) {
             return Ok(());
         }
         self.open()?;
@@ -823,7 +834,7 @@ impl<W: Write> Backend for FrameBackend<W> {
         region: std::ops::Range<u16>,
         line_count: u16,
     ) -> io::Result<()> {
-        if line_count == 0 {
+        if line_count == 0 || region.end <= region.start.saturating_add(1) {
             return Ok(());
         }
         self.open()?;
@@ -904,6 +915,10 @@ impl TerminalSession {
         record_inserted(0);
         record_welcome_rows(0);
         arm_restore()?;
+        // Ensure Windows stdout has ENABLE_VIRTUAL_TERMINAL_PROCESSING active
+        // before emitting raw VT setup sequences.
+        #[cfg(windows)]
+        let _ = ratatui::crossterm::ansi_support::supports_ansi();
         enable_raw_mode()?;
         let terminal = Self::screen(mode, size).inspect_err(|_| {
             let _ = disable_raw_mode();

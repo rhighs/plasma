@@ -932,7 +932,15 @@ fn shorten_with(directory: &str, room: usize, overflow: &str) -> String {
     if room == 0 {
         return String::new();
     }
-    let parts: Vec<&str> = clean.split('/').filter(|part| !part.is_empty()).collect();
+    let sep = if clean.contains('\\') && !clean.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    let parts: Vec<&str> = clean
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect();
     let mut best = parts
         .last()
         .map_or_else(String::new, |part| (*part).to_string());
@@ -944,7 +952,7 @@ fn shorten_with(directory: &str, room: usize, overflow: &str) -> String {
         };
     }
     for part in parts.iter().rev().skip(1) {
-        let candidate = format!("{part}/{best}");
+        let candidate = format!("{part}{sep}{best}");
         if measure(&candidate) > room {
             break;
         }

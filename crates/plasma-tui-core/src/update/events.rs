@@ -313,9 +313,10 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
                             if !matches!(tool.status, ToolStatus::Streaming | ToolStatus::Running) {
                                 return;
                             }
-                            if matches!(tool.input, ToolInput::Streaming(_)) {
-                                tool.input =
-                                    ToolInput::Ready(Value::Object(serde_json::Map::new()));
+                            if let ToolInput::Streaming(raw) = &tool.input {
+                                tool.input = ToolInput::Ready(
+                                    crate::transcript::settle_streaming_input(&tool.name, raw),
+                                );
                             }
                             tool.status = ToolStatus::Error;
                             tool.error = data.error.clone();

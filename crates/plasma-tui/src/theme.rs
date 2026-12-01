@@ -42,6 +42,20 @@ impl ColorTier {
                 return Self::TrueColor;
             }
         }
+        // Windows Terminal sets `WT_SESSION` and supports 24-bit color even
+        // when `TERM`/`COLORTERM` are unset under PowerShell or cmd.exe.
+        if get("WT_SESSION").is_some_and(|value| !value.trim().is_empty()) {
+            return Self::TrueColor;
+        }
+        if let Some(program) = get("TERM_PROGRAM") {
+            let program = program.trim().to_ascii_lowercase();
+            if matches!(
+                program.as_str(),
+                "iterm.app" | "ghostty" | "wezterm" | "vscode" | "hyper" | "warp" | "rio"
+            ) {
+                return Self::TrueColor;
+            }
+        }
         let term = term.trim().to_ascii_lowercase();
         if term.contains("truecolor")
             || term.contains("24bit")
@@ -452,12 +466,25 @@ pub fn hyperlinks(get: &impl Fn(&str) -> Option<String>) -> bool {
         _ => {}
     }
     let term = get("TERM").unwrap_or_default();
+    let term_lower = term.trim().to_ascii_lowercase();
     let multiplexed = get("TMUX").is_some_and(|value| !value.is_empty())
-        || term.starts_with("screen")
-        || term.starts_with("tmux");
+        || get("STY").is_some_and(|value| !value.is_empty())
+        || get("ZELLIJ").is_some_and(|value| !value.is_empty())
+        || get("ZELLIJ_SESSION_NAME").is_some_and(|value| !value.is_empty())
+        || get("MOSH_CONNECTION").is_some_and(|value| !value.is_empty())
+        || term_lower.starts_with("screen")
+        || term_lower.starts_with("tmux");
+    let dec_vt = term_lower
+        .strip_prefix("vt")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+    let unsupported = matches!(
+        term_lower.as_str(),
+        "dumb" | "linux" | "vt" | "rxvt" | "urxvt"
+    ) || dec_vt
+        || term_lower.starts_with("rxvt-")
+        || term_lower.starts_with("urxvt-");
     !(multiplexed
-        || term == "dumb"
-        || term == "linux"
+        || unsupported
         || get("TERM_PROGRAM").as_deref() == Some("Apple_Terminal"))
 }
 

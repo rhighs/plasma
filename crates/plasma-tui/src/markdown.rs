@@ -326,7 +326,7 @@ impl Markdown {
             modifiers: Modifier::empty(),
             strong: 0,
             heading_bold: false,
-            link: None,
+            links: Vec::new(),
             containers: Vec::new(),
             quote: 0,
             callout: None,
@@ -433,8 +433,8 @@ struct Emitter<'a> {
     modifiers: Modifier,
     strong: usize,
     heading_bold: bool,
-    /// The open link's URL and where its text starts in `inline`.
-    link: Option<(String, usize)>,
+    /// Stack of open links/images `(url, inline_start)` so nested `[![img](a)](b)` preserves outer URL.
+    links: Vec<(String, usize)>,
     containers: Vec<Container>,
     quote: usize,
     callout: Option<Callout>,
@@ -465,7 +465,7 @@ impl Emitter<'_> {
                     .theme
                     .style(TextRole::InlineCode)
                     .add_modifier(self.inline_modifiers());
-                if self.link.is_some() {
+                if !self.links.is_empty() {
                     let link_style = self.theme.style(TextRole::Link);
                     if let Some(fg) = link_style.fg {
                         style = style.fg(fg);
@@ -749,7 +749,8 @@ impl Emitter<'_> {
             Tag::Strikethrough => self.modifiers.insert(Modifier::CROSSED_OUT),
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                 self.modifiers.insert(Modifier::UNDERLINED);
-                self.link = Some((sanitise(&dest_url).replace('\t', " "), self.inline.len()));
+                self.links
+                    .push((sanitise(&dest_url).replace('\t', " "), self.inline.len()));
             }
             Tag::HtmlBlock
             | Tag::FootnoteDefinition(_)
@@ -922,9 +923,13 @@ impl Emitter<'_> {
             TagEnd::Strikethrough => self.modifiers.remove(Modifier::CROSSED_OUT),
             TagEnd::Superscript | TagEnd::Subscript => {}
             TagEnd::Link | TagEnd::Image => {
-                self.modifiers.remove(Modifier::UNDERLINED);
-                if let Some((url, start)) = self.link.take() {
+                if let Some((url, start)) = self.links.pop() {
+                    if self.links.is_empty() {
+                        self.modifiers.remove(Modifier::UNDERLINED);
+                    }
                     self.close_link(&url, start);
+                } else {
+                    self.modifiers.remove(Modifier::UNDERLINED);
                 }
             }
             TagEnd::HtmlBlock
@@ -942,7 +947,7 @@ impl Emitter<'_> {
         } else {
             Cow::Owned(sanitise(text))
         };
-        if self.link.is_some() {
+        if !self.links.is_empty() {
             self.push_plain(&text);
             return;
         }
@@ -986,7 +991,7 @@ impl Emitter<'_> {
         } else {
             Cow::Borrowed(text)
         };
-        let role = if self.link.is_some() {
+        let role = if !self.links.is_empty() {
             TextRole::Link
         } else if self.strong > 0 {
             TextRole::ProseStrong
@@ -994,7 +999,7 @@ impl Emitter<'_> {
             TextRole::Primary
         };
         let style = self.theme.style(role).add_modifier(self.inline_modifiers());
-        let floor = self.link.as_ref().map_or(0, |(_, start)| *start);
+        let floor = self.links.last().map_or(0, |(_, start)| *start);
         if self.inline.len() > floor
             && let Some(last) = self.inline.last_mut()
             && last.style == style
@@ -1357,11 +1362,15 @@ fn callout_top(callout: Callout, width: u16, theme: Theme) -> Line<'static> {
     let style = theme.style(callout.role);
     let used = measure(corner) + 2 + measure(callout.label) + 1;
     let rest = u16::try_from(usize::from(width).saturating_sub(used)).unwrap_or(0);
-    Line::from(vec![
-        Span::styled(format!("{corner}{} ", theme.rule(1)), style),
-        Span::styled(callout.label, style.add_modifier(Modifier::BOLD)),
-        Span::styled(format!(" {}", theme.rule(rest)), style),
-    ])
+    crate::layout::clip_line(
+        Line::from(vec![
+            Span::styled(format!("{corner}{} ", theme.rule(1)), style),
+            Span::styled(callout.label, style.add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" {}", theme.rule(rest)), style),
+        ]),
+        width,
+        theme,
+    )
 }
 
 fn hanging(

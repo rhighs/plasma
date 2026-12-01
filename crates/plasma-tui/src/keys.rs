@@ -345,8 +345,10 @@ impl KeyState {
         map: &KeyMap,
         context: &KeyContext,
     ) -> Option<Action> {
-        if key.kind != KeyEventKind::Press {
-            return None;
+        match key.kind {
+            KeyEventKind::Press => {}
+            KeyEventKind::Repeat if repeatable_key(key) => {}
+            KeyEventKind::Release | KeyEventKind::Repeat => return None,
         }
         if let Some(first) = self.prefix.take() {
             return complete_sequence(first, key, map, context);
@@ -394,6 +396,23 @@ impl KeyState {
     /// Drop a pending prefix, for example when a resize interleaves.
     pub fn cancel(&mut self) {
         self.prefix = None;
+    }
+}
+
+fn repeatable_key(key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Backspace
+        | KeyCode::Delete
+        | KeyCode::Left
+        | KeyCode::Right
+        | KeyCode::Up
+        | KeyCode::Down
+        | KeyCode::PageUp
+        | KeyCode::PageDown => true,
+        KeyCode::Char(_) => {
+            key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT || is_altgr_char(key)
+        }
+        _ => false,
     }
 }
 
@@ -571,6 +590,13 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
     if is_ctrl(key, KeyCode::Char('j')) {
         return Some(Action::Newline);
     }
+    // Windows reports AltGr international characters (`@`, `{`, `}`, `[`, `]`,
+    // `\`, `|`, `~`, `€`) as `CONTROL | ALT` + printable `Char`.
+    if is_altgr_char(key)
+        && let KeyCode::Char(value) = key.code
+    {
+        return Some(Action::Insert(value));
+    }
     if key.modifiers.contains(KeyModifiers::ALT) {
         return match key.code {
             KeyCode::Up => Some(Action::HistoryPrevious),
@@ -680,9 +706,17 @@ fn bound_key(key: KeyEvent, map: &KeyMap) -> Option<Action> {
     None
 }
 
+fn is_altgr_char(key: KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char(c) if !c.is_control())
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+        && key.modifiers.contains(KeyModifiers::ALT)
+}
+
 fn plain(key: KeyEvent) -> bool {
-    !key.modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    is_altgr_char(key)
+        || !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
 
 fn is_ctrl(key: KeyEvent, code: KeyCode) -> bool {

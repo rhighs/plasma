@@ -278,6 +278,142 @@ fn compact_singletons_clip_to_one_row_and_fullscreen_clicks_restore_output() -> 
 }
 
 #[test]
+fn skill_calls_name_the_skill_they_loaded() -> Result<(), String> {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "a1",
+            1_000.0,
+            1_500.0,
+            vec![
+                fixture::tool_completed(
+                    "c1",
+                    "skill",
+                    json!({ "id": "ce-debug" }),
+                    "loaded",
+                    1_000.0,
+                    1_100.0,
+                ),
+                fixture::tool_completed(
+                    "c2",
+                    "skill",
+                    json!({ "id": "ce-work" }),
+                    "loaded",
+                    1_200.0,
+                    1_300.0,
+                ),
+            ],
+        )],
+    );
+    let blocks = state.blocks();
+    let items = transcript::sequence(&blocks, &[]);
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Blocks);
+    let mut renderer = Renderer::new(theme);
+    renderer.set_compact(true);
+    let total = renderer.measure(&items, 5_000.0, 80);
+    let text = renderer
+        .rows(&items, 0..total)
+        .iter()
+        .map(|row| row.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        text.contains("called skill(ce-debug), called skill(ce-work)"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn inline_groups_multi_step_search_fetch_read_into_one_summary_row() -> Result<(), String> {
+    let mut state = fixture::ready();
+    state.screen = plasma_tui_core::ScreenMode::Inline;
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::assistant(
+                "a1",
+                1_000.0,
+                1_600.0,
+                vec![
+                    fixture::text("Checking README conventions."),
+                    fixture::tool_completed(
+                        "c1",
+                        "web_search",
+                        json!({ "query": "github readme 2026" }),
+                        "results",
+                        1_000.0,
+                        1_600.0,
+                    ),
+                ],
+            ),
+            fixture::assistant(
+                "a2",
+                1_700.0,
+                2_200.0,
+                vec![
+                    // Whitespace-only text part must not split adjacent tool runs.
+                    fixture::text("\n  \n"),
+                    fixture::tool_completed(
+                        "c2",
+                        "web_fetch",
+                        json!({ "url": "https://example.com/1" }),
+                        "page 1",
+                        1_700.0,
+                        2_200.0,
+                    ),
+                ],
+            ),
+            fixture::assistant(
+                "a3",
+                2_300.0,
+                2_600.0,
+                vec![fixture::tool_completed(
+                    "c3",
+                    "web_fetch",
+                    json!({ "url": "https://example.com/2" }),
+                    "page 2",
+                    2_300.0,
+                    2_600.0,
+                )],
+            ),
+            fixture::assistant(
+                "a4",
+                2_700.0,
+                2_900.0,
+                vec![fixture::tool_completed(
+                    "c4",
+                    "read",
+                    json!({ "path": "README.md" }),
+                    "1\t# Plasma",
+                    2_700.0,
+                    2_900.0,
+                )],
+            ),
+        ],
+    );
+    let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Blocks));
+    renderer.set_compact(true);
+    let blocks = state.blocks();
+    let plan = renderer.plan_inline(&blocks, &[], false, 5_000.0, 100, 10);
+    // Prose commits; all consecutive tool steps stay folded into ONE live tail run.
+    assert_eq!(plan.commit.len(), 1);
+    assert_eq!(plan.tail.len(), 1);
+    let tail = plan.tail[0]
+        .lines
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        tail.contains("ran 1 search, fetched 2 pages, read 1 file"),
+        "expected one folded summary row, got: {tail}"
+    );
+    Ok(())
+}
+
+#[test]
 fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_expand_all() -> Result<(), String> {
     let mut state = fixture::ready();
     answer(&mut state, read_b());

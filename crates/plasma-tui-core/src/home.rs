@@ -260,7 +260,7 @@ fn recent(state: &AppState, now: f64, here: Option<&str>, running: &[String]) ->
             } else {
                 s.directory
                     .as_deref()
-                    .and_then(|d| d.rsplit('/').find(|part| !part.is_empty()))
+                    .and_then(|d| d.rsplit(['/', '\\']).find(|part| !part.is_empty()))
                     .unwrap_or("idle")
                     .to_string()
             },

@@ -865,6 +865,7 @@ impl Composer {
         }
         let mut used = std::collections::BTreeSet::new();
         let texts = std::iter::once(self.editor.text())
+            .chain(self.editor.before_history.as_deref())
             .chain(self.editor.history.iter().map(String::as_str))
             .chain(self.drafts.values().map(|(d, _)| d.editor.text.as_str()))
             .chain(self.histories.values().flatten().map(String::as_str));
@@ -914,6 +915,11 @@ impl Composer {
             .filter(|(_, revision)| *revision == self.editor.text_revision)
             .map(|(id, _)| id);
         self.revision += 1;
+        // If the operator was browsing prompt history, preserve their original
+        // unsent draft instead of overwriting it with the recalled history line.
+        if let Some(original) = self.editor.before_history.take() {
+            self.editor.set_text(original);
+        }
         let draft = self.snapshot();
         if draft.is_empty() {
             self.drafts.remove(&current);
