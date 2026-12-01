@@ -38,6 +38,9 @@ pub struct AgentRow {
     pub name: String,
     pub resumed: bool,
     pub title: String,
+    /// Model slug the agent runs on (e.g. `"anthropic/claude-sonnet-4-5#high"`);
+    /// `None` for background shell commands or when unreported.
+    pub model: Option<String>,
     pub status: TaskStatus,
     pub started: Option<f64>,
     pub completed: Option<f64>,
@@ -131,6 +134,46 @@ pub(crate) fn with_short_id(name: &str, id: &str) -> String {
     format!("{name} ({})", short_id(id))
 }
 
+/// Strip a leading `<provider>/` prefix from a model slug, trimming whitespace.
+/// Returns `""` when the input (or model portion) is empty.
+pub fn short_model(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "";
+    }
+    match trimmed.split_once('/') {
+        Some((provider, rest)) if !provider.trim().is_empty() => rest.trim(),
+        _ => trimmed,
+    }
+}
+
+fn session_model(state: &AppState, session_id: &str) -> Option<String> {
+    let summary = state.sessions.get(session_id);
+    summary
+        .and_then(|session| {
+            session
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .map(str::to_owned)
+                .or_else(|| session.model_ref.as_ref().map(plasma_tui_core::model_slug))
+        })
+        .or_else(|| {
+            state
+                .transcript
+                .messages(session_id)
+                .iter()
+                .rev()
+                .find_map(|message| match &message.kind {
+                    MessageKind::Assistant(assistant) => {
+                        assistant.model.as_ref().map(plasma_tui_core::model_slug)
+                    }
+                    _ => None,
+                })
+        })
+}
+
 fn live(status: TaskStatus) -> bool {
     matches!(status, TaskStatus::Running | TaskStatus::Waiting)
 }
@@ -217,6 +260,8 @@ pub fn panel(state: &AppState) -> AgentPanel {
                 title: summary
                     .and_then(|session| session.title.clone())
                     .unwrap_or_else(|| root.to_string()),
+                model: session_model(state, root)
+                    .or_else(|| (root == active).then(|| state.footer().model).flatten()),
                 status: if state.sessions.is_running(root) {
                     TaskStatus::Running
                 } else {
@@ -323,6 +368,20 @@ fn collect(
             task_usage(state, task)
         };
         let session_id = (!is_shell).then(|| task.session_id.clone()).flatten();
+        let model = if is_shell {
+            None
+        } else {
+            task.model
+                .as_deref()
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    session_id
+                        .as_deref()
+                        .and_then(|id| session_model(state, id))
+                })
+        };
         out.push(AgentRow {
             kind: if is_shell {
                 RowKind::Shell
@@ -336,6 +395,7 @@ fn collect(
             },
             resumed: task.kind.as_deref() == Some("resumed"),
             title: task.title.clone(),
+            model,
             status: task.status,
             started: task.time.started,
             completed: task.time.completed,
@@ -649,6 +709,16 @@ fn row(
                     theme.style(TextRole::Dim)
                 },
             ));
+        }
+        if width + MARGIN >= 56
+            && let Some(raw_model) = agent.model.as_deref()
+        {
+            let clean = one_line(raw_model);
+            let model = short_model(&clean);
+            if !model.is_empty() {
+                spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
+                spans.push(Span::styled(model.to_owned(), theme.style(TextRole::Faint)));
+            }
         }
         for label in [
             agent.resumed.then_some("resumed"),

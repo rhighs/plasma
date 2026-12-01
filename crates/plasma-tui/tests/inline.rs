@@ -680,6 +680,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                     name: "lead".into(),
                     resumed: false,
                     title: String::new(),
+                    model: Some("anthropic/claude-opus-4-6#high".into()),
                     status: TaskStatus::Running,
                     started: Some(1_000.0),
                     completed: None,
@@ -699,6 +700,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                     name: "explore".into(),
                     resumed: false,
                     title: "audit rails".into(),
+                    model: Some("anthropic/claude-sonnet-4-5".into()),
                     status: TaskStatus::Running,
                     started: Some(1_500.0),
                     completed: None,
@@ -781,6 +783,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                     name: format!("agent\t{i}"),
                     resumed: false,
                     title: format!("task\t{i}"),
+                    model: Some(format!("anthropic/claude\t{i}")),
                     status: TaskStatus::Running,
                     started: Some(1_000.0 + f64::from(i)),
                     completed: None,
@@ -870,6 +873,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
             name: "worker\none\ttwo".into(),
             resumed: false,
             title: "audit\ncode\tbase".into(),
+            model: Some("anthropic/claude\nsonnet\t4.5".into()),
             status: TaskStatus::Running,
             started: Some(1_000.0),
             completed: None,
@@ -892,6 +896,11 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
     assert!(
         nl_rows[0].contains("worker one two"),
         "agent name joined words: {:?}",
+        nl_rows[0]
+    );
+    assert!(
+        nl_rows[0].contains("claude sonnet 4.5"),
+        "agent model joined words: {:?}",
         nl_rows[0]
     );
     assert!(

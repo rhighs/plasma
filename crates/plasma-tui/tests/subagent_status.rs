@@ -1572,3 +1572,371 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
         "progress should clear stalled state: {recovered_line:?}"
     );
 }
+
+#[test]
+fn subagent_panel_shows_short_model_names_and_updates_live() {
+    use plasma_protocol::ModelRef;
+    use plasma_tui::theme::TextRole;
+
+    // 1. short_model strips leading `<provider>/`, trims whitespace, preserves `#effort`,
+    //    and yields empty string for blank inputs.
+    assert_eq!(
+        agents::short_model("anthropic/claude-sonnet-4-5#high"),
+        "claude-sonnet-4-5#high"
+    );
+    assert_eq!(agents::short_model("  openai/gpt-5.4  "), "gpt-5.4");
+    assert_eq!(
+        agents::short_model("claude-opus-4-6#max"),
+        "claude-opus-4-6#max"
+    );
+    assert_eq!(
+        agents::short_model("openrouter/anthropic/claude-sonnet-4-5"),
+        "anthropic/claude-sonnet-4-5"
+    );
+    assert_eq!(agents::short_model(""), "");
+    assert_eq!(agents::short_model("   "), "");
+    assert_eq!(agents::short_model("anthropic/"), "");
+
+    let now = 20_000.0;
+    let mut state = fixture::ready();
+
+    // Load main session with explicit model + effort variant.
+    let mut main_session = fixture::session("ses_1", None, 10_000.0);
+    main_session.title = Some("main task".into());
+    main_session.model = Some(ModelRef {
+        provider_id: "anthropic".into(),
+        id: "claude-opus-4-6".into(),
+        variant: Some("high".into()),
+    });
+    update(&mut state, Msg::SessionLoaded(Box::new(main_session)));
+
+    // Subagent 1 carries its model directly on `task.model`.
+    let mut sub_direct = fixture::task(
+        "task_coder",
+        "ses_1",
+        "ses_coder",
+        "implement parser",
+        TaskStatus::Running,
+        11_000.0,
+        11_000.0,
+    );
+    sub_direct.slug = Some("coder".into());
+    sub_direct.model = Some("openai/gpt-5.4#medium".into());
+
+    // Subagent 2 has `task.model == None` and falls back to its child session's model.
+    let mut sub_fallback = fixture::task(
+        "task_review",
+        "ses_1",
+        "ses_review",
+        "review patch",
+        TaskStatus::Running,
+        12_000.0,
+        12_000.0,
+    );
+    sub_fallback.slug = Some("reviewer".into());
+    sub_fallback.model = None;
+    let mut review_session = fixture::session("ses_review", Some("ses_1"), 12_000.0);
+    review_session.model = Some(ModelRef {
+        provider_id: "google".into(),
+        id: "gemini-2.5-pro".into(),
+        variant: Some("low".into()),
+    });
+    update(&mut state, Msg::SessionLoaded(Box::new(review_session)));
+
+    // Background shell row must never display a model badge even if `task.model` is populated.
+    let mut bg_shell = fixture::task(
+        "task_bg",
+        "ses_1",
+        "",
+        "cargo watch -x test",
+        TaskStatus::Running,
+        13_000.0,
+        13_000.0,
+    );
+    bg_shell.session_id = None;
+    bg_shell.kind = Some("shell".into());
+    bg_shell.model = Some("anthropic/should-not-show".into());
+
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![sub_direct, sub_fallback, bg_shell],
+        },
+    );
+
+    let panel = agents::panel(&state);
+    assert_eq!(panel.agents.len(), 4);
+    assert_eq!(
+        panel.agents[0].model.as_deref(),
+        Some("anthropic/claude-opus-4-6#high")
+    );
+    assert_eq!(
+        panel.agents[1].model.as_deref(),
+        Some("openai/gpt-5.4#medium")
+    );
+    assert_eq!(
+        panel.agents[2].model.as_deref(),
+        Some("google/gemini-2.5-pro#low")
+    );
+    assert_eq!(panel.agents[3].kind, agents::RowKind::Shell);
+    assert_eq!(panel.agents[3].model, None);
+
+    // 2. Normal width (100 cols) across all 4 ColorTiers and both GlyphTiers.
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            let lines = agents::panel_lines(&panel, None, None, now, 100, theme);
+            for line in &lines {
+                assert!(
+                    layout::measure(&line.to_string()) <= 100,
+                    "overflow at 100 cols ({color:?}/{glyph:?}): {:?}",
+                    line.to_string()
+                );
+            }
+
+            let main_line = &lines[0];
+            let main_text = main_line.to_string();
+            assert!(
+                main_text.contains("claude-opus-4-6#high"),
+                "main row missing short model ({color:?}/{glyph:?}): {main_text:?}"
+            );
+            assert!(
+                !main_text.contains("anthropic/"),
+                "main row leaked provider prefix ({color:?}/{glyph:?}): {main_text:?}"
+            );
+            assert!(
+                main_line
+                    .spans
+                    .iter()
+                    .any(|s| s.content == "claude-opus-4-6#high"
+                        && s.style == theme.style(TextRole::Faint)),
+                "main model span should use Faint role ({color:?}/{glyph:?}): {:?}",
+                main_line.spans
+            );
+
+            let coder_line = &lines[1];
+            let coder_text = coder_line.to_string();
+            assert!(
+                coder_text.contains("gpt-5.4#medium"),
+                "coder row missing short model ({color:?}/{glyph:?}): {coder_text:?}"
+            );
+            assert!(
+                !coder_text.contains("openai/"),
+                "coder row leaked provider prefix ({color:?}/{glyph:?}): {coder_text:?}"
+            );
+            assert!(
+                coder_line
+                    .spans
+                    .iter()
+                    .any(|s| s.content == "gpt-5.4#medium"
+                        && s.style == theme.style(TextRole::Faint)),
+                "coder model span should use Faint role ({color:?}/{glyph:?}): {:?}",
+                coder_line.spans
+            );
+
+            let review_line = &lines[2];
+            let review_text = review_line.to_string();
+            assert!(
+                review_text.contains("gemini-2.5-pro#low"),
+                "reviewer row missing fallback model ({color:?}/{glyph:?}): {review_text:?}"
+            );
+            assert!(
+                !review_text.contains("google/"),
+                "reviewer row leaked provider prefix ({color:?}/{glyph:?}): {review_text:?}"
+            );
+
+            let shell_text = lines[3].to_string();
+            assert!(
+                shell_text.contains("cargo watch -x test"),
+                "shell row missing command ({color:?}/{glyph:?}): {shell_text:?}"
+            );
+            assert!(
+                !shell_text.contains("should-not-show"),
+                "shell row must never render a model badge ({color:?}/{glyph:?}): {shell_text:?}"
+            );
+        }
+    }
+
+    // 3. Live model switch via `task.updated` immediately updates the panel and rendered row.
+    update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
+            "evt_model_switch",
+            "task.updated",
+            15_000.0,
+            serde_json::json!({
+                "task": {
+                    "id": "task_coder",
+                    "title": "implement parser",
+                    "parentID": "ses_1",
+                    "sessionID": "ses_coder",
+                    "status": "running",
+                    "agent": "explore",
+                    "slug": "coder",
+                    "model": "anthropic/claude-sonnet-4-5#high",
+                    "background": true,
+                    "time": { "created": 11_000.0, "updated": 15_000.0, "started": 11_000.0 }
+                }
+            }),
+        ))),
+    );
+    let updated_panel = agents::panel(&state);
+    assert_eq!(
+        updated_panel.agents[1].model.as_deref(),
+        Some("anthropic/claude-sonnet-4-5#high")
+    );
+    let updated_lines = agents::panel_lines(
+        &updated_panel,
+        None,
+        None,
+        now,
+        100,
+        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks),
+    );
+    let updated_coder = updated_lines[1].to_string();
+    assert!(
+        updated_coder.contains("claude-sonnet-4-5#high"),
+        "updated coder row missing new model: {updated_coder:?}"
+    );
+    assert!(
+        !updated_coder.contains("gpt-5.4#medium"),
+        "updated coder row still showed old model: {updated_coder:?}"
+    );
+
+    // 4. Narrow widths (< 56 cols) omit the model badge cleanly without truncating names or clipping.
+    for width in [39u16, 48u16, 55u16] {
+        for color in [
+            ColorTier::TrueColor,
+            ColorTier::Ansi256,
+            ColorTier::Ansi16,
+            ColorTier::Mono,
+        ] {
+            for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+                let theme = Theme::new(color, glyph);
+                let lines = agents::panel_lines(&updated_panel, None, None, now, width, theme);
+                for line in &lines {
+                    let rendered = line.to_string();
+                    assert!(
+                        layout::measure(&rendered) <= usize::from(width),
+                        "overflow at width {width} ({color:?}/{glyph:?}): {rendered:?}"
+                    );
+                }
+                let main_text = lines[0].to_string();
+                let coder_text = lines[1].to_string();
+                let review_text = lines[2].to_string();
+                assert!(
+                    main_text.contains("main") && !main_text.contains("claude-opus"),
+                    "w={width} main row should keep name and omit model: {main_text:?}"
+                );
+                assert!(
+                    coder_text.contains("coder") && !coder_text.contains("claude-sonnet"),
+                    "w={width} coder row should keep name and omit model: {coder_text:?}"
+                );
+                assert!(
+                    review_text.contains("reviewer") && !review_text.contains("gemini"),
+                    "w={width} reviewer row should keep name and omit model: {review_text:?}"
+                );
+            }
+        }
+    }
+
+    // At width 56 the model badge reappears and rows still fit within bounds.
+    let at_56 = agents::panel_lines(
+        &updated_panel,
+        None,
+        None,
+        now,
+        56,
+        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks),
+    );
+    for line in &at_56 {
+        assert!(
+            layout::measure(&line.to_string()) <= 56,
+            "overflow at width 56: {:?}",
+            line.to_string()
+        );
+    }
+    assert!(
+        at_56[0].to_string().contains("claude-opus-4-6#high")
+            || at_56[0].to_string().contains("claude-opus"),
+        "width 56 should render model badge: {:?}",
+        at_56[0].to_string()
+    );
+
+    // 5. Even a manually constructed Shell row with `model: Some(...)` never renders a model badge,
+    //    and control characters / newlines / tabs in model strings are sanitised onto one line.
+    let manual = agents::AgentPanel {
+        agents: vec![
+            agents::AgentRow {
+                kind: agents::RowKind::Shell,
+                name: "$".into(),
+                resumed: false,
+                title: "tail -f app.log".into(),
+                model: Some("anthropic/secret-shell-model".into()),
+                status: TaskStatus::Running,
+                started: Some(10_000.0),
+                completed: None,
+                input: None,
+                output: None,
+                activity: None,
+                retry: None,
+                last_progress: None,
+                session_id: None,
+                task_id: Some("tsk_shell".into()),
+                log: None,
+                branch: String::new(),
+                current: false,
+            },
+            agents::AgentRow {
+                kind: agents::RowKind::Agent,
+                name: "worker".into(),
+                resumed: false,
+                title: String::new(),
+                model: Some("\x1b[31manthropic/claude\nsonnet\t4-5#high\x1b[0m".into()),
+                status: TaskStatus::Running,
+                started: Some(10_000.0),
+                completed: None,
+                input: Some(100),
+                output: Some(50),
+                activity: None,
+                retry: None,
+                last_progress: None,
+                session_id: Some("ses_w".into()),
+                task_id: Some("tsk_w".into()),
+                log: None,
+                branch: String::new(),
+                current: false,
+            },
+        ],
+    };
+    let manual_lines = agents::panel_lines(
+        &manual,
+        None,
+        None,
+        now,
+        100,
+        Theme::new(ColorTier::Mono, GlyphTier::Ascii),
+    );
+    assert!(
+        !manual_lines[0].to_string().contains("secret-shell-model"),
+        "shell row rendered model badge: {:?}",
+        manual_lines[0].to_string()
+    );
+    let sanitised_text = manual_lines[1].to_string();
+    assert!(
+        sanitised_text.contains("claude sonnet 4-5#high"),
+        "model string not sanitised onto one line: {sanitised_text:?}"
+    );
+    assert!(
+        !sanitised_text.contains('\x1b')
+            && !sanitised_text.contains('\n')
+            && !sanitised_text.contains('\t'),
+        "sanitised model leaked control chars: {sanitised_text:?}"
+    );
+}
