@@ -35,6 +35,290 @@ fn record_step_usage(
 
 pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
+        "session.step.started"
+        | "session.step.streamed"
+        | "session.step.ended"
+        | "session.step.failed" => reduce_step_event(state, event),
+        "session.text.started"
+        | "session.text.delta"
+        | "session.text.ended"
+        | "session.reasoning.started"
+        | "session.reasoning.delta"
+        | "session.reasoning.ended"
+        | "session.tool.input.started"
+        | "session.tool.input.ended"
+        | "session.tool.called"
+        | "session.tool.progress"
+        | "session.tool.success"
+        | "session.tool.failed" => {
+            reduce_part_event(state, event);
+            Vec::new()
+        }
+        "permission.asked" | "permission.replied" | "form.created" | "form.replied"
+        | "form.cancelled" | "task.updated" => reduce_request_or_task_event(state, event),
+        _ => reduce_session_or_inbox_event(state, event),
+    }
+}
+
+fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
+    match event.event_type.as_str() {
+        "session.step.started" => match decode::<StepStarted>(state, event) {
+            Some(data) => step_started(state, event, &data),
+            None => Vec::new(),
+        },
+        "session.step.streamed" => {
+            if let Some(data) = decode::<StepStreamed>(state, event) {
+                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        assistant.streamed = Some(event.created);
+                    },
+                );
+            }
+            Vec::new()
+        }
+        "session.step.ended" => {
+            if let Some(data) = decode::<StepEnded>(state, event) {
+                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
+                if let Some(tokens) = &data.tokens {
+                    state
+                        .sessions
+                        .add_usage(&data.session_id, data.cost, tokens);
+                }
+                record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        assistant.completed = Some(event.created);
+                        assistant.finish = Some(data.finish);
+                        assistant.cost = Some(data.cost);
+                        assistant.tokens = data.tokens;
+                    },
+                );
+            }
+            Vec::new()
+        }
+        "session.step.failed" => {
+            if let Some(data) = decode::<StepFailed>(state, event) {
+                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
+                record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        assistant.completed = Some(event.created);
+                        assistant.finish = Some(data.finish.unwrap_or(FinishReason::Error));
+                        assistant.settle_open_tools(event.created, &data.error);
+                        assistant.error = Some(data.error);
+                        assistant.retry = None;
+                        assistant.cost = data.cost;
+                        assistant.tokens = data.tokens;
+                    },
+                );
+            }
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn reduce_part_event(state: &mut AppState, event: &Event) {
+    match event.event_type.as_str() {
+        "session.text.started" => {
+            if let Some(data) = decode::<TextStarted>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        assistant.ensure_text(data.ordinal);
+                    },
+                );
+            }
+        }
+        "session.text.delta" => {
+            if let Some(data) = decode::<TextDelta>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        if let Some(text) = assistant.text_mut(Some(data.ordinal)) {
+                            text.text.push_str(&data.delta);
+                        }
+                    },
+                );
+            }
+        }
+        "session.text.ended" => {
+            if let Some(data) = decode::<TextEnded>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        if let Some(text) = assistant.ensure_text(data.ordinal) {
+                            text.text = data.text;
+                        }
+                    },
+                );
+            }
+        }
+        "session.reasoning.started" => {
+            if let Some(data) = decode::<ReasoningStarted>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        assistant.ensure_reasoning(data.ordinal, event.created);
+                    },
+                );
+            }
+        }
+        "session.reasoning.delta" => {
+            if let Some(data) = decode::<ReasoningDelta>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        if let Some(reasoning) = assistant.reasoning_mut(Some(data.ordinal)) {
+                            reasoning.text.push_str(&data.delta);
+                        }
+                    },
+                );
+            }
+        }
+        "session.reasoning.ended" => {
+            if let Some(data) = decode::<ReasoningEnded>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        let reasoning = if data.text.is_empty() {
+                            assistant.reasoning_mut(Some(data.ordinal))
+                        } else {
+                            assistant.ensure_reasoning(data.ordinal, event.created)
+                        };
+                        if let Some(reasoning) = reasoning {
+                            reasoning.text = data.text;
+                            reasoning.completed = Some(event.created);
+                        }
+                    },
+                );
+            }
+        }
+        "session.tool.input.started" => {
+            if let Some(data) = decode::<ToolStarted>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        assistant.ensure_tool(&data.id, &data.name, event.created);
+                    },
+                );
+            }
+        }
+        "session.tool.input.ended" => {
+            if let Some(data) = decode::<ToolText>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        if let Some(tool) = assistant.tool_mut(&data.id)
+                            && tool.status == ToolStatus::Streaming
+                        {
+                            tool.input = ToolInput::Streaming(data.text);
+                        }
+                    },
+                );
+            }
+        }
+        "session.tool.called" => {
+            if let Some(data) = decode::<ToolCalled>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        if let Some(tool) = assistant.tool_mut(&data.id)
+                            && tool.status != ToolStatus::Error
+                        {
+                            tool.input = ToolInput::Ready(data.input);
+                            tool.status = ToolStatus::Running;
+                            tool.executed = data.executed;
+                            tool.started = Some(event.created);
+                            tool.metadata = None;
+                        }
+                    },
+                );
+            }
+        }
+        "session.tool.progress" => {
+            if let Some(data) = decode::<ToolProgress>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        if let Some(tool) = assistant.tool_mut(&data.id)
+                            && tool.status == ToolStatus::Running
+                        {
+                            tool.metadata = Some(data.metadata);
+                        }
+                    },
+                );
+            }
+        }
+        "session.tool.success" => {
+            if let Some(data) = decode::<ToolResult>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        if let Some(tool) = assistant.tool_mut(&data.id) {
+                            if tool.status != ToolStatus::Running {
+                                return;
+                            }
+                            tool.status = ToolStatus::Completed;
+                            tool.content = data.content;
+                            tool.metadata = data.metadata;
+                            tool.executed = data.executed || tool.executed;
+                            tool.error = None;
+                            tool.completed = Some(event.created);
+                        }
+                    },
+                );
+            }
+        }
+        "session.tool.failed" => {
+            if let Some(data) = decode::<ToolResult>(state, event) {
+                state.transcript.edit_assistant(
+                    &data.session_id,
+                    &data.assistant_message_id,
+                    |assistant| {
+                        if let Some(tool) = assistant.tool_mut(&data.id) {
+                            if !matches!(tool.status, ToolStatus::Streaming | ToolStatus::Running) {
+                                return;
+                            }
+                            if matches!(tool.input, ToolInput::Streaming(_)) {
+                                tool.input =
+                                    ToolInput::Ready(Value::Object(serde_json::Map::new()));
+                            }
+                            tool.status = ToolStatus::Error;
+                            tool.error = data.error.clone();
+                            tool.content = data.content;
+                            tool.metadata = data.metadata;
+                            tool.executed = data.executed || tool.executed;
+                            tool.completed = Some(event.created);
+                        }
+                    },
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
+    match event.event_type.as_str() {
         "session.activity" => {
             if let Some(data) = decode::<ActivityNote>(state, event)
                 && event.durable.is_none()
@@ -72,280 +356,8 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             _ => Vec::new(),
         },
-        "session.step.started" => match decode::<StepStarted>(state, event) {
-            Some(data) => step_started(state, event, &data),
-            None => Vec::new(),
-        },
-        "session.step.streamed" => match decode::<StepStreamed>(state, event) {
-            Some(data) => {
-                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        assistant.streamed = Some(event.created);
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.step.ended" => match decode::<StepEnded>(state, event) {
-            Some(data) => {
-                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
-                if let Some(tokens) = &data.tokens {
-                    state
-                        .sessions
-                        .add_usage(&data.session_id, data.cost, tokens);
-                }
-                record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        assistant.completed = Some(event.created);
-                        assistant.finish = Some(data.finish);
-                        assistant.cost = Some(data.cost);
-                        assistant.tokens = data.tokens;
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.step.failed" => match decode::<StepFailed>(state, event) {
-            Some(data) => {
-                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
-                record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        assistant.completed = Some(event.created);
-                        assistant.finish = Some(data.finish.unwrap_or(FinishReason::Error));
-                        assistant.settle_open_tools(event.created, &data.error);
-                        assistant.error = Some(data.error);
-                        assistant.retry = None;
-                        assistant.cost = data.cost;
-                        assistant.tokens = data.tokens;
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.text.started" => match decode::<TextStarted>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        assistant.ensure_text(data.ordinal);
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.text.delta" => match decode::<TextDelta>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(text) = assistant.text_mut(Some(data.ordinal)) {
-                            text.text.push_str(&data.delta);
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.text.ended" => match decode::<TextEnded>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(text) = assistant.ensure_text(data.ordinal) {
-                            text.text = data.text;
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.reasoning.started" => match decode::<ReasoningStarted>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        assistant.ensure_reasoning(data.ordinal, event.created);
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.reasoning.delta" => match decode::<ReasoningDelta>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(reasoning) = assistant.reasoning_mut(Some(data.ordinal)) {
-                            reasoning.text.push_str(&data.delta);
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.reasoning.ended" => match decode::<ReasoningEnded>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        let reasoning = if data.text.is_empty() {
-                            assistant.reasoning_mut(Some(data.ordinal))
-                        } else {
-                            assistant.ensure_reasoning(data.ordinal, event.created)
-                        };
-                        if let Some(reasoning) = reasoning {
-                            reasoning.text = data.text;
-                            reasoning.completed = Some(event.created);
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.tool.input.started" => match decode::<ToolStarted>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        assistant.ensure_tool(&data.id, &data.name, event.created);
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.tool.input.ended" => match decode::<ToolText>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(tool) = assistant.tool_mut(&data.id)
-                            && tool.status == ToolStatus::Streaming
-                        {
-                            tool.input = ToolInput::Streaming(data.text);
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.tool.called" => match decode::<ToolCalled>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(tool) = assistant.tool_mut(&data.id)
-                            && tool.status != ToolStatus::Error
-                        {
-                            tool.input = ToolInput::Ready(data.input);
-                            tool.status = ToolStatus::Running;
-                            tool.executed = data.executed;
-                            tool.started = Some(event.created);
-                            tool.metadata = None;
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.tool.progress" => match decode::<ToolProgress>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(tool) = assistant.tool_mut(&data.id)
-                            && tool.status == ToolStatus::Running
-                        {
-                            tool.metadata = Some(data.metadata);
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.tool.success" => match decode::<ToolResult>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(tool) = assistant.tool_mut(&data.id) {
-                            if tool.status != ToolStatus::Running {
-                                return;
-                            }
-                            tool.status = ToolStatus::Completed;
-                            tool.content = data.content;
-                            tool.metadata = data.metadata;
-                            tool.executed = data.executed || tool.executed;
-                            tool.error = None;
-                            tool.completed = Some(event.created);
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.tool.failed" => match decode::<ToolResult>(state, event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(tool) = assistant.tool_mut(&data.id) {
-                            if !matches!(tool.status, ToolStatus::Streaming | ToolStatus::Running) {
-                                return;
-                            }
-                            if matches!(tool.input, ToolInput::Streaming(_)) {
-                                tool.input =
-                                    ToolInput::Ready(Value::Object(serde_json::Map::new()));
-                            }
-                            tool.status = ToolStatus::Error;
-                            tool.error = data.error.clone();
-                            tool.content = data.content;
-                            tool.metadata = data.metadata;
-                            tool.executed = data.executed || tool.executed;
-                            tool.completed = Some(event.created);
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
-        "session.status" => match decode::<SessionStatusRef>(state, event) {
-            Some(data) => {
+        "session.status" => {
+            if let Some(data) = decode::<SessionStatusRef>(state, event) {
                 if let Some(mid) = data.status.message_id.as_deref() {
                     state
                         .transcript
@@ -377,93 +389,37 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         SessionStatus::Idle
                     },
                 );
-                Vec::new()
             }
-            None => Vec::new(),
-        },
+            Vec::new()
+        }
         "session.input.updated" => match decode::<plasma_protocol::InputReceipt>(state, event) {
             Some(receipt) => apply_receipt(state, receipt),
             None => Vec::new(),
         },
-        "session.inbox.enqueued" => match decode::<InboxEnqueued>(state, event) {
-            Some(data) => {
-                let text = data.item.payload.get("text").and_then(Value::as_str);
-                if let (Some(text), "user" | "synthetic") = (text, data.item.kind.as_str()) {
-                    state.queued.insert(
-                        data.inbox_id.clone(),
-                        crate::app::QueuedItem {
-                            created: event.created,
-                            files: data
-                                .item
-                                .payload
-                                .get("files")
-                                .and_then(Value::as_array)
-                                .into_iter()
-                                .flatten()
-                                .map(|file| {
-                                    format!(
-                                        "{} ({})",
-                                        file.get("name")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("attachment"),
-                                        file.get("mime")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("unknown type")
-                                    )
-                                })
-                                .collect(),
-                            session_id: data.session_id,
-                            synthetic: data.item.kind == "synthetic",
-                            text: text.to_string(),
-                            description: data
-                                .item
-                                .payload
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .map(str::to_string),
-                            source: data
-                                .item
-                                .payload
-                                .get("metadata")
-                                .and_then(|metadata| metadata.get("source"))
-                                .and_then(Value::as_str)
-                                .map(str::to_string),
-                            status: data
-                                .item
-                                .payload
-                                .get("metadata")
-                                .and_then(crate::transcript::task_status),
-                        },
-                    );
-                }
-                if let Some(receipt) = state.input_receipts.get(&data.inbox_id).cloned() {
-                    apply_receipt(state, receipt);
-                }
-                Vec::new()
+        "session.inbox.enqueued" => {
+            if let Some(data) = decode::<InboxEnqueued>(state, event) {
+                inbox_enqueued(state, event.created, data);
             }
-            None => Vec::new(),
-        },
-        "session.inbox.cancelled" => match decode::<InboxRef>(state, event) {
-            Some(data) => {
-                if state
+            Vec::new()
+        }
+        "session.inbox.cancelled" => {
+            if let Some(data) = decode::<InboxRef>(state, event)
+                && state
                     .queued
                     .get(&data.inbox_id)
-                    .is_some_and(|item| !item.synthetic)
-                    || state
-                        .composer
-                        .pending()
-                        .any(|entry| entry.prompt_id == data.inbox_id)
-                {
-                    return Vec::new();
-                }
+                    .is_none_or(|item| item.synthetic)
+                && !state
+                    .composer
+                    .pending()
+                    .any(|entry| entry.prompt_id == data.inbox_id)
+            {
                 state.queued.remove(&data.inbox_id);
                 state
                     .transcript
                     .forget_admitted(&data.session_id, &data.inbox_id);
-                Vec::new()
             }
-            None => Vec::new(),
-        },
+            Vec::new()
+        }
         "session.inbox.delivered" => match decode::<InboxRef>(state, event) {
             Some(data) => inbox_delivered(state, event.created, &data),
             None => Vec::new(),
@@ -504,75 +460,136 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             Vec::new()
         }
-        "session.updated" => match decode::<SessionMetadata>(state, event) {
-            Some(data) => {
+        "session.updated" => {
+            if let Some(data) = decode::<SessionMetadata>(state, event) {
                 state
                     .sessions
                     .update_metadata(&data.session_id, data.metadata, event.created);
-                Vec::new()
             }
-            None => Vec::new(),
-        },
-        "session.idle" => match decode::<SessionRef>(state, event) {
-            Some(data) => {
+            Vec::new()
+        }
+        "session.idle" => {
+            if let Some(data) = decode::<SessionRef>(state, event) {
                 clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Idle);
-                Vec::new()
             }
-            None => Vec::new(),
-        },
-        "session.execution.started" => match decode::<SessionRef>(state, event) {
-            Some(data) => {
+            Vec::new()
+        }
+        "session.execution.started" => {
+            if let Some(data) = decode::<SessionRef>(state, event) {
                 clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Running);
-                Vec::new()
             }
-            None => Vec::new(),
-        },
+            Vec::new()
+        }
         "session.execution.succeeded"
         | "session.execution.failed"
-        | "session.execution.interrupted" => match decode::<TurnEnded>(state, event) {
-            Some(data) => {
-                clear_retry_notice(state, &data.session_id, None);
-                live_status(state, &data.session_id, SessionStatus::Idle);
-                state.transcript.clear_active_retry(&data.session_id);
-                let err_text = data
-                    .error
-                    .as_ref()
-                    .map(|err| err.as_str().map_or_else(|| err.to_string(), str::to_owned));
-                if event.event_type != "session.execution.succeeded" {
-                    let message = err_text.clone().unwrap_or_else(|| {
-                        if event.event_type == "session.execution.interrupted" {
-                            "cancelled".to_string()
-                        } else {
-                            "turn failed".to_string()
-                        }
-                    });
-                    let kind = if event.event_type == "session.execution.interrupted" {
-                        "cancelled"
-                    } else {
-                        "execution_error"
-                    };
-                    let err = StructuredError {
-                        kind: kind.to_string(),
-                        message,
-                        status: None,
-                    };
-                    state
-                        .transcript
-                        .settle_open_tools(&data.session_id, event.created, &err);
-                }
-                if let Some(err) = err_text {
-                    state.transcript.append_notice(
-                        &data.session_id,
-                        event.created,
-                        &format!("turn failed: {err}"),
-                    );
-                }
-                Vec::new()
+        | "session.execution.interrupted" => {
+            if let Some(data) = decode::<TurnEnded>(state, event) {
+                turn_ended(state, event, data);
             }
-            None => Vec::new(),
-        },
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn inbox_enqueued(state: &mut AppState, created: f64, data: InboxEnqueued) {
+    let text = data.item.payload.get("text").and_then(Value::as_str);
+    if let (Some(text), "user" | "synthetic") = (text, data.item.kind.as_str()) {
+        state.queued.insert(
+            data.inbox_id.clone(),
+            crate::app::QueuedItem {
+                created,
+                files: data
+                    .item
+                    .payload
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|file| {
+                        format!(
+                            "{} ({})",
+                            file.get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("attachment"),
+                            file.get("mime")
+                                .and_then(Value::as_str)
+                                .unwrap_or("unknown type")
+                        )
+                    })
+                    .collect(),
+                session_id: data.session_id,
+                synthetic: data.item.kind == "synthetic",
+                text: text.to_string(),
+                description: data
+                    .item
+                    .payload
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                source: data
+                    .item
+                    .payload
+                    .get("metadata")
+                    .and_then(|metadata| metadata.get("source"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                status: data
+                    .item
+                    .payload
+                    .get("metadata")
+                    .and_then(crate::transcript::task_status),
+            },
+        );
+    }
+    if let Some(receipt) = state.input_receipts.get(&data.inbox_id).cloned() {
+        apply_receipt(state, receipt);
+    }
+}
+
+fn turn_ended(state: &mut AppState, event: &Event, data: TurnEnded) {
+    clear_retry_notice(state, &data.session_id, None);
+    live_status(state, &data.session_id, SessionStatus::Idle);
+    state.transcript.clear_active_retry(&data.session_id);
+    let err_text = data
+        .error
+        .as_ref()
+        .map(|err| err.as_str().map_or_else(|| err.to_string(), str::to_owned));
+    if event.event_type != "session.execution.succeeded" {
+        let message = err_text.clone().unwrap_or_else(|| {
+            if event.event_type == "session.execution.interrupted" {
+                "cancelled".to_string()
+            } else {
+                "turn failed".to_string()
+            }
+        });
+        let kind = if event.event_type == "session.execution.interrupted" {
+            "cancelled"
+        } else {
+            "execution_error"
+        };
+        let err = StructuredError {
+            kind: kind.to_string(),
+            message,
+            status: None,
+        };
+        state
+            .transcript
+            .settle_open_tools(&data.session_id, event.created, &err);
+    }
+    if let Some(err) = err_text {
+        state.transcript.append_notice(
+            &data.session_id,
+            event.created,
+            &format!("turn failed: {err}"),
+        );
+    }
+}
+
+fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
+    match event.event_type.as_str() {
         "permission.asked" => match decode::<PermissionRequest>(state, event) {
             Some(request) => {
                 let effects = learn_parent(state, &request.session_id);
@@ -581,13 +598,12 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "permission.replied" => match decode::<PermissionReplied>(state, event) {
-            Some(data) => {
+        "permission.replied" => {
+            if let Some(data) = decode::<PermissionReplied>(state, event) {
                 state.requests.resolve_permission(&data.request_id);
-                Vec::new()
             }
-            None => Vec::new(),
-        },
+            Vec::new()
+        }
         "form.created" => match decode::<FormCreated>(state, event) {
             Some(data) => {
                 let effects = learn_parent(state, &data.form.session_id);
@@ -596,13 +612,12 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "form.replied" | "form.cancelled" => match decode::<FormRef>(state, event) {
-            Some(data) => {
+        "form.replied" | "form.cancelled" => {
+            if let Some(data) = decode::<FormRef>(state, event) {
                 state.requests.resolve_form(&data.id);
-                Vec::new()
             }
-            None => Vec::new(),
-        },
+            Vec::new()
+        }
         "task.updated" => match decode::<TaskUpdated>(state, event) {
             Some(data) => {
                 if data.task.kind.as_deref() == Some("resumed")

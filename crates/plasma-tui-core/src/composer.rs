@@ -730,48 +730,6 @@ impl Snapshot {
     pub fn is_empty(&self) -> bool {
         self.editor.is_empty()
     }
-
-    pub fn contains_connection_credentials(&self) -> bool {
-        if self.editor.mode != Mode::Prompt {
-            return false;
-        }
-        // Only the command word is needed; don't expand an entire folded paste.
-        let text = &self.editor.text;
-        let offsets: Vec<_> = text
-            .char_indices()
-            .map(|(offset, _)| offset)
-            .chain(std::iter::once(text.len()))
-            .collect();
-        let mut start = 0;
-        let mut segments = Vec::new();
-        for (from, to, id) in placeholders(text) {
-            if let Some(paste) = self.pastes.get(&id) {
-                segments.extend([&text[start..offsets[from]], paste.as_str()]);
-                start = offsets[to];
-            }
-        }
-        segments.push(&text[start..]);
-        let mut chars = segments.into_iter().flat_map(str::chars);
-        let mut token = chars.by_ref().skip_while(|c| c.is_whitespace());
-        if token.next() != Some('/') {
-            return false;
-        }
-        let name: String = token.take_while(|c| !c.is_whitespace()).take(8).collect();
-        matches!(name.as_str(), "connect" | "login") && chars.any(|c| !c.is_whitespace())
-    }
-
-    pub fn valid_editor(&self) -> bool {
-        let len = self.editor.text.chars().count();
-        self.editor.cursor <= len
-            && self.editor.anchor.is_none_or(|anchor| anchor <= len)
-            && !self.editor.text.chars().any(is_control)
-            && self.pastes.iter().all(|(&id, text)| {
-                id < i64::MAX as u64
-                    && text.chars().count() <= PASTE_LIMIT
-                    && !text.chars().any(is_control)
-                    && self.editor.text.contains(&placeholder(id, text))
-            })
-    }
 }
 
 impl Composer {
@@ -1081,20 +1039,10 @@ impl Composer {
         self.outbox.admit(client_id)
     }
 
-    /// A saved request uses explicit recovery rather than making a second draft.
-    pub fn set_draft_saved(&mut self, client_id: &str, saved: bool) {
-        if let Some(entry) = self.pending_mut(client_id) {
-            entry.saved_draft = saved;
-        }
-    }
-
     /// Roll back one admission. The draft is restored only when nothing new was
     /// typed after submission.
     pub fn reject(&mut self, client_id: &str) -> Option<crate::prompt::OutboxEntry> {
         let entry = self.outbox.reject(client_id)?;
-        if entry.saved_draft {
-            return Some(entry);
-        }
         if self.session.as_deref() == Some(&entry.session_id) {
             if self.snapshot().is_empty() {
                 self.revision += 1;

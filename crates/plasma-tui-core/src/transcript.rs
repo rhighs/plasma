@@ -1216,43 +1216,6 @@ impl Transcript {
             .and_then(|session| session.cursor.as_deref())
     }
 
-    /// Drop one message and every server message after it, keeping client
-    /// notices. `/undo` uses it so a staged revert disappears from the view.
-    pub fn truncate_from(&mut self, session_id: &str, message_id: &str) {
-        let Some(session) = self.sessions.get_mut(session_id) else {
-            return;
-        };
-        let Some(index) = session
-            .messages
-            .iter()
-            .position(|message| message.id == message_id)
-        else {
-            return;
-        };
-        let tail = session.messages.split_off(index);
-        for message in &tail {
-            session.admitted.remove(&message.id);
-            session.hidden.remove(&message.id);
-        }
-        session.messages.extend(
-            tail.into_iter()
-                .filter(|message| matches!(message.kind, MessageKind::Notice { .. })),
-        );
-        session.invalidate_cache();
-    }
-
-    pub fn remove_notices(&mut self, text: &str) {
-        for session in self.sessions.values_mut() {
-            let before = session.messages.len();
-            session.messages.retain(
-                |message| !matches!(&message.kind, MessageKind::Notice { text: found } if found == text),
-            );
-            if session.messages.len() != before {
-                session.invalidate_cache();
-            }
-        }
-    }
-
     pub fn remove(&mut self, session_id: &str, message_id: &str) -> Option<TranscriptMessage> {
         let session = self.sessions.get_mut(session_id)?;
         let unhid = session.hidden.remove(message_id);

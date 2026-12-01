@@ -185,18 +185,6 @@ pub enum Msg {
     },
     /// Interrupt the active session's turn.
     Interrupt,
-    /// Switch the active session's model.
-    ModelSelected {
-        provider_id: String,
-        model_id: String,
-        variant: Option<String>,
-    },
-    /// A slash command reached the server.
-    CommandSubmitted {
-        session_id: String,
-        name: String,
-        text: String,
-    },
     /// An effect completed without changing state.
     ActionCompleted,
     /// An effect failed; the reason is appended beside the transcript, of
@@ -209,14 +197,6 @@ pub enum Msg {
     /// Switch the transcript to another session.
     SelectSession {
         session_id: String,
-    },
-    /// Remove one answered permission from the request queue.
-    ResolvePermission {
-        request_id: String,
-    },
-    /// Remove one answered or cancelled form from the request queue.
-    ResolveForm {
-        form_id: String,
     },
     ToggleReasoning,
     PushOverlay {

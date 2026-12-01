@@ -824,13 +824,11 @@ impl Kernel {
         Ok((system, tools))
     }
 
-    async fn steps(
+    async fn prepare_turn_prefix(
         &self,
         sid: &str,
         turn_id: &str,
-        cancel: &CancellationToken,
-        out: &mut Outcome,
-    ) -> Result<&'static str> {
+    ) -> Result<(String, Vec<Tool>, PathBuf)> {
         let s0 = self.session(sid)?;
         self.inner.mcp.ensure_started();
         self.inner.mcp.settled(MCP_WAIT).await;
@@ -847,6 +845,297 @@ impl Kernel {
         let (system, tools) = self.prefix(&s0)?;
         let shown =
             std::fs::canonicalize(&s0.directory).unwrap_or_else(|_| PathBuf::from(&s0.directory));
+        Ok((system, tools, shown))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn stream_step_with_retry(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        step: u32,
+        mid: &str,
+        m: &Resolved,
+        req: &ModelRequest,
+        cancel: &CancellationToken,
+    ) -> Result<(Acc, End)> {
+        let mut tries = 0;
+        let mut spent: Option<Usage> = None;
+        let (mut acc, end) = loop {
+            self.append(vec![ev(
+                sid,
+                "step.provider.started",
+                json!({"message_id": mid}),
+            )])
+            .await?;
+            let attempt_started = Instant::now();
+            let (acc, end) = self.call(sid, mid, m, req, cancel).await;
+            let elapsed_ms = attempt_started.elapsed().as_millis();
+            self.append(vec![ev(
+                sid,
+                "step.provider.finished",
+                json!({"message_id": mid}),
+            )])
+            .await?;
+            let outcome = match &end {
+                End::Done(_) => "completed",
+                End::Failed(_) => "failed",
+                End::Cancelled => "cancelled",
+            };
+            log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "provider.attempt.finish", "turn_id": turn_id, "step": step, "outcome": outcome, "elapsed_ms": elapsed_ms}));
+            let End::Failed(e) = &end else {
+                break (acc, end);
+            };
+            let Some(wait) = crate::step::retry_wait(e, tries) else {
+                break (acc, end);
+            };
+            tries += 1;
+            if let Some(u) = acc.usage {
+                spent = Some(add_usage(spent, u));
+            }
+            log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
+            let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+            self.append(vec![ev(
+                sid,
+                kind::STEP_RETRYING,
+                json!({
+                    "model_call_id": mid,
+                    "attempt": tries,
+                    "of": RETRIES,
+                    "wait_ms": wait_ms,
+                    "next_at": crate::now().saturating_add(wait_ms),
+                    "error": FailureCause::from(e).message,
+                }),
+            )])
+            .await?;
+            let wake = Arc::new(tokio::sync::Notify::new());
+            if let Some(r) = self.runs().get_mut(sid) {
+                r.wake = Some(Arc::clone(&wake));
+            }
+            let cancelled = tokio::select! {
+                () = cancel.cancelled() => true,
+                () = tokio::time::sleep(wait) => false,
+                () = wake.notified() => false,
+            };
+            if let Some(r) = self.runs().get_mut(sid) {
+                r.wake = None;
+            }
+            if cancelled {
+                break (acc, End::Cancelled);
+            }
+        };
+        if let Some(p) = spent {
+            acc.usage = Some(add_usage(Some(p), acc.usage.unwrap_or_default()));
+        }
+        Ok((acc, end))
+    }
+
+    async fn record_step_parts(
+        &self,
+        sid: &str,
+        mid: &str,
+        acc: &Acc,
+        calls: &[(&Call, Value)],
+        end: &End,
+    ) -> Result<()> {
+        let mut ordinal = 0u64;
+        let mut parts: Vec<NewEvent> = acc
+            .thoughts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let data = match t {
+                    Part::Reasoning { text, signature } => {
+                        let mut data = json!({
+                            "text": text,
+                            "signature": signature.as_deref().unwrap_or_default(),
+                        });
+                        if !text.is_empty() {
+                            data["ordinal"] = json!(ordinal);
+                            ordinal += 1;
+                        }
+                        data
+                    }
+                    Part::Redacted(d) => json!({ "text": "", "redacted": d }),
+                    _ => return None,
+                };
+                let id = if i == 0 {
+                    "reasoning".to_owned()
+                } else {
+                    format!("reasoning-{i}")
+                };
+                Some(part(sid, mid, &id, "reasoning", data))
+            })
+            .collect();
+        if !acc.text.is_empty() {
+            parts.push(part(sid, mid, "text", "text", json!({ "text": acc.text })));
+        }
+        match end {
+            End::Cancelled => {
+                parts.extend(calls.iter().map(|(c, input)| {
+                    tool_error_part(
+                        sid,
+                        mid,
+                        c,
+                        input,
+                        "interrupted",
+                        &plasma_tools::Error::Cancelled,
+                    )
+                }));
+            }
+            End::Failed(e) => {
+                let msg = FailureCause::from(e).message;
+                let err = plasma_tools::Error::Failed(msg.clone());
+                parts.extend(
+                    calls
+                        .iter()
+                        .map(|(c, input)| tool_error_part(sid, mid, c, input, &msg, &err)),
+                );
+            }
+            End::Done(_) => {
+                parts.extend(
+                    calls
+                        .iter()
+                        .map(|(c, input)| tool_part(sid, mid, c, input, "pending", None)),
+                );
+            }
+        }
+        if !parts.is_empty() {
+            self.append(parts).await?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_tool_batches(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        step: u32,
+        mid: &str,
+        directory: &str,
+        tools: &[Tool],
+        finish: &Finish,
+        calls: &[(&Call, Value)],
+        usage: Option<&Usage>,
+        cancel: &CancellationToken,
+    ) -> Result<bool> {
+        let root = PathBuf::from(directory);
+        let exec = async |c: &Call, input: &Value| -> Result<(Value, ToolRes)> {
+            let input = input.clone();
+            let res = if cancel.is_cancelled() {
+                Err(plasma_tools::Error::Cancelled)
+            } else if !tools.iter().any(|t| t.name == c.name) {
+                Err(plasma_tools::Error::Unknown(c.name.clone()))
+            } else if input.is_object() {
+                self.append(vec![tool_part(sid, mid, c, &input, "running", None)])
+                    .await?;
+                let owner = Owner {
+                    sid: sid.to_owned(),
+                    turn_id: turn_id.to_owned(),
+                    call: ToolCall {
+                        id: Some(c.id.clone()),
+                        name: c.name.clone(),
+                        arguments: input.clone(),
+                    },
+                    extra: c.extra.clone(),
+                };
+                if c.name == agent::NAME {
+                    self.agent_tool(sid, &c.id, &input, cancel).await
+                } else {
+                    let rules = self.rules(sid, directory)?;
+                    self.run_tool(mid, &root, owner, rules, cancel, None).await
+                }
+            } else if *finish == Finish::Length {
+                Err(plasma_tools::Error::Failed(
+                    "not run: the output limit cut off its arguments".into(),
+                ))
+            } else {
+                Err(plasma_tools::Error::Args(format!(
+                    "expected a JSON object, got {input}"
+                )))
+            };
+            Ok((input, res))
+        };
+        // Publish each parallel result as it arrives. The pending parts
+        // above already set the order used for provider history. Shell
+        // commands and edits still run alone, in order.
+        let together = |n: &str| {
+            matches!(n, "read" | "glob" | "grep" | "web_fetch" | "web_search")
+                || n == agent::NAME
+                || n == crate::board::NAME
+                || n == crate::todo::NAME
+                || n.starts_with(plasma_mcp::PREFIX)
+        };
+        let mut batches = calls.chunk_by(|a, b| together(&a.0.name) && together(&b.0.name));
+        while let Some(batch) = batches.next() {
+            let futs: Vec<_> = batch
+                .iter()
+                .map(|(c, input)| {
+                    let c = *c;
+                    let out = exec(c, input);
+                    async move {
+                        let t = Instant::now();
+                        let out = out.await;
+                        (c, out, t.elapsed())
+                    }
+                })
+                .collect();
+            let mut outs = stream::iter(futs).buffer_unordered(PARALLEL);
+            while let Some((c, out, took)) = outs.next().await {
+                let (input, res) = out?;
+                self.close_asks(sid, &c.id).await?;
+                if cancel.is_cancelled() {
+                    self.append(vec![tool_error_part(
+                        sid,
+                        mid,
+                        c,
+                        &input,
+                        "interrupted",
+                        &plasma_tools::Error::Cancelled,
+                    )])
+                    .await?;
+                    continue;
+                }
+                let mut done = match &res {
+                    Ok(o) => tool_output_part(sid, mid, c, &input, o),
+                    Err(e) => tool_error_part(sid, mid, c, &input, &e.to_string(), e),
+                };
+                done.data["data"]["elapsed_ms"] = json!(took.as_millis());
+                self.append(vec![done]).await?;
+            }
+            if cancel.is_cancelled() {
+                let rest: Vec<NewEvent> = batches
+                    .flatten()
+                    .map(|(c, input)| {
+                        tool_error_part(
+                            sid,
+                            mid,
+                            c,
+                            input,
+                            "interrupted",
+                            &plasma_tools::Error::Cancelled,
+                        )
+                    })
+                    .collect();
+                if !rest.is_empty() {
+                    self.append(rest).await?;
+                }
+                self.aborted(sid, turn_id, step, mid, usage).await?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn steps(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        cancel: &CancellationToken,
+        out: &mut Outcome,
+    ) -> Result<&'static str> {
+        let (system, tools, shown) = self.prepare_turn_prefix(sid, turn_id).await?;
         let mut continued = 0;
         let mut step: u32 = 0;
         loop {
@@ -897,74 +1186,9 @@ impl Kernel {
                 return Ok("interrupted");
             }
             self.consume_inputs(sid, turn_id, &mid).await?;
-            let mut tries = 0;
-            let mut spent: Option<Usage> = None;
-            let (mut acc, end) = loop {
-                self.append(vec![ev(
-                    sid,
-                    "step.provider.started",
-                    json!({"message_id": mid}),
-                )])
+            let (acc, end) = self
+                .stream_step_with_retry(sid, turn_id, step, &mid, &m, &req, cancel)
                 .await?;
-                let attempt_started = Instant::now();
-                let (acc, end) = self.call(sid, &mid, &m, &req, cancel).await;
-                let elapsed_ms = attempt_started.elapsed().as_millis();
-                self.append(vec![ev(
-                    sid,
-                    "step.provider.finished",
-                    json!({"message_id": mid}),
-                )])
-                .await?;
-                let outcome = match &end {
-                    End::Done(_) => "completed",
-                    End::Failed(_) => "failed",
-                    End::Cancelled => "cancelled",
-                };
-                log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "provider.attempt.finish", "turn_id": turn_id, "step": step, "outcome": outcome, "elapsed_ms": elapsed_ms}));
-                let End::Failed(e) = &end else {
-                    break (acc, end);
-                };
-                let Some(wait) = crate::step::retry_wait(e, tries) else {
-                    break (acc, end);
-                };
-                tries += 1;
-                if let Some(u) = acc.usage {
-                    spent = Some(add_usage(spent, u));
-                }
-                log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
-                let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
-                self.append(vec![ev(
-                    sid,
-                    kind::STEP_RETRYING,
-                    json!({
-                        "model_call_id": mid,
-                        "attempt": tries,
-                        "of": RETRIES,
-                        "wait_ms": wait_ms,
-                        "next_at": crate::now().saturating_add(wait_ms),
-                        "error": FailureCause::from(e).message,
-                    }),
-                )])
-                .await?;
-                let wake = Arc::new(tokio::sync::Notify::new());
-                if let Some(r) = self.runs().get_mut(sid) {
-                    r.wake = Some(Arc::clone(&wake));
-                }
-                let cancelled = tokio::select! {
-                    () = cancel.cancelled() => true,
-                    () = tokio::time::sleep(wait) => false,
-                    () = wake.notified() => false,
-                };
-                if let Some(r) = self.runs().get_mut(sid) {
-                    r.wake = None;
-                }
-                if cancelled {
-                    break (acc, End::Cancelled);
-                }
-            };
-            if let Some(p) = spent {
-                acc.usage = Some(add_usage(Some(p), acc.usage.unwrap_or_default()));
-            }
             let outcome = match &end {
                 End::Done(_) => "completed",
                 End::Failed(_) => "failed",
@@ -983,71 +1207,8 @@ impl Kernel {
                     .collect();
                 self.note_activity(sid, format!("{said}\ncalls: {}", doing.join("; ")));
             }
-            let mut ordinal = 0u64;
-            let mut parts: Vec<NewEvent> = acc
-                .thoughts
-                .iter()
-                .enumerate()
-                .filter_map(|(i, t)| {
-                    let data = match t {
-                        Part::Reasoning { text, signature } => {
-                            let mut data = json!({
-                                "text": text,
-                                "signature": signature.as_deref().unwrap_or_default(),
-                            });
-                            if !text.is_empty() {
-                                data["ordinal"] = json!(ordinal);
-                                ordinal += 1;
-                            }
-                            data
-                        }
-                        Part::Redacted(d) => json!({ "text": "", "redacted": d }),
-                        _ => return None,
-                    };
-                    let id = if i == 0 {
-                        "reasoning".to_owned()
-                    } else {
-                        format!("reasoning-{i}")
-                    };
-                    Some(part(sid, &mid, &id, "reasoning", data))
-                })
-                .collect();
-            if !acc.text.is_empty() {
-                parts.push(part(sid, &mid, "text", "text", json!({ "text": acc.text })));
-            }
-            match &end {
-                End::Cancelled => {
-                    parts.extend(calls.iter().map(|(c, input)| {
-                        tool_error_part(
-                            sid,
-                            &mid,
-                            c,
-                            input,
-                            "interrupted",
-                            &plasma_tools::Error::Cancelled,
-                        )
-                    }));
-                }
-                End::Failed(e) => {
-                    let msg = FailureCause::from(e).message;
-                    let err = plasma_tools::Error::Failed(msg.clone());
-                    parts.extend(
-                        calls
-                            .iter()
-                            .map(|(c, input)| tool_error_part(sid, &mid, c, input, &msg, &err)),
-                    );
-                }
-                End::Done(_) => {
-                    parts.extend(
-                        calls
-                            .iter()
-                            .map(|(c, input)| tool_part(sid, &mid, c, input, "pending", None)),
-                    );
-                }
-            }
-            if !parts.is_empty() {
-                self.append(parts).await?;
-            }
+            self.record_step_parts(sid, &mid, &acc, &calls, &end)
+                .await?;
             let finish = match end {
                 End::Cancelled => {
                     self.aborted(sid, turn_id, step, &mid, acc.usage.as_ref())
@@ -1062,111 +1223,22 @@ impl Kernel {
                 }
                 End::Done(f) => f,
             };
-            let root = PathBuf::from(&s.directory);
-            let exec = async |c: &Call, input: &Value| -> Result<(Value, ToolRes)> {
-                let input = input.clone();
-                let res = if cancel.is_cancelled() {
-                    Err(plasma_tools::Error::Cancelled)
-                } else if !tools.iter().any(|t| t.name == c.name) {
-                    Err(plasma_tools::Error::Unknown(c.name.clone()))
-                } else if input.is_object() {
-                    self.append(vec![tool_part(sid, &mid, c, &input, "running", None)])
-                        .await?;
-                    let owner = Owner {
-                        sid: sid.to_owned(),
-                        turn_id: turn_id.to_owned(),
-                        call: ToolCall {
-                            id: Some(c.id.clone()),
-                            name: c.name.clone(),
-                            arguments: input.clone(),
-                        },
-                        extra: c.extra.clone(),
-                    };
-                    if c.name == agent::NAME {
-                        self.agent_tool(sid, &c.id, &input, cancel).await
-                    } else {
-                        let rules = self.rules(sid, &s.directory)?;
-                        self.run_tool(&mid, &root, owner, rules, cancel, None).await
-                    }
-                } else if finish == Finish::Length {
-                    Err(plasma_tools::Error::Failed(
-                        "not run: the output limit cut off its arguments".into(),
-                    ))
-                } else {
-                    Err(plasma_tools::Error::Args(format!(
-                        "expected a JSON object, got {input}"
-                    )))
-                };
-                Ok((input, res))
-            };
-            // Publish each parallel result as it arrives. The pending parts
-            // above already set the order used for provider history. Shell
-            // commands and edits still run alone, in order.
-            let together = |n: &str| {
-                matches!(n, "read" | "glob" | "grep" | "web_fetch" | "web_search")
-                    || n == agent::NAME
-                    || n == crate::board::NAME
-                    || n == crate::todo::NAME
-                    || n.starts_with(plasma_mcp::PREFIX)
-            };
-            let mut batches = calls.chunk_by(|a, b| together(&a.0.name) && together(&b.0.name));
-            while let Some(batch) = batches.next() {
-                let futs: Vec<_> = batch
-                    .iter()
-                    .map(|(c, input)| {
-                        let c = *c;
-                        let out = exec(c, input);
-                        async move {
-                            let t = Instant::now();
-                            let out = out.await;
-                            (c, out, t.elapsed())
-                        }
-                    })
-                    .collect();
-                let mut outs = stream::iter(futs).buffer_unordered(PARALLEL);
-                while let Some((c, out, took)) = outs.next().await {
-                    let (input, res) = out?;
-                    self.close_asks(sid, &c.id).await?;
-                    if cancel.is_cancelled() {
-                        self.append(vec![tool_error_part(
-                            sid,
-                            &mid,
-                            c,
-                            &input,
-                            "interrupted",
-                            &plasma_tools::Error::Cancelled,
-                        )])
-                        .await?;
-                        continue;
-                    }
-                    let mut done = match &res {
-                        Ok(o) => tool_output_part(sid, &mid, c, &input, o),
-                        Err(e) => tool_error_part(sid, &mid, c, &input, &e.to_string(), e),
-                    };
-                    done.data["data"]["elapsed_ms"] = json!(took.as_millis());
-                    self.append(vec![done]).await?;
-                }
-                if cancel.is_cancelled() {
-                    let rest: Vec<NewEvent> = batches
-                        .flatten()
-                        .map(|(c, input)| {
-                            tool_error_part(
-                                sid,
-                                &mid,
-                                c,
-                                input,
-                                "interrupted",
-                                &plasma_tools::Error::Cancelled,
-                            )
-                        })
-                        .collect();
-                    if !rest.is_empty() {
-                        self.append(rest).await?;
-                    }
-                    self.aborted(sid, turn_id, step, &mid, acc.usage.as_ref())
-                        .await?;
-                    return Ok("interrupted");
-                }
+            if self
+                .run_tool_batches(
+                    sid,
+                    turn_id,
+                    step,
+                    &mid,
+                    &s.directory,
+                    &tools,
+                    &finish,
+                    &calls,
+                    acc.usage.as_ref(),
+                    cancel,
+                )
+                .await?
+            {
+                return Ok("interrupted");
             }
             let u = acc.usage;
             self.append(vec![ev(

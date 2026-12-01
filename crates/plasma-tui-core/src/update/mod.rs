@@ -214,25 +214,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::OpenQuestion { form_id } => session::open_question(state, &form_id),
         Msg::DismissQuestion { form_id } => session::dismiss_question(state, &form_id),
         Msg::Interrupt => session::interrupt(state),
-        Msg::ModelSelected {
-            provider_id,
-            model_id,
-            variant,
-        } => session::switch_model(state, &provider_id, &model_id, variant),
-        Msg::CommandSubmitted {
-            session_id,
-            name,
-            text,
-        } => {
-            let now = state.connection.now();
-            let detail = if text.trim().is_empty() {
-                format!("/{name}")
-            } else {
-                format!("/{name} {}", text.trim())
-            };
-            state.transcript.append_notice(&session_id, now, &detail);
-            Vec::new()
-        }
         Msg::HomeMove { delta } => {
             crate::home::step(state, delta);
             Vec::new()
@@ -260,18 +241,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             message,
         } => session::action_failed(state, session_id, &message),
         Msg::SelectSession { session_id } => session::select_session(state, &session_id),
-        Msg::ResolvePermission { request_id } => {
-            if state.requests.resolve_permission(&request_id).is_some() {
-                state.requests.reset_scroll();
-            }
-            Vec::new()
-        }
-        Msg::ResolveForm { form_id } => {
-            if state.requests.resolve_form(&form_id).is_some() {
-                state.requests.reset_scroll();
-            }
-            Vec::new()
-        }
         Msg::ScrollRequests { delta, total_rows } => {
             state.requests.scroll_by(delta, total_rows);
             Vec::new()

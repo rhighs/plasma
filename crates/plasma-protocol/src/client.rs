@@ -437,9 +437,6 @@ impl Client {
     pub async fn vcs(&self, location: Option<&LocationQuery>) -> Result<VcsInfo> {
         self.backend.vcs(location).await
     }
-    pub async fn reload_location(&self) -> Result<()> {
-        self.backend.reload_location().await
-    }
     pub async fn sessions(&self, query: &SessionListQuery) -> Result<SessionPage> {
         self.backend.sessions(query).await
     }
@@ -602,9 +599,6 @@ impl Client {
         location: Option<&LocationQuery>,
     ) -> Result<LocationList<FileEntry>> {
         self.backend.find_files(query, limit, location).await
-    }
-    pub async fn vcs_status(&self, location: Option<&LocationQuery>) -> Result<Vec<VcsFileStatus>> {
-        self.backend.vcs_status(location).await
     }
     pub async fn update_session(&self, session_id: &str, update: &SessionUpdate) -> Result<()> {
         self.backend.update_session(session_id, update).await

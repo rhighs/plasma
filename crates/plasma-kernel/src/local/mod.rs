@@ -122,15 +122,53 @@ impl From<plasma_store::Error> for ApiErr {
     }
 }
 
+impl From<ProtocolError> for ApiErr {
+    fn from(e: ProtocolError) -> Self {
+        match e {
+            ProtocolError::NotFound(m) => Self(404, m),
+            ProtocolError::Conflict(m) => Self(409, m),
+            ProtocolError::Rejected { status, message } => Self(status, message),
+            ProtocolError::Retryable(m) | ProtocolError::Malformed(m) => Self(500, m),
+        }
+    }
+}
+
 fn bad(msg: &str) -> ApiErr {
     ApiErr(400, msg.to_owned())
 }
 
-fn missing(msg: &str) -> ApiErr {
-    ApiErr(404, msg.to_owned())
+fn kernel_err(e: crate::Error) -> ProtocolError {
+    use crate::Error as E;
+    match &e {
+        E::UnknownSession(_) | E::UnknownCommand(_) | E::UnknownQuestion(_) => {
+            ProtocolError::NotFound(e.to_string())
+        }
+        E::NoModel(_) | E::Invalid(_) | E::Agent(_) => ProtocolError::Rejected {
+            status: 400,
+            message: e.to_string(),
+        },
+        E::QueueFull(_) | E::Busy(_) | E::QuestionClosed(_) => {
+            ProtocolError::Conflict(e.to_string())
+        }
+        E::Stopped
+        | E::Unavailable(_)
+        | E::Store(_)
+        | E::Provider(_)
+        | E::Config(_)
+        | E::ShellStart(_) => ProtocolError::Retryable(e.to_string()),
+    }
 }
 
-type Res = Result<Value, ApiErr>;
+fn bad_request(msg: &str) -> ProtocolError {
+    ProtocolError::Rejected {
+        status: 400,
+        message: msg.to_owned(),
+    }
+}
+
+fn not_found(msg: &str) -> ProtocolError {
+    ProtocolError::NotFound(msg.to_owned())
+}
 
 fn dir_of(app: &App, location: Option<&LocationQuery>) -> String {
     location
@@ -144,13 +182,6 @@ fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ProtocolError> {
         .map_err(|e| ProtocolError::Malformed(format!("invalid local result: {e}")))
 }
 
-fn decode_data<T: DeserializeOwned>(mut value: Value) -> Result<T, ProtocolError> {
-    if let Some(data) = value.as_object_mut().and_then(|m| m.remove("data")) {
-        return decode(data);
-    }
-    decode(value)
-}
-
 fn model_ref_slug(m: &ModelRef) -> String {
     match &m.variant {
         Some(v) => format!("{}/{}#{v}", m.provider_id, m.id),
@@ -161,7 +192,7 @@ fn model_ref_slug(m: &ModelRef) -> String {
 impl Backend for Local {
     fn model_selection(&self) -> BoxFuture<'_, plasma_protocol::Result<ModelSelection>> {
         Box::pin(async move {
-            let (revision, model) = self.0.k.model_selection().map_err(ApiErr::from)?;
+            let (revision, model) = self.0.k.model_selection().map_err(kernel_err)?;
             decode(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
         })
     }
@@ -172,7 +203,7 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<ModelSelection>> {
         Box::pin(async move {
             if update.model.is_none() && update.effort.is_none() {
-                return Err(bad("a model or effort is required").into());
+                return Err(bad_request("a model or effort is required"));
             }
             let model = update.model.as_ref().map(model_ref_slug);
             let (revision, model) = self
@@ -184,7 +215,7 @@ impl Backend for Local {
                     update.effort.as_deref(),
                 )
                 .await
-                .map_err(ApiErr::from)?;
+                .map_err(kernel_err)?;
             decode(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
         })
     }
@@ -325,7 +356,9 @@ impl Backend for Local {
                 .map(|l| l.directory.clone())
                 .unwrap_or_else(|| self.0.opts.dir.clone());
             if !Path::new(&directory).is_absolute() || !Path::new(&directory).is_dir() {
-                return Err(bad(&format!("{directory} is not an absolute directory")).into());
+                return Err(bad_request(&format!(
+                    "{directory} is not an absolute directory"
+                )));
             }
             let id = self
                 .0
@@ -337,7 +370,7 @@ impl Backend for Local {
                     ..NewSession::default()
                 })
                 .await
-                .map_err(ApiErr::from)?;
+                .map_err(kernel_err)?;
             decode(self.0.info(&id).await?)
         })
     }
@@ -375,7 +408,7 @@ impl Backend for Local {
             let asc = matches!(query.order, Some(plasma_protocol::Order::Asc));
             let limit = query.limit.unwrap_or(100) as usize;
             if limit == 0 {
-                return Err(bad("limit must be at least 1").into());
+                return Err(bad_request("limit must be at least 1"));
             }
             let limit = limit.min(MAX_PAGE);
             let cursor = query.cursor.clone();
@@ -426,9 +459,9 @@ impl Backend for Local {
                     .blocking(move |r| Ok(r.owner("prompt:", &suffix)?))
                     .await?;
                 if owner.as_deref().is_some_and(|o| o != session_id) {
-                    return Err(
-                        ApiErr(409, format!("prompt id {rid} belongs to another session")).into(),
-                    );
+                    return Err(ProtocolError::Conflict(format!(
+                        "prompt id {rid} belongs to another session"
+                    )));
                 }
             }
             let steer = !matches!(request.delivery, Some(plasma_protocol::InputIntent::Queue));
@@ -438,7 +471,7 @@ impl Backend for Local {
                 .k
                 .prompt_files(session_id, &rid, &request.text, files, steer)
                 .await
-                .map_err(ApiErr::from)?;
+                .map_err(kernel_err)?;
             let (text, created) = if adm == Admission::Duplicate {
                 self.0.queued(session_id, &rid).await?
             } else {
@@ -482,14 +515,13 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
             if command.trim().is_empty() {
-                return Err(bad("command must be a nonempty string").into());
+                return Err(bad_request("command must be a nonempty string"));
             }
             self.0
                 .k
                 .user_shell(session_id, command, background)
                 .await
-                .map_err(ApiErr::from)?;
-            Ok(())
+                .map_err(kernel_err)
         })
     }
 
@@ -500,12 +532,7 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
             let m = model_ref_slug(model);
-            self.0
-                .k
-                .set_model(session_id, &m)
-                .await
-                .map_err(ApiErr::from)?;
-            Ok(())
+            self.0.k.set_model(session_id, &m).await.map_err(kernel_err)
         })
     }
 
@@ -561,27 +588,25 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
             if self.0.request(session_id, request_id).await?.is_none() {
-                return Err(
-                    missing(&format!("request {request_id} is not open in {session_id}")).into(),
-                );
+                return Err(not_found(&format!(
+                    "request {request_id} is not open in {session_id}"
+                )));
             }
             let r = match reply {
                 PermissionReply::Always => {
-                    reply_or_missing(
+                    return reply_or_missing(
                         self.0
                             .k
                             .grant(request_id, false)
                             .await
-                            .map_err(ApiErr::from)?,
+                            .map_err(kernel_err)?,
                         request_id,
-                    )?;
-                    return Ok(());
+                    );
                 }
                 PermissionReply::Once => Reply::Allow,
                 PermissionReply::Reject => Reply::Deny(message.map(str::to_owned)),
             };
-            reply_or_missing(self.0.k.reply(request_id, r), request_id)?;
-            Ok(())
+            reply_or_missing(self.0.k.reply(request_id, r), request_id)
         })
     }
 
@@ -592,19 +617,14 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
             if self.0.request(session_id, request_id).await?.is_none() {
-                return Err(
-                    missing(&format!("request {request_id} is not open in {session_id}")).into(),
-                );
+                return Err(not_found(&format!(
+                    "request {request_id} is not open in {session_id}"
+                )));
             }
             reply_or_missing(
-                self.0
-                    .k
-                    .grant(request_id, true)
-                    .await
-                    .map_err(ApiErr::from)?,
+                self.0.k.grant(request_id, true).await.map_err(kernel_err)?,
                 request_id,
-            )?;
-            Ok(())
+            )
         })
     }
 
@@ -624,17 +644,16 @@ impl Backend for Local {
         answer: FormAnswer,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
-            let asked = self.0.k.question(form_id).await.map_err(ApiErr::from)?;
+            let asked = self.0.k.question(form_id).await.map_err(kernel_err)?;
             if asked.question.session_id != session_id {
-                return Err(missing(&format!("no open form {form_id}")).into());
+                return Err(not_found(&format!("no open form {form_id}")));
             }
             let ans = serde_json::to_value(answer).unwrap_or(Value::Null);
             self.0
                 .k
                 .answer_question(form_id, &ans)
                 .await
-                .map_err(ApiErr::from)?;
-            Ok(())
+                .map_err(kernel_err)
         })
     }
 
@@ -644,16 +663,11 @@ impl Backend for Local {
         form_id: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
-            let asked = self.0.k.question(form_id).await.map_err(ApiErr::from)?;
+            let asked = self.0.k.question(form_id).await.map_err(kernel_err)?;
             if asked.question.session_id != session_id {
-                return Err(missing(&format!("no open form {form_id}")).into());
+                return Err(not_found(&format!("no open form {form_id}")));
             }
-            self.0
-                .k
-                .dismiss_question(form_id)
-                .await
-                .map_err(ApiErr::from)?;
-            Ok(())
+            self.0.k.dismiss_question(form_id).await.map_err(kernel_err)
         })
     }
 
@@ -664,7 +678,7 @@ impl Backend for Local {
                 .k
                 .questions()
                 .await
-                .map_err(ApiErr::from)?
+                .map_err(kernel_err)?
                 .iter()
                 .map(view::question)
                 .collect();
@@ -683,8 +697,7 @@ impl Backend for Local {
                 .k
                 .answer_question(question_id, &ans)
                 .await
-                .map_err(ApiErr::from)?;
-            Ok(())
+                .map_err(kernel_err)
         })
     }
 
@@ -697,8 +710,7 @@ impl Backend for Local {
                 .k
                 .dismiss_question(question_id)
                 .await
-                .map_err(ApiErr::from)?;
-            Ok(())
+                .map_err(kernel_err)
         })
     }
 
@@ -721,18 +733,7 @@ impl Backend for Local {
         name: &'a str,
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<McpConfig>> {
-        Box::pin(async move {
-            decode_data(
-                mcp::handle(
-                    &self.0,
-                    "mcp.server.get",
-                    &[name],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { mcp::get(name, &dir_of(&self.0, location)) })
     }
 
     fn mcp_set<'a>(
@@ -741,19 +742,7 @@ impl Backend for Local {
         draft: &'a McpDraft,
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<McpSaved>> {
-        Box::pin(async move {
-            let body = serde_json::to_value(draft).unwrap_or(Value::Null);
-            decode_data(
-                mcp::handle(
-                    &self.0,
-                    "mcp.server.set",
-                    &[name],
-                    &dir_of(&self.0, location),
-                    &body,
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { mcp::set(&self.0, name, draft, &dir_of(&self.0, location)).await })
     }
 
     fn mcp_remove<'a>(
@@ -761,72 +750,30 @@ impl Backend for Local {
         name: &'a str,
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            mcp::handle(
-                &self.0,
-                "mcp.server.remove",
-                &[name],
-                &dir_of(&self.0, location),
-                &Value::Null,
-            )
-            .await?;
-            Ok(())
-        })
+        Box::pin(async move { mcp::remove(&self.0, name, &dir_of(&self.0, location)).await })
     }
 
     fn mcp_login<'a>(
         &'a self,
         name: &'a str,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<McpLogin>> {
-        Box::pin(async move {
-            decode_data(
-                mcp::handle(
-                    &self.0,
-                    "mcp.server.login",
-                    &[name],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { mcp::login(&self.0, name).await })
     }
 
     fn mcp_logout<'a>(
         &'a self,
         name: &'a str,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            mcp::handle(
-                &self.0,
-                "mcp.server.logout",
-                &[name],
-                &dir_of(&self.0, location),
-                &Value::Null,
-            )
-            .await?;
-            Ok(())
-        })
+        Box::pin(async move { mcp::logout(&self.0, name).await })
     }
 
     fn mcp_candidates<'a>(
         &'a self,
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpCandidate>>> {
-        Box::pin(async move {
-            decode_data(
-                mcp::handle(
-                    &self.0,
-                    "mcp.import.list",
-                    &[],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { mcp::candidates(&dir_of(&self.0, location)) })
     }
 
     fn mcp_import<'a>(
@@ -834,19 +781,7 @@ impl Backend for Local {
         ids: &'a [String],
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpImported>>> {
-        Box::pin(async move {
-            let body = json!({ "ids": ids });
-            decode_data(
-                mcp::handle(
-                    &self.0,
-                    "mcp.import.run",
-                    &[],
-                    &dir_of(&self.0, location),
-                    &body,
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { mcp::import(&self.0, ids, &dir_of(&self.0, location)).await })
     }
 
     fn agents<'a>(
@@ -880,7 +815,7 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<TaskInfo>>> {
         Box::pin(async move {
             self.0.session(session_id).await?;
-            let tasks = self.0.k.tasks(session_id).await.map_err(ApiErr::from)?;
+            let tasks = self.0.k.tasks(session_id).await.map_err(kernel_err)?;
             let data = self
                 .0
                 .blocking(move |r| {
@@ -917,7 +852,7 @@ impl Backend for Local {
         task_id: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<TaskInfo>> {
         Box::pin(async move {
-            let t = self.0.k.restart_task(task_id).await.map_err(ApiErr::from)?;
+            let t = self.0.k.restart_task(task_id).await.map_err(kernel_err)?;
             decode(self.0.task(t).await?)
         })
     }
@@ -959,14 +894,14 @@ impl Backend for Local {
                     .k
                     .set_title(session_id, t)
                     .await
-                    .map_err(ApiErr::from)?;
+                    .map_err(kernel_err)?;
             }
             if let Some(m) = update.metadata.as_ref().filter(|m| m.is_object()) {
                 self.0
                     .k
                     .set_metadata(session_id, m.clone())
                     .await
-                    .map_err(ApiErr::from)?;
+                    .map_err(kernel_err)?;
             }
             Ok(())
         })
@@ -982,7 +917,7 @@ impl Backend for Local {
                 .k
                 .move_to(session_id, directory)
                 .await
-                .map_err(ApiErr::from)?;
+                .map_err(kernel_err)?;
             Ok(())
         })
     }
@@ -1005,14 +940,14 @@ impl Backend for Local {
                     true,
                 )
                 .await
-                .map_err(ApiErr::from)?;
+                .map_err(kernel_err)?;
             Ok(())
         })
     }
 
     fn compact<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
-            self.0.k.compact(session_id).await.map_err(ApiErr::from)?;
+            self.0.k.compact(session_id).await.map_err(kernel_err)?;
             Ok(())
         })
     }
@@ -1023,7 +958,7 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<RetryResponse>> {
         Box::pin(async move {
             if !self.0.k.retry_now(session_id) {
-                self.0.k.retry(session_id).await.map_err(ApiErr::from)?;
+                self.0.k.retry(session_id).await.map_err(kernel_err)?;
             }
             Ok(RetryResponse { retried: true })
         })
@@ -1040,11 +975,11 @@ impl Backend for Local {
                 .k
                 .cancel_queued(session_id, inbox_id)
                 .await
-                .map_err(ApiErr::from)?
+                .map_err(kernel_err)?
             {
                 return Ok(());
             }
-            Err(missing(&format!("prompt {inbox_id} is not queued")).into())
+            Err(not_found(&format!("prompt {inbox_id} is not queued")))
         })
     }
 
@@ -1081,10 +1016,11 @@ impl Backend for Local {
         at: u8,
     ) -> BoxFuture<'_, plasma_protocol::Result<CompactionSettings>> {
         Box::pin(async move {
-            let b = crate::Buffer::at(&format!("{at}%")).map_err(|e| bad(&e.to_string()))?;
+            let b =
+                crate::Buffer::at(&format!("{at}%")).map_err(|e| bad_request(&e.to_string()))?;
             if let Some(file) = &self.0.opts.config {
-                crate::skills::persist(file, "compaction", "at", &format!("\"{at}%\""))
-                    .map_err(|e| ApiErr(500, e))?;
+                crate::config_edit::persist(file, "compaction", "at", &format!("\"{at}%\""))
+                    .map_err(ProtocolError::Retryable)?;
             }
             self.0.k.set_compaction_buffer(b);
             Ok(CompactionSettings { at })
@@ -1102,7 +1038,8 @@ impl Backend for Local {
                 "false"
             };
             if let Some(file) = &self.0.opts.config {
-                crate::skills::persist(file, "", "yolo", lit).map_err(|e| ApiErr(500, e))?;
+                crate::config_edit::persist(file, "", "yolo", lit)
+                    .map_err(ProtocolError::Retryable)?;
             }
             self.0.k.set_permission_mode(mode);
             Ok(mode)
@@ -1111,161 +1048,73 @@ impl Backend for Local {
 
     fn mcp_servers<'a>(
         &'a self,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpServer>>> {
-        Box::pin(async move {
-            decode_data(
-                mcp::handle(
-                    &self.0,
-                    "mcp.list",
-                    &[],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { Ok(mcp::list(&self.0)) })
     }
 
     fn mcp_connect<'a>(
         &'a self,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
         server: &'a str,
         connect: bool,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            mcp::handle(
-                &self.0,
-                if connect {
-                    "experimental.mcp.connect"
-                } else {
-                    "experimental.mcp.disconnect"
-                },
-                &[server],
-                &dir_of(&self.0, location),
-                &Value::Null,
-            )
-            .await?;
-            Ok(())
-        })
+        Box::pin(async move { mcp::set_connected(&self.0, server, connect).await })
     }
 
     fn integrations<'a>(
         &'a self,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<IntegrationInfo>>> {
-        Box::pin(async move {
-            decode_data(
-                login::handle(
-                    &self.0,
-                    "integration.list",
-                    &[],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { Ok(login::list(&self.0)) })
     }
 
     fn connect_key<'a>(
         &'a self,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
         integration: &'a str,
         key: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            login::handle(
-                &self.0,
-                "integration.connect.key",
-                &[integration],
-                &dir_of(&self.0, location),
-                &json!({ "key": key }),
-            )
-            .await?;
-            Ok(())
-        })
+        Box::pin(async move { login::connect_key(&self.0, integration, key) })
     }
 
     fn connect_custom<'a>(
         &'a self,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
         integration: &'a str,
         base_url: &'a str,
         key: Option<&'a str>,
         wire: Option<&'a str>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            login::handle(
-                &self.0,
-                "integration.custom.connect",
-                &[integration],
-                &dir_of(&self.0, location),
-                &json!({ "baseURL": base_url, "key": key, "wire": wire }),
-            )
-            .await?;
-            Ok(())
-        })
+        Box::pin(async move { login::connect_custom(&self.0, integration, base_url, key, wire) })
     }
 
     fn connect_oauth<'a>(
         &'a self,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
         integration: &'a str,
         method: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<OAuthAttempt>> {
-        Box::pin(async move {
-            decode_data(
-                login::handle(
-                    &self.0,
-                    "integration.oauth.connect",
-                    &[integration],
-                    &dir_of(&self.0, location),
-                    &json!({ "methodID": method }),
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { login::connect_oauth(&self.0, integration, method) })
     }
 
     fn oauth_status<'a>(
         &'a self,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
         integration: &'a str,
         attempt: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<AttemptStatus>> {
-        Box::pin(async move {
-            decode_data(
-                login::handle(
-                    &self.0,
-                    "integration.oauth.status",
-                    &[integration, attempt],
-                    &dir_of(&self.0, location),
-                    &Value::Null,
-                )
-                .await?,
-            )
-        })
+        Box::pin(async move { login::oauth_status(&self.0, integration, attempt) })
     }
 
     fn complete_oauth<'a>(
         &'a self,
-        location: Option<&'a LocationQuery>,
+        _location: Option<&'a LocationQuery>,
         integration: &'a str,
         attempt: &'a str,
         code: Option<&'a str>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            login::handle(
-                &self.0,
-                "integration.oauth.complete",
-                &[integration, attempt],
-                &dir_of(&self.0, location),
-                &json!({ "code": code }),
-            )
-            .await?;
-            Ok(())
-        })
+        Box::pin(async move { login::complete_oauth(&self.0, integration, attempt, code).await })
     }
 
     fn session_diff<'a>(
@@ -1279,25 +1128,26 @@ impl Backend for Local {
     }
 }
 
-fn reply_or_missing(ok: bool, rid: &str) -> Result<(), ApiErr> {
+fn reply_or_missing(ok: bool, rid: &str) -> plasma_protocol::Result<()> {
     if ok {
         return Ok(());
     }
-    Err(missing(&format!("request {rid} is not open")))
+    Err(not_found(&format!("request {rid} is not open")))
 }
 
 impl App {
     async fn blocking<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Reader) -> Result<T, ApiErr> + Send + 'static,
-    ) -> Result<T, ApiErr> {
-        let r = self.k.reader().await?;
+    ) -> plasma_protocol::Result<T> {
+        let r = self.k.reader().await.map_err(kernel_err)?;
         tokio::task::spawn_blocking(move || f(&r))
             .await
-            .map_err(|e| ApiErr(500, e.to_string()))?
+            .map_err(|e| ProtocolError::Retryable(e.to_string()))?
+            .map_err(ProtocolError::from)
     }
 
-    async fn info(&self, sid: &str) -> Res {
+    async fn info(&self, sid: &str) -> plasma_protocol::Result<Value> {
         let sid = sid.to_owned();
         self.blocking(move |r| {
             let s = need(r, &sid)?;
@@ -1309,28 +1159,29 @@ impl App {
         .await
     }
 
-    async fn task(&self, t: crate::Task) -> Res {
+    async fn task(&self, t: crate::Task) -> plasma_protocol::Result<Value> {
         self.blocking(move |r| task_row(r, &t)).await
     }
 
-    async fn find_task(&self, id: &str) -> Result<crate::Task, ApiErr> {
+    async fn find_task(&self, id: &str) -> plasma_protocol::Result<crate::Task> {
         self.k
             .task(id)
-            .await?
-            .ok_or_else(|| missing(&format!("unknown task {id}")))
+            .await
+            .map_err(kernel_err)?
+            .ok_or_else(|| not_found(&format!("unknown task {id}")))
     }
 
-    async fn session(&self, sid: &str) -> Result<crate::Session, ApiErr> {
+    async fn session(&self, sid: &str) -> plasma_protocol::Result<crate::Session> {
         let sid = sid.to_owned();
         self.blocking(move |r| need(r, &sid)).await
     }
 
-    async fn requests(&self, sid: &str, kind: &'static str) -> Result<Vec<Value>, ApiErr> {
+    async fn requests(&self, sid: &str, kind: &'static str) -> plasma_protocol::Result<Vec<Value>> {
         let sid = sid.to_owned();
         self.blocking(move |r| requests(r, &sid, kind)).await
     }
 
-    async fn request(&self, sid: &str, rid: &str) -> Result<Option<Value>, ApiErr> {
+    async fn request(&self, sid: &str, rid: &str) -> plasma_protocol::Result<Option<Value>> {
         let (sid, rid) = (sid.to_owned(), rid.to_owned());
         self.blocking(move |r| {
             Ok(
@@ -1343,7 +1194,7 @@ impl App {
         .await
     }
 
-    async fn queued(&self, sid: &str, rid: &str) -> Result<(String, i64), ApiErr> {
+    async fn queued(&self, sid: &str, rid: &str) -> plasma_protocol::Result<(String, i64)> {
         let (sid, rid) = (sid.to_owned(), rid.to_owned());
         self.blocking(move |r| {
             r.aggregate_of(&sid, &[crate::kind::PROMPT_QUEUED])?
@@ -1353,13 +1204,13 @@ impl App {
                     let text = e.data.get("text").and_then(Value::as_str).unwrap_or("");
                     (text.to_owned(), e.created)
                 })
-                .ok_or_else(|| missing(&format!("prompt {rid} is not in {sid}")))
+                .ok_or_else(|| not_found(&format!("prompt {rid} is not in {sid}")).into())
         })
         .await
     }
 }
 
-fn task_row(r: &Reader, t: &crate::Task) -> Res {
+fn task_row(r: &Reader, t: &crate::Task) -> Result<Value, ApiErr> {
     if t.session_id.is_empty() {
         return Ok(view::task(t, None));
     }
@@ -1370,7 +1221,7 @@ fn task_row(r: &Reader, t: &crate::Task) -> Res {
 fn need(r: &Reader, sid: &str) -> Result<crate::Session, ApiErr> {
     r.session(sid)?
         .val
-        .ok_or_else(|| missing(&format!("unknown session {sid}")))
+        .ok_or_else(|| not_found(&format!("unknown session {sid}")).into())
 }
 
 fn has_request(e: &plasma_store::Event, rid: &str) -> bool {
@@ -1397,24 +1248,24 @@ fn is_archived(s: &plasma_store::Session) -> bool {
         == Some(true)
 }
 
-async fn attachments(files: &[PromptFile]) -> Result<Vec<Attachment>, ApiErr> {
+async fn attachments(files: &[PromptFile]) -> plasma_protocol::Result<Vec<Attachment>> {
     use tokio::io::AsyncReadExt;
     let mut out = Vec::new();
     for f in files {
         let path = decode_pct(
             f.uri
                 .strip_prefix("file://")
-                .ok_or_else(|| bad(&format!("unsupported attachment {}", f.uri)))?,
+                .ok_or_else(|| bad_request(&format!("unsupported attachment {}", f.uri)))?,
         );
         let file = tokio::fs::File::open(&path)
             .await
-            .map_err(|e| bad(&format!("cannot read {path}: {e}")))?;
+            .map_err(|e| bad_request(&format!("cannot read {path}: {e}")))?;
         let len = file.metadata().await.map_or(0, |m| m.len());
         let mut buf = Vec::new();
         file.take(ATTACHMENT_CAP)
             .read_to_end(&mut buf)
             .await
-            .map_err(|e| bad(&format!("cannot read {path}: {e}")))?;
+            .map_err(|e| bad_request(&format!("cannot read {path}: {e}")))?;
         let mut text = if buf.contains(&0) {
             "(binary file not shown)".to_owned()
         } else {

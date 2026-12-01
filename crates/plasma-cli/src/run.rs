@@ -653,12 +653,12 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
     }
     let text = prompt_text(&o.prompt)?;
     let runtime = runtime(&o)?;
-    let result = exec_local(&runtime, &o, text).await;
+    let result = run_exec(&runtime, &o, text).await;
     runtime.stop().await;
     result
 }
 
-async fn exec_local(runtime: &crate::Running, o: &Opts, text: String) -> Result<u8, String> {
+async fn run_exec(runtime: &crate::Running, o: &Opts, text: String) -> Result<u8, String> {
     let (mut st, mut rx) = open(runtime, o, false).await?;
     let sid = st.sid.clone();
     let res = drive(&mut st, &mut rx, text).await;
@@ -698,12 +698,12 @@ pub async fn ask(args: &[String]) -> Result<u8, String> {
     let schema = o.schema.as_deref().map(load_schema).transpose()?;
     let text = ask_prompt(&prompt_text(&o.prompt)?, o.max_chars, schema.as_ref());
     let runtime = runtime(&o)?;
-    let result = ask_local(&runtime, &o, text, schema.as_ref()).await;
+    let result = run_ask(&runtime, &o, text, schema.as_ref()).await;
     runtime.stop().await;
     result
 }
 
-async fn ask_local(
+async fn run_ask(
     runtime: &crate::Running,
     o: &Opts,
     text: String,

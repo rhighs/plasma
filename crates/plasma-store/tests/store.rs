@@ -532,10 +532,10 @@ fn is_session_active_tracks_exclusive_session_lock_without_creating_lock_file() 
     assert!(!store.is_session_active("s1"));
     assert!(!lock_file.exists());
 
-    let guard = store.claim_session("s1")?.ok_or("expected session lock")?;
+    let guard = Store::claim_session_at(dir.path(), "s1")?.ok_or("expected session lock")?;
     assert!(store.is_session_active("s1"));
     assert!(other.is_session_active("s1"));
-    assert!(other.claim_session("s1")?.is_none());
+    assert!(Store::claim_session_at(dir.path(), "s1")?.is_none());
 
     drop(guard);
     assert!(!store.is_session_active("s1"));

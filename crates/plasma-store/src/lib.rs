@@ -859,11 +859,6 @@ impl Store {
         })
     }
 
-    /// Acquire a per-session advisory lock while a turn is actively running.
-    pub fn claim_session(&self, sid: &str) -> Result<Option<SessionLock>> {
-        Self::claim_session_in(&self.store_dir, sid)
-    }
-
     /// Acquire a per-session advisory lock for a data directory.
     pub fn claim_session_at(dir: &Path, sid: &str) -> Result<Option<SessionLock>> {
         let store_dir = dir.join(STORE_DIR);
@@ -871,11 +866,7 @@ impl Store {
         if !sessions_dir.is_dir() {
             private_dir(&sessions_dir)?;
         }
-        Self::claim_session_in(&store_dir, sid)
-    }
-
-    fn claim_session_in(store_dir: &Path, sid: &str) -> Result<Option<SessionLock>> {
-        let path = session_lock_path(store_dir, sid);
+        let path = session_lock_path(&store_dir, sid);
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -1531,30 +1522,6 @@ impl Reader {
         })
     }
 
-    /// `(session, request id)` for every message created for a request.
-    pub fn message_requests(&self) -> Result<Vec<(String, String)>> {
-        self.read_with(
-            |s| {
-                !s.loaded_all
-                    && s.agg_kinds.iter().any(|(agg, kinds)| {
-                        !s.loaded_aggs.contains(agg) && kinds.contains(kind::MESSAGE_CREATED)
-                    })
-            },
-            |s| s.ensure_kind(kind::MESSAGE_CREATED),
-            |s| {
-                let mut out = Vec::new();
-                for (sid, msgs) in &s.messages {
-                    for m in msgs {
-                        if let Some(rid) = m.message.data["request_id"].as_str() {
-                            out.push((sid.clone(), rid.to_owned()));
-                        }
-                    }
-                }
-                Ok(out)
-            },
-        )
-    }
-
     /// Events of `kind` whose JSON `path` holds the string `val`, oldest first.
     pub fn events_where(&self, kind: &str, path: &str, val: &str) -> Result<Vec<Event>> {
         self.read_with(
@@ -1587,20 +1554,6 @@ impl Reader {
     /// that aggregate rather than scanning the entire store.
     pub fn has_in(&self, aggregate_id: &str, event_id: &str) -> Result<bool> {
         self.with_aggregate(aggregate_id, |s| Ok(s.event_ids.contains(event_id)))
-    }
-
-    /// The aggregates that have at least one event of `kind`.
-    pub fn aggregates_with(&self, kind: &str) -> Result<Vec<String>> {
-        self.with_state(|s| {
-            let mut out: Vec<String> = s
-                .agg_kinds
-                .iter()
-                .filter(|(_, kinds)| kinds.contains(kind))
-                .map(|(agg, _)| agg.clone())
-                .collect();
-            out.sort();
-            Ok(out)
-        })
     }
 
     /// The aggregate of an event whose id is `{prefix}{aggregate}{suffix}`.

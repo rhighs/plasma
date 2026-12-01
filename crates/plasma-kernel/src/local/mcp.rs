@@ -1,233 +1,252 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::mcpcfg::{self, Draft, Layer};
-use crate::{McpStatus, mcpimport, prompt};
-use serde_json::{Map, Value, json};
+use crate::{McpStatus as KernelMcpStatus, mcpimport, prompt};
+use plasma_protocol::{
+    Error as ProtocolError, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpRef,
+    McpSaved, McpServer, McpStatus,
+};
 
-use super::{ApiErr, App, Res, bad, missing};
+use super::{App, bad_request, kernel_err, not_found};
 
 const NAMES: usize = 20;
 
-fn row(s: &McpStatus) -> Value {
+fn server_row(s: &KernelMcpStatus) -> McpServer {
     let status = match s.state {
-        "ready" => json!({ "status": "connected" }),
-        "connecting" => json!({ "status": "pending" }),
-        "idle" => json!({ "status": "idle" }),
-        "failed" => json!({ "status": "failed", "error": s.error }),
-        "off" => json!({ "status": "disabled", "error": "disconnected here; enter connects it" }),
-        "needs_auth" => json!({
-            "status": "needs_auth",
-            "error": s.error.clone().unwrap_or_else(|| format!("run `plasma mcp login {}`", s.name)),
-        }),
-        _ => json!({ "status": "disabled", "error": s.error }),
+        "ready" => McpStatus {
+            status: "connected".into(),
+            error: None,
+        },
+        "connecting" => McpStatus {
+            status: "pending".into(),
+            error: None,
+        },
+        "idle" => McpStatus {
+            status: "idle".into(),
+            error: None,
+        },
+        "failed" => McpStatus {
+            status: "failed".into(),
+            error: s.error.clone(),
+        },
+        "off" => McpStatus {
+            status: "disabled".into(),
+            error: Some("disconnected here; enter connects it".into()),
+        },
+        "needs_auth" => McpStatus {
+            status: "needs_auth".into(),
+            error: Some(
+                s.error
+                    .clone()
+                    .unwrap_or_else(|| format!("run `plasma mcp login {}`", s.name)),
+            ),
+        },
+        _ => McpStatus {
+            status: "disabled".into(),
+            error: s.error.clone(),
+        },
     };
-    let mut v = json!({
-        "name": s.name,
-        "status": status,
-        "tools": s.tools,
-        "tokens": s.tokens,
-        "toolNames": s.tool_names.iter().take(NAMES).collect::<Vec<_>>(),
-    });
-    if !s.transport.is_empty() {
-        v["transport"] = json!(s.transport);
+    McpServer {
+        name: s.name.clone(),
+        status,
+        scope: None,
+        transport: (!s.transport.is_empty()).then(|| s.transport.clone()),
+        tools: u64::try_from(s.tools).ok(),
+        tokens: u64::try_from(s.tokens).ok(),
+        tool_names: s.tool_names.iter().take(NAMES).cloned().collect(),
     }
-    v
 }
 
 /// Runs what the config layers hold now: a server that is new or changed
 /// starts, one that is gone stops, the rest are left alone.
-pub async fn reload(app: &App, dir: &str) -> Result<(), ApiErr> {
-    let all = mcpcfg::find(Path::new(dir), &prompt::trusted()).map_err(|e| bad(&e))?;
+pub(super) async fn reload(app: &App, dir: &str) -> Result<(), ProtocolError> {
+    let all = mcpcfg::find(Path::new(dir), &prompt::trusted()).map_err(|e| bad_request(&e))?;
     app.k.mcp_apply(mcpcfg::resolve_each(&all)).await;
     Ok(())
 }
 
-fn strs(v: Option<&Value>, what: &str) -> Result<Vec<String>, ApiErr> {
-    let Some(v) = v.filter(|v| !v.is_null()) else {
-        return Ok(Vec::new());
-    };
-    v.as_array()
-        .and_then(|a| a.iter().map(|x| x.as_str().map(str::to_owned)).collect())
-        .ok_or_else(|| bad(&format!("{what} is a list of strings")))
-}
-
-fn refs(
-    v: Option<&Value>,
+fn resolve_refs(
+    values: &BTreeMap<String, Option<String>>,
     what: &str,
-    kept: &std::collections::BTreeMap<String, String>,
-) -> Result<Vec<(String, String)>, ApiErr> {
-    let Some(o) = v.filter(|v| !v.is_null()) else {
-        return Ok(Vec::new());
-    };
-    let o = o
-        .as_object()
-        .ok_or_else(|| bad(&format!("{what} is an object of name to value")))?;
-    o.iter()
+    kept: &BTreeMap<String, String>,
+) -> Result<Vec<(String, String)>, ProtocolError> {
+    values
+        .iter()
         .map(|(k, x)| match x {
-            Value::String(s) => Ok((k.clone(), s.clone())),
-            Value::Null => kept
+            Some(s) => Ok((k.clone(), s.clone())),
+            None => kept
                 .get(k)
                 .map(|s| (k.clone(), s.clone()))
-                .ok_or_else(|| bad(&format!("{what} {k} needs a value"))),
-            _ => Err(bad(&format!("{what} {k} is a string"))),
+                .ok_or_else(|| bad_request(&format!("{what} {k} needs a value"))),
         })
         .collect()
 }
 
-fn draft(name: &str, body: &Value, cur: Option<&mcpcfg::Found>) -> Result<Draft, ApiErr> {
-    let text = |k: &str| -> Result<Option<String>, ApiErr> {
-        match body.get(k) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) => Ok(Some(s.clone()).filter(|s| !s.trim().is_empty())),
-            Some(_) => Err(bad(&format!("{k} is a string"))),
-        }
-    };
-    let none = std::collections::BTreeMap::new();
+fn to_draft(
+    name: &str,
+    incoming: &McpDraft,
+    cur: Option<&mcpcfg::Found>,
+) -> Result<Draft, ProtocolError> {
+    let none = BTreeMap::new();
     let (env, headers) = cur.map_or((&none, &none), |c| (&c.cfg.env, &c.cfg.headers));
-    let timeout_s = match body.get("timeoutSeconds") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(
-            v.as_u64()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| bad("timeoutSeconds is a positive number"))?,
-        ),
+    let timeout_s = match incoming.timeout_seconds {
+        None => None,
+        Some(n) if n > 0 => Some(n),
+        Some(_) => return Err(bad_request("timeoutSeconds is a positive number")),
     };
-    let tools = strs(body.get("tools"), "tools")?;
     Ok(Draft {
         name: name.to_owned(),
-        url: text("url")?,
-        command: text("command")?,
-        args: strs(body.get("args"), "args")?,
-        headers: refs(body.get("headers"), "header", headers)?,
-        env: refs(body.get("env"), "env", env)?,
-        tools: (!tools.is_empty()).then_some(tools),
+        url: incoming
+            .url
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned),
+        command: incoming
+            .command
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned),
+        args: incoming.args.clone(),
+        headers: resolve_refs(&incoming.headers, "header", headers)?,
+        env: resolve_refs(&incoming.env, "env", env)?,
+        tools: (!incoming.tools.is_empty()).then(|| incoming.tools.clone()),
         timeout_s,
     })
 }
 
-fn listed(r: &[(String, String)]) -> Vec<Value> {
-    r.iter()
-        .map(|(k, v)| json!({ "name": k, "ref": v.contains("${").then_some(v) }))
+fn listed(map: &BTreeMap<String, String>) -> Vec<McpRef> {
+    map.iter()
+        .map(|(k, v)| McpRef {
+            name: k.clone(),
+            reference: v.contains("${").then(|| v.clone()),
+        })
         .collect()
 }
 
-fn config(f: &mcpcfg::Found) -> Value {
-    let pairs = |m: &std::collections::BTreeMap<String, String>| -> Vec<(String, String)> {
-        m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+fn to_config(f: &mcpcfg::Found) -> McpConfig {
+    McpConfig {
+        name: f.name.clone(),
+        file: f.file.to_string_lossy().into_owned(),
+        url: f.cfg.url.clone(),
+        command: f.cfg.command.clone(),
+        args: f.cfg.args.clone(),
+        env: listed(&f.cfg.env),
+        headers: listed(&f.cfg.headers),
+        tools: f.cfg.tools.clone().unwrap_or_default(),
+        timeout_seconds: f.cfg.timeout_s,
+    }
+}
+
+fn creds() -> Result<std::path::PathBuf, ProtocolError> {
+    mcpcfg::creds_dir().ok_or_else(|| bad_request("set HOME or XDG_DATA_HOME"))
+}
+
+pub(super) fn get(name: &str, dir: &str) -> Result<McpConfig, ProtocolError> {
+    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
+    let all = mcpcfg::find(cwd, &trusted).map_err(|e| bad_request(&e))?;
+    let f = mcpcfg::select(&all, name)
+        .map_err(|e| bad_request(&e))?
+        .ok_or_else(|| not_found(&format!("no mcp server named {name}")))?;
+    Ok(to_config(f))
+}
+
+pub(super) async fn set(
+    app: &App,
+    name: &str,
+    incoming: &McpDraft,
+    dir: &str,
+) -> Result<McpSaved, ProtocolError> {
+    let layer = match incoming.layer.as_deref() {
+        None => None,
+        Some("global") => Some(Layer::Global),
+        Some("project") => Some(Layer::Project),
+        Some(l) => return Err(bad_request(&format!("layer is global or project, not {l}"))),
     };
-    json!({
-        "name": f.name,
-        "file": f.file,
-        "url": f.cfg.url,
-        "command": f.cfg.command,
-        "args": f.cfg.args,
-        "env": listed(&pairs(&f.cfg.env)),
-        "headers": listed(&pairs(&f.cfg.headers)),
-        "tools": f.cfg.tools.clone().unwrap_or_default(),
-        "timeoutSeconds": f.cfg.timeout_s,
+    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
+    let all = mcpcfg::find(cwd, &trusted).map_err(|e| bad_request(&e))?;
+    let cur = mcpcfg::select(&all, name).map_err(|e| bad_request(&e))?;
+    let d = to_draft(name, incoming, cur)?;
+    let file = mcpcfg::add(cwd, &trusted, &creds()?, &d, layer, incoming.replace)
+        .map_err(|e| bad_request(&e))?;
+    reload(app, dir).await?;
+    Ok(McpSaved {
+        name: name.to_owned(),
+        file: file.to_string_lossy().into_owned(),
     })
 }
 
-fn creds() -> Result<std::path::PathBuf, ApiErr> {
-    mcpcfg::creds_dir().ok_or_else(|| bad("set HOME or XDG_DATA_HOME"))
+pub(super) async fn remove(app: &App, name: &str, dir: &str) -> Result<(), ProtocolError> {
+    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
+    mcpcfg::remove(cwd, &trusted, &creds()?, name)
+        .map_err(|e| bad_request(&e))?
+        .ok_or_else(|| not_found(&format!("no mcp server named {name}")))?;
+    reload(app, dir).await
 }
 
-pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) -> Res {
-    let name = p.first().copied().unwrap_or("");
+pub(super) fn candidates(dir: &str) -> Result<Vec<McpCandidate>, ProtocolError> {
     let (cwd, trusted) = (Path::new(dir), prompt::trusted());
-    match op {
-        "mcp.server.get" => {
-            let all = mcpcfg::find(cwd, &trusted).map_err(|e| bad(&e))?;
-            let f = mcpcfg::select(&all, name)
-                .map_err(|e| bad(&e))?
-                .ok_or_else(|| missing(&format!("no mcp server named {name}")))?;
-            Ok(json!({ "data": config(f) }))
-        }
-        "mcp.server.set" => {
-            let layer = match body.get("layer").and_then(Value::as_str) {
-                None => None,
-                Some("global") => Some(Layer::Global),
-                Some("project") => Some(Layer::Project),
-                Some(l) => return Err(bad(&format!("layer is global or project, not {l}"))),
-            };
-            let replace = body
-                .get("replace")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let all = mcpcfg::find(cwd, &trusted).map_err(|e| bad(&e))?;
-            let d = draft(name, body, mcpcfg::select(&all, name).map_err(|e| bad(&e))?)?;
-            let file =
-                mcpcfg::add(cwd, &trusted, &creds()?, &d, layer, replace).map_err(|e| bad(&e))?;
-            reload(app, dir).await?;
-            Ok(json!({ "data": { "name": name, "file": file } }))
-        }
-        "mcp.server.remove" => {
-            mcpcfg::remove(cwd, &trusted, &creds()?, name)
-                .map_err(|e| bad(&e))?
-                .ok_or_else(|| missing(&format!("no mcp server named {name}")))?;
-            reload(app, dir).await?;
-            Ok(Value::Null)
-        }
-        "mcp.import.list" => {
-            let have: Vec<String> = mcpcfg::find(cwd, &trusted)
-                .map_err(|e| bad(&e))?
-                .into_iter()
-                .map(|f| f.name)
-                .collect();
-            let rows: Vec<Value> = mcpimport::candidates(cwd, &have)
-                .iter()
-                .map(|c| {
-                    json!({ "id": c.id, "source": c.source, "name": c.name, "note": c.note, "skip": c.skip })
-                })
-                .collect();
-            Ok(json!({ "data": rows }))
-        }
-        "mcp.import.run" => {
-            let ids = strs(body.get("ids"), "ids")?;
-            if ids.is_empty() {
-                return Err(bad("ids names at least one candidate"));
-            }
-            let done = mcpimport::import(cwd, &trusted, &creds()?, &ids).map_err(|e| bad(&e))?;
-            reload(app, dir).await?;
-            let rows: Vec<Value> = done
-                .into_iter()
-                .map(|(id, r)| {
-                    let mut o = Map::new();
-                    o.insert("id".into(), json!(id));
-                    o.insert("error".into(), json!(r.err()));
-                    Value::Object(o)
-                })
-                .collect();
-            Ok(json!({ "data": rows }))
-        }
-        "mcp.list" => {
-            app.k.mcp_ensure_started();
-            Ok(json!({
-                "location": { "directory": dir },
-                "data": app.k.mcp_status().iter().map(row).collect::<Vec<_>>(),
-            }))
-        }
-        "mcp.server.login" => {
-            let url = app.k.mcp_login(name).await.map_err(ApiErr::from)?;
-            crate::open_url(&url);
-            Ok(json!({ "data": { "url": url } }))
-        }
-        "mcp.server.logout" => {
-            app.k.mcp_logout(name).await.map_err(ApiErr::from)?;
-            Ok(Value::Null)
-        }
-        "experimental.mcp.connect" | "experimental.mcp.disconnect" => {
-            if !app.k.mcp_status().iter().any(|s| s.name == name) {
-                return Err(missing(&format!("no mcp server named {name}")));
-            }
-            let res = if op == "experimental.mcp.connect" {
-                app.k.mcp_connect(name)
-            } else {
-                app.k.mcp_disconnect(name).await
-            };
-            res.map_err(ApiErr::from)?;
-            Ok(Value::Null)
-        }
-        o => Err(missing(&format!("{o} is not available in this build"))),
+    let have: Vec<String> = mcpcfg::find(cwd, &trusted)
+        .map_err(|e| bad_request(&e))?
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+    Ok(mcpimport::candidates(cwd, &have)
+        .into_iter()
+        .map(|c| McpCandidate {
+            id: c.id,
+            source: c.source.to_owned(),
+            name: c.name,
+            note: c.note,
+            skip: c.skip,
+        })
+        .collect())
+}
+
+pub(super) async fn import(
+    app: &App,
+    ids: &[String],
+    dir: &str,
+) -> Result<Vec<McpImported>, ProtocolError> {
+    if ids.is_empty() {
+        return Err(bad_request("ids names at least one candidate"));
     }
+    let (cwd, trusted) = (Path::new(dir), prompt::trusted());
+    let done = mcpimport::import(cwd, &trusted, &creds()?, ids).map_err(|e| bad_request(&e))?;
+    reload(app, dir).await?;
+    Ok(done
+        .into_iter()
+        .map(|(id, r)| McpImported { id, error: r.err() })
+        .collect())
+}
+
+pub(super) fn list(app: &App) -> Vec<McpServer> {
+    app.k.mcp_ensure_started();
+    app.k.mcp_status().iter().map(server_row).collect()
+}
+
+pub(super) async fn login(app: &App, name: &str) -> Result<McpLogin, ProtocolError> {
+    let url = app.k.mcp_login(name).await.map_err(kernel_err)?;
+    crate::open_url(&url);
+    Ok(McpLogin { url })
+}
+
+pub(super) async fn logout(app: &App, name: &str) -> Result<(), ProtocolError> {
+    app.k.mcp_logout(name).await.map_err(kernel_err)
+}
+
+pub(super) async fn set_connected(
+    app: &App,
+    name: &str,
+    connect: bool,
+) -> Result<(), ProtocolError> {
+    if !app.k.mcp_status().iter().any(|s| s.name == name) {
+        return Err(not_found(&format!("no mcp server named {name}")));
+    }
+    let res = if connect {
+        app.k.mcp_connect(name)
+    } else {
+        app.k.mcp_disconnect(name).await
+    };
+    res.map_err(kernel_err)
 }

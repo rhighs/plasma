@@ -1,11 +1,15 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use plasma_protocol::{
+    AttemptStatus, AttemptTime, Error as ProtocolError, IntegrationInfo, IntegrationMethod,
+    OAuthAttempt,
+};
 use plasma_provider::{Auth, Login, Wire};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::task::AbortHandle;
 
-use super::{ApiErr, App, Res, bad, events, id, missing};
+use super::{App, bad_request, events, id, not_found};
 
 const CHATGPT_METHOD: &str = "chatgpt";
 const ANTHROPIC_METHOD: &str = "anthropic";
@@ -43,148 +47,139 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub async fn handle(app: &App, op: &str, p: &[&str], dir: &str, body: &Value) -> Res {
-    let integration = p.first().copied().unwrap_or("");
-    let attempt = p.get(1).copied().unwrap_or("");
-    match op {
-        "integration.list" => {
-            let mut data = Vec::new();
-            for c in app.k.providers() {
-                let methods = match c.auth {
-                    Auth::None => continue,
-                    Auth::ChatGpt => vec![json!({
-                        "type": "oauth",
-                        "id": CHATGPT_METHOD,
-                        "label": "ChatGPT Plus/Pro subscription (OAuth)"
-                    })],
-                    Auth::Anthropic => vec![
-                        json!({
-                            "type": "oauth",
-                            "id": ANTHROPIC_METHOD,
-                            "label": "Claude Pro/Max subscription (OAuth)"
-                        }),
-                        json!({
-                            "type": "key",
-                            "label": "API key or setup token"
-                        }),
-                    ],
-                    Auth::Key { .. } => vec![json!({ "type": "key", "label": "API key" })],
-                };
-                let connected = c.has_credentials(app.k.cred_dir());
-                data.push(json!({
-                    "id": c.name,
-                    "name": c.base_url,
-                    "methods": methods,
-                    "connections": if connected { vec![json!({})] } else { Vec::new() },
-                }));
-            }
-            data.push(json!({
-                "id": CUSTOM,
-                "name": "any OpenAI or Anthropic-compatible API: /connect custom <name> <base-url> [key]",
-                "methods": [{ "type": "custom", "label": "base URL, wire and optional key" }],
-                "connections": [],
-            }));
-            Ok(json!({ "location": { "directory": dir }, "data": data }))
-        }
-        "integration.connect.key" => {
-            let key = body
-                .get("key")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-                .ok_or_else(|| bad("key is required"))?;
-            if !app.k.providers().iter().any(|c| {
-                c.name == integration && matches!(c.auth, Auth::Key { .. } | Auth::Anthropic)
-            }) {
-                return Err(missing(&format!("{integration} takes no API key")));
-            }
-            plasma_provider::save_key(app.k.cred_dir(), integration, key)
-                .map_err(|e| ApiErr(500, e.to_string()))?;
-            Ok(Value::Null)
-        }
-        "integration.custom.connect" => {
-            if integration == CUSTOM {
-                return Err(bad(
-                    "name the provider: /connect custom <name> <base-url> [key]",
-                ));
-            }
-            let base_url = body
-                .get("baseURL")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("baseURL is required"))?;
-            let key = body
-                .get("key")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|k| !k.is_empty());
-            let wire = match body
-                .get("wire")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|w| !w.is_empty())
-            {
-                None | Some("openai-chat") => Wire::OpenaiChat,
-                Some("openai-responses") => Wire::OpenaiResponses,
-                Some("anthropic") => Wire::Anthropic,
-                Some(other) => {
-                    return Err(bad(&format!(
-                        "unknown wire `{other}`; use openai-chat, openai-responses, or anthropic"
-                    )));
-                }
-            };
-            super::providers::upsert_custom(app, integration, wire, base_url, key)?;
-            Ok(Value::Null)
-        }
-        "integration.oauth.connect" => connect(app, integration, body),
-        "integration.oauth.status" => {
-            let cur = lock(&app.login);
-            let a = cur
-                .as_ref()
-                .filter(|a| a.id == attempt && a.integration == integration)
-                .ok_or_else(|| missing(&format!("unknown login attempt {attempt}")))?;
-            let (status, message) = match &*lock(&a.status) {
-                Status::Pending => ("pending", None),
-                Status::Complete => ("complete", None),
-                Status::Failed(m) => ("failed", Some(m.clone())),
-            };
-            Ok(json!({ "data": { "status": status, "message": message } }))
-        }
-        "integration.oauth.complete" => complete(app, integration, attempt, body).await,
-        o => Err(missing(&format!("{o} is not available in this build"))),
+pub(super) fn list(app: &App) -> Vec<IntegrationInfo> {
+    let mut data = Vec::new();
+    for c in app.k.providers() {
+        let methods = match c.auth {
+            Auth::None => continue,
+            Auth::ChatGpt => vec![IntegrationMethod {
+                kind: "oauth".into(),
+                id: Some(CHATGPT_METHOD.into()),
+                label: Some("ChatGPT Plus/Pro subscription (OAuth)".into()),
+            }],
+            Auth::Anthropic => vec![
+                IntegrationMethod {
+                    kind: "oauth".into(),
+                    id: Some(ANTHROPIC_METHOD.into()),
+                    label: Some("Claude Pro/Max subscription (OAuth)".into()),
+                },
+                IntegrationMethod {
+                    kind: "key".into(),
+                    id: None,
+                    label: Some("API key or setup token".into()),
+                },
+            ],
+            Auth::Key { .. } => vec![IntegrationMethod {
+                kind: "key".into(),
+                id: None,
+                label: Some("API key".into()),
+            }],
+        };
+        let connected = c.has_credentials(app.k.cred_dir());
+        data.push(IntegrationInfo {
+            id: c.name,
+            name: c.base_url,
+            methods,
+            connections: if connected {
+                vec![json!({})]
+            } else {
+                Vec::new()
+            },
+        });
     }
+    data.push(IntegrationInfo {
+        id: CUSTOM.into(),
+        name: "any OpenAI or Anthropic-compatible API: /connect custom <name> <base-url> [key]"
+            .into(),
+        methods: vec![IntegrationMethod {
+            kind: "custom".into(),
+            id: None,
+            label: Some("base URL, wire and optional key".into()),
+        }],
+        connections: Vec::new(),
+    });
+    data
 }
 
-fn connect(app: &App, integration: &str, body: &Value) -> Res {
+pub(super) fn connect_key(app: &App, integration: &str, key: &str) -> Result<(), ProtocolError> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(bad_request("key is required"));
+    }
+    if !app
+        .k
+        .providers()
+        .iter()
+        .any(|c| c.name == integration && matches!(c.auth, Auth::Key { .. } | Auth::Anthropic))
+    {
+        return Err(not_found(&format!("{integration} takes no API key")));
+    }
+    plasma_provider::save_key(app.k.cred_dir(), integration, key)
+        .map_err(|e| ProtocolError::Retryable(e.to_string()))
+}
+
+pub(super) fn connect_custom(
+    app: &App,
+    integration: &str,
+    base_url: &str,
+    key: Option<&str>,
+    wire: Option<&str>,
+) -> Result<(), ProtocolError> {
+    if integration == CUSTOM {
+        return Err(bad_request(
+            "name the provider: /connect custom <name> <base-url> [key]",
+        ));
+    }
+    let key = key.map(str::trim).filter(|k| !k.is_empty());
+    let wire = match wire.map(str::trim).filter(|w| !w.is_empty()) {
+        None | Some("openai-chat") => Wire::OpenaiChat,
+        Some("openai-responses") => Wire::OpenaiResponses,
+        Some("anthropic") => Wire::Anthropic,
+        Some(other) => {
+            return Err(bad_request(&format!(
+                "unknown wire `{other}`; use openai-chat, openai-responses, or anthropic"
+            )));
+        }
+    };
+    super::providers::upsert_custom(app, integration, wire, base_url, key)?;
+    Ok(())
+}
+
+pub(super) fn connect_oauth(
+    app: &App,
+    integration: &str,
+    method: &str,
+) -> Result<OAuthAttempt, ProtocolError> {
     let provider = app
         .k
         .providers()
         .into_iter()
         .find(|c| c.name == integration)
-        .ok_or_else(|| missing(&format!("{integration} has no login")))?;
+        .ok_or_else(|| not_found(&format!("{integration} has no login")))?;
     let flow = match provider.auth {
         Auth::ChatGpt => {
-            if body.get("methodID").and_then(Value::as_str) != Some(CHATGPT_METHOD) {
-                return Err(bad(&format!(
+            if method != CHATGPT_METHOD {
+                return Err(bad_request(&format!(
                     "{integration} logs in with method {CHATGPT_METHOD}"
                 )));
             }
             Flow::ChatGpt
         }
         Auth::Anthropic => {
-            if body.get("methodID").and_then(Value::as_str) != Some(ANTHROPIC_METHOD) {
-                return Err(bad(&format!(
+            if method != ANTHROPIC_METHOD {
+                return Err(bad_request(&format!(
                     "{integration} logs in with method {ANTHROPIC_METHOD}"
                 )));
             }
             Flow::Anthropic
         }
-        _ => return Err(missing(&format!("{integration} has no login"))),
+        _ => return Err(not_found(&format!("{integration} has no login"))),
     };
 
     let (login, instructions, status, callback) = match flow {
         Flow::ChatGpt => {
             let login = plasma_provider::login_url(&app.opts.oauth)
-                .map_err(|e| ApiErr(500, e.to_string()))?;
+                .map_err(|e| ProtocolError::Retryable(e.to_string()))?;
             let status = Arc::new(Mutex::new(Status::Pending));
             let task = {
                 let (oauth, login, creds, status) = (
@@ -211,7 +206,7 @@ fn connect(app: &App, integration: &str, body: &Value) -> Res {
         }
         Flow::Anthropic => {
             let login = plasma_provider::anthropic_login_url(&app.anthropic_oauth)
-                .map_err(|e| ApiErr(500, e.to_string()))?;
+                .map_err(|e| ProtocolError::Retryable(e.to_string()))?;
             let status = Arc::new(Mutex::new(Status::Pending));
             let task = {
                 let status = Arc::clone(&status);
@@ -245,29 +240,58 @@ fn connect(app: &App, integration: &str, body: &Value) -> Res {
         status,
         callback,
     });
-    Ok(json!({ "data": {
-        "attemptID": attempt_id,
-        "url": url,
-        "instructions": instructions,
-        "mode": "code",
-        "time": { "created": created, "expires": created + 600_000 },
-    }}))
+    Ok(OAuthAttempt {
+        attempt_id,
+        url,
+        instructions: instructions.into(),
+        mode: "code".into(),
+        time: AttemptTime {
+            created: created as f64,
+            expires: (created + 600_000) as f64,
+        },
+    })
 }
 
-async fn complete(app: &App, integration: &str, attempt: &str, body: &Value) -> Res {
-    let code = body
-        .get("code")
-        .and_then(Value::as_str)
+pub(super) fn oauth_status(
+    app: &App,
+    integration: &str,
+    attempt: &str,
+) -> Result<AttemptStatus, ProtocolError> {
+    let cur = lock(&app.login);
+    let a = cur
+        .as_ref()
+        .filter(|a| a.id == attempt && a.integration == integration)
+        .ok_or_else(|| not_found(&format!("unknown login attempt {attempt}")))?;
+    let (status, message) = match &*lock(&a.status) {
+        Status::Pending => ("pending", None),
+        Status::Complete => ("complete", None),
+        Status::Failed(m) => ("failed", Some(m.clone())),
+    };
+    Ok(AttemptStatus {
+        status: status.into(),
+        message,
+    })
+}
+
+pub(super) async fn complete_oauth(
+    app: &App,
+    integration: &str,
+    attempt: &str,
+    code: Option<&str>,
+) -> Result<(), ProtocolError> {
+    let code = code
         .filter(|c| !c.trim().is_empty())
-        .ok_or_else(|| bad("code is required"))?;
+        .ok_or_else(|| bad_request("code is required"))?;
     let (flow, login, status, callback) = {
         let cur = lock(&app.login);
         let a = cur
             .as_ref()
             .filter(|a| a.id == attempt && a.integration == integration)
-            .ok_or_else(|| missing(&format!("unknown login attempt {attempt}")))?;
+            .ok_or_else(|| not_found(&format!("unknown login attempt {attempt}")))?;
         if !matches!(*lock(&a.status), Status::Pending) {
-            return Err(ApiErr(409, "the login attempt has ended".into()));
+            return Err(ProtocolError::Conflict(
+                "the login attempt has ended".into(),
+            ));
         }
         (
             a.flow,
@@ -276,12 +300,13 @@ async fn complete(app: &App, integration: &str, attempt: &str, body: &Value) -> 
             a.callback.clone(),
         )
     };
-    let http = plasma_provider::http_client().map_err(|e| ApiErr(500, e.to_string()))?;
+    let http =
+        plasma_provider::http_client().map_err(|e| ProtocolError::Retryable(e.to_string()))?;
     match flow {
         Flow::ChatGpt => {
             plasma_provider::complete_login(&http, &app.opts.oauth, &login, code, app.k.cred_dir())
                 .await
-                .map_err(|e| bad(&e.to_string()))?;
+                .map_err(|e| bad_request(&e.to_string()))?;
         }
         Flow::Anthropic => {
             plasma_provider::complete_anthropic_login(
@@ -292,10 +317,10 @@ async fn complete(app: &App, integration: &str, attempt: &str, body: &Value) -> 
                 app.k.cred_dir(),
             )
             .await
-            .map_err(|e| bad(&e.to_string()))?;
+            .map_err(|e| bad_request(&e.to_string()))?;
         }
     }
     callback.abort();
     *lock(&status) = Status::Complete;
-    Ok(Value::Null)
+    Ok(())
 }

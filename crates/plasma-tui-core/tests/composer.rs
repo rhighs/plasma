@@ -552,13 +552,9 @@ fn first_prompt_keeps_its_start_time_while_the_session_is_created() -> Test {
 }
 
 #[test]
-fn prepare_paste_and_snapshot_validation_reject_unicode_tag_characters() {
+fn prepare_paste_rejects_unicode_tag_characters() {
     let tagged = "hello\u{e0000}\u{e0001}\u{e0041}\u{e007f}world";
     assert_eq!(prepare_paste(tagged), "helloworld");
-
-    let mut composer = Composer::default();
-    composer.set_draft(tagged);
-    assert!(!composer.snapshot().valid_editor());
 }
 
 #[test]

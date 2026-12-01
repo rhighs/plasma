@@ -1217,12 +1217,6 @@ pub struct McpImported {
     pub error: Option<String>,
 }
 
-/// A generic `{ data }` envelope.
-#[derive(Debug, Clone, Deserialize)]
-pub struct DataEnvelope<T> {
-    pub data: T,
-}
-
 /// One `FileSystem.Entry` from `fs.find`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileEntry {
@@ -1236,12 +1230,6 @@ pub struct FileEntry {
 pub enum FileEntryKind {
     File,
     Directory,
-}
-
-/// The `vcs.get` response: `{ location, data }`.
-#[derive(Debug, Clone, Deserialize)]
-pub struct VcsResponse {
-    pub data: VcsInfo,
 }
 
 /// The version control state of a location.

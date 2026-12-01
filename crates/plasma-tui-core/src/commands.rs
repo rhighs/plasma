@@ -2,8 +2,6 @@
 //! description. Slash completion, the palette, the help sheet and the slash
 //! table in `docs/cheatsheet.md` are all derived from [`COMMANDS`].
 
-use crate::fuzzy;
-
 /// Where a command is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -200,50 +198,6 @@ pub fn completed(typed: &str) -> impl Iterator<Item = &'static CommandSpec> {
 /// Every command name.
 pub fn names() -> impl Iterator<Item = &'static str> {
     COMMANDS.iter().map(|spec| spec.name)
-}
-
-/// The closest known name to a mistyped one: the best fuzzy match, else the
-/// nearest name within two edits. `None` when nothing is close.
-pub fn suggest<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let known: Vec<&str> = known.into_iter().collect();
-    let fuzzy = fuzzy::filter(known.clone(), name, |item| item);
-    if let Some(best) = fuzzy.first() {
-        return Some(best);
-    }
-    let needle = name.to_lowercase();
-    known
-        .into_iter()
-        .map(|item| (distance(&needle, &item.to_lowercase()), item))
-        .filter(|(edits, item)| *edits <= 2 && *edits < item.chars().count())
-        .min_by_key(|(edits, _)| *edits)
-        .map(|(_, item)| item)
-}
-
-/// Optimal string alignment distance: insertions, deletions, substitutions
-/// and adjacent transpositions each cost one.
-fn distance(left: &str, right: &str) -> usize {
-    let a: Vec<char> = left.chars().collect();
-    let b: Vec<char> = right.chars().collect();
-    let mut rows = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for (i, row) in rows.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in rows[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (rows[i - 1][j] + 1)
-                .min(rows[i][j - 1] + 1)
-                .min(rows[i - 1][j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(rows[i - 2][j - 2] + 1);
-            }
-            rows[i][j] = best;
-        }
-    }
-    rows[a.len()][b.len()]
 }
 
 /// The slash-command section of `docs/cheatsheet.md`, generated from the
