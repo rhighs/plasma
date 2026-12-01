@@ -242,8 +242,7 @@ fn open_absolute(path: &Path, directory: bool) -> Option<File> {
 
 #[cfg(unix)]
 fn open_beneath(mut dir: File, path: &Path, directory: bool) -> Option<File> {
-    use nix::fcntl::{OFlag, openat};
-    use nix::sys::stat::Mode;
+    use rustix::fs::{Mode, OFlags, openat};
     use std::path::Component;
 
     let mut parts = path.components().peekable();
@@ -251,9 +250,9 @@ fn open_beneath(mut dir: File, path: &Path, directory: bool) -> Option<File> {
         let Component::Normal(name) = part else {
             return None;
         };
-        let mut flags = OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         if directory || parts.peek().is_some() {
-            flags |= OFlag::O_DIRECTORY;
+            flags |= OFlags::DIRECTORY;
         }
         dir = openat(&dir, name, flags, Mode::empty()).ok()?.into();
     }
@@ -471,6 +470,20 @@ fn today() -> String {
 mod tests {
     use std::os::unix::fs::MetadataExt;
 
+    fn mkfifo(path: &std::path::Path) -> std::io::Result<()> {
+        let status = std::process::Command::new("mkfifo")
+            .args(["-m", "600"])
+            .arg(path)
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "mkfifo exited with {status}"
+            )))
+        }
+    }
+
     #[test]
     fn a_replaced_rule_path_stays_scoped() -> Result<(), Box<dyn std::error::Error>> {
         use std::fs;
@@ -500,7 +513,6 @@ mod tests {
 
     #[test]
     fn a_rule_replaced_with_a_fifo_does_not_block() -> Result<(), Box<dyn std::error::Error>> {
-        use nix::{sys::stat::Mode, unistd::mkfifo};
         use std::{fs, sync::mpsc, time::Duration};
 
         let dir = tempfile::tempdir()?;
@@ -509,7 +521,7 @@ mod tests {
         fs::write(&rule, "Regular file")?;
         let checked = rule.canonicalize()?;
         fs::remove_file(&rule)?;
-        mkfifo(&rule, Mode::S_IRUSR | Mode::S_IWUSR)?;
+        mkfifo(&rule)?;
 
         let relative = checked.strip_prefix(&root)?.to_path_buf();
         let (tx, rx) = mpsc::channel();
@@ -535,7 +547,6 @@ mod tests {
     #[test]
     fn project_layer_system_append_and_agents_reject_escaping_symlinks_and_fifos()
     -> Result<(), Box<dyn std::error::Error>> {
-        use nix::{sys::stat::Mode, unistd::mkfifo};
         use std::fs;
         use std::os::unix::fs::symlink;
 
@@ -562,7 +573,7 @@ mod tests {
             outside.join("agents/leak.md"),
             plasma.join("agents/leak.md"),
         )?;
-        mkfifo(&plasma.join("APPEND.md"), Mode::S_IRUSR | Mode::S_IWUSR)?;
+        mkfifo(&plasma.join("APPEND.md"))?;
 
         assert!(
             super::read_layer_file(&plasma, std::path::Path::new("SYSTEM.md"), false).is_none()

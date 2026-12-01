@@ -307,10 +307,13 @@ impl Link {
 impl Drop for Link {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if let Some(pid) = self.pid.and_then(|p| i32::try_from(p).ok()) {
-            use nix::sys::signal::{Signal, killpg};
-            use nix::unistd::Pid;
-            let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        if let Some(pid) = self
+            .pid
+            .and_then(|p| i32::try_from(p).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            use rustix::process::{Signal, kill_process_group};
+            let _ = kill_process_group(pid, Signal::KILL);
         }
         #[cfg(windows)]
         if let Some(pid) = self.pid {

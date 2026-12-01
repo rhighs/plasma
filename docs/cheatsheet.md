@@ -1,16 +1,13 @@
 # Cheatsheet
 
-Every key and slash command the Rust TUI implements. This page is built from two sources:
+Every key and slash command the Rust TUI implements. Keys come from `crates/plasma-tui/src/keys.rs` (`KeyMap::default`, `BINDINGS`, and the fixed keys of each surface), checked by `cargo test -p plasma-tui --test keys`.
 
-- `crates/plasma-tui/src/keys.rs`: the default chords (`KeyMap::default`), the ids that rebind them (`BINDINGS`), and the fixed keys of each surface.
-- `crates/plasma-tui/keybind-manifest.json`: the committed keybind manifest. The `cheatsheet` tests in `crates/plasma-tui/tests/keys.rs` (`cargo test -p plasma-tui --test keys`) check this page against it.
-
-The manifest lists 250 ids, including ids from earlier clients. The Rust client binds 11 and reads `leader` as a sequence prefix. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
+The Rust client binds 11 keybind ids and reads `leader` as a sequence prefix. Other ids from earlier clients parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
 
 ## Reading this page
 
 - Modifiers are joined with `+`. A sequence is two keys separated by a space: `ctrl+x t` means press `ctrl+x`, release it, then press `t`.
-- The **client default** is what the Rust client binds when `[tui.keybinds]` has no override. The manifest also has a default for each id. For most ids the two are different, because the manifest defaults belong to the earlier client. Only the client default applies.
+- The **client default** is what the Rust client binds when `[tui.keybinds]` has no override.
 - Rebind an id under `[tui.keybinds]` in `~/.plasma/config.toml`. The client only reads it. See [settings](settings.md#tui).
 
   ```toml
@@ -28,20 +25,20 @@ The manifest lists 250 ids, including ids from earlier clients. The Rust client 
 
 ## Rebindable keys
 
-| Client default | Action | Keybind id | Manifest default |
-|---|---|---|---|
-| `ctrl+x t` | Show or hide reasoning for this session | `session.toggle.thinking` | `<leader>shift+t` |
-| `esc` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` | `esc` |
-| `ctrl+s` | Sessions overlay | `session.list` | `<leader>l` |
-| `ctrl+t` | Models overlay | `model.list` | `<leader>m` |
-| `ctrl+p` | Commands overlay (palette) | `command.palette.show` | `ctrl+p` |
-| `ctrl+a` | Tasks overlay: children of this session (`/tasks`) | `agents.focus` | `<leader>o` |
-| `ctrl+g` | Help sheet | `help.show` | `f1` |
-| `ctrl+r` | Retry the newest rejected prompt | `session.retry` | `<leader>shift+r` |
-| `ctrl+o` | Expand every tool call in the transcript; again to fold them back. Fullscreen re-renders in place; in `--inline` it applies to calls not yet printed | `transcript.expand` | `none` |
-| `pageup` | Scroll the fullscreen transcript one page toward older output | `session.page.up` | `pageup,ctrl+alt+b` |
-| `pagedown` | Scroll the fullscreen transcript one page toward newer output | `session.page.down` | `pagedown,ctrl+alt+f` |
-| `ctrl+x` | First key of a `<leader>` sequence | `leader` | `ctrl+x` |
+| Client default | Action | Keybind id |
+|---|---|---|
+| `ctrl+x t` | Show or hide reasoning for this session | `session.toggle.thinking` |
+| `esc` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` |
+| `ctrl+s` | Sessions overlay | `session.list` |
+| `ctrl+t` | Models overlay | `model.list` |
+| `ctrl+p` | Commands overlay (palette) | `command.palette.show` |
+| `ctrl+a` | Tasks overlay: children of this session (`/tasks`) | `agents.focus` |
+| `ctrl+g` | Help sheet | `help.show` |
+| `ctrl+r` | Retry the newest rejected prompt | `session.retry` |
+| `ctrl+o` | Expand every tool call in the transcript; again to fold them back. Fullscreen re-renders in place; in `--inline` it applies to calls not yet printed | `transcript.expand` |
+| `pageup` | Scroll the fullscreen transcript one page toward older output | `session.page.up` |
+| `pagedown` | Scroll the fullscreen transcript one page toward newer output | `session.page.down` |
+| `ctrl+x` | First key of a `<leader>` sequence | `leader` |
 
 `ctrl+m`, `ctrl+enter` and `shift+enter` send the same byte as `enter` in most terminals. Without the Kitty keyboard protocol (`terminal.kitty_keyboard`, probed at startup) they submit the draft, so no default uses them: the models overlay is `ctrl+t`, and `alt+enter` or `ctrl+j` inserts a newline everywhere.
 
@@ -104,18 +101,6 @@ Pending prompts appear above the input: up to two previews, then a count of addi
 
 Use a new correction prompt to clarify a prompt that has already started.
 
-## Mouse
-
-At the inline prompt, the terminal owns the wheel, selection and copy. Inline has no click-to-expand and cannot keep borders out of a copy: the terminal selects raw cells. Press `pgup` to open retained history, wheel over its text to scroll it, and press `esc` to return to the prompt and native mouse handling. Fullscreen, the default, selects content only. In inline mode `ctrl+o` expands the calls that are not printed yet and says so, because a call already printed to the scrollback cannot be redrawn.
-
-| Input | Action |
-|---|---|
-| click a tool call | Expand that call in place: the whole command, its output or its diff with context. Click again to collapse it. Other calls keep their state. |
-| click `+N more` | List every call of a long tool run. Click the closing row to fold it again. |
-| click a finished subagent | Show its whole result. Click again to collapse it. |
-| wheel | Scroll the transcript. |
-| drag | Select text; the release copies it. Only content is selectable: a drag stays inside the transcript or the composer text where it started, and the composer's border, its marker, the transcript gutter and row marks, the status row and popups are never highlighted or copied. A press on one of them starts no selection (a click there still expands a tool call). A wrapped draft copies back as the line you typed. |
-
 ## Popups
 
 `/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. Names match by letters in order (`/mdl` finds `/models`) and tolerate a typo, one edit up to four characters and two beyond (`/sesions` finds `/sessions`), ranked after the in-order matches. After `/<command> ` the same popup completes that command's argument from state the client already holds, capped at 50: provider/model ids for `/models`, the model's levels for `/effort`, session titles for `/sessions`, skill names for `/skills`, and the fixed values of `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/review`, `/goal` and `/mcp`. `@` at the start of a word opens the mention popup: agents and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
@@ -148,7 +133,7 @@ A permission or form raised by a subagent of the active session appears here too
 
 ## Overlays
 
-Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings, the `/btw` answer and help:
+Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings and help:
 
 | Key | Action |
 |---|---|
@@ -230,6 +215,6 @@ Notes:
 
 ## Ids this client does not bind
 
-**Tombstoned ids.** These ids are `reserved: true` in the manifest. They exist only so that older keybinds still parse, and they have no command in any client: `session.tab.history.forward`, `session.child.next`, `session.child.previous`, `dialog.plugins.install`, `session.sidebar.toggle`, `which-key.toggle`, `which-key.layout.toggle`, `which-key.pending.toggle`, `which-key.group.previous`, `which-key.group.next`, `which-key.scroll.up`, `which-key.scroll.down`, `which-key.page.up`, `which-key.page.down`, `which-key.home`, `which-key.end`.
+**Tombstoned ids.** These ids exist only so that older keybinds still parse, and they have no command in any client: `session.tab.history.forward`, `session.child.next`, `session.child.previous`, `dialog.plugins.install`, `session.sidebar.toggle`, `which-key.toggle`, `which-key.layout.toggle`, `which-key.pending.toggle`, `which-key.group.previous`, `which-key.group.next`, `which-key.scroll.up`, `which-key.scroll.down`, `which-key.page.up`, `which-key.page.down`, `which-key.home`, `which-key.end`.
 
-**Ids the Rust v1 client ignores.** All other manifest ids, for example `app.exit`, `plasma.settings`, `session.new`, `session.tab.*`, `session.quick_switch.*`, `terminal.toggle`, `mcp.list`, `diff.*`, `input.*`, `prompt.*` and `dialog.*`, parse and have no effect. Some of their features are slash commands here (`/exit`, `/settings`, `/new`, `/mcp`) without a rebindable key; tabs, the terminal pane, the diff viewer, the stash, the timeline and search are not in v1. The full list is in the manifest.
+**Ids the Rust v1 client ignores.** All other ids from earlier clients, for example `app.exit`, `plasma.settings`, `session.new`, `session.tab.*`, `session.quick_switch.*`, `terminal.toggle`, `mcp.list`, `diff.*`, `input.*`, `prompt.*` and `dialog.*`, parse and have no effect. Some of their features are slash commands here (`/exit`, `/settings`, `/new`, `/mcp`) without a rebindable key; tabs, the terminal pane, the diff viewer, the stash, the timeline and search are not in v1.

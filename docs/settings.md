@@ -291,7 +291,7 @@ The client parses `session.grouping`, `session.verbosity`, `session.markdown`, `
 
 ### Retired keybind ids
 
-`crates/plasma-tui/keybind-manifest.json` lists every keybind id earlier clients defined. Ids marked `reserved: true` are tombstones with no command. The client parses every id and binds only the ids listed as rebindable; an unknown or retired id is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists both groups.
+The client parses every keybind id and binds only the ids listed as rebindable; an unknown or retired id from earlier clients is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists retired and ignored groups.
 
 ## `state.toml`
 

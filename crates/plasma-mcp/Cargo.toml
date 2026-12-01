@@ -21,7 +21,7 @@ tokio-util = { version = "0.7", default-features = false }
 url = "2"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", default-features = false, features = ["signal"] }
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 
 [[bin]]
 name = "plasma-mcp-fake"
@@ -30,7 +30,6 @@ test = false
 doc = false
 
 [dev-dependencies]
-futures-util = { version = "0.3", default-features = false, features = ["alloc", "std"] }
 plasma-provider = { path = "../plasma-provider", version = "=0.2.0" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile = "3"

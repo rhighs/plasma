@@ -26,7 +26,7 @@
 - **Choose your model.** Connect an API provider, a ChatGPT subscription or a local OpenAI-compatible server.
 - **Delegate work.** Start subagents without leaving the conversation.
 - **Control tool access.** Allow, ask and deny rules govern commands and file access. Project allow rules need explicit trust.
-- **Inspect what happened.** Sessions, tool results and model usage are stored locally, with trace and insights commands.
+- **Inspect what happened.** Sessions, tool results and model usage are stored locally.
 
 ## Quickstart
 
@@ -80,22 +80,11 @@ plasma config --prompt # print the system prompt
 
 See [settings](docs/settings.md) for permissions, prompt files, MCP servers and configuration locations.
 
-## Inspect your sessions
-
-```sh
-plasma sessions
-plasma trace last
-plasma insights --since 7d
-```
-
-All three accept `--json`. See [insights](docs/insights.md) for reporting semantics and examples.
-
 ## Documentation
 
 - [CLI reference](docs/cli.md)
 - [TUI cheatsheet](docs/cheatsheet.md)
 - [Settings](docs/settings.md)
-- [Insights](docs/insights.md)
 - [Architecture](docs/architecture.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Troubleshooting](docs/troubleshooting.md)

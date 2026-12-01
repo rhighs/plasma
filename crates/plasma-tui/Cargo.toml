@@ -30,13 +30,13 @@ syntect = { version = "5.3", default-features = false, features = [
   "parsing",
   "regex-fancy",
 ] }
-tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "process", "rt", "sync", "time"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "stdio", "process"] }
+rustix = { version = "1", default-features = false, features = ["std", "stdio"] }
 signal-hook = "0.3"
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -46,6 +46,7 @@ rustix = { version = "1", default-features = false, features = ["std", "pty", "t
 plasma-kernel = { path = "../plasma-kernel", version = "=0.2.0" }
 plasma-provider = { path = "../plasma-provider", version = "=0.2.0" }
 tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true
