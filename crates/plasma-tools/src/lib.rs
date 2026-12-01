@@ -8,7 +8,6 @@ mod html;
 mod scope;
 mod search;
 mod shell;
-pub mod vcs;
 mod web;
 mod websearch;
 
@@ -280,10 +279,10 @@ pub fn sleep_secs(command: &str) -> Option<f64> {
 }
 
 pub(crate) async fn ask(ctx: &Ctx, req: Request) -> Result<Reply, Error> {
-    tokio::select! {
-        reply = (ctx.ask)(req) => Ok(reply),
-        () = ctx.cancel.cancelled() => Err(Error::Cancelled),
+    if ctx.cancel.is_cancelled() {
+        return Err(Error::Cancelled);
     }
+    Ok((ctx.ask)(req).await)
 }
 
 /// Modification time in nanoseconds since the epoch.

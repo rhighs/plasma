@@ -267,7 +267,6 @@ impl Harness {
             kernel.clone(),
             Opts {
                 dir: work.to_string_lossy().into_owned(),
-                version: "test".into(),
                 model: model.map(Into::into),
                 config: Some(tmp.path().join("config.toml")),
                 oauth,
@@ -1780,7 +1779,6 @@ async fn anthropic_supports_oauth_and_api_key_switching() -> Test {
         kernel.clone(),
         Opts {
             dir: work.to_string_lossy().into_owned(),
-            version: "test".into(),
             model: None,
             config: Some(tmp.path().join("config.toml")),
             oauth: Default::default(),

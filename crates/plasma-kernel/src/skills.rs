@@ -686,14 +686,6 @@ impl Walk {
                 }
                 if let Some(mut d) = self.read(&p).and_then(|src| crate::agent::parse(&src)) {
                     d.name = format!("{}:{}", plugin.name, d.name);
-                    d.tools = d
-                        .tools
-                        .map(|t| t.iter().map(|n| crate::agent::claude_tool(n)).collect());
-                    d.deny = d
-                        .deny
-                        .iter()
-                        .map(|n| crate::agent::claude_tool(n))
-                        .collect();
                     self.agents.push((owner, d));
                 }
             }
@@ -769,6 +761,7 @@ impl Walk {
                 Value::Array(a) => a.iter().collect(),
                 one => vec![one],
             };
+            let mut applicable = false;
             let path = entries.iter().find_map(|e| {
                 let local = e.get("projectPath").and_then(Value::as_str);
                 let inside = |p: &str| {
@@ -778,11 +771,13 @@ impl Walk {
                 if local.is_some_and(|p| !inside(p)) {
                     return None;
                 }
+                applicable = true;
                 e.get("installPath")?.as_str().map(PathBuf::from)
             });
             match path {
                 Some(p) => self.plugin(&p, key.split('@').next().unwrap_or(key), 6),
-                None => warn(self, &format!("`{key}` has no installPath; skipped")),
+                None if applicable => warn(self, &format!("`{key}` has no installPath; skipped")),
+                None => {}
             }
         }
     }

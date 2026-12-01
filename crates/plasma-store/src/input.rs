@@ -47,9 +47,6 @@ impl Reader {
             }
             let mut found = Vec::new();
             for (rid, evs) in by_request {
-                if delivered_after(&evs, 0).is_none() {
-                    continue;
-                }
                 let Some(&queued) = last_queued.get(rid) else {
                     continue;
                 };

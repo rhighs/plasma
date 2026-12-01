@@ -150,7 +150,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 channel = Some(raw.parse()?);
             }
             s if s.starts_with("--channel=") => {
-                let raw = s.trim_start_matches("--channel=");
+                let raw = s.strip_prefix("--channel=").unwrap_or_default();
                 channel = Some(raw.parse()?);
             }
             "--check" => mode = Mode::Check,
@@ -161,7 +161,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 source = Source::Git(PathBuf::from(raw));
             }
             s if s.starts_with("--source=") => {
-                let raw = s.trim_start_matches("--source=");
+                let raw = s.strip_prefix("--source=").unwrap_or_default();
                 if raw.is_empty() {
                     return Err(format!("--source needs a git repository path\n{USAGE}"));
                 }
@@ -212,7 +212,18 @@ fn binary_name() -> String {
     format!("plasma{}", std::env::consts::EXE_SUFFIX)
 }
 
-fn github_token() -> Option<String> {
+fn github_token_for(url: &str) -> Option<String> {
+    let host = url
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+        .map(|h| h.split(':').next().unwrap_or(h))
+        .map(str::to_ascii_lowercase);
+    let is_github = host.as_deref().is_some_and(|h| {
+        h == "github.com" || h == "api.github.com" || h.ends_with(".githubusercontent.com")
+    });
+    if !is_github {
+        return None;
+    }
     std::env::var("GITHUB_TOKEN")
         .ok()
         .or_else(|| std::env::var("GH_TOKEN").ok())
@@ -318,7 +329,7 @@ async fn download_and_hash(
         .get(url)
         .header(reqwest::header::USER_AGENT, user_agent)
         .timeout(DOWNLOAD_TIMEOUT);
-    if let Some(token) = github_token() {
+    if let Some(token) = github_token_for(url) {
         req = req.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
     }
     let mut res = req
@@ -403,8 +414,7 @@ async fn update_from_release(
         .header(reqwest::header::USER_AGENT, &user_agent)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .timeout(META_TIMEOUT);
-    let token = github_token();
-    if let Some(ref token) = token {
+    if let Some(token) = github_token_for(&endpoint) {
         req = req.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
     }
     let res = req
@@ -474,8 +484,9 @@ async fn update_from_release(
         .get(&checksums_asset.browser_download_url)
         .header(reqwest::header::USER_AGENT, &user_agent)
         .timeout(META_TIMEOUT);
-    if let Some(ref token) = token {
-        checksums_req = checksums_req.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+    if let Some(token) = github_token_for(&checksums_asset.browser_download_url) {
+        checksums_req =
+            checksums_req.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
     }
     let checksums_res = checksums_req
         .send()
@@ -886,6 +897,9 @@ fn find_macos_codesign_identity() -> Option<String> {
     }
     let text = String::from_utf8(out.stdout).ok()?;
     for line in text.lines() {
+        if !line.contains("Plasma Local Signing") {
+            continue;
+        }
         let trimmed = line.trim_start();
         let Some((_, rest)) = trimmed.split_once(')') else {
             continue;

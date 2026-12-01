@@ -39,6 +39,7 @@ impl Drop for Attempt {
 
 enum Status {
     Pending,
+    Exchanging,
     Complete,
     Failed(String),
 }
@@ -182,7 +183,8 @@ pub(super) fn connect_oauth(
                 .map_err(|e| ProtocolError::Retryable(e.to_string()))?;
             let status = Arc::new(Mutex::new(Status::Pending));
             let task = {
-                let (oauth, login, creds, status) = (
+                let (http, oauth, login, creds, status) = (
+                    app.k.http().clone(),
                     app.opts.oauth.clone(),
                     login.clone(),
                     app.k.cred_dir().to_owned(),
@@ -191,15 +193,28 @@ pub(super) fn connect_oauth(
                 tokio::spawn(async move {
                     let r = tokio::time::timeout(TTL, async {
                         let url = plasma_provider::callback(&oauth, &login).await?;
-                        let http = plasma_provider::http_client()?;
-                        plasma_provider::complete_login(&http, &oauth, &login, &url, &creds).await
+                        {
+                            let mut guard = lock(&status);
+                            if !matches!(*guard, Status::Pending) {
+                                return Ok(None);
+                            }
+                            *guard = Status::Exchanging;
+                        }
+                        plasma_provider::complete_login(&http, &oauth, &login, &url, &creds)
+                            .await
+                            .map(Some)
                     })
                     .await;
-                    *lock(&status) = match r {
-                        Ok(Ok(_)) => Status::Complete,
-                        Ok(Err(e)) => Status::Failed(e.to_string()),
-                        Err(_) => Status::Failed("the login expired".into()),
-                    };
+                    let mut guard = lock(&status);
+                    match r {
+                        Ok(Ok(Some(_))) => *guard = Status::Complete,
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) => *guard = Status::Failed(e.to_string()),
+                        Err(_) if matches!(*guard, Status::Pending) => {
+                            *guard = Status::Failed("the login expired".into());
+                        }
+                        Err(_) => {}
+                    }
                 })
             };
             (login, "", status, task.abort_handle())
@@ -263,7 +278,7 @@ pub(super) fn oauth_status(
         .filter(|a| a.id == attempt && a.integration == integration)
         .ok_or_else(|| not_found(&format!("unknown login attempt {attempt}")))?;
     let (status, message) = match &*lock(&a.status) {
-        Status::Pending => ("pending", None),
+        Status::Pending | Status::Exchanging => ("pending", None),
         Status::Complete => ("complete", None),
         Status::Failed(m) => ("failed", Some(m.clone())),
     };
@@ -288,11 +303,13 @@ pub(super) async fn complete_oauth(
             .as_ref()
             .filter(|a| a.id == attempt && a.integration == integration)
             .ok_or_else(|| not_found(&format!("unknown login attempt {attempt}")))?;
-        if !matches!(*lock(&a.status), Status::Pending) {
+        let mut guard = lock(&a.status);
+        if !matches!(*guard, Status::Pending) {
             return Err(ProtocolError::Conflict(
                 "the login attempt has ended".into(),
             ));
         }
+        *guard = Status::Exchanging;
         (
             a.flow,
             a.login.clone(),
@@ -300,27 +317,32 @@ pub(super) async fn complete_oauth(
             a.callback.clone(),
         )
     };
-    let http =
-        plasma_provider::http_client().map_err(|e| ProtocolError::Retryable(e.to_string()))?;
-    match flow {
+    callback.abort();
+    let http = app.k.http();
+    let res = match flow {
         Flow::ChatGpt => {
-            plasma_provider::complete_login(&http, &app.opts.oauth, &login, code, app.k.cred_dir())
+            plasma_provider::complete_login(http, &app.opts.oauth, &login, code, app.k.cred_dir())
                 .await
-                .map_err(|e| bad_request(&e.to_string()))?;
+                .map(|_| ())
         }
-        Flow::Anthropic => {
-            plasma_provider::complete_anthropic_login(
-                &http,
-                &app.anthropic_oauth,
-                &login,
-                code,
-                app.k.cred_dir(),
-            )
-            .await
-            .map_err(|e| bad_request(&e.to_string()))?;
+        Flow::Anthropic => plasma_provider::complete_anthropic_login(
+            http,
+            &app.anthropic_oauth,
+            &login,
+            code,
+            app.k.cred_dir(),
+        )
+        .await
+        .map(|_| ()),
+    };
+    match res {
+        Ok(()) => {
+            *lock(&status) = Status::Complete;
+            Ok(())
+        }
+        Err(e) => {
+            *lock(&status) = Status::Pending;
+            Err(bad_request(&e.to_string()))
         }
     }
-    callback.abort();
-    *lock(&status) = Status::Complete;
-    Ok(())
 }

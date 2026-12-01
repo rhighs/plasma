@@ -49,7 +49,10 @@ struct ResolvedTarget {
 fn subject(p: &Path) -> String {
     let s = p.display().to_string();
     if cfg!(windows) {
-        return s.trim_start_matches(r"\\?\").replace('\\', "/");
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return format!("//{}", rest.replace('\\', "/"));
+        }
+        return s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/");
     }
     s
 }
@@ -226,10 +229,12 @@ impl Kernel {
         }
         let path = resolved.path;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
+            tokio::fs::create_dir_all(dir)
+                .await
                 .map_err(|e| Error::Failed(format!("{}: {e}", dir.display())))?;
         }
-        std::fs::write(&path, &img.bytes)
+        tokio::fs::write(&path, &img.bytes)
+            .await
             .map_err(|e| Error::Failed(format!("{}: {e}", path.display())))?;
         let shown = resolved.subject;
         let mut text = format!(

@@ -93,7 +93,6 @@ pub fn totals(evs: &[Event]) -> Totals {
                 if e.data["message_id"]
                     .as_str()
                     .is_some_and(|id| !id.is_empty())
-                    && e.data.get("warming") != Some(&json!(true))
                     && e.data.get("compaction") != Some(&json!(true))
                     && t.last_step.is_none_or(|(seq, _)| e.aggregate_seq > seq)
                 {
@@ -206,7 +205,6 @@ fn injection(parts: &[&plasma_store::Part]) -> (&'static str, String) {
             format!("{n} file{} changed on disk", if n == 1 { "" } else { "s" }),
         ),
         Some("mcp") => ("mcp", "the MCP tools changed".to_owned()),
-        Some("memory") => ("memory", "checkout memory loaded".to_owned()),
         _ => ("continue", "continue after the output limit".to_owned()),
     }
 }
@@ -440,31 +438,6 @@ pub fn error(kind: &str, msg: Option<&Value>) -> Value {
 
 pub const USAGE_KINDS: [&str; 3] = [kind::STEP_FINISHED, kind::STEP_FAILED, kind::TURN_FINISHED];
 
-pub const REQUEST_KINDS: [&str; 3] = [
-    kind::REQUEST_OPENED,
-    kind::REQUEST_RESOLVED,
-    kind::TURN_FINISHED,
-];
-
-pub fn open_requests(evs: &[Event]) -> Vec<&Event> {
-    let mut open: Vec<&Event> = Vec::new();
-    for e in evs {
-        match e.kind.as_str() {
-            kind::REQUEST_OPENED => open.push(e),
-            kind::REQUEST_RESOLVED => {
-                let rid = e.data.get("request_id");
-                open.retain(|o| o.data.get("request_id") != rid);
-            }
-            kind::TURN_FINISHED => open.retain(|o| {
-                o.data.get("type").and_then(Value::as_str) == Some("question")
-                    && o.data.get("blocking") == Some(&json!(false))
-            }),
-            _ => {}
-        }
-    }
-    open
-}
-
 /// A question tool call as a form: one field per question.
 pub fn form(sid: &str, d: &Value, asked: i64) -> Value {
     let fields: Vec<Value> = d
@@ -597,10 +570,10 @@ mod tests {
             kind::STEP_FINISHED,
             json!({"usage":{"input":4,"output":1}}),
         );
-        let warming = event(
+        let compaction = event(
             5,
             kind::STEP_FINISHED,
-            json!({"warming":true,"usage":{"input":1000,"output":8}}),
+            json!({"compaction":true,"usage":{"input":1000,"output":8}}),
         );
         let missing = event(6, kind::STEP_FINISHED, json!({"usage":null}));
         let zero = event(
@@ -608,7 +581,7 @@ mod tests {
             kind::STEP_FAILED,
             json!({"aborted":true,"usage":{"input":0,"output":0}}),
         );
-        let steps = [newer, first, warming, missing, zero];
+        let steps = [newer, first, compaction, missing, zero];
         let usage = totals(&steps[..3]);
         assert_eq!(usage.tokens.input, 1006.0);
         assert_eq!(usage.tokens.output, 16.0);
@@ -716,15 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_injection_and_non_text_parts_in_user_messages() {
-        let mem = user(&msg(&[("memory:0", "notes", true)]));
-        assert_eq!(mem["type"], "synthetic");
-        assert_eq!(mem["description"], "checkout memory loaded");
-        assert_eq!(
-            mem["metadata"],
-            json!({ "source": "plasma", "kind": "memory" })
-        );
-
+    fn non_text_parts_in_user_messages() {
         let attached = Message {
             id: "m_att".into(),
             session_id: "s".into(),

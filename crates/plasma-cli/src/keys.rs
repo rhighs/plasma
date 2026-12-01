@@ -19,9 +19,7 @@ const KEYS: [&str; 8] = [
 ];
 
 fn file() -> Result<PathBuf, String> {
-    Ok(plasma_kernel::prompt::global()
-        .ok_or("set HOME")?
-        .join("config.toml"))
+    Ok(crate::Paths::get()?.file())
 }
 
 fn split(key: &str) -> Result<(&str, &str), String> {
@@ -106,7 +104,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
                 &lit,
                 aliases_for(table, k),
             )?;
-            if let Err(e) = crate::load() {
+            if let Err(e) = crate::validate_global_config() {
                 if let Some(old) = prev {
                     plasma_kernel::mcpcfg::save(&path, &old)?;
                 } else {

@@ -48,7 +48,6 @@ async fn boot(
         kernel.clone(),
         Opts {
             dir: tmp.path().to_string_lossy().into_owned(),
-            version: "test".into(),
             model: None,
             config: None,
             oauth: Default::default(),

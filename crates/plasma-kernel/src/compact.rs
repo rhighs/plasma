@@ -179,15 +179,27 @@ impl Kernel {
         &self,
         sid: &str,
         cid: &str,
+        request_id: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<()> {
         let turn_id = id("turn");
-        self.append(vec![
+        let started = if let Some(rid) = request_id {
+            plasma_store::NewEvent {
+                id: format!("compact:{sid}:{rid}"),
+                aggregate_id: sid.to_owned(),
+                kind: kind::TURN_STARTED.to_owned(),
+                version: 1,
+                data: json!({ "turn_id": turn_id, "kind": "compact", "request_id": rid }),
+            }
+        } else {
             ev(
                 sid,
                 kind::TURN_STARTED,
                 json!({ "turn_id": turn_id, "kind": "compact" }),
-            ),
+            )
+        };
+        self.append(vec![
+            started,
             ev(
                 sid,
                 kind::SESSION_UPDATED,

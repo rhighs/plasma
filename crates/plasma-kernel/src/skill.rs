@@ -391,24 +391,6 @@ pub fn find<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
         .find(|s| s.name.to_lowercase() == n || s.aliases.iter().any(|a| a.to_lowercase() == n))
 }
 
-/// `name` and, recursively, the skills its `uses` bring in: everything whose
-/// text an expansion of `name` runs inline commands from.
-pub fn with_uses<'a>(skills: &'a [Skill], name: &str) -> Vec<&'a Skill> {
-    let mut out: Vec<&Skill> = Vec::new();
-    let mut todo = vec![name.to_owned()];
-    while let Some(n) = todo.pop() {
-        let Some(s) = find(skills, &n) else {
-            continue;
-        };
-        if out.iter().any(|o| std::ptr::eq(*o, s)) {
-            continue;
-        }
-        out.push(s);
-        todo.extend(s.uses.iter().rev().cloned());
-    }
-    out
-}
-
 /// What `${CLAUDE_SESSION_ID}` and `${CLAUDE_PROJECT_DIR}` stand for.
 pub struct Vars<'a> {
     pub session: &'a str,

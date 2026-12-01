@@ -3,19 +3,20 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use plasma_protocol::Error as ProtocolError;
 use plasma_provider::{AuthSpec, Patch, Provider, Wire, builtins};
 
-use super::{ApiErr, App, bad};
+use super::{App, bad_request};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn config_file(app: &App) -> Result<&Path, ApiErr> {
+fn config_file(app: &App) -> Result<&Path, ProtocolError> {
     app.opts
         .config
         .as_deref()
-        .ok_or_else(|| ApiErr(500, "no user config.toml path configured".into()))
+        .ok_or_else(|| ProtocolError::Retryable("no user config.toml path configured".into()))
 }
 
 fn builtin_of(name: &str) -> Option<Provider> {
@@ -30,7 +31,7 @@ pub(crate) fn upsert_custom(
     wire: Wire,
     base_url: &str,
     key: Option<&str>,
-) -> Result<(), ApiErr> {
+) -> Result<(), ProtocolError> {
     let file = config_file(app)?;
     let auth = key.map(|_| AuthSpec {
         env: format!("{}_API_KEY", name.to_ascii_uppercase().replace('-', "_")),
@@ -43,7 +44,7 @@ pub(crate) fn upsert_custom(
         ..Patch::default()
     };
     let _guard = lock(&app.provider_lock);
-    let patches = plasma_provider::read_patches(file).map_err(|e| bad(&e.to_string()))?;
+    let patches = plasma_provider::read_patches(file).map_err(|e| bad_request(&e.to_string()))?;
     let merged = patches
         .get(name)
         .cloned()
@@ -52,11 +53,12 @@ pub(crate) fn upsert_custom(
     let preset = builtin_of(name);
     let provider = merged
         .apply(name, preset.as_ref(), file)
-        .map_err(|e| bad(&e.to_string()))?;
-    plasma_provider::write_provider(file, name, &merged).map_err(|e| bad(&e.to_string()))?;
+        .map_err(|e| bad_request(&e.to_string()))?;
+    plasma_provider::write_provider(file, name, &merged)
+        .map_err(|e| bad_request(&e.to_string()))?;
     if let Some(key) = key {
         plasma_provider::save_key(app.k.cred_dir(), name, key)
-            .map_err(|e| ApiErr(500, e.to_string()))?;
+            .map_err(|e| ProtocolError::Retryable(e.to_string()))?;
     }
     app.k.put_provider(provider);
     Ok(())

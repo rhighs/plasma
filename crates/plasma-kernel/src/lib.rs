@@ -418,6 +418,8 @@ struct Run {
     wake: Option<Arc<tokio::sync::Notify>>,
     /// Deferred self-compaction requested by the model during the current step.
     compact_requested: bool,
+    /// Request id of the currently executing job, if any.
+    active_request_id: Option<String>,
 }
 
 impl Run {
@@ -537,6 +539,10 @@ impl Kernel {
         &self.inner.cfg.cred_dir
     }
 
+    pub fn http(&self) -> &reqwest::Client {
+        &self.inner.http
+    }
+
     /// Adds a provider, replacing one of the same name, for the next request,
     /// clears stale discovery data, and triggers background discovery.
     pub fn put_provider(&self, provider: plasma_provider::Provider) {
@@ -611,7 +617,7 @@ impl Kernel {
             .cloned()
             .collect();
         let cwd = std::env::current_dir().unwrap_or_else(|_| dir.to_owned());
-        let creds = Some(dir.join("credentials"));
+        let creds = Some(cfg.cred_dir.clone());
         let mcp = if cfg.mcp_lazy {
             plasma_mcp::Servers::start_lazy(cfg.mcp.clone(), &http, cwd, creds)
         } else {
@@ -659,26 +665,8 @@ impl Kernel {
         for t in resume {
             k.resume_task(t);
         }
-        if k.inner.cfg.discover
-            && let Ok(rt) = tokio::runtime::Handle::try_current()
-        {
-            for provider in stale {
-                let (http, cred, dir) = (
-                    k.inner.http.clone(),
-                    k.inner.cfg.cred_dir.clone(),
-                    k.discovery_dir(),
-                );
-                rt.spawn(async move {
-                    let Ok(key) = plasma_provider::key(&http, &provider, &cred).await else {
-                        return;
-                    };
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(10),
-                        plasma_provider::discover(&http, &provider, key.as_ref(), Some(&dir)),
-                    )
-                    .await;
-                });
-            }
+        for provider in stale {
+            k.spawn_discover(provider);
         }
         Ok(k)
     }
@@ -1018,10 +1006,7 @@ impl Kernel {
 
     /// Applies what a loaded skill asks of the session's turn until it ends:
     /// its `model` and `effort` when they name a model the kernel can run.
-    pub(crate) fn apply_for_turn(&self, sid: &str, chain: &[&skill::Skill]) {
-        let Some(skill) = chain.first() else {
-            return;
-        };
+    pub(crate) fn apply_for_turn(&self, sid: &str, skill: &skill::Skill) {
         let current = || self.session(sid).ok().and_then(|s| s.model);
         let model = match (&skill.with_model, &skill.with_effort) {
             (None, None) => None,
@@ -1243,6 +1228,79 @@ impl Kernel {
             },
         )?;
         Ok(cid)
+    }
+
+    /// Idempotent compaction keyed by `request_id`. Returns `Duplicate` if a
+    /// compaction with the same `request_id` is already queued, running, or
+    /// recorded in the session store.
+    pub async fn compact_with_id(&self, sid: &str, request_id: &str) -> Result<Admission> {
+        self.session(sid)?;
+        let event_id = format!("compact:{sid}:{request_id}");
+        if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
+            return Ok(Admission::Duplicate);
+        }
+        let cid = id("msg");
+        let mut runs = self.runs();
+        let run = runs.entry(sid.to_owned()).or_default();
+        if self.inner.stopping.load(Ordering::Acquire) {
+            return Err(Error::Stopped);
+        }
+        if run.deleting {
+            return Err(Error::UnknownSession(sid.to_owned()));
+        }
+        if run.active_request_id.as_deref() == Some(request_id)
+            || run
+                .queue
+                .iter()
+                .any(|j| j.request_id.as_deref() == Some(request_id))
+        {
+            return Ok(Admission::Duplicate);
+        }
+        if run.queue.len() >= self.inner.cfg.queue {
+            return Err(Error::QueueFull(sid.to_owned()));
+        }
+        run.queue.push_back(Job {
+            request_id: Some(request_id.to_owned()),
+            compact: Some(cid),
+            ..Job::default()
+        });
+        if run.task.is_some() {
+            return Ok(Admission::Queued(run.queue.len()));
+        }
+        run.task = Some(tokio::spawn(turn::drive(self.clone(), sid.to_owned())));
+        Ok(Admission::Started)
+    }
+
+    /// Cancels the running turn, drops every queued job on `sid`, and cancels
+    /// any child tasks spawned under `sid`.
+    pub async fn cancel_all(&self, sid: &str) -> Result<bool> {
+        self.session(sid)?;
+        let (cancelled_active, had_queued, dropped_ids) = {
+            let mut runs = self.runs();
+            let Some(r) = runs.get_mut(sid) else {
+                drop(runs);
+                self.cancel_children(sid);
+                return Ok(false);
+            };
+            let had_queued = !r.queue.is_empty();
+            let dropped: Vec<String> = r.queue.drain(..).filter_map(|j| j.request_id).collect();
+            let active = if let Some(c) = r.cancel.take() {
+                c.cancel();
+                true
+            } else {
+                false
+            };
+            (active, had_queued, dropped)
+        };
+        self.cancel_children(sid);
+        if !dropped_ids.is_empty() {
+            let evs = dropped_ids
+                .iter()
+                .map(|rid| ev(sid, kind::PROMPT_CANCELLED, json!({ "request_id": rid })))
+                .collect();
+            self.append(evs).await?;
+        }
+        Ok(cancelled_active || had_queued)
     }
 
     /// Drops a prompt still waiting in the queue. False when it already

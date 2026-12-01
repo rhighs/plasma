@@ -42,11 +42,12 @@ fn state(f: &mcpcfg::Found) -> &'static str {
 fn redact_url(url: &str) -> String {
     let (rest, scheme) = url.split_once("://").map_or((url, ""), |(s, r)| (r, s));
     let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-    let rest = rest.rsplit_once('@').map_or(rest, |(_, h)| h);
+    let (authority, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     if scheme.is_empty() {
-        rest.to_owned()
+        format!("{authority}{path}")
     } else {
-        format!("{scheme}://{rest}")
+        format!("{scheme}://{authority}{path}")
     }
 }
 
@@ -102,6 +103,9 @@ fn pair(s: &str, sep: char) -> Result<(String, String), String> {
 async fn add(args: &[String]) -> Result<u8, String> {
     let mut it = args.iter();
     let name = it.next().ok_or(USAGE)?;
+    if name.starts_with('-') {
+        return Err(format!("missing server name before `{name}`\n{USAGE}"));
+    }
     let mut d = Draft {
         name: name.clone(),
         ..Draft::default()
@@ -147,9 +151,7 @@ async fn add(args: &[String]) -> Result<u8, String> {
 }
 
 async fn remove(args: &[String]) -> Result<u8, String> {
-    let [name] = args else {
-        return Err(USAGE.to_owned());
-    };
+    let name = one(args)?;
     let cwd = cwd()?;
     let file = mcpcfg::remove(&cwd, &creds()?, name)?
         .ok_or_else(|| format!("no MCP server named `{name}`; see plasma mcp list"))?;
@@ -158,9 +160,7 @@ async fn remove(args: &[String]) -> Result<u8, String> {
 }
 
 async fn toggle(args: &[String], on: bool) -> Result<u8, String> {
-    let [name] = args else {
-        return Err(USAGE.to_owned());
-    };
+    let name = one(args)?;
     if !mcpcfg::set_enabled(&cwd()?, name, on)? {
         return Err(format!("no MCP server named `{name}`; see plasma mcp list"));
     }
@@ -169,10 +169,7 @@ async fn toggle(args: &[String], on: bool) -> Result<u8, String> {
 }
 
 async fn test(args: &[String]) -> Result<u8, String> {
-    let [name] = args else {
-        return Err(USAGE.to_owned());
-    };
-    check(name).await
+    check(one(args)?).await
 }
 
 fn select_one(all: &[mcpcfg::Found], name: &str) -> Result<mcpcfg::Found, String> {

@@ -190,7 +190,6 @@ fn start(root: &Path, address: std::net::SocketAddr) -> R<(Kernel, Local)> {
     config.skill_load = |work| plasma_kernel::skills::scan(&work.join("home"), work);
     let options = Opts {
         dir: root.display().to_string(),
-        version: String::new(),
         model: config.model.clone(),
         config: None,
         oauth: plasma_provider::OAuth::default(),

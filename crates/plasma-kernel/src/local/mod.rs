@@ -39,7 +39,6 @@ const MAX_PAGE: usize = 100_000;
 pub struct Opts {
     /// The location used when a request names none.
     pub dir: String,
-    pub version: String,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
     pub oauth: plasma_provider::OAuth,
@@ -88,52 +87,30 @@ impl Local {
     }
 }
 
-struct ApiErr(u16, String);
+struct LocalErr(ProtocolError);
 
-impl From<ApiErr> for ProtocolError {
-    fn from(ApiErr(status, message): ApiErr) -> Self {
-        match status {
-            404 => Self::NotFound(message),
-            409 => Self::Conflict(message),
-            500..=599 => Self::Retryable(message),
-            _ => Self::Rejected { status, message },
-        }
+impl From<LocalErr> for ProtocolError {
+    fn from(LocalErr(err): LocalErr) -> Self {
+        err
     }
 }
 
-impl From<crate::Error> for ApiErr {
+impl From<crate::Error> for LocalErr {
     fn from(e: crate::Error) -> Self {
-        use crate::Error as E;
-        let status = match &e {
-            E::UnknownSession(_) | E::UnknownCommand(_) | E::UnknownQuestion(_) => 404,
-            E::NoModel(_) | E::Invalid(_) | E::Agent(_) => 400,
-            E::QueueFull(_) | E::Busy(_) | E::QuestionClosed(_) => 409,
-            E::Stopped | E::Unavailable(_) => 503,
-            E::Store(_) | E::Provider(_) | E::Config(_) | E::ShellStart(_) => 500,
-        };
-        Self(status, e.to_string())
+        Self(kernel_err(e))
     }
 }
 
-impl From<plasma_store::Error> for ApiErr {
+impl From<plasma_store::Error> for LocalErr {
     fn from(e: plasma_store::Error) -> Self {
-        Self(500, e.to_string())
+        Self(ProtocolError::Retryable(e.to_string()))
     }
 }
 
-impl From<ProtocolError> for ApiErr {
+impl From<ProtocolError> for LocalErr {
     fn from(e: ProtocolError) -> Self {
-        match e {
-            ProtocolError::NotFound(m) => Self(404, m),
-            ProtocolError::Conflict(m) => Self(409, m),
-            ProtocolError::Rejected { status, message } => Self(status, message),
-            ProtocolError::Retryable(m) | ProtocolError::Malformed(m) => Self(500, m),
-        }
+        Self(e)
     }
-}
-
-fn bad(msg: &str) -> ApiErr {
-    ApiErr(400, msg.to_owned())
 }
 
 fn kernel_err(e: crate::Error) -> ProtocolError {
@@ -324,7 +301,7 @@ impl Backend for Local {
                         }
                         Ok(row)
                     })
-                    .collect::<Result<_, ApiErr>>()?;
+                    .collect::<Result<_, LocalErr>>()?;
                     Ok(json!({ "data": data, "cursor": {} }))
                 })
                 .await?;
@@ -406,7 +383,7 @@ impl Backend for Local {
                     need(r, &sid)?;
                     let snapshot = r.message_page(&sid, asc, cursor.as_deref(), limit)?;
                     let mut page = snapshot.val.ok_or_else(|| {
-                        bad(&format!(
+                        bad_request(&format!(
                             "unknown cursor {}",
                             cursor.as_deref().unwrap_or_default()
                         ))
@@ -536,7 +513,7 @@ impl Backend for Local {
                 .blocking(move |r| {
                     need(r, &session)?;
                     serde_json::to_value(r.input(&session, &request)?.val)
-                        .map_err(|e| ApiErr(500, e.to_string()))
+                        .map_err(|e| ProtocolError::Retryable(e.to_string()).into())
                 })
                 .await?;
             decode(val)
@@ -559,9 +536,30 @@ impl Backend for Local {
         &'a self,
         session_id: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<FormInfo>>> {
-        Box::pin(
-            async move { decode(Value::Array(self.0.requests(session_id, "question").await?)) },
-        )
+        Box::pin(async move {
+            let qs = self
+                .0
+                .k
+                .questions_for(session_id)
+                .await
+                .map_err(kernel_err)?;
+            let forms = qs
+                .into_iter()
+                .map(|a| {
+                    let q = &a.question;
+                    view::form(
+                        &q.session_id,
+                        &json!({
+                            "request_id": q.id,
+                            "questions": q.questions,
+                            "blocking": q.blocking,
+                        }),
+                        q.asked,
+                    )
+                })
+                .collect();
+            decode(Value::Array(forms))
+        })
     }
 
     fn reply_form<'a>(
@@ -927,7 +925,7 @@ impl Backend for Local {
         &'a self,
         patch: &'a SkillSettingsPatch,
     ) -> BoxFuture<'a, plasma_protocol::Result<SkillSettings>> {
-        Box::pin(async move { Ok(skills::set_settings(&self.0, patch)?) })
+        Box::pin(async move { skills::set_settings(&self.0, patch) })
     }
 
     fn set_compaction_at(
@@ -1031,7 +1029,7 @@ impl Backend for Local {
 impl App {
     async fn blocking<T: Send + 'static>(
         &self,
-        f: impl FnOnce(&Reader) -> Result<T, ApiErr> + Send + 'static,
+        f: impl FnOnce(&Reader) -> Result<T, LocalErr> + Send + 'static,
     ) -> plasma_protocol::Result<T> {
         let r = self.k.reader().await.map_err(kernel_err)?;
         tokio::task::spawn_blocking(move || f(&r))
@@ -1069,11 +1067,6 @@ impl App {
         self.blocking(move |r| need(r, &sid)).await
     }
 
-    async fn requests(&self, sid: &str, kind: &'static str) -> plasma_protocol::Result<Vec<Value>> {
-        let sid = sid.to_owned();
-        self.blocking(move |r| requests(r, &sid, kind)).await
-    }
-
     async fn queued(&self, sid: &str, rid: &str) -> plasma_protocol::Result<(String, i64)> {
         let (sid, rid) = (sid.to_owned(), rid.to_owned());
         self.blocking(move |r| {
@@ -1090,7 +1083,7 @@ impl App {
     }
 }
 
-fn task_row(r: &Reader, t: &crate::Task) -> Result<Value, ApiErr> {
+fn task_row(r: &Reader, t: &crate::Task) -> Result<Value, LocalErr> {
     if t.session_id.is_empty() {
         return Ok(view::task(t, None));
     }
@@ -1098,7 +1091,7 @@ fn task_row(r: &Reader, t: &crate::Task) -> Result<Value, ApiErr> {
     Ok(view::task(t, Some(&u)))
 }
 
-fn need(r: &Reader, sid: &str) -> Result<crate::Session, ApiErr> {
+fn need(r: &Reader, sid: &str) -> Result<crate::Session, LocalErr> {
     r.session(sid)?
         .val
         .ok_or_else(|| not_found(&format!("unknown session {sid}")).into())
@@ -1106,15 +1099,6 @@ fn need(r: &Reader, sid: &str) -> Result<crate::Session, ApiErr> {
 
 fn has_request(e: &plasma_store::Event, rid: &str) -> bool {
     e.data.get("request_id").and_then(Value::as_str) == Some(rid)
-}
-
-fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
-    let evs = r.aggregate_of(sid, &view::REQUEST_KINDS)?;
-    Ok(view::open_requests(&evs)
-        .into_iter()
-        .filter(|e| e.data.get("type").and_then(Value::as_str) == Some(kind))
-        .map(|e| view::form(sid, &e.data, e.created))
-        .collect())
 }
 
 fn is_archived(s: &plasma_store::Session) -> bool {
@@ -1162,10 +1146,9 @@ async fn attachments(files: &[PromptFile]) -> plasma_protocol::Result<Vec<Attach
 async fn models(app: &App) -> Vec<Value> {
     let providers = app.k.providers();
     let want: Vec<&Provider> = providers.iter().filter(|c| c.models.is_empty()).collect();
-    let http = plasma_provider::http_client().ok();
+    let http = app.k.http();
     let dir = app.k.discovery_dir();
     let found = futures_util::future::join_all(want.into_iter().map(|c| async {
-        let http = http.as_ref()?;
         let key = plasma_provider::key(http, c, app.k.cred_dir()).await.ok()?;
         let models = tokio::time::timeout(
             Duration::from_secs(10),
@@ -1281,7 +1264,9 @@ async fn vcs_status(dir: &str) -> Vec<Value> {
         .unwrap_or_default()
         .lines()
     {
-        let (code, file) = l.split_at(l.len().min(3));
+        let (Some(code), Some(file)) = (l.get(..3), l.get(3..)) else {
+            continue;
+        };
         let state = match code.trim() {
             "??" | "A" => "added",
             "D" => "deleted",
@@ -1299,10 +1284,17 @@ async fn vcs_status(dir: &str) -> Vec<Value> {
 
 async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>) -> Vec<Value> {
     use std::sync::atomic::AtomicBool;
+    struct StopOnDrop(Arc<AtomicBool>);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
     log::debug!("fs.find walk root {}", root.display());
     let wait = Duration::from_secs(5);
     let found = Arc::new(Mutex::new((Vec::<(String, bool)>::new(), String::new())));
     let stop = Arc::new(AtomicBool::new(false));
+    let _stop_on_drop = StopOnDrop(Arc::clone(&stop));
     let (tx, rx) = tokio::sync::oneshot::channel();
     let (walk_found, walk_root, walk_stop) = (Arc::clone(&found), root.clone(), Arc::clone(&stop));
     let spawned = std::thread::Builder::new()
@@ -1315,6 +1307,7 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
                 .filter(|c| !c.is_whitespace())
                 .collect();
             let allows = plasma_tools::walk_allows(&walk_root, home.as_deref());
+            let mut seen = 0usize;
             for e in ignore::WalkBuilder::new(&walk_root)
                 .filter_entry(move |e| allows(e.path()))
                 .build()
@@ -1340,13 +1333,17 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
                 } else {
                     raw_rel.to_owned()
                 };
-                let mut f = walk_found.lock().unwrap_or_else(PoisonError::into_inner);
-                f.1.clear();
-                f.1.push_str(&rel);
+                seen += 1;
                 let lower = rel.to_lowercase();
                 let mut it = lower.chars();
-                if q.iter().all(|c| it.any(|x| x == *c)) {
-                    f.0.push((rel, e.file_type().is_some_and(|t| t.is_dir())));
+                let matched = q.iter().all(|c| it.any(|x| x == *c));
+                if matched || seen.is_multiple_of(256) {
+                    let mut f = walk_found.lock().unwrap_or_else(PoisonError::into_inner);
+                    f.1.clear();
+                    f.1.push_str(&rel);
+                    if matched {
+                        f.0.push((rel, e.file_type().is_some_and(|t| t.is_dir())));
+                    }
                 }
             }
             let _ = tx.send(());

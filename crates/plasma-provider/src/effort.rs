@@ -453,8 +453,10 @@ pub(crate) fn save(dir: &Path, provider: &Provider) {
     if std::fs::create_dir_all(dir).is_ok()
         && let Ok(t) = serde_json::to_string(&s)
     {
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let target = file(dir, provider);
-        let tmp = target.with_extension(format!("json.{}.tmp", std::process::id()));
+        let tmp = target.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
         if std::fs::write(&tmp, t).is_ok() && std::fs::rename(&tmp, &target).is_err() {
             let _ = std::fs::remove_file(&tmp);
         }

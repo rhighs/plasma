@@ -155,38 +155,36 @@ pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
         };
         let head = String::from_utf8_lossy(&buf[..n]);
         let path = head.split_whitespace().nth(1).unwrap_or("/");
-        let url = redirect
-            .join(path)
-            .map_err(|e| Error::Auth(e.to_string()))?;
-        let (status, page, done) = if url.path() == "/cancel" {
-            (
+        let (status, page, done) = match redirect.join(path) {
+            Err(_) => ("400 Bad Request", "Bad request.", None),
+            Ok(url) if url.path() == "/cancel" => (
                 "200 OK",
                 "Login cancelled.",
                 Some(Err(Error::Auth("login cancelled".into()))),
-            )
-        } else if url.path() != redirect.path() {
-            ("404 Not Found", "Not found.", None)
-        } else {
-            let valid_state = url
-                .query_pairs()
-                .any(|(k, v)| k == "state" && v == login.state);
-            let has_error = url
-                .query_pairs()
-                .any(|(k, _)| k == "error" || k == "error_description");
-            match parse_code(url.as_str(), &login.state) {
-                Ok(_) => (
-                    "200 OK",
-                    "Plasma is logged in. You can close this tab.",
-                    Some(Ok(url.to_string())),
-                ),
-                Err(e) if valid_state && has_error => (
-                    "400 Bad Request",
-                    "Login failed. Return to Plasma.",
-                    Some(Err(e)),
-                ),
-                // Ignore stray/spoofed requests with an invalid state or
-                // missing code so they cannot abort an in-progress login.
-                Err(_) => ("400 Bad Request", "Login failed. Return to Plasma.", None),
+            ),
+            Ok(url) if url.path() != redirect.path() => ("404 Not Found", "Not found.", None),
+            Ok(url) => {
+                let valid_state = url
+                    .query_pairs()
+                    .any(|(k, v)| k == "state" && v == login.state);
+                let has_error = url
+                    .query_pairs()
+                    .any(|(k, _)| k == "error" || k == "error_description");
+                match parse_code(url.as_str(), &login.state) {
+                    Ok(_) => (
+                        "200 OK",
+                        "Plasma is logged in. You can close this tab.",
+                        Some(Ok(url.to_string())),
+                    ),
+                    Err(e) if valid_state && has_error => (
+                        "400 Bad Request",
+                        "Login failed. Return to Plasma.",
+                        Some(Err(e)),
+                    ),
+                    // Ignore stray/spoofed requests with an invalid state or
+                    // missing code so they cannot abort an in-progress login.
+                    Err(_) => ("400 Bad Request", "Login failed. Return to Plasma.", None),
+                }
             }
         };
         let res = format!(

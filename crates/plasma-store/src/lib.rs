@@ -168,7 +168,6 @@ pub(crate) struct TranscriptRow {
     pub(crate) kind: &'static str,
     pub(crate) id: String,
     pub(crate) rev: i64,
-    pub(crate) synthetic: i64,
     pub(crate) tie: i64,
     pub(crate) public_id: String,
 }
@@ -356,6 +355,30 @@ impl State {
         }
     }
 
+    pub(crate) fn evict_session_projections(&mut self, sid: &str) {
+        if let Some(msgs) = self.messages.remove(sid) {
+            for m in msgs {
+                self.msg_index.remove(&m.message.id);
+            }
+        }
+        self.transcript.remove(sid);
+        self.sessions.remove(sid);
+        self.recovery.remove(sid);
+        self.recovery_trackers.remove(sid);
+        self.files.remove(sid);
+    }
+
+    fn evict_session(&mut self, sid: &str) {
+        self.evict_session_projections(sid);
+        self.agg_kinds.remove(sid);
+        self.agg_max_seq.remove(sid);
+        self.loaded_aggs.remove(sid);
+        self.loaded_agg_max_seq.remove(sid);
+        self.file_offsets.remove(sid);
+        self.by_aggregate.remove(sid);
+        self.aggregate_seqs.remove(sid);
+    }
+
     fn apply_index(&mut self, idx: DiskIndex) {
         self.index_version = idx.version;
         self.head = self.head.max(idx.head);
@@ -369,13 +392,7 @@ impl State {
             .cloned()
             .collect();
         for sid in &removed {
-            self.agg_kinds.remove(sid);
-            self.agg_max_seq.remove(sid);
-            self.loaded_aggs.remove(sid);
-            self.loaded_agg_max_seq.remove(sid);
-            self.file_offsets.remove(sid);
-            self.messages.remove(sid);
-            self.recovery_trackers.remove(sid);
+            self.evict_session(sid);
         }
         self.agg_kinds
             .retain(|agg, _| is_meta_aggregate(agg) || idx.agg_kinds.contains_key(agg));
@@ -668,8 +685,12 @@ fn encode_aggregate(agg: &str) -> String {
             out.push_str(&format!("%{b:02X}"));
         }
     }
-    if out.is_empty() || out == "." || out == ".." {
+    if out.is_empty() {
         format!("%{:02X}", b'_')
+    } else if out == "." {
+        "%2E".to_owned()
+    } else if out == ".." {
+        "%2E%2E".to_owned()
     } else {
         out
     }
@@ -1272,7 +1293,7 @@ impl Reader {
         self.snapshot_aggregate(session, |s| {
             let rows = s.transcript.get(session).map(Vec::as_slice).unwrap_or(&[]);
             let mut ordered: Vec<&TranscriptRow> = rows.iter().collect();
-            ordered.sort_by_key(|r| (r.rev, r.synthetic, r.tie));
+            ordered.sort_by_key(|r| (r.rev, r.tie));
             if asc {
                 ordered.reverse();
             }

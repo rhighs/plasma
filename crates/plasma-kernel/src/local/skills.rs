@@ -4,9 +4,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::skills::{self, Index, Settings};
-use plasma_protocol::{CommandInfo, SkillInfo, SkillSettings, SkillSettingsPatch};
+use plasma_protocol::{
+    CommandInfo, Error as ProtocolError, SkillInfo, SkillSettings, SkillSettingsPatch,
+};
 
-use super::{ApiErr, App, bad, id};
+use super::{App, bad_request, id, kernel_err};
 
 pub(crate) async fn commands(app: &App, dir: &str) -> Vec<CommandInfo> {
     let idx = index(app, dir).await;
@@ -50,12 +52,15 @@ pub(crate) async fn run_command(
     sid: &str,
     name: &str,
     text: &str,
-) -> Result<(), ApiErr> {
+) -> Result<(), ProtocolError> {
     let name = name.trim_start_matches('/');
     if name.is_empty() {
-        return Err(bad("name is required"));
+        return Err(bad_request("name is required"));
     }
-    app.k.command(sid, &id("inbox"), name, text).await?;
+    app.k
+        .command(sid, &id("inbox"), name, text)
+        .await
+        .map_err(kernel_err)?;
     Ok(())
 }
 
@@ -66,12 +71,16 @@ pub(crate) fn settings(s: Settings) -> SkillSettings {
     }
 }
 
-pub(crate) fn set_settings(app: &App, patch: &SkillSettingsPatch) -> Result<SkillSettings, ApiErr> {
+pub(crate) fn set_settings(
+    app: &App,
+    patch: &SkillSettingsPatch,
+) -> Result<SkillSettings, ProtocolError> {
     let mut s = app.k.skill_settings();
     if let Some(file) = &app.opts.config {
         for (k, v) in [("enabled", patch.enabled), ("model", patch.model)] {
             if let Some(v) = v {
-                skills::persist(file, "skills", k, &v.to_string()).map_err(|e| ApiErr(500, e))?;
+                skills::persist(file, "skills", k, &v.to_string())
+                    .map_err(ProtocolError::Retryable)?;
             }
         }
     }

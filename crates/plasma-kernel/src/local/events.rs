@@ -137,12 +137,9 @@ impl Translator {
         }
         // A compaction's summary call shows as its compaction message.
         let compaction = d.get("compaction") == Some(&json!(true));
-        let warming = d.get("warming") == Some(&json!(true));
         let out: Vec<(&str, Value)> = match e.kind.as_str() {
             plasma_store::kind::MODEL_SELECTED => vec![("model.selected", json!({}))],
-            kind::STEP_STARTED | kind::STEP_FINISHED | kind::STEP_FAILED
-                if compaction || warming =>
-            {
+            kind::STEP_STARTED | kind::STEP_FINISHED | kind::STEP_FAILED if compaction => {
                 Vec::new()
             }
             kind::PROMPT_QUEUED => {

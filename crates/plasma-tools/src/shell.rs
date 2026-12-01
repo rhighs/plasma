@@ -208,6 +208,7 @@ async fn collect(
         kill_group(group.0.take());
         let _ = child.kill().await;
     }
+    trim_kept(&mut kept);
     let exit = status.and_then(|s| s.code());
     let lines: Vec<&str> = kept.lines().collect();
     let end = BgEnd {
@@ -412,14 +413,20 @@ fn take_utf8(pending: &mut Vec<u8>) -> String {
     data
 }
 
-fn keep(kept: &mut String, data: &str) {
-    kept.push_str(data);
-    if kept.len() > 2 * KEEP {
+fn trim_kept(kept: &mut String) {
+    if kept.len() > KEEP {
         let mut cut = kept.len() - KEEP;
         while !kept.is_char_boundary(cut) {
             cut += 1;
         }
         kept.drain(..cut);
+    }
+}
+
+fn keep(kept: &mut String, data: &str) {
+    kept.push_str(data);
+    if kept.len() > 2 * KEEP {
+        trim_kept(kept);
     }
 }
 

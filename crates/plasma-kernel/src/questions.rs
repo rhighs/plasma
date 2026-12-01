@@ -261,6 +261,19 @@ impl Kernel {
         .await
     }
 
+    pub async fn questions_for(&self, sid: &str) -> Result<Vec<Asked>> {
+        let sid = sid.to_owned();
+        self.query(move |r| {
+            let mut out: Vec<Asked> = load(r, &sid)?
+                .into_iter()
+                .filter(|a| a.question.status == Status::Open)
+                .collect();
+            out.sort_by_key(|a| a.question.asked);
+            Ok(out)
+        })
+        .await
+    }
+
     pub(crate) async fn open_posted(&self, sid: &str) -> Result<usize> {
         let sid = sid.to_owned();
         self.query(move |r| {

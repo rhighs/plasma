@@ -84,6 +84,11 @@ fn norm(name: &str) -> String {
     name.trim().trim_start_matches('@').to_ascii_lowercase()
 }
 
+fn norm_channel(name: &str) -> Option<String> {
+    let c = name.trim().trim_start_matches('#').to_ascii_lowercase();
+    (!c.is_empty()).then_some(c)
+}
+
 /// The name a task answers to on the board.
 pub fn task_name(t: &Task) -> String {
     [
@@ -164,7 +169,7 @@ impl Kernel {
                     .map_err(failed)?;
                 drop(reader);
                 let all = posts(&log);
-                let channel = channel.map(|c| norm(&c));
+                let channel = channel.as_deref().and_then(norm_channel);
                 let picked: Vec<&Post> = all
                     .iter()
                     .filter(|p| since.is_none_or(|n| p.seq > n))
@@ -215,7 +220,10 @@ impl Kernel {
                         seq: all.last().map_or(1, |p| p.seq + 1),
                         from: from.clone(),
                         to: to.clone(),
-                        channel: channel.map_or_else(|| "general".into(), |c| norm(&c)),
+                        channel: channel
+                            .as_deref()
+                            .and_then(norm_channel)
+                            .unwrap_or_else(|| "general".into()),
                         text: clip(text),
                         at: now(),
                     };

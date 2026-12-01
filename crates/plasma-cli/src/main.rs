@@ -40,6 +40,9 @@ fn main() -> ExitCode {
     let res = rt.block_on(async {
         match args.first().map(String::as_str) {
             Some("--version" | "-V") => {
+                if let Some(extra) = args.get(1) {
+                    return Err(format!("unknown argument `{extra}`; see plasma --help"));
+                }
                 println!("plasma {VERSION}");
                 Ok(0)
             }
@@ -47,9 +50,19 @@ fn main() -> ExitCode {
             Some("ask") => run::ask(&args[1..]).await,
             Some("acp") => acp::exec(&args[1..]).await,
             Some("login") => login(&args[1..]).await,
-            Some("logout") => logout(args.get(1).map(String::as_str)),
-            Some("doctor") => doctor().await,
-            Some("init") => init(),
+            Some("logout") => logout(&args[1..]),
+            Some("doctor") => {
+                if let Some(extra) = args.get(1) {
+                    return Err(format!("unknown argument `{extra}`; see plasma doctor --help"));
+                }
+                doctor().await
+            }
+            Some("init") => {
+                if let Some(extra) = args.get(1) {
+                    return Err(format!("unknown argument `{extra}`; see plasma init --help"));
+                }
+                init()
+            }
             Some("config")
                 if matches!(
                     args.get(1).map(String::as_str),
@@ -58,7 +71,7 @@ fn main() -> ExitCode {
             {
                 keys::run(&args[1..])
             }
-            Some("config") => config(args.get(1).map(String::as_str)),
+            Some("config") => config(&args[1..]),
             Some("mcp") => mcp::run(&args[1..]).await,
             Some("update") => update::run(&args[1..], VERSION, configured_update_channel()?).await,
             _ => run(&args).await,
@@ -228,6 +241,24 @@ struct Loaded {
     dir: String,
     /// Every `.plasma` layer, outermost first.
     layers: Vec<PathBuf>,
+}
+
+/// Validates only the global user config file (ignoring any project `.plasma`
+/// in CWD), used by `plasma config set`.
+fn validate_global_config() -> Result<(), String> {
+    let paths = Paths::get()?;
+    let file = paths.file();
+    let global_dir = file
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| paths.config.clone());
+    let layers = if file.is_file() {
+        vec![global_dir.clone()]
+    } else {
+        Vec::new()
+    };
+    let _ = load_from(&global_dir, paths, Some(global_dir.clone()), layers, &[])?;
+    Ok(())
 }
 
 /// `config.toml` from every `.plasma` layer, outermost first: innermost
@@ -521,7 +552,16 @@ fn init() -> Result<u8, String> {
     Ok(0)
 }
 
-fn config(arg: Option<&str>) -> Result<u8, String> {
+fn config(args: &[String]) -> Result<u8, String> {
+    let arg = match args {
+        [] => None,
+        [a] => Some(a.as_str()),
+        [_, extra, ..] => {
+            return Err(format!(
+                "unknown argument `{extra}`; see plasma config --help"
+            ));
+        }
+    };
     let l = load()?;
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
     let system = plasma_kernel::prompt::build(&env);
@@ -617,7 +657,6 @@ fn start(l: &Loaded) -> Result<Running, String> {
         kernel.clone(),
         Opts {
             dir: l.dir.clone(),
-            version: VERSION.to_owned(),
             model: l.model.clone(),
             config: Some(l.paths.file()),
             oauth: plasma_provider::OAuth::default(),
@@ -656,16 +695,16 @@ fn now_ms() -> u64 {
 }
 
 async fn login(args: &[String]) -> Result<u8, String> {
-    let provider = args
-        .first()
-        .map(String::as_str)
-        .ok_or("usage: plasma login <provider> [--key]")?;
-    let force_key = args.get(1).map(String::as_str) == Some("--key");
-    if let Some(extra) = args.get(1).filter(|a| a.as_str() != "--key") {
-        return Err(format!(
-            "unknown argument `{extra}`; usage: plasma login <provider> [--key]"
-        ));
-    }
+    let (provider, force_key) = match args {
+        [p] => (p.as_str(), false),
+        [p, flag] if flag == "--key" => (p.as_str(), true),
+        [_, extra, ..] => {
+            return Err(format!(
+                "unknown argument `{extra}`; usage: plasma login <provider> [--key]"
+            ));
+        }
+        [] => return Err("usage: plasma login <provider> [--key]".into()),
+    };
     if provider == "anthropic" && !force_key {
         let paths = Paths::get()?;
         let oauth = plasma_provider::OAuth::anthropic();
@@ -740,8 +779,11 @@ async fn login_key(provider: &str) -> Result<u8, String> {
     Ok(0)
 }
 
-fn logout(sub: Option<&str>) -> Result<u8, String> {
-    let provider = sub.ok_or("usage: plasma logout <provider>")?;
+fn logout(args: &[String]) -> Result<u8, String> {
+    let [provider] = args else {
+        return Err("usage: plasma logout <provider>".into());
+    };
+    let provider = provider.as_str();
     let creds = Paths::get()?.creds();
     if !provider
         .chars()

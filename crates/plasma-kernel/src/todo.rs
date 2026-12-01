@@ -100,6 +100,7 @@ pub(crate) fn spec() -> Tool {
                         "additionalProperties": false
                     }
                 },
+                "id": { "type": "string" },
                 "step": { "type": "string", "description": "Single-step shorthand: id, number, or title" },
                 "title": { "type": "string" },
                 "status": { "enum": ["pending", "in_progress", "done", "skipped", "failed"] },
@@ -213,6 +214,7 @@ impl Kernel {
         drop(reader);
         let mut current = items(&log);
 
+        let mut caller = None;
         match action {
             "read" => {
                 return Ok(plasma_tools::Output {
@@ -274,16 +276,14 @@ impl Kernel {
                         "`update` requires `updates` or `step` + `status`".into(),
                     ));
                 }
-                let caller = if sid == root {
-                    None
-                } else {
+                if sid != root {
                     let team = self.team(&root).await.map_err(failed)?;
-                    Some(
+                    caller = Some(
                         team.iter()
                             .find(|t| t.session_id == sid)
                             .map_or_else(|| sid.to_owned(), task_name),
-                    )
-                };
+                    );
+                }
                 for patch in patches {
                     apply_patch(&mut current, patch, caller.as_deref())?;
                 }
@@ -297,6 +297,8 @@ impl Kernel {
 
         let by = if sid == root {
             LEAD.to_owned()
+        } else if let Some(who) = caller {
+            who
         } else {
             let team = self.team(&root).await.map_err(failed)?;
             team.iter()
@@ -395,7 +397,10 @@ fn apply_patch(
             "at most {MAX_STEPS} steps allowed"
         )));
     }
-    let next_id = (current.len() + 1).to_string();
+    let next_id = (1usize..)
+        .map(|n| n.to_string())
+        .find(|cand| !current.iter().any(|item| item.id == *cand))
+        .unwrap_or_else(|| (current.len() + 1).to_string());
     let status = patch.status.unwrap_or_default();
     let owner = clean_owner(patch.owner.as_deref()).or_else(|| caller.map(str::to_owned));
     current.push(TodoItem {

@@ -138,10 +138,6 @@ fn to_config(f: &mcpcfg::Found) -> McpConfig {
     }
 }
 
-fn creds() -> Result<std::path::PathBuf, ProtocolError> {
-    mcpcfg::creds_dir().ok_or_else(|| bad_request("set HOME or XDG_DATA_HOME"))
-}
-
 pub(super) fn get(name: &str, dir: &str) -> Result<McpConfig, ProtocolError> {
     let cwd = Path::new(dir);
     let all = mcpcfg::find(cwd).map_err(|e| bad_request(&e))?;
@@ -167,8 +163,8 @@ pub(super) async fn set(
     let all = mcpcfg::find(cwd).map_err(|e| bad_request(&e))?;
     let cur = mcpcfg::select(&all, name).map_err(|e| bad_request(&e))?;
     let d = to_draft(name, incoming, cur)?;
-    let file =
-        mcpcfg::add(cwd, &creds()?, &d, layer, incoming.replace).map_err(|e| bad_request(&e))?;
+    let file = mcpcfg::add(cwd, app.k.cred_dir(), &d, layer, incoming.replace)
+        .map_err(|e| bad_request(&e))?;
     reload(app, dir).await?;
     Ok(McpSaved {
         name: name.to_owned(),
@@ -178,7 +174,7 @@ pub(super) async fn set(
 
 pub(super) async fn remove(app: &App, name: &str, dir: &str) -> Result<(), ProtocolError> {
     let cwd = Path::new(dir);
-    mcpcfg::remove(cwd, &creds()?, name)
+    mcpcfg::remove(cwd, app.k.cred_dir(), name)
         .map_err(|e| bad_request(&e))?
         .ok_or_else(|| not_found(&format!("no mcp server named {name}")))?;
     reload(app, dir).await
@@ -212,7 +208,7 @@ pub(super) async fn import(
         return Err(bad_request("ids names at least one candidate"));
     }
     let cwd = Path::new(dir);
-    let done = mcpimport::import(cwd, &creds()?, ids).map_err(|e| bad_request(&e))?;
+    let done = mcpimport::import(cwd, app.k.cred_dir(), ids).map_err(|e| bad_request(&e))?;
     reload(app, dir).await?;
     Ok(done
         .into_iter()

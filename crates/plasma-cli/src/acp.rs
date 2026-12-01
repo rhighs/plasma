@@ -20,9 +20,13 @@ fn val(
     inline: Option<String>,
     it: &mut std::slice::Iter<'_, String>,
 ) -> Result<String, String> {
-    inline
+    let v = inline
         .or_else(|| it.next().cloned())
-        .ok_or_else(|| format!("{key} needs a value\n{USAGE}"))
+        .ok_or_else(|| format!("{key} needs a value\n{USAGE}"))?;
+    if v.is_empty() {
+        return Err(format!("{key} needs a non-empty value\n{USAGE}"));
+    }
+    Ok(v)
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {

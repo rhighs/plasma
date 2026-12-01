@@ -9,15 +9,10 @@ use tokio_util::sync::CancellationToken;
 
 /// Retries of a step that failed with a retryable error.
 pub(crate) const RETRIES: u32 = 8;
-/// Retries of a step that timed out waiting on the provider stream.
-pub(crate) const TIMEOUT_RETRIES: u32 = 2;
 
 /// Maximum retries allowed for `error`.
-pub(crate) fn retry_limit(error: &Error) -> u32 {
-    match error {
-        Error::Timeout(_) => TIMEOUT_RETRIES,
-        _ => RETRIES,
-    }
+pub(crate) fn retry_limit(_error: &Error) -> u32 {
+    RETRIES
 }
 
 const FIRST_WAIT: Duration = Duration::from_secs(2);
@@ -185,16 +180,13 @@ mod tests {
 
     use plasma_provider::Error;
 
-    use super::{RETRIES, TIMEOUT_RETRIES, retry_limit, retry_wait};
+    use super::{RETRIES, retry_limit, retry_wait};
 
     #[test]
-    fn retry_wait_caps_timeout_retries_at_two() {
+    fn retry_wait_does_not_retry_idle_timeouts() {
         let timeout = Error::Timeout(Duration::from_secs(120));
-        assert_eq!(retry_limit(&timeout), TIMEOUT_RETRIES);
-        for tries in 0..TIMEOUT_RETRIES {
-            assert_eq!(retry_wait(&timeout, tries).is_some(), timeout.retryable());
-        }
-        assert_eq!(retry_wait(&timeout, TIMEOUT_RETRIES), None);
+        assert!(!timeout.retryable());
+        assert_eq!(retry_wait(&timeout, 0), None);
     }
 
     #[test]

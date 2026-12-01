@@ -78,6 +78,10 @@ impl Def {
     pub fn denies(&self, tool: &str) -> bool {
         self.deny.iter().any(|d| {
             d.eq_ignore_ascii_case(tool)
+                || (d == plasma_mcp::PREFIX
+                    && tool
+                        .get(..d.len())
+                        .is_some_and(|h| h.eq_ignore_ascii_case(d)))
                 || (d.starts_with(plasma_mcp::PREFIX)
                     && tool
                         .get(..d.len())
@@ -219,18 +223,24 @@ fn items(v: &str) -> Vec<String> {
 }
 
 /// A `disallowedTools` entry takes a whole tool away: a scoped one such as
-/// `Bash(rm *)` names the tool, and `mcp__srv` or `mcp__srv__*` an MCP server.
+/// `Bash(rm *)` names the tool, and `mcp__srv`, `mcp__srv__*`, or `mcp__*` an MCP server or all MCP tools.
 fn denied(item: &str) -> Option<String> {
     let name = tool(item.split('(').next().unwrap_or(item))?;
     if !name.starts_with(plasma_mcp::PREFIX) {
         return Some(name);
     }
-    Some(name.trim_end_matches('*').trim_end_matches('_').to_owned())
+    if name == "mcp__*" || name == plasma_mcp::PREFIX {
+        return Some(plasma_mcp::PREFIX.to_owned());
+    }
+    if let Some(prefix) = name.strip_suffix("__*") {
+        return Some(prefix.to_owned());
+    }
+    Some(name.strip_suffix('*').unwrap_or(&name).to_owned())
 }
 
 fn tool(s: &str) -> Option<String> {
     let s = s.trim().trim_matches('"').trim_matches('\'').to_lowercase();
-    (!s.is_empty()).then_some(s)
+    (!s.is_empty()).then(|| claude_tool(&s))
 }
 
 pub fn find<'a>(defs: &'a [Def], name: &str) -> Option<&'a Def> {

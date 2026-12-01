@@ -54,7 +54,7 @@ const TOP: &[(&str, Rows)] = &[
     (
         "Options",
         &[
-            ("--model <provider>/<model>", "Pick the model (run, ask)"),
+            ("--model <provider>/<model>", "Pick the model (run, ask, acp)"),
             HELP,
             ("-V, --version", "Print the version"),
         ],
@@ -93,6 +93,7 @@ fn page(name: &str) -> Option<Page> {
                 "Options",
                 &[
                     MODEL,
+                    ("--dir <path>", "Directory the session runs in"),
                     ("--max-chars <n>", "Ask for a reply under n characters"),
                     (
                         "--json-schema <s>",
@@ -125,13 +126,13 @@ fn page(name: &str) -> Option<Page> {
         },
         "init" => Page {
             usage: vec!["plasma init"],
-            about: "Create the user config in ~/.plasma.",
+            about: "Create .plasma/config.toml in the current directory.",
             sections: &[("Options", &[HELP])],
             example: None,
         },
         "config" => Page {
             usage: vec!["plasma config [--prompt]", keys::USAGE],
-            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel.",
+            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, image_model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel.",
             sections: &[
                 (
                     "Commands",
@@ -149,14 +150,14 @@ fn page(name: &str) -> Option<Page> {
             example: Some("plasma config set model openai/gpt-5"),
         },
         "login" => Page {
-            usage: vec!["plasma login chatgpt|<provider>"],
-            about: "Log in with a ChatGPT subscription, or store an API key for a provider, read from stdin or typed without echo.",
-            sections: &[("Options", &[HELP])],
+            usage: vec!["plasma login chatgpt|anthropic|<provider> [--key]"],
+            about: "Log in with a ChatGPT or Claude subscription (OAuth), or store an API key for a provider (use --key to force an API key for anthropic/chatgpt).",
+            sections: &[("Options", &[("--key", "Store an API key instead of OAuth"), HELP])],
             example: Some("plasma login openrouter"),
         },
         "logout" => Page {
-            usage: vec!["plasma logout chatgpt|<provider>"],
-            about: "Remove the ChatGPT token or a stored provider key.",
+            usage: vec!["plasma logout chatgpt|anthropic|<provider>"],
+            about: "Remove a stored OAuth token or provider API key.",
             sections: &[("Options", &[HELP])],
             example: None,
         },
@@ -277,11 +278,30 @@ pub fn request(args: &[String], ver: &str) -> Option<String> {
     let p = Paint::stdout();
     let a = |i: usize| args.get(i).map(String::as_str);
     match (a(0), a(1)) {
-        (Some("--help" | "-h"), _) | (Some("help"), None) => Some(top(p, ver)),
-        (Some("help"), Some(c)) => Some(page(c).map_or_else(|| top(p, ver), |pg| command(p, &pg))),
-        (Some(c), Some("--help" | "-h")) => {
-            Some(page(c).map_or_else(|| top(p, ver), |pg| command(p, &pg)))
+        (Some("--help" | "-h"), _) | (Some("help"), None) => return Some(top(p, ver)),
+        (Some("help"), Some(c)) => {
+            return Some(page(c).map_or_else(|| top(p, ver), |pg| command(p, &pg)));
         }
-        _ => None,
+        _ => {}
     }
+    let before_dash = args
+        .iter()
+        .position(|arg| arg == "--")
+        .map_or(args, |i| &args[..i]);
+    if let Some(first) = before_dash.first().map(String::as_str) {
+        if let Some(pg) = page(first) {
+            if before_dash[1..]
+                .iter()
+                .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+            {
+                return Some(command(p, &pg));
+            }
+        } else if before_dash
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+        {
+            return Some(top(p, ver));
+        }
+    }
+    None
 }

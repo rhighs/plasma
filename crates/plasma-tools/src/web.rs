@@ -233,15 +233,17 @@ async fn get(web: &Web, start: Url) -> Result<Page, Error> {
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
+        let mut html = ctype.contains("html");
+        if !ctype.is_empty() && !html && !is_text(&ctype) {
+            return Err(Error::Failed(format!("{req} is {ctype}, not text")));
+        }
         let (bytes, capped) = read(res, web.max_body).await?;
         let mut text = String::from_utf8_lossy(&bytes).into_owned();
-        let mut html = ctype.contains("html");
-        if !html && !is_text(&ctype) {
-            if ctype.is_empty() && !bytes.contains(&0) {
-                html = text.trim_start().starts_with('<');
-            } else {
-                return Err(Error::Failed(format!("{req} is {ctype}, not text")));
+        if ctype.is_empty() {
+            if bytes.contains(&0) {
+                return Err(Error::Failed(format!("{req} is binary, not text")));
             }
+            html = text.trim_start().starts_with('<');
         }
         if issue {
             text = issue_md(&text)?;
@@ -329,12 +331,17 @@ async fn resolve(web: &Web, u: &Url) -> Result<Pin, Error> {
 }
 
 pub(crate) fn webpki_tls_config() -> rustls::ClientConfig {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth()
+    static CONFIG: std::sync::OnceLock<rustls::ClientConfig> = std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth()
+        })
+        .clone()
 }
 
 pub(crate) fn build_http_client(

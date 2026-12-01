@@ -55,6 +55,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             };
             let Some(job) = run.queue.pop_front() else {
                 run.task = None;
+                run.active_request_id = None;
                 drop(runs);
                 k.release(&sid);
                 return;
@@ -63,6 +64,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.cancel = Some(cancel.clone());
             run.model = None;
             run.compact_requested = false;
+            run.active_request_id = job.request_id.clone();
             (job, cancel)
         };
         let turn_id = if job.shell.is_none() && job.compact.is_none() {
@@ -109,6 +111,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         if let Some(run) = k.runs().get_mut(&sid) {
             run.model = None;
             run.compact_requested = false;
+            run.active_request_id = None;
         }
         out.cont = cont;
         if !out.reason.is_empty()
@@ -262,7 +265,7 @@ impl Kernel {
         }
         if let Some(cid) = &job.compact {
             return self
-                .compact_turn(sid, cid, cancel)
+                .compact_turn(sid, cid, job.request_id.as_deref(), cancel)
                 .await
                 .map(|()| Outcome::default());
         }
@@ -478,10 +481,11 @@ impl Kernel {
         self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
         let run = async {
-            idx.find(&c.name)
+            let loaded = idx
+                .find(&c.name)
                 .filter(|k| k.user)
                 .ok_or_else(|| format!("no skill named {}", c.name))?;
-            self.apply_for_turn(sid, &skill::with_uses(&idx.skills, &c.name));
+            self.apply_for_turn(sid, loaded);
             let vars = skill::Vars {
                 session: sid,
                 project: &s.directory,
@@ -505,7 +509,7 @@ impl Kernel {
                 return Err(Error::Invalid(format!("/{}: {e}", c.name)));
             }
         };
-        let text = if self.skill_in_history(sid, &c.name, &text)? {
+        let text = if self.skill_in_history(sid, &c.name, &text).await? {
             format!(
                 "{text}\n\n(Skill {} was already loaded earlier in this conversation with identical content.)",
                 c.name
@@ -538,15 +542,21 @@ impl Kernel {
     }
 
     /// Whether the session already holds this skill's expansion.
-    fn skill_in_history(&self, sid: &str, name: &str, text: &str) -> Result<bool> {
-        let msgs = self.read(|r| Ok(r.messages(sid)?.val))?;
-        Ok(msgs.iter().any(|m| {
-            m.data["metadata"]["source"] == "skill"
-                && m.data["metadata"]["name"] == name
-                && m.parts
-                    .iter()
-                    .any(|p| p.kind == "text" && p.data["text"] == text)
-        }))
+    async fn skill_in_history(&self, sid: &str, name: &str, text: &str) -> Result<bool> {
+        let sid = sid.to_owned();
+        let name = name.to_owned();
+        let text = text.to_owned();
+        self.query(move |r| {
+            let msgs = r.messages(&sid)?.val;
+            Ok(msgs.iter().any(|m| {
+                m.data["metadata"]["source"] == "skill"
+                    && m.data["metadata"]["name"] == name
+                    && m.parts
+                        .iter()
+                        .any(|p| p.kind == "text" && p.data["text"] == text)
+            }))
+        })
+        .await
     }
 
     /// A tool context that never prompts. Inline commands of a skill run in it.
@@ -575,10 +585,11 @@ impl Kernel {
         self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
         let models = self.skill_settings().model;
-        idx.find(name)
+        let loaded = idx
+            .find(name)
             .filter(|k| models && idx.loadable().any(|l| l.name == k.name))
             .ok_or_else(|| fail(format!("no skill named {name} for the model")))?;
-        self.apply_for_turn(sid, &skill::with_uses(&idx.skills, name));
+        self.apply_for_turn(sid, loaded);
         let vars = skill::Vars {
             session: sid,
             project: &s.directory,
@@ -842,7 +853,7 @@ impl Kernel {
             )])
             .await?;
             let attempt_started = Instant::now();
-            let (acc, end) = self.call(sid, mid, m, req, cancel).await;
+            let (mut acc, end) = self.call(sid, mid, m, req, cancel).await;
             let elapsed_ms = attempt_started.elapsed().as_millis();
             self.append(vec![ev(
                 sid,
@@ -863,7 +874,7 @@ impl Kernel {
                 break (acc, end);
             };
             tries += 1;
-            if let Some(u) = acc.usage {
+            if let Some(u) = acc.usage.take() {
                 spent = Some(add_usage(spent, u));
             }
             log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
@@ -895,7 +906,7 @@ impl Kernel {
                 r.wake = None;
             }
             if cancelled {
-                break (acc, End::Cancelled);
+                break (Acc::default(), End::Cancelled);
             }
         };
         if let Some(p) = spent {
@@ -1365,13 +1376,14 @@ impl Kernel {
             Some(wt) => (wt, true),
             None => (cwd.to_owned(), false),
         };
+        let ask_cancel = cancel.clone();
         let ctx = Ctx {
             root,
             cwd: cwd.to_owned(),
             cancel: cancel.clone(),
             ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
-                let (k, owner) = (k.clone(), Arc::clone(&ask_owner));
-                Box::pin(async move { k.ask(owner, req).await })
+                let (k, owner, cancel) = (k.clone(), Arc::clone(&ask_owner), ask_cancel.clone());
+                Box::pin(async move { k.ask(owner, req, cancel).await })
             }),
             out: Some(tx),
             read,
@@ -1448,15 +1460,9 @@ impl Kernel {
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;
         }
-        match self
-            .inner
-            .mcp
-            .call_with_metadata(name, input, &ctx.cancel)
-            .await
-        {
-            Ok((text, metadata)) => Ok(Output {
+        match self.inner.mcp.call(name, input, &ctx.cancel).await {
+            Ok(text) => Ok(Output {
                 text,
-                metadata,
                 ..Output::default()
             }),
             Err(plasma_mcp::CallError::Cancelled) => Err(plasma_tools::Error::Cancelled),
@@ -1467,16 +1473,7 @@ impl Kernel {
 
     /// Each question becomes a durable request that stays open until `reply`
     /// answers it or its call ends.
-    async fn ask(self, o: Arc<Owner>, req: Request) -> Reply {
-        self.ask_until(o, req, None).await
-    }
-
-    async fn ask_until(
-        self,
-        o: Arc<Owner>,
-        req: Request,
-        cancel: Option<&CancellationToken>,
-    ) -> Reply {
+    async fn ask(self, o: Arc<Owner>, req: Request, cancel: CancellationToken) -> Reply {
         let sid = o.sid.clone();
         let call_id = o.call.id.clone().unwrap_or_default();
         let rid = id("req");
@@ -1494,6 +1491,21 @@ impl Kernel {
                 "too many unanswered questions; continue without asking again".into(),
             ));
         }
+        struct AskGuard {
+            k: Kernel,
+            rid: Option<String>,
+        }
+        impl Drop for AskGuard {
+            fn drop(&mut self) {
+                if let Some(rid) = self.rid.take() {
+                    self.k.asks().remove(&rid);
+                }
+            }
+        }
+        let mut guard = AskGuard {
+            k: self.clone(),
+            rid: None,
+        };
         let (tx, rx) = oneshot::channel();
         if blocking {
             self.asks().insert(
@@ -1504,6 +1516,7 @@ impl Kernel {
                     tx,
                 },
             );
+            guard.rid = Some(rid.clone());
         }
         let data = json!({
             "type": "question",
@@ -1518,7 +1531,6 @@ impl Kernel {
             .await
             .is_err()
         {
-            self.asks().remove(&rid);
             return Reply::Cancel;
         }
         drop(cap);
@@ -1526,18 +1538,15 @@ impl Kernel {
             return Reply::Posted(rid);
         }
         self.task_waiting(&sid, true).await;
-        let reply = if let Some(cancel) = cancel {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => {
-                    self.asks().remove(&rid);
-                    Reply::Cancel
-                }
-                reply = rx => reply.unwrap_or(Reply::Cancel),
+        let reply = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                self.asks().remove(&rid);
+                Reply::Cancel
             }
-        } else {
-            rx.await.unwrap_or(Reply::Cancel)
+            reply = rx => reply.unwrap_or(Reply::Cancel),
         };
+        guard.rid = None;
         self.task_waiting(&sid, false).await;
         let _ = self
             .append(vec![ev(
@@ -1705,7 +1714,7 @@ impl Kernel {
             dir: None,
             name: None,
         };
-        let res = self.delegate(sid, spec, false, cancel).await;
+        let res = self.delegate(sid, spec, false, false, cancel).await;
         let interrupted = cancel.is_cancelled();
         let done = match &res {
             Ok(o) => tool_part(sid, &mid, &call, &input, "completed", Some(&o.text)),

@@ -456,7 +456,7 @@ pub fn remove(cwd: &Path, creds: &Path, name: &str) -> Result<Option<PathBuf>, S
     for key in f.cfg.headers.keys().chain(f.cfg.env.keys()) {
         let _ = std::fs::remove_file(creds.join(format!("mcp-{srv}-{}", slug(key))));
     }
-    let _ = std::fs::remove_file(creds.join(format!("mcp-oauth-{srv}.toml")));
+    plasma_mcp::forget_login(creds, name);
     Ok(Some(f.file.clone()))
 }
 
@@ -470,13 +470,23 @@ pub fn set_enabled(cwd: &Path, name: &str, on: bool) -> Result<bool, String> {
     let (a, b) = range(&text, name)
         .ok_or_else(|| format!("{}: edit mcp.{name} by hand", f.file.display()))?;
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let end = (a + 1..b)
-        .find(|&i| header_of(&lines[i]).is_some())
-        .unwrap_or(b);
+    let own = format!("mcp.{name}");
     let line = format!("enabled = {on}");
-    match (a + 1..end).find(|&i| lines[i].trim_start().starts_with("enabled")) {
-        Some(i) => lines[i] = line,
-        None => lines.insert(a + 1, line),
+    if let Some(hdr) = (a..b).find(|&i| header_of(&lines[i]) == Some(own.as_str())) {
+        let end = (hdr + 1..b)
+            .find(|&i| header_of(&lines[i]).is_some())
+            .unwrap_or(b);
+        match (hdr + 1..end).find(|&i| {
+            lines[i]
+                .trim_start()
+                .strip_prefix("enabled")
+                .is_some_and(|rest| rest.trim_start().starts_with('='))
+        }) {
+            Some(i) => lines[i] = line,
+            None => lines.insert(hdr + 1, line),
+        }
+    } else {
+        lines.splice(a..a, [format!("[{own}]"), line, String::new()]);
     }
     let mut out = lines.join("\n");
     out.push('\n');

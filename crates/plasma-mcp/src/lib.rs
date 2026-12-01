@@ -564,17 +564,6 @@ impl Servers {
         args: Value,
         cancel: &CancellationToken,
     ) -> Result<String, CallError> {
-        self.call_with_metadata(name, args, cancel)
-            .await
-            .map(|(text, _)| text)
-    }
-
-    pub async fn call_with_metadata(
-        &self,
-        name: &str,
-        args: Value,
-        cancel: &CancellationToken,
-    ) -> Result<(String, Value), CallError> {
         if cancel.is_cancelled() {
             return Err(CallError::Cancelled);
         }
@@ -601,7 +590,7 @@ impl Servers {
             let stale = matches!(&res, Err(f) if f.modern_code() == Some(HEADER_MISMATCH));
             if stale && link.mirrors() && !retried {
                 retried = true;
-                if relist(&e, &link, &self.changed).await.is_ok()
+                if relist(&e, &link, &self.changed, cancel).await.is_ok()
                     && let Some(found) = self.find(name)
                 {
                     (e, tool) = found;
@@ -615,12 +604,21 @@ impl Servers {
             Err(Fail::Timeout(d)) => return Err(CallError::Timeout(d)),
             Err(Fail::Cancelled) => return Err(CallError::Cancelled),
             Err(Fail::Auth(challenge)) => {
-                stop_connection(&e).await;
-                *e.state() = State::NeedsAuth {
-                    challenge,
-                    note: None,
-                };
-                self.changed.notify_waiters();
+                if let Some(task) = transition_if_current(
+                    &e,
+                    &link,
+                    &self.changed,
+                    State::NeedsAuth {
+                        challenge,
+                        note: None,
+                    },
+                ) {
+                    if let Some(t) = task {
+                        t.abort();
+                        let _ = t.await;
+                    }
+                    link.close().await;
+                }
                 return Err(CallError::Failed(format!(
                     "{} needs a login; run `plasma mcp login {}`",
                     e.cfg.name, e.cfg.name
@@ -628,7 +626,9 @@ impl Servers {
             }
             Err(Fail::Closed(why)) => {
                 let msg = format!("server closed: {why}");
-                if let Some(task) = fail_if_current(&e, &link, &self.changed, msg.clone()) {
+                if let Some(task) =
+                    transition_if_current(&e, &link, &self.changed, State::Failed(msg.clone()))
+                {
                     if let Some(t) = task {
                         t.abort();
                         let _ = t.await;
@@ -639,9 +639,7 @@ impl Servers {
             }
             Err(other) => return Err(CallError::Failed(other.to_string())),
         };
-        tools::render(&res)
-            .map(|text| (text, Value::Null))
-            .map_err(CallError::Failed)
+        tools::render(&res).map_err(CallError::Failed)
     }
 
     /// Starts a login for a remote server that needs one: the URL for the
@@ -803,14 +801,14 @@ fn clear_link(e: &Entry, link: &Arc<Link>) -> bool {
     }
 }
 
-/// Atomically clears `e.link`, transitions `e` to `State::Failed(why)`, and
-/// takes `e.task` if `link` is still the active connection. Lock order matches
+/// Atomically clears `e.link`, transitions `e` to `next`, and takes `e.task`
+/// if `link` is still the active connection. Lock order matches
 /// `stop_connection` (`task` -> `link` -> `state`).
-fn fail_if_current(
+fn transition_if_current(
     e: &Entry,
     link: &Arc<Link>,
     changed: &Notify,
-    why: String,
+    next: State,
 ) -> Option<Option<JoinHandle<()>>> {
     let mut task_slot = e.task.lock().unwrap_or_else(PoisonError::into_inner);
     let mut link_slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
@@ -818,7 +816,7 @@ fn fail_if_current(
         return None;
     }
     *link_slot = None;
-    *e.state() = State::Failed(why);
+    *e.state() = next;
     let task = task_slot.take();
     drop(link_slot);
     drop(task_slot);
@@ -897,7 +895,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
         }
     };
     *e.protocol.lock().unwrap_or_else(PoisonError::into_inner) = era.version().to_owned();
-    let raw = match list(&link, e.cfg.timeout).await {
+    let raw = match list(&link, e.cfg.timeout, &CancellationToken::new()).await {
         Ok(raw) => raw,
         Err(f) => {
             let current = clear_link(&e, &link);
@@ -919,7 +917,13 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
             return;
         }
     };
-    *e.state() = State::Ready(tools);
+    {
+        let link_slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
+        if !link_slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &link)) {
+            return;
+        }
+        *e.state() = State::Ready(tools);
+    }
     changed.notify_waiters();
     let listen = matches!(era, Era::Modern { listen: true });
     let sub = async {
@@ -933,9 +937,9 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
         tokio::select! {
             Some(()) = rx.recv() => {
                 while rx.try_recv().is_ok() {}
-                if let Err(Fail::Closed(why)) = relist(&e, &link, &changed).await {
+                if let Err(Fail::Closed(why)) = relist(&e, &link, &changed, &CancellationToken::new()).await {
                     let msg = format!("server closed: {why}");
-                    if fail_if_current(&e, &link, &changed, msg).is_some() {
+                    if transition_if_current(&e, &link, &changed, State::Failed(msg)).is_some() {
                         link.close_dead().await;
                     }
                     return;
@@ -943,7 +947,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
             }
             why = link.closed() => {
                 let msg = format!("server closed: {why}");
-                if fail_if_current(&e, &link, &changed, msg).is_some() {
+                if transition_if_current(&e, &link, &changed, State::Failed(msg)).is_some() {
                     link.close_dead().await;
                 }
                 return;
@@ -953,12 +957,27 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
     }
 }
 
-async fn relist(e: &Entry, link: &Link, changed: &Notify) -> Result<(), Fail> {
-    let raw = list(link, e.cfg.timeout).await?;
+async fn relist(
+    e: &Entry,
+    link: &Arc<Link>,
+    changed: &Notify,
+    cancel: &CancellationToken,
+) -> Result<(), Fail> {
+    let raw = list(link, e.cfg.timeout, cancel).await?;
     let t = tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors())
         .map_err(Fail::Proto)?;
-    *e.state() = State::Ready(t);
-    changed.notify_waiters();
+    let updated = {
+        let link_slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
+        if link_slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link)) {
+            *e.state() = State::Ready(t);
+            true
+        } else {
+            false
+        }
+    };
+    if updated {
+        changed.notify_waiters();
+    }
     Ok(())
 }
 
@@ -1130,16 +1149,14 @@ async fn subscribe(link: &Link, changed: &mpsc::UnboundedSender<()>) {
     }
 }
 
-async fn list(link: &Link, limit: Duration) -> Result<Vec<Value>, Fail> {
+async fn list(link: &Link, limit: Duration, cancel: &CancellationToken) -> Result<Vec<Value>, Fail> {
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..PAGES {
         let params = cursor
             .as_ref()
             .map_or_else(|| json!({}), |c| json!({ "cursor": c }));
-        let page = link
-            .call("tools/list", params, &CancellationToken::new(), limit)
-            .await?;
+        let page = link.call("tools/list", params, cancel, limit).await?;
         if let Some(t) = page.get("tools").and_then(Value::as_array) {
             out.extend(t.iter().cloned());
         }

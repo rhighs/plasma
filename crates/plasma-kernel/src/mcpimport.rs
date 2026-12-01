@@ -40,17 +40,31 @@ fn xdg() -> Option<PathBuf> {
 }
 
 fn clean(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    s.chars().take(NAME_MAX).collect()
+    let mut out = String::with_capacity(name.len().min(NAME_MAX));
+    let mut prev_underscore = false;
+    for c in name.chars() {
+        let ch = if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+            c
+        } else {
+            '-'
+        };
+        if ch == '_' && prev_underscore {
+            continue;
+        }
+        prev_underscore = ch == '_';
+        if out.len() >= NAME_MAX {
+            break;
+        }
+        out.push(ch);
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "mcp".to_owned()
+    } else {
+        out
+    }
 }
 
 fn cand(source: &'static str, name: &str, res: Result<Draft, String>) -> Cand {

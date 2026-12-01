@@ -121,12 +121,17 @@ struct Store {
 }
 
 fn webpki_tls_config() -> rustls::ClientConfig {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth()
+    static CONFIG: std::sync::OnceLock<rustls::ClientConfig> = std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth()
+        })
+        .clone()
 }
 
 fn oauth_client() -> Result<Client, String> {
@@ -371,21 +376,62 @@ async fn token_request(
     })
 }
 
-/// The value of `key` in a `WWW-Authenticate` challenge.
+/// The value of `key` in a `WWW-Authenticate` challenge (case-insensitive key,
+/// quote-aware value parsing).
 pub(crate) fn param(challenge: &str, key: &str) -> Option<String> {
-    let pat = format!("{key}=");
-    let mut from = 0;
-    while let Some(i) = challenge[from..].find(&pat) {
-        let at = from + i;
-        let edge = at == 0 || matches!(challenge.as_bytes()[at - 1], b' ' | b',');
-        let rest = &challenge[at + pat.len()..];
-        if edge {
-            return Some(match rest.strip_prefix('"') {
-                Some(q) => q.split('"').next().unwrap_or("").to_owned(),
-                None => rest.split([',', ' ']).next().unwrap_or("").to_owned(),
-            });
+    let bytes = challenge.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b',') {
+            i += 1;
         }
-        from = at + pat.len();
+        let start = i;
+        while i < bytes.len() && !matches!(bytes[i], b'=' | b' ' | b'\t' | b',') {
+            i += 1;
+        }
+        let name = &challenge[start..i];
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+            i += 1;
+        }
+        let value = if i < bytes.len() && bytes[i] == b'"' {
+            i += 1;
+            let mut v = String::new();
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 1;
+                    let rest = &challenge[i..];
+                    if let Some(ch) = rest.chars().next() {
+                        v.push(ch);
+                        i += ch.len_utf8();
+                    }
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else if let Some(ch) = challenge[i..].chars().next() {
+                    v.push(ch);
+                    i += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            v
+        } else {
+            let vstart = i;
+            while i < bytes.len() && !matches!(bytes[i], b',' | b' ' | b'\t') {
+                i += 1;
+            }
+            challenge[vstart..i].to_owned()
+        };
+        if name.eq_ignore_ascii_case(key) {
+            return Some(value);
+        }
     }
     None
 }
@@ -443,6 +489,7 @@ fn is_disallowed_v4(ip: Ipv4Addr) -> bool {
         || ip.is_broadcast()
         || ip.is_multicast()
         || ip.is_documentation()
+        || o[0] == 0
         || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
         || (o[0] == 192 && o[1] == 0 && o[2] == 0)
         || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
@@ -460,7 +507,11 @@ fn is_disallowed_v6(ip: Ipv6Addr) -> bool {
         || (s[0] & 0xfe00) == 0xfc00
         || (s[0] & 0xffc0) == 0xfe80
         || (s[0] & 0xffc0) == 0xfec0
-        || (s[0] == 0x2001 && s[1] == 0x0db8)
+        || (s[0] == 0x2001 && (s[1] == 0x0db8 || s[1] == 0x0000))
+        || s[0] == 0x2002
+        || (s[0] == 0x0064
+            && s[1] == 0xff9b
+            && (s[2] == 0x0001 || (s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0)))
         || (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0)
 }
 
@@ -763,7 +814,11 @@ impl Flow {
             }
             let first_line = head.split("\r\n").next().unwrap_or(&head);
             let target = first_line.split_whitespace().nth(1).unwrap_or("/");
-            let Ok(url) = Url::parse(&format!("http://127.0.0.1{target}")) else {
+            let Some(url) = Url::parse("http://127.0.0.1")
+                .ok()
+                .and_then(|base| base.join(target).ok())
+                .filter(is_loopback)
+            else {
                 answer(&mut sock, "400 Bad Request", "Bad request.").await;
                 continue;
             };

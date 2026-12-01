@@ -115,6 +115,8 @@ pub(crate) struct Live {
 /// touch the same checkout.
 #[derive(Debug, Clone)]
 pub(crate) struct Worktree {
+    /// The parent repository root where `git worktree` commands run.
+    pub repo: String,
     /// The worktree's root.
     pub root: String,
     /// Where the child starts: the parent's directory mapped into the worktree.
@@ -175,6 +177,7 @@ pub(crate) async fn worktree(
         .unwrap_or_default();
     let start = root.join(rel);
     Ok(Worktree {
+        repo: top,
         dir: if start.is_dir() {
             start.to_string_lossy().into_owned()
         } else {
@@ -184,6 +187,11 @@ pub(crate) async fn worktree(
         branch,
         base,
     })
+}
+
+async fn remove_worktree(w: &Worktree) {
+    let _ = git(&w.repo, &["worktree", "remove", "--force", &w.root]).await;
+    let _ = git(&w.repo, &["branch", "-D", &w.branch]).await;
 }
 
 /// Resolves as much of `path` as exists on disk via `canonicalize`, keeping
@@ -313,7 +321,21 @@ impl Kernel {
         t.completed = None;
         t.updated = now;
         let token = CancellationToken::new();
-        self.track(&t, &token);
+        {
+            let mut live = self.live_tasks();
+            match live.entry(t.id.clone()) {
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    return Err(Error::Busy(t.session_id));
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(Live {
+                        task: t.clone(),
+                        cancel: token.clone(),
+                        bg: None,
+                    });
+                }
+            }
+        }
         if let Err(e) = self.save(&t).await {
             self.live_tasks().remove(&t.id);
             return Err(e);
@@ -522,33 +544,16 @@ impl Kernel {
                 }),
         };
         let bg = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
-        let mut spec = spec;
-        let isolated = match input.get("workspace").and_then(Value::as_str) {
-            None | Some("inherit") => None,
-            Some("worktree") => {
-                let p = self
-                    .session(parent)
-                    .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
-                let w = worktree(&self.inner.dir, &p.directory, spec.name.as_deref())
-                    .await
-                    .map_err(plasma_tools::Error::Failed)?;
-                spec.dir = Some(w.dir.clone());
-                Some(w)
-            }
+        let isolate = match input.get("workspace").and_then(Value::as_str) {
+            None | Some("inherit") => false,
+            Some("worktree") => true,
             Some(other) => {
                 return Err(plasma_tools::Error::Args(format!(
                     "unknown workspace `{other}`: use inherit or worktree"
                 )));
             }
         };
-        let mut out = self.delegate(parent, spec, bg, cancel).await;
-        if let (Some(w), Ok(o)) = (&isolated, &mut out) {
-            o.text = format!(
-                "[worktree {} on branch {}; review with `git -C {} diff {}...{}`, then merge or `git worktree remove` it]\n\n{}",
-                w.root, w.branch, w.root, w.base, w.branch, o.text
-            );
-        }
-        out
+        self.delegate(parent, spec, bg, isolate, cancel).await
     }
 
     async fn agent_models(
@@ -814,16 +819,25 @@ impl Kernel {
         parent: &str,
         spec: AgentSpec,
         bg: bool,
+        isolate: bool,
         cancel: &CancellationToken,
     ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
         let fail = |e: Error| plasma_tools::Error::Failed(e.to_string());
-        let output = |text| plasma_tools::Output {
-            text,
-            ..plasma_tools::Output::default()
+        let with_wt = |mut text: String, wt: Option<&Worktree>| {
+            if let Some(w) = wt {
+                text = format!(
+                    "[worktree {} on branch {}; review with `git -C {} diff {}...{}`, then merge or `git worktree remove` it]\n\n{}",
+                    w.root, w.branch, w.root, w.base, w.branch, text
+                );
+            }
+            plasma_tools::Output {
+                text,
+                ..plasma_tools::Output::default()
+            }
         };
         if bg {
-            let (t, token) = self
-                .start_task(parent, spec, None, true)
+            let (t, token, wt) = self
+                .start_task(parent, spec, None, true, isolate)
                 .await
                 .map_err(fail)?;
             let text = format!(
@@ -831,10 +845,10 @@ impl Kernel {
                 t.title
             );
             self.background(t, token);
-            return Ok(output(text));
+            return Ok(with_wt(text, wt.as_ref()));
         }
-        let (t, token) = self
-            .start_task(parent, spec, None, false)
+        let (t, token, wt) = self
+            .start_task(parent, spec, None, false, isolate)
             .await
             .map_err(fail)?;
         let k = self.clone();
@@ -856,14 +870,14 @@ impl Kernel {
                     }
                     self.finish_background(t, run);
                     saved.map_err(fail)?;
-                    return Ok(output(text));
+                    return Ok(with_wt(text, wt.as_ref()));
                 }
                 run.await
             }
         }
         .map_err(fail)?;
         match r.status.as_str() {
-            "completed" => Ok(output(r.text)),
+            "completed" => Ok(with_wt(r.text, wt.as_ref())),
             "cancelled" => Err(plasma_tools::Error::Cancelled),
             _ => Err(plasma_tools::Error::Failed(r.error.unwrap_or(r.text))),
         }
@@ -954,7 +968,8 @@ impl Kernel {
         spec: AgentSpec,
         effort: Option<&str>,
         background: bool,
-    ) -> Result<(Task, CancellationToken)> {
+        isolate: bool,
+    ) -> Result<(Task, CancellationToken, Option<Worktree>)> {
         let p = self.session(parent)?;
         let defs = self.agent_defs(Path::new(&p.directory));
         let def = spec
@@ -1000,21 +1015,48 @@ impl Kernel {
                 )));
             }
         }
-        let child = self
+        let wt = if isolate {
+            Some(
+                worktree(&self.inner.dir, &p.directory, spec.name.as_deref())
+                    .await
+                    .map_err(Error::Agent)?,
+            )
+        } else {
+            None
+        };
+        let directory = wt
+            .as_ref()
+            .map(|w| w.dir.clone())
+            .or(spec.dir.clone())
+            .unwrap_or(p.directory);
+        let child = match self
             .create(NewSession {
                 title: spec.description.clone(),
-                directory: spec.dir.clone().unwrap_or(p.directory),
+                directory,
                 model: model.clone(),
                 agent: def.map(|d| d.name.clone()),
                 parent_id: Some(parent.to_owned()),
             })
-            .await?;
+            .await
+        {
+            Ok(child) => child,
+            Err(e) => {
+                if let Some(w) = &wt {
+                    remove_worktree(w).await;
+                }
+                return Err(e);
+            }
+        };
         let now = now();
         let queued = self.inner.cfg.max_agents.is_some();
+        let slug = spec
+            .name
+            .clone()
+            .or_else(|| self.session(&child).ok().and_then(|s| s.slug));
         let t = Task {
             id: id("task"),
             parent_id: parent.to_owned(),
-            slug: spec.name.clone().or(self.session(&child)?.slug),
+            slug,
             session_id: child,
             agent: def.map(|d| d.name.clone()),
             kind: agent_kind(),
@@ -1034,9 +1076,14 @@ impl Kernel {
             completed: None,
         };
         let token = CancellationToken::new();
-        self.save(&t).await?;
+        if let Err(e) = self.save(&t).await {
+            if let Some(w) = &wt {
+                remove_worktree(w).await;
+            }
+            return Err(e);
+        }
         self.track(&t, &token);
-        Ok((t, token))
+        Ok((t, token, wt))
     }
 
     pub(crate) async fn finish_task(
@@ -1184,6 +1231,7 @@ impl Kernel {
             Ok(r) if r == "failed" || r == "denied" => {
                 let error = self
                     .last_error(&t.session_id)
+                    .await
                     .unwrap_or_else(|e| format!("Could not read the agent's failure: {e}"));
                 ("failed", Some(error))
             }
@@ -1288,6 +1336,9 @@ impl Kernel {
         let id = t.id.clone();
         let h = tokio::spawn(async move {
             let res = run.await;
+            if res.is_err() {
+                k.live_tasks().remove(&t.id);
+            }
             if t.kind == "resumed" {
                 return;
             }
@@ -1355,13 +1406,17 @@ impl Kernel {
             .await
     }
 
-    fn last_error(&self, sid: &str) -> Result<String> {
-        Ok(self
-            .read(|r| Ok(r.aggregate_of(sid, &[kind::STEP_FAILED, kind::TURN_FINISHED])?))?
-            .iter()
-            .rev()
-            .find_map(|e| e.data.get("error")?.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "the agent failed".into()))
+    async fn last_error(&self, sid: &str) -> Result<String> {
+        let sid = sid.to_owned();
+        self.query(move |r| {
+            Ok(r
+                .aggregate_of(&sid, &[kind::STEP_FAILED, kind::TURN_FINISHED])?
+                .iter()
+                .rev()
+                .find_map(|e| e.data.get("error")?.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "the agent failed".into()))
+        })
+        .await
     }
 
     async fn usage(&self, sid: &str) -> Result<(Usage, f64)> {

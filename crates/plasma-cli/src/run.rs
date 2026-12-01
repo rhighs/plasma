@@ -41,9 +41,13 @@ fn val(
     inline: Option<String>,
     it: &mut std::slice::Iter<'_, String>,
 ) -> Result<String, String> {
-    inline
+    let v = inline
         .or_else(|| it.next().cloned())
-        .ok_or_else(|| format!("{key} needs a value"))
+        .ok_or_else(|| format!("{key} needs a value"))?;
+    if v.is_empty() {
+        return Err(format!("{key} needs a non-empty value"));
+    }
+    Ok(v)
 }
 
 fn no_val(key: &str, inline: Option<String>) -> Result<(), String> {
@@ -58,7 +62,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let (k, inline) = match a.split_once('=') {
-            Some((k, v)) if k.starts_with("--") && k.len() > 2 => (k, Some(v.to_owned())),
+            Some((k, v)) if (k.starts_with("--") && k.len() > 2) || k == "-w" => {
+                (k, Some(v.to_owned()))
+            }
             _ => (a.as_str(), None),
         };
         match k {
@@ -473,6 +479,9 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
         None => cwd,
     };
     if let Some(name) = &o.worktree {
+        // Validate config before creating a git worktree so invalid config
+        // never leaks a detached checkout.
+        let _ = crate::load_in(&dir)?;
         dir = worktree(&dir, name.as_deref())?;
         eprintln!("plasma: worktree {}", dir.display());
     }
@@ -673,6 +682,9 @@ async fn run_ask(
         if outcome == Some(SessionOutcome::Failed) {
             return Err(format!("the turn failed; see plasma -s {}", st.sid));
         }
+        if outcome == Some(SessionOutcome::Interrupted) {
+            return Ok(130);
+        }
         let problem = match check(st.reply.trim(), o.max_chars, schema) {
             Ok(out) => {
                 println!("{out}");
@@ -790,18 +802,18 @@ mod tests {
     #[test]
     fn boolean_flags_reject_inline_values() {
         for bad in [
-            "--yolo=false",
-            "--yolo=true",
-            "--ask=false",
             "--json=false",
             "--mcp=true",
             "--archived=false",
             "--continue=false",
-            "--private=false",
+            "--model=",
+            "--dir=",
             "--=foo",
         ] {
             assert!(parse(&a(&[bad, "hi"])).is_err(), "{bad} should be rejected");
         }
+        let o = parse(&a(&["-w=feat", "hi"])).expect("-w=feat");
+        assert_eq!(o.worktree, Some(Some("feat".to_owned())));
     }
 
     #[test]
@@ -809,9 +821,9 @@ mod tests {
         let o = parse(&a(&["--", "-5", "+", "3"]))?;
         assert_eq!(o.prompt, ["-5", "+", "3"]);
 
-        let o = parse(&a(&["--model=x/y", "--", "--yolo", "hello"]))?;
+        let o = parse(&a(&["--model=x/y", "--", "--json", "hello"]))?;
         assert_eq!(o.model.as_deref(), Some("x/y"));
-        assert_eq!(o.prompt, ["--yolo", "hello"]);
+        assert_eq!(o.prompt, ["--json", "hello"]);
         Ok(())
     }
 
@@ -826,7 +838,6 @@ mod tests {
             kernel.clone(),
             plasma_kernel::local::Opts {
                 dir: tmp.path().to_string_lossy().into_owned(),
-                version: "test".to_owned(),
                 model: None,
                 config: None,
                 oauth: plasma_provider::OAuth::default(),

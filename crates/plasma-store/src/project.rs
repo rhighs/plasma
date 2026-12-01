@@ -318,16 +318,7 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
             }
         }
         kind::SESSION_DELETED => {
-            if let Some(msgs) = state.messages.remove(sid) {
-                for m in msgs {
-                    state.msg_index.remove(&m.message.id);
-                }
-            }
-            state.transcript.remove(sid);
-            state.sessions.remove(sid);
-            state.recovery.remove(sid);
-            state.recovery_trackers.remove(sid);
-            state.files.remove(sid);
+            state.evict_session_projections(sid);
         }
         kind::MESSAGE_CREATED => {
             let d = MessageCreated::deserialize(&ev.data)?;
@@ -363,7 +354,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                         kind: "message",
                         id: d.id,
                         rev: -ev.created,
-                        synthetic: 0,
                         tie: -ev.stream_seq,
                         public_id,
                     });
@@ -454,7 +444,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                         kind: "message",
                         id: d.id.clone(),
                         rev: -ev.created,
-                        synthetic: 0,
                         tie: -ev.stream_seq,
                         public_id: d.id,
                     });
@@ -468,7 +457,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                         kind: "failure",
                         id: ev.id.clone(),
                         rev: -ev.created,
-                        synthetic: 0,
                         tie: -ev.stream_seq,
                         public_id: format!("msg_err_{}", ev.id),
                     });

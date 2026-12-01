@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use base64::Engine as _;
 use futures_util::StreamExt;
 use reqwest::header::{
     ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, WWW_AUTHENTICATE,
@@ -274,6 +275,18 @@ impl Link {
                     }
                 }
             }
+            for data in sse.finish()? {
+                let Ok(msg) = serde_json::from_str::<Value>(&data) else {
+                    continue;
+                };
+                if let Kind::Response(rid) = rpc::kind(&msg) {
+                    if rid == id {
+                        return rpc::outcome(&msg);
+                    }
+                } else {
+                    self.incoming(&msg);
+                }
+            }
             let msg = "the stream ended before the response".to_owned();
             self.die(msg.clone());
             return Err(Fail::Closed(msg));
@@ -380,6 +393,15 @@ impl Link {
                     }
                 }
             }
+            if let Ok(events) = sse.finish() {
+                for data in events {
+                    if let Ok(msg) = serde_json::from_str::<Value>(&data)
+                        && let Some(link) = link.upgrade()
+                    {
+                        link.incoming(&msg);
+                    }
+                }
+            }
         });
         *self.reader.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
     }
@@ -457,25 +479,6 @@ impl Drop for Link {
     }
 }
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-fn base64(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16)
-            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*c.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 /// A value as an `Mcp-Name` or `Mcp-Param-*` header: plain when it is visible
 /// ASCII with no edge whitespace and is not itself shaped like the sentinel,
 /// else `=?base64?<UTF-8 in base64>?=`.
@@ -488,7 +491,10 @@ pub(crate) fn header_value(v: &str) -> String {
     if plain {
         v.to_owned()
     } else {
-        format!("=?base64?{}?=", base64(v.as_bytes()))
+        format!(
+            "=?base64?{}?=",
+            base64::engine::general_purpose::STANDARD.encode(v.as_bytes())
+        )
     }
 }
 
@@ -511,6 +517,8 @@ pub(crate) struct Sse {
     data: Vec<String>,
     data_bytes: usize,
     max: usize,
+    started: bool,
+    saw_cr: bool,
 }
 
 impl Default for Sse {
@@ -526,40 +534,67 @@ impl Sse {
             data: Vec::new(),
             data_bytes: 0,
             max,
+            started: false,
+            saw_cr: false,
         }
+    }
+
+    fn process_line(&mut self, line_bytes: &[u8], out: &mut Vec<String>) -> Result<(), Fail> {
+        let line = String::from_utf8_lossy(line_bytes);
+        let line = if !self.started {
+            self.started = true;
+            line.strip_prefix('\u{feff}').unwrap_or(&line)
+        } else {
+            &line
+        };
+        if line.is_empty() {
+            if !self.data.is_empty() {
+                out.push(self.data.join("\n"));
+                self.data.clear();
+                self.data_bytes = 0;
+            }
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            let payload = rest.strip_prefix(' ').unwrap_or(rest);
+            let added = payload.len() + usize::from(!self.data.is_empty());
+            if self.data_bytes.saturating_add(added) > self.max {
+                return Err(Fail::Proto("the SSE event is too large".into()));
+            }
+            self.data_bytes += added;
+            self.data.push(payload.to_owned());
+        }
+        Ok(())
     }
 
     pub(crate) fn push(&mut self, mut chunk: &[u8]) -> Result<Vec<String>, Fail> {
         let mut out = Vec::new();
         while !chunk.is_empty() {
-            if let Some(i) = chunk.iter().position(|&b| b == b'\n') {
-                let piece = &chunk[..=i];
+            if self.saw_cr {
+                self.saw_cr = false;
+                if chunk[0] == b'\n' {
+                    chunk = &chunk[1..];
+                    continue;
+                }
+            }
+            if let Some(i) = chunk.iter().position(|&b| b == b'\n' || b == b'\r') {
+                let delim = chunk[i];
+                let piece = &chunk[..i];
                 chunk = &chunk[i + 1..];
-                if self.buf.len().saturating_add(piece.len()) > self.max {
+                if delim == b'\r' {
+                    if chunk.first() == Some(&b'\n') {
+                        chunk = &chunk[1..];
+                    } else if chunk.is_empty() {
+                        self.saw_cr = true;
+                    }
+                }
+                if self.buf.len().saturating_add(piece.len()).saturating_add(1) > self.max {
                     return Err(Fail::Proto("the SSE stream exceeded the size limit".into()));
                 }
-                let line_bytes: std::borrow::Cow<'_, [u8]> = if self.buf.is_empty() {
-                    std::borrow::Cow::Borrowed(piece)
+                if self.buf.is_empty() {
+                    self.process_line(piece, &mut out)?;
                 } else {
                     self.buf.extend_from_slice(piece);
-                    std::borrow::Cow::Owned(std::mem::take(&mut self.buf))
-                };
-                let line = String::from_utf8_lossy(&line_bytes);
-                let line = line.trim_end_matches(['\n', '\r']);
-                if line.is_empty() {
-                    if !self.data.is_empty() {
-                        out.push(self.data.join("\n"));
-                        self.data.clear();
-                        self.data_bytes = 0;
-                    }
-                } else if let Some(rest) = line.strip_prefix("data:") {
-                    let payload = rest.strip_prefix(' ').unwrap_or(rest);
-                    let added = payload.len() + usize::from(!self.data.is_empty());
-                    if self.data_bytes.saturating_add(added) > self.max {
-                        return Err(Fail::Proto("the SSE event is too large".into()));
-                    }
-                    self.data_bytes += added;
-                    self.data.push(payload.to_owned());
+                    let line_bytes = std::mem::take(&mut self.buf);
+                    self.process_line(&line_bytes, &mut out)?;
                 }
             } else {
                 if self.buf.len().saturating_add(chunk.len()) > self.max {
@@ -568,6 +603,20 @@ impl Sse {
                 self.buf.extend_from_slice(chunk);
                 break;
             }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn finish(&mut self) -> Result<Vec<String>, Fail> {
+        let mut out = Vec::new();
+        if !self.buf.is_empty() {
+            let line_bytes = std::mem::take(&mut self.buf);
+            self.process_line(&line_bytes, &mut out)?;
+        }
+        if !self.data.is_empty() {
+            out.push(self.data.join("\n"));
+            self.data.clear();
+            self.data_bytes = 0;
         }
         Ok(out)
     }

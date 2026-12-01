@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(any(unix, windows))]
 use std::{fs::File, io::Read};
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const AGENTS_BYTES: u64 = 16 * 1024;
 #[cfg(any(unix, windows))]
 const LAYER_FILE_BYTES: u64 = 128 * 1024;
