@@ -1459,19 +1459,18 @@ impl AppState {
             return Vec::new();
         };
         let visible = self.overlays.reasoning_visible(session_id);
-        let held =
-            self.screen == crate::config::ScreenMode::Inline && self.awaiting_input(session_id);
-        match (self.settings.compact_tools(), held) {
-            (true, true) => self
-                .transcript
-                .shaped_blocks(session_id, visible, Shape::GroupedHeld),
-            (true, false) => self
-                .transcript
-                .shaped_blocks(session_id, visible, Shape::Grouped),
-            (false, true) => self
-                .transcript
-                .shaped_blocks(session_id, visible, Shape::Held),
-            (false, false) => self.transcript.blocks(session_id, visible),
+        // Inline mode has already written earlier rows to scrollback, so
+        // only fullscreen can fold later steps into earlier tool runs.
+        if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
+            self.transcript
+                .shaped_blocks(session_id, visible, Shape::Grouped)
+        } else if self.screen == crate::config::ScreenMode::Inline
+            && self.awaiting_input(session_id)
+        {
+            self.transcript
+                .shaped_blocks(session_id, visible, Shape::Held)
+        } else {
+            self.transcript.blocks(session_id, visible)
         }
     }
 

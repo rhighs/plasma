@@ -708,7 +708,7 @@ fn a_consumed_steer_sits_before_the_step_that_answers_it() -> Test {
 }
 
 #[test]
-fn inline_compact_groups_consecutive_tool_runs_and_still_holds_when_awaiting_input() -> Test {
+fn inline_compact_keeps_separate_step_blocks_and_holds_when_awaiting_input() -> Test {
     let tool_msg = |id: &str,
                     call_id: &str,
                     created: f64|
@@ -742,27 +742,20 @@ fn inline_compact_groups_consecutive_tool_runs_and_still_holds_when_awaiting_inp
         "ses_1",
         vec![tool_msg("a1", "c1", 1000.0)?, tool_msg("a2", "c2", 1100.0)?],
     );
-    // Compact tools (default) groups consecutive tool runs in inline mode too.
+    // Inline mode keeps separate step blocks so earlier scrollback commits
+    // are never mutated by later steps.
     let blocks = state.blocks();
-    assert_eq!(blocks.len(), 1);
-    assert!(blocks[0].complete);
-    assert!(matches!(
-        &blocks[0].kind,
-        plasma_tui_core::BlockKind::ToolRun(run) if run.calls.len() == 2
-    ));
+    assert_eq!(blocks.len(), 2);
+    assert!(blocks.iter().all(|b| b.complete));
 
-    // When awaiting_input in inline mode, blocks stay grouped AND held incomplete.
+    // When awaiting_input in inline mode, blocks stay held incomplete.
     let effects = submitted(&mut state, "pending prompt");
     let [Effect::AdmitPrompt { .. }] = effects.as_slice() else {
         return Err("missing admission".into());
     };
     let held = state.blocks();
-    assert_eq!(held.len(), 1);
-    assert!(!held[0].complete);
-    assert!(matches!(
-        &held[0].kind,
-        plasma_tui_core::BlockKind::ToolRun(run) if run.calls.len() == 2
-    ));
+    assert_eq!(held.len(), 2);
+    assert!(held.iter().all(|b| !b.complete));
     Ok(())
 }
 

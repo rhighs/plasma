@@ -570,8 +570,13 @@ fn row(
         ),
         Span::styled(branch, theme.style(TextRole::Faint)),
         Span::styled(format!("{mark} "), theme.style(role)),
-        Span::styled(
-            one_line(&agent.name).replace('\t', " "),
+    ];
+    let name = one_line(&agent.name).replace('\t', " ");
+    if agent.status == TaskStatus::Running {
+        spans.extend(shimmer(&name, now, theme));
+    } else {
+        spans.push(Span::styled(
+            name,
             if agent.current {
                 theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
             } else if running {
@@ -579,8 +584,8 @@ fn row(
             } else {
                 theme.style(TextRole::Dim)
             },
-        ),
-    ];
+        ));
+    }
     for label in [
         agent.resumed.then_some("resumed"),
         (!agent.title.is_empty() && agent.title.trim() != agent.name).then_some(&agent.title),
@@ -620,13 +625,13 @@ fn row(
             theme.style(TextRole::Faint),
         ));
     } else if let Some(activity) = &agent.activity {
-        spans.push(Span::styled(
-            format!(
-                "{separator}{}",
-                one_line(&pending_tool_label(activity, theme)).replace('\t', " ")
-            ),
-            theme.style(TextRole::Faint),
-        ));
+        let label = one_line(&pending_tool_label(activity, theme)).replace('\t', " ");
+        spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
+        if agent.status == TaskStatus::Running {
+            spans.extend(shimmer(&label, now, theme));
+        } else {
+            spans.push(Span::styled(label, theme.style(TextRole::Faint)));
+        }
     }
     let end = if running { Some(now) } else { agent.completed };
     let elapsed = elapsed_between(agent.started, end)
@@ -758,7 +763,7 @@ pub fn working(
 /// `text` dim with a bright plasma-tinted band sweeping across it, so the
 /// strip reads as alive without changing its width or its letters. Without
 /// colour the band is bold.
-fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
+pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
     const SPEED: f64 = 55.0;
     const LEAD: usize = 4;
     let chars: Vec<char> = text.chars().collect();

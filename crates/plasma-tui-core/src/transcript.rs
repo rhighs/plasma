@@ -772,7 +772,6 @@ struct SessionBlockCache {
     raw: [OnceLock<Vec<Arc<Block>>>; 2],
     grouped: [OnceLock<Vec<Arc<Block>>>; 2],
     held: [OnceLock<Vec<Arc<Block>>>; 2],
-    grouped_held: [OnceLock<Vec<Arc<Block>>>; 2],
 }
 
 impl SessionBlockCache {
@@ -844,8 +843,6 @@ pub(crate) enum Shape {
     Grouped,
     /// Every block incomplete, so none is committed yet.
     Held,
-    /// Tool runs joined and every block held incomplete.
-    GroupedHeld,
 }
 
 impl Clone for BlockCache {
@@ -1651,7 +1648,6 @@ impl Transcript {
         let slot = match shape {
             Shape::Grouped => &session.cache.grouped[idx],
             Shape::Held => &session.cache.held[idx],
-            Shape::GroupedHeld => &session.cache.grouped_held[idx],
         };
         slot.get_or_init(|| {
             let raw = self
@@ -1660,7 +1656,6 @@ impl Transcript {
             match shape {
                 Shape::Grouped => group_tools(raw),
                 Shape::Held => hold(raw),
-                Shape::GroupedHeld => hold(group_tools(raw)),
             }
         })
         .clone()

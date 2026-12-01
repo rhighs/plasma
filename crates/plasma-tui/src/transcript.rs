@@ -746,6 +746,10 @@ impl Renderer {
         let key = match item {
             Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
                 BlockKind::ToolRun(run) if run.live => CacheKey::Live,
+                BlockKind::Compaction {
+                    status: plasma_protocol::CompactionState::Running,
+                    ..
+                } => CacheKey::Live,
                 _ => match item {
                     Item::Spawner(_, ids) => {
                         let mut hasher = DefaultHasher::new();
@@ -1054,22 +1058,33 @@ impl Renderer {
                 lines
             }
             BlockKind::Compaction { status, summary } => {
+                let running = *status == plasma_protocol::CompactionState::Running;
                 let label = match status {
                     plasma_protocol::CompactionState::Running => "compaction running",
                     plasma_protocol::CompactionState::Completed => "compaction done",
                     plasma_protocol::CompactionState::Failed => "compaction failed",
                 };
-                let mut lines = vec![clip_line(
-                    Line::from(vec![
-                        Span::styled(
-                            format!("{} ", self.theme.bullet()),
-                            self.theme.style(TextRole::Faint),
-                        ),
-                        Span::styled(label, self.theme.style(TextRole::Faint)),
-                    ]),
-                    width,
-                    self.theme,
+                let mut row = vec![Span::styled(
+                    format!(
+                        "{} ",
+                        if running {
+                            self.theme.spinner(now)
+                        } else {
+                            self.theme.bullet()
+                        }
+                    ),
+                    self.theme.style(if running {
+                        TextRole::Running
+                    } else {
+                        TextRole::Faint
+                    }),
                 )];
+                if running {
+                    row.extend(crate::agents::shimmer(label, now, self.theme));
+                } else {
+                    row.push(Span::styled(label, self.theme.style(TextRole::Faint)));
+                }
+                let mut lines = vec![clip_line(Line::from(row), width, self.theme)];
                 if let Some(summary) = summary {
                     lines.extend(indent(
                         wrap_text(
@@ -1523,13 +1538,16 @@ impl Renderer {
             _ => theme.arrow(),
         };
         let separator = "  ";
-        let mut header = vec![
-            Span::styled(format!("{glyph} "), theme.style(tone)),
-            Span::styled(
-                clean_line(&block.name),
+        let mut header = vec![Span::styled(format!("{glyph} "), theme.style(tone))];
+        let sub_name = clean_line(&block.name);
+        if task.status == TaskStatus::Running {
+            header.extend(crate::agents::shimmer(&sub_name, now, theme));
+        } else {
+            header.push(Span::styled(
+                sub_name,
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
-            ),
-        ];
+            ));
+        }
         if resumed {
             header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled("resumed", theme.style(TextRole::Dim)));
@@ -1719,23 +1737,16 @@ fn call_line(
         ToolStatus::Completed => (theme.check(), TextRole::Done),
         ToolStatus::Running | ToolStatus::Streaming => (theme.spinner(now), TextRole::Running),
     };
-    let mut spans = vec![
-        Span::styled(format!("{glyph} "), theme.style(tone)),
-        Span::styled(
-            clean_line(&if pending {
-                pending_tool_label(&call.name, theme)
-            } else {
-                tool_label(&call.name, theme)
-            }),
-            theme
-                .style(if pending {
-                    TextRole::Running
-                } else {
-                    TextRole::Primary
-                })
-                .add_modifier(Modifier::BOLD),
-        ),
-    ];
+    let mut spans = vec![Span::styled(format!("{glyph} "), theme.style(tone))];
+    if pending {
+        let label = clean_line(&pending_tool_label(&call.name, theme));
+        spans.extend(crate::agents::shimmer(&label, now, theme));
+    } else {
+        spans.push(Span::styled(
+            clean_line(&tool_label(&call.name, theme)),
+            theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
+        ));
+    }
     let detail_start = spans.len();
     let shell = is_shell(&call.name);
     let mut extra_cmd_lines: Vec<String> = Vec::new();
