@@ -304,7 +304,11 @@ impl Kernel {
             run.cancel = None;
         }
         self.clear_activity(sid);
-        let mut done = json!({ "turn_id": turn_id, "reason": reason });
+        let mut done = json!({
+            "turn_id": turn_id,
+            "request_id": job.request_id,
+            "reason": reason,
+        });
         if reason == "interrupted" {
             done["by"] = json!("user");
             done["retryable"] = json!(true);
@@ -372,7 +376,7 @@ impl Kernel {
             evs.push(ev(
                 sid,
                 kind::TURN_FINISHED,
-                json!({ "turn_id": turn_id, "reason": "failed", "error": cause.message, "retryable": cause.retryable, "cause": cause }),
+                json!({ "turn_id": turn_id, "request_id": rid, "reason": "failed", "error": cause.message, "retryable": cause.retryable, "cause": cause }),
             ));
             match self.append_ending(evs).await {
                 Ok(()) => return,

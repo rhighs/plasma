@@ -248,6 +248,7 @@ struct Run {
     paint: Paint,
     names: HashMap<String, String>,
     owned: HashMap<String, bool>,
+    task_states: HashMap<String, String>,
     at_line_start: bool,
     started: bool,
     quiet: bool,
@@ -375,6 +376,41 @@ impl Run {
         if e.event_type == "form.created" {
             self.form(d).await;
         }
+        if e.event_type == "task.updated" {
+            let Some(parent) = d.pointer("/task/parentID").and_then(Value::as_str) else {
+                return;
+            };
+            if !self.owns(parent).await {
+                return;
+            }
+            if self.json {
+                println!(
+                    "{}",
+                    json!({ "type": e.event_type, "created": e.created, "data": e.data })
+                );
+                return;
+            }
+            if let (Some(id), Some(status)) = (
+                d.pointer("/task/id").and_then(Value::as_str),
+                d.pointer("/task/status").and_then(Value::as_str),
+            ) && self.task_states.get(id).map(String::as_str) != Some(status)
+            {
+                self.task_states.insert(id.to_owned(), status.to_owned());
+                let title = d
+                    .pointer("/task/title")
+                    .and_then(Value::as_str)
+                    .map(|t| clip(t, 60))
+                    .unwrap_or_else(|| id.to_owned());
+                let detail = d
+                    .pointer("/task/error")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|e| format!(" ({})", clip(e, 80)))
+                    .unwrap_or_default();
+                self.note(&format!("task {title}: {status}{detail}"));
+            }
+            return;
+        }
         if d.get("sessionID").and_then(Value::as_str) != Some(self.sid.as_str()) {
             return;
         }
@@ -493,7 +529,8 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
     }
     // Headless runs have no TUI activity strip, so skip extra status calls.
     l.activity = false;
-    crate::start(&l)
+    let recover = o.session.is_some() || o.cont;
+    crate::start_with_recovery(&l, recover)
 }
 
 async fn open(
@@ -545,6 +582,7 @@ async fn open(
         paint: Paint::stderr(),
         names: HashMap::new(),
         owned: HashMap::new(),
+        task_states: HashMap::new(),
         at_line_start: true,
         started: false,
         quiet,
@@ -850,6 +888,7 @@ mod tests {
             paint: Paint::stderr(),
             names: HashMap::new(),
             owned: HashMap::new(),
+            task_states: HashMap::new(),
             at_line_start: true,
             started: false,
             quiet: true,

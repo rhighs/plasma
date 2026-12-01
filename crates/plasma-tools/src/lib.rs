@@ -254,7 +254,7 @@ pub async fn shell_prepare_bg(
     log: &Path,
     cancel: CancellationToken,
 ) -> Result<impl FnOnce() -> Result<Bg, Error> + Send + use<>, Error> {
-    let launch = shell::prepare_logged(parse(args)?, ctx, log, cancel, false).await?;
+    let launch = shell::prepare_logged(parse(args)?, ctx, log, cancel, false, None).await?;
     Ok(move || {
         let run = launch()?;
         let bg: Bg = Box::pin(async move { run.await.1 });
@@ -263,13 +263,16 @@ pub async fn shell_prepare_bg(
 }
 
 /// Starts a foreground shell with a log, so its completion can be moved to a task.
+/// Cancelling `detach` promotes the running shell to background, clearing any
+/// implicit foreground timeout and dropping the foreground output stream.
 pub async fn shell_start_logged(
     args: Value,
     ctx: &Ctx,
     log: &Path,
     cancel: CancellationToken,
+    detach: CancellationToken,
 ) -> Result<shell::LoggedShell, Error> {
-    shell::start_logged(parse(args)?, ctx, log, cancel, true).await
+    shell::start_logged(parse(args)?, ctx, log, cancel, true, Some(detach)).await
 }
 
 /// The seconds `command` only sleeps, alone or ahead of `&&` or `;` and

@@ -742,6 +742,7 @@ async fn seed_resumed(
         error: None,
         log: None,
         call_id: None,
+        worktree: None,
         created: 1,
         updated: 1,
         started: Some(1),

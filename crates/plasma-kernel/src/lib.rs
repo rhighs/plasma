@@ -272,6 +272,10 @@ pub struct Config {
     /// Writes a few words on what each running agent is doing, from its tool
     /// calls, for the status strip. One short model call every few seconds.
     pub activity: bool,
+    /// Recover unfinished sessions, tasks, and pending notifications on open.
+    /// Defaults to `true`; disable for one-shot commands (such as `plasma login
+    /// --key` or fresh `plasma ask`) that should not resume unrelated sessions.
+    pub recover: bool,
 }
 
 impl Config {
@@ -299,6 +303,7 @@ impl Config {
             image_model: None,
             shell_grace: Duration::from_secs(30),
             activity: false,
+            recover: true,
         }
     }
 }
@@ -368,6 +373,10 @@ struct Inner {
     /// Set by `shutdown`; nothing is admitted after it.
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
+    /// Per-session advisory locks held while this process owns live tasks or
+    /// pending completion notes for a session, preventing another process's
+    /// startup recovery from clobbering them while the parent is idle.
+    task_locks: Mutex<HashMap<String, plasma_store::SessionLock>>,
     /// A child holds one for its whole turn and children never wait on other
     /// children, so a full cap cannot deadlock. Waiters are served in order.
     slots: Arc<Semaphore>,
@@ -591,10 +600,15 @@ impl Kernel {
         pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
         // Resumed subagents answer their parent's agent call before recover
         // settles the tool calls no task will finish.
-        let resume = task::recover(&mut store)?;
-        let resumed: HashSet<String> = resume.iter().map(|t| t.session_id.clone()).collect();
-        let mut queued = recover(&mut store, &resumed)?;
-        queued.extend(notify::recover(&mut store)?);
+        let (resume, queued) = if cfg.recover {
+            let resume = task::recover(&mut store)?;
+            let resumed: HashSet<String> = resume.iter().map(|t| t.session_id.clone()).collect();
+            let mut queued = recover(&mut store, &resumed)?;
+            queued.extend(notify::recover(&mut store)?);
+            (resume, queued)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let read = store.reader()?;
         let head = Arc::new(AtomicI64::new(read.head()?));
         let (bus, _) = broadcast::channel(cfg.bus.max(1));
@@ -652,6 +666,7 @@ impl Kernel {
                 writer: Mutex::new(Some(writer)),
                 stopping: AtomicBool::new(false),
                 tasks: Mutex::new(HashMap::new()),
+                task_locks: Mutex::new(HashMap::new()),
                 snap: tokio::sync::Mutex::new(()),
                 question_lock: tokio::sync::Mutex::new(()),
                 todo_lock: tokio::sync::Mutex::new(()),
@@ -1424,6 +1439,7 @@ impl Kernel {
             let _ = t.await;
         }
         self.abort_tasks().await;
+        self.clear_task_locks();
         self.inner.mcp.shutdown().await;
         let _ = self.inner.tx.send(Cmd::Stop);
         let writer = self
@@ -1508,6 +1524,42 @@ impl Kernel {
             .tasks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Holds an OS advisory lock on `sid` while this process owns live tasks or
+    /// pending completion notes for `sid`, releasing it as soon as none remain.
+    /// Must not be called while holding `tasks` or `notes`.
+    pub(crate) fn sync_task_lock(&self, sid: &str) {
+        if sid.is_empty() {
+            return;
+        }
+        let mut locks = self
+            .inner
+            .task_locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let has_live = self
+            .live_tasks()
+            .values()
+            .any(|l| l.task.parent_id == sid || l.task.session_id == sid);
+        let has_notes = !has_live && self.notes().get(sid).is_some_and(|e| !e.idle());
+        if has_live || has_notes {
+            if !locks.contains_key(sid)
+                && let Ok(Some(guard)) = plasma_store::Store::claim_tasks_at(&self.inner.dir, sid)
+            {
+                locks.insert(sid.to_owned(), guard);
+            }
+        } else {
+            locks.remove(sid);
+        }
+    }
+
+    pub(crate) fn clear_task_locks(&self) {
+        self.inner
+            .task_locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     fn asks(&self) -> MutexGuard<'_, HashMap<String, Pending>> {
@@ -1770,7 +1822,8 @@ fn write_loop(
                     }
                     for e in evs {
                         if e.kind == kind::TURN_FINISHED {
-                            ends.finished(&e.aggregate_id, &task::reason(e));
+                            let rid = e.data.get("request_id").and_then(Value::as_str);
+                            ends.finished(&e.aggregate_id, rid, &task::reason(e));
                         }
                         let _ = bus.send(Signal::Durable(e.clone()));
                     }

@@ -4,6 +4,8 @@
 //! addressed to a running teammate by name reaches it at its next step.
 //! Nothing polls: delivery rides the same queue as task notifications.
 
+use std::collections::{HashMap, HashSet};
+
 use plasma_provider::Tool;
 use plasma_store::Event;
 use serde::Deserialize;
@@ -135,16 +137,31 @@ impl Kernel {
         Ok(cur)
     }
 
-    /// Every agent task in the tree under `root`, newest snapshot each.
+    /// Every agent task in the tree under `root`, newest snapshot per child
+    /// session, protected against cyclic or duplicate links.
     pub(crate) async fn team(&self, root: &str) -> crate::Result<Vec<Task>> {
         let reader = self.reader().await?;
-        let mut out = Vec::new();
+        let mut by_session: HashMap<String, usize> = HashMap::new();
+        let mut out: Vec<Task> = Vec::new();
+        let mut seen = HashSet::from([root.to_owned()]);
         let mut frontier = vec![root.to_owned()];
         while let Some(parent) = frontier.pop() {
             let log = reader.aggregate_of(&parent, &[kind::TASK_UPDATED])?;
-            for t in task::fold(&log).into_iter().filter(|t| t.kind != "shell") {
-                frontier.push(t.session_id.clone());
-                out.push(t);
+            for t in task::fold(&log)
+                .into_iter()
+                .filter(|t| t.kind != "shell" && !t.session_id.is_empty())
+            {
+                if seen.insert(t.session_id.clone()) {
+                    frontier.push(t.session_id.clone());
+                }
+                match by_session.get(&t.session_id).copied() {
+                    Some(idx) if t.updated >= out[idx].updated => out[idx] = t,
+                    Some(_) => {}
+                    None => {
+                        by_session.insert(t.session_id.clone(), out.len());
+                        out.push(t);
+                    }
+                }
             }
             if out.len() > 512 {
                 break;
@@ -428,6 +445,7 @@ mod tests {
             error: None,
             log: None,
             call_id: None,
+            worktree: None,
             created: at,
             updated: at,
             started: Some(at),

@@ -96,8 +96,9 @@ pub(crate) async fn start_logged(
     log: &Path,
     cancel: CancellationToken,
     foreground: bool,
+    detach: Option<CancellationToken>,
 ) -> Result<LoggedShell, Error> {
-    prepare_logged(args, ctx, log, cancel, foreground).await?()
+    prepare_logged(args, ctx, log, cancel, foreground, detach).await?()
 }
 
 pub(crate) async fn prepare_logged(
@@ -106,6 +107,7 @@ pub(crate) async fn prepare_logged(
     log: &Path,
     cancel: CancellationToken,
     foreground: bool,
+    detach: Option<CancellationToken>,
 ) -> Result<impl FnOnce() -> Result<LoggedShell, Error> + Send + use<>, Error> {
     let (dir, _) = workdir(&args, ctx)?;
     if let Some(parent) = log.parent() {
@@ -121,17 +123,24 @@ pub(crate) async fn prepare_logged(
         .open(log)
         .await
         .map_err(|err| Error::Failed(format!("cannot create {}: {err}", log.display())))?;
-    let timeout = if foreground {
+    let explicit_timeout = args.timeout.map(Duration::from_millis);
+    let initial_timeout = if foreground {
         Some(foreground_timeout(&args))
     } else {
-        args.timeout.map(Duration::from_millis)
+        explicit_timeout
     };
     let out = if foreground { ctx.out.clone() } else { None };
     Ok(move || {
         let process = launch(&args.command, &dir)?;
-        let deadline = timeout.map(|d| Instant::now() + d);
-        let run: LoggedShell =
-            Box::pin(collect(process, cancel, deadline, timeout, out, Some(file)));
+        let run: LoggedShell = Box::pin(collect(
+            process,
+            cancel,
+            initial_timeout,
+            explicit_timeout,
+            detach,
+            out,
+            Some(file),
+        ));
         Ok(run)
     })
 }
@@ -149,8 +158,9 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     collect(
         process,
         ctx.cancel.clone(),
-        Some(Instant::now() + timeout),
         Some(timeout),
+        Some(timeout),
+        None,
         ctx.out.clone(),
         None,
     )
@@ -161,11 +171,16 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
 async fn collect(
     (mut child, mut group, mut rx): (tokio::process::Child, Group, mpsc::Receiver<Chunk>),
     cancel: CancellationToken,
-    deadline: Option<Instant>,
-    timeout: Option<Duration>,
-    out: Option<mpsc::Sender<Chunk>>,
+    initial_timeout: Option<Duration>,
+    explicit_timeout: Option<Duration>,
+    detach: Option<CancellationToken>,
+    mut out: Option<mpsc::Sender<Chunk>>,
     file: Option<tokio::fs::File>,
 ) -> (Result<Output, Error>, BgEnd) {
+    let started = Instant::now();
+    let mut timeout = initial_timeout;
+    let mut deadline = timeout.map(|d| started + d);
+    let mut detached = detach.is_none();
     let mut kept = String::new();
     let mut total = 0;
     let mut log = file.map(|f| LogWriter::new(f, LOG_CAP));
@@ -198,6 +213,21 @@ async fn collect(
             }
             () = sleep(DRAIN), if status.is_some() => break None,
             () = cancel.cancelled() => break Some(Error::Cancelled),
+            () = async {
+                if let Some(d) = &detach {
+                    d.cancelled().await;
+                } else {
+                    std::future::pending().await
+                }
+            }, if !detached => {
+                // Promoted to a background task: drop the foreground stream and
+                // remove any implicit foreground timeout while preserving an
+                // explicit caller-supplied timeout.
+                detached = true;
+                out = None;
+                timeout = explicit_timeout;
+                deadline = explicit_timeout.map(|d| started + d);
+            }
             () = async { match deadline {
                 Some(d) => sleep_until(d).await,
                 None => std::future::pending().await,
@@ -550,6 +580,54 @@ mod tests {
         }
         let _ = task.await;
         assert_eq!(rest, "€!");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn detaching_a_logged_shell_clears_implicit_foreground_timeout()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let cancel = CancellationToken::new();
+        let detach = CancellationToken::new();
+        let process = launch("sleep 0.25; echo survived", dir.path())?;
+        let detach_bg = detach.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            detach_bg.cancel();
+        });
+        let (res, end) = collect(
+            process,
+            cancel,
+            Some(Duration::from_millis(120)),
+            None,
+            Some(detach),
+            None,
+            None,
+        )
+        .await;
+        assert!(!end.timed_out, "detached shell must not hit implicit timeout");
+        assert_eq!(end.exit, Some(0));
+        assert!(end.tail.contains("survived"), "tail={:?}", end.tail);
+        assert!(res.is_ok(), "{res:?}");
+
+        // An explicit caller-supplied timeout still applies after detach.
+        let cancel = CancellationToken::new();
+        let detach = CancellationToken::new();
+        let process = launch("sleep 2", dir.path())?;
+        detach.cancel();
+        let (res, end) = collect(
+            process,
+            cancel,
+            Some(Duration::from_millis(120)),
+            Some(Duration::from_millis(120)),
+            Some(detach),
+            None,
+            None,
+        )
+        .await;
+        assert!(end.timed_out, "explicit timeout must still apply after detach");
+        assert!(matches!(res, Err(Error::Timeout(..))), "{res:?}");
         Ok(())
     }
 }

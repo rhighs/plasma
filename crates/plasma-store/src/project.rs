@@ -20,6 +20,7 @@ struct InputTrack {
 struct TaskTrack {
     done: bool,
     background: bool,
+    notifiable: bool,
     attempt: u32,
 }
 
@@ -133,6 +134,7 @@ impl SessionTracker {
                     .get("background")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let notifiable = task.get("kind").and_then(Value::as_str) != Some("resumed");
                 let attempt = task
                     .get("attempt")
                     .and_then(Value::as_u64)
@@ -143,6 +145,7 @@ impl SessionTracker {
                     TaskTrack {
                         done,
                         background,
+                        notifiable,
                         attempt,
                     },
                 );
@@ -185,6 +188,7 @@ impl SessionTracker {
             has_unnotified_tasks: self.tasks.iter().any(|(id, t)| {
                 t.done
                     && t.background
+                    && t.notifiable
                     && !self
                         .notified_tasks
                         .iter()

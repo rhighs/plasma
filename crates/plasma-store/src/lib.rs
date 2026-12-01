@@ -726,6 +726,37 @@ fn session_lock_path(store_dir: &Path, sid: &str) -> PathBuf {
         .join(format!("{}.lock", encode_aggregate(sid)))
 }
 
+fn task_lock_path(store_dir: &Path, sid: &str) -> PathBuf {
+    store_dir
+        .join(SESSIONS_DIR)
+        .join(format!("{}.tasks.lock", encode_aggregate(sid)))
+}
+
+fn claim_lock_file(dir: &Path, path: &Path) -> Result<Option<SessionLock>> {
+    let store_dir = dir.join(STORE_DIR);
+    let sessions_dir = store_dir.join(SESSIONS_DIR);
+    if !sessions_dir.is_dir() {
+        private_dir(&sessions_dir)?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    match try_lock(&file) {
+        Ok(()) => Ok(Some(SessionLock { _file: file })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+fn is_lock_held(path: &Path) -> bool {
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else {
+        return false;
+    };
+    matches!(try_lock(&file), Err(TryLockError::WouldBlock))
+}
+
 /// An exclusive advisory lock on one session while a turn is active.
 /// Dropping the guard releases the lock immediately.
 #[derive(Debug)]
@@ -895,30 +926,21 @@ impl Store {
     /// Acquire a per-session advisory lock for a data directory.
     pub fn claim_session_at(dir: &Path, sid: &str) -> Result<Option<SessionLock>> {
         let store_dir = dir.join(STORE_DIR);
-        let sessions_dir = store_dir.join(SESSIONS_DIR);
-        if !sessions_dir.is_dir() {
-            private_dir(&sessions_dir)?;
-        }
-        let path = session_lock_path(&store_dir, sid);
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)?;
-        match try_lock(&file) {
-            Ok(()) => Ok(Some(SessionLock { _file: file })),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(e)) => Err(e.into()),
-        }
+        claim_lock_file(dir, &session_lock_path(&store_dir, sid))
     }
 
-    /// Whether another live process currently holds the session's active turn lock.
+    /// Acquire a per-session advisory lock held while this process owns live
+    /// background tasks or pending completion notes for `sid`.
+    pub fn claim_tasks_at(dir: &Path, sid: &str) -> Result<Option<SessionLock>> {
+        let store_dir = dir.join(STORE_DIR);
+        claim_lock_file(dir, &task_lock_path(&store_dir, sid))
+    }
+
+    /// Whether another live process currently holds the session's active turn
+    /// or live-task owner lock.
     pub fn is_session_active(&self, sid: &str) -> bool {
-        let path = session_lock_path(&self.store_dir, sid);
-        let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else {
-            return false;
-        };
-        matches!(try_lock(&file), Err(TryLockError::WouldBlock))
+        is_lock_held(&session_lock_path(&self.store_dir, sid))
+            || is_lock_held(&task_lock_path(&self.store_dir, sid))
     }
 
     pub fn append(&mut self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
@@ -1018,7 +1040,10 @@ impl Store {
             // active `flock(2)` inode lets another process create and lock a
             // second inode simultaneously.
             #[cfg(not(unix))]
-            let _ = fs::remove_file(session_lock_path(&self.store_dir, sid));
+            {
+                let _ = fs::remove_file(session_lock_path(&self.store_dir, sid));
+                let _ = fs::remove_file(task_lock_path(&self.store_dir, sid));
+            }
             state.file_offsets.remove(sid);
             state.agg_kinds.remove(sid);
             state.agg_max_seq.remove(sid);

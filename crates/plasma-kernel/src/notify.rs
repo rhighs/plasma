@@ -5,12 +5,14 @@
 //! per `GAP`. Whether a task was already told about is read from the parent's
 //! log, so a restart neither repeats nor drops one.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use plasma_store::{Event, NewEvent, Store};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::task::{self, Task};
 use crate::{Error, Job, Kernel, Result, Synthetic, ev, id, kind};
@@ -39,11 +41,47 @@ pub(crate) struct Notes {
     inflight: Option<(String, Vec<Note>)>,
     last: Option<Instant>,
     active: bool,
+    waiters: usize,
+    wake: Arc<Notify>,
 }
 
 impl Notes {
     pub(crate) fn idle(&self) -> bool {
         self.pending.is_empty() && self.inflight.is_none() && !self.active
+    }
+}
+
+/// Active `shell(wait)` waiter on a session. While held, `flush_notes` defers
+/// flushing `pending` into `run.queue` so completions return directly to the
+/// waiter; dropping restarts the flusher if unconsumed notes remain.
+pub(crate) struct NoteWaitGuard {
+    kernel: Kernel,
+    sid: String,
+    wake: Arc<Notify>,
+}
+
+impl NoteWaitGuard {
+    pub(crate) fn wake(&self) -> Arc<Notify> {
+        Arc::clone(&self.wake)
+    }
+}
+
+impl Drop for NoteWaitGuard {
+    fn drop(&mut self) {
+        let restart = {
+            let mut m = self.kernel.notes();
+            if let Some(e) = m.get_mut(&self.sid) {
+                e.waiters = e.waiters.saturating_sub(1);
+                e.waiters == 0
+                    && (!e.pending.is_empty() || e.inflight.is_some())
+                    && !std::mem::replace(&mut e.active, true)
+            } else {
+                false
+            }
+        };
+        if restart {
+            self.kernel.spawn_flusher(self.sid.clone());
+        }
     }
 }
 
@@ -117,6 +155,29 @@ fn is_note(j: &Job) -> bool {
         == Some("task")
 }
 
+fn batch_desc(list: &[Note]) -> String {
+    let total = list.len();
+    let failed = list.iter().filter(|n| n.status == "failed").count();
+    let cancelled = list.iter().filter(|n| n.status == "cancelled").count();
+    if failed == total {
+        return format!("{total} tasks failed");
+    }
+    if cancelled == total {
+        return format!("{total} tasks cancelled");
+    }
+    if failed == 0 && cancelled == 0 {
+        return format!("{total} tasks finished");
+    }
+    let mut parts = Vec::new();
+    if failed > 0 {
+        parts.push(format!("{failed} failed"));
+    }
+    if cancelled > 0 {
+        parts.push(format!("{cancelled} cancelled"));
+    }
+    format!("{total} tasks finished ({})", parts.join(", "))
+}
+
 /// The text the model reads, the transcript description and the metadata
 /// that records which tasks the message covers.
 fn compose(list: &[Note]) -> (String, String, Value) {
@@ -126,7 +187,7 @@ fn compose(list: &[Note]) -> (String, String, Value) {
             .row
             .clone()
             .unwrap_or_else(|| format!("task {} {}", n.title, verb(&n.status))),
-        _ => format!("{} tasks finished", list.len()),
+        _ => batch_desc(list),
     };
     let tasks: Vec<Value> = list
         .iter()
@@ -202,26 +263,48 @@ fn notified(evs: &[Event]) -> HashSet<(String, u32)> {
 }
 
 impl Kernel {
+    pub(crate) fn enter_note_wait(&self, sid: &str) -> NoteWaitGuard {
+        let wake = {
+            let mut m = self.notes();
+            let e = m.entry(sid.to_owned()).or_default();
+            e.waiters += 1;
+            Arc::clone(&e.wake)
+        };
+        NoteWaitGuard {
+            kernel: self.clone(),
+            sid: sid.to_owned(),
+            wake,
+        }
+    }
+
     /// Queues a notification for `sid`. Notes that arrive within a short
     /// window, or while an earlier notification still waits in the queue,
     /// leave as one message; a long backlog splits into messages of at most
     /// `LIMIT` bytes, one per `GAP`. A flush the session cannot queue yet,
-    /// such as one whose model does not resolve, is retried until it lands.
+    /// such as one whose credentials are temporarily missing, retries until it
+    /// lands (or drops cleanly if the session was deleted).
     pub(crate) fn notify(&self, sid: &str, n: Note) {
         let n = clipped(n);
         if self.inner.stopping.load(Ordering::Acquire) {
             return;
         }
-        let start = {
+        let (start, wake) = {
             let mut m = self.notes();
             let e = m.entry(sid.to_owned()).or_default();
             e.pending.push(n);
-            !std::mem::replace(&mut e.active, true)
+            let wake = Arc::clone(&e.wake);
+            let start = e.waiters == 0 && !std::mem::replace(&mut e.active, true);
+            (start, wake)
         };
-        if !start {
-            return;
+        self.sync_task_lock(sid);
+        wake.notify_waiters();
+        if start {
+            self.spawn_flusher(sid.to_owned());
         }
-        let (k, sid) = (self.clone(), sid.to_owned());
+    }
+
+    fn spawn_flusher(&self, sid: String) {
+        let k = self.clone();
         tokio::spawn(async move {
             let mut wait = WINDOW;
             let mut said = false;
@@ -231,6 +314,7 @@ impl Kernel {
                     if let Some(e) = k.notes().get_mut(&sid) {
                         e.active = false;
                     }
+                    k.sync_task_lock(&sid);
                     break;
                 }
                 match k.flush_notes(&sid).await {
@@ -239,6 +323,12 @@ impl Kernel {
                         if let Some(e) = k.notes().get_mut(&sid) {
                             e.active = false;
                         }
+                        k.sync_task_lock(&sid);
+                        break;
+                    }
+                    Err(Error::UnknownSession(_)) => {
+                        k.notes().remove(&sid);
+                        k.sync_task_lock(&sid);
                         break;
                     }
                     Ok(true) => wait = WINDOW,
@@ -268,15 +358,22 @@ impl Kernel {
             let mut m = self.notes();
             if gone {
                 m.remove(sid);
+                drop(m);
+                self.sync_task_lock(sid);
                 return Ok(false);
             }
             let Some(e) = m.get_mut(sid) else {
                 return Ok(false);
             };
+            if e.waiters > 0 {
+                return Ok(true);
+            }
             if let Some(b) = e.inflight.take() {
                 b
             } else if e.pending.is_empty() {
                 e.active = false;
+                drop(m);
+                self.sync_task_lock(sid);
                 return Ok(false);
             } else if !held && e.last.is_none_or(|t| t.elapsed() >= GAP) {
                 let n = fit(&e.pending);
@@ -302,47 +399,143 @@ impl Kernel {
             };
             self.enqueue(sid, &rid, &text, job, false).await.map(|_| ())
         };
-        let mut m = self.notes();
-        let Some(e) = m.get_mut(sid) else {
-            return out.map(|()| false);
+        let (more, wake) = {
+            let mut m = self.notes();
+            let Some(e) = m.get_mut(sid) else {
+                drop(m);
+                self.sync_task_lock(sid);
+                return out.map(|()| false);
+            };
+            if let Err(err) = out {
+                e.inflight = Some((rid, batch));
+                let wake = Arc::clone(&e.wake);
+                drop(m);
+                wake.notify_waiters();
+                return Err(err);
+            }
+            e.last = Some(Instant::now());
+            let wake = Arc::clone(&e.wake);
+            if e.pending.is_empty() {
+                e.active = false;
+                (false, wake)
+            } else {
+                (true, wake)
+            }
         };
-        if let Err(err) = out {
-            e.inflight = Some((rid, batch));
-            return Err(err);
-        }
-        e.last = Some(Instant::now());
-        if e.pending.is_empty() {
-            e.active = false;
-            return Ok(false);
-        }
-        Ok(true)
+        wake.notify_waiters();
+        self.sync_task_lock(sid);
+        Ok(more)
     }
 
-    /// Takes the finished-task notes not yet sent to `sid`, as the model
-    /// reads them, and durably marks them notified so a restart does not
-    /// replay them.
-    pub(crate) async fn take_notes(&self, sid: &str) -> Option<String> {
+    /// Takes the finished-task notes not yet delivered to `sid` (from `pending`,
+    /// `inflight`, or already-flushed steering notes waiting in `run.queue`), as
+    /// the model reads them, and durably marks them notified so neither the
+    /// current turn nor a restart repeats them.
+    pub(crate) async fn take_notes(&self, sid: &str) -> Result<Option<String>> {
         let taken = {
             let mut m = self.notes();
-            let e = m.get_mut(sid)?;
-            let taken = std::mem::take(&mut e.pending);
-            if taken.is_empty() {
-                return None;
+            if let Some(e) = m.get_mut(sid) {
+                let mut taken = std::mem::take(&mut e.pending);
+                if taken.is_empty()
+                    && let Some((_, batch)) = e.inflight.take()
+                {
+                    taken = batch;
+                }
+                if !taken.is_empty() && e.pending.is_empty() && e.inflight.is_none() {
+                    e.active = false;
+                }
+                taken
+            } else {
+                Vec::new()
             }
-            taken
         };
-        let tasks: Vec<Value> = taken
-            .iter()
-            .map(|n| json!({ "id": n.id, "attempt": n.attempt }))
-            .collect();
-        let _ = self
-            .append(vec![ev(
-                sid,
-                kind::TASK_NOTIFIED,
-                json!({ "tasks": tasks }),
-            )])
-            .await;
-        Some(taken.iter().map(block).collect::<Vec<_>>().join("\n"))
+        if !taken.is_empty() {
+            let tasks: Vec<Value> = taken
+                .iter()
+                .map(|n| json!({ "id": n.id, "attempt": n.attempt }))
+                .collect();
+            if let Err(err) = self
+                .append(vec![ev(
+                    sid,
+                    kind::TASK_NOTIFIED,
+                    json!({ "tasks": tasks }),
+                )])
+                .await
+            {
+                let mut m = self.notes();
+                let e = m.entry(sid.to_owned()).or_default();
+                let mut restored = taken;
+                restored.append(&mut e.pending);
+                e.pending = restored;
+                return Err(err);
+            }
+            self.sync_task_lock(sid);
+            return Ok(Some(
+                taken.iter().map(block).collect::<Vec<_>>().join("\n"),
+            ));
+        }
+
+        // Also claim any task notifications that the 150ms flusher already moved
+        // into `run.queue` before `shell(wait)` was invoked, cancelling their
+        // queued steering prompts so the model does not receive them twice.
+        let stolen: Vec<Job> = {
+            let mut runs = self.runs();
+            if let Some(run) = runs.get_mut(sid) {
+                let mut kept = VecDeque::with_capacity(run.queue.len());
+                let mut taken = Vec::new();
+                while let Some(job) = run.queue.pop_front() {
+                    if is_note(&job) {
+                        taken.push(job);
+                    } else {
+                        kept.push_back(job);
+                    }
+                }
+                run.queue = kept;
+                taken
+            } else {
+                Vec::new()
+            }
+        };
+        if stolen.is_empty() {
+            return Ok(None);
+        }
+        let mut evs = Vec::new();
+        let mut tasks = Vec::new();
+        let mut texts = Vec::new();
+        for job in &stolen {
+            if let Some(rid) = &job.request_id {
+                evs.push(ev(sid, kind::PROMPT_CANCELLED, json!({ "request_id": rid })));
+            }
+            if let Some(list) = job
+                .synthetic
+                .as_ref()
+                .and_then(|s| s.metadata.as_ref())
+                .and_then(|m| m.get("tasks"))
+                .and_then(Value::as_array)
+            {
+                tasks.extend(list.iter().cloned());
+            }
+            if let Some(text) = &job.text
+                && !text.is_empty()
+            {
+                texts.push(text.clone());
+            }
+        }
+        if !tasks.is_empty() {
+            evs.push(ev(sid, kind::TASK_NOTIFIED, json!({ "tasks": tasks })));
+        }
+        if !evs.is_empty()
+            && let Err(err) = self.append(evs).await
+        {
+            if let Some(run) = self.runs().get_mut(sid) {
+                for job in stolen.into_iter().rev() {
+                    run.queue.push_front(job);
+                }
+            }
+            return Err(err);
+        }
+        self.sync_task_lock(sid);
+        Ok((!texts.is_empty()).then(|| texts.join("\n")))
     }
 
     pub(crate) fn notes(
@@ -393,7 +586,7 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         let seen = notified(&log);
         let notes: Vec<Note> = task::fold(&log)
             .iter()
-            .filter(|t| t.done() && t.background)
+            .filter(|t| t.done() && t.background && t.kind != "resumed")
             .map(note_of)
             .collect();
         let notes: Vec<Note> = notes
@@ -582,6 +775,7 @@ mod tests {
             error: None,
             log: None,
             call_id: None,
+            worktree: None,
             created: at,
             updated: at,
             started: Some(at),
@@ -589,7 +783,7 @@ mod tests {
         };
         k.save(&t).await?;
         push(&k, &sid, note_of(&t));
-        let taken = k.take_notes(&sid).await;
+        let taken = k.take_notes(&sid).await?;
         assert!(taken.is_some_and(|s| s.contains("task_wait_1")));
         k.runs().remove(&sid);
         k.shutdown().await;
@@ -621,6 +815,90 @@ mod tests {
             !k.notes().get(&sid).is_some_and(|e| e.active),
             "notify flusher must exit promptly on shutdown"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn take_notes_claims_already_flushed_steering_notes_from_run_queue() -> Test {
+        let (_dir, k, sid) = open().await?;
+        push(&k, &sid, note("t_flushed"));
+        assert!(!k.flush_notes(&sid).await?);
+        assert_eq!(k.runs().get(&sid).map(|r| r.queue.len()), Some(1));
+        // Add a non-note user prompt behind it and ensure take_notes preserves it.
+        if let Some(run) = k.runs().get_mut(&sid) {
+            run.queue.push_back(Job {
+                request_id: Some("user_req".into()),
+                text: Some("keep me".into()),
+                ..Job::default()
+            });
+        }
+        let taken = k.take_notes(&sid).await?;
+        assert!(
+            taken.as_deref().is_some_and(|s| s.contains("t_flushed")),
+            "{taken:?}"
+        );
+        let remaining: Vec<Option<String>> = k
+            .runs()
+            .get(&sid)
+            .map(|r| r.queue.iter().map(|j| j.request_id.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(remaining, vec![Some("user_req".into())]);
+        let log = k.reader().await?.aggregate(&sid)?;
+        assert!(log.iter().any(|e| e.kind == kind::PROMPT_CANCELLED));
+        assert!(log.iter().any(|e| e.kind == kind::TASK_NOTIFIED));
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn recover_skips_completed_resumed_tasks_and_batch_desc_reports_failures() -> Test {
+        let (dir, k, sid) = open().await?;
+        let at = crate::now();
+        let t = Task {
+            id: "task_resumed_done".into(),
+            parent_id: sid.clone(),
+            session_id: "ses_old".into(),
+            agent: None,
+            slug: None,
+            kind: "resumed".into(),
+            title: "resumed".into(),
+            prompt: "carry on".into(),
+            model: None,
+            background: true,
+            status: "completed".into(),
+            attempt: 1,
+            result: Some("ok".into()),
+            error: None,
+            log: None,
+            call_id: None,
+            worktree: None,
+            created: at,
+            updated: at,
+            started: Some(at),
+            completed: Some(at),
+        };
+        k.save(&t).await?;
+        k.runs().remove(&sid);
+        k.shutdown().await;
+        drop(k);
+
+        let mut store = Store::open(dir.path())?;
+        assert!(
+            recover(&mut store)?.is_empty(),
+            "completed resumed tasks must never wake their parent on restart"
+        );
+
+        let (_, desc_fail, _) = compose(&[
+            Note { status: "failed".into(), ..note("a") },
+            Note { status: "failed".into(), ..note("b") },
+        ]);
+        assert_eq!(desc_fail, "2 tasks failed");
+        let (_, desc_mix, _) = compose(&[
+            note("a"),
+            Note { status: "failed".into(), ..note("b") },
+            Note { status: "cancelled".into(), ..note("c") },
+        ]);
+        assert_eq!(desc_mix, "3 tasks finished (1 failed, 1 cancelled)");
         Ok(())
     }
 }

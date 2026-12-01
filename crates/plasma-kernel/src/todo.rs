@@ -235,6 +235,7 @@ impl Kernel {
                     )));
                 }
                 let mut next = Vec::with_capacity(drafts.len());
+                let mut seen_ids = std::collections::HashSet::with_capacity(drafts.len());
                 for (idx, draft) in drafts.into_iter().enumerate() {
                     let title = clean_title(&draft.title);
                     if title.is_empty() {
@@ -246,6 +247,11 @@ impl Kernel {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map_or_else(|| (idx + 1).to_string(), str::to_owned);
+                    if !seen_ids.insert(id.to_ascii_lowercase()) {
+                        return Err(plasma_tools::Error::Args(format!(
+                            "duplicate step id `{id}`"
+                        )));
+                    }
                     next.push(TodoItem {
                         id,
                         title,
@@ -383,14 +389,18 @@ fn apply_patch(
         return Ok(());
     }
 
+    if let Some(k) = key {
+        return Err(plasma_tools::Error::Args(format!(
+            "no step matching `{k}`"
+        )));
+    }
     let title = patch
         .title
         .as_deref()
-        .or(patch.step.as_deref())
         .map(clean_title)
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
-            plasma_tools::Error::Args(format!("no step matching `{}`", key.unwrap_or_default()))
+            plasma_tools::Error::Args("`update` needs an existing `id`/`step` or a `title`".into())
         })?;
     if current.len() >= MAX_STEPS {
         return Err(plasma_tools::Error::Args(format!(

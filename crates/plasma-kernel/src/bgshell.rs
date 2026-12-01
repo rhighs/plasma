@@ -1,8 +1,10 @@
 use std::future::Future;
+use std::io::SeekFrom;
 use std::time::Duration;
 
 use plasma_tools::{Ctx, Error as ToolError, Output};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::note_of;
@@ -18,9 +20,27 @@ tokio::task_local! {
 
 const SLEEP_MSG: &str = "not run: do not sleep to wait for a background task; you will be notified when it finishes. To wait now, call shell with wait: <seconds>.";
 const WAIT_MAX: u64 = 600;
-const POLL: Duration = Duration::from_millis(20);
+const POLL: Duration = Duration::from_millis(50);
 const TAIL_LINES: usize = 40;
 const TAIL_BYTES: usize = 4000;
+const READ_TAIL_CAP: u64 = 64 * 1024;
+
+async fn read_log_tail(path: &str) -> Vec<u8> {
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return Vec::new();
+    };
+    let Ok(meta) = file.metadata().await else {
+        return Vec::new();
+    };
+    let len = meta.len();
+    let start = len.saturating_sub(READ_TAIL_CAP);
+    if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    let _ = file.take(READ_TAIL_CAP).read_to_end(&mut buf).await;
+    buf
+}
 
 fn tail_of(log: &[u8]) -> String {
     let log = String::from_utf8_lossy(log);
@@ -65,11 +85,24 @@ impl Kernel {
             .ok_or_else(|| ToolError::Args("wait is a number of seconds".into()))?
             .clamp(1, WAIT_MAX);
         let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        let wait_guard = self.enter_note_wait(sid);
+        let wake = wait_guard.wake();
         let text = loop {
-            if let Some(text) = self.take_notes(sid).await {
+            if let Some(text) = self
+                .take_notes(sid)
+                .await
+                .map_err(|e| ToolError::Failed(e.to_string()))?
+            {
                 break text;
             }
             if !self.has_bg(sid) {
+                if let Some(text) = self
+                    .take_notes(sid)
+                    .await
+                    .map_err(|e| ToolError::Failed(e.to_string()))?
+                {
+                    break text;
+                }
                 break "no background task is running".into();
             }
             let left = end.saturating_duration_since(tokio::time::Instant::now());
@@ -78,9 +111,11 @@ impl Kernel {
             }
             tokio::select! {
                 () = ctx.cancel.cancelled() => return Err(ToolError::Cancelled),
+                () = wake.notified() => {}
                 () = tokio::time::sleep(POLL.min(left)) => {}
             }
         };
+        drop(wait_guard);
         Ok(Output {
             text,
             ..Output::default()
@@ -96,9 +131,18 @@ impl Kernel {
             .collect();
         let mut out = format!("still running after {secs} s");
         for t in running {
-            out.push_str(&format!("\ntask {} \"{}\" running", t.id, t.title));
+            let label = match t.slug.as_deref() {
+                Some(slug) if !slug.is_empty() => format!(" (@{slug})"),
+                _ => String::new(),
+            };
+            out.push_str(&format!("\ntask {}{label} \"{}\" {}", t.id, t.title, t.status));
+            if t.status == "waiting" {
+                out.push_str(" (waiting for operator input)");
+            } else if t.status == "pending" {
+                out.push_str(" (queued for an agent slot)");
+            }
             if let Some(log) = &t.log {
-                let tail = tail_of(&tokio::fs::read(log).await.unwrap_or_default());
+                let tail = tail_of(&read_log_tail(log).await);
                 if !tail.is_empty() {
                     out.push('\n');
                     out.push_str(&tail);
@@ -135,6 +179,7 @@ impl Kernel {
         self.track(&task, &token);
         if let Err(e) = self.save(&task).await {
             self.live_tasks().remove(&task.id);
+            self.sync_task_lock(sid);
             drop(launch);
             let _ = tokio::fs::remove_file(&path).await;
             return Err(ToolError::Failed(e.to_string()));
@@ -194,9 +239,12 @@ impl Kernel {
         grace: Duration,
     ) -> Result<Output, ToolError> {
         let token = CancellationToken::new();
+        let detach = CancellationToken::new();
         let task = self.shell_task(sid, &input);
         let log = std::path::Path::new(task.log.as_deref().unwrap_or_default());
-        let mut run = plasma_tools::shell_start_logged(input, ctx, log, token.clone()).await?;
+        let mut run =
+            plasma_tools::shell_start_logged(input, ctx, log, token.clone(), detach.clone())
+                .await?;
         tokio::select! {
             biased;
             () = ctx.cancel.cancelled() => {
@@ -211,6 +259,7 @@ impl Kernel {
                 result
             }
             () = tokio::time::sleep(grace) => {
+                detach.cancel();
                 self.finish_shell(sid, task, token, &ctx.cancel, async move { run.await.1 }).await
             }
         }
@@ -240,6 +289,7 @@ impl Kernel {
             result: None,
             error: None,
             call_id: None,
+            worktree: None,
             log: Some(log.to_string_lossy().into_owned()),
             created: at,
             updated: at,
@@ -272,6 +322,7 @@ impl Kernel {
         }) {
             token.cancel();
             self.live_tasks().remove(&t.id);
+            self.sync_task_lock(sid);
             drop(bg);
             let _ = tokio::fs::remove_file(&log).await;
             return Err(err);
@@ -279,6 +330,7 @@ impl Kernel {
         if let Err(e) = self.save(&t).await {
             token.cancel();
             self.live_tasks().remove(&t.id);
+            self.sync_task_lock(sid);
             drop(bg);
             let _ = tokio::fs::remove_file(&log).await;
             return Err(ToolError::Failed(e.to_string()));
@@ -313,8 +365,12 @@ impl Kernel {
             done.result = Some(format!("{code}\n{}\nfull log: {path}", end.tail));
             done.completed = Some(now);
             done.updated = now;
-            let _ = k.save(&done).await;
-            k.notify(&done.parent_id, note_of(&done));
+            if let Err(err) = k.save_and_notify(&done, |t| Some(note_of(t))).await {
+                log::warn!("failed to save shell task {} end: {err}", done.id);
+                k.notify(&done.parent_id, note_of(&done));
+                k.live_tasks().remove(&done.id);
+                k.sync_task_lock(&done.parent_id);
+            }
         });
         self.track_waiter(&tid, h);
         Output {

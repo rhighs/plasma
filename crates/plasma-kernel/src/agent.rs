@@ -269,6 +269,7 @@ pub fn spec() -> (String, Value) {
             "model": { "type": "string", "description": "fast, strong, inherit, <provider>/<model>[#<effort>] or <model>" },
             "target": { "type": "string", "description": "self or subagent name/id" },
             "name": { "type": "string" },
+            "agent": s,
             "workspace": { "enum": ["inherit", "worktree"] },
         },
     });

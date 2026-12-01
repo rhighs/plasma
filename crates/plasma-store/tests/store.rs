@@ -542,3 +542,62 @@ fn is_session_active_tracks_exclusive_session_lock_without_creating_lock_file() 
     assert!(!other.is_session_active("s1"));
     Ok(())
 }
+
+#[test]
+fn task_owner_lock_marks_session_active_independently_of_turn_lock() -> R {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let other = Store::open(dir.path())?;
+
+    assert!(!store.is_session_active("s1"));
+    let task_guard = Store::claim_tasks_at(dir.path(), "s1")?.ok_or("expected task lock")?;
+    assert!(store.is_session_active("s1"));
+    assert!(other.is_session_active("s1"));
+
+    // Turn lock and task-owner lock live on separate lock files and never conflict.
+    let turn_guard = Store::claim_session_at(dir.path(), "s1")?.ok_or("expected turn lock")?;
+    drop(turn_guard);
+    assert!(
+        other.is_session_active("s1"),
+        "idle parent with live tasks must still read active"
+    );
+
+    drop(task_guard);
+    assert!(!other.is_session_active("s1"));
+    Ok(())
+}
+
+#[test]
+fn resumed_completed_tasks_do_not_mark_has_unnotified_tasks() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        ev(
+            "e1",
+            "s1",
+            kind::SESSION_CREATED,
+            json!({ "title": "root", "directory": "/tmp" }),
+        ),
+        ev(
+            "e2",
+            "s1",
+            "task.updated",
+            json!({
+                "task": {
+                    "id": "t_resumed",
+                    "kind": "resumed",
+                    "background": true,
+                    "status": "completed",
+                    "attempt": 1
+                }
+            }),
+        ),
+    ])?;
+    let rec = store.reader()?.recovery()?;
+    let s1 = rec.get("s1").copied().unwrap_or_default();
+    assert!(
+        !s1.has_unnotified_tasks,
+        "completed resumed tasks must not mark has_unnotified_tasks"
+    );
+    Ok(())
+}

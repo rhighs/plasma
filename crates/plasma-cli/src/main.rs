@@ -634,6 +634,10 @@ impl Running {
 }
 
 fn start(l: &Loaded) -> Result<Running, String> {
+    start_with_recovery(l, true)
+}
+
+fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.providers.clone(), l.paths.creds());
     cfg.model = l.model.clone();
@@ -646,6 +650,7 @@ fn start(l: &Loaded) -> Result<Running, String> {
     cfg.strong_model = l.strong_model.clone();
     cfg.image_model = l.image_model.clone();
     cfg.activity = l.activity;
+    cfg.recover = recover;
     cfg.skills = l.skills;
     cfg.discover = true;
     cfg.web = Arc::clone(&l.web);
@@ -766,8 +771,10 @@ async fn login_key(provider: &str) -> Result<u8, String> {
     if key.is_empty() {
         return Err("no key given".into());
     }
-    let l = load()?;
-    let runtime = start(&l)?;
+    let mut l = load()?;
+    l.mcp.clear();
+    l.mcp_off.clear();
+    let runtime = start_with_recovery(&l, false)?;
     let result = runtime
         .local
         .client()

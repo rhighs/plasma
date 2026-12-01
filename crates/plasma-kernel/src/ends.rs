@@ -60,12 +60,25 @@ impl Ends {
         }
     }
 
-    pub(crate) fn finished(&self, child: &str, reason: &str) {
-        let Some(ws) = self.waiters().remove(child) else {
+    pub(crate) fn finished(&self, child: &str, rid: Option<&str>, reason: &str) {
+        let mut map = self.waiters();
+        let Some(ws) = map.get_mut(child) else {
             return;
         };
-        for w in ws {
-            let _ = w.tx.send(Ok(reason.to_owned()));
+        let mut i = 0;
+        while i < ws.len() {
+            let matches = match (ws[i].rid.as_deref(), rid) {
+                (Some(expected), Some(actual)) => expected == actual,
+                _ => true,
+            };
+            if matches {
+                let _ = ws.swap_remove(i).tx.send(Ok(reason.to_owned()));
+            } else {
+                i += 1;
+            }
+        }
+        if ws.is_empty() {
+            map.remove(child);
         }
     }
 
@@ -125,11 +138,27 @@ mod tests {
     fn a_turn_end_wakes_the_waiters_of_that_child_only() {
         let ends = Arc::new(Ends::default());
         let (mut a, mut b) = (ends.wait("a", None), ends.wait("b", None));
-        ends.finished("a", "stop");
+        ends.finished("a", None, "stop");
         assert_eq!(a.rx.try_recv(), Ok(Ok("stop".to_owned())));
         assert_eq!(b.rx.try_recv(), Err(TryRecvError::Empty));
-        ends.finished("b", "failed");
+        ends.finished("b", None, "failed");
         assert_eq!(b.rx.try_recv(), Ok(Ok("failed".to_owned())));
+    }
+
+    #[test]
+    fn a_turn_end_with_request_id_wakes_only_matching_waiters() {
+        let ends = Arc::new(Ends::default());
+        let (mut r1, mut r2, mut any) = (
+            ends.wait("a", Some("r1")),
+            ends.wait("a", Some("r2")),
+            ends.wait("a", None),
+        );
+        ends.finished("a", Some("r1"), "stop");
+        assert_eq!(r1.rx.try_recv(), Ok(Ok("stop".to_owned())));
+        assert_eq!(any.rx.try_recv(), Ok(Ok("stop".to_owned())));
+        assert_eq!(r2.rx.try_recv(), Err(TryRecvError::Empty));
+        ends.finished("a", Some("r2"), "failed");
+        assert_eq!(r2.rx.try_recv(), Ok(Ok("failed".to_owned())));
     }
 
     #[test]
@@ -143,7 +172,7 @@ mod tests {
             "{got:?}"
         );
         assert_eq!(other.rx.try_recv(), Err(TryRecvError::Empty));
-        ends.finished("a", "stop");
+        ends.finished("a", Some("r2"), "stop");
         assert_eq!(other.rx.try_recv(), Ok(Ok("stop".to_owned())));
     }
 
