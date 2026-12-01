@@ -81,7 +81,7 @@ pub fn http_client() -> Result<reqwest::Client, Error> {
         .build()?)
 }
 
-/// `idle` bounds the wait for the response head and for every body chunk.
+/// `idle` bounds the wait for the response head, error body, and time between emitted deltas.
 pub async fn stream(
     http: &reqwest::Client,
     provider: &Provider,
@@ -184,8 +184,13 @@ async fn open(
         let mut chunks = res.bytes_stream();
         let mut bytes = Vec::new();
         const LIMIT: usize = 8000;
+        let deadline = Instant::now() + idle;
         while bytes.len() < LIMIT {
-            let Ok(Some(Ok(chunk))) = tokio::time::timeout(idle, chunks.next()).await else {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let Ok(Some(Ok(chunk))) = tokio::time::timeout(remaining, chunks.next()).await else {
                 break;
             };
             let len = chunk.len().min(LIMIT - bytes.len());
@@ -205,6 +210,7 @@ async fn open(
         out: VecDeque::new(),
         err: None,
         idle,
+        deadline: Instant::now() + idle,
         done: false,
         started,
     };
@@ -389,6 +395,7 @@ struct Run {
     out: VecDeque<Delta>,
     err: Option<Error>,
     idle: Duration,
+    deadline: Instant,
     done: bool,
     started: Instant,
 }
@@ -425,11 +432,17 @@ async fn next(mut run: Run) -> Option<(Result<Delta, Error>, Run)> {
 
 impl Run {
     async fn pull(&mut self) -> Result<(), Error> {
-        let chunk = tokio::time::timeout(self.idle, self.body.next())
+        let now = Instant::now();
+        if now >= self.deadline {
+            return Err(Error::Timeout(self.idle));
+        }
+        let remaining = self.deadline.saturating_duration_since(now);
+        let chunk = tokio::time::timeout(remaining, self.body.next())
             .await
             .map_err(|_| Error::Timeout(self.idle))?;
         let Some(chunk) = chunk else {
             self.done = true;
+            self.deadline = Instant::now() + self.idle;
             if let Some(f) = self.sse.finish() {
                 match self.wire.frame(&f, &mut self.out) {
                     Ok(true) => return Ok(()),
@@ -442,11 +455,15 @@ impl Run {
             }
             return self.wire.eof(&mut self.out);
         };
+        let before = self.out.len();
         for f in self.sse.push(&chunk?)? {
             if self.wire.frame(&f, &mut self.out)? {
                 self.done = true;
                 break;
             }
+        }
+        if self.out.len() > before || self.done {
+            self.deadline = Instant::now() + self.idle;
         }
         Ok(())
     }

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use plasma_provider::{
@@ -6,6 +6,7 @@ use plasma_provider::{
     Role, Style, Tool, Usage, Wire, catalog, http_client, read_patches, stream,
 };
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 mod common;
 use common::serve;
 
@@ -312,6 +313,90 @@ async fn idle_stream_times_out() -> Test {
     assert!(
         matches!(out.as_slice(), [Err(Error::Timeout(d))] if *d == idle),
         "{out:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn response_head_timeout_fails_within_idle() -> Test {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        let Ok((_sock, _)) = listener.accept().await else {
+            return;
+        };
+        std::future::pending::<()>().await;
+    });
+    let idle = Duration::from_millis(120);
+    let provider = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    let started = Instant::now();
+    let res = stream(&http_client()?, &provider, None, &request(), idle).await;
+    server.abort();
+    assert!(
+        matches!(res, Err(Error::Timeout(d)) if d == idle),
+        "expected Timeout({idle:?}), got {}",
+        match res {
+            Ok(_) => "Ok(DeltaStream)".to_owned(),
+            Err(e) => format!("Err({e:?})"),
+        }
+    );
+    assert!(started.elapsed() < Duration::from_secs(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn keepalive_only_stream_times_out() -> Test {
+    let (url, server) = serve(
+        SSE_HEAD,
+        vec![b": ping\n\n".to_vec(); 100],
+        Duration::from_millis(20),
+    )
+    .await?;
+    let idle = Duration::from_millis(120);
+    let provider = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    let started = Instant::now();
+    let s = stream(&http_client()?, &provider, None, &request(), idle).await?;
+    let out: Vec<_> = tokio::time::timeout(Duration::from_secs(1), s.collect()).await?;
+    server.abort();
+    assert!(
+        matches!(out.as_slice(), [Err(Error::Timeout(d))] if *d == idle),
+        "{out:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn steady_deltas_longer_than_idle_complete_without_timing_out() -> Test {
+    let mut chunks =
+        vec![b"data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n".to_vec(); 10];
+    chunks.push(
+        b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            .to_vec(),
+    );
+    let (url, server) = serve(SSE_HEAD, chunks, Duration::from_millis(25)).await?;
+    let idle = Duration::from_millis(120);
+    let provider = provider(Wire::OpenaiChat, &format!("{url}/v1"));
+    let started = Instant::now();
+    let out: Vec<_> = stream(&http_client()?, &provider, None, &request(), idle)
+        .await?
+        .collect()
+        .await;
+    server.await??;
+    let deltas = ok(out)?;
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            Delta::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "x".repeat(10));
+    assert_eq!(deltas.last(), Some(&Delta::Finish(Finish::Stop)));
+    assert!(
+        started.elapsed() >= idle,
+        "expected stream duration >= {idle:?}, got {:?}",
+        started.elapsed()
     );
     Ok(())
 }
