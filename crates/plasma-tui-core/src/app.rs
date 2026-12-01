@@ -20,6 +20,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 /// Up to this many event IDs are remembered for duplicate suppression.
 const SEEN_EVENT_LIMIT: usize = 4096;
 
+/// Maximum entries retained in per-session progress and retry tracking maps.
+const SESSION_TRACKING_LIMIT: usize = 256;
+
 /// What the event stream is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionStatus {
@@ -1128,6 +1131,10 @@ pub struct AppState {
     /// by its assistant message when known.
     pub retry_notice: Option<(Option<String>, Notice, RetryClock)>,
     pub retry_feedback: Option<(String, Notice, f64)>,
+    /// Per-session retry status while a session's provider call is backing off.
+    pub retry_statuses: HashMap<String, RetryStatus>,
+    /// Newest meaningful progress timestamp (epoch ms) observed per running session.
+    pub last_progress: HashMap<String, f64>,
     /// The newest message-page request per session. A response tagged with an
     /// older generation is stale and dropped.
     pub message_fetches: BTreeMap<String, u64>,
@@ -1189,6 +1196,15 @@ pub struct OAuthCode {
     pub attempt: String,
     /// Epoch milliseconds after which the server no longer accepts the code.
     pub expires: f64,
+}
+
+/// Per-session retry details reported by `session.status` (`type = "retry"`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RetryStatus {
+    pub attempt: Option<u32>,
+    pub of: Option<u32>,
+    pub next_at: Option<f64>,
+    pub message_id: Option<String>,
 }
 
 /// When a retry's backoff ends, and the rest of its notice after the clock.
@@ -1288,6 +1304,72 @@ impl AppState {
             .or_else(|| self.retry_notice.as_ref().map(|(_, notice, _)| notice))
     }
 
+    pub fn retry_status(&self, session_id: &str) -> Option<&RetryStatus> {
+        self.retry_statuses.get(session_id)
+    }
+
+    pub fn last_progress(&self, session_id: &str) -> Option<f64> {
+        self.last_progress.get(session_id).copied()
+    }
+
+    pub(crate) fn set_retry_status(&mut self, session_id: &str, status: RetryStatus) {
+        if !self.retry_statuses.contains_key(session_id)
+            && self.retry_statuses.len() >= SESSION_TRACKING_LIMIT
+            && let Some(evict) = self
+                .retry_statuses
+                .keys()
+                .find(|id| !self.sessions.is_running(id))
+                .or_else(|| self.retry_statuses.keys().next())
+                .cloned()
+        {
+            self.retry_statuses.remove(&evict);
+        }
+        self.retry_statuses.insert(session_id.to_string(), status);
+    }
+
+    pub(crate) fn clear_retry_status(&mut self, session_id: &str, message_id: Option<&str>) {
+        let should_clear = self.retry_statuses.get(session_id).is_some_and(|status| {
+            message_id.is_none()
+                || status.message_id.is_none()
+                || status.message_id.as_deref() == message_id
+        });
+        if should_clear {
+            self.retry_statuses.remove(session_id);
+            self.sessions.set_retrying(session_id, false);
+        }
+    }
+
+    pub(crate) fn record_progress(&mut self, session_id: &str, at: f64) {
+        let at = if at.is_finite() && at > 0.0 {
+            at
+        } else {
+            self.connection.now()
+        };
+        if !at.is_finite() || at <= 0.0 {
+            return;
+        }
+        if let Some(prev) = self.last_progress.get_mut(session_id) {
+            if at > *prev {
+                *prev = at;
+            }
+            return;
+        }
+        if self.last_progress.len() >= SESSION_TRACKING_LIMIT
+            && let Some(oldest) = self
+                .last_progress
+                .iter()
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(k, _)| k.clone())
+        {
+            self.last_progress.remove(&oldest);
+        }
+        self.last_progress.insert(session_id.to_string(), at);
+    }
+
+    pub(crate) fn clear_progress(&mut self, session_id: &str) {
+        self.last_progress.remove(session_id);
+    }
+
     pub(crate) fn clear_retry(&mut self, session: &str) {
         if self.active_session() == Some(session) {
             self.retry_notice = None;
@@ -1299,6 +1381,8 @@ impl AppState {
         {
             self.retry_feedback = None;
         }
+        self.retry_statuses.remove(session);
+        self.sessions.set_retrying(session, false);
     }
 
     /// The sessions whose requests the active view answers: the active session

@@ -2412,3 +2412,204 @@ fn late_tool_called_does_not_resurrect_settled_or_failed_tools() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> Test {
+    let mut state = ready();
+    update(&mut state, Msg::Tick { now: 10_000.0 });
+
+    // Background child session receives retry status even before SessionLoaded.
+    send_json(
+        &mut state,
+        "evt_child_retry",
+        "session.status",
+        10_000.0,
+        serde_json::json!({
+            "sessionID": "ses_child",
+            "status": {
+                "type": "retry",
+                "messageID": "msg_c1",
+                "attempt": 2,
+                "of": 8,
+                "message": "rate limited",
+                "next": 15_000.0,
+                "wait": 5_000.0
+            }
+        }),
+    )?;
+    assert!(state.retry_notice().is_none(), "active notice unchanged");
+    assert_eq!(
+        state.retry_status("ses_child"),
+        Some(&plasma_tui_core::RetryStatus {
+            attempt: Some(2),
+            of: Some(8),
+            next_at: Some(15_000.0),
+            message_id: Some("msg_c1".to_string()),
+        })
+    );
+    assert!(state.sessions.get("ses_child").is_some_and(|s| s.retrying));
+
+    // Leaving retry back to busy clears retry_status and records progress.
+    send_json(
+        &mut state,
+        "evt_child_busy",
+        "session.status",
+        12_000.0,
+        serde_json::json!({ "sessionID": "ses_child", "status": { "type": "busy" } }),
+    )?;
+    assert!(state.retry_status("ses_child").is_none());
+    assert!(state.sessions.get("ses_child").is_some_and(|s| !s.retrying));
+    assert_eq!(state.last_progress("ses_child"), Some(12_000.0));
+
+    // Meaningful progress events advance last_progress monotonically.
+    for (id, kind, ts, data) in [
+        (
+            "evt_text",
+            "session.text.delta",
+            13_000.0,
+            serde_json::json!({
+                "sessionID": "ses_child",
+                "assistantMessageID": "msg_c1",
+                "ordinal": 0,
+                "delta": "hi"
+            }),
+        ),
+        (
+            "evt_old_delta",
+            "session.reasoning.delta",
+            11_000.0,
+            serde_json::json!({
+                "sessionID": "ses_child",
+                "assistantMessageID": "msg_c1",
+                "ordinal": 0,
+                "delta": "old"
+            }),
+        ),
+        (
+            "evt_act",
+            "session.activity",
+            15_000.0,
+            serde_json::json!({ "sessionID": "ses_child", "text": "reading files" }),
+        ),
+        (
+            "evt_task",
+            "task.updated",
+            16_000.0,
+            serde_json::json!({
+                "task": {
+                    "id": "tsk_child",
+                    "parentID": "ses_1",
+                    "sessionID": "ses_child",
+                    "title": "explore",
+                    "status": "running",
+                    "dependencies": [],
+                    "background": true,
+                    "time": { "created": 9_000.0, "updated": 16_000.0, "started": 9_000.0 }
+                }
+            }),
+        ),
+    ] {
+        send_json(&mut state, id, kind, ts, data)?;
+    }
+    assert_eq!(state.last_progress("ses_child"), Some(16_000.0));
+
+    // Step streaming clears matching retry_status, and idle/turn-end/terminal task clear both.
+    for (label, end_kind, end_data) in [
+        (
+            "idle",
+            "session.idle",
+            serde_json::json!({ "sessionID": "ses_child" }),
+        ),
+        (
+            "succeeded",
+            "session.execution.succeeded",
+            serde_json::json!({ "sessionID": "ses_child" }),
+        ),
+        (
+            "failed",
+            "session.execution.failed",
+            serde_json::json!({ "sessionID": "ses_child", "error": "boom" }),
+        ),
+        (
+            "interrupted",
+            "session.execution.interrupted",
+            serde_json::json!({ "sessionID": "ses_child" }),
+        ),
+        (
+            "task_completed",
+            "task.updated",
+            serde_json::json!({
+                "task": {
+                    "id": "tsk_child",
+                    "parentID": "ses_1",
+                    "sessionID": "ses_child",
+                    "title": "explore",
+                    "status": "completed",
+                    "dependencies": [],
+                    "background": true,
+                    "time": {
+                        "created": 9_000.0,
+                        "updated": 20_000.0,
+                        "started": 9_000.0,
+                        "completed": 20_000.0
+                    }
+                }
+            }),
+        ),
+    ] {
+        let mut s = ready();
+        update(&mut s, Msg::Tick { now: 10_000.0 });
+        send_json(
+            &mut s,
+            "evt_start",
+            "session.execution.started",
+            10_000.0,
+            serde_json::json!({ "sessionID": "ses_child" }),
+        )?;
+        assert_eq!(s.last_progress("ses_child"), Some(10_000.0));
+        send_json(
+            &mut s,
+            "evt_r",
+            "session.status",
+            11_000.0,
+            serde_json::json!({
+                "sessionID": "ses_child",
+                "status": { "type": "retry", "attempt": 1 }
+            }),
+        )?;
+        assert!(s.retry_status("ses_child").is_some());
+        send_json(&mut s, "evt_end", end_kind, 20_000.0, end_data)?;
+        assert!(
+            s.retry_status("ses_child").is_none(),
+            "{label}: retry_status should clear"
+        );
+        assert!(
+            s.last_progress("ses_child").is_none(),
+            "{label}: last_progress should clear"
+        );
+    }
+
+    // session.execution.started clears any lingering retry_status and stamps last_progress.
+    let mut s = ready();
+    send_json(
+        &mut s,
+        "evt_r",
+        "session.status",
+        10_000.0,
+        serde_json::json!({
+            "sessionID": "ses_child",
+            "status": { "type": "retry", "attempt": 3, "of": 5 }
+        }),
+    )?;
+    assert!(s.retry_status("ses_child").is_some());
+    send_json(
+        &mut s,
+        "evt_started",
+        "session.execution.started",
+        12_000.0,
+        serde_json::json!({ "sessionID": "ses_child" }),
+    )?;
+    assert!(s.retry_status("ses_child").is_none());
+    assert_eq!(s.last_progress("ses_child"), Some(12_000.0));
+    Ok(())
+}

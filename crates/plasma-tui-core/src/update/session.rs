@@ -578,6 +578,7 @@ pub(super) fn apply_active(state: &mut AppState, sessions: &[String], generation
             SessionStatus::Running
         } else {
             state.clear_retry(session_id);
+            state.clear_progress(session_id);
             state.transcript.settle_skill_loads(session_id);
             SessionStatus::Idle
         };
@@ -591,6 +592,7 @@ pub(super) fn apply_active(state: &mut AppState, sessions: &[String], generation
 pub(super) fn live_status(state: &mut AppState, session_id: &str, status: SessionStatus) {
     if status == SessionStatus::Idle {
         state.clear_retry(session_id);
+        state.clear_progress(session_id);
     }
     state.sessions.set_status(session_id, status);
     state

@@ -5,7 +5,7 @@ use super::connected;
 use super::session::{
     fetch_newest, fetch_task_requests, learn_parent, live_status, sync_attachment,
 };
-use crate::app::{AppState, Notice, RetryClock};
+use crate::app::{AppState, Notice, RetryClock, RetryStatus};
 use crate::msg::Effect;
 use crate::session::SessionStatus;
 use crate::transcript::TranscriptMessage;
@@ -68,6 +68,7 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.step.streamed" => {
             if let Some(data) = decode::<StepStreamed>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -81,6 +82,7 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         }
         "session.step.ended" => {
             if let Some(data) = decode::<StepEnded>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 if let Some(tokens) = &data.tokens {
                     state
@@ -103,6 +105,7 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         }
         "session.step.failed" => {
             if let Some(data) = decode::<StepFailed>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
                 state.transcript.edit_assistant(
@@ -129,6 +132,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
     match event.event_type.as_str() {
         "session.text.started" => {
             if let Some(data) = decode::<TextStarted>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -140,6 +144,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.text.delta" => {
             if let Some(data) = decode::<TextDelta>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -153,6 +158,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.text.ended" => {
             if let Some(data) = decode::<TextEnded>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -166,6 +172,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.reasoning.started" => {
             if let Some(data) = decode::<ReasoningStarted>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -177,6 +184,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.reasoning.delta" => {
             if let Some(data) = decode::<ReasoningDelta>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -190,6 +198,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.reasoning.ended" => {
             if let Some(data) = decode::<ReasoningEnded>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -209,6 +218,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.tool.input.started" => {
             if let Some(data) = decode::<ToolStarted>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -220,6 +230,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.tool.input.ended" => {
             if let Some(data) = decode::<ToolText>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -235,6 +246,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.tool.called" => {
             if let Some(data) = decode::<ToolCalled>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -254,6 +266,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.tool.progress" => {
             if let Some(data) = decode::<ToolProgress>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -269,6 +282,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.tool.success" => {
             if let Some(data) = decode::<ToolResult>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -290,6 +304,7 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
         }
         "session.tool.failed" => {
             if let Some(data) = decode::<ToolResult>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -323,6 +338,7 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
             if let Some(data) = decode::<ActivityNote>(state, event)
                 && event.durable.is_none()
             {
+                state.record_progress(&data.session_id, event.created);
                 let text = data.text.trim();
                 if text.is_empty() {
                     state.activity.remove(&data.session_id);
@@ -334,6 +350,7 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
         }
         "session.todo" => {
             if let Some(data) = decode::<TodoNote>(state, event) {
+                state.record_progress(&data.session_id, event.created);
                 if data.todos.is_empty() {
                     state.todos.remove(&data.session_id);
                 } else {
@@ -366,20 +383,8 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
                             assistant.streamed = None;
                         });
                 }
-                if state.active_session() == Some(data.session_id.as_str()) {
-                    if let Some((notice, clock)) = data.status.retry(state.connection.now()) {
-                        state.retry_notice = Some((data.status.message_id.clone(), notice, clock));
-                    } else {
-                        clear_retry_notice(
-                            state,
-                            &data.session_id,
-                            data.status.message_id.as_deref(),
-                        );
-                    }
-                }
-                state
-                    .sessions
-                    .set_retrying(&data.session_id, data.status.kind == "retry");
+                let now = state.connection.now();
+                let was_retrying = state.retry_statuses.contains_key(&data.session_id);
                 live_status(
                     state,
                     &data.session_id,
@@ -389,6 +394,22 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
                         SessionStatus::Idle
                     },
                 );
+                if let Some(status) = data.status.retry_status(now) {
+                    state.set_retry_status(&data.session_id, status);
+                    state.sessions.set_retrying(&data.session_id, true);
+                    if state.active_session() == Some(data.session_id.as_str())
+                        && let Some((notice, clock)) = data.status.retry(now)
+                    {
+                        state.retry_notice = Some((data.status.message_id.clone(), notice, clock));
+                    }
+                } else {
+                    clear_retry_notice(state, &data.session_id, data.status.message_id.as_deref());
+                    state.clear_retry_status(&data.session_id, None);
+                    state.sessions.set_retrying(&data.session_id, false);
+                    if data.status.running() && was_retrying {
+                        state.record_progress(&data.session_id, event.created);
+                    }
+                }
             }
             Vec::new()
         }
@@ -436,14 +457,16 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
                 .get("sessionID")
                 .and_then(Value::as_str)
                 .or_else(|| event.durable.as_ref().map(|e| e.aggregate_id.as_str()));
-            if let Some(session_id) = session_id
-                && in_transcript_scope(state, session_id)
-                && let Some(name) = event.data.get("name").and_then(Value::as_str)
-                && !name.trim().is_empty()
-            {
-                state
-                    .transcript
-                    .skill_load(session_id, &event.id, event.created, name, status);
+            if let Some(session_id) = session_id {
+                state.record_progress(session_id, event.created);
+                if in_transcript_scope(state, session_id)
+                    && let Some(name) = event.data.get("name").and_then(Value::as_str)
+                    && !name.trim().is_empty()
+                {
+                    state
+                        .transcript
+                        .skill_load(session_id, &event.id, event.created, name, status);
+                }
             }
             Vec::new()
         }
@@ -479,6 +502,7 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
             if let Some(data) = decode::<SessionRef>(state, event) {
                 clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Running);
+                state.record_progress(&data.session_id, event.created);
             }
             Vec::new()
         }
@@ -606,6 +630,26 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
         }
         "task.updated" => match decode::<TaskUpdated>(state, event) {
             Some(data) => {
+                let ended = matches!(
+                    data.task.status,
+                    TaskStatus::Completed
+                        | TaskStatus::Failed
+                        | TaskStatus::Cancelled
+                        | TaskStatus::TimedOut
+                );
+                if let Some(id) = data.task.session_id.as_deref() {
+                    if data.task.status == TaskStatus::Running {
+                        let at = if event.created.is_finite() && event.created > 0.0 {
+                            event.created
+                        } else {
+                            data.task.time.started.unwrap_or(event.created)
+                        };
+                        state.record_progress(id, at);
+                    } else if ended {
+                        state.clear_progress(id);
+                        state.clear_retry(id);
+                    }
+                }
                 if data.task.kind.as_deref() == Some("resumed")
                     && let Some(id) = data.task.session_id.as_deref()
                 {
@@ -615,13 +659,6 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
                     return fetch_task_requests(state, &before_scope, None);
                 }
                 state.tasks.apply_task(&data.task);
-                let ended = matches!(
-                    data.task.status,
-                    TaskStatus::Completed
-                        | TaskStatus::Failed
-                        | TaskStatus::Cancelled
-                        | TaskStatus::TimedOut
-                );
                 let asked =
                     data.task.session_id.as_deref().is_some_and(|id| {
                         state.requests.posted().any(|form| form.session_id == id)
@@ -638,6 +675,7 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
 }
 
 fn clear_retry_notice(state: &mut AppState, session_id: &str, message_id: Option<&str>) {
+    state.clear_retry_status(session_id, message_id);
     if state.active_session() == Some(session_id)
         && state.retry_notice.as_ref().is_none_or(|(retry_id, _, _)| {
             message_id.is_none()
@@ -654,6 +692,7 @@ fn clear_retry_notice(state: &mut AppState, session_id: &str, message_id: Option
 /// carries every session on the server, and a session opened later reads its
 /// page.
 fn step_started(state: &mut AppState, event: &Event, data: &StepStarted) -> Vec<Effect> {
+    state.record_progress(&data.session_id, event.created);
     if !in_transcript_scope(state, &data.session_id) {
         return Vec::new();
     }
@@ -851,6 +890,25 @@ struct SessionStatusBody {
 impl SessionStatusBody {
     fn running(&self) -> bool {
         matches!(self.kind.as_str(), "busy" | "retry")
+    }
+
+    fn retry_status(&self, now: f64) -> Option<RetryStatus> {
+        if self.kind != "retry" {
+            return None;
+        }
+        let next_at = self
+            .wait
+            .map(|wait| {
+                let end = now + wait;
+                self.next.map_or(end, |next| next.min(end))
+            })
+            .or(self.next);
+        Some(RetryStatus {
+            attempt: self.attempt,
+            of: self.of,
+            next_at,
+            message_id: self.message_id.clone(),
+        })
     }
 
     fn retry(&self, now: f64) -> Option<(Notice, RetryClock)> {

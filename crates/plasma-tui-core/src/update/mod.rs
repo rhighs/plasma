@@ -318,6 +318,7 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
     state.requests.invalidate_reads();
     state.retry_notice = None;
     state.retry_feedback = None;
+    state.retry_statuses.clear();
     let mut effects = session::refetch_active(state);
     effects.push(Effect::FetchModelSelection);
     effects.extend(session::refetch_held_queues(state));

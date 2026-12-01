@@ -12,13 +12,16 @@ use crate::theme::{TextRole, Theme};
 use crate::transcript::{elapsed_between, finished, pending_tool_label};
 use plasma_protocol::{TaskInfo, TaskStatus, TokenUsage};
 use plasma_tui_core::footer::{count, input_tokens};
-use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
+use plasma_tui_core::{AppState, AssistantPart, MessageKind, RetryStatus, ToolStatus};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 const MARGIN: u16 = 2;
+
+/// Milliseconds without progress before a running agent is shown as stalled.
+pub const STALL_THRESHOLD_MS: f64 = 120_000.0;
 
 /// Whether a row in the anchored session panel represents a subagent session
 /// or a background shell command anchored to the session.
@@ -44,6 +47,10 @@ pub struct AgentRow {
     pub output: Option<u64>,
     /// A running agent's newest visible activity, such as the tool it calls.
     pub activity: Option<String>,
+    /// Retry details when the session is backing off for a provider retry.
+    pub retry: Option<RetryStatus>,
+    /// Newest meaningful progress timestamp (epoch ms) observed for this session.
+    pub last_progress: Option<f64>,
     /// The child session the agent runs in; `None` for background shell commands.
     pub session_id: Option<String>,
     pub task_id: Option<String>,
@@ -230,6 +237,16 @@ pub fn panel(state: &AppState) -> AgentPanel {
                     .is_running(root)
                     .then(|| activity(state, root))
                     .flatten(),
+                retry: state
+                    .sessions
+                    .is_running(root)
+                    .then(|| state.retry_status(root).cloned())
+                    .flatten(),
+                last_progress: state
+                    .sessions
+                    .is_running(root)
+                    .then(|| state.last_progress(root))
+                    .flatten(),
                 session_id: Some(root.to_string()),
                 task_id: None,
                 log: None,
@@ -328,6 +345,14 @@ fn collect(
                 .as_deref()
                 .filter(|_| live(task.status))
                 .and_then(|session_id| activity(state, session_id)),
+            retry: session_id
+                .as_deref()
+                .filter(|_| task.status == TaskStatus::Running)
+                .and_then(|session_id| state.retry_status(session_id).cloned()),
+            last_progress: session_id
+                .as_deref()
+                .filter(|_| task.status == TaskStatus::Running)
+                .and_then(|session_id| state.last_progress(session_id)),
             session_id: session_id.clone(),
             task_id: Some(task.id.clone()),
             log: task.log.clone(),
@@ -540,8 +565,18 @@ fn row(
     };
     let running = live(agent.status);
     let is_shell = agent.kind == RowKind::Shell;
+    let retrying = !is_shell && agent.status == TaskStatus::Running && agent.retry.is_some();
+    let stalled_ms = (!is_shell && !retrying && agent.status == TaskStatus::Running)
+        .then(|| {
+            let since = agent.last_progress.or(agent.started)?;
+            let quiet = elapsed_between(Some(since), Some(now))?;
+            (quiet >= STALL_THRESHOLD_MS).then_some(quiet)
+        })
+        .flatten();
     let (mark, role) = match agent.status {
         TaskStatus::Running if is_shell => (theme.shell_activity(now), TextRole::CommandPrompt),
+        TaskStatus::Running if retrying => (theme.spinner(now), TextRole::Waiting),
+        TaskStatus::Running if stalled_ms.is_some() => (theme.bullet(), TextRole::Warning),
         TaskStatus::Running if agent.resumed => (theme.spinner(now), TextRole::ResumedRunning),
         TaskStatus::Running => (theme.spinner(now), TextRole::Running),
         TaskStatus::Waiting => (theme.bullet(), TextRole::Waiting),
@@ -599,13 +634,15 @@ fn row(
         }
     } else {
         let name = one_line(&agent.name).replace('\t', " ");
-        if agent.status == TaskStatus::Running {
+        if agent.status == TaskStatus::Running && !retrying && stalled_ms.is_none() {
             spans.extend(shimmer(&name, now, theme));
         } else {
             spans.push(Span::styled(
                 name,
                 if agent.current {
                     theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
+                } else if stalled_ms.is_some() {
+                    theme.style(TextRole::Warning).add_modifier(Modifier::BOLD)
                 } else if running {
                     theme.style(TextRole::Primary).add_modifier(Modifier::BOLD)
                 } else {
@@ -651,6 +688,19 @@ fn row(
         spans.push(Span::styled(
             format!("{separator}stopped"),
             theme.style(TextRole::Faint),
+        ));
+    } else if let Some(retry) = &agent.retry
+        && retrying
+    {
+        spans.push(Span::styled(
+            format!("{separator}{}", retry_label(retry)),
+            theme.style(TextRole::Waiting),
+        ));
+    } else if let Some(quiet_ms) = stalled_ms {
+        let quiet = duration(quiet_ms.min(3_599_940_000.0));
+        spans.push(Span::styled(
+            format!("{separator}stalled {quiet}"),
+            theme.style(TextRole::Warning),
         ));
     } else if let Some(activity) = &agent.activity {
         let label = one_line(&pending_tool_label(activity, theme)).replace('\t', " ");
@@ -713,6 +763,14 @@ fn row(
     line.spans.push(Span::raw(" ".repeat(padding)));
     line.spans.extend(stats_spans);
     clip_line(line, width, theme)
+}
+
+fn retry_label(retry: &RetryStatus) -> String {
+    match (retry.attempt, retry.of) {
+        (Some(attempt), Some(of)) => format!("retrying {attempt}/{of}"),
+        (Some(attempt), None) => format!("retrying #{attempt}"),
+        (None, _) => "retrying".to_string(),
+    }
 }
 
 pub fn spinner(now: f64, theme: Theme) -> &'static str {

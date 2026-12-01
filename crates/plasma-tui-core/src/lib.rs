@@ -34,8 +34,9 @@ pub mod update;
 
 pub use app::{
     AppState, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches, FormInput, Loaded,
-    LocationState, Notice, QueuedItem, Requests, RetryClock, StopAsk, field_choices, field_hidden,
-    field_label, field_options, is_posted, is_question, is_stale, typable, visible_fields,
+    LocationState, Notice, QueuedItem, Requests, RetryClock, RetryStatus, StopAsk, field_choices,
+    field_hidden, field_label, field_options, is_posted, is_question, is_stale, typable,
+    visible_fields,
 };
 pub use commands::{COMMANDS, CommandSpec, Group, Scope};
 pub use composer::{

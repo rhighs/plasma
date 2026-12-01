@@ -277,12 +277,22 @@ pub struct Trail {
 
 impl Trail {
     /// Record `current` before opening `child`. Opening the shown session again
-    /// adds nothing.
+    /// adds nothing; navigating to a session already in the trail unwinds back
+    /// to that entry instead of accumulating duplicates.
     pub fn enter(&mut self, current: Option<&str>, child: &str) {
-        if let Some(current) = current
-            && current != child
-        {
-            self.parents.push(current.to_string());
+        if current == Some(child) {
+            return;
+        }
+        if let Some(pos) = self.parents.iter().position(|id| id == child) {
+            self.parents.truncate(pos);
+            return;
+        }
+        if let Some(current) = current {
+            if let Some(pos) = self.parents.iter().position(|id| id == current) {
+                self.parents.truncate(pos + 1);
+            } else {
+                self.parents.push(current.to_string());
+            }
         }
     }
 
@@ -3352,5 +3362,40 @@ mod runtime_tests {
         view.focus_agent(&panel, None);
         assert_eq!(view.agent_index(&panel), None);
         Ok(())
+    }
+
+    #[test]
+    fn trail_enter_deduplicates_and_unwinds_existing_sessions() {
+        let mut trail = Trail::default();
+
+        // Opening the currently shown session adds nothing.
+        trail.enter(Some("ses_a"), "ses_a");
+        assert!(trail.is_empty());
+
+        // Drilling down builds a clean breadcrumb chain: A -> B -> C.
+        trail.enter(Some("ses_a"), "ses_b");
+        assert_eq!(trail.parents(), ["ses_a"]);
+        trail.enter(Some("ses_b"), "ses_c");
+        assert_eq!(trail.parents(), ["ses_a", "ses_b"]);
+
+        // Navigating back to an earlier session unwinds instead of appending duplicates.
+        trail.enter(Some("ses_c"), "ses_b");
+        assert_eq!(trail.parents(), ["ses_a"]);
+
+        // Navigating forward to a new session from B keeps A > B > D.
+        trail.enter(Some("ses_b"), "ses_d");
+        assert_eq!(trail.parents(), ["ses_a", "ses_b"]);
+
+        // Jumping all the way back to root A clears the trail cleanly.
+        trail.enter(Some("ses_d"), "ses_a");
+        assert!(trail.is_empty());
+
+        // Repeated hops between A and B never grow the trail past 1 parent.
+        for _ in 0..4 {
+            trail.enter(Some("ses_a"), "ses_b");
+            assert_eq!(trail.parents(), ["ses_a"]);
+            trail.enter(Some("ses_b"), "ses_a");
+            assert!(trail.is_empty());
+        }
     }
 }

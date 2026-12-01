@@ -1287,3 +1287,288 @@ fn an_idle_main_session_shows_no_activity() {
         .find(|row| row.session_id.as_deref() == Some("ses_1"));
     assert_eq!(main.map(|row| row.activity.clone()), Some(None));
 }
+
+#[test]
+fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
+    use plasma_tui::theme::TextRole;
+
+    let mut state = fixture::ready();
+    let now = 262_000.0;
+    update(&mut state, Msg::Tick { now });
+
+    let mut active_task = fixture::task(
+        "tsk_active",
+        "ses_1",
+        "ses_active",
+        "active worker",
+        TaskStatus::Running,
+        10_000.0,
+        10_000.0,
+    );
+    active_task.slug = Some("active".into());
+
+    let mut retry_task = fixture::task(
+        "tsk_retry",
+        "ses_1",
+        "ses_retry",
+        "retrying worker",
+        TaskStatus::Running,
+        10_000.0,
+        10_000.0,
+    );
+    retry_task.slug = Some("retrier".into());
+
+    let mut retry_unbounded = fixture::task(
+        "tsk_retry_open",
+        "ses_1",
+        "ses_retry_open",
+        "open retry",
+        TaskStatus::Running,
+        10_000.0,
+        10_000.0,
+    );
+    retry_unbounded.slug = Some("openretry".into());
+
+    let mut stalled_task = fixture::task(
+        "tsk_stalled",
+        "ses_1",
+        "ses_stalled",
+        "hung worker",
+        TaskStatus::Running,
+        10_000.0,
+        10_000.0,
+    );
+    stalled_task.slug = Some("hung".into());
+
+    let mut bg_shell = fixture::task(
+        "tsk_shell",
+        "ses_1",
+        "",
+        "cargo test --workspace",
+        TaskStatus::Running,
+        10_000.0,
+        10_000.0,
+    );
+    bg_shell.session_id = None;
+    bg_shell.kind = Some("shell".into());
+
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![
+                active_task,
+                retry_task,
+                retry_unbounded,
+                stalled_task,
+                bg_shell,
+            ],
+        },
+    );
+
+    // Recent activity on active_sub (5s ago).
+    update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
+            "evt_act_active",
+            "session.activity",
+            now - 5_000.0,
+            serde_json::json!({ "sessionID": "ses_active", "text": "reading tests" }),
+        ))),
+    );
+    // Stale activity on retry_sub & stalled_sub, overridden by retry / stalled labels.
+    update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
+            "evt_act_retry",
+            "session.activity",
+            10_000.0,
+            serde_json::json!({ "sessionID": "ses_retry", "text": "stale retry text" }),
+        ))),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
+            "evt_act_stalled",
+            "session.activity",
+            10_000.0,
+            serde_json::json!({ "sessionID": "ses_stalled", "text": "stale hung text" }),
+        ))),
+    );
+    // Retry statuses on ses_retry (2/8) and ses_retry_open (#3).
+    update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
+            "evt_retry_status",
+            "session.status",
+            now - 2_000.0,
+            serde_json::json!({
+                "sessionID": "ses_retry",
+                "status": { "type": "retry", "attempt": 2, "of": 8, "wait": 5_000.0 }
+            }),
+        ))),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
+            "evt_retry_open_status",
+            "session.status",
+            now - 2_000.0,
+            serde_json::json!({
+                "sessionID": "ses_retry_open",
+                "status": { "type": "retry", "attempt": 3 }
+            }),
+        ))),
+    );
+
+    let panel = agents::panel(&state);
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            let lines = agents::panel_lines(&panel, None, None, now, 120, theme);
+            let find = |needle: &str| {
+                lines
+                    .iter()
+                    .find(|line| line.to_string().contains(needle))
+                    .cloned()
+            };
+
+            // 1. Active subagent keeps running spinner + activity text.
+            let active_line = find("active worker");
+            let Some(active_line) = active_line else {
+                panic!("missing active row for {color:?}/{glyph:?}");
+            };
+            let active_text = active_line.to_string();
+            assert!(active_text.contains("reading tests"), "{active_text:?}");
+            assert!(!active_text.contains("stalled"), "{active_text:?}");
+            assert!(!active_text.contains("retrying"), "{active_text:?}");
+            assert!(
+                active_line
+                    .spans
+                    .iter()
+                    .any(|s| s.content == format!("{} ", theme.spinner(now))
+                        && s.style == theme.style(TextRole::Running)),
+                "active spinner role mismatch ({color:?}/{glyph:?}): {:?}",
+                active_line.spans
+            );
+
+            // 2. Retrying subagent (2/8) shows Waiting role, hides stale activity, does not shimmer.
+            let retry_line = find("retrying worker");
+            let Some(retry_line) = retry_line else {
+                panic!("missing retry row for {color:?}/{glyph:?}");
+            };
+            let retry_text = retry_line.to_string();
+            assert!(retry_text.contains("retrying 2/8"), "{retry_text:?}");
+            assert!(!retry_text.contains("stale retry text"), "{retry_text:?}");
+            assert!(
+                retry_line
+                    .spans
+                    .iter()
+                    .any(|s| s.content.contains("retrying 2/8")
+                        && s.style == theme.style(TextRole::Waiting)),
+                "retry label must use Waiting role ({color:?}/{glyph:?}): {:?}",
+                retry_line.spans
+            );
+            assert!(
+                retry_line.spans.iter().any(|s| s.content == "retrier"
+                    && s.style
+                        == theme
+                            .style(TextRole::Primary)
+                            .add_modifier(ratatui::style::Modifier::BOLD)),
+                "retrying name must not shimmer ({color:?}/{glyph:?}): {:?}",
+                retry_line.spans
+            );
+
+            // 2b. Retrying subagent without `of` shows `retrying #3`.
+            let retry_open_line = find("open retry");
+            let Some(retry_open_line) = retry_open_line else {
+                panic!("missing open retry row for {color:?}/{glyph:?}");
+            };
+            assert!(
+                retry_open_line.to_string().contains("retrying #3"),
+                "{}",
+                retry_open_line
+            );
+
+            // 3. Stalled subagent (252s = 4m12s) shows Warning role + static bullet, hides stale activity.
+            let stalled_line = find("hung worker");
+            let Some(stalled_line) = stalled_line else {
+                panic!("missing stalled row for {color:?}/{glyph:?}");
+            };
+            let stalled_text = stalled_line.to_string();
+            assert!(stalled_text.contains("stalled 4m12s"), "{stalled_text:?}");
+            assert!(
+                !stalled_text.contains("stale hung text"),
+                "{stalled_text:?}"
+            );
+            assert!(
+                stalled_line
+                    .spans
+                    .iter()
+                    .any(|s| s.content == format!("{} ", theme.bullet())
+                        && s.style == theme.style(TextRole::Warning)),
+                "stalled mark must be Warning bullet ({color:?}/{glyph:?}): {:?}",
+                stalled_line.spans
+            );
+            assert!(
+                stalled_line
+                    .spans
+                    .iter()
+                    .any(|s| s.content.contains("stalled 4m12s")
+                        && s.style == theme.style(TextRole::Warning)),
+                "stalled label must use Warning role ({color:?}/{glyph:?}): {:?}",
+                stalled_line.spans
+            );
+
+            // 4. Long-running background shell is never flagged as stalled.
+            let shell_line = find("cargo test --workspace");
+            let Some(shell_line) = shell_line else {
+                panic!("missing shell row for {color:?}/{glyph:?}");
+            };
+            assert!(
+                !shell_line.to_string().contains("stalled"),
+                "shell row must not be marked stalled: {}",
+                shell_line
+            );
+        }
+    }
+
+    // Progress on the stalled subagent immediately clears the stalled warning.
+    update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
+            "evt_stalled_recovers",
+            "session.text.delta",
+            now - 1_000.0,
+            serde_json::json!({
+                "sessionID": "ses_stalled",
+                "assistantMessageID": "msg_1",
+                "ordinal": 0,
+                "delta": "back"
+            }),
+        ))),
+    );
+    let recovered = agents::panel(&state);
+    let lines = agents::panel_lines(
+        &recovered,
+        None,
+        None,
+        now,
+        120,
+        Theme::new(ColorTier::Mono, GlyphTier::Ascii),
+    );
+    let recovered_line = lines
+        .iter()
+        .find(|line| line.to_string().contains("hung worker"))
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    assert!(
+        !recovered_line.contains("stalled"),
+        "progress should clear stalled state: {recovered_line:?}"
+    );
+}
