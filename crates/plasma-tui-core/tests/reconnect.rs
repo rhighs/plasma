@@ -633,7 +633,7 @@ fn shutdown_freezes_timers_and_stream_reset_refetches() -> Test {
             Effect::FetchMessages {
                 generation: 2,
                 session_id: "ses_1".to_string(),
-                limit: 200,
+                limit: 100_000,
                 cursor: None
             },
             Effect::FetchForms {

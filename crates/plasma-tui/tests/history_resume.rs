@@ -2,7 +2,7 @@ use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{
     AssistantPart, Client, FinishReason, MessageListQuery, PromptRequest, SessionCreateRequest,
-    SessionMessage, ToolContent, ToolState,
+    SessionMessage,
 };
 use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use plasma_tui::theme::Theme;
@@ -322,8 +322,8 @@ async fn check_resumed_history(client: &Client, session: &str) -> R {
         let msg = wiring::execute(client, None, effect).await;
         let _ = update(&mut state, msg);
     }
-    let mut previous_count = state.transcript.messages(&session).len();
-    assert_eq!(previous_count, plasma_tui_core::transcript::MESSAGE_WINDOW);
+    let previous_count = state.transcript.messages(&session).len();
+    assert_eq!(previous_count, TURNS * 3, "the whole session opens at once");
     let tasks = wiring::execute(
         client,
         None,
@@ -336,50 +336,13 @@ async fn check_resumed_history(client: &Client, session: &str) -> R {
     let _ = update(&mut state, tasks);
     let mut renderer = Renderer::new(Theme::default());
     renderer.set_expand_all(true);
-    let mut pages = 0;
-    loop {
-        let effects = update(&mut state, Msg::LoadOlder);
-        if effects.is_empty() {
-            break;
-        }
-        assert_eq!(effects.len(), 1);
-        assert!(matches!(
-            &effects[0],
-            Effect::FetchMessages {
-                cursor: Some(_),
-                ..
-            }
-        ));
-        let completed = wiring::execute(client, None, effects[0].clone()).await;
-        let messages = match &completed {
-            Msg::OlderMessagesLoaded { messages, .. } => messages,
-            other => return Err(format!("unexpected page result: {other:?}").into()),
-        };
-        for message in messages {
-            if let SessionMessage::Assistant(message) = message {
-                for part in &message.content {
-                    if let AssistantPart::Tool { state, .. } = part {
-                        assert!(matches!(state, ToolState::Completed { content, .. }
-                            if content.iter().any(|part| matches!(part,
-                                ToolContent::Text { text } if text.contains("history-output-")))));
-                    }
-                }
-            }
-        }
-        let _ = update(&mut state, completed);
-        let messages = state.transcript.messages(&session);
-        assert!(
-            messages.len() > previous_count,
-            "page did not grow retained history"
-        );
-        let ids: BTreeSet<_> = messages.iter().map(|message| &message.id).collect();
-        assert_eq!(ids.len(), messages.len(), "duplicate history message");
-        previous_count = messages.len();
-        pages += 1;
-        assert!(pages < 20, "paging did not reach the beginning");
-    }
-    assert!(pages > 1);
-    assert_eq!(previous_count, TURNS * 3);
+    assert!(
+        update(&mut state, Msg::LoadOlder).is_empty(),
+        "nothing older is left to page in"
+    );
+    let messages = state.transcript.messages(&session);
+    let ids: BTreeSet<_> = messages.iter().map(|message| &message.id).collect();
+    assert_eq!(ids.len(), messages.len(), "duplicate history message");
     let blocks = state.blocks();
     let agents = subagents(&state.tasks, state.active_session());
     let items = sequence(&blocks, &agents);
@@ -427,7 +390,7 @@ async fn check_resumed_history(client: &Client, session: &str) -> R {
         }
     }
     println!(
-        "fresh client: {previous_count} messages, {pages} older pages; every prompt, final reply and tool output rendered once in fullscreen/inline at widths 100/47"
+        "fresh client: {previous_count} messages; every prompt, final reply and tool output rendered once in fullscreen/inline at widths 100/47"
     );
     Ok(())
 }

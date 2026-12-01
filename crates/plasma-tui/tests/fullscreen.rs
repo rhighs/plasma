@@ -102,8 +102,8 @@ fn a_scrolled_view_stays_put_when_the_window_would_trim_above_it() -> Test {
     update(&mut state, Msg::FollowTranscript);
     assert_eq!(
         state.transcript.len("ses_1"),
-        plasma_tui_core::MESSAGE_WINDOW,
-        "following again resumes trimming"
+        402,
+        "following again never trims"
     );
     let latest = view(&mut renderer, &mut state);
     assert!(latest.iter().any(|row| row.contains("answer 200")));

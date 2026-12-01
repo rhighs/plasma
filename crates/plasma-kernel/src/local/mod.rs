@@ -33,7 +33,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 const ATTACHMENT_CAP: u64 = 256 * 1024;
-const MAX_PAGE: usize = 1000;
+const MAX_PAGE: usize = 100_000;
 
 #[derive(Debug, Clone)]
 pub struct Opts {

@@ -15,7 +15,7 @@ fn loaded() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Error>> {
         &mut state,
         Msg::MessagesLoaded {
             session_id: "s1".into(),
-            messages: (3..=plasma_tui_core::MESSAGE_WINDOW * 2 + 2)
+            messages: (3..=402)
                 .map(|i| user_message(&format!("m{i}"), "text", i as f64))
                 .collect::<Result<Vec<_>, _>>()?,
             cursor: Some("m3".into()),
@@ -53,16 +53,13 @@ fn paging_is_single_flight_and_holds_the_loaded_range_until_follow()
         .map(|m| m.id.as_str())
         .collect();
     assert_eq!(&ids[..4], ["m1", "m2", "m3", "m4"]);
-    assert_eq!(ids.len(), plasma_tui_core::MESSAGE_WINDOW * 2 + 2);
+    assert_eq!(ids.len(), 402);
     assert!(state.history_prepended);
     assert!(
         matches!(&update(&mut state, Msg::LoadOlder)[..], [Effect::FetchMessages { cursor: Some(cursor), .. }] if cursor == "m1")
     );
     update(&mut state, Msg::FollowTranscript);
-    assert_eq!(
-        state.transcript.messages("s1").len(),
-        plasma_tui_core::MESSAGE_WINDOW
-    );
+    assert_eq!(state.transcript.messages("s1").len(), 402);
     assert!(state.history_holds.is_empty());
     assert!(state.older_fetches.is_empty());
     Ok(())

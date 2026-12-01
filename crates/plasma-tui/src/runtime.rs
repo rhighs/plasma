@@ -27,7 +27,6 @@ pub use crate::screen::{
 };
 use crate::screen::{
     composer_contents_focused, dialog_chrome, dialog_height, fullscreen_tail_with_banner,
-    transcript_head,
 };
 use crate::terminal::{self, TerminalSession};
 use crate::theme::{ColorTier, TextRole, Theme};
@@ -188,15 +187,12 @@ enum Input {
 /// The page a switch or a re-emit writes to scrollback.
 #[derive(Debug, Clone, Default)]
 pub struct HistoryEmission {
-    pub omitted: Option<Line<'static>>,
     pub rows: Vec<Line<'static>>,
     pub ids: Vec<BlockId>,
-    omitted_ids: Vec<BlockId>,
 }
 
 /// Render every retained block for the active session. `ctrl+l` uses this so a
-/// deliberate re-emit keeps the whole retained window at the new width; unlike
-/// a switch it writes no omission line.
+/// deliberate re-emit keeps the whole retained window at the new width.
 pub fn reemit(
     renderer: &mut Renderer,
     state: &AppState,
@@ -218,8 +214,7 @@ pub fn reemit(
     Some(output)
 }
 
-/// Render the recent page for one session: the last 50 messages plus the last
-/// turn, an omission line when older history exists, and one blank row between
+/// Render every completed block for one session, with one blank row between
 /// blocks. `None` when there is no session.
 pub fn emission(
     renderer: &mut Renderer,
@@ -227,44 +222,8 @@ pub fn emission(
     now: f64,
     width: u16,
 ) -> Option<HistoryEmission> {
-    let emission = state.emission()?;
-    let mut output = HistoryEmission {
-        omitted: emission
-            .omitted_line()
-            .map(|line| transcript::omitted_line(line, width, renderer.theme())),
-        ..HistoryEmission::default()
-    };
-    // The page is a suffix of the session's blocks; subagents keep their place
-    // inside it, and one spawned before the page stays outside it.
-    let blocks = state.blocks();
-    let subagents = transcript::subagents(&state.tasks, state.active_session());
-    let start = emission
-        .blocks
-        .first()
-        .and_then(|first| blocks.iter().position(|block| block.id == first.id))
-        .unwrap_or(blocks.len());
-    let older: std::collections::HashSet<_> =
-        blocks[..start].iter().map(|block| &block.id).collect();
-    // Keep a live item and everything after it editable in the viewport.
-    for item in transcript::sequence(&blocks, &subagents)
-        .into_iter()
-        .take_while(|item| item.complete())
-    {
-        let omitted = match item {
-            transcript::Item::Subagent(child) => {
-                transcript::anchor(&blocks, child).is_some_and(|anchor| anchor < start)
-            }
-            _ => older.contains(item.id()),
-        };
-        if omitted {
-            output.omitted_ids.push(item.id().clone());
-            continue;
-        }
-        output.ids.push(item.id().clone());
-        output.rows.extend(renderer.render_item(item, now, width));
-        output.rows.push(Line::default());
-    }
-    Some(output)
+    state.emission()?;
+    reemit(renderer, state, now, width)
 }
 
 /// The sessions a child was opened from, innermost last, for breadcrumbs.
@@ -2269,30 +2228,23 @@ impl Runtime {
         };
         if let Some(page) = page {
             self.reemit_all = false;
-            let mut rest = Vec::new();
-            if let Some(omitted) = page.omitted {
-                rest.push(omitted);
-                rest.push(Line::default());
-            }
-            rest.extend(page.rows);
-            if !rest.is_empty() {
+            if !page.rows.is_empty() {
                 if !self.banner_committed && !self.state.home_visible() {
                     let banner = self.welcome_banner(width, above.max(1));
-                    let mut after = Vec::with_capacity(rest.len() + 1);
+                    let mut after = Vec::with_capacity(page.rows.len() + 1);
                     if !banner.is_empty() {
                         after.push(Line::default());
                     }
-                    after.extend(rest);
+                    after.extend(page.rows);
                     self.terminal.insert_with_banner(&banner, &after, size)?;
                     self.banner_committed = !banner.is_empty();
                 } else {
                     self.terminal.clear_top()?;
-                    self.terminal.insert(&rest)?;
+                    self.terminal.insert(&page.rows)?;
                 }
                 self.note_output(true, self.focused);
             }
             self.renderer.mark_committed(&page.ids);
-            self.renderer.mark_committed(&page.omitted_ids);
             self.emitted = active;
         }
 
@@ -2341,8 +2293,8 @@ impl Runtime {
                 && self.terminal.inserted() == 0
                 && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
             {
-                self.terminal.insert_with_banner(&welcome, &[], size)?;
-                self.banner_committed = true;
+                self.terminal
+                    .paint_top(&welcome, size, self.theme.background())?;
                 painted_top = true;
             } else if tail_lines.is_empty() && !welcome.is_empty() {
                 tail_lines = welcome;
@@ -2804,19 +2756,18 @@ fn refold_with_banner(
     now: f64,
     width: u16,
     height: usize,
-    theme: Theme,
+    _theme: Theme,
     banner_rows: usize,
     apply: impl FnOnce(&mut Renderer),
 ) {
-    let transcript_head_len = transcript_head(state, width, theme).len();
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let before = renderer.measure(&items, now, width);
     apply(renderer);
     let after = renderer.measure(&items, now, width);
-    let banner_gap = usize::from(banner_rows > 0 && (transcript_head_len > 0 || after > 0));
-    let head = banner_rows + banner_gap + transcript_head_len;
+    let banner_gap = usize::from(banner_rows > 0 && after > 0);
+    let head = banner_rows + banner_gap;
     let following = state.scroll.following();
     // A scrolled view already keeps its top row when the transcript grows.
     state.scroll.measure(head + after, height);

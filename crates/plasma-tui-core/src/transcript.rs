@@ -15,14 +15,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-/// Messages retained per session before trimming, when nothing holds them.
-pub const MESSAGE_WINDOW: usize = 200;
+/// Messages requested when opening a session; large enough that a session
+/// loads in full instead of truncating older messages.
+pub const MESSAGE_WINDOW: usize = 100_000;
 /// Messages requested per older-page read.
 pub const PAGE_SIZE: usize = 20;
-/// Messages emitted to scrollback on startup or a session switch.
-pub const RECENT_MESSAGES: usize = 50;
-/// The explicit line a reader sees when older messages were omitted.
-pub const OMITTED_LINE: &str = "earlier messages omitted";
 
 /// One ordered part of an assistant message.
 #[derive(Debug, Clone)]
@@ -754,16 +751,6 @@ pub struct Block {
 pub struct Emission {
     pub session_id: String,
     pub blocks: Vec<Block>,
-    /// Messages before the emitted range, or `1` when only a trimmed server
-    /// range is known.
-    pub omitted: usize,
-}
-
-impl Emission {
-    /// The line to draw before the emitted blocks, if older history exists.
-    pub fn omitted_line(&self) -> Option<&'static str> {
-        (self.omitted > 0).then_some(OMITTED_LINE)
-    }
 }
 
 #[derive(Debug, Default)]
@@ -783,7 +770,6 @@ impl SessionBlockCache {
 struct SessionTranscript {
     messages: Vec<TranscriptMessage>,
     holds: u32,
-    trimmed: bool,
     /// Whether a full message page has arrived for this session.
     loaded: bool,
     /// The server cursor for the next older page, when one is known.
@@ -985,13 +971,6 @@ impl Transcript {
         self.len(session_id) == 0
     }
 
-    /// Whether the retained range is known to omit older server messages.
-    pub fn truncated(&self, session_id: &str) -> bool {
-        self.sessions
-            .get(session_id)
-            .is_some_and(|session| session.trimmed)
-    }
-
     pub fn holds(&self, session_id: &str) -> u32 {
         self.sessions
             .get(session_id)
@@ -999,46 +978,42 @@ impl Transcript {
     }
 
     /// Hold the retained range, for example while the operator reads an older
-    /// page. Trimming is suspended until every hold is released.
+    /// page.
     pub(crate) fn hold(&mut self, session_id: &str) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
         session.holds = session.holds.saturating_add(1);
     }
 
-    /// Release one hold and trim if the range grew while it was held.
+    /// Release one hold.
     pub(crate) fn release(&mut self, session_id: &str) {
         if let Some(session) = self.sessions.get_mut(session_id) {
             session.holds = session.holds.saturating_sub(1);
         }
-        self.trim(session_id);
     }
 
     /// Insert a message, replacing one with the same ID.
     pub fn upsert(&mut self, session_id: &str, mut message: TranscriptMessage) {
         message.revision = self.bump();
+        let session = self.sessions.entry(session_id.to_string()).or_default();
+        match session
+            .messages
+            .iter()
+            .rposition(|existing| existing.id == message.id)
         {
-            let session = self.sessions.entry(session_id.to_string()).or_default();
-            match session
-                .messages
-                .iter()
-                .rposition(|existing| existing.id == message.id)
-            {
-                Some(index) => session.messages[index] = message,
-                None if session.pending(&message) => session.messages.push(message),
-                None => {
-                    let tail = session
-                        .messages
-                        .iter()
-                        .rev()
-                        .take_while(|existing| session.pending(existing))
-                        .count();
-                    let at = session.messages.len() - tail;
-                    session.messages.insert(at, message);
-                }
+            Some(index) => session.messages[index] = message,
+            None if session.pending(&message) => session.messages.push(message),
+            None => {
+                let tail = session
+                    .messages
+                    .iter()
+                    .rev()
+                    .take_while(|existing| session.pending(existing))
+                    .count();
+                let at = session.messages.len() - tail;
+                session.messages.insert(at, message);
             }
-            session.invalidate_cache();
         }
-        self.trim(session_id);
+        session.invalidate_cache();
     }
 
     /// Insert a prompt this client admitted. It is kept across page reloads
@@ -1233,11 +1208,9 @@ impl Transcript {
                 session.messages.insert(index, message);
             }
             session.cursor = cursor.map(ToString::to_string);
-            session.trimmed = session.cursor.is_some();
             session.loaded = true;
             session.invalidate_cache();
         }
-        self.trim(session_id);
     }
 
     /// Prepend one older page, keeping message order and client-only rows.
@@ -1264,10 +1237,8 @@ impl Transcript {
             merged.append(&mut session.messages);
             session.messages = merged;
             session.cursor = cursor.map(ToString::to_string);
-            session.trimmed = session.trimmed || session.cursor.is_some();
             session.invalidate_cache();
         }
-        self.trim(session_id);
     }
 
     /// The cursor for the next older page, if the server supplied one.
@@ -1489,7 +1460,6 @@ impl Transcript {
             };
             session.update_tail_cache(index);
         }
-        self.trim(session_id);
     }
 
     /// Apply an update only when the assistant message is already retained.
@@ -1687,60 +1657,22 @@ impl Transcript {
         .clone()
     }
 
-    /// The startup/session-switch page: the newest 50 messages plus the whole
-    /// current turn, with an omission count when older history exists.
+    /// The startup/session-switch page: every retained message.
     pub fn emit_recent(&self, session_id: &str, reasoning_visible: bool) -> Emission {
         let Some(session) = self.sessions.get(session_id) else {
             return Emission {
                 session_id: session_id.to_string(),
                 blocks: Vec::new(),
-                omitted: 0,
             };
-        };
-        let mut start = session.messages.len().saturating_sub(RECENT_MESSAGES);
-        if let Some(turn) = session
-            .messages
-            .iter()
-            .rposition(|message| matches!(message.kind, MessageKind::User { .. }))
-        {
-            start = start.min(turn);
-        }
-        let omitted = if start > 0 {
-            start
-        } else if session.trimmed {
-            1
-        } else {
-            0
         };
         Emission {
             session_id: session_id.to_string(),
-            blocks: session.messages[start..]
+            blocks: session
+                .messages
                 .iter()
                 .filter(|message| !session.hidden.contains(&message.id))
                 .flat_map(|message| message_blocks(message, reasoning_visible))
                 .collect(),
-            omitted,
-        }
-    }
-
-    fn trim(&mut self, session_id: &str) {
-        let window = self.window;
-        let Some(session) = self.sessions.get_mut(session_id) else {
-            return;
-        };
-        if session.holds > 0 || session.messages.len() <= window.saturating_mul(2) {
-            return;
-        }
-        let excess = session.messages.len().saturating_sub(window);
-        let excess = session
-            .messages
-            .iter()
-            .position(|message| session.hidden.contains(&message.id))
-            .map_or(excess, |index| excess.min(index));
-        if excess > 0 {
-            session.messages.drain(..excess);
-            session.trimmed = true;
-            session.invalidate_cache();
         }
     }
 }
@@ -2002,6 +1934,14 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     if tool.name == "image" {
         return image_detail(tool);
     }
+    if tool.name.starts_with("mcp__") {
+        return match &tool.input {
+            ToolInput::Ready(value) => json_summary(value),
+            ToolInput::Streaming(text) => {
+                Some(text.trim().to_string()).filter(|text| !text.is_empty())
+            }
+        };
+    }
     if matches!(tool.name.as_str(), "shell" | "bash") {
         return shell_detail(tool);
     }
@@ -2011,7 +1951,16 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
             .get(key)
             .and_then(serde_json::Value::as_str)
             .or_else(|| value.get("description").and_then(serde_json::Value::as_str))
-            .map(ToString::to_string),
+            .map(ToString::to_string)
+            .or_else(|| {
+                value.as_object().and_then(|fields| {
+                    fields
+                        .values()
+                        .find_map(serde_json::Value::as_str)
+                        .map(ToString::to_string)
+                })
+            })
+            .or_else(|| json_summary(value)),
         ToolInput::Streaming(text) => partial_string(text, key),
     }?;
     if tool.name == "patch" {
@@ -2021,6 +1970,16 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
         return Some(code_calls(&value));
     }
     Some(value)
+}
+
+/// An input object as one line of JSON; `None` when it carries nothing.
+fn json_summary(value: &serde_json::Value) -> Option<String> {
+    let empty = match value {
+        serde_json::Value::Null => true,
+        serde_json::Value::Object(fields) => fields.is_empty(),
+        _ => false,
+    };
+    (!empty).then(|| value.to_string())
 }
 
 fn wait_seconds(value: &serde_json::Value) -> Option<u64> {

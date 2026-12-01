@@ -7,7 +7,7 @@ use common::{
     submitted, user_message,
 };
 use plasma_protocol::SessionMessage;
-use plasma_tui_core::{BlockKind, Effect, MESSAGE_WINDOW, Msg, update};
+use plasma_tui_core::{BlockKind, Effect, Msg, update};
 
 fn start_assistant(state: &mut plasma_tui_core::AppState) -> Test {
     send_json(
@@ -490,41 +490,14 @@ fn adjacent_reads_collapse_and_text_breaks_the_run() -> Test {
 }
 
 #[test]
-fn window_trims_only_past_twice_the_window() -> Test {
-    let exact: Vec<SessionMessage> = (0..400)
+fn a_long_session_is_never_trimmed() -> Test {
+    let messages: Vec<SessionMessage> = (0..1_500)
         .map(|index| user_message(&format!("msg_{index}"), "hello", index as f64))
         .collect::<Result<_, _>>()?;
     let mut state = ready();
-    load_messages(&mut state, "ses_1", exact);
-    // Twice the window is still retained.
-    assert_eq!(state.transcript.len("ses_1"), 400);
-
-    let messages: Vec<SessionMessage> = (0..401)
-        .map(|index| user_message(&format!("msg_{index}"), "hello", index as f64))
-        .collect::<Result<_, _>>()?;
-    load_messages(&mut state, "ses_1", messages.clone());
-    assert_eq!(state.transcript.len("ses_1"), MESSAGE_WINDOW);
-    assert_eq!(
-        state.transcript.messages("ses_1")[0].id,
-        format!("msg_{}", 401 - MESSAGE_WINDOW)
-    );
-    assert!(state.transcript.truncated("ses_1"));
-
-    update(
-        &mut state,
-        Msg::HoldTranscript {
-            session_id: "ses_1".to_string(),
-        },
-    );
     load_messages(&mut state, "ses_1", messages);
-    assert_eq!(state.transcript.len("ses_1"), 401);
-    update(
-        &mut state,
-        Msg::ReleaseTranscript {
-            session_id: "ses_1".to_string(),
-        },
-    );
-    assert_eq!(state.transcript.len("ses_1"), MESSAGE_WINDOW);
+    assert_eq!(state.transcript.len("ses_1"), 1_500);
+    assert_eq!(state.transcript.messages("ses_1")[0].id, "msg_0");
     Ok(())
 }
 
@@ -622,7 +595,7 @@ fn rejection_preserves_text_and_offers_retry() -> Test {
 }
 
 #[test]
-fn emission_is_last_fifty_plus_the_whole_last_turn() -> Test {
+fn emission_is_the_whole_session() -> Test {
     let mut messages: Vec<SessionMessage> = (0..100)
         .map(|index| assistant_message(&format!("msg_a_{index}"), index as f64, "a"))
         .collect::<Result<_, _>>()?;
@@ -635,10 +608,7 @@ fn emission_is_last_fifty_plus_the_whole_last_turn() -> Test {
     let mut state = ready();
     load_messages(&mut state, "ses_1", messages);
     let emission = state.emission().ok_or("missing emission")?;
-    assert_eq!(emission.omitted, 100);
-    assert_eq!(emission.omitted_line(), Some(plasma_tui_core::OMITTED_LINE));
-    assert_eq!(emission.blocks.len(), 81);
-    assert!(matches!(&emission.blocks[0].kind, BlockKind::User { text } if text == "latest turn"));
+    assert_eq!(emission.blocks.len(), 181);
     Ok(())
 }
 

@@ -4363,3 +4363,58 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
     }
     Ok(())
 }
+
+fn render_parts(parts: Vec<plasma_protocol::AssistantPart>, open: &[&str]) -> String {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::user("msg_u", "go", 900.0),
+            fixture::assistant("msg_a", 1_000.0, 2_000.0, parts),
+        ],
+    );
+    let mut renderer = Renderer::new(theme());
+    for id in open {
+        renderer.toggle(transcript::Fold::Call((*id).to_string()));
+    }
+    let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
+    let mut lines = transcript::commit_lines(&plan);
+    lines.extend(transcript::tail_lines(&plan));
+    all_text(&lines)
+}
+
+#[test]
+fn mcp_calls_expand_to_input_and_result() {
+    let call = || {
+        fixture::tool_completed(
+            "m1",
+            "mcp__docs__search",
+            json!({ "query": "retry", "limit": 3 }),
+            "found 3 pages\nsecond line",
+            1_000.0,
+            1_100.0,
+        )
+    };
+    let closed = render_parts(vec![call()], &[]);
+    assert!(closed.contains("docs"), "{closed}");
+    assert!(closed.contains("search"), "{closed}");
+    assert!(!closed.contains("\"query\": \"retry\""), "{closed}");
+    let open = render_parts(vec![call()], &["m1"]);
+    assert!(open.contains("\"query\": \"retry\""), "{open}");
+    assert!(open.contains("\"limit\": 3"), "{open}");
+    assert!(open.contains("found 3 pages"), "{open}");
+    assert!(open.contains("second line"), "{open}");
+    let failed = render_parts(
+        vec![fixture::tool_with_facts(
+            "m2",
+            "mcp__docs__search",
+            json!({ "query": "x" }),
+            true,
+            "server down",
+            json!({}),
+        )],
+        &["m2"],
+    );
+    assert!(failed.contains("server down"), "{failed}");
+    assert!(failed.contains("\"query\": \"x\""), "{failed}");
+}

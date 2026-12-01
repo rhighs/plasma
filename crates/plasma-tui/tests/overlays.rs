@@ -553,19 +553,16 @@ fn a_switch_emits_the_recent_page_and_a_reemit_keeps_the_whole_window() -> Test 
     messages.extend((0..39).map(|i| reply(i, "new", 500.0)));
     fixture::load(&mut state, messages);
 
-    let page = emission(&mut Renderer::new(theme()), &state, 5_000.0, 80).ok_or("no page")?;
-    assert!(page.omitted.is_some());
-    let rendered = text(&page.rows);
-    assert!(rendered.contains("new reply 38"), "{rendered}");
-    assert!(rendered.contains("the last turn"), "{rendered}");
-    assert!(!rendered.contains("old reply 7"), "{rendered}");
-    assert_eq!(page.ids.len(), 50);
-
-    let page = plasma_tui::runtime::reemit(&mut Renderer::new(theme()), &state, 5_000.0, 80)
-        .ok_or("no page")?;
-    assert!(page.omitted.is_none());
-    assert_eq!(page.ids.len(), 60);
-    assert!(text(&page.rows).contains("old reply 0"));
+    for page in [
+        emission(&mut Renderer::new(theme()), &state, 5_000.0, 80).ok_or("no page")?,
+        plasma_tui::runtime::reemit(&mut Renderer::new(theme()), &state, 5_000.0, 80)
+            .ok_or("no page")?,
+    ] {
+        assert_eq!(page.ids.len(), 60);
+        let rendered = text(&page.rows);
+        assert!(rendered.contains("old reply 0"), "{rendered}");
+        assert!(rendered.contains("new reply 38"), "{rendered}");
+    }
     Ok(())
 }
 

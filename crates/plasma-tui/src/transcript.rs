@@ -1904,7 +1904,11 @@ fn call_line(
     }
     let detail_start = spans.len();
     let mut extra_cmd_lines: Vec<String> = Vec::new();
-    if let Some(detail) = &call.detail {
+    if let Some(detail) = call
+        .detail
+        .as_ref()
+        .filter(|_| !(call.name.starts_with("mcp__") && (pending || expanded)))
+    {
         spans.push(Span::raw(" "));
         if shell && !plasma_tui_core::transcript::is_shell_wait_detail(detail) {
             spans.push(Span::styled(
@@ -2202,6 +2206,23 @@ fn call_body(
             }
         }
         return lines;
+    }
+    if expanded
+        && call.name.starts_with("mcp__")
+        && let Some(detail) = &call.detail
+    {
+        let pretty = serde_json::from_str::<serde_json::Value>(detail)
+            .ok()
+            .and_then(|value| serde_json::to_string_pretty(&value).ok())
+            .unwrap_or_else(|| detail.clone());
+        lines.extend(indent(
+            wrap_text(
+                &sanitise(&pretty),
+                width.saturating_sub(INDENT),
+                theme.style(TextRole::Dim),
+            ),
+            INDENT,
+        ));
     }
     let launched =
         is_shell(&call.name) && call.facts.task_id.is_some() && call.facts.exit.is_none();

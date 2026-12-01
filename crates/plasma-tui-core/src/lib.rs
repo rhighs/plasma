@@ -65,8 +65,7 @@ pub use tasks::TaskState;
 pub use todo::{TodoItem, TodoStatus};
 pub use transcript::{
     Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, MESSAGE_WINDOW,
-    MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart, SkillLoadStatus,
-    TextPart, ToolCall, ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript,
-    TranscriptMessage,
+    MessageKind, PAGE_SIZE, ReasoningPart, SkillLoadStatus, TextPart, ToolCall, ToolInput,
+    ToolPart, ToolRunBlock, ToolStatus, Transcript, TranscriptMessage,
 };
 pub use update::update;

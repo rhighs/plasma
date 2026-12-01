@@ -2647,8 +2647,8 @@ async fn message_list_rejects_a_zero_limit_and_caps_a_huge_one() -> Test {
         ..Default::default()
     };
     let page = h.client.messages("big", &huge).await?;
-    assert_eq!(page.data.len(), 1000);
-    assert!(page.cursor.next.is_some());
+    assert_eq!(page.data.len(), 1005);
+    assert!(page.cursor.next.is_none());
     h.shutdown().await;
     Ok(())
 }

@@ -339,28 +339,25 @@ pub(crate) fn fullscreen_tail_with_banner(
     now: f64,
     width: u16,
     height: usize,
-    theme: Theme,
+    _theme: Theme,
     banner: Vec<Line<'static>>,
 ) -> (FullscreenTail, bool) {
     let banner_rows = banner.len();
     let mut head = banner;
-    let transcript_head = transcript_head(state, width, theme);
-    let transcript_head_empty = transcript_head.is_empty();
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let body_rows = renderer.measure(&items, now, width);
-    if !head.is_empty() && (!transcript_head_empty || body_rows > 0) {
+    if !head.is_empty() && body_rows > 0 {
         head.push(Line::default());
     }
-    head.extend(transcript_head);
     let total = head.len() + body_rows;
     if std::mem::take(&mut state.history_prepended) {
         state.scroll.measure_prepend(total, height);
     } else {
         state.scroll.measure(total, height);
     }
-    let (start, end) = if body_rows == 0 && transcript_head_empty {
+    let (start, end) = if body_rows == 0 {
         (0, total.min(height))
     } else {
         let end = total - state.scroll.offset();
@@ -383,20 +380,6 @@ pub(crate) fn fullscreen_tail_with_banner(
         },
         banner_visible,
     )
-}
-
-/// The omission line above a truncated fullscreen transcript.
-pub(crate) fn transcript_head(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
-    let truncated = state
-        .active_session()
-        .is_some_and(|session_id| state.transcript.truncated(session_id));
-    if !truncated {
-        return Vec::new();
-    }
-    vec![
-        transcript::omitted_line(plasma_tui_core::OMITTED_LINE, width, theme),
-        Line::default(),
-    ]
 }
 
 #[cfg(test)]
