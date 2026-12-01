@@ -29,6 +29,8 @@ struct Opts {
     cont: bool,
     session: Option<String>,
     json: bool,
+    mcp: bool,
+    ask: bool,
     max_chars: Option<usize>,
     schema: Option<String>,
     prompt: Vec<String>,
@@ -75,6 +77,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--json" => {
                 no_val(k, inline)?;
                 o.json = true;
+            }
+            "--mcp" => {
+                no_val(k, inline)?;
+                o.mcp = true;
             }
             "--max-chars" => {
                 let v = val(k, inline, &mut it)?;
@@ -466,6 +472,10 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
     }
     std::env::set_current_dir(&dir).map_err(|e| format!("cannot enter {}: {e}", dir.display()))?;
     let mut l = crate::load()?;
+    if o.ask && !o.mcp {
+        l.mcp.clear();
+        l.mcp_off.clear();
+    }
     // Headless runs have no TUI activity strip, so skip extra status calls.
     l.activity = false;
     crate::start(&l)
@@ -586,8 +596,8 @@ async fn drive(
 
 pub async fn exec(args: &[String]) -> Result<u8, String> {
     let o = parse(args)?;
-    if o.max_chars.is_some() || o.schema.is_some() {
-        return Err("--max-chars and --json-schema belong to plasma ask".into());
+    if o.max_chars.is_some() || o.schema.is_some() || o.mcp {
+        return Err("--max-chars, --json-schema and --mcp belong to plasma ask".into());
     }
     let text = prompt_text(&o.prompt)?;
     let runtime = runtime(&o)?;
@@ -622,8 +632,7 @@ async fn run_exec(runtime: &crate::Running, o: &Opts, text: String) -> Result<u8
     Ok(code)
 }
 
-pub const ASK_USAGE: &str =
-    "usage: plasma ask [--model <m>] [--max-chars <n>] [--json-schema <json|path>] <prompt>";
+pub const ASK_USAGE: &str = "usage: plasma ask [--model <m>] [--max-chars <n>] [--json-schema <json|path>] [--mcp] <prompt>";
 
 const CORRECTIONS: usize = 2;
 
@@ -633,6 +642,7 @@ pub async fn ask(args: &[String]) -> Result<u8, String> {
         return Err(format!("plasma ask takes a fresh prompt only\n{ASK_USAGE}"));
     }
     o.archived = true;
+    o.ask = true;
     let schema = o.schema.as_deref().map(load_schema).transpose()?;
     let text = ask_prompt(&prompt_text(&o.prompt)?, o.max_chars, schema.as_ref());
     let runtime = runtime(&o)?;
@@ -768,6 +778,7 @@ mod tests {
         assert!(check("{\"n\":\"x\"}", None, Some(&schema)).is_err());
         assert!(check("{\"n\":12345}", Some(5), Some(&schema)).is_err());
         assert!(parse(&a(&["--max-chars", "0", "hi"])).is_err());
+        assert!(parse(&a(&["--mcp", "hi"])).is_ok_and(|o| o.mcp));
     }
 
     #[test]
@@ -777,6 +788,7 @@ mod tests {
             "--yolo=true",
             "--ask=false",
             "--json=false",
+            "--mcp=true",
             "--archived=false",
             "--continue=false",
             "--private=false",

@@ -275,19 +275,10 @@ fn a_background_shell_is_waited_for_and_its_result_reaches_the_model() -> R {
 }
 
 #[test]
-fn tools_run_directly_and_legacy_config_keys_are_ignored() -> R {
+fn tools_run_directly_without_any_permission_prompt() -> R {
     let args = json!({ "command": "echo always-yolo" }).to_string();
     let fake = provider(vec![Step::Tool(args), Step::Text("ran ok")])?;
     let env = Env::new(&fake)?;
-    // Legacy `yolo`, `memory`, and `[[rule]]` keys in ~/.plasma/config.toml are ignored.
-    let global = env.root.join("home/.plasma/config.toml");
-    let cfg = std::fs::read_to_string(&global)?;
-    std::fs::write(
-        &global,
-        format!(
-            "yolo = false\nmemory = false\n{cfg}\n[[rule]]\ntool = \"shell\"\npattern = \"echo *\"\naction = \"deny\"\n"
-        ),
-    )?;
     let o = env.run(&["go"])?;
     assert_eq!(o.status.code(), Some(0), "{} {}", err(&o), out(&o));
     assert!(out(&o).contains("ran ok"), "{}", out(&o));

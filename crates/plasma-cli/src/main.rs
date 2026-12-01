@@ -84,13 +84,6 @@ struct FileCfg {
     effort: Option<Effort>,
     /// `false` turns off the model-written activity strip.
     activity: Option<bool>,
-    /// Legacy settings ignored; Plasma has no permission or native memory system.
-    #[serde(default, rename = "yolo")]
-    _yolo: serde::de::IgnoredAny,
-    #[serde(default, rename = "rule")]
-    _rule: serde::de::IgnoredAny,
-    #[serde(default, rename = "memory")]
-    _memory: serde::de::IgnoredAny,
     compaction: Option<CompactionCfg>,
     agents: Option<AgentsCfg>,
     web: Option<WebCfg>,
@@ -933,11 +926,21 @@ mod config_tests {
     use super::{Buffer, FileCfg};
 
     #[test]
-    fn reasoning_and_legacy_yolo_parse() -> Result<(), toml::de::Error> {
-        let cfg: FileCfg = toml::from_str("reasoning = \"high\"\nyolo = false")?;
+    fn reasoning_parses_and_legacy_keys_are_rejected() -> Result<(), toml::de::Error> {
+        let cfg: FileCfg = toml::from_str("reasoning = \"high\"")?;
         assert!(cfg.effort.is_some());
         assert!(toml::from_str::<FileCfg>("reasoning = \"Not Valid!\"").is_err());
         assert!(toml::from_str::<FileCfg>("reasoning = \"high\"\neffort = \"low\"").is_err());
+        for legacy in [
+            "yolo = true",
+            "memory = true",
+            "[[rule]]\ntool = \"shell\"\npattern = \"*\"\naction = \"deny\"",
+        ] {
+            assert!(
+                toml::from_str::<FileCfg>(legacy).is_err(),
+                "legacy key should be rejected: {legacy}"
+            );
+        }
         Ok(())
     }
 

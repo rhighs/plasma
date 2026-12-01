@@ -97,6 +97,7 @@ fn page(name: &str) -> Option<Page> {
                         "--json-schema <s>",
                         "JSON or file path of a schema the reply must match",
                     ),
+                    ("--mcp", "Connect MCP servers (off for ask by default)"),
                     HELP,
                 ],
             )],
