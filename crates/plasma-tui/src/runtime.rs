@@ -276,11 +276,12 @@ impl Trail {
 }
 
 /// The single atomic effect of `Action::Back`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum BackOutcome {
     DismissedPopup,
     LeftAgents,
     PopOverlay,
+    LeaveChild(String),
     Nothing,
 }
 
@@ -300,6 +301,9 @@ struct View {
     agent_focus_rev: u64,
     /// Stateful top row index of the agents panel window while navigating.
     agent_scroll: usize,
+    /// Timestamp of the last `Action::Interrupt` so a double-Esc while
+    /// interrupting a running child does not immediately leave the child.
+    last_interrupt: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -383,7 +387,9 @@ impl View {
         true
     }
 
-    /// Perform at most one atomic back step (never switches back to a parent session).
+    /// Perform at most one atomic back step: dismiss popup, leave agents panel,
+    /// pop top overlay, or (when idle and not right after an interrupt) return
+    /// from a child session to its parent.
     fn back(&mut self, state: &AppState) -> BackOutcome {
         if self.popup.take().is_some() {
             self.popup_dismissed = true;
@@ -397,6 +403,20 @@ impl View {
         self.clear_agent_focus();
         if !state.overlays.is_empty() {
             return BackOutcome::PopOverlay;
+        }
+        let cooled = self
+            .last_interrupt
+            .is_none_or(|at| at.elapsed() >= Duration::from_millis(400));
+        if cooled {
+            if let Some(parent) = self.trail.back() {
+                return BackOutcome::LeaveChild(parent);
+            }
+            if let Some(parent) = state
+                .active_session()
+                .and_then(|active| state.task_parent(active))
+            {
+                return BackOutcome::LeaveChild(parent.to_owned());
+            }
         }
         BackOutcome::Nothing
     }
@@ -416,7 +436,7 @@ impl View {
                 self.focused_agent_session(&agents::panel(state))
                     .map(str::to_owned)
             } else {
-                transcript::newest_child(state)
+                transcript::active_child(state)
             }),
             Action::OverlayAccept => {
                 let surface = state.overlays.top_surface()?;
@@ -1001,6 +1021,22 @@ impl Runtime {
                         });
                     }
                 }
+                Action::ClearDraft | Action::Interrupt => {
+                    let stop = self.shell_view.as_ref().and_then(|v| {
+                        let task = self.state.tasks.task(&v.task_id)?;
+                        crate::shell_view::stoppable(Some(task))
+                            .then(|| (v.task_id.clone(), format!("$ {}", task.title)))
+                    });
+                    if let Some((task_id, label)) = stop {
+                        self.send(Msg::AskStop {
+                            tasks: vec![task_id],
+                            label,
+                        });
+                    } else {
+                        self.shell_view = None;
+                        self.dirty = true;
+                    }
+                }
                 _ => {}
             }
             return;
@@ -1023,7 +1059,10 @@ impl Runtime {
             return;
         }
         match action {
-            Action::Interrupt => self.send(Msg::Interrupt),
+            Action::Interrupt => {
+                self.view.last_interrupt = Some(Instant::now());
+                self.send(Msg::Interrupt);
+            }
             Action::ClearDraft => {
                 if !self.state.composer.draft().is_empty()
                     || self.state.composer.mode() == plasma_tui_core::Mode::Shell
@@ -1176,6 +1215,11 @@ impl Runtime {
                 }
                 BackOutcome::PopOverlay => {
                     self.send(Msg::PopOverlay);
+                }
+                BackOutcome::LeaveChild(parent) => {
+                    self.switch_session(parent);
+                    self.view.clear_agent_focus();
+                    self.dirty = true;
                 }
                 BackOutcome::Nothing => {}
             },
@@ -1393,14 +1437,18 @@ impl Runtime {
             return;
         }
         if context.overlay {
-            if value == 'r'
-                && self.state.overlays.top() == Some(Overlay::Sessions)
-                && self
-                    .state
-                    .overlays
-                    .top_surface()
-                    .is_some_and(|surface| surface.filter().is_empty())
-            {
+            let empty_filter = self
+                .state
+                .overlays
+                .top_surface()
+                .is_some_and(|surface| surface.filter().is_empty());
+            let overlay_shortcut = empty_filter
+                && match self.state.overlays.top() {
+                    Some(Overlay::Sessions) => value == 'r',
+                    Some(Overlay::Agents) => matches!(value, 'x' | 'r'),
+                    _ => false,
+                };
+            if overlay_shortcut {
                 self.send(Msg::OverlayKey { key: value });
             } else {
                 self.filter_push(value);
@@ -1621,16 +1669,10 @@ impl Runtime {
         self.view
             .trail
             .enter(self.state.active_session(), &session_id);
-        self.switch_session(session_id.clone());
+        self.switch_session(session_id);
         self.view.popup = None;
         self.view.popup_dismissed = true;
-        let panel = agents::panel(&self.state);
-        let idx = panel
-            .agents
-            .iter()
-            .position(|agent| agent.session_id.as_deref() == Some(session_id.as_str()));
-        self.view
-            .focus_agent(&panel, idx, self.state.composer.revision());
+        self.view.clear_agent_focus();
     }
 
     fn switch_session(&mut self, session_id: String) {
@@ -1665,7 +1707,21 @@ impl Runtime {
             _ => BTreeSet::new(),
         };
         let had_invalid_payload = self.state.connection.invalid_known_payload();
+        let refresh_shell = matches!(
+            &msg,
+            Msg::TasksLoaded { .. }
+        ) || matches!(&msg, Msg::Event(e) if e.event_type == "task.updated");
         let effects = update_preserving_agent_selection(&mut self.state, msg);
+        if refresh_shell
+            && let Some(view) = self.shell_view.as_mut()
+        {
+            let log = self
+                .state
+                .tasks
+                .task(&view.task_id)
+                .and_then(|task| task.log.as_deref());
+            let _ = view.refresh(log);
+        }
         if !had_invalid_payload && self.state.connection.invalid_known_payload() {
             self.log
                 .event("event stream loss: reason=invalid_known_payload");
@@ -1855,7 +1911,7 @@ impl Runtime {
         if let Some(view) = self.shell_view.as_mut() {
             let task = self.state.tasks.task(&view.task_id);
             let log = task.and_then(|task| task.log.as_deref());
-            if view.refresh(log) {
+            if view.refresh_throttled(log, now) {
                 self.dirty = true;
             }
             shell_live = crate::shell_view::stoppable(task);
@@ -2060,7 +2116,7 @@ impl Runtime {
             let Some(view) = self.shell_view.as_mut() else {
                 return Ok(());
             };
-            let _ = view.refresh(task.as_ref().and_then(|t| t.log.as_deref()));
+            let _ = view.refresh_throttled(task.as_ref().and_then(|t| t.log.as_deref()), now);
             let show_latest = !view.scroll.following() && view_height >= 4;
             let body_h = view_height
                 .saturating_sub(2)
@@ -2076,6 +2132,20 @@ impl Runtime {
                         format!("stop {}? y/n", ask.label),
                         theme.style(TextRole::Waiting),
                     ),
+                ]),
+                width,
+                theme,
+            )
+        } else if let Some(notice) = self.state.displayed_notice() {
+            let role = if notice.error {
+                TextRole::FeedbackError
+            } else {
+                TextRole::Info
+            };
+            layout::clip_line(
+                Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(crate::sanitise::one_line(&notice.text), theme.style(role)),
                 ]),
                 width,
                 theme,
@@ -2556,7 +2626,10 @@ impl Runtime {
             .map(|session_id| self.session_label(session_id))
             .collect();
         parts.push(self.session_label(active));
-        let text = parts.join(&format!(" {} ", self.theme.arrow()));
+        let text = format!(
+            "{}   esc back",
+            parts.join(&format!(" {} ", self.theme.arrow()))
+        );
         Some(transcript::omitted_line(&text, width, self.theme))
     }
 
@@ -3518,7 +3591,7 @@ mod runtime_tests {
     }
 
     #[test]
-    fn escape_in_running_child_interrupts_and_back_never_switches_to_parent()
+    fn escape_in_running_child_interrupts_and_idle_escape_returns_to_parent()
     -> Result<(), Box<dyn std::error::Error>> {
         use plasma_tui_core::SessionStatus;
         use ratatui::crossterm::event::{KeyCode, KeyModifiers};
@@ -3546,8 +3619,8 @@ mod runtime_tests {
         );
         assert_eq!(state.active_session(), Some("child"));
 
-        // Even when the child becomes idle, Action::Back must never pop the
-        // trail or switch back to the parent session.
+        // Right after an interrupt, an immediate accidental double-Esc stays in child.
+        view.last_interrupt = Some(Instant::now());
         state.sessions.set_status("child", SessionStatus::Idle);
         assert_eq!(
             keys.dispatch(esc, &map, &view.key_context(&state)),
@@ -3555,7 +3628,14 @@ mod runtime_tests {
         );
         assert_eq!(view.back(&state), BackOutcome::Nothing);
         assert_eq!(view.trail.parents(), ["parent"]);
-        assert_eq!(state.active_session(), Some("child"));
+
+        // Once idle (no recent interrupt), Esc pops the trail back to the parent.
+        view.last_interrupt = None;
+        assert_eq!(
+            view.back(&state),
+            BackOutcome::LeaveChild("parent".into())
+        );
+        assert!(view.trail.is_empty());
         Ok(())
     }
 

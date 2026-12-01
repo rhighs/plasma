@@ -379,6 +379,12 @@ impl KeyState {
         if context.form {
             return form_key(key);
         }
+        // 3b. A pending stop confirmation owns the next key even over `/tasks`.
+        if context.stop_ask {
+            return Some(Action::StopAnswer(
+                key.code == KeyCode::Char('y') && plain(key),
+            ));
+        }
         // 4. An overlay owns navigation and filtering.
         if context.overlay {
             return overlay_key(key, context.sideways);

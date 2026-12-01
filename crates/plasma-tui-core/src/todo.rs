@@ -1,29 +1,8 @@
 //! Live session and team checklist state (`session.todo`).
 
 use crate::app::AppState;
-use serde::{Deserialize, Serialize};
+pub use plasma_protocol::{TodoItem, TodoStatus};
 use std::collections::HashSet;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TodoStatus {
-    #[default]
-    Pending,
-    InProgress,
-    Done,
-    Skipped,
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct TodoItem {
-    pub id: String,
-    pub title: String,
-    #[serde(default)]
-    pub status: TodoStatus,
-    #[serde(default)]
-    pub owner: Option<String>,
-}
 
 impl AppState {
     /// Checklist for the active session's agent tree (resolving child -> root).

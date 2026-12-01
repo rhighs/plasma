@@ -1042,10 +1042,25 @@ impl App {
         let sid = sid.to_owned();
         self.blocking(move |r| {
             let s = need(r, &sid)?;
-            Ok(view::session(
+            let mut row = view::session(
                 &s,
                 &view::totals(&r.aggregate_of(&sid, &view::USAGE_KINDS)?),
-            ))
+            );
+            let mut root = sid;
+            for _ in 0..64 {
+                let Some(parent) = r.session(&root)?.val.and_then(|sess| sess.parent_id) else {
+                    break;
+                };
+                if parent == root {
+                    break;
+                }
+                root = parent;
+            }
+            let todos = crate::todo::items(&r.aggregate_of(&root, &[crate::kind::TODO_UPDATED])?);
+            if !todos.is_empty() {
+                row["todos"] = json!(todos);
+            }
+            Ok(row)
         })
         .await
     }

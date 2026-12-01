@@ -148,6 +148,29 @@ pub struct Cursor {
     pub next: Option<String>,
 }
 
+/// Checklist item status shared across a session's agent tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatus {
+    #[default]
+    Pending,
+    InProgress,
+    Done,
+    Skipped,
+    Failed,
+}
+
+/// One checklist item on a session's shared todo list.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct TodoItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub status: TodoStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
 /// `Session.Info`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +197,9 @@ pub struct SessionInfo {
     /// The session's directory no longer exists.
     #[serde(default)]
     pub missing: bool,
+    /// Persisted checklist snapshot for the session's agent tree.
+    #[serde(default)]
+    pub todos: Vec<TodoItem>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

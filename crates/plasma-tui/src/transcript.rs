@@ -189,6 +189,22 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
     rows
 }
 
+/// An actively waiting or running child session that empty-prompt `Enter`
+/// may jump into (never hijacking into long-finished historical children).
+pub fn active_child(state: &AppState) -> Option<String> {
+    let blocks = subagents(&state.tasks, state.active_session());
+    blocks
+        .iter()
+        .rev()
+        .find(|block| block.task.status == TaskStatus::Waiting && block.task.session_id.is_some())
+        .or_else(|| {
+            blocks.iter().rev().find(|block| {
+                block.task.status == TaskStatus::Running && block.task.session_id.is_some()
+            })
+        })
+        .and_then(|block| block.task.session_id.clone())
+}
+
 /// The child session enter should open: a subagent waiting on a question,
 /// then the newest subagent block, then the newest child session.
 pub fn newest_child(state: &AppState) -> Option<String> {
@@ -1901,9 +1917,37 @@ impl Renderer {
             .as_deref()
             .map(str::trim)
             .filter(|result| !result.is_empty());
-        // The header already names a failed or cancelled run.
+        let error = task
+            .error
+            .as_deref()
+            .map(str::trim)
+            .filter(|err| !err.is_empty());
         let Some(result) = result else {
-            if task.status == TaskStatus::Completed && !resumed {
+            if let Some(error) = error
+                && !resumed
+            {
+                let lead = u16::try_from(crate::layout::measure(&elbow)).unwrap_or(4);
+                let style = if matches!(task.status, TaskStatus::Failed | TaskStatus::TimedOut) {
+                    theme.style(TextRole::Failed)
+                } else {
+                    theme.style(TextRole::Dim)
+                };
+                let wrapped = crate::layout::wrap_text(
+                    &crate::sanitise::sanitise(error),
+                    width.saturating_sub(lead).max(1),
+                    style,
+                );
+                let limit = if open { wrapped.len() } else { 2 };
+                for (idx, mut line) in wrapped.into_iter().take(limit).enumerate() {
+                    let prefix = if idx == 0 {
+                        Span::styled(elbow.clone(), theme.style(TextRole::Faint))
+                    } else {
+                        Span::raw(" ".repeat(usize::from(lead)))
+                    };
+                    line.spans.insert(0, prefix);
+                    lines.push(clip_line(line, width, theme));
+                }
+            } else if task.status == TaskStatus::Completed && !resumed {
                 lines.push(clip_line(
                     Line::from(vec![
                         Span::styled(elbow, theme.style(TextRole::Faint)),

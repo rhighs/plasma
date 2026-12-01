@@ -173,6 +173,8 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::OverlayKey { key } => match state.overlays.top() {
             Some(Overlay::Sessions) if key == 'r' => overlay_accept(state, true),
+            Some(Overlay::Agents) if key == 'x' => agent_overlay_stop(state),
+            Some(Overlay::Agents) if key == 'r' => agent_overlay_restart(state),
             Some(overlay) => crate::manage::key(state, overlay, key),
             None => Vec::new(),
         },
@@ -492,10 +494,16 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
         Overlay::Agents => {
             if !state.sessions.loaded() {
                 state.sessions.begin();
-                if let Some(surface) = state.overlays.surface_mut(overlay) {
+                if crate::overlay::agent_rows(state).is_empty()
+                    && let Some(surface) = state.overlays.surface_mut(overlay)
+                {
                     surface.begin();
                 }
                 effects.push(Effect::FetchSessions { limit: 50 });
+            }
+            if let Some(active) = state.active_session() {
+                let root = crate::overlay::task_tree_root(state, active).to_owned();
+                effects.push(Effect::FetchTasks { session_id: root });
             }
         }
         Overlay::Palette => {
@@ -691,4 +699,60 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             Vec::new()
         }
     }
+}
+
+fn selected_agent_task(state: &AppState) -> Option<(String, plasma_protocol::TaskInfo)> {
+    let surface = state.overlays.top_surface()?;
+    if surface.kind() != Overlay::Agents {
+        return None;
+    }
+    let row = surface_rows(state, surface)
+        .items()
+        .get(surface.selected())?
+        .clone();
+    let task = crate::overlay::agent_row_task(state, &row.id)?.clone();
+    Some((row.title, task))
+}
+
+fn agent_overlay_stop(state: &mut AppState) -> Vec<Effect> {
+    let Some((label, task)) = selected_agent_task(state) else {
+        return Vec::new();
+    };
+    if matches!(
+        task.status,
+        plasma_protocol::TaskStatus::Completed
+            | plasma_protocol::TaskStatus::Failed
+            | plasma_protocol::TaskStatus::Cancelled
+            | plasma_protocol::TaskStatus::TimedOut
+    ) {
+        tell(state, "task is already finished");
+        return Vec::new();
+    }
+    super::session::ask_stop(state, vec![task.id], label)
+}
+
+fn agent_overlay_restart(state: &mut AppState) -> Vec<Effect> {
+    let Some((label, task)) = selected_agent_task(state) else {
+        return Vec::new();
+    };
+    if task.kind.as_deref() == Some("shell") {
+        tell(state, "shell tasks cannot be restarted");
+        return Vec::new();
+    }
+    if task.kind.as_deref() == Some("resumed") {
+        tell(state, "resumed tasks cannot be restarted");
+        return Vec::new();
+    }
+    if !matches!(
+        task.status,
+        plasma_protocol::TaskStatus::Completed
+            | plasma_protocol::TaskStatus::Failed
+            | plasma_protocol::TaskStatus::Cancelled
+            | plasma_protocol::TaskStatus::TimedOut
+    ) {
+        tell(state, "task is already running");
+        return Vec::new();
+    }
+    tell(state, &format!("restarting {label}"));
+    vec![Effect::RestartTask { task_id: task.id }]
 }

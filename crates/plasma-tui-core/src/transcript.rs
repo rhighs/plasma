@@ -1984,6 +1984,9 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     if tool.name == "image" {
         return image_detail(tool);
     }
+    if tool.name == "agent" {
+        return agent_detail(tool);
+    }
     if tool.name.starts_with("mcp__") {
         return match &tool.input {
             ToolInput::Ready(value) => json_summary(value),
@@ -2436,6 +2439,61 @@ fn image_detail(tool: &ToolPart) -> Option<String> {
         ToolInput::Streaming(text) => {
             partial_string(text, "path").or_else(|| partial_string(text, "prompt"))
         }
+    }
+}
+
+fn agent_detail(tool: &ToolPart) -> Option<String> {
+    match &tool.input {
+        ToolInput::Ready(v) => {
+            let action = v.get("action").and_then(serde_json::Value::as_str);
+            match action {
+                Some("models") => Some("models".to_owned()),
+                Some("compact") => Some("compact".to_owned()),
+                Some("set_model") => {
+                    let target = v
+                        .get("target")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("self");
+                    let model = v
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    if model.is_empty() {
+                        Some(format!("set_model {target}"))
+                    } else {
+                        Some(format!("set_model {target} -> {model}"))
+                    }
+                }
+                _ => {
+                    let name = v
+                        .get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|n| n.trim().trim_start_matches('@'))
+                        .filter(|n| !n.is_empty());
+                    let desc = v
+                        .get("description")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|d| !d.is_empty());
+                    match (name, desc) {
+                        (Some(name), Some(desc)) => Some(format!("@{name} {desc}")),
+                        (Some(name), None) => Some(format!("@{name}")),
+                        (None, Some(desc)) => Some(desc.to_owned()),
+                        (None, None) => v
+                            .get("prompt")
+                            .and_then(serde_json::Value::as_str)
+                            .and_then(|p| p.lines().next())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToOwned::to_owned),
+                    }
+                }
+            }
+        }
+        ToolInput::Streaming(text) => partial_string(text, "description")
+            .or_else(|| partial_string(text, "action"))
+            .or_else(|| partial_string(text, "name")),
     }
 }
 

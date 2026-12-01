@@ -120,7 +120,8 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         | Effect::CancelForm { .. }
         | Effect::FetchQuestions
         | Effect::FetchTasks { .. }
-        | Effect::CancelTasks { .. }) => execute_requests(client, effect).await,
+        | Effect::CancelTasks { .. }
+        | Effect::RestartTask { .. }) => execute_requests(client, effect).await,
 
         // The runtime performs these before effects reach this edge.
         Effect::SetScreen { .. }
@@ -650,6 +651,10 @@ async fn execute_requests(client: &Client, effect: Effect) -> Msg {
             }
             first.map_or(Msg::ActionCompleted, failed)
         }
+        Effect::RestartTask { task_id } => client
+            .restart_task(&task_id)
+            .await
+            .map_or_else(|error| failed(error.to_string()), |_| Msg::ActionCompleted),
         _ => Msg::ActionCompleted,
     }
 }
@@ -764,6 +769,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchCommands
             | Effect::Interrupt { .. }
             | Effect::CancelTasks { .. }
+            | Effect::RestartTask { .. }
             | Effect::RunShell { .. }
             | Effect::SetScreen { .. }
             | Effect::Quit

@@ -36,6 +36,14 @@ pub(super) fn session_loaded(state: &mut AppState, info: SessionInfo) -> Vec<Eff
     let before: Vec<_> = task_lineage(state).into_iter().map(str::to_owned).collect();
     state.sessions.insert(&info);
     state.tasks.apply_usage(&info.id, info.cost, &info.tokens);
+    if info.todos.is_empty() {
+        state.todos.remove(&info.id);
+    } else {
+        state.todos.insert(info.id.clone(), info.todos.clone());
+    }
+    if state.sessions.is_running(&info.id) && info.time.updated > 0.0 {
+        state.record_progress(&info.id, info.time.updated);
+    }
     let mut effects = follow_directory(state, &info);
     if state.connection.is_connected() && before.contains(&info.id) {
         effects.extend(fetch_new_ancestors(state, &before));
@@ -163,7 +171,16 @@ pub(super) fn tasks_loaded(
     let before: Vec<_> = task_lineage(state).into_iter().map(str::to_owned).collect();
     let before_scope = state.request_scope();
     state.tasks.task_refresh_seen.insert(session_id.clone());
+    for task in &tasks {
+        if matches!(task.status, TaskStatus::Running | TaskStatus::Waiting)
+            && task.time.updated > 0.0
+            && let Some(child_id) = task.session_id.as_deref()
+        {
+            state.record_progress(child_id, task.time.updated);
+        }
+    }
     state.tasks.replace_tasks(&session_id, tasks);
+    settle(state, Overlay::Agents);
     let attachments: HashSet<_> = state
         .sessions
         .summaries()

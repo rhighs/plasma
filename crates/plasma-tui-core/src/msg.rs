@@ -344,6 +344,10 @@ pub enum Effect {
     CancelTasks {
         task_ids: Vec<String>,
     },
+    /// Restart one finished agent task through `task.restart`.
+    RestartTask {
+        task_id: String,
+    },
     FetchLocation,
     FetchConfig,
     /// Read the location's checked-out branch.

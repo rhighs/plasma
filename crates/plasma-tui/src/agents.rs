@@ -267,11 +267,15 @@ pub fn panel(state: &AppState) -> AgentPanel {
                 } else {
                     TaskStatus::Completed
                 },
-                started: state
-                    .transcript
-                    .messages(root)
-                    .last()
-                    .map(|message| message.created),
+                started: {
+                    let messages = state.transcript.messages(root);
+                    messages
+                        .iter()
+                        .rev()
+                        .find(|message| matches!(message.kind, MessageKind::User { .. }))
+                        .or_else(|| messages.last())
+                        .map(|message| message.created)
+                },
                 completed: None,
                 input,
                 output: summary

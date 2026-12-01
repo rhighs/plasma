@@ -130,8 +130,7 @@ pub(crate) fn composer_contents_focused(
     caret: bool,
 ) -> Vec<Line<'static>> {
     let inner = width.saturating_sub(layout::COMPOSER_INSET);
-    let request =
-        overlays::request_zone_in(&state.requests, &state.request_scope(), inner, rows, theme);
+    let request = overlays::request_zone_for_state(state, inner, rows, theme);
     if request.is_empty() {
         return composer::prompt_lines_focused(state, inner, theme, focused, caret);
     }

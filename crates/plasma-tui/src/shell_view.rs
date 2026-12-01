@@ -20,6 +20,21 @@ use std::time::SystemTime;
 
 /// Maximum trailing bytes kept in memory from a background shell log file.
 const MAX_LOG_BYTES: u64 = 512 * 1024;
+/// Minimum interval between periodic stat/read checks on tick (~5 Hz).
+const STAT_INTERVAL_MS: f64 = 200.0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WrappedKey {
+    width: u16,
+    output_rev: u64,
+    truncated_bytes: u64,
+    status: Option<TaskStatus>,
+    command: String,
+    error: Option<String>,
+    log: Option<String>,
+    fallback_result: Option<String>,
+    theme: Theme,
+}
 
 /// State of an active background-shell output stream viewer.
 #[derive(Debug, Clone)]
@@ -31,6 +46,10 @@ pub struct ShellView {
     cached_mtime: Option<SystemTime>,
     output: String,
     truncated_bytes: u64,
+    output_rev: u64,
+    last_stat_ms: f64,
+    wrapped_key: Option<WrappedKey>,
+    wrapped_rows: Vec<Line<'static>>,
 }
 
 impl ShellView {
@@ -43,7 +62,21 @@ impl ShellView {
             cached_mtime: None,
             output: String::new(),
             truncated_bytes: 0,
+            output_rev: 0,
+            last_stat_ms: f64::NEG_INFINITY,
+            wrapped_key: None,
+            wrapped_rows: Vec::new(),
         }
+    }
+
+    /// Re-read the log tail at most once every `STAT_INTERVAL_MS` during 30 Hz
+    /// spinner ticks. Returns `true` when the displayed output changed.
+    pub fn refresh_throttled(&mut self, log_path: Option<&str>, now_ms: f64) -> bool {
+        if now_ms >= self.last_stat_ms && (now_ms - self.last_stat_ms) < STAT_INTERVAL_MS {
+            return false;
+        }
+        self.last_stat_ms = now_ms;
+        self.refresh(log_path)
     }
 
     /// Re-read the log tail only when the file path, size, or mtime changed.
@@ -56,6 +89,9 @@ impl ShellView {
             self.cached_mtime = None;
             self.output.clear();
             self.truncated_bytes = 0;
+            if changed {
+                self.output_rev = self.output_rev.wrapping_add(1);
+            }
             return changed;
         };
         let Ok(meta) = std::fs::metadata(path) else {
@@ -64,6 +100,9 @@ impl ShellView {
             self.truncated_bytes = 0;
             self.cached_len = 0;
             self.cached_mtime = None;
+            if changed {
+                self.output_rev = self.output_rev.wrapping_add(1);
+            }
             return changed;
         };
         let len = meta.len();
@@ -81,6 +120,9 @@ impl ShellView {
         self.cached_mtime = mtime;
         self.output = output;
         self.truncated_bytes = truncated;
+        if changed {
+            self.output_rev = self.output_rev.wrapping_add(1);
+        }
         changed
     }
 
@@ -92,7 +134,8 @@ impl ShellView {
         self.truncated_bytes
     }
 
-    /// Render the scrollable body using this viewer's cached output and scroll state.
+    /// Render the scrollable body using this viewer's cached wrapped lines and
+    /// scroll state, avoiding re-wrapping up to 512 KB on every spinner tick.
     pub fn render_body(
         &mut self,
         task: Option<&TaskInfo>,
@@ -101,17 +144,41 @@ impl ShellView {
         height: usize,
         theme: Theme,
     ) -> Vec<Line<'static>> {
-        body_lines(
-            task,
-            &self.task_id,
-            &self.output,
-            self.truncated_bytes,
-            now,
+        if width == 0 || height == 0 {
+            return Vec::new();
+        }
+        let fallback_result = if self.output.is_empty() {
+            task.and_then(|t| t.result.clone())
+        } else {
+            None
+        };
+        let key = WrappedKey {
             width,
-            height,
-            &mut self.scroll,
+            output_rev: self.output_rev,
+            truncated_bytes: self.truncated_bytes,
+            status: task.map(|t| t.status),
+            command: command_text(task, &self.task_id),
+            error: task.and_then(|t| t.error.clone()),
+            log: task.and_then(|t| t.log.clone()),
+            fallback_result,
             theme,
-        )
+        };
+        if self.wrapped_key.as_ref() != Some(&key) {
+            self.wrapped_rows = build_body_rows(
+                task,
+                &self.task_id,
+                &self.output,
+                self.truncated_bytes,
+                now,
+                width,
+                theme,
+            );
+            self.wrapped_key = Some(key);
+        }
+        self.scroll.measure(self.wrapped_rows.len(), height);
+        let end = self.wrapped_rows.len().saturating_sub(self.scroll.offset());
+        let start = end.saturating_sub(height);
+        self.wrapped_rows[start..end].to_vec()
     }
 }
 
@@ -254,6 +321,22 @@ pub fn body_lines(
     if width == 0 || height == 0 {
         return Vec::new();
     }
+    let rows = build_body_rows(task, task_id, output, truncated_bytes, now, width, theme);
+    scroll.measure(rows.len(), height);
+    let end = rows.len().saturating_sub(scroll.offset());
+    let start = end.saturating_sub(height);
+    rows[start..end].to_vec()
+}
+
+fn build_body_rows(
+    task: Option<&TaskInfo>,
+    task_id: &str,
+    output: &str,
+    truncated_bytes: u64,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
     let inner = width.saturating_sub(2).max(1);
     let mut rows: Vec<Line<'static>> = Vec::new();
 
@@ -365,10 +448,7 @@ pub fn body_lines(
         ));
     }
 
-    scroll.measure(rows.len(), height);
-    let end = rows.len().saturating_sub(scroll.offset());
-    let start = end.saturating_sub(height);
-    rows[start..end].to_vec()
+    rows
 }
 
 /// Bottom key-hint bar for the background command stream viewer.

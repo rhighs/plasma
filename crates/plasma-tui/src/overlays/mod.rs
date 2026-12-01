@@ -195,7 +195,11 @@ fn footer_pairs(kind: plasma_tui_core::Overlay, theme: Theme) -> Vec<(String, &'
             ("tab".into(), "scope"),
         ],
         Overlay::Models => vec![("enter".into(), "switch")],
-        Overlay::Agents => vec![("enter".into(), "open")],
+        Overlay::Agents => vec![
+            ("enter".into(), "open"),
+            ("x".into(), "stop"),
+            ("r".into(), "restart"),
+        ],
         Overlay::Questions => vec![("enter".into(), "answer"), ("d".into(), "dismiss")],
         Overlay::Palette | Overlay::Help => vec![("enter".into(), "run")],
         Overlay::Skills => vec![("enter".into(), "insert")],
@@ -264,6 +268,55 @@ pub fn request_zone(
     )
 }
 
+/// The request zone in at most `rows` rows, resolving descendant session ids
+/// to human-readable agent names from `state` when available.
+pub fn request_zone_for_state(
+    state: &AppState,
+    width: u16,
+    rows: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let scope = state.request_scope();
+    request_zone_with_origin(&state.requests, &scope, width, rows, theme, |sid| {
+        let task = state
+            .tasks
+            .tasks()
+            .filter(|task| task.session_id.as_deref() == Some(sid))
+            .max_by(|a, b| {
+                a.time
+                    .updated
+                    .total_cmp(&b.time.updated)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        let name = task
+            .and_then(|t| t.slug.as_deref().or(t.agent.as_deref()))
+            .or_else(|| {
+                state
+                    .sessions
+                    .get(sid)
+                    .and_then(|s| s.agent.as_deref())
+            })
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let title = task
+            .map(|t| t.title.as_str())
+            .or_else(|| {
+                state
+                    .sessions
+                    .get(sid)
+                    .and_then(|s| s.title.as_deref())
+            })
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match (name, title) {
+            (Some(name), Some(title)) if name != title => Some(format!("{name} · {title}")),
+            (Some(name), _) => Some(name.to_owned()),
+            (None, Some(title)) => Some(title.to_owned()),
+            (None, None) => None,
+        }
+    })
+}
+
 /// The request zone in at most `rows` rows.
 pub fn request_zone_in(
     requests: &Requests,
@@ -272,17 +325,41 @@ pub fn request_zone_in(
     rows: usize,
     theme: Theme,
 ) -> Vec<Line<'static>> {
+    request_zone_with_origin(requests, scope, width, rows, theme, |_| None)
+}
+
+fn request_zone_with_origin(
+    requests: &Requests,
+    scope: &[String],
+    width: u16,
+    rows: usize,
+    theme: Theme,
+    resolve_origin: impl Fn(&str) -> Option<String>,
+) -> Vec<Line<'static>> {
     let Some(active) = scope.first().filter(|_| rows > 0) else {
         return Vec::new();
     };
-    let origin = |session_id: &str| {
+    let origin = |form: &plasma_protocol::FormInfo| {
+        let has_meta_origin = form.metadata.as_ref().is_some_and(|meta| {
+            meta.get("agent")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+                || meta
+                    .get("sessionTitle")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+        });
+        if has_meta_origin {
+            return questions::origin(form, theme);
+        }
+        let label = resolve_origin(&form.session_id).unwrap_or_else(|| form.session_id.clone());
         Line::from(vec![
             Span::styled(
                 format!("{} ", theme.check()),
                 theme.style(TextRole::Waiting),
             ),
             Span::styled(
-                crate::sanitise::one_line(session_id),
+                crate::sanitise::one_line(&label),
                 theme.style(TextRole::AgentName),
             ),
         ])
@@ -306,7 +383,7 @@ pub fn request_zone_in(
         if plasma_tui_core::is_posted(form) {
             lines.push(questions::origin(form, theme));
         } else if form.session_id != *active && max_rows > 3 {
-            lines.push(origin(&form.session_id));
+            lines.push(origin(form));
         }
         let view = form::lines(
             form,

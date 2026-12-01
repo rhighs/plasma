@@ -1290,7 +1290,7 @@ impl AppState {
         self.tasks.resumed_parent(session_id, hint)
     }
 
-    pub(crate) fn task_parent(&self, session_id: &str) -> Option<&str> {
+    pub fn task_parent(&self, session_id: &str) -> Option<&str> {
         self.resumed_parent(session_id)
             .or_else(|| self.sessions.get(session_id)?.parent_id.as_deref())
             .or_else(|| {

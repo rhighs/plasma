@@ -1940,3 +1940,206 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
         "sanitised model leaked control chars: {sanitised_text:?}"
     );
 }
+
+#[test]
+fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
+-> Result<(), Box<dyn std::error::Error>> {
+    use plasma_protocol::{TodoItem, TodoStatus};
+    use plasma_tui_core::overlay::{Overlay, RowState, agent_rows};
+    use plasma_tui_core::{Effect, SessionStatus};
+
+    // 1. Persisted SessionInfo.todos hydrates AppState::active_todos() on load.
+    let mut state = fixture::ready();
+    let mut root_info = fixture::session("ses_1", None, 100.0);
+    root_info.todos = vec![TodoItem {
+        id: "1".into(),
+        title: "Ship tasks overhaul".into(),
+        status: TodoStatus::InProgress,
+        owner: Some("lead".into()),
+    }];
+    update(&mut state, Msg::SessionLoaded(Box::new(root_info)));
+    assert_eq!(state.active_todos().len(), 1);
+    assert_eq!(state.active_todos()[0].title, "Ship tasks overhaul");
+
+    // 2. Non-resumed failed subagents render task.error across all color/glyph tiers.
+    let mut failed_task = fixture::task(
+        "task_fail",
+        "ses_1",
+        "ses_fail",
+        "run checks",
+        TaskStatus::Failed,
+        1_000.0,
+        2_000.0,
+    );
+    failed_task.slug = Some("checker".into());
+    failed_task.error = Some("provider returned HTTP 500".into());
+    failed_task.result = None;
+    let mut waiting_task = fixture::task(
+        "task_wait",
+        "ses_1",
+        "ses_wait",
+        "ask operator",
+        TaskStatus::Waiting,
+        1_000.0,
+        200_000.0,
+    );
+    waiting_task.slug = Some("asker".into());
+    let mut fresh_running = fixture::task(
+        "task_run",
+        "ses_1",
+        "ses_run",
+        "active scan",
+        TaskStatus::Running,
+        1_000.0,
+        250_000.0,
+    );
+    fresh_running.slug = Some("scanner".into());
+
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_spawn",
+            900.0,
+            1_050.0,
+            vec![fixture::tool_completed(
+                "call_fail",
+                "agent",
+                serde_json::json!({ "description": "run checks" }),
+                "started",
+                950.0,
+                1_000.0,
+            )],
+        )],
+    );
+    failed_task.call_id = Some("call_fail".into());
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![failed_task, waiting_task, fresh_running],
+        },
+    );
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(fixture::session("ses_wait", Some("ses_1"), 200_000.0))),
+    );
+    state
+        .sessions
+        .set_status("ses_wait", SessionStatus::Running);
+
+    let blocks = state.blocks();
+    let subs = plasma_tui::transcript::subagents(&state.tasks, state.active_session());
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let mut renderer = plasma_tui::transcript::Renderer::new(Theme::new(color, glyph));
+            let plan = renderer.plan(&blocks, &subs, false, 3_000.0, 90);
+            let rendered: String = plasma_tui::transcript::commit_lines(&plan)
+                .iter()
+                .chain(plasma_tui::transcript::tail_lines(&plan).iter())
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                rendered.contains("provider returned HTTP 500"),
+                "failed subagent error missing for {color:?}/{glyph:?}: {rendered}"
+            );
+        }
+    }
+
+    // 3. tasks_loaded seeds last_progress so a 4-minute-old task updated 10s ago is NOT stalled.
+    update(&mut state, Msg::Tick { now: 260_000.0 });
+    let panel = agents::panel(&state);
+    let scanner = panel
+        .agents
+        .iter()
+        .find(|row| row.session_id.as_deref() == Some("ses_run"))
+        .ok_or("scanner missing")?;
+    assert!(
+        scanner.last_progress.is_some_and(|p| p >= 250_000.0),
+        "expected seeded progress: {scanner:?}"
+    );
+
+    // 4. `/tasks` preserves Waiting even when summary is Running, works inside a child session,
+    //    and supports `x` (stop) and `r` (restart).
+    let rows_from_root = agent_rows(&state);
+    let wait_row = rows_from_root
+        .iter()
+        .find(|row| row.id == "ses_wait")
+        .ok_or("ses_wait missing")?;
+    assert_eq!(wait_row.state, RowState::Waiting);
+
+    // Switch into child session: `/tasks` still shows the tree rooted at ses_1!
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_wait".into(),
+        },
+    );
+    let rows_from_child = agent_rows(&state);
+    assert!(rows_from_child.iter().any(|row| row.id == "ses_fail"));
+    assert!(rows_from_child.iter().any(|row| row.id == "ses_wait"));
+
+    let push_effects = update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Agents,
+        },
+    );
+    assert!(
+        push_effects
+            .iter()
+            .any(|e| matches!(e, Effect::FetchTasks { session_id } if session_id == "ses_1")),
+        "opening /tasks must fetch root tasks: {push_effects:?}"
+    );
+
+    // Select the failed task and press 'r' to restart it.
+    let fail_idx = rows_from_child
+        .iter()
+        .position(|row| row.id == "ses_fail")
+        .ok_or("ses_fail index missing")?;
+    for _ in 0..fail_idx {
+        update(&mut state, Msg::OverlayMove { delta: 1 });
+    }
+    let restart_effects = update(&mut state, Msg::OverlayKey { key: 'r' });
+    assert!(
+        restart_effects
+            .iter()
+            .any(|e| matches!(e, Effect::RestartTask { task_id } if task_id == "task_fail")),
+        "expected RestartTask effect: {restart_effects:?}"
+    );
+
+    // 5. Blocking child question shows human agent name instead of raw UUID.
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".into(),
+        },
+    );
+    let mut form = fixture::form("frm_child", "Deploy target", "env");
+    form.session_id = "ses_wait".into();
+    state.requests.queue_form(form);
+    let zone: String = plasma_tui::overlays::request_zone_for_state(
+        &state,
+        80,
+        10,
+        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks),
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert!(zone.contains("asker"), "expected agent name: {zone}");
+    assert!(!zone.contains("ses_wait"), "raw UUID leaked: {zone}");
+
+    // 6. active_child ignores completed historical children while returning waiting/running ones.
+    assert_eq!(
+        plasma_tui::transcript::active_child(&state).as_deref(),
+        Some("ses_wait")
+    );
+    Ok(())
+}

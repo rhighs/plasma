@@ -90,7 +90,7 @@ impl Overlay {
             Self::Sessions => "no sessions",
             Self::Models => "no models",
             Self::Help => "no help",
-            Self::Agents => "no child sessions",
+            Self::Agents => "no tasks",
             Self::Questions => "no questions waiting",
             Self::Palette => "no commands",
             Self::Skills => "no skills installed",
@@ -112,7 +112,7 @@ impl Overlay {
             Self::Sessions => "no matching sessions",
             Self::Models => "no matching models",
             Self::Help => "no matching help",
-            Self::Agents => "no matching agents",
+            Self::Agents => "no matching tasks",
             Self::Questions => "no matching questions",
             Self::Palette => "no matching commands",
             Self::Skills => "no matching skills",
@@ -655,73 +655,206 @@ pub fn question_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
+/// Walk from `start` up to the root session of its task/session tree.
+pub fn task_tree_root<'a>(state: &'a AppState, start: &'a str) -> &'a str {
+    let mut root = start;
+    let mut seen = HashSet::new();
+    while seen.insert(root) {
+        let parent = state
+            .sessions
+            .get(root)
+            .and_then(|session| session.parent_id.as_deref())
+            .or_else(|| {
+                state.tasks.tasks().find_map(|task| {
+                    (task.session_id.as_deref() == Some(root)
+                        && task.kind.as_deref() != Some("resumed"))
+                    .then_some(task.parent_id.as_str())
+                })
+            });
+        let Some(parent) = parent.filter(|parent| !seen.contains(*parent)) else {
+            break;
+        };
+        root = parent;
+    }
+    root
+}
+
+/// Resolve the underlying `TaskInfo` for one `/tasks` (`Overlay::Agents`) row id.
+pub fn agent_row_task<'a>(state: &'a AppState, row_id: &str) -> Option<&'a plasma_protocol::TaskInfo> {
+    if let Some(task_id) = row_id.strip_prefix("task:") {
+        return state.tasks.task(task_id);
+    }
+    state
+        .tasks
+        .tasks()
+        .filter(|task| task.session_id.as_deref() == Some(row_id))
+        .max_by(|a, b| {
+            a.time
+                .updated
+                .total_cmp(&b.time.updated)
+                .then_with(|| a.id.cmp(&b.id))
+        })
+}
+
+fn agent_task_detail(
+    task: Option<&plasma_protocol::TaskInfo>,
+    summary: Option<&crate::session::SessionSummary>,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(slug) = task
+        .and_then(|t| t.slug.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(format!("@{slug}"));
+    } else if let Some(agent) = task
+        .and_then(|t| t.agent.as_deref())
+        .or_else(|| summary.and_then(|s| s.agent.as_deref()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(agent.to_owned());
+    } else {
+        parts.push("agent".to_owned());
+    }
+    if let Some(model) = task
+        .and_then(|t| t.model.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let short = model.rsplit('/').next().unwrap_or(model);
+        parts.push(short.to_owned());
+    }
+    if let Some(err) = task
+        .and_then(|t| t.error.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let first = err.lines().next().unwrap_or(err).trim();
+        parts.push(first.to_owned());
+    }
+    parts.join(" · ")
+}
+
 pub fn agent_rows(state: &AppState) -> Vec<Row> {
     let Some(active) = state.active_session() else {
         return Vec::new();
     };
-    let mut rows: Vec<Row> = state
-        .sessions
-        .summaries()
-        .into_iter()
-        .filter(|summary| summary.parent_id.as_deref() == Some(active))
-        .map(|summary| {
-            Row::new(
-                summary.id.clone(),
-                summary.title.clone().unwrap_or_else(|| summary.id.clone()),
-            )
-            .detail(summary.agent.clone().unwrap_or_else(|| "agent".to_string()))
-            .state(match summary.status {
-                crate::session::SessionStatus::Running => RowState::Running,
-                crate::session::SessionStatus::Idle => state
-                    .tasks
-                    .tasks()
-                    .filter(|task| task.session_id.as_deref() == Some(summary.id.as_str()))
-                    .max_by(|a, b| a.time.updated.total_cmp(&b.time.updated))
-                    .map_or(RowState::Idle, |task| task_state(task.status)),
-            })
-            .usage(summary.cost, summary.updated)
-        })
-        .collect();
-    for task in state.tasks.tasks().filter(|task| task.parent_id == active) {
+    let root = task_tree_root(state, active);
+
+    // Collect every session in the tree rooted at `root` (including nested children).
+    let mut owners: HashSet<String> = HashSet::from([root.to_owned()]);
+    let mut queue: Vec<String> = vec![root.to_owned()];
+    while let Some(owner) = queue.pop() {
+        for summary in state.sessions.summaries() {
+            if summary.parent_id.as_deref() == Some(owner.as_str())
+                && owners.insert(summary.id.clone())
+            {
+                queue.push(summary.id.clone());
+            }
+        }
+        for task in state.tasks.tasks() {
+            if task.parent_id == owner
+                && task.kind.as_deref() != Some("shell")
+                && let Some(child_id) = &task.session_id
+                && owners.insert(child_id.clone())
+            {
+                queue.push(child_id.clone());
+            }
+        }
+    }
+
+    // Index newest TaskInfo per child session_id so SessionSummary rows preserve
+    // Waiting / Pending / Failed / slug / model / error metadata.
+    let mut newest_by_session: HashMap<&str, &plasma_protocol::TaskInfo> = HashMap::new();
+    let mut shell_tasks: Vec<&plasma_protocol::TaskInfo> = Vec::new();
+    for task in state
+        .tasks
+        .tasks()
+        .filter(|task| owners.contains(&task.parent_id))
+    {
         if task.kind.as_deref() == Some("shell") {
-            let status = match task.status {
-                plasma_protocol::TaskStatus::Running => "running",
-                plasma_protocol::TaskStatus::Completed => "completed",
-                plasma_protocol::TaskStatus::Failed => "failed",
-                plasma_protocol::TaskStatus::Cancelled => "cancelled",
-                plasma_protocol::TaskStatus::TimedOut => "timed out",
-                plasma_protocol::TaskStatus::Waiting => "waiting",
-                plasma_protocol::TaskStatus::Pending
-                | plasma_protocol::TaskStatus::Ready
-                | plasma_protocol::TaskStatus::Blocked => "queued",
-            };
-            let detail = match (&task.error, &task.log) {
-                (Some(err), _) if !err.is_empty() => format!("shell · {status} · {err}"),
-                (_, Some(log)) if !log.is_empty() => format!("shell · {status} · {log}"),
-                _ => format!("shell · {status}"),
-            };
-            rows.push(
-                Row::new(format!("task:{}", task.id), format!("$ {}", task.title))
-                    .detail(detail)
-                    .state(task_state(task.status))
-                    .usage(0.0, task.time.updated),
-            );
+            shell_tasks.push(task);
             continue;
         }
-        let Some(session_id) = &task.session_id else {
+        let Some(sid) = task.session_id.as_deref() else {
             continue;
         };
-        if rows.iter().any(|row| &row.id == session_id) {
+        let entry = newest_by_session.entry(sid).or_insert(task);
+        if task
+            .time
+            .updated
+            .total_cmp(&entry.time.updated)
+            .then_with(|| task.id.cmp(&entry.id))
+            .is_gt()
+        {
+            *entry = task;
+        }
+    }
+
+    let mut rows: Vec<Row> = Vec::new();
+    let mut seen_sessions: HashSet<String> = HashSet::new();
+
+    for summary in state.sessions.summaries() {
+        let Some(parent) = summary.parent_id.as_deref() else {
+            continue;
+        };
+        if !owners.contains(parent) {
             continue;
         }
-        let usage = state.tasks.usage(session_id);
+        seen_sessions.insert(summary.id.clone());
+        let task = newest_by_session.get(summary.id.as_str()).copied();
+        let row_state = match (summary.status, task.map(|t| t.status)) {
+            (_, Some(TaskStatus::Waiting)) => RowState::Waiting,
+            (_, Some(TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked)) => {
+                RowState::Pending
+            }
+            (crate::session::SessionStatus::Running, _) => RowState::Running,
+            (crate::session::SessionStatus::Idle, Some(status)) => task_state(status),
+            (crate::session::SessionStatus::Idle, None) => RowState::Idle,
+        };
+        let title = task
+            .map(|t| t.title.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| summary.title.clone())
+            .unwrap_or_else(|| summary.id.clone());
+        let updated = task.map_or(summary.updated, |t| summary.updated.max(t.time.updated));
+        let mut row = Row::new(summary.id.clone(), title)
+            .detail(agent_task_detail(task, Some(summary)))
+            .state(row_state)
+            .usage(summary.cost, updated);
+        row.resumed = task.is_some_and(|t| t.kind.as_deref() == Some("resumed"));
+        rows.push(row);
+    }
+
+    for (sid, task) in newest_by_session {
+        if seen_sessions.contains(sid) {
+            continue;
+        }
+        let usage = state.tasks.usage(sid);
+        let mut row = Row::new(sid.to_owned(), task.title.clone())
+            .detail(agent_task_detail(Some(task), None))
+            .state(task_state(task.status))
+            .usage(usage.map_or(0.0, |usage| usage.cost), task.time.updated);
+        row.resumed = task.kind.as_deref() == Some("resumed");
+        rows.push(row);
+    }
+
+    for task in shell_tasks {
+        let detail = match (&task.error, &task.log) {
+            (Some(err), _) if !err.trim().is_empty() => format!("shell · {}", err.trim()),
+            (_, Some(log)) if !log.trim().is_empty() => format!("shell · {}", log.trim()),
+            _ => "shell".to_owned(),
+        };
         rows.push(
-            Row::new(session_id.clone(), task.title.clone())
-                .detail(task.agent.clone().unwrap_or_else(|| "agent".to_string()))
+            Row::new(format!("task:{}", task.id), format!("$ {}", task.title))
+                .detail(detail)
                 .state(task_state(task.status))
-                .usage(usage.map_or(0.0, |usage| usage.cost), task.time.updated),
+                .usage(0.0, task.time.updated),
         );
     }
+
     rows.sort_by(|left, right| {
         right
             .updated
