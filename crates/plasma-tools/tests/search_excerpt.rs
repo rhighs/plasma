@@ -1,8 +1,6 @@
-#![allow(clippy::unwrap_used)]
-
 use std::sync::Arc;
 
-use plasma_tools::{Ctx, Reply, Rules, run};
+use plasma_tools::{Ctx, Reply, run};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -14,9 +12,8 @@ async fn excerpts_show_the_regex_match_and_mark_unicode_clipping() -> Test {
     let ctx = Ctx {
         root: dir.path().into(),
         cwd: dir.path().into(),
-        rules: Rules::default(),
         cancel: CancellationToken::new(),
-        ask: Arc::new(|_| Box::pin(async { Reply::Allow })),
+        ask: Arc::new(|_| Box::pin(async { Reply::Cancel })),
         out: None,
         read: None,
         web: Arc::default(),

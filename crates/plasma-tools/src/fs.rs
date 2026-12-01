@@ -6,7 +6,6 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::io::AsyncBufReadExt;
 
-use crate::permission::check;
 use crate::{Ctx, Error, Output, mtime};
 
 const READ_LINES: usize = 2000;
@@ -50,7 +49,6 @@ pub(crate) struct ReadArgs {
 
 pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve(ctx, &args.path);
-    check(ctx, "read", &t.subject, t.outside).await?;
     let seen = mtime(&t.path);
     let limit = args.limit.unwrap_or(READ_LINES);
     let start = match args.offset.unwrap_or(1) {
@@ -265,7 +263,6 @@ pub(crate) struct WriteArgs {
 pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve(ctx, &args.path);
     unread(ctx, &t)?;
-    check(ctx, "write", &t.subject, t.outside).await?;
     let before = tokio::fs::read_to_string(&t.path).await.ok();
     if let Some(parent) = t.path.parent() {
         tokio::fs::create_dir_all(parent)
@@ -378,7 +375,6 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
     }
     let t = resolve(ctx, &args.path);
     unread(ctx, &t)?;
-    check(ctx, "edit", &t.subject, t.outside).await?;
     let before = tokio::fs::read_to_string(&t.path)
         .await
         .map_err(|err| io(&t.subject, err))?;

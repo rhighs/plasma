@@ -187,7 +187,6 @@ fn start(root: &Path, address: std::net::SocketAddr) -> R<(Kernel, Local)> {
         data.join("cred"),
     );
     config.model = Some("local/history-replay".into());
-    config.rules.set_yolo(true);
     config.skill_load = |work| plasma_kernel::skills::scan(&work.join("home"), work);
     let options = Opts {
         dir: root.display().to_string(),

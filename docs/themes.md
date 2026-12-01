@@ -1,107 +1,101 @@
 # Theme and terminal tiers
 
-The Rust TUI v1 ships one palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. The **Theme** row in `/settings` (typed `/theme` still works) picks its colour tier, not another palette, and stores the choice in `state.toml`; `auto` keeps the detection below. The client does not load custom theme files. On a light background the state and feedback roles take darker values (see [Light background](#light-background)). The 31 built-in themes of the earlier TypeScript client were removed with it.
+Plasma ships one built-in palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. Changing **Theme** in `/settings` (or typing `/theme`) selects a color capability tier (`auto`, `truecolor`, `256`, `16`, or `mono`) and persists it in `state.toml`. Custom theme files are unsupported. On light backgrounds, state, feedback, and plasma emission roles switch to darker high-contrast values (see [Light background](#light-background)).
 
-Two independent tiers adapt Console to the terminal: a **colour tier** and a **glyph tier**. A tier changes only how a semantic role is painted. It never changes the layout: every tier keeps the same columns.
+Console adapts along two independent axes: a **color tier** and a **glyph tier**. Tiers affect styling and symbols only; column alignment and layout stay identical across every combination.
 
 ## Semantic roles
 
-Colour carries state, with one exception: your own prompt has its own hue so it stays findable when you scroll back.
+Color communicates state rather than identity, with one practical exception: your own prompts use a warm accent so you can spot them quickly while scrolling.
 
-| Role (`TextRole`) | Truecolor | 16-colour | Used for |
-|---|---|---|---|
-| `Primary`, `User` | terminal foreground | terminal foreground | Body text. Drawn in the terminal's own foreground in every tier, so it reads on a light or a dark background |
-| `ProseStrong` | `#a6d8e8` | light cyan | Bold Markdown prose in an answer, bold in every tier, so mono keeps the emphasis without colour. Inline code inside it keeps its own role. `#265d72` on a light background |
-| `Prompt` | `#ff9436` | light red | The user's own prompt in the transcript, bold. `#a64400` on a light background |
-| `Code` | terminal foreground | terminal foreground | Code outside a highlighted fence. Inside a fence the highlighter's plain text also uses the terminal foreground; only keywords, strings and other accent scopes keep a colour |
-| `Dim` | `#8f95a3` | gray | Secondary text; reasoning (dim italic) |
-| `Faint` | `#6d7482` | gray | Separators, key hints, help descriptions, paths. At least 3:1 on `#1e1e1e`, black and white |
-| `Running`, `BarFill` | `#f0a842` | yellow | Work in progress; filled bar cells |
-| `Waiting` | `#7aa7ff` | light blue | Waiting for input or a timer; a stream that is connecting |
-| `Done` | `#5fd79a` | light green | Completed |
-| `Failed` | `#f26d6d` | light red | Failed; context at 80 % or more |
-| `Queued` | `#8b909c` | gray | Queued, ready or cancelled rows |
-| `Blocked` | `#d98c5f` | magenta | A row that cannot start until something else finishes |
-| `BarTrack` | `#5c6370` | dark gray | Empty bar cells (decoration only) |
-| `OverlayBorder` | `#8b909c` | gray | The frame of a summoned overlay |
-| `Info` | `#a6adbb` | gray | An informational status-line notice, such as the model the next session starts on |
-| `FeedbackWarning` | `#e5c07b` | light yellow | A warning, such as a retrying provider request |
-| `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
-| `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |
-| `Match` | terminal foreground | terminal foreground | A search hit in the `/search` view; reversed in every tier, with no state hue |
-| `MatchCurrent` | terminal foreground | terminal foreground | The hit the `/search` view is on; reversed, bold and underlined in every tier |
-| `ComposerCommand` | `#7aa7ff` | light blue | A recognized slash command in the draft; bold in mono |
-| `ComposerPaste` | `#a6adbb` | gray | A collapsed paste in the draft, `[Pasted text #1 +42 lines]`; italic in every tier |
-| `ModeOn` | `#5fd79a` | light green | A mode that is on in a completion or settings row; bold in mono |
-| `ModeValue` | `#a6adbb` | gray | The current value of a mode that is not a switch, such as the effort |
-| `FormSelected` | `#7aa7ff` | light blue | The highlighted or picked choice and its marker, in forms, the palette and completion popups |
-| `Injection` | `#c084fc` | magenta | The strip of text plasma injected, and a skill's `skill(name)` strip; `#7e22ce` on a light background, bold in mono |
-| `PlasmaPurple` | `#a855f7` | light magenta | Ionized plasma purple for the morphing intro orb and live activity shimmer (`#6b21a8` on light) |
-| `PlasmaGreen` | `#34e89e` | light green | Auroral plasma green for the morphing intro orb and live activity shimmer (`#047857` on light) |
-| `PlasmaOrange` | `#ff7b29` | light red | Incandescent plasma orange for the morphing intro orb and live activity shimmer (`#c2410c` on light) |
-| `PlasmaCore` | `#ffe29a` | light yellow | White-gold hot plasma core highlight (`#92400e` on light) |
+| Role (`TextRole`) | Truecolor (dark) | 16-color | Usage |
+| --- | --- | --- | --- |
+| `Primary`, `User` | terminal default | terminal default | Body prose rendered in the terminal's foreground on light or dark backgrounds. |
+| `ProseStrong` | `#a6d8e8` | light cyan | Bold Markdown text (`#265d72` on light). Stays bold in mono. Inline code inside bold keeps its own role. |
+| `Prompt` | `#ff9436` | light red | User prompts in the transcript, bold (`#a64400` on light). |
+| `Code` | terminal default | terminal default | Plain code and unaccented tokens inside fenced blocks; syntax highlighting only colors accent scopes. |
+| `Dim` | `#8f95a3` | gray | Secondary metadata and reasoning text (dim italic). |
+| `Faint` | `#6d7482` | gray | Separators, key hints, help text, and paths (at least 3:1 contrast on `#1e1e1e`, black, and white). |
+| `Running`, `BarFill` | `#f0a842` | yellow | Active work and filled meter cells. |
+| `Waiting` | `#7aa7ff` | light blue | Pending user input, timers, or connecting streams. |
+| `Done` | `#5fd79a` | light green | Completed work. |
+| `Failed` | `#f26d6d` | light red | Failures and context usage at or above 80%. |
+| `Queued` | `#8b909c` | gray | Queued, pending, or cancelled rows. |
+| `Blocked` | `#d98c5f` | magenta | Work blocked on another dependency. |
+| `BarTrack` | `#5c6370` | dark gray | Unfilled progress bar track. |
+| `OverlayBorder` | `#8b909c` | gray | Borders around overlays. |
+| `Info` | `#a6adbb` | gray | Status notices such as the model selected for the next session. |
+| `SystemStats` | `#8f95a3` | gray | Baseline color for status-bar CPU, RAM, and disk readouts (escalating to `FeedbackWarning` or `FeedbackError` under load or low free space). |
+| `FeedbackWarning` | `#e5c07b` | light yellow | Non-fatal warnings, provider retries, and elevated host resource pressure. |
+| `FeedbackError` | `#ef6f6b` | light red | Command failures, rejected prompts, offline state, and critical host resource pressure. |
+| `Attention` | `#5fc8d8` | light cyan | Footer `new output` badge when scrolled back or unfocused. |
+| `Match` | terminal default | terminal default | Search matches in `/search` (reversed across all tiers). |
+| `MatchCurrent` | terminal default | terminal default | Focused match in `/search` (reversed, bold, and underlined). |
+| `ComposerCommand` | `#7aa7ff` | light blue | Recognized slash commands inside the composer (bold in mono). |
+| `ComposerPaste` | `#a6adbb` | gray | Collapsed paste pills such as `[Pasted text #1 +42 lines]` (italic in every tier). |
+| `ModeOn` | `#5fd79a` | light green | Enabled toggle states in completions and `/settings` (bold in mono). |
+| `ModeValue` | `#a6adbb` | gray | Current value of a multi-value setting such as reasoning effort. |
+| `FormSelected` | `#7aa7ff` | light blue | Highlighted or selected options in forms, popups, and the command palette. |
+| `Injection` | `#c084fc` | magenta | Kernel-injected reminders and `skill(name)` strips (`#7e22ce` on light, bold in mono). |
+| `CommandPrompt` | `#7aa7ff` | light blue | Shell `$` prompt markers in tool headers and background shell strips. |
+| `PlasmaPurple` | `#a855f7` | light magenta | Ionized plasma purple for the animated top orb and shimmer (`#6b21a8` on light). |
+| `PlasmaGreen` | `#34e89e` | light green | Auroral plasma green for the orb and shimmer (`#047857` on light). |
+| `PlasmaOrange` | `#ff7b29` | light red | Incandescent plasma orange for the orb and shimmer (`#c2410c` on light). |
+| `PlasmaCore` | `#ffe29a` | light yellow | White-gold core highlight in the orb (`#92400e` on light). |
 
-`Theme::plasma_color` blends smoothly across `PlasmaPurple`, `PlasmaGreen`, `PlasmaOrange`, and `PlasmaCore` in `truecolor` and `256` (mapping to discrete roles in `16` and `None` in `mono`/`NO_COLOR`). The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).
+`Theme::plasma_color` interpolates smoothly across `PlasmaPurple`, `PlasmaGreen`, `PlasmaOrange`, and `PlasmaCore` in `truecolor` and `256` modes, stepping to discrete ANSI roles in `16` and uncolored styling in `mono`/`NO_COLOR`. The 16-color mapping is hand-picked per role rather than Euclidean RGB distance so muted hues stay distinct from gray. The 256-color tier maps to the closest xterm-256 index (`nearest_256`).
 
-## Colour tier
+## Color tier
 
-| Tier | Output |
-|---|---|
-| `truecolor` | 24-bit RGB |
-| `256` | xterm-256 indices |
-| `16` | The 16 ANSI colours |
-| `mono` | No foreground colour; bold and italic stay, and `Faint`, `Dim`, `Queued` and the composer and overlay frames are dim |
+| Tier | Rendering |
+| --- | --- |
+| `truecolor` | 24-bit RGB foreground colors. |
+| `256` | Nearest xterm-256 palette index. |
+| `16` | Standard 16 ANSI colors. |
+| `mono` | No foreground color; bold and italic remain, while `Faint`, `Dim`, `Queued`, and frames render dim. |
 
-`ColorTier::detect` uses the first rule that matches:
+`ColorTier::detect` evaluates rules in priority order:
 
-1. `PLASMA_COLOR` set to `truecolor` (or `24bit`, `rgb`), `256` (or `ansi256`), `16` (or `ansi`, `ansi16`), or `mono` (or `none`, `off`). An unknown value is ignored.
-2. A non-empty `NO_COLOR` gives `mono`. Only colour is removed: bold and italic emphasis stay.
-3. `TERM=dumb` gives `mono` in detection. The client refuses to start on `TERM=dumb`, though: it prints `TERM=dumb cannot run the interactive client …` and exits before it touches the terminal (`terminal::require_capable`).
-4. `COLORTERM` containing `truecolor` or `24bit` gives `truecolor`.
-5. `TERM` containing `truecolor` or `24bit` gives `truecolor`; `TERM` containing `256` gives `256`.
-6. Anything else, including no `TERM`, `xterm`, `screen` and `vt100`, gives `16`. Truecolor is used only when the terminal reports it.
+1. `PLASMA_COLOR` set to `truecolor` (`24bit`, `rgb`), `256` (`ansi256`), `16` (`ansi`, `ansi16`), or `mono` (`none`, `off`). Unrecognized values are ignored.
+2. Non-empty `NO_COLOR` selects `mono` while preserving bold and italic emphasis.
+3. `TERM=dumb` detects `mono` (interactive startup refuses `TERM=dumb` with an error before touching the terminal).
+4. `COLORTERM` containing `truecolor` or `24bit` selects `truecolor`.
+5. `TERM` containing `truecolor` or `24bit` selects `truecolor`; `TERM` containing `256` selects `256`.
+6. Anything else (unset `TERM`, `xterm`, `screen`, `vt100`) falls back safely to `16`.
 
-Under tmux, an unset `COLORTERM` is read from tmux's client features: the `RGB` feature counts as `truecolor`.
+Inside tmux, if `COLORTERM` is unset, Plasma checks tmux client features and enables `truecolor` when `RGB` is present.
 
-The command-line outputs (`plasma doctor`, `sessions`, `trace`) follow the same rule with plain 16-colour codes and no palette; see [CLI colour](cli.md#colour-in-command-output).
+CLI subcommands share the same environment checks with plain 16-color output. See [command output color](cli.md#command-output-color).
 
 ## Glyph tier
 
-| Tier | Rule, bar | Check, cross | Bullet, arrow, cursor | Separator, ellipsis, overflow |
-|---|---|---|---|---|
-| `blocks` | `─` `━` | `✓` `✗` | `•` `›` `█` | `·` `…` `→` |
-| `ascii` | `-` `=` | `+` `x` | `-` `>` `_` | `-` `~` `>` |
+| Tier | Rule / bar | Check / cross | Bullet / arrow / cursor | Separator / ellipsis / overflow | Shell activity |
+| --- | --- | --- | --- | --- | --- |
+| `blocks` | `─` `━` | `✓` `✗` | `•` `›` `█` | `·` `…` `→` | `▁▃▅▇` |
+| `ascii` | `-` `=` | `+` `x` | `-` `>` `_` | `-` `~` `>` | `.:\|=\|` |
 
-`GlyphTier::detect`: `PLASMA_GLYPHS=ascii` or `PLASMA_GLYPHS=blocks` wins. Otherwise `TERM=dumb`, `TERM=linux`, a `vt100`-style `TERM`, or a locale that is not UTF-8 gives `ascii`. The locale is the first non-empty of `LC_ALL`, `LC_CTYPE` and `LANG`, so `C` and `POSIX` give `ascii` and `C.UTF-8` gives `blocks`. Everything else, including an unset locale, gives `blocks`.
+`GlyphTier::detect` honors `PLASMA_GLYPHS=ascii` or `blocks` first. Otherwise `TERM=dumb`, `TERM=linux`, DEC `vt*` terminals, or a non-UTF-8 locale (first non-empty of `LC_ALL`, `LC_CTYPE`, `LANG`, such as `C` or `POSIX`) select `ascii`. UTF-8 locales and unset locales use `blocks`.
 
-Assistant text and fenced code blocks wrap up to 120 columns (`PROSE_WIDTH`), while tables use the available width. `#` and `##` headings left-align on the prose rail with a trailing rule, `> [!NOTE]` and `> **Note**` quotes draw as callout boxes (Note, Tip, Important, Warning, Caution), inline code sits on a background (none in mono), and task lists draw `☐`/`☑` (`[ ]`/`[x]` in `ascii`).
+Markdown prose and code fences wrap up to 120 columns (`PROSE_WIDTH`), while tables expand to the viewport width. `#` and `##` headings align on the left prose rail with a trailing rule, `> [!NOTE]` / `> **Note**` blocks render as callout boxes, inline code uses a subtle background (omitted in mono), and task lists use `☐`/`☑` (`[ ]`/`[x]` in ASCII).
 
-Links are clickable OSC 8 hyperlinks, with the host shown beside the text so a link never hides where it goes. `PLASMA_HYPERLINKS=on` or `off` wins; under tmux, an unset `PLASMA_HYPERLINKS` turns links on when tmux's client features include `hyperlinks`; otherwise Terminal.app, tmux, screen, `TERM=dumb` and `TERM=linux` show the full URL instead.
-
-![ASCII tier](screenshots/ascii.png)
-
-## Theme names in `[tui]`
-
-`theme.name` is accepted and mapped to Console (`Theme::from_config`). Every name gives the same palette, including the old ids (`darkened`, `brightened`, `catppuccin-mocha`, `tokyo-night`, `plasma-dark`, …) and names that never existed. The name is never rejected, so an old theme name starts without a warning. Only the environment changes the tiers.
+Hyperlinks emit clickable OSC 8 sequences with the hostname displayed beside the label so link targets stay visible. `PLASMA_HYPERLINKS=on|off` overrides auto-detection; under tmux, links enable automatically when tmux reports the `hyperlinks` client feature; otherwise Terminal.app, tmux, screen, `TERM=dumb`, and `TERM=linux` print the full URL inline.
 
 ## Light background
 
-`light_background` decides once at startup. `PLASMA_BACKGROUND=light` or `dark` wins; otherwise the background index of `COLORFGBG` (`fg;bg`, set by rxvt, Konsole and some iTerm2 profiles) is light when it is `7` or `15`. Without either the background counts as dark: the client does not query the terminal for its colour.
+Background polarity is decided once at startup. `PLASMA_BACKGROUND=light` or `dark` takes precedence; otherwise Plasma reads `COLORFGBG` (`fg;bg`) and treats background indices `7` and `15` as light. Without either signal, Plasma assumes a dark background and avoids querying the terminal with OSC 11.
 
-On a light background every state, feedback, and plasma emission role (`Running`, `Waiting`, `Done`, `Failed`, `Warning`, `FeedbackWarning`, `FeedbackError`, `Blocked`, `Attention`, `Info`, `Thinking`, `Prompt`, `ProseStrong`, `Dim`, `PlasmaPurple`, `PlasmaGreen`, `PlasmaOrange`, `PlasmaCore`, the diff roles) takes a darker value with at least 4.5:1 on white (`TextRole::light_rgb`), and the empty bar track a light grey. The 16-colour tier swaps each bright colour for its normal one and gray for dark gray. Code fences use the `InspiredGitHub` palette instead of `base16-ocean.dark`.
+On light backgrounds, all state, feedback, diff, and plasma emission roles switch to darker colors meeting at least 4.5:1 contrast against white (`TextRole::light_rgb`), the bar track switches to light gray, the 16-color tier maps bright variants down to standard colors, and code fences switch from `base16-ocean.dark` to `InspiredGitHub`.
 
-## Deferred
+## Background fill
 
-- Detecting the background with an OSC 11 query.
-- Custom theme files and a theme picker.
-- Per-role overrides.
+By default, Plasma leaves cells transparent so the terminal's own background shows through. Set `PLASMA_THEME_BACKGROUND=opaque` to paint an opaque Console backdrop matching the active light/dark polarity and color tier. `mono` and `NO_COLOR` always preserve the terminal background, and inline rows already written to native scrollback keep the terminal background.
 
-## Changing the palette
+## Not implemented
 
-Add a semantic role to `TextRole` with its RGB value and its 16-colour fallback, then use the role in a component. Do not reuse a role because its colour looks right. `crates/plasma-tui/tests/theme.rs` and `crates/plasma-tui/tests/tiers.rs` cover the roles, the fallbacks and the tier detection; run `cargo test -p plasma-tui` after a change.
+- Automatic OSC 11 terminal background detection.
+- Custom theme files or multi-palette switching.
+- Per-role color overrides.
 
-Set `PLASMA_THEME_BACKGROUND=opaque` to paint the TUI viewport with an opaque
-Console background; by default it uses the terminal background. The background
-follows the light/dark setting and the selected colour tier. Mono and `NO_COLOR`
-retain the terminal background. Inline transcript rows already written to the
-terminal scrollback retain the terminal background.
+## Adding or updating roles
+
+Define a new semantic variant in `TextRole` with dark RGB, light RGB, and 16-color fallback values instead of repurposing an unrelated role for its hue. Run `cargo test -p plasma-tui` afterward to verify role coverage, contrast checks, and tier detection (`tests/theme.rs` and `tests/tiers.rs`).

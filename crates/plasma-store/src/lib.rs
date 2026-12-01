@@ -1,13 +1,10 @@
 //! Durable plain-file per-session JSONL event store and lazy in-memory projections.
 //!
 //! Each session is stored in its own append-only JSONL file under `store/sessions/`,
-//! while global settings and project grants live in `store/meta.jsonl` and a compact
+//! while global settings live in `store/meta.jsonl` and a compact
 //! catalog lives in `store/index.json`. Opening the store reads only the catalog and
 //! metadata; session logs are loaded lazily on demand, and multiple processes can open
 //! and write concurrently using brief per-write advisory locks.
-
-#[cfg(unix)]
-pub mod local_memory;
 
 use std::collections::Bound::{Excluded, Unbounded};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -31,9 +28,6 @@ pub mod kind {
     pub const SESSION_DELETED: &str = "session.deleted";
     pub const MESSAGE_CREATED: &str = "message.created";
     pub const MESSAGE_PART_UPDATED: &str = "message.part.updated";
-    /// An allow rule kept for the aggregate it is written to: a session, or
-    /// `project:<directory>`.
-    pub const PERMISSION_GRANTED: &str = "permission.granted";
     /// A summary that replaces the history before it as model input. It
     /// projects as a `compaction` message with one `summary` part.
     pub const SESSION_COMPACTED: &str = "session.compacted";
@@ -234,7 +228,6 @@ pub(crate) struct State {
     pub(crate) msg_index: HashMap<String, (String, usize)>,
     pub(crate) orphan_parts: HashMap<String, Vec<Part>>,
     pub(crate) transcript: HashMap<String, Vec<TranscriptRow>>,
-    pub(crate) grants: HashMap<String, BTreeSet<(String, String)>>,
     pub(crate) files: HashMap<String, BTreeMap<PathBuf, u64>>,
 }
 
@@ -265,7 +258,6 @@ impl State {
             msg_index: HashMap::new(),
             orphan_parts: HashMap::new(),
             transcript: HashMap::new(),
-            grants: HashMap::new(),
             files: HashMap::new(),
         }
     }
@@ -336,7 +328,6 @@ impl State {
         self.msg_index.clear();
         self.orphan_parts.clear();
         self.transcript.clear();
-        self.grants.clear();
         self.files.clear();
         let order: Vec<usize> = self.events_by_seq.values().copied().collect();
         let events = std::mem::take(&mut self.events);
@@ -1437,32 +1428,6 @@ impl Reader {
             chunks.reverse();
             Ok((!chunks.is_empty()).then(|| chunks.concat()))
         })
-    }
-
-    /// `(tool, pattern)` allow grants kept for any of `scopes`.
-    pub fn grants(&self, scopes: &[&str]) -> Result<Vec<(String, String)>> {
-        self.read_with(
-            |s| {
-                scopes
-                    .iter()
-                    .any(|sc| !is_meta_aggregate(sc) && !s.loaded_aggs.contains(*sc))
-            },
-            |s| {
-                for sc in scopes {
-                    s.ensure_aggregate(sc)?;
-                }
-                Ok(())
-            },
-            |s| {
-                let mut out = Vec::new();
-                for scope in scopes {
-                    if let Some(set) = s.grants.get(*scope) {
-                        out.extend(set.iter().cloned());
-                    }
-                }
-                Ok(out)
-            },
-        )
     }
 
     pub fn legacy_sessions_without_model(&self) -> Result<Vec<String>> {

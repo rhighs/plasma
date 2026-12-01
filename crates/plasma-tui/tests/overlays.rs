@@ -3,7 +3,6 @@
 mod common;
 
 use common as fixture;
-use plasma_protocol::PermissionReply;
 use plasma_tui::keys::{Action, KeyMap, KeyState};
 use plasma_tui::layout;
 use plasma_tui::overlays::{OVERLAY_ROWS, request_zone, view};
@@ -140,25 +139,25 @@ fn the_request_zone_scrolls_and_counts_only_answerable_requests() {
     let scope = ["ses_1".to_string()];
     let mut requests = plasma_tui_core::Requests::default();
     requests.queue_form(fixture::form("frm_1", "Release name", "name"));
-    let mut other = fixture::permission("per_other", "shell", "ls");
+    let mut other = fixture::form("frm_other", "Other release", "name");
     other.session_id = "ses_other".to_string();
-    requests.queue_permission(other);
+    requests.queue_form(other);
     let rendered = text(&request_zone(&requests, &scope, 80, theme()));
     assert!(rendered.contains("Release name"), "{rendered}");
     assert!(!rendered.contains("more waiting"), "{rendered}");
 
     let mut requests = plasma_tui_core::Requests::default();
-    requests.queue_permission(fixture::permission("per_1", "shell", "cargo test"));
-    requests.queue_permission(fixture::permission("per_2", "write", "src/lib.rs"));
+    requests.queue_form(fixture::form("frm_1", "Release name", "name"));
+    requests.queue_form(fixture::form("frm_2", "Second form", "second"));
     let before = request_zone(&requests, &scope, 80, theme());
     assert!(before.len() <= usize::from(layout::REQUEST_ROWS));
     let rendered = text(&before);
     assert!(rendered.contains("1 more waiting"), "{rendered}");
-    assert!(!rendered.contains("write"), "{rendered}");
+    assert!(!rendered.contains("Second form"), "{rendered}");
     requests.scroll_by(1, 10);
     assert_eq!(
-        requests.permissions().first().map(|r| r.id.as_str()),
-        Some("per_1")
+        requests.forms().first().map(|r| r.id.as_str()),
+        Some("frm_1")
     );
 }
 
@@ -250,17 +249,21 @@ fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
     let generation = state.requests.generation();
     update(
         &mut state,
-        Msg::PermissionsLoaded {
+        Msg::FormsLoaded {
             generation,
             session_id: "ses_1".to_string(),
-            requests: vec![fixture::permission("per_1", "shell", "ls")],
+            forms: vec![fixture::form("frm_1", "Release name", "name")],
         },
     );
     let ctx = key_context(&state, true);
-    assert!(!ctx.popup && ctx.permission);
+    assert!(!ctx.popup && ctx.form);
     assert_eq!(
-        keys.dispatch(press('a'), &map, &ctx),
-        Some(Action::RequestAllowOnce)
+        keys.dispatch(
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            &map,
+            &ctx
+        ),
+        Some(Action::FormSubmit)
     );
 
     update(
@@ -270,7 +273,7 @@ fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
         },
     );
     let ctx = key_context(&state, false);
-    assert!(!ctx.permission && !ctx.form, "{ctx:?}");
+    assert!(!ctx.form, "{ctx:?}");
     assert_eq!(
         keys.dispatch(press('s'), &map, &ctx),
         Some(Action::Insert('s'))
@@ -282,31 +285,9 @@ fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
     update(&mut state, Msg::PopOverlay);
     let ctx = key_context(&state, false);
     assert_eq!(
-        keys.dispatch(press('s'), &map, &ctx),
-        Some(Action::RequestAllowAlways)
+        keys.dispatch(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &map, &ctx),
+        Some(Action::FormCancel)
     );
-}
-
-#[test]
-fn a_permission_prompt_strips_bidi_overrides() {
-    let mut requests = plasma_tui_core::Requests::default();
-    requests.queue_permission(fixture::permission(
-        "per_1",
-        "bash rm -rf ~/\u{202e}txt.gpj\u{2066}x\u{2069}\u{200f}",
-        "/tmp/\u{202d}a\u{061c}",
-    ));
-    let rendered = text(&request_zone(
-        &requests,
-        &["ses_1".to_string()],
-        120,
-        theme(),
-    ));
-    for bidi in [
-        '\u{202e}', '\u{2066}', '\u{2069}', '\u{200f}', '\u{202d}', '\u{061c}',
-    ] {
-        assert!(!rendered.contains(bidi), "{bidi:?} survived: {rendered:?}");
-    }
-    assert!(rendered.contains("bash rm -rf ~/txt.gpjx"), "{rendered}");
 }
 
 #[test]
@@ -589,7 +570,7 @@ fn a_switch_emits_the_recent_page_and_a_reemit_keeps_the_whole_window() -> Test 
 }
 
 #[test]
-fn rejected_prompts_and_permission_answers_commit_their_records() {
+fn rejected_prompts_commit_their_records() {
     let mut state = fixture::ready();
     state.composer.set_draft("please deploy");
     update(&mut state, Msg::SubmitPrompt);
@@ -609,30 +590,6 @@ fn rejected_prompts_and_permission_answers_commit_their_records() {
     assert!(rendered.contains("please deploy"), "{rendered}");
     assert!(rendered.contains("server offline"), "{rendered}");
     assert!(!rendered.contains("retry"), "{rendered}");
-
-    let mut state = fixture::ready();
-    let generation = state.requests.generation();
-    update(
-        &mut state,
-        Msg::PermissionsLoaded {
-            generation,
-            session_id: "ses_1".to_string(),
-            requests: vec![fixture::permission("per_1", "shell", "cargo test")],
-        },
-    );
-    update(
-        &mut state,
-        Msg::ReplyPermission {
-            request_id: "per_1".to_string(),
-            decision: PermissionReply::Once,
-        },
-    );
-    let plan = Renderer::new(theme()).plan(&state.blocks(), &[], false, 5_000.0, 80);
-    assert_eq!(plan.commit.len(), 1);
-    assert!(
-        text(&plasma_tui::transcript::commit_lines(&plan))
-            .contains("allowed once shell cargo test")
-    );
 }
 
 #[test]
@@ -684,16 +641,16 @@ fn opening_a_child_and_pressing_escape_returns_to_the_parent_page() -> Test {
 }
 
 #[test]
-fn a_pending_permission_replaces_the_draft_inside_the_composer_box() {
+fn a_pending_form_replaces_the_draft_inside_the_composer_box() {
     let mut state = fixture::ready();
     state.composer.set_draft("half typed");
     state
         .requests
-        .queue_permission(fixture::permission("per_1", "shell", "cargo test"));
+        .queue_form(fixture::form("frm_1", "Release name", "name"));
     let rows = plasma_tui::runtime::composer_contents(&state, 60, 20, theme());
     let rendered = text(&rows);
     assert!(!rendered.contains("half typed"), "{rendered}");
-    assert!(rendered.contains("allow once"), "{rendered}");
+    assert!(rendered.contains("Release name"), "{rendered}");
     assert!(
         rows.iter()
             .all(|line| layout::measured(line) <= usize::from(60 - layout::COMPOSER_INSET))
@@ -748,12 +705,12 @@ fn the_settings_cursor_skips_titles() -> Test {
     let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let plain = view(&state, 5_000.0, 100, ascii).ok_or("settings is open")?;
     assert!(text(&plain.lines).is_ascii());
-    for _ in 0..6 {
+    for _ in 0..5 {
         update(&mut state, Msg::OverlayMove { delta: 1 });
     }
     let moved = text(&view(&state, 5_000.0, 100, theme()).ok_or("settings")?.lines);
     assert!(moved.contains("› goal"), "{moved}");
-    for _ in 0..4 {
+    for _ in 0..3 {
         update(&mut state, Msg::OverlayMove { delta: -1 });
     }
     assert!(!update(&mut state, Msg::OverlaySideways { delta: -1 }).is_empty());
@@ -937,36 +894,12 @@ fn single_line_overlays_and_permission_preserve_word_separation_on_newlines_and_
             p_rendered.contains("desc line info"),
             "{glyphs:?}: {p_rendered:?}"
         );
-
-        // Permission prompt: action, message, and resources normalize \t and \n to spaces.
-        let mut requests = plasma_tui_core::Requests::default();
-        let mut perm = fixture::permission("per_nl", "bash\trm\n-rf", "src/\nlib.rs\tmod.rs");
-        perm.message = Some("run\tcarefully\nnow".to_string());
-        requests.queue_permission(perm);
-        let p_zone = request_zone(&requests, &["ses_1".to_string()], 100, t);
-        let perm_rendered = text(&p_zone);
-        assert!(
-            perm_rendered.contains("bash rm -rf"),
-            "{glyphs:?}: {perm_rendered:?}"
-        );
-        assert!(
-            perm_rendered.contains("run carefully now"),
-            "{glyphs:?}: {perm_rendered:?}"
-        );
-        assert!(
-            perm_rendered.contains("src/ lib.rs mod.rs"),
-            "{glyphs:?}: {perm_rendered:?}"
-        );
-        for line in &p_zone {
-            let s = text(std::slice::from_ref(line));
-            assert!(!s.contains('\t') && !s.contains('\n'), "{s:?}");
-        }
     }
     Ok(())
 }
 
 #[test]
-fn permission_dialog_and_manage_form_render_across_every_tier() -> Test {
+fn manage_form_renders_across_every_tier() -> Test {
     for color in [
         ColorTier::TrueColor,
         ColorTier::Ansi256,
@@ -975,26 +908,6 @@ fn permission_dialog_and_manage_form_render_across_every_tier() -> Test {
     ] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let t = Theme::new(color, glyphs);
-            let mut requests = plasma_tui_core::Requests::default();
-            requests.queue_permission(fixture::permission("per_sh", "shell", "echo hi"));
-            let zone = request_zone(&requests, &["ses_1".to_string()], 80, t);
-            let rendered = text(&zone);
-            for expected in [
-                "shell",
-                "$ echo hi",
-                "1 allow once",
-                "2 allow always",
-                "3 reject",
-            ] {
-                assert!(
-                    rendered.contains(expected),
-                    "{color:?} {glyphs:?}: missing {expected:?} in:\n{rendered}"
-                );
-            }
-            if glyphs == GlyphTier::Ascii {
-                assert!(rendered.is_ascii(), "{color:?}: {rendered:?}");
-            }
-
             let mut state = fixture::ready();
             state.composer.set_draft("/connect custom");
             update(&mut state, Msg::SubmitPrompt);

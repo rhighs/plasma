@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::{Admission, Attachment, Kernel, NewSession, Reply};
+use crate::{Admission, Attachment, Kernel, NewSession};
 use plasma_protocol::client::{
     Backend, BoxFuture, CommandRequest, MessageListQuery, PromptFile, PromptRequest,
     SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest,
@@ -24,9 +24,8 @@ use plasma_protocol::{
     Error as ProtocolError, EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser,
     InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery,
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage,
-    ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, PermissionMode,
-    PermissionReply, PermissionRequest, RetryResponse, SessionInfo, SessionPage, SkillInfo,
-    SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, RetryResponse,
+    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -236,7 +235,6 @@ impl Backend for Local {
                 "info": {
                     "model": self.0.opts.model,
                     "compaction": compaction,
-                    "permission_mode": self.0.k.permission_mode(),
                 },
             }]))
         })
@@ -557,66 +555,6 @@ impl Backend for Local {
         })
     }
 
-    fn permissions<'a>(
-        &'a self,
-        session_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<Vec<PermissionRequest>>> {
-        Box::pin(async move {
-            decode(Value::Array(
-                self.0.requests(session_id, "permission").await?,
-            ))
-        })
-    }
-
-    fn reply_permission<'a>(
-        &'a self,
-        session_id: &'a str,
-        request_id: &'a str,
-        reply: PermissionReply,
-        message: Option<&'a str>,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            if self.0.request(session_id, request_id).await?.is_none() {
-                return Err(not_found(&format!(
-                    "request {request_id} is not open in {session_id}"
-                )));
-            }
-            let r = match reply {
-                PermissionReply::Always => {
-                    return reply_or_missing(
-                        self.0
-                            .k
-                            .grant(request_id, false)
-                            .await
-                            .map_err(kernel_err)?,
-                        request_id,
-                    );
-                }
-                PermissionReply::Once => Reply::Allow,
-                PermissionReply::Reject => Reply::Deny(message.map(str::to_owned)),
-            };
-            reply_or_missing(self.0.k.reply(request_id, r), request_id)
-        })
-    }
-
-    fn reply_permission_project<'a>(
-        &'a self,
-        session_id: &'a str,
-        request_id: &'a str,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            if self.0.request(session_id, request_id).await?.is_none() {
-                return Err(not_found(&format!(
-                    "request {request_id} is not open in {session_id}"
-                )));
-            }
-            reply_or_missing(
-                self.0.k.grant(request_id, true).await.map_err(kernel_err)?,
-                request_id,
-            )
-        })
-    }
-
     fn forms<'a>(
         &'a self,
         session_id: &'a str,
@@ -790,7 +728,6 @@ impl Backend for Local {
                         "name": d.name,
                         "description": d.description,
                         "model": d.model.as_deref().map(view::model_ref),
-                        "permissions": [],
                     })
                 })
                 .collect();
@@ -1009,25 +946,6 @@ impl Backend for Local {
         })
     }
 
-    fn set_permission_mode(
-        &self,
-        mode: PermissionMode,
-    ) -> BoxFuture<'_, plasma_protocol::Result<PermissionMode>> {
-        Box::pin(async move {
-            let lit = if mode == PermissionMode::Yolo {
-                "true"
-            } else {
-                "false"
-            };
-            if let Some(file) = &self.0.opts.config {
-                crate::config_edit::persist(file, "", "yolo", lit)
-                    .map_err(ProtocolError::Retryable)?;
-            }
-            self.0.k.set_permission_mode(mode);
-            Ok(mode)
-        })
-    }
-
     fn mcp_servers<'a>(
         &'a self,
         _location: Option<&'a LocationQuery>,
@@ -1110,13 +1028,6 @@ impl Backend for Local {
     }
 }
 
-fn reply_or_missing(ok: bool, rid: &str) -> plasma_protocol::Result<()> {
-    if ok {
-        return Ok(());
-    }
-    Err(not_found(&format!("request {rid} is not open")))
-}
-
 impl App {
     async fn blocking<T: Send + 'static>(
         &self,
@@ -1163,19 +1074,6 @@ impl App {
         self.blocking(move |r| requests(r, &sid, kind)).await
     }
 
-    async fn request(&self, sid: &str, rid: &str) -> plasma_protocol::Result<Option<Value>> {
-        let (sid, rid) = (sid.to_owned(), rid.to_owned());
-        self.blocking(move |r| {
-            Ok(
-                view::open_requests(&r.aggregate_of(&sid, &view::REQUEST_KINDS)?)
-                    .into_iter()
-                    .find(|e| has_request(e, &rid))
-                    .map(|e| e.data.clone()),
-            )
-        })
-        .await
-    }
-
     async fn queued(&self, sid: &str, rid: &str) -> plasma_protocol::Result<(String, i64)> {
         let (sid, rid) = (sid.to_owned(), rid.to_owned());
         self.blocking(move |r| {
@@ -1215,10 +1113,7 @@ fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
     Ok(view::open_requests(&evs)
         .into_iter()
         .filter(|e| e.data.get("type").and_then(Value::as_str) == Some(kind))
-        .map(|e| match kind {
-            "question" => view::form(sid, &e.data, e.created),
-            _ => view::permission(sid, &e.data),
-        })
+        .map(|e| view::form(sid, &e.data, e.created))
         .collect())
 }
 
@@ -1341,15 +1236,10 @@ async fn models(app: &App) -> Vec<Value> {
                 "modelID": id,
                 "providerID": provider,
                 "name": id,
-                "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-                "time": { "released": 0 },
-                "cost": [],
-                "status": "active",
                 "enabled": true,
                 "variants": variants,
                 "limit": {
                     "context": spec.context.or(m.context).unwrap_or(0),
-                    "output": spec.output.or(m.output).unwrap_or(0),
                 },
             })
         })
@@ -1409,7 +1299,7 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
     let wait = Duration::from_secs(5);
     let found = Arc::new(Mutex::new((Vec::<(String, bool)>::new(), String::new())));
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let (walk_found, walk_root) = (found.clone(), root.clone());
+    let (walk_found, walk_root) = (Arc::clone(&found), root.clone());
     let spawned = std::thread::Builder::new()
         .name("walk".into())
         .spawn(move || {
@@ -1497,8 +1387,6 @@ fn id(prefix: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
     use super::find;
 
     #[tokio::test]

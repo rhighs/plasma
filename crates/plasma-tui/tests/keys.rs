@@ -218,30 +218,6 @@ fn a_popup_owns_enter_and_escape_and_slash_commands_submit_on_enter() {
 }
 
 #[test]
-fn a_pending_permission_answers_by_letter_or_number_and_ignores_other_typing() {
-    expect(
-        &KeyContext {
-            permission: true,
-            ..drafting()
-        },
-        &[
-            (ch('x'), None),
-            (ch('y'), None),
-            (key(KeyCode::Enter), None),
-            (ch('4'), None),
-            (ch('a'), Some(Action::RequestAllowOnce)),
-            (ch('s'), Some(Action::RequestAllowAlways)),
-            (ch('d'), Some(Action::RequestReject)),
-            (ch('1'), Some(Action::RequestAllowOnce)),
-            (ch('2'), Some(Action::RequestAllowAlways)),
-            (ch('3'), Some(Action::RequestReject)),
-            (key(KeyCode::Esc), Some(Action::RequestReject)),
-            (ctrl('c'), Some(Action::RequestReject)),
-        ],
-    );
-}
-
-#[test]
 fn a_form_owns_typing_and_its_navigation_keys() {
     expect(
         &KeyContext {
@@ -409,7 +385,7 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
     expect(
         &KeyContext {
             popup: true,
-            permission: true,
+            form: true,
             overlay: true,
             running: true,
             ..KeyContext::default()
@@ -418,12 +394,12 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
     );
     expect(
         &KeyContext {
-            permission: true,
+            form: true,
             overlay: true,
             running: true,
             ..KeyContext::default()
         },
-        &[(key(KeyCode::Esc), Some(Action::RequestReject))],
+        &[(key(KeyCode::Esc), Some(Action::FormCancel))],
     );
     expect(
         &KeyContext {

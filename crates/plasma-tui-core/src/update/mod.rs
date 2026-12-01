@@ -28,21 +28,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     }
     let mut effects = reduce(state, msg);
     effects.retain(|effect| {
-        let (pending, session_id, generation) = match effect {
-            Effect::FetchPermissions {
-                session_id,
-                generation,
-            } => (
-                &mut state.requests.pending_permissions,
-                session_id,
-                generation,
-            ),
-            Effect::FetchForms {
-                session_id,
-                generation,
-            } => (&mut state.requests.pending_forms, session_id, generation),
-            _ => return true,
+        let Effect::FetchForms {
+            session_id,
+            generation,
+        } = effect
+        else {
+            return true;
         };
+        let pending = &mut state.requests.pending_forms;
         if pending.get(session_id) == Some(generation) {
             return false;
         }
@@ -50,12 +43,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         true
     });
     hold_while_scrolled(state);
-    if state.stop_ask.is_some()
-        && state
-            .requests
-            .permission_in(&state.request_scope())
-            .is_some()
-    {
+    if state.stop_ask.is_some() && state.requests.form_in(&state.request_scope()).is_some() {
         state.stop_ask = None;
     }
     effects
@@ -166,11 +154,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.transcript.release(&session_id);
             Vec::new()
         }
-        Msg::PermissionsLoaded {
-            session_id,
-            requests,
-            generation,
-        } => session::permissions_loaded(state, session_id, requests, generation),
         Msg::FormsLoaded {
             session_id,
             forms,
@@ -183,8 +166,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::QueueReadFailed {
             session_id,
             generation,
-            forms,
-        } => session::queue_read_failed(state, &session_id, generation, forms),
+        } => session::queue_read_failed(state, &session_id, generation),
         Msg::TasksLoaded { session_id, tasks } => session::tasks_loaded(state, session_id, tasks),
         Msg::AskStop { tasks, label } => session::ask_stop(state, tasks, label),
         Msg::AnswerStop { yes } => session::answer_stop(state, yes),
@@ -205,10 +187,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::SessionsLoaded(sessions) => session::sessions_loaded(state, &sessions),
-        Msg::ReplyPermission {
-            request_id,
-            decision,
-        } => session::reply_permission(state, &request_id, decision),
         Msg::ReplyForm { form_id } => session::reply_form(state, &form_id),
         Msg::CancelForm { form_id } => session::cancel_form(state, &form_id),
         Msg::OpenQuestion { form_id } => session::open_question(state, &form_id),
@@ -259,6 +237,30 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SessionPatched { session_id } => vec![Effect::FetchSession { session_id }],
         Msg::RetryFinished { session_id, result } => {
             session::retry_finished(state, session_id, result)
+        }
+        Msg::SystemStatsLoaded {
+            directory,
+            stats,
+            sampled_at,
+        } => {
+            if !directory.is_empty() && sampled_at.is_finite() {
+                let stale = state
+                    .system_stats
+                    .as_ref()
+                    .is_some_and(|(prev_dir, _, prev_at)| {
+                        prev_dir == &directory && sampled_at < *prev_at
+                    });
+                if !stale {
+                    let clean = crate::footer::SystemStats {
+                        cpu_percent: stats.cpu_percent.filter(|p| *p <= 100),
+                        memory_percent: stats.memory_percent.filter(|p| *p <= 100),
+                        disk_available: stats.disk_available,
+                        disk_total: stats.disk_total.filter(|t| *t > 0),
+                    };
+                    state.system_stats = Some((directory, clean, sampled_at));
+                }
+            }
+            Vec::new()
         }
         Msg::Notice { text, error } => {
             if error {

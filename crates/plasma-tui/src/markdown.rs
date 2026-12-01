@@ -234,6 +234,42 @@ impl Markdown {
         lines
     }
 
+    /// Number of leading rendered rows in `text` that lie before
+    /// [`committed_boundary`] and will not change as more streaming tokens arrive.
+    pub fn committed_prefix_rows(
+        &mut self,
+        block: &BlockId,
+        text: &str,
+        width: u16,
+        theme: Theme,
+    ) -> usize {
+        let text = clean_source(text);
+        let boundary = committed_boundary(&text);
+        if boundary == 0 {
+            return 0;
+        }
+        if let Some(frozen) = self.frozen.get(block)
+            && frozen.width == width
+            && frozen.theme == theme
+            && frozen.boundary == boundary
+            && text.is_char_boundary(boundary)
+            && text.as_bytes()[..boundary] == *frozen.prefix.as_bytes()
+        {
+            return frozen.lines.len();
+        }
+        let widths = Widths {
+            viewport: width,
+            prose: if width >= UNWRAPPED - 8 {
+                width
+            } else {
+                width.min(PROSE_WIDTH)
+            },
+        };
+        let mut lines = self.parse(block, &text[..boundary], widths, theme, true, false);
+        trim_trailing_blank(&mut lines);
+        lines.len()
+    }
+
     /// Render a finished tool result without the conversation's prose ruler.
     pub(crate) fn render_full_width(
         &mut self,
@@ -1613,6 +1649,32 @@ fn ui_fence_closed(source: &str) -> bool {
         })
 }
 
+/// The last paragraph break outside a code fence that is already followed by a
+/// non-indented non-empty line, guaranteeing preceding paragraphs will not be
+/// pulled into a later list item or block continuation.
+pub fn committed_boundary(text: &str) -> usize {
+    let mut fence = None;
+    let mut last = 0usize;
+    let mut offset = 0usize;
+    let mut pending = None;
+    for line in text.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\n', '\r']);
+        update_fence_state(&mut fence, strip_quote_markers(content));
+        offset = offset.saturating_add(line.len());
+        if content.trim().is_empty() {
+            if fence.is_none() {
+                pending = Some(offset);
+            }
+        } else if let Some(pos) = pending.take()
+            && !content.starts_with("  ")
+            && !content.starts_with('\t')
+        {
+            last = pos;
+        }
+    }
+    last
+}
+
 /// The last paragraph break outside a code fence that is not followed by an
 /// indented continuation line (such as a second paragraph inside a list item).
 fn stable_boundary(text: &str) -> usize {
@@ -1638,9 +1700,23 @@ fn stable_boundary(text: &str) -> usize {
     pending.unwrap_or(last)
 }
 
-/// Hold back a table that is still open. The tail is at most one markdown block,
-/// so a table-looking paragraph at its end is the only construct that can be
-/// half-written; prose containing pipes is held too, which is conservative.
+/// Whether `line` looks like a GFM table separator row (or partial one still
+/// being streamed), e.g. `| --- | :---: |` or `---|---`.
+fn looks_like_table_delimiter(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let has_marker = trimmed.contains('-') || trimmed.contains('|');
+    has_marker
+        && trimmed
+            .chars()
+            .all(|ch| matches!(ch, '|' | '-' | ':' | ' ' | '\t'))
+}
+
+/// Hold back a table that is still open so the reader never sees half a table,
+/// while letting normal streaming prose that happens to contain `|` render
+/// immediately without getting cut off.
 fn held_tail(text: &str) -> &str {
     if text.is_empty() {
         return text;
@@ -1657,14 +1733,21 @@ fn held_tail(text: &str) -> &str {
             block_start = offset;
         }
     }
+    if fence.is_some() {
+        return text;
+    }
     let candidate = &text[block_start..];
-    let looks_like_table = candidate
+    let mut non_empty = candidate
         .lines()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| {
-            let line = strip_quote_markers(line);
-            line.starts_with('|') || line.matches('|').count() >= 2
-        });
+        .map(strip_quote_markers)
+        .filter(|line| !line.trim().is_empty());
+    let Some(first) = non_empty.next() else {
+        return text;
+    };
+    let looks_like_table = match non_empty.next() {
+        None => first.trim_start().starts_with('|'),
+        Some(second) => first.contains('|') && looks_like_table_delimiter(second),
+    };
     if looks_like_table {
         &text[..block_start]
     } else {

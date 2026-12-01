@@ -1225,7 +1225,6 @@ mod worktree_tests {
             crate::Pending {
                 sid: child.clone(),
                 call_id: "c1".into(),
-                grant: None,
                 tx: tx1,
             },
         );
@@ -1234,7 +1233,6 @@ mod worktree_tests {
             crate::Pending {
                 sid: child.clone(),
                 call_id: "c2".into(),
-                grant: None,
                 tx: tx2,
             },
         );

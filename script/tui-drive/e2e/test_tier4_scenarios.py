@@ -327,11 +327,10 @@ def _t4_02(ctx: TestContext) -> None:
 
 
 def _t4_03(ctx: TestContext) -> None:
-    """Subagent Audit + Permission Gate + Click Expand & Scroll Return."""
+    """Subagent Audit + Shell Collapse + Click Expand & Scroll Return."""
     s = ctx.new_session("t4_03")
     s.start(
         size="120x36",
-        yolo=False,
         scenario=SCENARIO_PATH,
         env={"COLORTERM": "truecolor"},
         files={"config.json": '{"ok": true}\n'},
@@ -382,21 +381,14 @@ def _t4_03(ctx: TestContext) -> None:
             f"Expected animated braille spinners on transcript ({trans_spinners!r}) and agents panel ({panel_spinners!r})"
         )
 
-    # Turn 2: permission prompt
+    # Turn 2: direct shell run (collapsed by default)
     s.submit("[SC:t4_03_perm]", settle=False)
-    s.wait_for(r"allow once|1\b.*allow", ignore_case=True)
-    perm_snap = s.grab_fast()
-    perm_txt = perm_snap.plain_text().lower()
-    if "1 waiting" not in perm_snap.plain_rows()[-1] or "allow always" not in perm_txt or "reject" not in perm_txt:
-        raise TestFailure(f"Expected permission gate with '1 waiting', 'allow always', and 'reject'.\n{perm_snap.dump()}")
-    time.sleep(0.65)
-    s.keys("1", settle=False)
     s.wait_for("perm-turn-done", timeout=20.0)
 
     # Click finished subagent row to expand/collapse
     s1 = s.screen(full=True)
     if "PERM_OUT_SEARCH_TARGET" in s1.plain_text():
-        raise TestFailure(f"Expected PERM_OUT_SEARCH_TARGET collapsed by default after permission allow.\n{s1.dump()}")
+        raise TestFailure(f"Expected PERM_OUT_SEARCH_TARGET collapsed by default after shell run.\n{s1.dump()}")
     pre_clicks = len(s1.find_rows(r"click to expand"))
     if pre_clicks < 2 or "⎿" in s1.plain_text():
         raise TestFailure(f"Expected >= 2 collapsed subagents with 'click to expand' and no '⎿'.\n{s1.dump()}")
@@ -724,7 +716,7 @@ def _t4_06(ctx: TestContext) -> None:
 TESTS: list[TestCase] = [
     TestCase("T4-01", 4, "E1+E2+E3+E4+E5", "Full-Stack Bug Fix Workflow", _t4_01),
     TestCase("T4-02", 4, "E1+E2+E3+E5+E6", "Interactive Inline Shell + Code Edit", _t4_02),
-    TestCase("T4-03", 4, "E2+E3+E4+E5", "Subagent Audit + Permission Gate + Click Expand & Scroll Return", _t4_03),
+    TestCase("T4-03", 4, "E2+E3+E4+E5", "Subagent Audit + Shell Collapse + Click Expand & Scroll Return", _t4_03),
     TestCase("T4-04", 4, "E1+E2+E3+E4+E5+E6", "Narrow/Short ASCII Monochrome Pair-Programming", _t4_04),
     TestCase("T4-05", 4, "E1+E2+E3+E5+E6", "Wide Light-Terminal 256-Color Code Review", _t4_05),
     TestCase("T4-06", 4, "E1+E2+E3+E4+E5+E6", "/home, HTTP 429 Retry, SIGHUP Relaunch & /new", _t4_06),

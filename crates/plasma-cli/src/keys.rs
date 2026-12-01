@@ -7,11 +7,10 @@ use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | path";
 
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 8] = [
     "model",
     "image_model",
     "effort",
-    "yolo",
     "web.allow_private",
     "web.search.provider",
     "web.search.key_env",
@@ -34,7 +33,7 @@ fn split(key: &str) -> Result<(&str, &str), String> {
 
 fn literal(key: &str, val: &str) -> Result<String, String> {
     match key {
-        "yolo" | "web.allow_private" => match val {
+        "web.allow_private" => match val {
             "true" | "false" => Ok(val.to_owned()),
             _ => Err(format!("{key} is true or false")),
         },
@@ -154,8 +153,8 @@ mod tests {
     #[test]
     fn literal_validates_booleans_channels_and_escapes_strings()
     -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(literal("yolo", "true")?, "true");
-        assert!(literal("yolo", "yes").is_err());
+        assert_eq!(literal("web.allow_private", "true")?, "true");
+        assert!(literal("web.allow_private", "yes").is_err());
         assert_eq!(literal("update.channel", "dev")?, "\"dev\"");
         assert!(literal("update.channel", "nightly").is_err());
         assert!(literal("model", "").is_err());

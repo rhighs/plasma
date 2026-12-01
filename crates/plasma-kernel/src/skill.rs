@@ -1023,14 +1023,7 @@ mod tests {
         ] {
             assert!(!valid_name(bad), "{bad:?}");
         }
-        for good in [
-            "a",
-            "A-b_c.d",
-            "a:b",
-            "My Skill",
-            "é",
-            "superflow:brainstorm",
-        ] {
+        for good in ["a", "A-b_c.d", "a:b", "My Skill", "é", "toolkit:brainstorm"] {
             assert!(valid_name(good), "{good:?}");
         }
         assert!(parse("x", Path::new("/x"), "a<b").is_err());

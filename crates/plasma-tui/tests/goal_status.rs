@@ -38,7 +38,7 @@ fn goal_badge_and_running_count_survive_long_models_at_every_tier()
                             model: Some(model),
                             goal: Some(&goal),
                             subagents: 3,
-                            directory: Some("/Users/rhighs/repos/plasma"),
+                            directory: Some("/Users/dev/plasma"),
                             branch: Some("main"),
                             waiting: 2,
                             cost: Some(1.84),

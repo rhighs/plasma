@@ -1,29 +1,26 @@
 # Releasing
 
-Plasma follows [Semantic Versioning](https://semver.org/). Every crate shares the workspace version in `Cargo.toml`, and workspace crates pin each other with `=` so a published set always matches. Before 1.0, a minor bump (`0.2.0` → `0.3.0`) may break things and a patch bump only fixes. Pre-releases use `-rc.N`.
+Plasma follows [Semantic Versioning](https://semver.org/). All crates share the workspace version in `Cargo.toml` and pin internal dependencies with `=` so every published crate stays locked to the same release. While below `1.0`, minor bumps (`0.2.0` to `0.3.0`) may include breaking changes and patch bumps contain fixes. Pre-releases append `-rc.N`.
 
-Development builds carry the version automatically: a build of a tagged `vX.Y.Z` commit reports `X.Y.Z`, and any other commit reports `X.Y.Z-dev.<rev-list-count>+<short-sha>` (derived from the repository at build time by `plasma-version`). No manual bump is needed between releases.
+Build versions derive automatically from git via `plasma-version`: tagged `vX.Y.Z` commits report `X.Y.Z`, and untagged commits report `X.Y.Z-dev.<commit-count>+<short-sha>`. Nothing needs a manual version bump between releases.
 
-Commits follow `type(scope): summary` (see `AGENTS.md`); `git cliff` turns them into `CHANGELOG.md` using `cliff.toml`.
+Commit titles use `type(scope): summary` (see [AGENTS.md](../AGENTS.md)), and `git cliff` generates `CHANGELOG.md` from `cliff.toml`.
 
-## Cutting a release
+## Release checklist
 
-1. Set `version` in `[workspace.package]` and every `version = "=X.Y.Z"` on workspace dependencies to the new version.
+1. Update `version` in `[workspace.package]` and all `version = "=X.Y.Z"` internal crate pins in `Cargo.toml`.
 2. Regenerate the changelog: `git cliff --tag vX.Y.Z -o CHANGELOG.md`.
-3. Run `script/affected test` and `script/affected clippy`, then `cargo package --workspace`.
-4. Commit as `chore(release): vX.Y.Z`, tag `vX.Y.Z`, and push `main` and the tag.
-5. Publish in dependency order with the token from 1Password:
+3. Verify tests, lints, and packaging: `script/affected test`, `script/affected clippy`, and `cargo package --workspace`.
+4. Commit with `chore(release): vX.Y.Z`, create tag `vX.Y.Z`, and push both `main` and the tag.
+5. Publish workspace crates in dependency order with your crates.io token:
 
    ```sh
-   CARGO_REGISTRY_TOKEN="$(op read 'op://Superaligned Team/crates.io publishing token/credential')" \
-     cargo publish --workspace
+   CARGO_REGISTRY_TOKEN="<your-crates-io-token>" cargo publish --workspace
    ```
 
-6. Reinstall locally with `./install.sh`.
+6. Refresh your local install with `./install.sh`.
 
 ## Installing from crates.io
-
-Install the `plasma` binary:
 
 ```sh
 cargo install --locked plasma-cli --bin plasma

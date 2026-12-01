@@ -580,3 +580,62 @@ fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_boun
         }
     }
 }
+
+#[test]
+fn streaming_prose_with_pipes_renders_immediately_while_unclosed_tables_wait() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut md = Markdown::new();
+    let id = BlockId::new("pipe_prose", 0);
+    let prose = "Compare modes: A | B | C while streaming";
+    let rendered = plain_rows(&md.render(&id, prose, false, 80, theme, true)).join("\n");
+    assert!(
+        rendered.contains("Compare modes: A | B | C while streaming"),
+        "ordinary streaming prose with pipes must not be hidden: {rendered:?}"
+    );
+
+    let table_id = BlockId::new("open_table", 0);
+    let open_table = "Intro line.\n\n| Key | Value |\n| --- | --- |\n| one | 1 |";
+    let table_rendered =
+        plain_rows(&md.render(&table_id, open_table, false, 80, theme, true)).join("\n");
+    assert!(table_rendered.contains("Intro line."), "{table_rendered:?}");
+    assert!(
+        !table_rendered.contains("one"),
+        "genuinely unclosed GFM table should still wait until closed: {table_rendered:?}"
+    );
+
+    let closed_table =
+        plain_rows(&md.render(&table_id, open_table, true, 80, theme, true)).join("\n");
+    assert!(closed_table.contains("one"), "{closed_table:?}");
+}
+
+#[test]
+fn committed_boundary_and_prefix_rows_stay_immutable_as_streaming_extends() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut md = Markdown::new();
+    let id = BlockId::new("stream_boundary", 0);
+
+    // Single paragraph or trailing blank line without next non-indented line has boundary 0.
+    assert_eq!(
+        plasma_tui::markdown::committed_boundary("First para\n\n"),
+        0
+    );
+    assert_eq!(
+        plasma_tui::markdown::committed_boundary("- item\n\n  continuation"),
+        0
+    );
+
+    let step1 = "First paragraph here.\n\nSecond paragraph starts";
+    let b1 = plasma_tui::markdown::committed_boundary(step1);
+    assert!(b1 > 0 && &step1[..b1] == "First paragraph here.\n\n");
+    let lines1 = md.render(&id, step1, false, 80, theme, true);
+    let prefix1 = md.committed_prefix_rows(&id, step1, 80, theme);
+    assert!(prefix1 > 0 && prefix1 < lines1.len());
+
+    let step2 = "First paragraph here.\n\nSecond paragraph starts and grows.\n\nThird begins";
+    let lines2 = md.render(&id, step2, false, 80, theme, true);
+    assert_eq!(
+        plain_rows(&lines1[..prefix1]),
+        plain_rows(&lines2[..prefix1]),
+        "committed prefix rows must never shift when later paragraphs arrive"
+    );
+}

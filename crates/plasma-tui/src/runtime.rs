@@ -40,7 +40,7 @@ use plasma_tui_core::{
 };
 use ratatui::crossterm::event::{self, KeyEvent, KeyEventKind};
 use ratatui::layout::Rect;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use std::collections::{BTreeSet, HashMap};
 use std::io::IsTerminal;
@@ -70,6 +70,8 @@ const MAX_OVERLAY_FILTER_CHARS: usize = 256;
 /// How long after a request appears, or after the last typed-ahead key, the
 /// keys that would answer it are held back.
 const REQUEST_GUARD: Duration = Duration::from_millis(500);
+/// How often host CPU, RAM, and disk space refresh while the terminal is focused.
+const STATS_POLL: Duration = Duration::from_secs(5);
 /// Maximum additional queued events drained after the initial event in one
 /// `Runtime::run` iteration (64 events total per batch).
 const MAX_COALESCE_EXTRA: usize = 63;
@@ -89,11 +91,17 @@ fn is_interactive_input(input: &Input) -> bool {
     !matches!(input, Input::Resize)
 }
 
+/// True for explicit operator interaction (key, paste) that proves the terminal
+/// window is active even if a prior `FocusIn` event was dropped by tmux, SSH,
+/// or a mobile terminal.
+fn is_user_action(input: &Input) -> bool {
+    matches!(input, Input::Key(_) | Input::Paste(_))
+}
+
 /// Who owns the next key press, from the state and the runtime's own view.
 pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     let active = state.active_session();
     let scope = state.request_scope();
-    let permission = state.requests.permission_in(&scope).is_some();
     let form = state.requests.form_in(&scope).is_some();
     // An overlay can cover the request zone, so it keeps the keys: a filter
     // typed there must never answer a request the operator cannot see. The
@@ -102,11 +110,10 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     KeyContext {
         // A request drawn in the draft's place owns the keys; the popup of the
         // hidden draft waits until it is answered.
-        popup: popup && !permission && !form,
+        popup: popup && !form,
         slash_popup: false,
         overlay,
         sideways: state.overlays.top() == Some(Overlay::Settings),
-        permission: permission && !overlay,
         form: form && !overlay,
         guard: false,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
@@ -123,21 +130,17 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     }
 }
 
-/// The request that owns the keys: the head permission, else the head form, of
-/// the active scope, and none while an overlay covers the request zone.
+/// The request that owns the keys: the head form of the active scope, and none
+/// while an overlay covers the request zone.
 pub fn request_head(state: &AppState) -> Option<String> {
-    if state.requests.permissions().is_empty() && state.requests.forms().is_empty() {
+    if state.requests.forms().is_empty() {
         return None;
     }
     if !state.overlays.is_empty() {
         return None;
     }
     let scope = state.request_scope();
-    state
-        .requests
-        .permission_in(&scope)
-        .map(|request| request.id.clone())
-        .or_else(|| state.requests.form_in(&scope).map(|form| form.id.clone()))
+    state.requests.form_in(&scope).map(|form| form.id.clone())
 }
 
 /// Keeps keys typed ahead of a request from answering it. A key typed
@@ -440,6 +443,10 @@ pub(crate) struct Runtime {
     /// Coalesced reads in flight; true when another was asked for meanwhile.
     inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
+    stats_task: Option<tokio::task::JoinHandle<()>>,
+    stats_directory: Option<String>,
+    stats_polled: Option<Instant>,
+    stats_sampler: Arc<tokio::sync::Mutex<crate::system_stats::Sampler>>,
     keymap: KeyMap,
     keys: KeyState,
     guard: RequestGuard,
@@ -461,13 +468,16 @@ pub(crate) struct Runtime {
     tail_rows: (u16, usize),
     /// The session whose recent page was already written.
     emitted: Option<String>,
-    /// Whether the top orb banner has already been committed to inline scrollback.
+    /// Whether the top orb banner has been committed into inline scrollback
+    /// since launch or the last screen/session reset.
     banner_committed: bool,
     /// Whether the live morphing Plasma orb header was on screen in the last frame.
     banner_visible: bool,
     /// Rewrite every retained block on the next draw (`ctrl+l`).
     reemit_all: bool,
     history_view: bool,
+    /// Active live output stream viewer for an anchored background shell command.
+    shell_view: Option<crate::shell_view::ShellView>,
     /// The width of the last draw, used for request-zone scrolling.
     last_width: u16,
     /// `terminal.title` from `[tui]`.
@@ -579,6 +589,10 @@ impl Runtime {
             effect_tx: inbox_tx,
             inflight: Arc::default(),
             effects,
+            stats_task: None,
+            stats_directory: None,
+            stats_polled: None,
+            stats_sampler: Arc::new(tokio::sync::Mutex::new(crate::system_stats::Sampler::new())),
             keymap,
             keys: KeyState::default(),
             guard: RequestGuard::default(),
@@ -599,6 +613,7 @@ impl Runtime {
             banner_visible: true,
             reemit_all: false,
             history_view: false,
+            shell_view: None,
             last_width: 80,
             terminal_title: config.terminal.title.unwrap_or(false),
             reasoning_default,
@@ -623,6 +638,8 @@ impl Runtime {
             let animate_welcome = self.focused
                 && self.banner_visible
                 && crate::home::welcome_visible(&self.state)
+                && !self.history_view
+                && self.shell_view.is_none()
                 && !tick_redraws(&self.state);
             if animate_welcome && !was_animating {
                 next_welcome = tokio::time::Instant::now() + welcome_step;
@@ -633,6 +650,7 @@ impl Runtime {
                 Some(input) = self.inputs.recv() => {
                     let was_dirty = self.dirty;
                     let mut interacted = is_interactive_input(&input);
+                    let mut user_acted = is_user_action(&input);
                     let mut resized = matches!(input, Input::Resize);
                     self.on_input(input);
                     let mut remaining = MAX_COALESCE_EXTRA;
@@ -641,10 +659,16 @@ impl Runtime {
                             break;
                         };
                         interacted |= is_interactive_input(&next);
+                        user_acted |= is_user_action(&next);
                         resized |= matches!(next, Input::Resize);
                         self.on_input(next);
                     }
                     self.watch_request();
+                    if user_acted && !self.focused {
+                        self.focused = true;
+                        self.write_title(false);
+                        self.dirty = true;
+                    }
                     if interacted {
                         if !self.caret.0 {
                             self.dirty = true;
@@ -723,6 +747,9 @@ impl Runtime {
             }
         };
         update(&mut self.state, Msg::Shutdown);
+        if let Some(task) = self.stats_task.take() {
+            task.abort();
+        }
         self.terminal.restore();
         if result.is_ok()
             && !terminal::stop_requested()
@@ -761,7 +788,12 @@ impl Runtime {
             Input::Key(key) => {
                 self.guard_held =
                     key.kind == KeyEventKind::Press && self.guard.holds(Instant::now());
-                let context = if self.history_view {
+                let context = if self.shell_view.is_some() {
+                    KeyContext {
+                        stop_ask: self.state.stop_ask.is_some(),
+                        ..KeyContext::idle()
+                    }
+                } else if self.history_view {
                     KeyContext::idle()
                 } else {
                     self.context()
@@ -780,6 +812,7 @@ impl Runtime {
                 self.focused = focused;
                 if focused {
                     self.write_title(false);
+                    self.poll_system_stats();
                 }
                 self.dirty = true;
             }
@@ -798,7 +831,7 @@ impl Runtime {
     }
 
     fn paste(&mut self, text: &str) {
-        if self.history_view {
+        if self.history_view || self.shell_view.is_some() {
             return;
         }
         let text = prepare_paste(text);
@@ -806,9 +839,6 @@ impl Runtime {
             return;
         }
         let context = self.context();
-        if context.permission {
-            return;
-        }
         if context.form {
             if let Some(form) = self.form_id() {
                 for value in text.chars().filter(|value| *value != '\n') {
@@ -838,6 +868,69 @@ impl Runtime {
     }
 
     fn apply(&mut self, action: Action) {
+        if self.shell_view.is_some() {
+            match action {
+                Action::StopAnswer(yes) => self.send(Msg::AnswerStop { yes }),
+                Action::Quit => self.quit = true,
+                Action::Back => {
+                    self.shell_view = None;
+                    self.dirty = true;
+                }
+                Action::Up | Action::HistoryPrevious => {
+                    if let Some(view) = &mut self.shell_view {
+                        view.scroll.scroll(-1);
+                        self.dirty = true;
+                    }
+                }
+                Action::Down | Action::HistoryNext => {
+                    if let Some(view) = &mut self.shell_view {
+                        view.scroll.scroll(1);
+                        self.dirty = true;
+                    }
+                }
+                Action::TranscriptPageUp => {
+                    let delta = -page(self.page_rows);
+                    if let Some(view) = &mut self.shell_view {
+                        view.scroll.scroll(delta);
+                        self.dirty = true;
+                    }
+                }
+                Action::TranscriptPageDown => {
+                    let delta = page(self.page_rows);
+                    if let Some(view) = &mut self.shell_view {
+                        view.scroll.scroll(delta);
+                        self.dirty = true;
+                    }
+                }
+                Action::Home => {
+                    if let Some(view) = &mut self.shell_view {
+                        view.scroll.jump_to(0);
+                        self.dirty = true;
+                    }
+                }
+                Action::End => {
+                    if let Some(view) = &mut self.shell_view {
+                        view.scroll.follow();
+                        self.dirty = true;
+                    }
+                }
+                Action::Insert('x') => {
+                    let stop = self.shell_view.as_ref().and_then(|v| {
+                        let task = self.state.tasks.task(&v.task_id)?;
+                        crate::shell_view::stoppable(Some(task))
+                            .then(|| (v.task_id.clone(), format!("$ {}", task.title)))
+                    });
+                    if let Some((task_id, label)) = stop {
+                        self.send(Msg::AskStop {
+                            tasks: vec![task_id],
+                            label,
+                        });
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if self.history_view {
             match action {
                 Action::Back | Action::Quit => {
@@ -901,6 +994,7 @@ impl Runtime {
                 self.renderer.reset();
                 self.emitted = None;
                 self.banner_committed = false;
+                self.banner_visible = true;
                 self.reemit_all = true;
                 self.dirty = true;
             }
@@ -1085,15 +1179,6 @@ impl Runtime {
                 }
                 self.dirty = true;
             }
-            Action::RequestAllowOnce => {
-                self.answer_permission(plasma_protocol::PermissionReply::Once)
-            }
-            Action::RequestAllowAlways => {
-                self.answer_permission(plasma_protocol::PermissionReply::Always)
-            }
-            Action::RequestReject => {
-                self.answer_permission(plasma_protocol::PermissionReply::Reject)
-            }
             Action::FormNext => self.focus_form(1),
             Action::FormPrevious => self.focus_form(-1),
             // Enter answers the focused question and moves to the next one;
@@ -1164,25 +1249,21 @@ impl Runtime {
                         .agent_index(&panel)
                         .and_then(|idx| panel.agents.get(idx))
                         && row.kind == agents::RowKind::Shell
+                        && let Some(task_id) = row.task_id.clone()
                     {
-                        let preview = row.log.as_deref().and_then(agents::tail_log);
-                        let text = match (preview, row.log.as_deref()) {
-                            (Some(line), Some(path)) => format!("$ {}: {line} ({path})", row.title),
-                            (Some(line), None) => format!("$ {}: {line}", row.title),
-                            (None, Some(path)) => {
-                                format!("$ {} (no output yet · {path})", row.title)
-                            }
-                            (None, None) => format!("$ {} (running)", row.title),
-                        };
-                        self.send(Msg::Notice { text, error: false });
+                        self.open_shell_view(task_id);
                         return;
                     }
                 }
                 // The runtime owns these drill-downs so Escape returns to the parent.
                 if let Some(target) = self.view.agent_open_target(&self.state, &action) {
                     if let Some(id) = target {
-                        if id.starts_with("task:") {
-                            self.send(Msg::OverlayAccept);
+                        if let Some(task_id) = id.strip_prefix("task:") {
+                            let task_id = task_id.to_owned();
+                            if !self.state.overlays.is_empty() {
+                                self.send(Msg::PopOverlay);
+                            }
+                            self.open_shell_view(task_id);
                         } else {
                             self.open_session(id);
                         }
@@ -1357,19 +1438,6 @@ impl Runtime {
         }
         if self.form_id().is_some() {
             self.focus_form(delta);
-            return;
-        }
-        if self
-            .state
-            .requests
-            .permission_in(&self.state.request_scope())
-            .is_some()
-        {
-            let total = self.request_rows();
-            self.send(Msg::ScrollRequests {
-                delta,
-                total_rows: total,
-            });
         }
     }
 
@@ -1396,16 +1464,6 @@ impl Runtime {
         }
     }
 
-    fn request_rows(&self) -> usize {
-        overlays::request_zone(
-            &self.state.requests,
-            &self.state.request_scope(),
-            self.last_width.saturating_sub(layout::COMPOSER_INSET),
-            self.theme,
-        )
-        .len()
-    }
-
     fn form_id(&self) -> Option<String> {
         self.state
             .requests
@@ -1418,22 +1476,6 @@ impl Runtime {
             self.state.requests.focus_form(&form_id, delta);
         }
         self.dirty = true;
-    }
-
-    fn answer_permission(&mut self, decision: plasma_protocol::PermissionReply) {
-        let Some(request_id) = self
-            .state
-            .requests
-            .permission_in(&self.state.request_scope())
-            .map(|request| request.id.clone())
-        else {
-            return;
-        };
-        self.send(Msg::ReplyPermission {
-            request_id,
-            decision,
-        });
-        self.state.requests.reset_scroll();
     }
 
     fn push(&mut self, overlay: Overlay) {
@@ -1487,6 +1529,21 @@ impl Runtime {
             None => None,
         };
         self.view.focus_agent(&panel, focus);
+        self.dirty = true;
+    }
+
+    fn open_shell_view(&mut self, task_id: String) {
+        let mut view = crate::shell_view::ShellView::new(task_id);
+        let log = self
+            .state
+            .tasks
+            .task(&view.task_id)
+            .and_then(|task| task.log.as_deref());
+        let _ = view.refresh(log);
+        self.shell_view = Some(view);
+        self.history_view = false;
+        self.view.popup = None;
+        self.view.popup_dismissed = true;
         self.dirty = true;
     }
 
@@ -1565,10 +1622,14 @@ impl Runtime {
             }
             terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;
+            self.shell_view = None;
+            if active_before.is_some() {
+                self.banner_committed = false;
+                self.banner_visible = true;
+            }
             self.state.history_prepended = false;
             self.renderer.reset();
             self.emitted = None;
-            self.banner_committed = false;
             self.reemit_all = false;
             self.view.popup = None;
             // `session.thinking` from `[tui]` is the default for a session
@@ -1599,6 +1660,8 @@ impl Runtime {
 
     fn on_message(&mut self, msg: Msg) {
         let location_loaded = matches!(&msg, Msg::LocationLoaded(_));
+        let is_stats = matches!(&msg, Msg::SystemStatsLoaded { .. });
+        let stats_before = is_stats.then(|| self.state.footer().system_stats);
         if let Msg::Event(event) = &msg {
             self.log.session_event(event);
         }
@@ -1611,9 +1674,55 @@ impl Runtime {
             // Catalogue reads use the resolved directory, so they start after
             // the first location read rather than racing it.
             self.start_catalog();
+            self.poll_system_stats();
         }
         self.refresh_popup();
-        self.dirty = true;
+        if !is_stats || stats_before != Some(self.state.footer().system_stats) {
+            self.dirty = true;
+        }
+    }
+
+    fn poll_system_stats(&mut self) {
+        let Some(directory) = self.state.location.directory().map(str::to_owned) else {
+            return;
+        };
+        if self.stats_directory.as_deref() != Some(directory.as_str()) {
+            if let Some(task) = self.stats_task.take() {
+                task.abort();
+            }
+            self.stats_directory = Some(directory.clone());
+            self.stats_polled = None;
+        }
+        if !self.focused && self.stats_polled.is_some() {
+            return;
+        }
+        if self
+            .stats_task
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            return;
+        }
+        if self
+            .stats_polled
+            .is_some_and(|at| at.elapsed() < STATS_POLL)
+        {
+            return;
+        }
+        self.stats_polled = Some(Instant::now());
+        let tx = self.effect_tx.clone();
+        let sampler = Arc::clone(&self.stats_sampler);
+        self.stats_task = Some(tokio::spawn(async move {
+            let stats = {
+                let mut guard = sampler.lock().await;
+                guard.sample(std::path::Path::new(&directory)).await
+            };
+            let _ = tx.send(Msg::SystemStatsLoaded {
+                directory,
+                stats,
+                sampled_at: now_ms(),
+            });
+        }));
     }
 
     /// Start catalogue reads once the location resolves.
@@ -1653,7 +1762,20 @@ impl Runtime {
         self.dirty |= retry.as_ref() != self.state.retry_notice();
         self.effects.extend(effects);
         self.dirty |= notice_before.as_ref() != self.state.displayed_notice();
-        let redraws = tick_redraws(&self.state);
+        self.poll_system_stats();
+        let mut shell_live = false;
+        if let Some(view) = self.shell_view.as_mut() {
+            let task = self.state.tasks.task(&view.task_id);
+            let log = task.and_then(|task| task.log.as_deref());
+            if view.refresh(log) {
+                self.dirty = true;
+            }
+            shell_live = crate::shell_view::stoppable(task);
+            if shell_live {
+                self.dirty = true;
+            }
+        }
+        let redraws = tick_redraws(&self.state) || shell_live;
         if redraws {
             self.dirty = true;
         }
@@ -1761,6 +1883,7 @@ impl Runtime {
         self.renderer.reset();
         self.emitted = None;
         self.banner_committed = false;
+        self.banner_visible = true;
         self.state.scroll.follow();
         self.state.screen = self.mode;
         self.dirty = true;
@@ -1772,6 +1895,7 @@ impl Runtime {
         self.renderer.reset();
         self.emitted = None;
         self.banner_committed = false;
+        self.banner_visible = true;
         self.dirty = true;
     }
 
@@ -1815,9 +1939,110 @@ impl Runtime {
         }
     }
 
+    fn welcome_banner(&self, width: u16, max_height: u16) -> Vec<Line<'static>> {
+        crate::home::welcome_lines_in(
+            &self.state,
+            wiring::VERSION
+                .split_once('+')
+                .map_or(wiring::VERSION, |(v, _)| v),
+            now_ms(),
+            width,
+            max_height,
+            self.theme,
+        )
+    }
+
+    fn draw_shell_view(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
+        let width = size.width;
+        let now = self.state.connection.now();
+        let theme = self.theme;
+        let Some(task_id) = self.shell_view.as_ref().map(|view| view.task_id.clone()) else {
+            return Ok(());
+        };
+        let task = self.state.tasks.task(&task_id).cloned();
+        let running = crate::shell_view::stoppable(task.as_ref());
+        let view_height = match self.mode {
+            ScreenMode::Fullscreen => size.height,
+            ScreenMode::Inline => layout::inline_height(size.height),
+        };
+        let header = crate::shell_view::header_line(task.as_ref(), &task_id, now, width, theme);
+        let (body_lines, scroll_offset, following, body_h) = {
+            let Some(view) = self.shell_view.as_mut() else {
+                return Ok(());
+            };
+            let _ = view.refresh(task.as_ref().and_then(|t| t.log.as_deref()));
+            let show_latest = !view.scroll.following() && view_height >= 4;
+            let body_h = view_height
+                .saturating_sub(2)
+                .saturating_sub(u16::from(show_latest));
+            let lines = view.render_body(task.as_ref(), now, width, usize::from(body_h), theme);
+            (lines, view.scroll.offset(), view.scroll.following(), body_h)
+        };
+        let footer = if let Some(ask) = &self.state.stop_ask {
+            layout::clip_line(
+                Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(
+                        format!("stop {}? y/n", ask.label),
+                        theme.style(TextRole::Waiting),
+                    ),
+                ]),
+                width,
+                theme,
+            )
+        } else {
+            crate::shell_view::footer_line(running, following, width, theme)
+        };
+
+        self.banner_visible = false;
+        self.page_rows = usize::from(body_h.max(1));
+
+        self.terminal.terminal_mut().draw(|frame| {
+            let area = frame.area();
+            if let Some(background) = theme.background() {
+                frame
+                    .buffer_mut()
+                    .set_style(area, ratatui::style::Style::default().bg(background));
+            }
+            if area.height == 0 {
+                return;
+            }
+            frame.render_widget(
+                Paragraph::new(header),
+                Rect::new(area.x, area.y, area.width, 1),
+            );
+            let show_latest = scroll_offset > 0 && area.height >= 4;
+            let body_height = area
+                .height
+                .saturating_sub(u16::from(area.height > 1) + 1)
+                .saturating_sub(u16::from(show_latest));
+            if body_height > 0 {
+                let body = Rect::new(area.x, area.y + 1, area.width, body_height);
+                frame.render_widget(Paragraph::new(body_lines), body);
+            }
+            if show_latest {
+                let rule_rect = Rect::new(area.x, area.bottom() - 2, area.width, 1);
+                frame.render_widget(
+                    Paragraph::new(layout::latest_rule(scroll_offset, area.width, theme)),
+                    rule_rect,
+                );
+            }
+            if area.height > 1 {
+                frame.render_widget(
+                    Paragraph::new(footer),
+                    Rect::new(area.x, area.bottom() - 1, area.width, 1),
+                );
+            }
+        })?;
+        Ok(())
+    }
+
     fn draw_fullscreen(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
         let width = size.width;
         self.last_width = width;
+        if self.shell_view.is_some() {
+            return self.draw_shell_view(size);
+        }
         let now = self.state.connection.now();
         let panel = agents::panel(&self.state);
         let mut screen = self.screen(Vec::new(), width, size.height, &panel);
@@ -1846,16 +2071,7 @@ impl Runtime {
         let height = usize::from(avail_tail.saturating_sub(todo_take));
         let theme = self.theme;
         let banner = if !self.state.home_visible() {
-            crate::home::welcome_lines_in(
-                &self.state,
-                wiring::VERSION
-                    .split_once('+')
-                    .map_or(wiring::VERSION, |(v, _)| v),
-                now_ms(),
-                area.width,
-                u16::try_from(height).unwrap_or(u16::MAX),
-                theme,
-            )
+            self.welcome_banner(area.width, u16::try_from(height).unwrap_or(u16::MAX))
         } else {
             Vec::new()
         };
@@ -1899,6 +2115,10 @@ impl Runtime {
         self.last_width = width;
         let active = self.state.active_session().map(str::to_string);
         let now = self.state.connection.now();
+        if self.shell_view.is_some() {
+            self.terminal.clear_top()?;
+            return self.draw_shell_view(size);
+        }
         if self.history_view {
             self.banner_visible = false;
             self.terminal.clear_top()?;
@@ -1915,12 +2135,18 @@ impl Runtime {
             let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
             self.note_output(grew, self.state.scroll.following() && self.focused);
             self.tail_rows = (width, tail.rows);
-            let hint = Line::from(format!(
-                "history   {}{} scroll   esc back",
-                self.theme.up(),
-                self.theme.down()
-            ))
-            .style(self.theme.style(TextRole::Dim));
+            let hint = overlays::fit_key_hints(
+                &[
+                    ("history".to_string(), ""),
+                    (
+                        format!("{}{}", self.theme.up(), self.theme.down()),
+                        "scroll",
+                    ),
+                    ("esc".to_string(), "back"),
+                ],
+                width,
+                self.theme,
+            );
             self.terminal.terminal_mut().draw(|frame| {
                 let area = frame.area();
                 let body = Rect {
@@ -1943,7 +2169,24 @@ impl Runtime {
         // A DEC scrolling region needs two rows above the viewport.
         // Keep blocks in the live tail until there is room to commit them.
         let inline = layout::inline_height(size.height);
-        let can_commit = size.height - inline >= 2;
+        let above = size.height.saturating_sub(inline);
+        let can_commit = above >= 2;
+        let panel = agents::panel(&self.state);
+        let preview = self.screen(Vec::new(), width, inline, &panel);
+        let preview_view = layout::viewport_with_pending(
+            Rect::new(0, 0, width, inline),
+            u16::try_from(preview.prompt.len()).unwrap_or(1),
+            u16::try_from(preview.request.len()).unwrap_or(0),
+            preview.live.is_some(),
+            u16::try_from(preview.agents.len()).unwrap_or(0),
+            u16::try_from(preview.pending.len()).unwrap_or(0),
+        );
+        let tail_budget = usize::from(
+            preview_view
+                .tail
+                .height
+                .saturating_sub(u16::from(preview.breadcrumb.is_some())),
+        );
         let page = if !can_commit {
             None
         } else if self.reemit_all {
@@ -1960,130 +2203,94 @@ impl Runtime {
         };
         if let Some(page) = page {
             self.reemit_all = false;
-            let mut rows = Vec::new();
-            let has_page = !page.rows.is_empty() || page.omitted.is_some();
-            if has_page && !self.banner_committed {
-                let banner = crate::home::welcome_lines(
-                    &self.state,
-                    wiring::VERSION
-                        .split_once('+')
-                        .map_or(wiring::VERSION, |(v, _)| v),
-                    now_ms(),
-                    width,
-                    self.theme,
-                );
-                if !banner.is_empty() {
-                    rows.extend(banner);
-                    rows.push(Line::default());
-                    self.banner_committed = true;
-                }
-            }
+            let mut rest = Vec::new();
             if let Some(omitted) = page.omitted {
-                rows.push(omitted);
-                rows.push(Line::default());
+                rest.push(omitted);
+                rest.push(Line::default());
             }
-            rows.extend(page.rows);
-            if !rows.is_empty() {
-                self.terminal.clear_top()?;
-                self.terminal.insert(&rows)?;
+            rest.extend(page.rows);
+            if !rest.is_empty() {
+                if !self.banner_committed && !self.state.home_visible() {
+                    let banner = self.welcome_banner(width, above.max(1));
+                    let mut after = Vec::with_capacity(rest.len() + 1);
+                    if !banner.is_empty() {
+                        after.push(Line::default());
+                    }
+                    after.extend(rest);
+                    self.terminal.insert_with_banner(&banner, &after, size)?;
+                    self.banner_committed = !banner.is_empty();
+                } else {
+                    self.terminal.clear_top()?;
+                    self.terminal.insert(&rest)?;
+                }
                 self.note_output(true, self.focused);
             }
             self.renderer.mark_committed(&page.ids);
             self.renderer.mark_committed(&page.omitted_ids);
-            self.emitted = active.clone();
+            self.emitted = active;
         }
 
-        let plan = self.renderer.plan(
+        let plan = self.renderer.plan_inline(
             &self.state.blocks(),
             &transcript::subagents(&self.state.tasks, self.state.active_session()),
             !can_commit || holds_commits(&self.state, self.emitted.as_deref()),
             now,
             width,
+            tail_budget,
         );
-        if !plan.commit.is_empty() {
-            let mut rows = Vec::new();
-            if !self.banner_committed {
-                let banner = crate::home::welcome_lines(
-                    &self.state,
-                    wiring::VERSION
-                        .split_once('+')
-                        .map_or(wiring::VERSION, |(v, _)| v),
-                    now_ms(),
-                    width,
-                    self.theme,
-                );
-                if !banner.is_empty() {
-                    rows.extend(banner);
-                    rows.push(Line::default());
-                    self.banner_committed = true;
+        if !plan.commit.is_empty() || !plan.stream_commit.is_empty() {
+            let committed = transcript::commit_lines(&plan);
+            if !committed.is_empty() {
+                if !self.banner_committed && !self.state.home_visible() {
+                    let banner = self.welcome_banner(width, above.max(1));
+                    let mut after = Vec::with_capacity(committed.len() + 1);
+                    if !banner.is_empty() {
+                        after.push(Line::default());
+                    }
+                    after.extend(committed);
+                    self.terminal.insert_with_banner(&banner, &after, size)?;
+                    self.banner_committed = !banner.is_empty();
+                } else {
+                    self.terminal.clear_top()?;
+                    self.terminal.insert(&committed)?;
                 }
+                self.note_output(true, self.focused);
             }
-            rows.extend(transcript::commit_lines(&plan));
-            self.terminal.clear_top()?;
-            self.terminal.insert(&rows)?;
-            self.note_output(true, self.focused);
             self.renderer.mark_committed(&plan.commit_ids());
+            self.renderer.mark_streamed(&plan.stream_advances);
         }
         if self.focused {
             self.note_output(false, true);
         }
 
-        let panel = agents::panel(&self.state);
         let mut tail_lines = transcript::tail_lines(&plan);
         let mut painted_top = false;
         let mut tail_from_top = false;
-        let mut banner_active = false;
-        if !self.banner_committed && !self.state.home_visible() {
-            if !self.state.overlays.is_empty() {
-                // Keep the already-painted top banner visible (paused) while an
-                // overlay is open rather than erasing and flashing it.
-                if self.terminal.has_top() {
-                    painted_top = true;
-                }
-            } else {
-                let version = wiring::VERSION
-                    .split_once('+')
-                    .map_or(wiring::VERSION, |(v, _)| v);
-                let above = size.height.saturating_sub(inline);
-                if self.terminal.inserted() == 0 && plan.commit.is_empty() && above >= 1 {
-                    let welcome = crate::home::welcome_lines_in(
-                        &self.state,
-                        version,
-                        now_ms(),
-                        width,
-                        above,
-                        self.theme,
-                    );
-                    if !welcome.is_empty()
-                        && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
-                    {
-                        self.terminal
-                            .paint_top(&welcome, size, self.theme.background())?;
-                        painted_top = true;
-                        banner_active = true;
-                    }
-                }
-                if !painted_top && tail_lines.is_empty() {
-                    let tail_budget = inline.saturating_sub(5).max(1);
-                    let welcome = crate::home::welcome_lines_in(
-                        &self.state,
-                        version,
-                        now_ms(),
-                        width,
-                        tail_budget,
-                        self.theme,
-                    );
-                    if !welcome.is_empty() {
-                        tail_lines = welcome;
-                        tail_from_top = true;
-                        banner_active = true;
-                    }
-                }
-            }
-        }
-        self.banner_visible = banner_active;
-        if !painted_top {
+        if self.state.home_visible() {
             self.terminal.clear_top()?;
+            self.banner_visible = false;
+        } else if !self.banner_committed {
+            let welcome = self.welcome_banner(width, above.max(1));
+            if !welcome.is_empty()
+                && self.terminal.inserted() == 0
+                && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
+            {
+                self.terminal.insert_with_banner(&welcome, &[], size)?;
+                self.banner_committed = true;
+                painted_top = true;
+            } else if tail_lines.is_empty() && !welcome.is_empty() {
+                tail_lines = welcome;
+                tail_from_top = true;
+            }
+            self.banner_visible = painted_top || tail_from_top;
+            if !painted_top {
+                self.terminal.clear_top()?;
+            }
+        } else {
+            let banner = self.welcome_banner(width, above.max(1));
+            self.banner_visible =
+                self.terminal
+                    .repaint_committed_banner(&banner, size, self.theme.background())?;
         }
         let mut screen = self.screen(tail_lines, width, inline, &panel);
         screen.tail_from_top = tail_from_top;
@@ -2122,33 +2329,13 @@ impl Runtime {
             self.theme,
         );
         let scope = self.state.request_scope();
-        let requested = self.state.requests.permission_in(&scope).is_some()
-            || self.state.requests.form_in(&scope).is_some();
-        let rows = dialog_height(width, height, live.is_some(), agents.len());
+        let requested = self.state.requests.form_in(&scope).is_some();
+        let pending = self.state.pending_prompts();
+        let pending_rows = u16::try_from(pending.len()).unwrap_or(3).min(3);
+        let rows = dialog_height(width, height, live.is_some(), agents.len(), pending_rows);
         let filter = self.dialog_filter();
         let (head_rows, tail_rows) = dialog_chrome(rows, filter.is_some(), true);
         let overlay = self.overlay(width, rows.saturating_sub(head_rows + tail_rows));
-        let popup = self
-            .view
-            .popup
-            .as_ref()
-            .filter(|_| !requested)
-            .map(|popup| composer::popup_lines(popup, width, self.theme))
-            .unwrap_or_default();
-        let pending = self.state.pending_prompts();
-        let pending_rows = u16::try_from(pending.len()).unwrap_or(3).min(3);
-        let rows = usize::from(
-            layout::viewport_with_pending(
-                Rect::new(0, 0, width, height),
-                u16::try_from(rows).unwrap_or(u16::MAX),
-                0,
-                live.is_some(),
-                u16::try_from(agents.len()).unwrap_or(0),
-                pending_rows,
-            )
-            .prompt
-            .height,
-        );
         // Every dialog opens in the composer box, titled on its top edge.
         let (prompt, rule) = match &overlay {
             Some(view) => (
@@ -2176,16 +2363,24 @@ impl Runtime {
                 ),
             ),
         };
-        let pending_height = layout::viewport_with_pending(
+        let view = layout::viewport_with_pending(
             Rect::new(0, 0, width, height),
             u16::try_from(prompt.len()).unwrap_or(1),
             0,
             live.is_some(),
             u16::try_from(agents.len()).unwrap_or(0),
             pending_rows,
-        )
-        .pending
-        .height;
+        );
+        let popup = self
+            .view
+            .popup
+            .as_ref()
+            .filter(|_| !requested && overlay.is_none())
+            .map(|popup| {
+                composer::popup_lines_in(popup, width, usize::from(view.rule.y), self.theme)
+            })
+            .unwrap_or_default();
+        let pending_height = view.pending.height;
         Screen {
             breadcrumb: self.breadcrumb(width),
             tail,
@@ -2300,6 +2495,7 @@ impl Runtime {
             attention: self.attention,
             focused: self.focused,
             expanded: self.renderer.expand_all(),
+            system_stats: footer.system_stats,
         };
         layout::status_line(&input, width, self.theme)
     }
@@ -2506,7 +2702,10 @@ pub fn toggle_expand_all(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal refold helper threads screen geometry and banner state"
+)]
 fn refold_with_banner(
     renderer: &mut Renderer,
     state: &mut AppState,
@@ -2555,11 +2754,8 @@ pub fn holds_commits(state: &AppState, emitted: Option<&str>) -> bool {
 }
 
 fn pending(state: &AppState) -> u32 {
-    u32::try_from(
-        state.requests.permissions().len() + state.requests.forms().len()
-            - state.requests.posted().count(),
-    )
-    .unwrap_or(u32::MAX)
+    u32::try_from(state.requests.forms().len() - state.requests.posted().count())
+        .unwrap_or(u32::MAX)
 }
 
 /// Clears `k`'s rerun mark and reports whether it was set; drops `k` when not.
@@ -3041,6 +3237,15 @@ mod runtime_tests {
         assert!(is_interactive_input(&Input::Paste("hi".to_owned())));
         assert!(!is_interactive_input(&Input::Resize));
         assert!(is_interactive_input(&Input::Focus(true)));
+
+        assert!(!is_user_action(&Input::Resize));
+        assert!(!is_user_action(&Input::Focus(false)));
+        assert!(!is_user_action(&Input::Focus(true)));
+        assert!(is_user_action(&Input::Paste("hi".to_owned())));
+        assert!(is_user_action(&Input::Key(KeyEvent::new(
+            event::KeyCode::Char('a'),
+            event::KeyModifiers::NONE
+        ))));
     }
 
     #[test]

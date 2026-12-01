@@ -10,7 +10,6 @@ use serde::Deserialize;
 use tokio::net::lookup_host;
 
 use crate::html::{self, Sel};
-use crate::permission::check;
 use crate::websearch::Search;
 use crate::{Ctx, Error, Output};
 
@@ -112,8 +111,6 @@ pub(crate) async fn fetch(args: FetchArgs, ctx: &Ctx) -> Result<Output, Error> {
         Url::parse(args.url.trim()).map_err(|err| Error::Args(format!("bad url: {err}")))?;
     url.set_fragment(None);
     guard(&url)?;
-    let host = url.host_str().unwrap_or_default().to_owned();
-    check(ctx, "web_fetch", &host, false).await?;
     let sel = args
         .selector
         .as_deref()
@@ -140,17 +137,10 @@ pub(crate) async fn fetch(args: FetchArgs, ctx: &Ctx) -> Result<Output, Error> {
     let web = &ctx.web;
     let key = url.as_str().to_owned();
     let page = match web.cached(&key) {
-        Some(p) => {
-            let final_url = Url::parse(&p.url).map_err(|err| Error::Failed(err.to_string()))?;
-            let final_host = final_url.host_str().unwrap_or_default();
-            if final_host != host {
-                check(ctx, "web_fetch", final_host, false).await?;
-            }
-            p
-        }
+        Some(p) => p,
         None => {
             let got = tokio::select! {
-                r = tokio::time::timeout(web.timeout, get(web, ctx, url)) => r.map_err(|_| {
+                r = tokio::time::timeout(web.timeout, get(web, url)) => r.map_err(|_| {
                     Error::Failed(format!("timed out after {}ms", web.timeout.as_millis()))
                 })??,
                 () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
@@ -195,21 +185,14 @@ fn guard(u: &Url) -> Result<(), Error> {
     Ok(())
 }
 
-async fn get(web: &Web, ctx: &Ctx, start: Url) -> Result<Page, Error> {
+async fn get(web: &Web, start: Url) -> Result<Page, Error> {
     let mut url = start;
-    let mut host = url.host_str().unwrap_or_default().to_owned();
     for _ in 0..=MAX_HOPS {
         let rw = rewrite(&url);
         let (req, accept, issue) = match &rw {
             Some(r) => (r.url.clone(), r.accept, r.issue),
             None => (url.clone(), ACCEPT_PAGE, false),
         };
-        if let Some(req_host) = req.host_str()
-            && req_host != host
-        {
-            check(ctx, "web_fetch", req_host, false).await?;
-            host = req_host.to_owned();
-        }
         let pin = resolve(web, &req).await?;
         let mut b = client(pin)?
             .get(req.clone())
@@ -234,11 +217,6 @@ async fn get(web: &Web, ctx: &Ctx, start: Url) -> Result<Page, Error> {
                 .map_err(|err| Error::Failed(format!("bad redirect: {err}")))?;
             next.set_fragment(None);
             guard(&next)?;
-            let h = next.host_str().unwrap_or_default().to_owned();
-            if h != host {
-                check(ctx, "web_fetch", &h, false).await?;
-                host = h;
-            }
             url = next;
             continue;
         }
@@ -255,7 +233,7 @@ async fn get(web: &Web, ctx: &Ctx, start: Url) -> Result<Page, Error> {
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        let (bytes, capped) = read(res, ctx.web.max_body).await?;
+        let (bytes, capped) = read(res, web.max_body).await?;
         let mut text = String::from_utf8_lossy(&bytes).into_owned();
         let mut html = ctype.contains("html");
         if !html && !is_text(&ctype) {

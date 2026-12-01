@@ -1,13 +1,7 @@
-//! Morphing 3D plasma orb art for the CLI/TUI header.
+//! Animated 3D plasma orb for the TUI header.
 //!
-//! Renders a clean, self-contained 3D plasma sphere with spherical dome
-//! projection, domain-warped swirling magnetic filaments, a luminous inner
-//! core, and a crisp Fresnel energy rim — with pure transparent space outside
-//! the sphere silhouette (no stray outer dots). Cycles through real plasma
-//! discharge hues: ionized violet/purple (N2+/Ar), auroral green
-//! ([O I] 557.7 nm), and incandescent orange (Ne/Na). Uses transparent-bg
-//! half-blocks (`▀`/`▄`/`█`) in colour block mode, shaded blocks (`░▒▓█`) in
-//! mono/NO_COLOR, and ASCII density ramps in ASCII glyph mode.
+//! Renders half-blocks (`▀`/`▄`/`█`) in color block mode, shaded blocks
+//! (`░▒▓█`) in mono/`NO_COLOR`, and ASCII density ramps in ASCII glyph mode.
 
 use crate::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use ratatui::style::{Modifier, Style};
@@ -54,8 +48,8 @@ pub fn wordmark(now_ms: f64, theme: Theme) -> Vec<Span<'static>> {
         )];
     }
     let sec = seconds(now_ms);
-    let sweep = phase_unit(sec, 0.14);
-    let pulse = phase_rad(sec, 1.8);
+    let sweep = phase_unit(sec, 0.22);
+    let pulse = phase_rad(sec, 2.2);
     let total = letters.len() as f32;
     letters
         .chars()
@@ -93,17 +87,17 @@ impl OrbPhase {
     fn at(now_ms: f64) -> Self {
         let sec = seconds(now_ms);
         Self {
-            hot_x: (-0.18 + 0.16 * (sec * 0.85).rem_euclid(TAU).cos()) as f32,
-            hot_y: (-0.20 + 0.14 * (sec * 1.12).rem_euclid(TAU).sin()) as f32,
-            breathe: (0.016 * (sec * 1.40).rem_euclid(TAU).sin()) as f32,
-            swirl: phase_rad(sec, 0.80),
-            wobble1: phase_rad(sec, 1.55),
-            wobble2: phase_rad(sec, 2.05),
-            wave1: phase_rad(sec, 1.55),
-            wave2: phase_rad(sec, 1.25),
-            wave3: phase_rad(sec, 1.00),
-            wave4: phase_rad(sec, 2.20),
-            phase_shift: phase_unit(sec, 0.09),
+            hot_x: (-0.14 + 0.28 * (sec * 1.35).rem_euclid(TAU).cos()) as f32,
+            hot_y: (-0.16 + 0.24 * (sec * 1.75).rem_euclid(TAU).sin()) as f32,
+            breathe: (0.032 * (sec * 1.85).rem_euclid(TAU).sin()) as f32,
+            swirl: phase_rad(sec, 1.35),
+            wobble1: phase_rad(sec, 2.20),
+            wobble2: phase_rad(sec, 2.85),
+            wave1: phase_rad(sec, 2.15),
+            wave2: phase_rad(sec, 1.80),
+            wave3: phase_rad(sec, 1.45),
+            wave4: phase_rad(sec, 3.10),
+            phase_shift: phase_unit(sec, 0.18),
         }
     }
 }
@@ -120,9 +114,8 @@ fn sample_pixel(nx: f32, ny: f32, p: OrbPhase) -> Sample {
     let dist = (nx * nx + ny * ny).sqrt();
     let angle = ny.atan2(nx);
 
-    // Clean, balanced circular silhouette with gentle organic plasma breathing.
-    let wobble = 0.020 * (3.0 * angle + p.wobble1).sin() + 0.014 * (2.0 * angle - p.wobble2).cos();
-    let radius = 0.945 + p.breathe + wobble;
+    let wobble = 0.030 * (3.0 * angle + p.wobble1).sin() + 0.022 * (2.0 * angle - p.wobble2).cos();
+    let radius = 0.925 + p.breathe + wobble;
 
     if dist > radius {
         return Sample {
@@ -132,31 +125,27 @@ fn sample_pixel(nx: f32, ny: f32, p: OrbPhase) -> Sample {
         };
     }
 
-    // 3D hemisphere dome projection so swirling plasma currents wrap around the orb.
     let r_norm = (dist / radius).clamp(0.0, 1.0);
     let z = (1.0 - r_norm * r_norm).max(0.0).sqrt();
-    let twist = angle + (0.68 * (1.0 - r_norm) + 0.22) * p.swirl.sin() + 0.45 * z;
+    let twist = angle + (0.95 * (1.0 - r_norm) + 0.30) * p.swirl.sin() + 0.48 * z;
     let dome = 0.54 + 0.66 * z;
     let sx = (r_norm * twist.cos()) / dome;
     let sy = (r_norm * twist.sin()) / dome;
 
-    // Domain-warped magnetic plasma filaments cycling through purple, green, and orange.
-    let wx = sx + 0.30 * (sy * 2.7 + p.wave1).sin();
-    let wy = sy + 0.30 * (sx * 2.7 - p.wave2).cos();
+    let wx = sx + 0.34 * (sy * 2.7 + p.wave1).sin();
+    let wy = sy + 0.34 * (sx * 2.7 - p.wave2).cos();
     let field = (wx * 3.1 + p.wave1).sin()
         + (wy * 2.9 - p.wave2).sin()
         + ((wx - wy) * 2.35 + p.wave3).sin()
         + (r_norm * 4.5 - p.wave4).sin();
 
-    // Smooth ridge filaments + curved hue wrap across the 3D dome.
     let filament = (field * 0.25).abs();
-    let phase = ((field * 0.155 + 0.5) + p.phase_shift + 0.14 * z).rem_euclid(1.0);
+    let phase = ((field * 0.17 + 0.5) + p.phase_shift + 0.16 * z).rem_euclid(1.0);
 
-    // Luminous off-center inner core + soft specular bloom + crisp Fresnel energy rim.
     let core_dist = ((nx - p.hot_x).powi(2) + (ny - p.hot_y).powi(2)).sqrt();
-    let core = (1.0 - (core_dist * 1.48).min(1.0)).powf(1.65);
-    let fresnel = r_norm.powf(2.7) * 0.34;
-    let energy = (0.08 + z * 0.24 + filament * 0.48 + core * 0.48 + fresnel).clamp(0.0, 1.0);
+    let core = (1.0 - (core_dist * 1.45).min(1.0)).powf(1.55);
+    let fresnel = r_norm.powf(2.6) * 0.36;
+    let energy = (0.06 + z * 0.22 + filament * 0.54 + core * 0.52 + fresnel).clamp(0.0, 1.0);
 
     Sample {
         inside: true,

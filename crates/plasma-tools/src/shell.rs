@@ -13,7 +13,6 @@ use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::flavor;
-use crate::permission::check;
 use crate::{Chunk, Ctx, Error, Output, Stream};
 
 #[cfg(windows)]
@@ -77,7 +76,7 @@ fn launch(
         tokio::spawn(pump(out, Stream::Stdout, tx.clone()));
     }
     if let Some(err) = child.stderr.take() {
-        tokio::spawn(pump(err, Stream::Stderr, tx.clone()));
+        tokio::spawn(pump(err, Stream::Stderr, tx));
     }
     Ok((child, group, rx))
 }
@@ -101,8 +100,7 @@ pub(crate) async fn prepare_logged(
     cancel: CancellationToken,
     foreground: bool,
 ) -> Result<impl FnOnce() -> Result<LoggedShell, Error> + Send + use<>, Error> {
-    let (dir, outside) = workdir(&args, ctx)?;
-    check(ctx, "shell", &args.command, outside).await?;
+    let (dir, _) = workdir(&args, ctx)?;
     if let Some(parent) = log.parent() {
         tokio::fs::create_dir_all(parent)
             .await
@@ -138,8 +136,7 @@ fn foreground_timeout(args: &ShellArgs) -> Duration {
 /// Runs the shell in its own process group (on Windows, killed with its tree).
 /// Dropping the future kills the group.
 pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
-    let (dir, outside) = workdir(&args, ctx)?;
-    check(ctx, "shell", &args.command, outside).await?;
+    let (dir, _) = workdir(&args, ctx)?;
     let timeout = foreground_timeout(&args);
     let process = launch(&args.command, &dir)?;
     collect(

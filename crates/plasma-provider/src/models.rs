@@ -571,7 +571,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let seen_srv = seen.clone();
+        let seen_srv = std::sync::Arc::clone(&seen);
         tokio::spawn(async move {
             for page in 0..2 {
                 let Ok((mut sock, _)) = listener.accept().await else {

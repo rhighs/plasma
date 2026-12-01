@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use plasma_protocol::{
-    Client, Event, EventClient, LocationRef, ModelRef, Order, PermissionReply, PromptRequest,
-    SessionCreateRequest, SessionListQuery, SessionOutcome, SessionUpdate, TaskStatus,
+    Client, Event, EventClient, LocationRef, ModelRef, Order, PromptRequest, SessionCreateRequest,
+    SessionListQuery, SessionOutcome, SessionUpdate, TaskStatus,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -19,7 +19,6 @@ pub const USAGE: &str = "usage: plasma run [options] [<prompt>... | -]";
 const START_WAIT: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(1500);
 const TICK: Duration = Duration::from_millis(500);
-const DENIED: &str = "plasma run is non-interactive; pass --yolo to approve";
 
 #[derive(Default)]
 struct Opts {
@@ -30,8 +29,6 @@ struct Opts {
     cont: bool,
     session: Option<String>,
     json: bool,
-    perm_override: Option<plasma_protocol::PermissionMode>,
-    private: bool,
     max_chars: Option<usize>,
     schema: Option<String>,
     prompt: Vec<String>,
@@ -78,18 +75,6 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--json" => {
                 no_val(k, inline)?;
                 o.json = true;
-            }
-            "--yolo" => {
-                no_val(k, inline)?;
-                o.perm_override = Some(plasma_protocol::PermissionMode::Yolo);
-            }
-            "--ask" => {
-                no_val(k, inline)?;
-                o.perm_override = Some(plasma_protocol::PermissionMode::Ask);
-            }
-            "--private" => {
-                no_val(k, inline)?;
-                o.private = true;
             }
             "--max-chars" => {
                 let v = val(k, inline, &mut it)?;
@@ -242,7 +227,6 @@ struct Run {
     client: Client,
     sid: String,
     json: bool,
-    approve: bool,
     paint: Paint,
     names: HashMap<String, String>,
     owned: HashMap<String, bool>,
@@ -354,38 +338,6 @@ impl Run {
         ok
     }
 
-    async fn ask(&mut self, d: &Value) {
-        let (Some(rid), Some(sid)) = (
-            d.get("id").and_then(Value::as_str),
-            d.get("sessionID").and_then(Value::as_str),
-        ) else {
-            return;
-        };
-        if !self.owns(sid).await {
-            return;
-        }
-        let what = format!(
-            "{} {}",
-            d.get("action").and_then(Value::as_str).unwrap_or("?"),
-            d.pointer("/resources/0")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-        );
-        if self.approve {
-            self.note(&format!("approved {}", what.trim()));
-            let _ = self
-                .client
-                .reply_permission(sid, rid, PermissionReply::Once, None)
-                .await;
-        } else {
-            self.note(&format!("denied {} ({DENIED})", what.trim()));
-            let _ = self
-                .client
-                .reply_permission(sid, rid, PermissionReply::Reject, Some(DENIED))
-                .await;
-        }
-    }
-
     async fn form(&mut self, d: &Value) {
         let (Some(id), Some(sid)) = (
             d.pointer("/form/id").and_then(Value::as_str),
@@ -402,10 +354,8 @@ impl Run {
 
     async fn event(&mut self, e: Event) {
         let d = &e.data;
-        match e.event_type.as_str() {
-            "permission.asked" => self.ask(d).await,
-            "form.created" => self.form(d).await,
-            _ => {}
+        if e.event_type == "form.created" {
+            self.form(d).await;
         }
         if d.get("sessionID").and_then(Value::as_str) != Some(self.sid.as_str()) {
             return;
@@ -518,17 +468,7 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
     let mut l = crate::load()?;
     // Headless runs have no TUI activity strip, so skip extra status calls.
     l.activity = false;
-    let memory = if o.private {
-        plasma_kernel::Memory::Off
-    } else {
-        plasma_kernel::Memory::ReadOnly
-    };
-    let yolo = match o.perm_override {
-        Some(plasma_protocol::PermissionMode::Yolo) => true,
-        Some(plasma_protocol::PermissionMode::Ask) => false,
-        None => l.yolo,
-    };
-    crate::start(&l, yolo, memory)
+    crate::start(&l)
 }
 
 async fn open(
@@ -539,7 +479,6 @@ async fn open(
     let model = o.model.as_deref().map(model_ref).transpose()?;
     let dir = std::env::current_dir().map_err(|e| e.to_string())?;
     let dir_str = dir.to_str().ok_or("the directory is not UTF-8")?.to_owned();
-    let approve = runtime.yolo;
     let client = runtime.local.client();
 
     let sid = if let Some(id) = &o.session {
@@ -578,7 +517,6 @@ async fn open(
         client,
         sid,
         json: o.json,
-        approve,
         paint: Paint::stderr(),
         names: HashMap::new(),
         owned: HashMap::new(),
@@ -855,7 +793,6 @@ mod tests {
 
         let o = parse(&a(&["--model=x/y", "--", "--yolo", "hello"]))?;
         assert_eq!(o.model.as_deref(), Some("x/y"));
-        assert_eq!(o.perm_override, None);
         assert_eq!(o.prompt, ["--yolo", "hello"]);
         Ok(())
     }
@@ -881,7 +818,6 @@ mod tests {
             client: local.client(),
             sid: "s1".to_owned(),
             json: false,
-            approve: false,
             paint: Paint::stderr(),
             names: HashMap::new(),
             owned: HashMap::new(),

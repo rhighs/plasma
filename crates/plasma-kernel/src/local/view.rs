@@ -19,19 +19,8 @@ pub fn model_ref(model: &str) -> Value {
     v
 }
 
-/// A stable id for a directory, so sessions in one checkout share a project.
-pub fn project_id(dir: &str) -> String {
-    let h = dir.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    format!("prj_{h:016x}")
-}
-
 pub fn location(dir: &str) -> Value {
-    json!({
-        "directory": dir,
-        "project": { "id": project_id(dir), "directory": dir, "canonical": dir },
-    })
+    json!({ "directory": dir })
 }
 
 #[derive(Default)]
@@ -133,7 +122,6 @@ pub fn session(s: &Session, t: &Totals) -> Value {
     let mut v = json!({
         "id": s.id,
         "parentID": s.parent_id,
-        "projectID": project_id(&s.directory),
         "agent": s.agent,
         "model": s.model.as_deref().map(model_ref),
         "cost": t.cost,
@@ -477,16 +465,6 @@ pub fn open_requests(evs: &[Event]) -> Vec<&Event> {
     open
 }
 
-pub fn permission(sid: &str, d: &Value) -> Value {
-    json!({
-        "id": d.get("request_id"),
-        "sessionID": sid,
-        "action": d.get("tool"),
-        "resources": [d.get("subject")],
-        "metadata": { "outside": d.get("outside"), "callID": d.get("call_id") },
-    })
-}
-
 /// A question tool call as a form: one field per question.
 pub fn form(sid: &str, d: &Value, asked: i64) -> Value {
     let fields: Vec<Value> = d
@@ -555,7 +533,6 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
         "parentID": t.parent_id,
         "sessionID": (!t.session_id.is_empty()).then_some(&t.session_id),
         "status": t.status,
-        "dependencies": [],
         "agent": t.agent,
         "slug": t.slug,
         "model": t.model,

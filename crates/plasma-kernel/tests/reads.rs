@@ -1,8 +1,6 @@
 //! Store reads behind the server: they stay off the runtime's workers and
 //! cost what the caller asks for, not what the store holds.
 
-#![allow(clippy::unwrap_used)]
-
 use std::time::{Duration, Instant};
 
 use plasma_kernel::local::{Local, Opts};

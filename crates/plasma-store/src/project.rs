@@ -221,12 +221,6 @@ struct SessionUpdated {
 }
 
 #[derive(Deserialize)]
-struct Granted {
-    tool: String,
-    pattern: String,
-}
-
-#[derive(Deserialize)]
 struct MessageCreated {
     id: String,
     role: String,
@@ -265,9 +259,6 @@ pub(crate) fn validate(ev: &Event) -> Result<()> {
         }
         kind::SESSION_COMPACTED => {
             let _ = Compacted::deserialize(&ev.data)?;
-        }
-        kind::PERMISSION_GRANTED => {
-            let _ = Granted::deserialize(&ev.data)?;
         }
         _ => {}
     }
@@ -336,7 +327,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
             state.sessions.remove(sid);
             state.recovery.remove(sid);
             state.recovery_trackers.remove(sid);
-            state.grants.remove(sid);
             state.files.remove(sid);
         }
         kind::MESSAGE_CREATED => {
@@ -469,14 +459,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                         public_id: d.id,
                     });
             }
-        }
-        kind::PERMISSION_GRANTED => {
-            let d = Granted::deserialize(&ev.data)?;
-            state
-                .grants
-                .entry(sid.clone())
-                .or_default()
-                .insert((d.tool, d.pattern));
         }
         "step.failed" => {
             if ev.data["message_id"].is_null() && !is_truthy(&ev.data["aborted"]) {

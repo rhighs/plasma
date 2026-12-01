@@ -611,7 +611,9 @@ impl Servers {
             }
             Err(other) => return Err(CallError::Failed(other.to_string())),
         };
-        tools::render_with_metadata(name, &res).map_err(CallError::Failed)
+        tools::render(&res)
+            .map(|text| (text, Value::Null))
+            .map_err(CallError::Failed)
     }
 
     /// Starts a login for a remote server that needs one: the URL for the

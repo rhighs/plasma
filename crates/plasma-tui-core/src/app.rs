@@ -13,8 +13,7 @@ use crate::tasks::{TaskState, is_resumed_attachment};
 use crate::transcript::{Block, Emission, Shape, Transcript};
 use plasma_protocol::{
     AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption, FormValue,
-    IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply, PermissionRequest,
-    SkillInfo,
+    IntegrationInfo, LocationInfo, McpServer, ModelInfo, SkillInfo,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -279,17 +278,15 @@ impl FormInput {
     }
 }
 
-/// Pending interactive requests in arrival order.
+/// Pending interactive forms in arrival order.
 ///
-/// The first permission and the first form own the request zone; resolving one
-/// reveals the next without reordering the queue. `scroll` moves the visible
-/// window without changing which request receives the answer.
+/// The first form owns the request zone; resolving one reveals the next
+/// without reordering the queue. `scroll` moves the visible window without
+/// changing which form receives the answer.
 #[derive(Debug, Clone, Default)]
 pub struct Requests {
     generation: u64,
-    pub(crate) pending_permissions: BTreeMap<String, u64>,
     pub(crate) pending_forms: BTreeMap<String, u64>,
-    permissions: Vec<PermissionRequest>,
     forms: Vec<FormInfo>,
     inputs: BTreeMap<String, FormInput>,
     open: Option<String>,
@@ -321,20 +318,8 @@ impl Requests {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    pub fn permissions(&self) -> &[PermissionRequest] {
-        &self.permissions
-    }
-
     pub fn forms(&self) -> &[FormInfo] {
         &self.forms
-    }
-
-    /// The first permission raised by any session in `scope`, in arrival
-    /// order: the active session and its descendants.
-    pub fn permission_in(&self, scope: &[String]) -> Option<&PermissionRequest> {
-        self.permissions
-            .iter()
-            .find(|request| scope.contains(&request.session_id))
     }
 
     /// The first form raised by any session in `scope`, in arrival order.
@@ -374,23 +359,17 @@ impl Requests {
     }
 
     pub fn pending_for(&self, session_id: &str) -> usize {
-        self.permissions
+        self.forms
             .iter()
-            .filter(|request| request.session_id == session_id)
+            .filter(|form| form.session_id == session_id && !is_posted(form))
             .count()
-            + self
-                .forms
-                .iter()
-                .filter(|form| form.session_id == session_id && !is_posted(form))
-                .count()
     }
 
-    /// Every session with a queued permission or form.
+    /// Every session with a queued form.
     pub fn sessions(&self) -> BTreeSet<&str> {
-        self.permissions
+        self.forms
             .iter()
-            .map(|request| request.session_id.as_str())
-            .chain(self.forms.iter().map(|form| form.session_id.as_str()))
+            .map(|form| form.session_id.as_str())
             .collect()
     }
 
@@ -414,19 +393,6 @@ impl Requests {
         self.scroll = 0;
     }
 
-    /// Queue a permission request. The same ID is only queued once.
-    pub fn queue_permission(&mut self, request: PermissionRequest) {
-        self.generation = self.generation.wrapping_add(1);
-        if self
-            .permissions
-            .iter()
-            .any(|queued| queued.id == request.id)
-        {
-            return;
-        }
-        self.permissions.push(request);
-    }
-
     /// Queue a form and prepare its editable answer. A known ID is ignored.
     pub fn queue_form(&mut self, form: FormInfo) {
         self.generation = self.generation.wrapping_add(1);
@@ -437,15 +403,6 @@ impl Requests {
             .entry(form.id.clone())
             .or_insert_with(|| FormInput::for_form(&form));
         self.forms.push(form);
-    }
-
-    pub fn resolve_permission(&mut self, request_id: &str) -> Option<PermissionRequest> {
-        self.generation = self.generation.wrapping_add(1);
-        let index = self
-            .permissions
-            .iter()
-            .position(|request| request.id == request_id)?;
-        Some(self.permissions.remove(index))
     }
 
     pub fn resolve_form(&mut self, form_id: &str) -> Option<FormInfo> {
@@ -847,7 +804,6 @@ impl Requests {
                         let parsed = value.trim().parse::<i64>().map_err(|_| {
                             format!("{} must be a whole number", field_label(field))
                         })?;
-                        #[allow(clippy::cast_precision_loss)]
                         answer.insert(field.key().to_string(), FormValue::Number(parsed as f64));
                     }
                 }
@@ -874,17 +830,6 @@ impl Requests {
             return Err("answer at least one question or press esc".to_string());
         }
         Ok(answer)
-    }
-
-    /// Replace one session's permissions without disturbing other sessions.
-    pub fn replace_permissions(&mut self, session_id: &str, requests: Vec<PermissionRequest>) {
-        let generation = self.generation;
-        self.permissions
-            .retain(|request| request.session_id != session_id);
-        for request in requests {
-            self.queue_permission(request);
-        }
-        self.generation = generation;
     }
 
     /// Replace one session's forms without disturbing other owners.
@@ -932,7 +877,6 @@ impl Requests {
     }
 
     pub fn clear(&mut self) {
-        self.permissions.clear();
         self.forms.clear();
         self.inputs.clear();
         self.open = None;
@@ -1008,34 +952,6 @@ pub fn field_label(field: &FormField) -> String {
         | FormField::Boolean { title, .. }
         | FormField::Multiselect { title, .. }
         | FormField::External { title, .. } => title.clone().unwrap_or(key),
-    }
-}
-
-/// The decision recorded for one answered permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnswerKind {
-    Once,
-    Always,
-    Rejected,
-}
-
-impl From<PermissionReply> for AnswerKind {
-    fn from(reply: PermissionReply) -> Self {
-        match reply {
-            PermissionReply::Once => Self::Once,
-            PermissionReply::Always => Self::Always,
-            PermissionReply::Reject => Self::Rejected,
-        }
-    }
-}
-
-impl AnswerKind {
-    pub fn verb(self) -> &'static str {
-        match self {
-            Self::Once => "allowed once",
-            Self::Always => "allowed always",
-            Self::Rejected => "rejected",
-        }
     }
 }
 
@@ -1255,6 +1171,8 @@ pub struct AppState {
     pub manage: crate::manage::Manage,
     /// A stop of subagents that waits for the next key: `y` confirms.
     pub stop_ask: Option<StopAsk>,
+    /// Latest host CPU/RAM/disk reading keyed by workspace directory and sample timestamp.
+    pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
 }
 
 /// The subagents a stop was asked for, by task id, and what the question named.

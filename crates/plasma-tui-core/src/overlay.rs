@@ -1,7 +1,7 @@
 //! Summoned surfaces, their row models and per-session display preferences.
 //!
 //! Only the top surface receives input. Rows are derived here from state so the
-//! renderer chooses colours and widths but never decides what exists. Every
+//! renderer chooses colors and widths but never decides what exists. Every
 //! surface distinguishes loading, error, zero rows and no filter match so the
 //! renderer can reserve one fixed height for all four.
 
@@ -88,7 +88,7 @@ impl Overlay {
             Self::Skills => "no skills installed",
             Self::Mcp => "no mcp servers; a adds one, i imports from Codex or opencode",
             Self::Form => "no form",
-            Self::Import => "no servers found in Codex, opencode or Endurance",
+            Self::Import => "no servers found in Codex or opencode",
             Self::Connect => "no integrations",
             Self::Settings => "no settings",
             Self::Goal => "no goal set",
@@ -291,8 +291,14 @@ impl Surface {
     }
 
     /// Move the selection inside `rows`, wrapping at both ends.
+    /// Wrapped text overlays such as [`Overlay::Goal`] treat `selected` as a
+    /// vertical scroll offset rather than a row index.
     pub fn move_selection(&mut self, delta: isize, rows: usize) {
         if rows == 0 || !self.kind.selectable() {
+            return;
+        }
+        if self.kind == Overlay::Goal {
+            self.selected = self.selected.saturating_add_signed(delta);
             return;
         }
         if self.selected == usize::MAX {
@@ -833,7 +839,6 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
     (Some("session.page.down"), "pagedown", "scroll down"),
     (None, "tab", "next field"),
     (None, "space · left · right", "toggle or step option"),
-    (None, "1/a · 2/s · 3/d/esc", "allow once · always · reject"),
     (None, "esc", "dismiss popup, dialog or child"),
 ];
 
@@ -871,17 +876,10 @@ pub fn skill_rows(state: &AppState) -> Vec<Row> {
 /// Every configured MCP server and its connection state.
 pub fn mcp_rows(state: &AppState) -> Vec<Row> {
     if state.catalog.mcp.items.is_empty() {
-        let mut rows = vec![
+        return vec![
             Row::new("@add", "add a server").detail("a: a URL or a command"),
-            Row::new("@import", "import").detail("i: from Codex, opencode or Endurance"),
+            Row::new("@import", "import").detail("i: from Codex or opencode"),
         ];
-        if state.manage.endurance() {
-            rows.push(
-                Row::new("@endurance", "connect Endurance")
-                    .detail("enter: uses this machine's Endurance login"),
-            );
-        }
-        return rows;
     }
     state
         .catalog
@@ -1077,12 +1075,6 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
         })
         .collect();
     rows.extend(skill_rows_for_settings(state));
-    rows.push(header("permissions"));
-    rows.push(
-        Row::new("permissions:mode", "permission mode")
-            .detail(state.location.config.permission_mode.as_str())
-            .state(RowState::Ready),
-    );
     rows.push(header("compaction"));
     let at = state.location.config.compaction.and_then(|c| c.at);
     rows.push(

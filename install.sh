@@ -1,36 +1,138 @@
 #!/bin/sh
-set -e
-cd "$(dirname "$0")"
-command -v cargo >/dev/null || { echo "cargo is required: https://rustup.rs" >&2; exit 1; }
-cargo build --release --locked -p plasma-cli --bin plasma
+set -eu
+
+repo=${PLASMA_REPO:-rhighs/plasma}
 dst=${PLASMA_INSTALL_DIR:-$HOME/.local/share/plasma/bin}
 bin=${PLASMA_BIN_DIR:-$HOME/.local/bin}
-mkdir -p "$dst" "$bin"
-# A stable signing identity keeps macOS from treating each build as a new app.
+
 pick_id() {
-  id=${PLASMA_CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' | head -n 1)}
+  id=${PLASMA_CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' | head -n 1)}
   if [ -z "$id" ]; then
     id=-
-    echo "ad-hoc signed: macOS will ask again after each reinstall; run script/codesign-setup once for a stable identity"
+    echo "ad-hoc signed: run script/codesign-setup once for a stable macOS signing identity"
   fi
 }
+
 sign_bin() {
   codesign --force --sign "$id" --identifier dev.plasma.plasma "$1"
   codesign --verify "$1"
 }
 
-# Copy beside the target, then rename over it: a running binary is never
-# written in place (ETXTBSY, and a corrupted code signature on macOS).
-cp "target/release/plasma" "$dst/.plasma.new"
-if [ "$(uname)" = Darwin ]; then
-  pick_id
-  sign_bin "$dst/.plasma.new"
+install_binary() {
+  src=$1
+  mkdir -p "$dst" "$bin"
+  cp "$src" "$dst/.plasma.new"
+  chmod 0755 "$dst/.plasma.new"
+  if [ "$(uname -s)" = Darwin ]; then
+    pick_id
+    sign_bin "$dst/.plasma.new"
+  fi
+  mv -f "$dst/.plasma.new" "$dst/plasma"
+  ln -sf "$dst/plasma" "$bin/plasma"
+  echo "Installed plasma in $dst and linked $bin/plasma"
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) echo "Add $bin to PATH: export PATH=\"$bin:\$PATH\"" ;;
+  esac
+}
+
+detect_target() {
+  os=$(uname -s)
+  arch=$(uname -m)
+  case "$os:$arch" in
+    Darwin:arm64|Darwin:aarch64) echo "aarch64-apple-darwin" ;;
+    Darwin:x86_64) echo "x86_64-apple-darwin" ;;
+    Linux:x86_64|Linux:amd64) echo "x86_64-unknown-linux-gnu" ;;
+    Linux:aarch64|Linux:arm64) echo "aarch64-unknown-linux-gnu" ;;
+    *)
+      echo "unsupported platform: $os $arch (build from source with cargo)" >&2
+      exit 1
+      ;;
+  esac
+}
+
+fetch() {
+  url=$1
+  out=$2
+  token=${GITHUB_TOKEN:-${GH_TOKEN:-}}
+  if [ -n "$token" ]; then
+    curl -fsSL -H "Authorization: Bearer $token" "$url" -o "$out"
+  else
+    curl -fsSL "$url" -o "$out"
+  fi
+}
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  else
+    echo "sha256sum or shasum is required to verify the download" >&2
+    exit 1
+  fi
+}
+
+install_from_source() {
+  command -v cargo >/dev/null 2>&1 || { echo "cargo is required: https://rustup.rs" >&2; exit 1; }
+  cargo build --release --locked -p plasma-cli --bin plasma
+  install_binary "target/release/plasma"
+}
+
+install_from_release() {
+  command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 1; }
+  command -v tar >/dev/null 2>&1 || { echo "tar is required" >&2; exit 1; }
+
+  target=$(detect_target)
+  asset="plasma-${target}.tar.gz"
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+
+  if [ -n "${PLASMA_RELEASE_BASE:-}" ]; then
+    base="$PLASMA_RELEASE_BASE"
+  elif [ -n "${PLASMA_VERSION:-}" ]; then
+    base="https://github.com/${repo}/releases/download/${PLASMA_VERSION}"
+  elif [ "${PLASMA_CHANNEL:-stable}" = "dev" ]; then
+    base="https://github.com/${repo}/releases/download/dev"
+  else
+    base="https://github.com/${repo}/releases/latest/download"
+  fi
+
+  if ! fetch "${base}/checksums.txt" "$tmp/checksums.txt" 2>/dev/null; then
+    if [ -z "${PLASMA_RELEASE_BASE:-}" ] && [ -z "${PLASMA_VERSION:-}" ] && [ "${PLASMA_CHANNEL:-stable}" = "stable" ]; then
+      base="https://github.com/${repo}/releases/download/dev"
+      fetch "${base}/checksums.txt" "$tmp/checksums.txt"
+    else
+      echo "failed to download release checksums from ${base}" >&2
+      exit 1
+    fi
+  fi
+
+  fetch "${base}/${asset}" "$tmp/${asset}"
+
+  expected=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/checksums.txt")
+  if [ -z "$expected" ]; then
+    echo "checksum for ${asset} not found in checksums.txt" >&2
+    exit 1
+  fi
+  actual=$(sha256_file "$tmp/${asset}")
+  if [ "$actual" != "$expected" ]; then
+    echo "checksum mismatch for ${asset}: expected ${expected}, got ${actual}" >&2
+    exit 1
+  fi
+
+  tar -xzf "$tmp/${asset}" -C "$tmp"
+  install_binary "$tmp/plasma"
+}
+
+script_dir=""
+if [ -n "${0:-}" ] && [ -f "$0" ]; then
+  script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 fi
-mv -f "$dst/.plasma.new" "$dst/plasma"
-ln -sf "$dst/plasma" "$bin/plasma"
-echo "Installed plasma in $dst and linked $bin/plasma"
-case ":$PATH:" in
-  *":$bin:"*) ;;
-  *) echo "Add $bin to PATH: export PATH=\"$bin:\$PATH\"" ;;
-esac
-echo "Uninstall with: rm -f \"$dst/plasma\" \"$bin/plasma\""
+
+if [ -z "${PLASMA_FROM_RELEASE:-}" ] && [ -n "$script_dir" ] && [ -f "$script_dir/Cargo.toml" ] && [ -d "$script_dir/crates/plasma-cli" ]; then
+  cd "$script_dir"
+  install_from_source
+else
+  install_from_release
+fi

@@ -198,6 +198,13 @@ pub fn should_probe_keyboard_with(
     if term_program.eq_ignore_ascii_case("Apple_Terminal") {
         return false;
     }
+    // Termux on Android does not implement the Kitty keyboard protocol;
+    // keep probing when attached over SSH from an external terminal.
+    if get("TERMUX_VERSION").is_some_and(|v| !v.trim().is_empty())
+        && get("SSH_TTY").is_none_or(|v| v.trim().is_empty())
+    {
+        return false;
+    }
     let term = get("TERM").unwrap_or_default();
     let term_lower = term.trim().to_ascii_lowercase();
     if matches!(term_lower.as_str(), "dumb" | "linux") || is_dec_vt(&term_lower) {
@@ -831,6 +838,15 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 }
 
+/// Tracks an inline welcome banner already written into rows `0..viewport_top`
+/// so it can keep animating in place until scrollback pushes it off screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CommittedBanner {
+    inserted_before: u32,
+    rows: u16,
+    size: Size,
+}
+
 /// The live terminal plus the capability setup it owns.
 pub struct TerminalSession {
     terminal: Screen,
@@ -842,6 +858,8 @@ pub struct TerminalSession {
     welcome_buf: Option<ratatui::buffer::Buffer>,
     /// Number of top rows currently occupied by the painted welcome banner.
     welcome_rows: u16,
+    /// Live anchor of a committed inline banner still visible above the viewport.
+    committed_banner: Option<CommittedBanner>,
 }
 
 impl TerminalSession {
@@ -897,6 +915,7 @@ impl TerminalSession {
             restored: false,
             welcome_buf: None,
             welcome_rows: 0,
+            committed_banner: None,
         };
         if mode == ScreenMode::Inline {
             // Clear the visible screen (preserving scrollback) so the top-anchored
@@ -923,7 +942,12 @@ impl TerminalSession {
                 let height = inline_height(size.height);
                 // Ratatui can still insert history above this viewport, but
                 // initialization needs neither a cursor reply nor a newline.
-                backend.inline_origin = Some(Position::new(0, size.height - height));
+                // The viewport sits right under the history so far and only
+                // reaches the bottom once the screen is full.
+                let top = u16::try_from(INSERTED.load(Ordering::Relaxed))
+                    .unwrap_or(u16::MAX)
+                    .min(size.height - height);
+                backend.inline_origin = Some(Position::new(0, top));
                 Viewport::Inline(height)
             }
         };
@@ -957,6 +981,7 @@ impl TerminalSession {
             return Ok(());
         }
         self.welcome_buf = None;
+        self.committed_banner = None;
         let mut old = self.terminal.get_frame().area();
         let old_screen = self.terminal.backend().frame_size;
         let inserted = INSERTED.load(Ordering::Relaxed);
@@ -1038,10 +1063,6 @@ impl TerminalSession {
         self.setup
     }
 
-    pub(crate) fn has_top(&self) -> bool {
-        self.welcome_rows > 0
-    }
-
     pub(crate) fn inserted(&self) -> u32 {
         INSERTED.load(Ordering::Relaxed)
     }
@@ -1057,10 +1078,12 @@ impl TerminalSession {
         let mut stdout = io::stdout();
         stdout.write_all(CLEAR_ALL.as_bytes())?;
         stdout.flush()?;
+        record_inserted(0);
         self.rebuild_screen(size)?;
         self.welcome_buf = None;
         self.welcome_rows = 0;
         record_welcome_rows(0);
+        self.committed_banner = None;
         record_inserted(0);
         record_viewport(self.viewport_top());
         Ok(())
@@ -1097,7 +1120,7 @@ impl TerminalSession {
                 self.terminal.backend_mut().draw(diff.into_iter())?;
             }
         } else {
-            let cells = top_draw_cells(&buf);
+            let cells = top_draw_cells_at(&buf, 0);
             self.terminal.backend_mut().draw(cells.into_iter())?;
         }
         self.welcome_buf = Some(buf);
@@ -1120,25 +1143,134 @@ impl TerminalSession {
         self.erase_inline_rows(0..rows)
     }
 
+    /// Commit `banner` followed by `rest` above the inline viewport, anchoring
+    /// `banner` so it stays at row 0 (top-down fill) and can keep animating in
+    /// place until scrollback pushes it off screen.
+    pub fn insert_with_banner(
+        &mut self,
+        banner: &[Line<'static>],
+        rest: &[Line<'static>],
+        size: Size,
+    ) -> io::Result<()> {
+        if banner.is_empty() {
+            self.clear_top()?;
+            return self.insert(rest);
+        }
+        let prev_welcome_rows = self.welcome_rows;
+        self.welcome_buf = None;
+        self.welcome_rows = 0;
+        record_welcome_rows(0);
+        let inserted_before = INSERTED.load(Ordering::Relaxed);
+        let banner_rows = u16::try_from(banner.len()).unwrap_or(u16::MAX);
+        self.insert(banner)?;
+        self.insert(rest)?;
+        let top = self.terminal.get_frame().area().y;
+        if inserted_before == 0 && prev_welcome_rows > top {
+            self.erase_inline_rows(top..prev_welcome_rows)?;
+        }
+        self.committed_banner = Some(CommittedBanner {
+            inserted_before,
+            rows: banner_rows,
+            size,
+        });
+        Ok(())
+    }
+
+    /// Repaint the still-visible rows of a committed inline banner in place so
+    /// the plasma orb keeps animating until it scrolls into native scrollback.
+    /// Returns `true` while at least one row of the banner remains on screen.
+    pub fn repaint_committed_banner(
+        &mut self,
+        banner: &[Line<'static>],
+        size: Size,
+        background: Option<Color>,
+    ) -> io::Result<bool> {
+        let Some(anchor) = self.committed_banner else {
+            return Ok(false);
+        };
+        if self.mode != ScreenMode::Inline
+            || anchor.size != size
+            || banner.len() != usize::from(anchor.rows)
+        {
+            self.committed_banner = None;
+            return Ok(false);
+        }
+        let top = self.terminal.get_frame().area().y;
+        let total_inserted = INSERTED.load(Ordering::Relaxed);
+        let scrolled_off = total_inserted.saturating_sub(u32::from(top));
+        let banner_end = anchor
+            .inserted_before
+            .saturating_add(u32::from(anchor.rows));
+        if scrolled_off >= banner_end {
+            self.committed_banner = None;
+            return Ok(false);
+        }
+        let skip = usize::try_from(scrolled_off.saturating_sub(anchor.inserted_before))
+            .unwrap_or(banner.len());
+        if skip >= banner.len() {
+            self.committed_banner = None;
+            return Ok(false);
+        }
+        let y_start = u16::try_from(
+            anchor
+                .inserted_before
+                .saturating_add(u32::try_from(skip).unwrap_or(u32::MAX))
+                .saturating_sub(scrolled_off),
+        )
+        .unwrap_or(top);
+        let visible = &banner[skip..];
+        let height = u16::try_from(visible.len())
+            .unwrap_or(u16::MAX)
+            .min(top.saturating_sub(y_start));
+        if height == 0 {
+            self.committed_banner = None;
+            return Ok(false);
+        }
+        let buf = render_top_buffer(visible, size.width, height, background);
+        if y_start == 0
+            && let Some(prev) = &self.welcome_buf
+            && prev.area == buf.area
+        {
+            if prev != &buf {
+                let diff = prev.diff(&buf);
+                if !diff.is_empty() {
+                    self.terminal.backend_mut().draw(diff.into_iter())?;
+                }
+            }
+        } else {
+            let cells = top_draw_cells_at(&buf, y_start);
+            self.terminal.backend_mut().draw(cells.into_iter())?;
+        }
+        self.welcome_buf = (y_start == 0).then_some(buf);
+        Ok(true)
+    }
+
     /// Write rows above the viewport, once, as committed history.
+    /// Fills top-down from row 0 while empty space remains above the viewport
+    /// so the welcome header stays anchored at the top of the terminal, then
+    /// scrolls smoothly into native scrollback once the area is full.
     pub fn insert(&mut self, lines: &[Line<'static>]) -> io::Result<()> {
         if lines.is_empty() {
             return Ok(());
         }
-        let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-        INSERTED.fetch_add(u32::from(height), Ordering::Relaxed);
-        self.terminal.insert_before(height, |buffer| {
-            for (index, line) in lines.iter().enumerate() {
-                let Ok(offset) = u16::try_from(index) else {
-                    break;
-                };
-                let y = buffer.area.y.saturating_add(offset);
-                if y >= buffer.area.bottom() {
-                    break;
+        self.welcome_buf = None;
+        let remaining = lines;
+        if !remaining.is_empty() {
+            let height = u16::try_from(remaining.len()).unwrap_or(u16::MAX);
+            INSERTED.fetch_add(u32::from(height), Ordering::Relaxed);
+            self.terminal.insert_before(height, |buffer| {
+                for (index, line) in remaining.iter().enumerate() {
+                    let Ok(offset) = u16::try_from(index) else {
+                        break;
+                    };
+                    let y = buffer.area.y.saturating_add(offset);
+                    if y >= buffer.area.bottom() {
+                        break;
+                    }
+                    buffer.set_line(buffer.area.x, y, line, buffer.area.width);
                 }
-                buffer.set_line(buffer.area.x, y, line, buffer.area.width);
-            }
-        })?;
+            })?;
+        }
         record_viewport(self.viewport_top());
         Ok(())
     }
@@ -1190,14 +1322,19 @@ fn render_top_buffer(
     buf
 }
 
+#[cfg(test)]
 fn top_draw_cells(buf: &ratatui::buffer::Buffer) -> Vec<(u16, u16, &Cell)> {
+    top_draw_cells_at(buf, 0)
+}
+
+fn top_draw_cells_at(buf: &ratatui::buffer::Buffer, y_offset: u16) -> Vec<(u16, u16, &Cell)> {
     let mut cells = Vec::with_capacity(usize::from(buf.area.width) * usize::from(buf.area.height));
     for y in 0..buf.area.height {
         let mut x = 0u16;
         while x < buf.area.width {
             let cell = &buf[(x, y)];
             if !matches!(cell.diff_option, ratatui::buffer::CellDiffOption::Skip) {
-                cells.push((x, y, cell));
+                cells.push((x, y_offset.saturating_add(y), cell));
             }
             let width = match cell.diff_option {
                 ratatui::buffer::CellDiffOption::ForcedWidth(w) => w.get(),

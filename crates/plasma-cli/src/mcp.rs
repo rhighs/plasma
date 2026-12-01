@@ -1,5 +1,5 @@
-//! `plasma mcp`: list, add, remove, enable, disable, test, import and the
-//! Endurance preset. Writes go through `plasma_kernel::mcpcfg`.
+//! `plasma mcp`: list, add, remove, enable, disable, test and import.
+//! Writes go through `plasma_kernel::mcpcfg`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -8,8 +8,7 @@ use crate::paint::Paint;
 use plasma_kernel::mcpcfg::{self, Draft, Layer};
 use plasma_kernel::{mcpimport, prompt};
 
-pub const USAGE: &str =
-    "usage: plasma mcp list|add|remove|enable|disable|test|login|logout|import|endurance";
+pub const USAGE: &str = "usage: plasma mcp list|add|remove|enable|disable|test|login|logout|import";
 
 fn cwd() -> Result<PathBuf, String> {
     std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))
@@ -29,7 +28,6 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
         Some("login") => login(&args[1..]).await,
         Some("logout") => logout(&args[1..]).await,
         Some("import") => import(&args[1..]).await,
-        Some("endurance") => endurance(&args[1..]).await,
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -336,9 +334,7 @@ async fn import(args: &[String]) -> Result<u8, String> {
         && f != "all"
         && !mcpimport::SOURCES.contains(&f)
     {
-        return Err(format!(
-            "--from is codex, opencode, endurance or all, not `{f}`"
-        ));
+        return Err(format!("--from is codex, opencode or all, not `{f}`"));
     }
     let (cwd, trusted) = (cwd()?, prompt::trusted());
     let have: Vec<String> = mcpcfg::find(&cwd, &trusted)?
@@ -351,7 +347,7 @@ async fn import(args: &[String]) -> Result<u8, String> {
         .collect();
     let p = Paint::stdout();
     if cands.is_empty() {
-        println!("nothing to import: no MCP servers found in Codex, opencode or Endurance");
+        println!("nothing to import: no MCP servers found in Codex or opencode");
         return Ok(0);
     }
     for c in &cands {
@@ -391,20 +387,6 @@ async fn import(args: &[String]) -> Result<u8, String> {
     }
     Ok(u8::from(failed > 0))
 }
-
-async fn endurance(args: &[String]) -> Result<u8, String> {
-    let person = match args {
-        [] => false,
-        [a] if a == "--person" => true,
-        _ => return Err(USAGE.to_owned()),
-    };
-    let d = mcpimport::endurance_draft(person)?;
-    let (cwd, trusted) = (cwd()?, prompt::trusted());
-    let file = mcpcfg::add(&cwd, &trusted, &creds()?, &d, Some(Layer::Global), true)?;
-    println!("wrote `endurance` to {}", file.display());
-    check("endurance").await
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;

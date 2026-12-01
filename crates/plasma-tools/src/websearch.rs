@@ -4,7 +4,6 @@ use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::permission::check;
 use crate::web::{NOTE, net, read, wrap};
 use crate::{Ctx, Error, Output, ToolSpec};
 
@@ -108,7 +107,6 @@ pub(crate) async fn run(args: SearchArgs, ctx: &Ctx) -> Result<Output, Error> {
     if args.query.trim().is_empty() {
         return Err(Error::Args("query is empty".into()));
     }
-    check(ctx, "web_search", cfg.provider.name(), false).await?;
     let exa = cfg.provider == Provider::Exa;
     let want = args
         .max_results

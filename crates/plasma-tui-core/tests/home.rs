@@ -156,12 +156,15 @@ fn the_panels_hold_what_runs_and_what_ran() -> Test {
 #[test]
 fn a_session_that_asks_says_it_needs_you_and_a_retry_says_retrying() -> Test {
     let mut state = start()?;
-    state
-        .requests
-        .queue_permission(common::permission("perm_1", "ses_run", "bash", &["ls"])?);
+    state.requests.queue_form(common::form(
+        "frm_1",
+        "ses_run",
+        "Question",
+        json!({ "type": "string", "key": "q0", "title": "Proceed?" }),
+    )?);
     let label = |state: &AppState| home::home(state).now.rows[0].label.clone();
     assert_eq!(label(&state), "needs you");
-    state.requests.resolve_permission("perm_1");
+    state.requests.resolve_form("frm_1");
     send_json(
         &mut state,
         "evt_retry",
@@ -458,12 +461,18 @@ fn child_pending_requests_aggregate_onto_their_parent_in_now_panel() -> Test {
         &mut state,
         Msg::SessionLoaded(Box::new(child("ses_c2", "ses_here")?)),
     );
-    state
-        .requests
-        .queue_permission(common::permission("p1", "ses_c1", "bash", &["ls"])?);
-    state
-        .requests
-        .queue_permission(common::permission("p2", "ses_c2", "write", &["a.rs"])?);
+    state.requests.queue_form(common::form(
+        "f1",
+        "ses_c1",
+        "confirm",
+        common::required_string("answer", true),
+    )?);
+    state.requests.queue_form(common::form(
+        "f2",
+        "ses_c2",
+        "confirm",
+        common::required_string("answer", true),
+    )?);
 
     let all = home::home(&state);
     let parent_row = all

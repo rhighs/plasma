@@ -67,17 +67,19 @@ fn nothing_to_stop_asks_no_question() {
 }
 
 #[test]
-fn a_permission_request_drops_a_pending_stop_question() -> Result<(), Box<dyn std::error::Error>> {
+fn a_form_request_drops_a_pending_stop_question() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = ready();
     ask(&mut state, &["tsk_1"], "scout");
     common::send_json(
         &mut state,
-        "evt_perm",
-        "permission.asked",
+        "evt_form",
+        "form.created",
         2.0,
         serde_json::json!({
-            "id": "per_1", "sessionID": "ses_1",
-            "action": "shell", "resources": ["ls"]
+            "form": {
+                "id": "frm_1", "sessionID": "ses_1", "title": "Question",
+                "fields": [{ "type": "string", "key": "q0", "title": "Proceed?" }]
+            }
         }),
     )?;
     assert!(state.stop_ask.is_none());

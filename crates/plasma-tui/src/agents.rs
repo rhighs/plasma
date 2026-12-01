@@ -6,7 +6,7 @@
 //! record for name, description and timing, and the child session's own
 //! transcript for the newest activity.
 
-use crate::layout::{AGENT_ROWS, clip_line, compact, duration, measure};
+use crate::layout::{AGENT_ROWS, clip_line, compact, duration, grapheme_width, measure};
 use crate::sanitise::{one_line, sanitise};
 use crate::theme::{TextRole, Theme};
 use crate::transcript::{elapsed_between, finished, pending_tool_label};
@@ -539,7 +539,9 @@ fn row(
         ))
     };
     let running = live(agent.status);
+    let is_shell = agent.kind == RowKind::Shell;
     let (mark, role) = match agent.status {
+        TaskStatus::Running if is_shell => (theme.shell_activity(now), TextRole::CommandPrompt),
         TaskStatus::Running if agent.resumed => (theme.spinner(now), TextRole::ResumedRunning),
         TaskStatus::Running => (theme.spinner(now), TextRole::Running),
         TaskStatus::Waiting => (theme.bullet(), TextRole::Waiting),
@@ -571,33 +573,59 @@ fn row(
         Span::styled(branch, theme.style(TextRole::Faint)),
         Span::styled(format!("{mark} "), theme.style(role)),
     ];
-    let name = one_line(&agent.name).replace('\t', " ");
-    if agent.status == TaskStatus::Running {
-        spans.extend(shimmer(&name, now, theme));
-    } else {
+    if is_shell {
         spans.push(Span::styled(
-            name,
-            if agent.current {
-                theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
+            "$ ",
+            theme
+                .style(TextRole::CommandPrompt)
+                .add_modifier(Modifier::BOLD),
+        ));
+        let cmd = if !agent.title.trim().is_empty() {
+            one_line(&agent.title).replace('\t', " ")
+        } else {
+            one_line(&agent.name).replace('\t', " ")
+        };
+        if agent.status == TaskStatus::Running {
+            spans.extend(shimmer(&cmd, now, theme));
+        } else {
+            let cmd_style = if agent.status == TaskStatus::Cancelled {
+                theme.style(TextRole::Faint)
             } else if running {
-                theme.style(TextRole::Primary).add_modifier(Modifier::BOLD)
+                theme.style(TextRole::InlineCode)
             } else {
                 theme.style(TextRole::Dim)
-            },
-        ));
-    }
-    for label in [
-        agent.resumed.then_some("resumed"),
-        (!agent.title.is_empty() && agent.title.trim() != agent.name).then_some(&agent.title),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
-        spans.push(Span::styled(
-            one_line(label).replace('\t', " "),
-            theme.style(TextRole::Dim),
-        ));
+            };
+            spans.push(Span::styled(cmd, cmd_style));
+        }
+    } else {
+        let name = one_line(&agent.name).replace('\t', " ");
+        if agent.status == TaskStatus::Running {
+            spans.extend(shimmer(&name, now, theme));
+        } else {
+            spans.push(Span::styled(
+                name,
+                if agent.current {
+                    theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
+                } else if running {
+                    theme.style(TextRole::Primary).add_modifier(Modifier::BOLD)
+                } else {
+                    theme.style(TextRole::Dim)
+                },
+            ));
+        }
+        for label in [
+            agent.resumed.then_some("resumed"),
+            (!agent.title.is_empty() && agent.title.trim() != agent.name).then_some(&agent.title),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
+            spans.push(Span::styled(
+                one_line(label).replace('\t', " "),
+                theme.style(TextRole::Dim),
+            ));
+        }
     }
     if agent.status == TaskStatus::Waiting {
         let hint = if focused {
@@ -637,11 +665,20 @@ fn row(
     let elapsed = elapsed_between(agent.started, end)
         .map(|ms| duration(ms.min(3_599_940_000.0)))
         .unwrap_or_default();
-    let stats = if agent.kind == RowKind::Shell {
+    let stats_spans: Vec<Span<'static>> = if is_shell {
         if width + MARGIN >= 40 {
-            format!("bg{separator}{elapsed:>7}")
+            vec![
+                Span::styled("bg", theme.style(TextRole::CommandPrompt)),
+                Span::styled(
+                    format!("{separator}{elapsed:>7}"),
+                    theme.style(TextRole::Faint),
+                ),
+            ]
         } else {
-            format!("{elapsed:>7}")
+            vec![Span::styled(
+                format!("{elapsed:>7}"),
+                theme.style(TextRole::Faint),
+            )]
         }
     } else if width + MARGIN >= 40 {
         let format_count = |n| match n {
@@ -649,23 +686,32 @@ fn row(
             Some(n) => compact(n),
             None => "-".to_string(),
         };
-        format!(
-            "{:>6} in {:>6} out{separator}{elapsed:>7}",
-            format_count(agent.input),
-            format_count(agent.output)
-        )
+        vec![Span::styled(
+            format!(
+                "{:>6} in {:>6} out{separator}{elapsed:>7}",
+                format_count(agent.input),
+                format_count(agent.output)
+            ),
+            theme.style(TextRole::Faint),
+        )]
     } else {
-        format!("{elapsed:>7}")
+        vec![Span::styled(
+            format!("{elapsed:>7}"),
+            theme.style(TextRole::Faint),
+        )]
     };
-    let room = usize::from(width).saturating_sub(measure(&stats));
+    let stats_width: usize = stats_spans
+        .iter()
+        .map(|s| measure(s.content.as_ref()))
+        .sum();
+    let room = usize::from(width).saturating_sub(stats_width);
     if room <= 1 {
         return clip_line(Line::from(spans), width, theme);
     }
     let mut line = clip_line(Line::from(spans), room.saturating_sub(1) as u16, theme);
     let padding = room.saturating_sub(line.width());
     line.spans.push(Span::raw(" ".repeat(padding)));
-    line.spans
-        .push(Span::styled(stats, theme.style(TextRole::Faint)));
+    line.spans.extend(stats_spans);
     clip_line(line, width, theme)
 }
 
@@ -741,34 +787,45 @@ pub fn working(
     } else {
         theme.style(TextRole::Running).add_modifier(Modifier::BOLD)
     };
-    let mut spans = vec![Span::styled(
-        format!(" {} ", theme.spinner(now)),
-        spinner_style,
-    )];
+    let prefix = format!(" {} ", theme.spinner(now));
+    let mut spans = vec![Span::styled(prefix.clone(), spinner_style)];
     let label = one_line(&label).replace('\t', " ");
+    let bare_tail = format!("{}{hint}", duration(age));
     let tail = if label.is_empty() {
-        format!("{}{hint}", duration(age))
+        bare_tail
     } else {
-        if waiting {
-            spans.push(Span::styled(label, theme.style(TextRole::Waiting)));
+        let spaced_tail = format!("  {bare_tail}");
+        let label_room = usize::from(width)
+            .saturating_sub(measure(&prefix))
+            .saturating_sub(measure(&spaced_tail));
+        let overflow_width = grapheme_width(theme.overflow());
+        if measure(&label) <= label_room || label_room > overflow_width {
+            let room = u16::try_from(label_room).unwrap_or(u16::MAX);
+            let clipped = if waiting {
+                clip_line(
+                    Line::from(Span::styled(label, theme.style(TextRole::Waiting))),
+                    room,
+                    theme,
+                )
+            } else {
+                clip_line(Line::from(shimmer(&label, now, theme)), room, theme)
+            };
+            spans.extend(clipped.spans);
+            spaced_tail
         } else {
-            spans.extend(shimmer(&label, now, theme));
+            bare_tail
         }
-        format!("  {}{hint}", duration(age))
     };
     spans.push(Span::styled(tail, theme.style(TextRole::Faint)));
     Some(clip_line(Line::from(spans), width, theme))
 }
 
-/// `text` dim with a bright plasma-tinted band sweeping across it, so the
-/// strip reads as alive without changing its width or its letters. Without
-/// colour the band is bold.
+/// Dim text with a bright sweeping highlight (bold in mono).
 pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
     const SPEED: f64 = 55.0;
     const LEAD: usize = 4;
     let chars: Vec<char> = text.chars().collect();
     let cycle = chars.len() + 2 * LEAD;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let head = ((now.max(0.0) / SPEED) % (cycle as f64)) as usize;
     let base_phase = ((now.max(0.0) / 3600.0) % 1.0) as f32;
     let mut spans: Vec<Span<'static>> = Vec::new();

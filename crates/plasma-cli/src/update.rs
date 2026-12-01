@@ -16,7 +16,7 @@ use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma update [--channel stable|dev] [--check] [--source <dir>]";
 
-const DEFAULT_API_BASE: &str = "https://api.github.com/repos/superaligned-to/plasma";
+const DEFAULT_API_BASE: &str = "https://api.github.com/repos/rhighs/plasma";
 const META_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_META_BYTES: usize = 1024 * 1024;
@@ -557,7 +557,7 @@ async fn update_from_source(
 
     if mode == Mode::Check {
         println!(
-            "source {} target {} ({}, {}) — running {}",
+            "source {} target {} ({}, {}), running {}",
             repo.display(),
             target_ref,
             target_sha,

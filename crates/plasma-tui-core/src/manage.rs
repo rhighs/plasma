@@ -94,14 +94,6 @@ pub struct Manage {
     pub confirm: Option<Confirm>,
 }
 
-impl Manage {
-    pub fn endurance(&self) -> bool {
-        self.cands
-            .iter()
-            .any(|c| c.id == "endurance:endurance" && !c.skip)
-    }
-}
-
 fn field(key: &str, label: &str, hint: &'static str) -> Field {
     Field {
         key: key.to_owned(),

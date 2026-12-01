@@ -6,7 +6,7 @@
 use crate::config::ScreenMode;
 use serde::{Deserialize, Serialize};
 
-/// The colour tiers `/theme` offers, `auto` first.
+/// Color tiers `/theme` offers, `auto` first.
 pub const THEMES: &[(&str, &str)] = &[
     (
         "auto",

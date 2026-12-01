@@ -60,8 +60,6 @@ impl Chord {
     }
 }
 
-/// The rebindable chord set. The CLI's keybind manifest is the source of truth
-/// for the ids; this unit fixes the defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyMap {
     pub reasoning: Chord,
@@ -105,8 +103,7 @@ impl Default for KeyMap {
 /// One keymap field, so the id table stays a value instead of a match.
 type Field = fn(&mut KeyMap) -> &mut Chord;
 
-/// The `[tui.keybinds]` ids that rebind this client. Everything else, including
-/// ids the old renderer retired, parses but never reaches the keymap.
+/// Rebindable `[tui.keybinds]` ids; unrecognized ids are ignored.
 const BINDINGS: &[(&str, Field)] = &[
     ("session.toggle.thinking", |map| &mut map.reasoning),
     ("agents.focus", |map| &mut map.agents),
@@ -181,11 +178,8 @@ impl std::fmt::Display for KeybindError {
 impl std::error::Error for KeybindError {}
 
 impl KeyMap {
-    /// Apply the overrides `[tui]` carries over the fixed defaults.
-    ///
-    /// Only ids this client actually binds are read. A retired id such as
-    /// `which-key.toggle` stays in the file, parses, and is ignored; an id set
-    /// to `"none"` or `false` unbinds the default instead of falling back.
+    /// Apply `[tui.keybinds]` overrides over the defaults. Unrecognized ids are
+    /// ignored; `"none"` or `false` unbinds the default.
     pub fn from_config(config: &CliConfig) -> Result<Self, KeybindError> {
         let mut map = Self::default();
         let leader = config
@@ -222,8 +216,6 @@ pub struct KeyContext {
     pub overlay: bool,
     /// The top overlay takes `←` `→`: `/settings`.
     pub sideways: bool,
-    /// A permission request owns the request zone.
-    pub permission: bool,
     /// A form owns the request zone.
     pub form: bool,
     /// The request appeared moments ago or the operator is still typing: only
@@ -318,9 +310,6 @@ pub enum Action {
     PopupDismiss,
     PopupPrevious,
     PopupNext,
-    RequestAllowOnce,
-    RequestAllowAlways,
-    RequestReject,
     FormNext,
     FormPrevious,
     FormSubmit,
@@ -379,12 +368,9 @@ impl KeyState {
             }
             return popup_key(key);
         }
-        // 2. A pending request owns the request zone; the draft is untouched.
-        if context.guard && (context.permission || context.form) && !aborts(key) {
+        // 2. A pending form owns the request zone; the draft is untouched.
+        if context.guard && context.form && !aborts(key) {
             return held_key(key, map, context);
-        }
-        if context.permission {
-            return permission_key(key);
         }
         if context.form {
             return form_key(key);
@@ -497,22 +483,6 @@ fn held_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Action>
 
 fn aborts(key: KeyEvent) -> bool {
     key.code == KeyCode::Esc || is_ctrl(key, KeyCode::Char('c'))
-}
-
-fn permission_key(key: KeyEvent) -> Option<Action> {
-    if aborts(key) {
-        return Some(Action::RequestReject);
-    }
-    match key.code {
-        KeyCode::Char('a' | '1') if plain(key) => Some(Action::RequestAllowOnce),
-        KeyCode::Char('s' | '2') if plain(key) => Some(Action::RequestAllowAlways),
-        KeyCode::Char('d' | '3') if plain(key) => Some(Action::RequestReject),
-        KeyCode::Up => Some(Action::ScrollUp),
-        KeyCode::Down => Some(Action::ScrollDown),
-        KeyCode::PageUp => Some(Action::ScrollUp),
-        KeyCode::PageDown => Some(Action::ScrollDown),
-        _ => None,
-    }
 }
 
 fn form_key(key: KeyEvent) -> Option<Action> {

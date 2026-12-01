@@ -194,6 +194,8 @@ pub enum TextRole {
     Thinking,
     /// An informational outcome, such as a confirmation on the status line.
     Info,
+    /// Host resource measurements (CPU, RAM, disk) in the status bar.
+    SystemStats,
     /// A warning outcome, such as a stream that is reconnecting.
     FeedbackWarning,
     /// A failure outcome, such as a failed command or a lost connection.
@@ -246,7 +248,7 @@ impl TextRole {
             Self::ProseStrong => (0xa6, 0xd8, 0xe8),
             Self::Link => (0x82, 0x9b, 0xff),
             Self::Prompt => (0xff, 0x94, 0x36),
-            Self::Dim => (0x8f, 0x95, 0xa3),
+            Self::Dim | Self::SystemStats => (0x8f, 0x95, 0xa3),
             // At least 3:1 on common dark backgrounds and on white.
             Self::Faint => (0x6d, 0x74, 0x82),
             Self::Running | Self::BarFill => (0xf0, 0xa8, 0x42),
@@ -306,6 +308,7 @@ impl TextRole {
     pub fn light_rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Dim
+            | Self::SystemStats
             | Self::Queued
             | Self::ComposerBorder
             | Self::OverlayBorder
@@ -355,6 +358,7 @@ impl TextRole {
             Self::ProseStrong => Color::LightCyan,
             Self::Link => Color::LightBlue,
             Self::Dim
+            | Self::SystemStats
             | Self::Faint
             | Self::Queued
             | Self::ComposerBorder
@@ -594,6 +598,7 @@ impl Theme {
             // Without colour the selection still stands out.
             TextRole::Selected
             | TextRole::ComposerCommand
+            | TextRole::CommandPrompt
             | TextRole::ModeOn
             | TextRole::Injection
                 if self.color == ColorTier::Mono =>
@@ -608,6 +613,7 @@ impl Theme {
             // secondary labels and frames.
             TextRole::Faint
             | TextRole::Dim
+            | TextRole::SystemStats
             | TextRole::Queued
             | TextRole::ComposerBorder
             | TextRole::OverlayBorder
@@ -747,6 +753,18 @@ impl Theme {
         let frame = (now.max(0.0) / 160.0) as usize;
         match self.glyph {
             GlyphTier::Blocks => PULSE[frame % PULSE.len()],
+            GlyphTier::Ascii => ASCII[frame % ASCII.len()],
+        }
+    }
+
+    /// Animated activity meter for a running background shell command,
+    /// visually distinct from the pulsing dot [`Self::spinner`] used by subagents.
+    pub fn shell_activity(self, now: f64) -> &'static str {
+        const BLOCKS: [&str; 6] = ["▁", "▃", "▅", "▇", "▅", "▃"];
+        const ASCII: [&str; 4] = ["|", "/", "-", "\\"];
+        let frame = (now.max(0.0) / 140.0) as usize;
+        match self.glyph {
+            GlyphTier::Blocks => BLOCKS[frame % BLOCKS.len()],
             GlyphTier::Ascii => ASCII[frame % ASCII.len()],
         }
     }

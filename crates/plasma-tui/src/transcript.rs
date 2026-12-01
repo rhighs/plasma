@@ -44,6 +44,12 @@ pub struct Rendered {
 pub struct Plan {
     /// Blocks eligible to be written to scrollback, in order.
     pub commit: Vec<Rendered>,
+    /// Incremental lines from an open streaming block to write above the inline
+    /// viewport without a trailing blank separator.
+    pub stream_commit: Vec<Line<'static>>,
+    /// `(block_id, width, total_committed_rows)` advances to record after
+    /// `stream_commit` has been written to the terminal.
+    pub stream_advances: Vec<(BlockId, u16, usize)>,
     /// Blocks that stay live in the viewport, in order.
     pub tail: Vec<Rendered>,
 }
@@ -77,6 +83,7 @@ pub fn commit_lines(plan: &Plan) -> Vec<Line<'static>> {
         lines.extend(rendered.lines.clone());
         lines.push(Line::default());
     }
+    lines.extend(plan.stream_commit.clone());
     lines
 }
 
@@ -179,7 +186,7 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
     rows
 }
 
-/// The child session enter should open: a subagent waiting on a permission
+/// The child session enter should open: a subagent waiting on a question
 /// or question, then the newest subagent block, then the newest child session.
 pub fn newest_child(state: &AppState) -> Option<String> {
     let blocks = subagents(&state.tasks, state.active_session());
@@ -433,6 +440,9 @@ pub struct Renderer {
     folds: u64,
     /// Collapse completed tool runs into one summary row unless expanded.
     compact: bool,
+    /// Lines already streamed to inline scrollback for an open text block,
+    /// paired with the width they were laid out at.
+    streamed_text: HashMap<BlockId, (u16, usize)>,
 }
 
 impl Renderer {
@@ -449,6 +459,7 @@ impl Renderer {
             expand_all: false,
             folds: 0,
             compact: false,
+            streamed_text: HashMap::new(),
         }
     }
 
@@ -522,6 +533,7 @@ impl Renderer {
     /// Forget what was committed so history can be re-emitted at a new width.
     pub fn reset(&mut self) {
         self.committed.clear();
+        self.streamed_text.clear();
         self.markdown.clear();
         self.cache.clear();
         self.offsets.clear();
@@ -536,9 +548,17 @@ impl Renderer {
         for id in ids {
             self.cache.remove(id);
             self.markdown.forget(id);
+            self.streamed_text.remove(id);
         }
         self.offsets.clear();
         self.committed.extend(ids.iter().cloned());
+    }
+
+    /// Record incremental streaming lines already written above the inline viewport.
+    pub fn mark_streamed(&mut self, advances: &[(BlockId, u16, usize)]) {
+        for (id, width, rows) in advances {
+            self.streamed_text.insert(id.clone(), (*width, *rows));
+        }
     }
 
     /// Render every item for the fullscreen view and return the row count of
@@ -822,9 +842,32 @@ impl Renderer {
             .map_or(&[], |cached| cached.lines.as_slice())
     }
 
+    /// Render one pass for the inline screen, streaming finalized paragraphs and
+    /// overflow lines of open text blocks directly above the viewport and
+    /// committing completed final answers so responses are never cut off inside
+    /// a short inline tail box.
+    pub fn plan_inline(
+        &mut self,
+        blocks: &[Arc<Block>],
+        subagents: &[SubagentBlock],
+        requests_pending: bool,
+        now: f64,
+        width: u16,
+        tail_budget: usize,
+    ) -> Plan {
+        self.plan_with(
+            blocks,
+            subagents,
+            requests_pending,
+            now,
+            width,
+            Some(tail_budget),
+        )
+    }
+
     /// Render one pass and split it into scrollback rows and viewport rows.
     ///
-    /// `requests_pending` blocks every commit: a pending permission or form must
+    /// `requests_pending` blocks every commit: a pending form must stay live
     /// stay beside the conversation it interrupts.
     pub fn plan(
         &mut self,
@@ -834,6 +877,18 @@ impl Renderer {
         now: f64,
         width: u16,
     ) -> Plan {
+        self.plan_with(blocks, subagents, requests_pending, now, width, None)
+    }
+
+    fn plan_with(
+        &mut self,
+        blocks: &[Arc<Block>],
+        subagents: &[SubagentBlock],
+        requests_pending: bool,
+        now: f64,
+        width: u16,
+        inline_tail_budget: Option<usize>,
+    ) -> Plan {
         let items = sequence(blocks, subagents);
         let newest_run = items.iter().rposition(|item| {
             matches!(item, Item::Block(block) | Item::Spawner(block, _) if matches!(block.kind, BlockKind::ToolRun(_)))
@@ -841,14 +896,20 @@ impl Renderer {
             !items[index + 1..].iter().any(|item| {
                 matches!(item, Item::Subagent(_))
                     || matches!(item, Item::Block(block) if block.complete && matches!(block.kind, BlockKind::Text { .. } | BlockKind::User { .. }))
+                    || (inline_tail_budget.is_some()
+                        && matches!(item, Item::Block(block) if matches!(&block.kind, BlockKind::Text { text, .. } if !text.is_empty())))
             })
         });
-        let newest_text = blocks
-            .iter()
-            .rev()
-            .find(|block| !matches!(block.kind, BlockKind::TaskNote { .. }))
-            .filter(|block| matches!(block.kind, BlockKind::Text { .. }))
-            .map(|block| &block.id);
+        let newest_text = if inline_tail_budget.is_some() {
+            None
+        } else {
+            blocks
+                .iter()
+                .rev()
+                .find(|block| !matches!(block.kind, BlockKind::TaskNote { .. }))
+                .filter(|block| matches!(block.kind, BlockKind::Text { .. }))
+                .map(|block| &block.id)
+        };
         let mut plan = Plan::default();
         let mut blocked = requests_pending;
 
@@ -896,9 +957,82 @@ impl Renderer {
                     continue;
                 }
             }
+            let lines = self.lines(item, now, width).to_vec();
+            if let Some(tail_budget) = inline_tail_budget
+                && let Item::Block(block) = item
+                && let BlockKind::Text { text, .. } = &block.kind
+            {
+                let already = self
+                    .streamed_text
+                    .get(&block.id)
+                    .filter(|(w, _)| *w == width)
+                    .map_or(0, |(_, rows)| *rows)
+                    .min(lines.len());
+                if !blocked && block.complete {
+                    if already > 0 || !lines.is_empty() {
+                        plan.commit.push(Rendered {
+                            id: block.id.clone(),
+                            lines: lines[already..].to_vec(),
+                        });
+                    } else {
+                        self.committed.insert(block.id.clone());
+                    }
+                    continue;
+                }
+                if !blocked && !block.complete {
+                    let prose_w = width.saturating_sub(GUTTER + INDENT);
+                    let mut stable_rows = self
+                        .markdown
+                        .committed_prefix_rows(&block.id, text, prose_w, self.theme)
+                        .min(lines.len());
+                    if stable_rows > 0
+                        && lines.get(stable_rows).is_some_and(blank)
+                        && stable_rows + 1 < lines.len()
+                    {
+                        stable_rows += 1;
+                    }
+                    let budget = tail_budget.max(1);
+                    let keep_live = if budget <= 1 { 1 } else { budget.min(2) };
+                    let open_rows = lines.len().saturating_sub(already);
+                    let overflow_target = if open_rows > budget {
+                        lines.len().saturating_sub(keep_live)
+                    } else {
+                        0
+                    };
+                    let commit_up_to = stable_rows.max(overflow_target).min(lines.len());
+                    if commit_up_to > already {
+                        plan.stream_commit
+                            .extend(lines[already..commit_up_to].iter().cloned());
+                        plan.stream_advances
+                            .push((block.id.clone(), width, commit_up_to));
+                        let rem = lines[commit_up_to..].to_vec();
+                        if !rem.is_empty() {
+                            plan.tail.push(Rendered {
+                                id: block.id.clone(),
+                                lines: rem,
+                            });
+                        }
+                    } else if already < lines.len() {
+                        plan.tail.push(Rendered {
+                            id: block.id.clone(),
+                            lines: lines[already..].to_vec(),
+                        });
+                    }
+                    blocked = true;
+                    continue;
+                }
+                blocked = true;
+                if already < lines.len() {
+                    plan.tail.push(Rendered {
+                        id: block.id.clone(),
+                        lines: lines[already..].to_vec(),
+                    });
+                }
+                continue;
+            }
             let rendered = Rendered {
                 id: item.id().clone(),
-                lines: self.lines(item, now, width).to_vec(),
+                lines,
             };
             let eligible = !blocked
                 && item.complete()
@@ -1713,6 +1847,7 @@ fn call_line(
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let pending = running(call);
+    let shell = is_shell(&call.name);
     let (glyph, tone) = match call.status {
         ToolStatus::Error => (theme.cross(), TextRole::Failed),
         ToolStatus::Completed if exit.is_some() => (theme.cross(), TextRole::Failed),
@@ -1730,7 +1865,6 @@ fn call_line(
         ));
     }
     let detail_start = spans.len();
-    let shell = is_shell(&call.name);
     let mut extra_cmd_lines: Vec<String> = Vec::new();
     if pending {
         if let Some(elapsed) = elapsed_between(call.started, Some(now)) {
@@ -1810,11 +1944,20 @@ fn call_line(
         }
     }
     if compact {
-        // Keep the result readable even when the argument takes the rest of the row.
+        // Keep typed facts (`exit 2`, `no matches`, `timed out`) ahead of the
+        // argument so narrow clips never hide them, while putting the `$ command`
+        // directly after `shell` and appending duration when room allows.
         let detail = body.split_off(detail_start);
-        body.extend(spans.drain(result_start..));
-        body.extend(spans);
+        let facts: Vec<_> = spans.drain(result_start..).collect();
+        let trailing = spans;
+        body.extend(facts);
         body.extend(detail);
+        if !trailing.is_empty() {
+            let candidate: Vec<_> = body.iter().chain(&trailing).cloned().collect();
+            if crate::layout::measured(&Line::from(candidate)) <= usize::from(width) {
+                body.extend(trailing);
+            }
+        }
         return vec![clip_line(Line::from(body), width, theme)];
     }
     let glyph = body.remove(0);
@@ -2022,20 +2165,6 @@ fn call_body(
             }
         }
         return lines;
-    }
-    if !expanded
-        && call.status == ToolStatus::Completed
-        && call.executed
-        && call.error.is_none()
-        && call.name == "mcp__endurance__ticket_get"
-        && let Some(card) = crate::cards::ticket(
-            call.endurance_ticket.as_ref(),
-            call.output.as_deref(),
-            width.saturating_sub(INDENT),
-            theme,
-        )
-    {
-        return indent(card, INDENT);
     }
     let launched =
         is_shell(&call.name) && call.facts.task_id.is_some() && call.facts.exit.is_none();
@@ -2375,7 +2504,7 @@ fn summary_line(run: &ToolRunBlock, open: bool, width: u16, theme: Theme) -> Opt
 }
 
 /// What a set of calls did, in the order each kind first ran:
-/// `ran 2 commands, read 3 files, called endurance 4 times`.
+/// `ran 2 commands, read 3 files, called docs 4 times`.
 fn did_text(calls: &[ToolCall]) -> String {
     let mut done: Vec<(String, usize)> = Vec::new();
     for call in calls {
@@ -2510,7 +2639,6 @@ mod tests {
             detail: Some("cmd".into()),
             files: Vec::new(),
             output: None,
-            endurance_ticket: None,
             error: None,
             facts: Default::default(),
         }
@@ -2567,7 +2695,7 @@ mod tests {
         c1.facts.exit = Some(2);
         let mut c2 = sample_call("c2", "read", ToolStatus::Completed);
         c2.output = Some("boom\nExit code: 7".into());
-        let c3 = sample_call("c3", "mcp__endurance__ticket_get", ToolStatus::Error);
+        let c3 = sample_call("c3", "mcp__docs__get", ToolStatus::Error);
         let c4 = sample_call("c4", "grep", ToolStatus::Completed);
 
         let run = ToolRunBlock {
@@ -2611,7 +2739,7 @@ mod tests {
             r1.completed = Some(1_100.0);
             let mut r2 = sample_call("r2", "read", ToolStatus::Completed);
             r2.completed = Some(1_200.0);
-            let mut r3 = sample_call("r3", "mcp__endurance__ticket_get", ToolStatus::Completed);
+            let mut r3 = sample_call("r3", "mcp__docs__get", ToolStatus::Completed);
             r3.completed = Some(1_300.0);
             let mut r4 = sample_call("r4", "shell", ToolStatus::Running);
             r4.started = Some(1_400.0);

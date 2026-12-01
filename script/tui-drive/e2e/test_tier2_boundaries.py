@@ -505,29 +505,27 @@ def _t2_e4_02(ctx: TestContext) -> None:
 
 
 def _t2_e4_03(ctx: TestContext) -> None:
-    """Permission wait state in activity strip (TrueColor and NO_COLOR=1)."""
+    """Question wait state in activity strip (TrueColor and NO_COLOR=1)."""
     for label, env in (("truecolor", {"COLORTERM": "truecolor"}), ("nocolor", {"NO_COLOR": "1"})):
         s = ctx.new_session(f"t2e403_{label}")
-        s.start(size="120x36", yolo=False, env=env)
-        s.submit("::shell echo perm-check", settle=False)
-        s.wait_for(r"allow once|1\b.*allow", ignore_case=True)
+        s.start(size="120x36", env=env)
+        s.submit('::ask [{"question": "Continue?", "options": ["yes", "no"]}]', settle=False)
+        s.wait_for(r"Continue\?", ignore_case=True)
         # Wait past the 500ms input-guard hold window while capturing state
         time.sleep(0.65)
         snap = s.grab_fast(ansi=True)
         if label == "nocolor":
-            assert_no_color(snap.raw, "T2-E4-03 NO_COLOR permission wait")
+            assert_no_color(snap.raw, "T2-E4-03 NO_COLOR question wait")
         else:
             if not inspect_sgr(snap.raw).has_truecolor():
-                raise TestFailure(f"Expected TrueColor SGR codes in permission wait.\n{snap.dump()}")
+                raise TestFailure(f"Expected TrueColor SGR codes in question wait.\n{snap.dump()}")
         rows = snap.plain_rows()
         if "1 waiting" not in rows[-1]:
             raise TestFailure(f"Expected '1 waiting' in status bar ({label}): {rows[-1]!r}.\n{snap.dump()}")
-        if "allow once" not in snap.plain_text().lower():
-            raise TestFailure(f"Expected 'allow once' prompt ({label}).\n{snap.dump()}")
         if not any(any(ch in BRAILLE_SPINNER for ch in ln) and "esc to interrupt" in ln.lower() for ln in rows):
             raise TestFailure(f"Expected live spinner + 'esc to interrupt' activity strip ({label}).\n{snap.dump()}")
         s.keys("1", settle=False)
-        s.wait_for("shell finished")
+        s.wait_for("yes")
         s.stop()
 
 
@@ -860,7 +858,7 @@ TESTS: list[TestCase] = [
     TestCase("T2-E3-05", 2, "E3", "Inline Ctrl+O scope: committed stays folded, new expands", _t2_e3_05),
     TestCase("T2-E4-01", 2, "E4", "Concurrent shell calls + todo + strip animate together", _t2_e4_01),
     TestCase("T2-E4-02", 2, "E4", "Settled session removes strip and produces 0 redraw ticks", _t2_e4_02),
-    TestCase("T2-E4-03", 2, "E4", "Permission wait indicator in TrueColor and NO_COLOR", _t2_e4_03),
+    TestCase("T2-E4-03", 2, "E4", "Question wait indicator in TrueColor and NO_COLOR", _t2_e4_03),
     TestCase("T2-E4-04", 2, "E4", "Narrow 38x16 and tiny 9x12 live activity stability", _t2_e4_04),
     TestCase("T2-E4-05", 2, "E4", "Slow-streaming partial tool args animate braille spinner", _t2_e4_05),
     TestCase("T2-E5-01", 2, "E5", "Orb width breakpoints 52->51->34->33->10->9->80", _t2_e5_01),

@@ -58,7 +58,9 @@ pub fn assign(text: &str, table: &str, key: &str, lit: &str, aliases: &[&str]) -
         }
         lines.push(format!("[{table}]"));
         lines.push(line);
-        return lines.join("\n") + "\n";
+        let mut out = lines.join("\n");
+        out.push('\n');
+        return out;
     };
     let b = (a..lines.len())
         .find(|&i| lines[i].trim_start().starts_with('['))
@@ -81,7 +83,9 @@ pub fn assign(text: &str, table: &str, key: &str, lit: &str, aliases: &[&str]) -
             lines.insert(at, line);
         }
     }
-    lines.join("\n") + "\n"
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
 }
 
 fn validate(file: &Path, text: &str, table: &str, key: &str, lit: &str) -> Result<(), String> {

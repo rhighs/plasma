@@ -88,14 +88,21 @@ pub fn dialog_rows(height: u16) -> usize {
     usize::from(height.saturating_sub(5)).max(4)
 }
 
-pub(crate) fn dialog_height(width: u16, height: u16, live: bool, agents: usize) -> usize {
+pub(crate) fn dialog_height(
+    width: u16,
+    height: u16,
+    live: bool,
+    agents: usize,
+    pending_rows: u16,
+) -> usize {
     usize::from(
-        layout::viewport_layout(
+        layout::viewport_with_pending(
             Rect::new(0, 0, width, height),
             u16::try_from(dialog_rows(height)).unwrap_or(u16::MAX),
             0,
             live,
             u16::try_from(agents).unwrap_or(u16::MAX),
+            pending_rows,
         )
         .prompt
         .height,
@@ -431,7 +438,7 @@ mod tests {
                     for height in [6, 7, layout::inline_height(24), 9, 10, 24] {
                         for live in [false, true] {
                             for agents in [0, 2] {
-                                let rows = dialog_height(80, height, live, agents);
+                                let rows = dialog_height(80, height, live, agents, 0);
                                 if height == 8 && live && agents == 0 {
                                     assert_eq!(rows, 2);
                                 }

@@ -152,13 +152,7 @@ pub fn expand_tabs_from(input: &str, column: &mut usize) -> String {
     out
 }
 
-/// The width of one grapheme cluster, with the corrections the old TypeScript
-/// helper applied by hand.
-///
-/// `unicode-width` implements UAX #11 plus the presentation rules the port
-/// needs: a text-presentation emoji (`☀`) is one cell, adding VS16 (`☀️`) makes
-/// it two, ZWJ families and flags are one two-cell cluster, keycaps are two,
-/// and East-Asian wide characters stay two. Control characters take no cells.
+/// Display width of one grapheme cluster (control characters take 0 cells).
 pub fn grapheme_width(grapheme: &str) -> usize {
     if grapheme.len() == 1 {
         let b = grapheme.as_bytes()[0];
@@ -170,8 +164,7 @@ pub fn grapheme_width(grapheme: &str) -> usize {
     UnicodeWidthStr::width(grapheme)
 }
 
-/// The display width of sanitised text. Escape sequences never count: they are
-/// stripped first, exactly like the TypeScript `string-width` helper.
+/// Display width of sanitized text, excluding escape sequences.
 pub fn measure(input: &str) -> usize {
     // Without an escape byte, ASCII sanitises to its printable bytes, each one
     // cell wide; controls are stripped or take no cells.
@@ -423,6 +416,9 @@ pub enum SegmentKind {
     BgShells,
     Keyword,
     Connection,
+    SystemCpu,
+    SystemRam,
+    SystemDisk,
 }
 
 impl SegmentKind {
@@ -444,18 +440,21 @@ impl SegmentKind {
     /// Lower ranks drop first.
     fn drop_rank(self) -> u8 {
         match self {
-            Self::Place => 0,
-            Self::Context => 1,
-            Self::Cost => 2,
-            Self::Keyword => 4,
-            Self::Reasoning => 3,
+            Self::SystemDisk => 0,
+            Self::SystemRam => 1,
+            Self::SystemCpu => 2,
+            Self::Place => 3,
+            Self::Context => 4,
+            Self::Cost => 5,
+            Self::Reasoning => 6,
+            Self::Keyword => 7,
             Self::Model
             | Self::Goal
             | Self::Waiting
             | Self::Questions
             | Self::Subagents
             | Self::BgShells
-            | Self::Connection => 3,
+            | Self::Connection => 6,
         }
     }
 }
@@ -483,6 +482,8 @@ pub struct StatusInput<'a> {
     pub focused: bool,
     /// Every tool call is shown expanded.
     pub expanded: bool,
+    /// Host CPU%, RAM%, and workspace disk free space, when sampled.
+    pub system_stats: Option<plasma_tui_core::SystemStats>,
 }
 
 /// One piece of a segment. A measured bar needs two roles.
@@ -518,14 +519,11 @@ impl Segment {
 
 /// Build the full status line, before width fitting.
 pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
-    status_segments_for_width(input, false, "…")
+    status_segments_for_width(input, false, Theme::default())
 }
 
-fn status_segments_for_width(
-    input: &StatusInput<'_>,
-    narrow: bool,
-    overflow: &str,
-) -> Vec<Segment> {
+fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme) -> Vec<Segment> {
+    let overflow = theme.overflow();
     let mut segments = Vec::new();
     if let Some(model) = input.model {
         let (name, effort) = model
@@ -626,7 +624,7 @@ fn status_segments_for_width(
         segments.push(Segment::plain(
             SegmentKind::BgShells,
             format!("{} bg", input.bg_shells),
-            TextRole::Running,
+            TextRole::CommandPrompt,
         ));
     }
     if input.waiting > 0 {
@@ -674,19 +672,120 @@ fn status_segments_for_width(
             TextRole::Dim,
         ));
     }
+    if let Some(stats) = input.system_stats {
+        append_system_stats(&mut segments, stats, narrow);
+    }
     if let Some(goal) = input.goal {
         segments.push(goal_segment(goal));
     }
     segments
 }
 
+const GIB: u64 = 1 << 30;
+const TIB: u64 = 1 << 40;
+
+fn metric_role(percent: u8, warning: u8, critical: u8) -> TextRole {
+    if percent >= critical {
+        TextRole::FeedbackError
+    } else if percent >= warning {
+        TextRole::FeedbackWarning
+    } else {
+        TextRole::SystemStats
+    }
+}
+
+fn disk_role(available: u64, total: Option<u64>) -> TextRole {
+    let total = total.filter(|t| *t > 0);
+    let critical = total.map_or(5 * GIB, |t| (5 * GIB).min(t / 20));
+    let warning = total.map_or(15 * GIB, |t| (15 * GIB).min(t / 10));
+    if available < critical {
+        TextRole::FeedbackError
+    } else if available < warning {
+        TextRole::FeedbackWarning
+    } else {
+        TextRole::SystemStats
+    }
+}
+
+fn append_system_stats(
+    segments: &mut Vec<Segment>,
+    stats: plasma_tui_core::SystemStats,
+    narrow: bool,
+) {
+    for (kind, label, value, warn_at) in [
+        (SegmentKind::SystemCpu, "cpu", stats.cpu_percent, 70_u8),
+        (SegmentKind::SystemRam, "ram", stats.memory_percent, 75_u8),
+    ] {
+        let Some(pct) = value.filter(|v| *v <= 100) else {
+            continue;
+        };
+        let role = metric_role(pct, warn_at, 90);
+        let parts = vec![
+            SegmentPart {
+                text: format!("{label} "),
+                role: TextRole::SystemStats,
+            },
+            SegmentPart {
+                text: format!("{pct}%"),
+                role,
+            },
+        ];
+        segments.push(Segment { kind, parts });
+    }
+    if let Some(avail) = stats.disk_available {
+        let role = disk_role(avail, stats.disk_total);
+        let free = free_text(avail);
+        let parts = if narrow {
+            vec![SegmentPart { text: free, role }]
+        } else {
+            vec![
+                SegmentPart {
+                    text: "disk ".to_string(),
+                    role: TextRole::SystemStats,
+                },
+                SegmentPart { text: free, role },
+            ]
+        };
+        segments.push(Segment {
+            kind: SegmentKind::SystemDisk,
+            parts,
+        });
+    }
+}
+
+/// Free disk space formatted cleanly for the status bar (`1.4T free`, `142G free`, `4.2G free`, `512M free`).
+pub fn free_text(bytes: u64) -> String {
+    if bytes >= 10 * TIB {
+        format!("{}T free", bytes >> 40)
+    } else if bytes >= TIB {
+        let tb = bytes as f64 / TIB as f64;
+        format!("{tb:.1}T free").replace(".0T", "T")
+    } else if bytes >= 10 * GIB {
+        format!("{}G free", bytes >> 30)
+    } else if bytes >= GIB {
+        let gb = bytes as f64 / GIB as f64;
+        format!("{gb:.1}G free").replace(".0G", "G")
+    } else if bytes >= 1 << 20 {
+        format!("{}M free", bytes >> 20)
+    } else {
+        format!("{bytes}B free")
+    }
+}
+
 /// Fit the status segments to the width without wrapping.
 pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec<Segment> {
     let narrow = width < NARROW_WIDTH;
-    let mut segments = status_segments_for_width(input, narrow, theme.overflow());
+    let mut segments = status_segments_for_width(input, narrow, theme);
     if narrow {
         segments.retain(|segment| {
-            segment.kind.is_primary() || matches!(segment.kind, SegmentKind::Context)
+            segment.kind.is_primary()
+                || matches!(
+                    segment.kind,
+                    SegmentKind::Context
+                        | SegmentKind::SystemCpu
+                        | SegmentKind::SystemRam
+                        | SegmentKind::SystemDisk
+                )
         });
     }
     loop {
@@ -762,18 +861,32 @@ pub(crate) fn fit_end(text: &str, room: usize, overflow: &str) -> String {
 }
 
 pub fn status_line(input: &StatusInput<'_>, width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
     let (right, segments): (Vec<_>, Vec<_>) = fitted_segments(input, width, theme)
         .into_iter()
-        .partition(|segment| matches!(segment.kind, SegmentKind::Goal));
+        .partition(|segment| {
+            matches!(
+                segment.kind,
+                SegmentKind::SystemCpu
+                    | SegmentKind::SystemRam
+                    | SegmentKind::SystemDisk
+                    | SegmentKind::Goal
+            )
+        });
     if right.is_empty() {
         return clip_line(render_segments(&segments, theme), width, theme);
     }
     let right = render_segments(&right, theme);
     let right_width = measured(&right).min(usize::from(width));
     let room = usize::from(width).saturating_sub(right_width);
+    if room <= 1 {
+        return clip_line(right, width, theme);
+    }
     let mut line = clip_line(
         render_segments(&segments, theme),
-        room.saturating_sub(1) as u16,
+        u16::try_from(room - 1).unwrap_or(u16::MAX),
         theme,
     );
     let padding = room.saturating_sub(measured(&line));
@@ -940,17 +1053,32 @@ pub fn border_notice(
 
 /// The composer box's top border. Exactly one per screen.
 pub fn rule_line(width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
+    let border = theme.style(TextRole::ComposerBorder);
+    if width == 1 {
+        return Line::from(Span::styled(theme.rule(1), border));
+    }
     let [left, right, _, _] = theme.corners();
     Line::from(Span::styled(
-        format!("{left}{}{right}", theme.rule(width.saturating_sub(2))),
-        theme.style(TextRole::ComposerBorder),
+        format!("{left}{}{right}", theme.rule(width - 2)),
+        border,
     ))
 }
 
 /// The composer box's top border with a dialog's title set into it.
 pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
+    if width < 6 {
+        return rule_line(width, theme);
+    }
     let [left, right, _, _] = theme.corners();
-    let title = sanitise(title);
+    let title_room = usize::from(width - 5);
+    let title = fit_end(
+        &one_line(title).replace('\t', " "),
+        title_room,
+        theme.overflow(),
+    );
     let rest = usize::from(width).saturating_sub(measure(&title) + 5);
     let border = theme.style(TextRole::ComposerBorder);
     Line::from(vec![
@@ -968,18 +1096,37 @@ pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
 
 /// The composer box's bottom border.
 pub fn composer_bottom(width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
+    let border = theme.style(TextRole::ComposerBorder);
+    if width == 1 {
+        return Line::from(Span::styled(theme.rule(1), border));
+    }
     let [_, _, left, right] = theme.corners();
     Line::from(Span::styled(
-        format!("{left}{}{right}", theme.rule(width.saturating_sub(2))),
-        theme.style(TextRole::ComposerBorder),
+        format!("{left}{}{right}", theme.rule(width - 2)),
+        border,
     ))
 }
 
 /// One prompt row inside the composer box. The row was wrapped to
 /// `width - COMPOSER_INSET` columns; the side borders close it.
 pub fn composer_row(line: &Line<'static>, width: u16, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
+    if width < COMPOSER_INSET {
+        return clip_line(line.clone(), width, theme);
+    }
     let border = theme.style(TextRole::ComposerBorder);
-    let inner = width.saturating_sub(COMPOSER_INSET);
+    let inner = width - COMPOSER_INSET;
+    if inner == 0 {
+        return Line::from(Span::styled(
+            format!("{}  {}", theme.vertical(), theme.vertical()),
+            border,
+        ));
+    }
     let content = clip_line(line.clone(), inner, theme);
     let pad = usize::from(inner).saturating_sub(measured(&content));
     let mut spans = vec![Span::styled(format!("{} ", theme.vertical()), border)];

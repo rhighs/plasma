@@ -1,5 +1,4 @@
-//! Colour and glyph tiers, and the width rules the
-//! TypeScript `string-width` helper applied by hand.
+//! Color and glyph tier detection, plus Unicode display-width checks.
 
 use plasma_tui::layout::{grapheme_width, measure};
 use plasma_tui::terminal;

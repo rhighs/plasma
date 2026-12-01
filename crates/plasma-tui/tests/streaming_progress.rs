@@ -163,3 +163,176 @@ fn streamed_text_and_progress_reach_the_inline_screen_before_completion()
     }
     Ok(())
 }
+
+#[test]
+fn inline_streaming_commits_long_responses_and_final_answers_without_clipping_or_duplicates()
+-> Result<(), Box<dyn std::error::Error>> {
+    let plain = |lines: &[Line<'static>]| -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    };
+
+    let mut state = common::ready();
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut renderer = Renderer::new(theme);
+
+    // Load a user prompt + completed tool call, then stream a long response in the same turn.
+    common::load(
+        &mut state,
+        vec![
+            common::user("msg_u1", "explain the plan", 100.0),
+            common::assistant(
+                "msg_a1",
+                101.0,
+                102.0,
+                vec![common::tool_completed(
+                    "call_1",
+                    "shell",
+                    json!({ "command": "echo ok" }),
+                    "ok\n",
+                    101.5,
+                    102.0,
+                )],
+            ),
+        ],
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(common::event(
+            "started",
+            "session.execution.started",
+            103.0,
+            json!({ "sessionID": "ses_1" }),
+        ))),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(common::event(
+            "step",
+            "session.step.started",
+            104.0,
+            json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a2",
+                "agent": "build",
+                "model": { "id": "m", "providerID": "p" },
+                "started": 104.0
+            }),
+        ))),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(common::event(
+            "text_start",
+            "session.text.started",
+            105.0,
+            json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a2", "ordinal": 0 }),
+        ))),
+    );
+
+    let mut committed_all: Vec<String> = Vec::new();
+    let chunks = [
+        "Paragraph one has important details.\n\n",
+        "Paragraph two continues with streaming output.\n\n",
+        "Line 01 of long section\nLine 02 of long section\nLine 03 of long section\n",
+        "Line 04 of long section\nLine 05 of long section\nLine 06 of long section\n",
+        "Line 07 of long section\nLine 08 of long section\nFinal closing sentence.",
+    ];
+    let mut full_text = String::new();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        full_text.push_str(chunk);
+        update(
+            &mut state,
+            Msg::Event(Box::new(common::event(
+                &format!("delta_{idx}"),
+                "session.text.delta",
+                110.0 + idx as f64,
+                json!({
+                    "sessionID": "ses_1",
+                    "assistantMessageID": "msg_a2",
+                    "ordinal": 0,
+                    "delta": chunk
+                }),
+            ))),
+        );
+        let plan = renderer.plan_inline(&state.blocks(), &[], false, 110.0 + idx as f64, 80, 4);
+        let emitted = plain(&transcript::commit_lines(&plan));
+        committed_all.extend(emitted);
+        renderer.mark_committed(&plan.commit_ids());
+        renderer.mark_streamed(&plan.stream_advances);
+        let tail = plain(&transcript::tail_lines(&plan));
+        assert!(
+            tail.len() <= 4,
+            "streaming tail exceeded 4-row inline budget at step {idx}: len={} tail={tail:?}",
+            tail.len()
+        );
+    }
+
+    // Complete the text block and assistant turn.
+    update(
+        &mut state,
+        Msg::Event(Box::new(common::event(
+            "text_end",
+            "session.text.ended",
+            200.0,
+            json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a2",
+                "ordinal": 0,
+                "text": full_text
+            }),
+        ))),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(common::event(
+            "step_end",
+            "session.step.ended",
+            201.0,
+            json!({
+                "sessionID": "ses_1",
+                "assistantMessageID": "msg_a2",
+                "finish": "stop",
+                "cost": 0.0,
+                "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+            }),
+        ))),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(common::event(
+            "idle",
+            "session.execution.succeeded",
+            202.0,
+            json!({ "sessionID": "ses_1" }),
+        ))),
+    );
+    let final_plan = renderer.plan_inline(&state.blocks(), &[], false, 202.0, 80, 4);
+    committed_all.extend(plain(&transcript::commit_lines(&final_plan)));
+    renderer.mark_committed(&final_plan.commit_ids());
+    renderer.mark_streamed(&final_plan.stream_advances);
+    assert!(
+        transcript::tail_lines(&final_plan).is_empty(),
+        "final completed response must be fully committed, not trapped in inline tail"
+    );
+
+    let joined = committed_all.join("\n");
+    for needle in [
+        "echo ok",
+        "Paragraph one has important details.",
+        "Paragraph two continues with streaming output.",
+        "Line 01 of long section",
+        "Line 05 of long section",
+        "Line 08 of long section",
+        "Final closing sentence.",
+    ] {
+        assert_eq!(
+            joined.matches(needle).count(),
+            1,
+            "expected {needle:?} exactly once in committed inline output:\n{joined}"
+        );
+    }
+    Ok(())
+}

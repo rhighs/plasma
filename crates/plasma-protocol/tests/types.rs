@@ -10,8 +10,8 @@ fn a_missing_list_or_flag_defaults() -> Test {
     let task: TaskInfo = serde_json::from_str(
         r#"{"id":"t","title":"x","parentID":"p","status":"running","time":{"created":1,"updated":1}}"#,
     )?;
-    assert!(task.dependencies.is_empty());
     assert!(!task.background);
+    assert!(task.attempt.is_none());
     Ok(())
 }
 

@@ -96,8 +96,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         | Effect::FetchSkills
         | Effect::FetchSkillSettings
         | Effect::SetSkillSettings(_)
-        | Effect::SetCompactionAt(_)
-        | Effect::SetPermissionMode(_)) => execute_config(client, location, effect).await,
+        | Effect::SetCompactionAt(_)) => execute_config(client, location, effect).await,
 
         effect @ (Effect::FetchMcp
         | Effect::FetchMcpConfig { .. }
@@ -116,9 +115,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         | Effect::CompleteOAuth { .. }
         | Effect::ConnectCommand { .. }) => execute_integrations(client, location, effect).await,
 
-        effect @ (Effect::FetchPermissions { .. }
-        | Effect::ReplyPermission { .. }
-        | Effect::FetchForms { .. }
+        effect @ (Effect::FetchForms { .. }
         | Effect::ReplyForm { .. }
         | Effect::CancelForm { .. }
         | Effect::FetchQuestions
@@ -430,10 +427,6 @@ async fn execute_config(client: &Client, location: Option<&LocationQuery>, effec
             |error| failed(error.to_string()),
             |s| Msg::CompactionAtSaved(s.at),
         ),
-        Effect::SetPermissionMode(mode) => client
-            .set_permission_mode(mode)
-            .await
-            .map_or_else(|error| failed(error.to_string()), Msg::PermissionModeSaved),
         _ => Msg::ActionCompleted,
     }
 }
@@ -608,35 +601,9 @@ async fn execute_integrations(
     }
 }
 
-/// Permissions, forms, questions and background tasks.
+/// Forms, questions and background tasks.
 async fn execute_requests(client: &Client, effect: Effect) -> Msg {
     match effect {
-        Effect::FetchPermissions {
-            session_id,
-            generation,
-        } => match client.permissions(&session_id).await {
-            Ok(requests) => Msg::PermissionsLoaded {
-                session_id,
-                requests,
-                generation,
-            },
-            Err(_) => Msg::QueueReadFailed {
-                session_id,
-                generation,
-                forms: false,
-            },
-        },
-        Effect::ReplyPermission {
-            session_id,
-            request_id,
-            decision,
-        } => match client
-            .reply_permission(&session_id, &request_id, decision, None)
-            .await
-        {
-            Ok(()) => Msg::ActionCompleted,
-            Err(error) => failed_in(session_id, error.to_string()),
-        },
         Effect::FetchForms {
             session_id,
             generation,
@@ -649,7 +616,6 @@ async fn execute_requests(client: &Client, effect: Effect) -> Msg {
             Err(_) => Msg::QueueReadFailed {
                 session_id,
                 generation,
-                forms: true,
             },
         },
         Effect::ReplyForm {
@@ -786,7 +752,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchMessages { .. }
             | Effect::FetchActive { .. }
             | Effect::FindFiles { .. }
-            | Effect::FetchPermissions { .. }
             | Effect::FetchForms { .. }
             | Effect::FetchQuestions
             | Effect::FetchTasks { .. }

@@ -1,12 +1,12 @@
-# Upstream
+# Upstream history
 
-Plasma began as a downstream of [OpenCode v2](https://github.com/anomalyco/opencode) (branch `v2`, base commit `c0d49f101c3079f4fb3f08af4026fb5cb0873745`, 2026-09-27). The TypeScript server, runtime and CLI were replaced by the Rust workspace in `crates/` and deleted at the cutover. Git history keeps the TypeScript implementation.
+Plasma started as a fork of [OpenCode v2](https://github.com/anomalyco/opencode) (`v2` branch, commit `c0d49f101c3079f4fb3f08af4026fb5cb0873745`, 2026-09-27). The original TypeScript server, runtime, and CLI were replaced completely by the Rust workspace under `crates/` and removed at cutover (the earlier code remains only in git history).
 
-Upstream changes are no longer merged. The `upstream` remote, if you keep it, is a behaviour reference only: port a feature by hand to the Rust crates.
+Upstream commits are no longer merged. Treat any `upstream` remote purely as a reference and port ideas by hand into the Rust crates.
 
-Divergences that remain:
+## Key differences
 
-- The project, binary, paths and environment variables are named `plasma`. Data lives under `~/.local/share/plasma` and config under `~/.config/plasma`; an installed `opencode` never shares them. OpenCode's `opencode.json` is not read.
-- Names an outside service defines keep their upstream spelling: models.dev provider IDs, OAuth client IDs and the Codex `originator`.
-- Anthropic models use the native API provider.
-- No runtime call reaches Anomaly/OpenCode-operated services (opencode.ai, models.opencode.ai, console, update checks). The one exception is the `opencode-go` provider, which calls `opencode.ai/inference/go` only after you give it a key with `/connect opencode-go <key>` or `OPENCODE_API_KEY`.
+- **Separate namespace**: Binary, config, data paths, and environment variables all use `plasma` (`~/.plasma`, `~/.local/share/plasma`). Installed `opencode` data and `opencode.json` stay completely separate.
+- **External IDs**: Identifiers owned by outside services keep their upstream spelling (models.dev provider IDs, OAuth client IDs, and the Codex `originator`).
+- **Native Anthropic wire**: Anthropic models talk directly to the Anthropic Messages API.
+- **No default hosted telemetry or backend**: Plasma makes no runtime calls to Anomaly or OpenCode endpoints. The single opt-in exception is the `opencode-go` provider preset, which only contacts `opencode.ai/inference/go` if you explicitly connect it with `/connect opencode-go <key>` or `OPENCODE_API_KEY`.

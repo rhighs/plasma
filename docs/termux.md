@@ -1,26 +1,42 @@
 # Termux (Android)
 
-Plasma runs inside [Termux](https://termux.dev) on 64-bit ARM Android. It behaves as on Linux, with these differences:
+Plasma runs inside [Termux](https://termux.dev) on 64-bit ARM Android. It follows Linux behavior with a few platform adaptations:
 
-- Links open with `termux-open-url` (from the `termux-tools` package) unless `$BROWSER` is set.
-- File copies and the disk-space readout use the `cp` and `df` on `PATH`, since Android has no `/bin`.
-- The store lock uses `flock` directly, since Rust's `File::try_lock` is unsupported on Android.
-- Keep Plasma open in Termux while work is active. Use `termux-wake-lock` for long turns with the screen off.
+- URLs open via `termux-open-url` (from `termux-tools`) unless `$BROWSER` is set.
+- File copy helpers look up `cp` on `PATH` because Android has no `/bin`. Workspace disk space uses `statvfs` directly with no external `df` subprocess.
+- Store locks call `flock` directly because Rust's `File::try_lock` is unavailable on Android.
+- When `TERMUX_VERSION` is set locally (without `SSH_TTY`), startup skips the Kitty keyboard protocol probe (`CSI ? u`).
+- Clipboard commands (`/copy`, `/copy-command`) emit OSC 52 sequences, which Termux handles natively without `termux-api`.
+- Keep Termux active while turns run. Use `termux-wake-lock` before locking the screen during long tasks.
 
-## Build on the device
+## Small and mobile screens
+
+Phone terminals commonly sit at 32 to 60 columns wide and shrink to 10 to 18 rows when the touch keyboard opens:
+
+- Below 60 columns, the status bar drops secondary telemetry first (disk, RAM, CPU, tokens, cost, path) and keeps the model, context usage, active goal, and agent/waiting indicators.
+- Active turn strips truncate long activity labels before the elapsed clock and interrupt hint so controls stay legible.
+- Overlays, `/settings`, `/help`, and multi-field forms reflow columns, keep `enter` and `esc` hints visible, wrap long lines, and pin action rows on short screens.
+- Completion popups for `/` and `@` clamp above the composer border so they stay clear of the prompt, and the top plasma orb scales down for narrow or short viewports.
+- Run with `--inline` (or `/mode inline`) if you prefer Termux's native touch scrollback and text selection over fullscreen scrolling.
+
+## Testing limits
+
+Automated layout checks and desktop PTY runs cover narrow widths, short heights, `NO_COLOR`/ASCII rendering, and `TERMUX_VERSION` startup detection, but they cannot simulate Android hardware. Soft-keyboard resizing, IME input, touch selection, `termux-open-url`, and on-device builds still need checks on a physical Android device or emulator.
+
+## Building on the device
 
 ```sh
 pkg install rust clang git
-git clone https://github.com/superaligned-to/plasma
+git clone https://github.com/rhighs/plasma
 cd plasma
 ./install.sh
 ```
 
-`clang` is needed for the bundled TLS code.
+`clang` is required to build the bundled TLS dependencies.
 
-## Cross-compile from a desktop
+## Cross-compiling from a desktop
 
-With the [Android NDK](https://developer.android.com/ndk) installed at `$NDK`:
+With the [Android NDK](https://developer.android.com/ndk) located at `$NDK`:
 
 ```sh
 rustup target add aarch64-linux-android
@@ -31,4 +47,4 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-cl
 cargo build --release --target aarch64-linux-android -p plasma-cli --bin plasma
 ```
 
-Copy `target/aarch64-linux-android/release/plasma` to a directory on your device that is on `PATH`, for example `~/.local/bin`.
+Copy `target/aarch64-linux-android/release/plasma` to a directory on your device's `PATH`, such as `~/.local/bin`.

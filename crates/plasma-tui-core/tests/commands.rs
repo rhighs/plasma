@@ -122,7 +122,7 @@ fn unknown_slash_names_and_absolute_paths_are_sent_as_prompts() {
     for text in [
         "/claer",
         "/sesions",
-        "/stem new",
+        "/unknown-cmd new",
         "/fast on",
         "/tmp",
         "/usr/local/bin/plasma fix this",
@@ -277,23 +277,23 @@ fn models_refreshes_a_loaded_catalog_and_accepts_an_unlisted_slug() -> Test {
     let mut state = ready();
     update(
         &mut state,
-        Msg::ModelsLoaded(vec![model("gpt-6.1-sol", "varco")?]),
+        Msg::ModelsLoaded(vec![model("gpt-6.1-sol", "gateway")?]),
     );
     assert_eq!(submitted(&mut state, "/models"), vec![Effect::FetchModels]);
     update(&mut state, Msg::PopOverlay);
     assert_eq!(
-        submitted(&mut state, "/models varco/gpt-6.2-sol"),
+        submitted(&mut state, "/models gateway/gpt-6.2-sol"),
         vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
             session_id: Some("ses_1".into()),
-            model: plasma_tui_core::parse_model_slug("varco/gpt-6.2-sol"),
+            model: plasma_tui_core::parse_model_slug("gateway/gpt-6.2-sol"),
             effort: None,
         })]
     );
     assert_eq!(
-        submitted(&mut state, "/models varco/gpt-6.2-sol#low"),
+        submitted(&mut state, "/models gateway/gpt-6.2-sol#low"),
         vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
             session_id: Some("ses_1".into()),
-            model: plasma_tui_core::parse_model_slug("varco/gpt-6.2-sol#low"),
+            model: plasma_tui_core::parse_model_slug("gateway/gpt-6.2-sol#low"),
             effort: None,
         })]
     );
@@ -307,19 +307,19 @@ fn models_names_the_provider_when_two_providers_share_a_model_id() -> Test {
         &mut state,
         Msg::ModelsLoaded(vec![
             model("gpt-5.5", "chatgpt")?,
-            model("gpt-5.5", "varco")?,
+            model("gpt-5.5", "gateway")?,
         ]),
     );
     assert_eq!(
-        submitted(&mut state, "/models varco/gpt-5.5"),
+        submitted(&mut state, "/models gateway/gpt-5.5"),
         vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
             session_id: Some("ses_1".into()),
-            model: plasma_tui_core::parse_model_slug("varco/gpt-5.5"),
+            model: plasma_tui_core::parse_model_slug("gateway/gpt-5.5"),
             effort: None,
         })]
     );
     assert!(submitted(&mut state, "/models gpt-5.5").is_empty());
-    assert!(last_notice(&state).contains("varco/gpt-5.5"));
+    assert!(last_notice(&state).contains("gateway/gpt-5.5"));
     Ok(())
 }
 

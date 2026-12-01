@@ -94,20 +94,45 @@ pub fn form_lines(
                     ),
                 ];
                 if let Some(choices) = choices {
-                    for (idx, choice) in choices.iter().enumerate() {
-                        if idx > 0 {
-                            out.push(Span::raw("  "));
+                    let value_room = usize::from(width).saturating_sub(2 + LABEL);
+                    let gap = if crate::layout::measure(&choices.join("  ")) <= value_room {
+                        Some("  ")
+                    } else if crate::layout::measure(&choices.join(" ")) <= value_room {
+                        Some(" ")
+                    } else {
+                        None
+                    };
+                    if let Some(sep) = gap {
+                        for (idx, choice) in choices.iter().enumerate() {
+                            if idx > 0 {
+                                out.push(Span::raw(sep));
+                            }
+                            if *choice == detail {
+                                out.push(Span::styled(
+                                    *choice,
+                                    theme
+                                        .style(TextRole::FormSelected)
+                                        .add_modifier(Modifier::BOLD),
+                                ));
+                            } else {
+                                out.push(Span::styled(*choice, theme.style(TextRole::Faint)));
+                            }
                         }
-                        if *choice == detail {
-                            out.push(Span::styled(
-                                *choice,
-                                theme
-                                    .style(TextRole::FormSelected)
-                                    .add_modifier(Modifier::BOLD),
-                            ));
-                        } else {
-                            out.push(Span::styled(*choice, theme.style(TextRole::Faint)));
-                        }
+                    } else {
+                        out.push(Span::styled(
+                            format!("{} ", theme.left()),
+                            theme.style(TextRole::Faint),
+                        ));
+                        out.push(Span::styled(
+                            crate::sanitise::one_line(&detail),
+                            theme
+                                .style(TextRole::FormSelected)
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                        out.push(Span::styled(
+                            format!(" {}", theme.right()),
+                            theme.style(TextRole::Faint),
+                        ));
                     }
                 } else {
                     let hint = row.state == RowState::Pending;

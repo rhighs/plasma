@@ -1,14 +1,12 @@
 //! The foreground Plasma command.
 
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
 use plasma_kernel::local::{Local, Opts};
-use plasma_kernel::permission::Entry as RuleCfg;
-use plasma_kernel::{Buffer, Kernel, Provider as SearchProvider, Rules, Search, Web};
+use plasma_kernel::{Buffer, Kernel, Provider as SearchProvider, Search, Web};
 use plasma_provider::{Effort, Provider};
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -87,12 +85,15 @@ struct FileCfg {
     effort: Option<Effort>,
     /// `false` turns off the model-written activity strip.
     activity: Option<bool>,
-    yolo: Option<bool>,
-    memory: Option<bool>,
+    /// Legacy settings ignored; Plasma has no permission or native memory system.
+    #[serde(default, rename = "yolo")]
+    _yolo: serde::de::IgnoredAny,
+    #[serde(default, rename = "rule")]
+    _rule: serde::de::IgnoredAny,
+    #[serde(default, rename = "memory")]
+    _memory: serde::de::IgnoredAny,
     compaction: Option<CompactionCfg>,
     agents: Option<AgentsCfg>,
-    #[serde(default)]
-    rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
     skills: Option<SkillsCfg>,
     /// Only the user-level layer (`~/.plasma/config.toml`) may define `[update]`.
@@ -226,11 +227,7 @@ struct Loaded {
     strong_model: Option<String>,
     image_model: Option<String>,
     activity: bool,
-    yolo: bool,
-    memory: bool,
     skills: plasma_kernel::skills::Settings,
-    rules: Rules,
-    rule_count: usize,
     web: Arc<Web>,
     mcp: Vec<plasma_mcp::ServerCfg>,
     mcp_off: Vec<(String, String)>,
@@ -242,16 +239,14 @@ struct Loaded {
 struct Layer {
     dir: PathBuf,
     trusted: bool,
-    /// Allow rules skipped because the layer is untrusted.
-    ignored: usize,
-    /// MCP servers skipped for the same reason: a server is a command to run.
+    /// MCP servers skipped because the layer is untrusted: a server is a command to run.
     mcp_ignored: usize,
 }
 
 /// `config.toml` from every `.plasma` layer, outermost first: the innermost
-/// `model` wins and rules add up in order. Allow rules apply only from
-/// `~/.plasma` and from layers whose directory `plasma trust` listed, so a
-/// cloned repository cannot grant itself tools.
+/// `model` wins. MCP servers and `[web]` settings apply only from `~/.plasma`
+/// and from layers whose directory `plasma trust` listed, so a cloned
+/// repository cannot spawn commands on startup.
 fn load() -> Result<Loaded, String> {
     let paths = Paths::get()?;
     let cwd =
@@ -283,11 +278,7 @@ fn load_from(
     let mut activity = true;
     let mut fast_model = None;
     let mut strong_model = None;
-    let mut yolo = true;
-    let mut memory = true;
     let mut skills = plasma_kernel::skills::Settings::default();
-    let mut rules = Rules::default();
-    let mut rule_count = 0;
     let mut providers = plasma_provider::Patches::new();
     let mut web = WebCfg {
         allow_private: None,
@@ -296,7 +287,6 @@ fn load_from(
     for dir in layer_dirs {
         let trusted = global.as_ref() == Some(&dir)
             || dir.parent().is_some_and(|p| list.iter().any(|t| t == p));
-        let mut ignored = 0;
         let mcp_ignored = mcp_all
             .iter()
             .filter(|f| !f.trusted && f.cfg.enabled != Some(false) && f.file.parent() == Some(&dir))
@@ -307,19 +297,6 @@ fn load_from(
                 std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let cfg: FileCfg =
                 toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-            for r in &cfg.rule {
-                if let Some(rule) = r
-                    .rule(trusted)
-                    .map_err(|e| format!("{}: {e}", file.display()))?
-                {
-                    if global.as_ref() == Some(&dir) {
-                        rules.push(rule);
-                    }
-                    rule_count += 1;
-                } else {
-                    ignored += 1;
-                }
-            }
             if let (true, Some(w)) = (trusted, cfg.web) {
                 web.allow_private = w.allow_private.or(web.allow_private);
                 web.search = w.search.or(web.search);
@@ -370,21 +347,9 @@ fn load_from(
                 max_agents = Some(n);
             }
             if global.as_ref() == Some(&dir) {
-                yolo = cfg.yolo.unwrap_or(true);
-                memory = cfg.memory.unwrap_or(true);
                 if let Some(p) = cfg.providers {
                     providers = p;
                 }
-            } else if cfg.memory.is_some() {
-                return Err(format!(
-                    "{}: memory is only allowed in ~/.plasma/config.toml",
-                    file.display()
-                ));
-            } else if cfg.yolo.is_some() {
-                return Err(format!(
-                    "{}: yolo is only allowed in ~/.plasma/config.toml",
-                    file.display()
-                ));
             } else if cfg.providers.is_some() {
                 return Err(format!(
                     "{}: [providers] is only allowed in {}",
@@ -402,7 +367,6 @@ fn load_from(
         layers.push(Layer {
             dir,
             trusted,
-            ignored,
             mcp_ignored,
         });
     }
@@ -440,11 +404,7 @@ fn load_from(
         strong_model,
         image_model,
         activity,
-        yolo,
-        memory,
         skills,
-        rules,
-        rule_count,
         web,
         mcp,
         mcp_off,
@@ -579,8 +539,8 @@ fn trust(arg: Option<&str>) -> Result<u8, String> {
 
 const INIT: &str = r#"# Settings for plasma in this directory and below. Every .plasma folder from
 # ~/.plasma down to the working directory is a layer, read outermost first:
-# the innermost `model` wins and rules add up (deny > ask > allow).
-# Allow rules outside ~/.plasma apply only after `plasma trust` in the project.
+# the innermost `model` wins. MCP servers and `[web]` settings outside
+# ~/.plasma apply only after `plasma trust` in the project.
 
 # model = "openai/gpt-5.4"
 # effort = "high"                    # a level of your model; /effort lists them
@@ -595,11 +555,6 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # fast = "openai/gpt-5.4-mini"        # model for subagents spawned with model = "fast" (search, triage, reads)
 # strong = "openai/gpt-5.4-pro"       # model for subagents spawned with model = "strong"; unset tiers inherit
 
-# [[rule]]
-# tool = "shell"
-# pattern = "cargo test*"
-# action = "allow"
-
 # Web access applies only from ~/.plasma and trusted layers.
 # [web]
 # allow_private = false               # let web_fetch reach localhost and private networks
@@ -608,8 +563,7 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # key_env = "BRAVE_API_KEY"           # env var holding the key, else credentials/web-search
 # url = "http://localhost:8080"       # searxng instance; optional endpoint override otherwise
 # MCP servers, from ~/.plasma and trusted projects only (a server is a command
-# to run). Their tools are named mcp__<server>__<tool> and ask by default; allow
-# a server with a rule: tool = "mcp", pattern = "mcp__github__*".
+# to run). Their tools are named mcp__<server>__<tool>.
 # [mcp.github]
 # url = "https://api.githubcopilot.com/mcp/"
 # headers = { Authorization = "Bearer ${GITHUB_TOKEN}" }
@@ -657,7 +611,6 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
             .as_deref()
             .unwrap_or("none (set `model` in config.toml)")
     );
-    println!("rules      {}", l.rule_count);
     if !l.mcp.is_empty() {
         let names: Vec<&str> = l.mcp.iter().map(|s| s.name.as_str()).collect();
         println!("mcp        {}", names.join(", "));
@@ -684,11 +637,10 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
             .into_iter()
             .filter(|f| d.join(f).exists())
             .collect();
-        let mut trust = match (x.trusted, x.ignored) {
-            (true, _) => "trusted".to_owned(),
-            (false, 0) => "untrusted".to_owned(),
-            (false, 1) => "untrusted, 1 allow rule ignored".to_owned(),
-            (false, n) => format!("untrusted, {n} allow rules ignored"),
+        let mut trust = if x.trusted {
+            "trusted".to_owned()
+        } else {
+            "untrusted".to_owned()
         };
         match x.mcp_ignored {
             0 => {}
@@ -708,18 +660,17 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
 struct Running {
     kernel: Kernel,
     local: Local,
-    yolo: bool,
 }
 
 impl Running {
     async fn stop(self) {
-        let Self { kernel, local, .. } = self;
+        let Self { kernel, local } = self;
         drop(local);
         kernel.shutdown().await;
     }
 }
 
-fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Running, String> {
+fn start(l: &Loaded) -> Result<Running, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.providers.clone(), l.paths.creds());
     cfg.model = l.model.clone();
@@ -733,17 +684,10 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
     cfg.image_model = l.image_model.clone();
     cfg.activity = l.activity;
     cfg.skills = l.skills;
-    cfg.rules = l.rules.clone();
     cfg.discover = true;
     cfg.web = Arc::clone(&l.web);
     cfg.mcp = l.mcp.clone();
     cfg.mcp_off = l.mcp_off.clone();
-    cfg.rules.set_yolo(yolo);
-    cfg.memory = if l.memory {
-        memory
-    } else {
-        plasma_kernel::Memory::Off
-    };
     diagnostics::init();
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
     let local = Local::new(
@@ -756,17 +700,11 @@ fn start(l: &Loaded, yolo: bool, memory: plasma_kernel::Memory) -> Result<Runnin
             oauth: plasma_provider::OAuth::default(),
         },
     );
-    Ok(Running {
-        kernel,
-        local,
-        yolo,
-    })
+    Ok(Running { kernel, local })
 }
 
 async fn run(args: &[String]) -> Result<u8, String> {
     let mut launch = plasma_tui::wiring::LaunchArgs::default();
-    let mut perm_override: Option<plasma_protocol::PermissionMode> = None;
-    let mut private = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -775,27 +713,12 @@ async fn run(args: &[String]) -> Result<u8, String> {
                 launch.session_id = Some(it.next().ok_or("--session needs an id")?.clone());
             }
             "--inline" => launch.screen = Some("inline".into()),
-            "--yolo" => perm_override = Some(plasma_protocol::PermissionMode::Yolo),
-            "--ask" => perm_override = Some(plasma_protocol::PermissionMode::Ask),
-            "--private" => private = true,
             other => return Err(format!("unknown argument `{other}`; see plasma --help")),
         }
     }
     let l = load()?;
     launch.directory = Some(l.dir.clone());
-    let memory = if private {
-        plasma_kernel::Memory::Off
-    } else if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-        plasma_kernel::Memory::Interactive
-    } else {
-        plasma_kernel::Memory::ReadOnly
-    };
-    let yolo = match perm_override {
-        Some(plasma_protocol::PermissionMode::Yolo) => true,
-        Some(plasma_protocol::PermissionMode::Ask) => false,
-        None => l.yolo,
-    };
-    let runtime = start(&l, yolo, memory)?;
+    let runtime = start(&l)?;
     let result = plasma_tui::run(runtime.local.client(), runtime.local.events(), launch).await;
     runtime.stop().await;
     result.map(|()| 0)
@@ -882,7 +805,7 @@ async fn login_key(provider: &str) -> Result<u8, String> {
         return Err("no key given".into());
     }
     let l = load()?;
-    let runtime = start(&l, l.yolo, plasma_kernel::Memory::Off)?;
+    let runtime = start(&l)?;
     let result = runtime
         .local
         .client()
@@ -929,7 +852,6 @@ async fn doctor() -> Result<u8, String> {
         };
         row("layer", format!("{} ({trust})", x.dir.display()));
     }
-    row("rules", format!("{} from config.toml", l.rule_count));
     row("web", web_text(&l));
     row("agents", agents_text(&l));
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
@@ -1086,10 +1008,9 @@ mod config_tests {
     use super::{Buffer, FileCfg};
 
     #[test]
-    fn reasoning_and_yolo_defaults_parse() -> Result<(), toml::de::Error> {
-        let cfg: FileCfg = toml::from_str("reasoning = \"high\"\nyolo = true")?;
+    fn reasoning_and_legacy_yolo_parse() -> Result<(), toml::de::Error> {
+        let cfg: FileCfg = toml::from_str("reasoning = \"high\"\nyolo = false")?;
         assert!(cfg.effort.is_some());
-        assert_eq!(cfg.yolo, Some(true));
         assert!(toml::from_str::<FileCfg>("reasoning = \"Not Valid!\"").is_err());
         assert!(toml::from_str::<FileCfg>("reasoning = \"high\"\neffort = \"low\"").is_err());
         Ok(())

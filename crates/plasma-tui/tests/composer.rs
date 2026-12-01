@@ -180,14 +180,14 @@ fn a_skill_completion_shows_its_argument_hint() -> Test {
 fn a_plugin_skill_and_its_bare_name_both_complete_with_their_hint() -> Test {
     let mut state = ready();
     let commands: Vec<plasma_protocol::CommandInfo> = serde_json::from_value(serde_json::json!([
-        { "name": "superflow:brainstorm", "description": "Explore", "args": "[idea]" },
+        { "name": "toolkit:brainstorm", "description": "Explore", "args": "[idea]" },
         { "name": "brainstorm", "description": "Explore", "args": "[idea]" },
     ]))?;
     update(&mut state, Msg::CommandsLoaded(commands));
     state.composer.set_draft("/brain");
     let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
     let labels: Vec<&str> = popup.items.iter().map(|item| item.label.as_str()).collect();
-    assert!(labels.contains(&"/brainstorm") && labels.contains(&"/superflow:brainstorm"));
+    assert!(labels.contains(&"/brainstorm") && labels.contains(&"/toolkit:brainstorm"));
     assert!(
         popup
             .items

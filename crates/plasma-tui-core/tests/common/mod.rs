@@ -1,5 +1,8 @@
 //! Shared fixture and message builders for the core tests.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset of helpers"
+)]
 
 use plasma_protocol::{Event, InboxUser, SessionMessage};
 use plasma_tui_core::{AppState, ConnectionStatus, Effect, Msg, update};
@@ -163,20 +166,6 @@ pub fn session_info(
     }))?)
 }
 
-pub fn permission(
-    id: &str,
-    session_id: &str,
-    action: &str,
-    resources: &[&str],
-) -> Result<plasma_protocol::PermissionRequest, Box<dyn Error>> {
-    Ok(serde_json::from_value(json!({
-        "id": id,
-        "sessionID": session_id,
-        "action": action,
-        "resources": resources
-    }))?)
-}
-
 pub fn form(
     id: &str,
     session_id: &str,
@@ -207,11 +196,7 @@ pub fn model(id: &str, provider: &str) -> Result<plasma_protocol::ModelInfo, Box
         "modelID": id,
         "providerID": provider,
         "name": format!("{provider}/{id}"),
-        "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-        "time": { "released": 0.0 },
-        "cost": [],
-        "status": "active",
         "enabled": true,
-        "limit": { "context": 200000, "output": 8192 }
+        "limit": { "context": 200000 }
     }))?)
 }

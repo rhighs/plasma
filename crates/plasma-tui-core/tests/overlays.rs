@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::{Test, form, model, permission, ready, required_string, send_json, session_info};
-use plasma_protocol::{FormValue, PermissionReply};
+use common::{Test, form, model, ready, required_string, send_json, session_info};
+use plasma_protocol::FormValue;
 use plasma_tui_core::{AppState, CatalogPart, Effect, Msg, Overlay, Rows, surface_rows, update};
 use serde_json::json;
 
@@ -99,72 +99,6 @@ fn every_overlay_has_loading_error_empty_and_no_match_states() -> Test {
         surface_rows(&state, surface),
         Rows::NoMatch("no matching models")
     );
-    Ok(())
-}
-
-#[test]
-fn permissions_queue_and_a_record_appears_only_after_the_answer() -> Test {
-    let mut state = ready();
-    let generation = state.requests.generation();
-    update(
-        &mut state,
-        Msg::PermissionsLoaded {
-            generation,
-            session_id: "ses_1".to_string(),
-            requests: vec![
-                permission("per_1", "ses_1", "shell", &["cargo test"])?,
-                permission("per_2", "ses_1", "write", &["src/lib.rs"])?,
-            ],
-        },
-    );
-    assert!(
-        state.blocks().is_empty(),
-        "a waiting request writes nothing to the transcript"
-    );
-
-    let effects = update(
-        &mut state,
-        Msg::ReplyPermission {
-            request_id: "per_1".to_string(),
-            decision: PermissionReply::Once,
-        },
-    );
-    assert_eq!(
-        effects,
-        vec![Effect::ReplyPermission {
-            session_id: "ses_1".to_string(),
-            request_id: "per_1".to_string(),
-            decision: PermissionReply::Once,
-        }]
-    );
-    assert_eq!(
-        state
-            .requests
-            .permissions()
-            .first()
-            .map(|request| request.id.as_str()),
-        Some("per_2"),
-        "the second request is revealed without reordering"
-    );
-    assert!(record(&state, "allowed once shell cargo test"));
-
-    let effects = update(
-        &mut state,
-        Msg::ReplyPermission {
-            request_id: "per_2".to_string(),
-            decision: PermissionReply::Reject,
-        },
-    );
-    assert_eq!(
-        effects,
-        vec![Effect::ReplyPermission {
-            session_id: "ses_1".to_string(),
-            request_id: "per_2".to_string(),
-            decision: PermissionReply::Reject,
-        }]
-    );
-    assert!(state.requests.permissions().is_empty());
-    assert!(record(&state, "rejected write src/lib.rs"));
     Ok(())
 }
 
@@ -372,7 +306,7 @@ fn picking_the_second_provider_of_a_shared_model_id_selects_that_provider() -> T
         &mut state,
         Msg::ModelsLoaded(vec![
             model("gpt-5.5", "chatgpt")?,
-            model("gpt-5.5", "varco")?,
+            model("gpt-5.5", "gateway")?,
         ]),
     );
     update(&mut state, Msg::OverlayMove { delta: 1 });
@@ -382,7 +316,7 @@ fn picking_the_second_provider_of_a_shared_model_id_selects_that_provider() -> T
     };
     assert_eq!(
         selection.model,
-        plasma_tui_core::parse_model_slug("varco/gpt-5.5")
+        plasma_tui_core::parse_model_slug("gateway/gpt-5.5")
     );
     Ok(())
 }

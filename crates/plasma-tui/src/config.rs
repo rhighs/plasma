@@ -37,8 +37,7 @@ pub fn path() -> Option<PathBuf> {
     home().map(|home| home.join(".plasma").join("config.toml"))
 }
 
-/// `$HOME`, which Windows usually leaves unset in favour of `%USERPROFILE%`; the
-/// CLI's `os.homedir()` makes the same choice, so both sides share one data root.
+/// `$HOME`, falling back to `%USERPROFILE%` on Windows.
 pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| {

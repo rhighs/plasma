@@ -215,13 +215,13 @@ fn a_provider_declares_each_models_reasoning_levels() -> Test {
     let file = dir.join("config.toml");
     let p = patches(
         r#"
-[providers.varco]
+[providers.gateway]
 wire = "openai-chat"
 base_url = "https://gateway.test"
 style = "openrouter"
 discovery = "litellm"
 
-[[providers.varco.models]]
+[[providers.gateway.models]]
 id = "m1"
 efforts = ["none", "low", "xhigh", "ultra"]
 default = "low"
@@ -230,8 +230,8 @@ default = "low"
     let providers = catalog(&p, &file)?;
     let c = providers
         .iter()
-        .find(|c| c.name == "varco")
-        .ok_or("varco missing")?;
+        .find(|c| c.name == "gateway")
+        .ok_or("gateway missing")?;
     assert_eq!(c.reasoning.style, plasma_provider::Style::Openrouter);
     assert_eq!(c.reasoning.discovery, plasma_provider::Discovery::Litellm);
     let l = c.levels("m1");

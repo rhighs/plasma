@@ -875,41 +875,6 @@ pub fn fill(
     })
 }
 
-/// `(tool, glob)` pairs for `allowed-tools` entries: `Bash(git add *)` allows
-/// matching shell commands, a bare `Read` allows every read. Names plasma has
-/// no tool for are left out.
-pub fn grants(allowed: &[String]) -> Vec<(&'static str, String)> {
-    let mut out = Vec::new();
-    for item in allowed {
-        let (name, spec) = match item.split_once('(') {
-            Some((n, r)) => (n.trim(), Some(r.trim_end().trim_end_matches(')').trim())),
-            None => (item.trim(), None),
-        };
-        let tool = match name.to_ascii_lowercase().as_str() {
-            "bash" | "shell" => "shell",
-            "read" => "read",
-            "write" => "write",
-            "edit" => "edit",
-            "glob" => "glob",
-            "grep" => "grep",
-            "webfetch" | "web_fetch" => "web_fetch",
-            "websearch" | "web_search" => "web_search",
-            _ => continue,
-        };
-        match spec.filter(|s| !s.is_empty()) {
-            None => out.push((tool, "*".to_owned())),
-            Some(s) => match s.strip_suffix(":*") {
-                Some(prefix) => {
-                    out.push((tool, prefix.to_owned()));
-                    out.push((tool, format!("{prefix} *")));
-                }
-                None => out.push((tool, s.to_owned())),
-            },
-        }
-    }
-    out
-}
-
 fn collapse(s: &str) -> String {
     skill::clean(s)
         .split_whitespace()
@@ -976,29 +941,3 @@ pub fn spec<'a>(
 }
 
 pub use crate::config_edit::persist;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn allowed_tools_become_tool_globs() {
-        let a = |s: &[&str]| grants(&s.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>());
-        assert_eq!(
-            a(&[
-                "Bash(git add *)",
-                "Bash(git commit:*)",
-                "Read",
-                "Edit(src/**)",
-                "Mystery"
-            ]),
-            [
-                ("shell", "git add *".to_owned()),
-                ("shell", "git commit".to_owned()),
-                ("shell", "git commit *".to_owned()),
-                ("read", "*".to_owned()),
-                ("edit", "src/**".to_owned()),
-            ]
-        );
-    }
-}

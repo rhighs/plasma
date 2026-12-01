@@ -10,9 +10,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::fs::resolve;
-use crate::permission::check;
 use crate::scope;
-use crate::{Action, Ctx, Error, Output, Rules};
+use crate::{Ctx, Error, Output};
 
 const MAX_HITS: usize = 100;
 const MAX_FILE: u64 = 5 * 1024 * 1024;
@@ -94,13 +93,12 @@ async fn glob_within(
     home: Option<PathBuf>,
 ) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
-    check(ctx, "glob", &t.subject, t.outside).await?;
     let matcher = matcher(&args.pattern, true)?;
-    let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
+    let cancel = ctx.cancel.clone();
     let (dir, subject) = (t.path, t.subject);
     log::debug!("glob walk root {}", dir.display());
     let found = Arc::new(Mutex::new(GlobState::default()));
-    let stuck = bounded(&ctx.cancel, wait, found.clone(), move |found, stop| {
+    let stuck = bounded(&ctx.cancel, wait, Arc::clone(&found), move |found, stop| {
         for entry in walk(&dir, home.as_deref()) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -115,7 +113,7 @@ async fn glob_within(
             if !entry.file_type().is_some_and(|f| f.is_file()) {
                 continue;
             }
-            if matcher.is_match(rel) && !denied(&rules, &shown) {
+            if matcher.is_match(rel) {
                 let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
                 lock(found).record(GlobHit { mtime, path: shown });
             }
@@ -157,7 +155,6 @@ async fn grep_within(
     home: Option<PathBuf>,
 ) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
-    check(ctx, "grep", &t.subject, t.outside).await?;
     let re = RegexBuilder::new(&args.pattern)
         .case_insensitive(args.i)
         .build()
@@ -167,13 +164,12 @@ async fn grep_within(
         .as_deref()
         .map(|g| matcher(g, false))
         .transpose()?;
-    let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
-    let outside = t.outside;
+    let cancel = ctx.cancel.clone();
     let (dir, subject) = (t.path, t.subject);
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
     log::debug!("grep walk root {}", dir.display());
     let at = Arc::new(Mutex::new(String::new()));
-    let walker_at = at.clone();
+    let walker_at = Arc::clone(&at);
     spawn(move || {
         for entry in walk(&dir, home.as_deref()) {
             if tx.is_closed() || cancel.is_cancelled() {
@@ -190,7 +186,6 @@ async fn grep_within(
             if filter
                 .as_ref()
                 .is_some_and(|f| !f.is_match(rel) && !f.is_match(name))
-                || denied(&rules, &shown)
             {
                 continue;
             }
@@ -219,9 +214,6 @@ async fn grep_within(
         let Some((path, shown)) = next else { break };
         if ctx.cancel.is_cancelled() {
             return Err(Error::Cancelled);
-        }
-        if ctx.rules.evaluate("read", &shown) == Some(Action::Ask) {
-            check(ctx, "read", &shown, outside).await?;
         }
         let Ok(bytes) = tokio::fs::read(path).await else {
             continue;
@@ -301,12 +293,6 @@ fn walk(dir: &Path, home: Option<&Path>) -> ignore::Walk {
         .sort_by_file_name(|a, b| a.cmp(b))
         .filter_entry(move |e| e.file_name() != ".git" && allows(e.path()))
         .build()
-}
-
-/// A search lists only what `read` could show: `subject` is the path a read
-/// of the file would check.
-fn denied(rules: &Rules, subject: &str) -> bool {
-    rules.evaluate("read", subject) == Some(Action::Deny)
 }
 
 fn show(subject: &str, rel: &Path) -> String {
@@ -409,7 +395,6 @@ mod tests {
         let ctx = Ctx {
             root: dir.path().to_path_buf(),
             cwd: dir.path().to_path_buf(),
-            rules: Rules::default(),
             cancel: tokio_util::sync::CancellationToken::new(),
             ask: Arc::new(|_| Box::pin(async { Reply::Deny(None) })),
             out: None,
@@ -460,9 +445,8 @@ mod tests {
         Ctx {
             root: home.to_path_buf(),
             cwd: home.to_path_buf(),
-            rules: Rules::default(),
             cancel: tokio_util::sync::CancellationToken::new(),
-            ask: Arc::new(|_| Box::pin(async { Reply::Allow })),
+            ask: Arc::new(|_| Box::pin(async { Reply::Cancel })),
             out: None,
             read: None,
             web: Arc::default(),
@@ -522,17 +506,15 @@ mod tests {
     }
 
     #[test]
-    fn windows_show_normalizes_backslashes_for_exact_read_rules() -> R {
-        let shown = normalize_slashes(r"keys\secret.txt".into(), true);
-        assert_eq!(shown, "keys/secret.txt");
-        let rules = Rules::new(vec![crate::Rule::exact(
-            "read",
-            "keys/secret.txt",
-            Action::Deny,
-        )?]);
-        assert!(denied(&rules, &shown));
-        assert!(!denied(&rules, r"keys\secret.txt"));
-        Ok(())
+    fn windows_show_normalizes_backslashes() {
+        assert_eq!(
+            normalize_slashes(r"keys\secret.txt".into(), true),
+            "keys/secret.txt"
+        );
+        assert_eq!(
+            normalize_slashes(r"keys\secret.txt".into(), false),
+            r"keys\secret.txt"
+        );
     }
 
     #[tokio::test]

@@ -1,104 +1,118 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <img alt="PLASMA: A coding agent for your terminal, over a dithered plasma field" src="assets/banner-light.png" width="100%">
-  </picture>
+  <img alt="Plasma" src="assets/logo.png" width="148">
 </p>
 
 <p align="center">
-  <b>A terminal coding agent, written in Rust.</b><br>
-  Read and edit code, run commands, and delegate to subagents.<br>
-  Run in your terminal and reopen saved sessions later.
+  <b>Plasma</b><br>
+  A terminal-first coding agent written in Rust.<br>
+  Read and edit code, run shell commands, and run subagents in one local process.
 </p>
 
 <p align="center">
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="docs/cheatsheet.md">Keys & commands</a> ·
-  <a href="docs/settings.md">Settings</a> ·
+  <a href="#install">Install</a> |
+  <a href="docs/cheatsheet.md">Keys &amp; commands</a> |
+  <a href="docs/settings.md">Settings</a> |
   <a href="docs/architecture.md">Architecture</a>
-  <br>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
 ## Why Plasma
 
-- **Terminal first.** Use inline or fullscreen mode, with keyboard navigation, themes and expandable tool output.
-- **Choose your model.** Connect an API provider, a ChatGPT subscription or a local OpenAI-compatible server.
-- **Delegate work.** Start subagents without leaving the conversation.
-- **Control tool access.** Allow, ask and deny rules govern commands and file access. Project allow rules need explicit trust.
-- **Inspect what happened.** Sessions, tool results and model usage are stored locally.
+- **Terminal-first UI.** Run fullscreen or inline with keyboard navigation, live host stats, expandable tool output, and a live viewer for background shell logs.
+- **Bring your own model.** Connect Anthropic, OpenAI, a ChatGPT subscription, OpenRouter, or any OpenAI-compatible server.
+- **Parallel subagents.** Delegate tasks to child sessions and inspect or stop them from the prompt.
+- **Explicit rules.** Control file writes, shell commands, and MCP tools with layered allow, ask, and deny rules. Project allow rules apply only after you trust the directory.
+- **Local sessions.** Conversations, tool output, and token counts are stored in plain JSONL files on disk so you can reopen any session later.
+
+## Install
+
+Install the latest prebuilt binary on macOS or Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | sh
+```
+
+Track rolling builds from `main`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/plasma/main/install.sh | PLASMA_CHANNEL=dev sh
+```
+
+Or build from source with [Rust](https://rustup.rs):
+
+```sh
+git clone https://github.com/rhighs/plasma && cd plasma && ./install.sh
+```
+
+`install.sh` puts `plasma` in `~/.local/share/plasma/bin` and symlinks it into `~/.local/bin`. Make sure `~/.local/bin` is on your `PATH`. Uninstall by removing `~/.local/bin/plasma` and `~/.local/share/plasma/bin/plasma`.
 
 ## Quickstart
 
-Install Rust with [rustup](https://rustup.rs), then build and install Plasma:
-
-```sh
-git clone https://github.com/superaligned-to/plasma
-cd plasma
-./install.sh
-```
-
-The installer builds `plasma` and links it into `~/.local/bin`. Make sure that directory is on your `PATH`.
-
-Configure a provider and open your project. For example:
+Set an API key and start Plasma inside a repository:
 
 ```sh
 export ANTHROPIC_API_KEY=...
-cd ~/code/my-project
 plasma
 ```
 
-Or run `plasma login chatgpt` to use a ChatGPT subscription. See [settings](docs/settings.md) for provider cells and local models.
+Or sign in with a ChatGPT subscription:
 
 ```sh
-plasma -c                 # continue the last session
-plasma --session <id>     # reopen a saved session
-plasma doctor             # inspect local settings and providers
+plasma login chatgpt
 ```
 
-In the TUI, `esc` interrupts a running turn, `ctrl+c` clears the prompt, and `!` on an empty draft toggles shell mode. The [cheatsheet](docs/cheatsheet.md) lists keys and commands.
+Sessions, credentials, and logs persist locally under `~/.local/share/plasma`. The built-in `web_search` tool sends search queries to Exa (`mcp.exa.ai`) by default; disable it with `[web.search] provider = "none"` in `~/.plasma/config.toml`.
 
-### Run one prompt
+Common commands:
+
+```sh
+plasma -c
+plasma --session <id>
+plasma doctor
+plasma update
+```
+
+Run a single prompt from the shell:
 
 ```sh
 plasma run "Summarize the changes in this checkout"
 plasma ask "What does this project do?"
 ```
 
-`run` streams its reply and saves the session. `ask` prints only the final reply. Work runs in the foreground process, so exiting stops active work. To apply changes to your config or environment, exit and start `plasma` again.
+`plasma run` streams the answer and saves a resumable session; `plasma ask` prints only the final reply. Inside the TUI, press `esc` to interrupt, `ctrl+c` to clear the draft, and `!` on an empty prompt for shell mode (`& cmd` starts a background shell).
 
-## Configure your project
+## Configure a project
 
-Settings layer from `~/.plasma/` through `.plasma/` directories along the path to your working directory. Project allow rules apply only after you trust the project; ask and deny rules still apply.
+Settings layer from `~/.plasma/` down to your working directory. Deny and ask rules always apply; project allow rules and MCP servers require explicit trust.
 
 ```sh
-plasma init            # create .plasma/config.toml here
-plasma trust           # trust this project's allow rules
-plasma config          # show effective settings
-plasma config --prompt # print the system prompt
+plasma init
+plasma trust
+plasma config
 ```
 
-See [settings](docs/settings.md) for permissions, prompt files, MCP servers and configuration locations.
+Plasma runs tool calls automatically without permission prompts; explicit deny rules and tool safety checks still apply. See [settings](docs/settings.md) for rule patterns, prompt files, skills, providers, and MCP servers.
 
 ## Documentation
 
 - [CLI reference](docs/cli.md)
 - [TUI cheatsheet](docs/cheatsheet.md)
+- [Terminal interface](docs/tui-interfaces.md)
 - [Settings](docs/settings.md)
+- [MCP servers](docs/settings.md#mcp-servers)
+- [Themes &amp; terminal tiers](docs/themes.md)
 - [Architecture](docs/architecture.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Platforms (Linux, macOS, Windows)](docs/platforms.md)
 - [Termux (Android)](docs/termux.md)
 - [Releasing](docs/releasing.md)
-- [Upstream](docs/upstream.md)
+- [Upstream history](docs/upstream.md)
 - [Agent instructions](AGENTS.md)
 
 ## Development
 
 ```sh
-cargo build --locked -p plasma-cli --bin plasma
-script/tui-drive/agent-enter-test.sh  # isolated terminal test
+script/affected test --worktree
 ```
 
-MIT licensed. See [LICENSE](LICENSE). Banner art generated with [Dithered](https://github.com/superaligned-to/dithered).
+MIT licensed. See [LICENSE](LICENSE).

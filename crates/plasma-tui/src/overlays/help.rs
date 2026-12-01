@@ -1,7 +1,7 @@
 //! The help sheet and the settings list: section titles, then one row per
 //! command, setting or key in two columns.
 
-use crate::layout::clip_line;
+use crate::layout::{clip_line, fit_end, measure};
 use crate::overlays::marker;
 use crate::sanitise::one_line;
 use crate::theme::{TextRole, Theme};
@@ -9,11 +9,17 @@ use plasma_tui_core::{Row, RowKind};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The width of the first column.
+/// The width of the first column on standard widths.
 const COLUMN: usize = 24;
 
 /// One row per entry; a section title is bold and unindented.
 pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let inner = usize::from(width).saturating_sub(2);
+    let col = if usize::from(width) >= 52 {
+        None
+    } else {
+        Some((inner * 44 / 100).clamp(10, COLUMN))
+    };
     rows.iter()
         .enumerate()
         .map(|(index, row)| {
@@ -28,7 +34,15 @@ pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Lin
                     theme,
                 );
             }
-            let title = format!("{:<COLUMN$}", one_line(&row.title));
+            let raw_title = one_line(&row.title);
+            let title = match col {
+                None => format!("{raw_title:<COLUMN$}"),
+                Some(col) => {
+                    let fitted = fit_end(&raw_title, col, theme.overflow());
+                    let pad = col.saturating_sub(measure(&fitted));
+                    format!("{fitted}{}", " ".repeat(pad))
+                }
+            };
             let mut spans = vec![
                 Span::styled(marker(chosen, theme), theme.style(TextRole::Primary)),
                 Span::styled(

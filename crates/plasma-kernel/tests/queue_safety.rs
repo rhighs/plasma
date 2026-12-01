@@ -1,4 +1,7 @@
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic directly on setup failure"
+)]
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -27,15 +30,15 @@ impl Replay {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let gate = Arc::new(Semaphore::new(0));
-        let captured = requests.clone();
-        let permits = gate.clone();
+        let captured = Arc::clone(&requests);
+        let permits = Arc::clone(&gate);
         let task = tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
                     break;
                 };
-                let captured = captured.clone();
-                let permits = permits.clone();
+                let captured = Arc::clone(&captured);
+                let permits = Arc::clone(&permits);
                 tokio::spawn(async move {
                     let mut stream = stream;
                     let mut buf = Vec::new();

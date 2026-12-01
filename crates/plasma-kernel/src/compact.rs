@@ -113,7 +113,10 @@ impl Kernel {
     /// Compacts after a step whose retained history comes within the configured buffer of
     /// the window. `req` is the step's request: the summary call reuses its system
     /// prompt and tools, so the provider's cached prefix still applies.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal turn boundary passes step metadata without allocating a wrapper struct"
+    )]
     pub(crate) async fn compact_after(
         &self,
         sid: &str,
@@ -208,7 +211,10 @@ impl Kernel {
     /// One summary call over the history since the last summary. Its usage is
     /// a step of its own, marked `compaction`; a failed call leaves the
     /// history as it was.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper carries step, model, request, and cancellation context from both auto and manual triggers"
+    )]
     async fn summarize(
         &self,
         sid: &str,

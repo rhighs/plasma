@@ -211,11 +211,6 @@ async fn failed_admission_ack_does_not_reject() -> Test {
 #[tokio::test]
 async fn a_failed_reply_names_the_session_that_asked() -> Test {
     for effect in [
-        Effect::ReplyPermission {
-            session_id: "ses_child".into(),
-            request_id: "per_1".into(),
-            decision: plasma_protocol::PermissionReply::Once,
-        },
         Effect::ReplyForm {
             session_id: "ses_child".into(),
             form_id: "frm_1".into(),
@@ -247,10 +242,10 @@ fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
             agent: None,
             model: None,
         },
-        Effect::ReplyPermission {
+        Effect::ReplyForm {
             session_id: ses(),
-            request_id: "per_1".to_string(),
-            decision: plasma_protocol::PermissionReply::Once,
+            form_id: "frm_1".to_string(),
+            answer: Default::default(),
         },
         Effect::UpdateSession {
             session_id: ses(),
@@ -520,7 +515,7 @@ fn cd_expands_a_leading_tilde_and_shell_variables() {
 enum Want {
     Quiet,
     Failed,
-    Queue { forms: bool },
+    Queue,
 }
 
 async fn settles(client: &Client, reads: Vec<(Effect, Want)>) -> Test {
@@ -533,10 +528,9 @@ async fn settles(client: &Client, reads: Vec<(Effect, Want)>) -> Test {
                 Msg::QueueReadFailed {
                     session_id,
                     generation: 0,
-                    forms,
                 },
-                Want::Queue { forms: want_forms },
-            ) => session_id == "ses_1" && forms == want_forms,
+                Want::Queue,
+            ) => session_id == "ses_1",
             _ => false,
         };
         assert!(settled, "{name} produced {msg:?}");
@@ -558,18 +552,11 @@ fn background_reads() -> Vec<(Effect, Want)> {
             Want::Failed,
         ),
         (
-            Effect::FetchPermissions {
-                generation: 0,
-                session_id: sid(),
-            },
-            Want::Queue { forms: false },
-        ),
-        (
             Effect::FetchForms {
                 session_id: sid(),
                 generation: 0,
             },
-            Want::Queue { forms: true },
+            Want::Queue,
         ),
         (Effect::FetchTasks { session_id: sid() }, Want::Failed),
         (Effect::FetchActive { generation: 0 }, Want::Quiet),
@@ -590,15 +577,15 @@ async fn retryable_background_reads_surface_errors_without_reconnect() -> Test {
             .map(|_| Err(plasma_protocol::Error::Retryable("temporarily busy".into()))),
     );
     settles(&client, reads).await?;
-    assert_eq!(recording.finish().len(), 9);
+    assert_eq!(recording.finish().len(), 8);
     Ok(())
 }
 
 #[tokio::test]
 async fn rejected_background_reads_surface_errors() -> Test {
-    let (client, recording) = RecordingBackend::new((0..6).map(|_| Err(rejected("no"))));
+    let (client, recording) = RecordingBackend::new((0..5).map(|_| Err(rejected("no"))));
     settles(&client, background_reads()).await?;
-    assert_eq!(recording.finish().len(), 6);
+    assert_eq!(recording.finish().len(), 5);
     Ok(())
 }
 

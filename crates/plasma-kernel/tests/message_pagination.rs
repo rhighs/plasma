@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use plasma_kernel::local::{Local, Opts, view};
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::{

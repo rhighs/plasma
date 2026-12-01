@@ -19,10 +19,28 @@ pub fn lines(
         .enumerate()
         .map(|(i, row)| {
             let selected = i == selected;
+            let badge = match row.state {
+                RowState::Waiting => Some(("waiting", TextRole::Waiting)),
+                RowState::Blocked => Some(("stale", TextRole::FeedbackWarning)),
+                _ => None,
+            };
+            let raw_title = one_line(&row.title).replace('\t', " ");
+            let fitted_title = if let Some((label, _)) = badge {
+                let badge_w = crate::layout::measure(label) + 2;
+                let room = usize::from(width).saturating_sub(2 + badge_w);
+                if room >= 6 && crate::layout::measure(&raw_title) > room {
+                    crate::layout::fit_end(&raw_title, room, theme.overflow())
+                } else {
+                    raw_title
+                }
+            } else {
+                raw_title
+            };
+            let mut used = 2 + crate::layout::measure(&fitted_title);
             let mut spans = vec![
                 Span::styled(marker(selected, theme), theme.style(TextRole::Primary)),
                 Span::styled(
-                    one_line(&row.title).replace('\t', " "),
+                    fitted_title,
                     theme
                         .style(if selected {
                             TextRole::Primary
@@ -36,25 +54,23 @@ pub fn lines(
                         }),
                 ),
             ];
-            let badge = match row.state {
-                RowState::Waiting => Some(("waiting", TextRole::Waiting)),
-                RowState::Blocked => Some(("stale", TextRole::FeedbackWarning)),
-                _ => None,
-            };
             if let Some((label, role)) = badge {
                 spans.push(Span::styled("  ", theme.style(TextRole::Faint)));
                 spans.push(Span::styled(label, theme.style(role)));
+                used += 2 + crate::layout::measure(label);
             }
-            if let Some(detail) = &row.detail {
-                spans.push(Span::styled(
-                    format!("  {}", one_line(detail).replace('\t', " ")),
-                    theme.style(TextRole::Faint),
-                ));
+            if let Some(detail) = &row.detail
+                && used + 3 <= usize::from(width)
+            {
+                let text = format!("  {}", one_line(detail).replace('\t', " "));
+                used += crate::layout::measure(&text);
+                spans.push(Span::styled(text, theme.style(TextRole::Faint)));
             }
             if let Some(age) = row
                 .updated
                 .map(|asked| format_age(now, asked))
                 .filter(|age| !age.is_empty())
+                && used + 3 <= usize::from(width)
             {
                 spans.push(Span::styled(
                     format!("  {age}"),

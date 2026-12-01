@@ -188,7 +188,6 @@ impl Kernel {
             with_extension(raw, "png")
         };
         let mut resolved = resolve_target(&ctx.root, &ctx.cwd, &initial_rel)?;
-        plasma_tools::permit(ctx, "write", &resolved.subject).await?;
         let key = plasma_provider::key(&self.inner.http, &provider, &self.inner.cfg.cred_dir)
             .await
             .map_err(|e| Error::Failed(e.to_string()))?;
@@ -201,7 +200,6 @@ impl Kernel {
         if !had_ext && img.extension() != "png" {
             let final_rel = with_extension(raw, img.extension());
             resolved = resolve_target(&ctx.root, &ctx.cwd, &final_rel)?;
-            plasma_tools::permit(ctx, "write", &resolved.subject).await?;
         }
         let path = resolved.path;
         if let Some(dir) = path.parent() {
@@ -267,89 +265,6 @@ mod tests {
             resolve_target(&root, &root, Path::new("dangling.png")),
             Err(Error::Denied(_))
         ));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn image_tool_applies_default_extension_and_root_relative_subject_before_permission()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
-        use plasma_tools::{Action, Reply, Rule, Rules};
-        use std::sync::{Arc, Mutex};
-        use tokio_util::sync::CancellationToken;
-
-        let dir = tempfile::tempdir()?;
-        let root = dir.path().canonicalize()?;
-        let prov = Provider {
-            name: "openai".into(),
-            wire: Wire::OpenaiChat,
-            base_url: "http://127.0.0.1:9/v1".into(),
-            auth: Auth::None,
-            headers: Vec::new(),
-            models: vec![Model {
-                id: "gpt-image-1".into(),
-                ..Model::default()
-            }],
-            reasoning: Reasoning::default(),
-        };
-        let mut cfg = crate::Config::new(vec![prov], root.join("cred"));
-        cfg.image_model = Some("openai/gpt-image-1".into());
-        let k = Kernel::open(&root.join("data"), cfg)?;
-        let sid = k
-            .create(crate::NewSession {
-                directory: root.display().to_string(),
-                ..Default::default()
-            })
-            .await?;
-
-        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
-        let seen_ask = Arc::clone(&seen);
-        let ctx = Ctx {
-            root: root.clone(),
-            cwd: root.clone(),
-            rules: Rules::new(vec![Rule::new("write", "assets/*.png", Action::Deny)?]),
-            cancel: CancellationToken::new(),
-            ask: Arc::new(move |req| {
-                if let plasma_tools::Request::Permission { subject, .. } = req
-                    && let Ok(mut g) = seen_ask.lock()
-                {
-                    g.push(subject);
-                }
-                Box::pin(async { Reply::Deny(Some("no".into())) })
-            }),
-            out: None,
-            read: None,
-            web: Arc::default(),
-        };
-        // Passing "assets/hero" without extension must match `write assets/*.png`
-        // (root-relative, with default .png) and be denied before any network call.
-        let res = k
-            .image_tool(
-                &sid,
-                &ctx,
-                json!({ "prompt": "a cat", "path": "assets/hero" }),
-            )
-            .await;
-        assert!(matches!(res, Err(Error::Denied(_))), "{res:?}");
-        assert!(seen.lock().map_err(|_| "poisoned")?.is_empty());
-
-        // With an Ask rule, the subject passed to ask must be root-relative with .png.
-        let ctx_ask = Ctx {
-            rules: Rules::new(vec![Rule::new("write", "*", Action::Ask)?]),
-            ..ctx
-        };
-        let _ = k
-            .image_tool(
-                &sid,
-                &ctx_ask,
-                json!({ "prompt": "a cat", "path": "assets/hero" }),
-            )
-            .await;
-        assert_eq!(
-            seen.lock().map_err(|_| "poisoned")?.as_slice(),
-            ["assets/hero.png"]
-        );
-        k.shutdown().await;
         Ok(())
     }
 }

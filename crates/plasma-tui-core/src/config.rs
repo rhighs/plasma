@@ -1,11 +1,10 @@
 //! Configuration the client reads.
 //!
-//! [`Config`] is the server's location-scoped configuration. [`CliConfig`] is
-//! `[tui]` in `config.toml`, parsed here and never written: the user remains its
-//! only writer. Unknown keys, including keybind ids the old renderer retired,
-//! are ignored so an existing file always loads.
+//! [`Config`] is the kernel's location-scoped configuration. [`CliConfig`] is
+//! `[tui]` in `config.toml`, parsed read-only; unrecognized keys are ignored so
+//! older config files always load.
 
-use plasma_protocol::{CompactionInfo, ConfigEntry, ModelSelector, PermissionMode};
+use plasma_protocol::{CompactionInfo, ConfigEntry, ModelSelector};
 use std::collections::BTreeMap;
 
 /// The subset of `config` the TUI uses.
@@ -15,7 +14,6 @@ pub struct Config {
     pub loaded: bool,
     pub model: Option<String>,
     pub compaction: Option<CompactionInfo>,
-    pub permission_mode: PermissionMode,
 }
 
 impl Config {
@@ -31,9 +29,6 @@ impl Config {
             }
             if info.compaction.is_some() {
                 self.compaction = info.compaction;
-            }
-            if let Some(mode) = info.permission_mode {
-                self.permission_mode = mode;
             }
         }
     }
@@ -111,7 +106,7 @@ impl ScreenMode {
     }
 }
 
-/// The subset of `[tui]` in `config.toml` the client honours.
+/// The subset of `[tui]` in `config.toml` the client honors.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfig {
     pub keybinds: BTreeMap<String, KeybindValue>,

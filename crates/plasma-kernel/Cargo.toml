@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Plasma's durable session kernel: turns, steps, permissions and tool runs over an event store."
+description = "Plasma's durable session kernel: turns, steps and tool runs over an event store."
 
 [dependencies]
 log = "0.4"

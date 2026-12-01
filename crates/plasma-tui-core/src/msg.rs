@@ -11,15 +11,14 @@ use crate::overlay::Overlay;
 use crate::settings::Settings;
 use plasma_protocol::{
     AgentInfo, CommandInfo, ConfigEntry, Event, FileEntry, FormAnswer, FormInfo, InboxUser,
-    IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
-    PermissionRequest, SessionInfo, SessionMessage, SkillInfo, TaskInfo,
+    IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, SessionInfo, SessionMessage,
+    SkillInfo, TaskInfo,
 };
 use serde_json::Value;
 
 /// One input to the reducer.
 #[derive(Debug, Clone)]
 pub enum Msg {
-    /// One volatile SSE event.
     Event(Box<Event>),
     /// A change in the event stream's state, including the first connection.
     Connection {
@@ -108,12 +107,6 @@ pub enum Msg {
     ReleaseTranscript {
         session_id: String,
     },
-    /// A permission list response.
-    PermissionsLoaded {
-        generation: u64,
-        session_id: String,
-        requests: Vec<PermissionRequest>,
-    },
     /// A form list response.
     FormsLoaded {
         generation: u64,
@@ -121,11 +114,10 @@ pub enum Msg {
         forms: Vec<FormInfo>,
     },
     QuestionsLoaded(Vec<FormInfo>),
-    /// A permission or form read failed without a snapshot.
+    /// A form read failed without a snapshot.
     QueueReadFailed {
         generation: u64,
         session_id: String,
-        forms: bool,
     },
     /// A task list response.
     TasksLoaded {
@@ -165,11 +157,6 @@ pub enum Msg {
         error: String,
     },
 
-    /// Answer one permission with an explicit decision.
-    ReplyPermission {
-        request_id: String,
-        decision: PermissionReply,
-    },
     /// Validate and answer the first pending form of this session.
     ReplyForm {
         form_id: String,
@@ -252,8 +239,6 @@ pub enum Msg {
     },
     /// `[compaction] at` as the kernel now runs it.
     CompactionAtSaved(u8),
-    /// Global permission mode (`yolo` or `ask`) as the kernel now runs it.
-    PermissionModeSaved(plasma_protocol::PermissionMode),
     /// An `integration.list` response.
     IntegrationsLoaded(Vec<IntegrationInfo>),
     /// `session.update` succeeded; reread the session.
@@ -304,6 +289,12 @@ pub enum Msg {
         session_id: String,
         result: Result<bool, String>,
     },
+    /// Host CPU, RAM, and workspace disk stats sampled asynchronously by the TUI.
+    SystemStatsLoaded {
+        directory: String,
+        stats: crate::footer::SystemStats,
+        sampled_at: f64,
+    },
 }
 
 /// Work the reducer asks the I/O edge to perform.
@@ -335,10 +326,6 @@ pub enum Effect {
     /// against live execution events.
     FetchActive {
         generation: u64,
-    },
-    FetchPermissions {
-        generation: u64,
-        session_id: String,
     },
     FetchForms {
         generation: u64,
@@ -386,11 +373,6 @@ pub enum Effect {
     },
     FetchModelSelection,
     SelectModel(plasma_protocol::ModelSelectionUpdate),
-    ReplyPermission {
-        session_id: String,
-        request_id: String,
-        decision: PermissionReply,
-    },
     ReplyForm {
         session_id: String,
         form_id: String,
@@ -429,7 +411,6 @@ pub enum Effect {
     FetchSkillSettings,
     SetSkillSettings(plasma_protocol::SkillSettingsPatch),
     SetCompactionAt(u8),
-    SetPermissionMode(plasma_protocol::PermissionMode),
     FetchMcp,
     FetchMcpConfig {
         name: String,

@@ -7,8 +7,8 @@ use crate::types::{
     FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse,
     LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
     McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, PermissionMode, PermissionReply, PermissionRequest, RetryResponse, SessionInfo,
-    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    OAuthAttempt, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -117,28 +117,6 @@ pub trait Backend: Send + Sync {
     }
     fn interrupt<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<InterruptResponse>> {
         unimplemented("interrupt")
-    }
-    fn permissions<'a>(
-        &'a self,
-        _session_id: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<PermissionRequest>>> {
-        unimplemented("permissions")
-    }
-    fn reply_permission<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _request_id: &'a str,
-        _reply: PermissionReply,
-        _message: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("reply_permission")
-    }
-    fn reply_permission_project<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _request_id: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("reply_permission_project")
     }
     fn forms<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<Vec<FormInfo>>> {
         unimplemented("forms")
@@ -313,9 +291,6 @@ pub trait Backend: Send + Sync {
     fn set_compaction_at(&self, _at: u8) -> BoxFuture<'_, Result<CompactionSettings>> {
         unimplemented("set_compaction_at")
     }
-    fn set_permission_mode(&self, _mode: PermissionMode) -> BoxFuture<'_, Result<PermissionMode>> {
-        unimplemented("set_permission_mode")
-    }
     fn mcp_servers<'a>(
         &'a self,
         _location: Option<&'a LocationQuery>,
@@ -479,25 +454,6 @@ impl Client {
     pub async fn interrupt(&self, session_id: &str) -> Result<InterruptResponse> {
         self.backend.interrupt(session_id).await
     }
-    pub async fn permissions(&self, session_id: &str) -> Result<Vec<PermissionRequest>> {
-        self.backend.permissions(session_id).await
-    }
-    pub async fn reply_permission(
-        &self,
-        session_id: &str,
-        request_id: &str,
-        reply: PermissionReply,
-        message: Option<&str>,
-    ) -> Result<()> {
-        self.backend
-            .reply_permission(session_id, request_id, reply, message)
-            .await
-    }
-    pub async fn reply_permission_project(&self, session_id: &str, request_id: &str) -> Result<()> {
-        self.backend
-            .reply_permission_project(session_id, request_id)
-            .await
-    }
     pub async fn forms(&self, session_id: &str) -> Result<Vec<FormInfo>> {
         self.backend.forms(session_id).await
     }
@@ -623,9 +579,6 @@ impl Client {
     }
     pub async fn set_compaction_at(&self, at: u8) -> Result<CompactionSettings> {
         self.backend.set_compaction_at(at).await
-    }
-    pub async fn set_permission_mode(&self, mode: PermissionMode) -> Result<PermissionMode> {
-        self.backend.set_permission_mode(mode).await
     }
     pub async fn mcp_servers(&self, location: Option<&LocationQuery>) -> Result<Vec<McpServer>> {
         self.backend.mcp_servers(location).await

@@ -1,4 +1,7 @@
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared test support module; each integration test uses a subset of helpers"
+)]
 
 use std::collections::HashMap;
 use std::time::Duration;

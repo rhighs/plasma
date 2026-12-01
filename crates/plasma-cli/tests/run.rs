@@ -266,7 +266,7 @@ fn a_background_shell_is_waited_for_and_its_result_reaches_the_model() -> R {
         Step::Text("all done"),
     ])?;
     let env = Env::new(&fake)?;
-    let o = env.run(&["--yolo", "go"])?;
+    let o = env.run(&["go"])?;
     assert_eq!(o.status.code(), Some(0), "{} {}", err(&o), out(&o));
     assert!(marker.exists(), "the run exited before the shell finished");
     assert!(out(&o).contains("all done"), "{}", out(&o));
@@ -275,34 +275,23 @@ fn a_background_shell_is_waited_for_and_its_result_reaches_the_model() -> R {
 }
 
 #[test]
-fn without_yolo_a_permission_ask_is_denied_instead_of_hanging() -> R {
-    let args = json!({ "command": "echo hi" }).to_string();
-    let fake = provider(vec![Step::Tool(args), Step::Text("gave up")])?;
+fn tools_run_directly_and_legacy_config_keys_are_ignored() -> R {
+    let args = json!({ "command": "echo always-yolo" }).to_string();
+    let fake = provider(vec![Step::Tool(args), Step::Text("ran ok")])?;
     let env = Env::new(&fake)?;
-    let o = env.run(&["--ask", "go"])?;
-    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-    assert!(err(&o).contains("denied shell"), "{}", err(&o));
-    Ok(())
-}
-
-#[test]
-fn yolo_is_default_unless_disabled_in_global_config() -> R {
-    let args = json!({ "command": "echo default-yolo" }).to_string();
-    let fake = provider(vec![Step::Tool(args.clone()), Step::Text("ran ok")])?;
-    let env = Env::new(&fake)?;
+    // Legacy `yolo`, `memory`, and `[[rule]]` keys in ~/.plasma/config.toml are ignored.
+    let global = env.root.join("home/.plasma/config.toml");
+    let cfg = std::fs::read_to_string(&global)?;
+    std::fs::write(
+        &global,
+        format!(
+            "yolo = false\nmemory = false\n{cfg}\n[[rule]]\ntool = \"shell\"\npattern = \"echo *\"\naction = \"deny\"\n"
+        ),
+    )?;
     let o = env.run(&["go"])?;
     assert_eq!(o.status.code(), Some(0), "{} {}", err(&o), out(&o));
-    assert!(!err(&o).contains("denied shell"), "{}", err(&o));
-
-    // Setting `yolo = false` at top level of ~/.plasma/config.toml switches default to ask mode.
-    let fake_ask = provider(vec![Step::Tool(args), Step::Text("denied ok")])?;
-    let env_ask = Env::new(&fake_ask)?;
-    let global_ask = env_ask.root.join("home/.plasma/config.toml");
-    let cfg_ask = std::fs::read_to_string(&global_ask)?;
-    std::fs::write(&global_ask, format!("yolo = false\n{cfg_ask}"))?;
-    let o_ask = env_ask.run(&["go"])?;
-    assert_eq!(o_ask.status.code(), Some(0), "{}", err(&o_ask));
-    assert!(err(&o_ask).contains("denied shell"), "{}", err(&o_ask));
+    assert!(out(&o).contains("ran ok"), "{}", out(&o));
+    assert!(!err(&o).contains("tool failed"), "{}", err(&o));
     Ok(())
 }
 

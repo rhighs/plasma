@@ -4,9 +4,6 @@ use crate::{keys, mcp, run, update};
 const WIDTH: usize = 80;
 const COL: usize = 26;
 const HELP: (&str, &str) = ("-h, --help", "Print help");
-const YOLO: (&str, &str) = ("--yolo", "Approve permission asks (default)");
-const ASK: (&str, &str) = ("--ask", "Prompt for tool permissions");
-const PRIVATE: (&str, &str) = ("--private", "Disable checkout memory for this launch");
 const MODEL: (&str, &str) = (
     "--model <provider>/<model>",
     "Model, optionally with #effort",
@@ -57,9 +54,6 @@ const TOP: &[(&str, Rows)] = &[
     (
         "Options",
         &[
-            PRIVATE,
-            YOLO,
-            ASK,
             ("--model <provider>/<model>", "Pick the model (run, ask)"),
             HELP,
             ("-V, --version", "Print the version"),
@@ -87,9 +81,6 @@ fn page(name: &str) -> Option<Page> {
                     ("-c, --continue", "Continue the last session"),
                     ("-s, --session <id>", "Continue a specific session"),
                     ("--json", "Print every event as one JSON line"),
-                    PRIVATE,
-                    YOLO,
-                    ASK,
                     HELP,
                 ],
             )],
@@ -107,9 +98,6 @@ fn page(name: &str) -> Option<Page> {
                         "--json-schema <s>",
                         "JSON or file path of a schema the reply must match",
                     ),
-                    PRIVATE,
-                    YOLO,
-                    ASK,
                     HELP,
                 ],
             )],
@@ -117,7 +105,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "doctor" => Page {
             usage: vec!["plasma doctor"],
-            about: "Print version, paths, providers and their credential state, the default model, rule count and the first-request token estimate.",
+            about: "Print version, paths, providers and their credential state, the default model and the first-request token estimate.",
             sections: &[("Options", &[HELP])],
             example: None,
         },
@@ -135,7 +123,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "config" => Page {
             usage: vec!["plasma config [--prompt]", keys::USAGE],
-            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, effort, yolo, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel.",
+            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel.",
             sections: &[
                 (
                     "Commands",
@@ -177,8 +165,7 @@ fn page(name: &str) -> Option<Page> {
                         ("enable|disable <name>", "Turn a server on or off"),
                         ("test <name>", "Connect and print the tool count"),
                         ("login|logout <name>", "Log in to or out of a remote server"),
-                        ("import", "Import from codex, opencode, endurance"),
-                        ("endurance [--person]", "Add this machine's Endurance"),
+                        ("import", "Import from codex or opencode"),
                     ],
                 ),
                 (

@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use std::path::Path;
 
 use plasma_store::{Event, NewEvent, Store, kind};
@@ -203,15 +201,18 @@ fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
     Ok(())
 }
 
-fn walk(reader: &plasma_store::Reader, asc: bool, limit: usize) -> Vec<Vec<String>> {
+fn walk(
+    reader: &plasma_store::Reader,
+    asc: bool,
+    limit: usize,
+) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>> {
     let mut cursor = None;
     let mut out = Vec::new();
     loop {
         let page = reader
-            .message_page("s", asc, cursor.as_deref(), limit)
-            .unwrap()
+            .message_page("s", asc, cursor.as_deref(), limit)?
             .val
-            .unwrap();
+            .ok_or("missing page")?;
         let mut ids: Vec<String> = page
             .messages
             .iter()
@@ -227,7 +228,7 @@ fn walk(reader: &plasma_store::Reader, asc: bool, limit: usize) -> Vec<Vec<Strin
         out.push(ids);
         cursor = page.next;
         if cursor.is_none() {
-            return out;
+            return Ok(out);
         }
     }
 }
@@ -289,7 +290,7 @@ fn a_turn_failure_without_a_message_is_one_row_of_exactly_one_page() -> Test {
             order.reverse();
         }
         for limit in 1..=7 {
-            let got = walk(&reader, asc, limit);
+            let got = walk(&reader, asc, limit)?;
             let expected: Vec<Vec<String>> = order
                 .chunks(limit)
                 .map(|c| {
@@ -377,7 +378,7 @@ fn same_millisecond_user_prompt_and_turn_failure_sort_by_stream_seq() -> Test {
             order.reverse();
         }
         for limit in 1..=5 {
-            let got = walk(&reader, asc, limit);
+            let got = walk(&reader, asc, limit)?;
             let expected: Vec<Vec<String>> = order
                 .chunks(limit)
                 .map(|c| {

@@ -221,7 +221,7 @@ def send_tokens(s, toks, literal=False):
 
 
 def tui_cmd(s, inline, flags):
-    args = (["--inline"] if inline else []) + (["--yolo"] if s.meta["yolo"] else []) + flags
+    args = (["--inline"] if inline else []) + flags
     return "exec " + shlex.join([str(s.bin / "plasma"), *args])
 
 

@@ -1,13 +1,15 @@
 //! Fixture builders for the renderer tests. Every value is constructed from
 //! the protocol types directly, so a fixture cannot panic on a bad shape.
-#![allow(dead_code)]
-#![allow(clippy::panic)]
+#![allow(
+    dead_code,
+    clippy::panic,
+    reason = "shared renderer fixture module; helpers are used selectively and panic on invalid test fixtures"
+)]
 
 use plasma_protocol::{
     AssistantMessage, AssistantPart, AssistantTime, Event, FinishReason, FormField, FormInfo,
-    LocationRef, MessageTime, ModelRef, PermissionRequest, ReasoningTime, SessionInfo,
-    SessionMessage, SessionTime, TaskInfo, TaskStatus, TaskTime, TokenCache, TokenUsage,
-    ToolContent, ToolState,
+    LocationRef, MessageTime, ModelRef, ReasoningTime, SessionInfo, SessionMessage, SessionTime,
+    TaskInfo, TaskStatus, TaskTime, TokenCache, TokenUsage, ToolContent, ToolState,
 };
 use plasma_tui_core::{AppState, Msg, update};
 use serde_json::{Value, json};
@@ -218,7 +220,6 @@ pub fn session(id: &str, parent: Option<&str>, updated: f64) -> SessionInfo {
         id: id.to_string(),
         parent_id: parent.map(ToString::to_string),
         resumed_parent_id: None,
-        project_id: "proj_1".to_string(),
         agent: Some("explore".to_string()),
         model: Some(ModelRef {
             id: "claude".to_string(),
@@ -232,13 +233,10 @@ pub fn session(id: &str, parent: Option<&str>, updated: f64) -> SessionInfo {
             created: updated,
             updated,
             idle: None,
-            viewed: None,
             archived: None,
         },
         title: Some(format!("child {id}")),
-        subpath: None,
         metadata: None,
-        permissions: None,
         location: LocationRef {
             directory: "/tmp/app".to_string(),
         },
@@ -262,15 +260,12 @@ pub fn task(
         description: None,
         parent_id: parent.to_string(),
         session_id: Some(session_id.to_string()),
-        owner: None,
         status,
-        dependencies: Vec::new(),
         agent: Some("explore".to_string()),
         slug: None,
         model: None,
         background: true,
         kind: None,
-        team_id: None,
         usage: None,
         attempt: None,
         result: None,
@@ -282,18 +277,6 @@ pub fn task(
             started: Some(created),
             completed: None,
         },
-    }
-}
-
-pub fn permission(id: &str, action: &str, resource: &str) -> PermissionRequest {
-    PermissionRequest {
-        id: id.to_string(),
-        session_id: "ses_1".to_string(),
-        action: action.to_string(),
-        resources: vec![resource.to_string()],
-        save: Vec::new(),
-        metadata: None,
-        message: None,
     }
 }
 
@@ -327,12 +310,8 @@ pub fn model(id: &str) -> plasma_protocol::ModelInfo {
         "modelID": id,
         "providerID": "p",
         "name": format!("model {id}"),
-        "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-        "time": { "released": 0.0 },
-        "cost": [],
-        "status": "active",
         "enabled": true,
-        "limit": { "context": 200000, "output": 8192 }
+        "limit": { "context": 200000 }
     }))
     .unwrap_or_else(|error| panic!("the model fixture is valid: {error}"))
 }
@@ -348,8 +327,7 @@ pub fn command(name: &str) -> plasma_protocol::CommandInfo {
 pub fn agent(id: &str) -> plasma_protocol::AgentInfo {
     serde_json::from_value(json!({
         "id": id,
-        "name": format!("agent {id}"),
-        "permissions": []
+        "name": format!("agent {id}")
     }))
     .unwrap_or_else(|error| panic!("the agent fixture is valid: {error}"))
 }
