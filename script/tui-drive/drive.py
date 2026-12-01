@@ -256,7 +256,7 @@ def cmd_start(a):
     if bad := [k for k in env if k == MARK or k == "HOME" or k.startswith("XDG_")]:
         die(f"--env {bad[0]} would break isolation")
     w, h = (int(x) for x in a.size.lower().split("x"))
-    s = Sess(a.name or "e" + os.urandom(2).hex(), {"size": [w, h], "inline": a.inline, "yolo": a.yolo,
+    s = Sess(a.name or "e" + os.urandom(2).hex(), {"size": [w, h], "inline": a.inline,
                                                   "env": env, "bin": str(bin_dir)})
     if s.dir.exists():
         die(f"session {s.id} exists")
@@ -571,7 +571,6 @@ def main():
     p.add_argument("--name", help="session id (default random)")
     p.add_argument("--size", default="120x36", help="COLSxROWS")
     p.add_argument("--inline", action="store_true", help="launch with --inline")
-    p.add_argument("--yolo", action="store_true")
     p.add_argument("--first-run", action="store_true", help="no model configured and no replay provider")
     p.add_argument("--model", default="replay/alpha")
     p.add_argument("--bin-dir", default=str(BIN), help="dir with plasma (default: target/debug)")
@@ -629,10 +628,10 @@ def main():
     p.add_argument("--resume", metavar="SESSION_ID")
     p.add_argument("--inline", action=argparse.BooleanOptionalAction, default=None)
 
-    p = add("plasma", cmd_plasma, "run `plasma ARGS` in the isolated env (doctor, sessions, trace last)")
+    p = add("plasma", cmd_plasma, "run `plasma ARGS` in the isolated env (doctor, config, mcp, run, ask)")
     p.add_argument("args", nargs=argparse.REMAINDER)
     p.add_argument("--timeout", type=float, default=30)
-    p = add("events", cmd_events, "durable event log (events.jsonl)")
+    p = add("events", cmd_events, "durable event log (store/sessions/*.jsonl)")
     p.add_argument("--type", help="regex on event type")
     p.add_argument("--tail", type=int, default=40)
     p = add("logs", cmd_logs, "tui.log of the session")

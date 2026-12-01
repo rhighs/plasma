@@ -13,7 +13,11 @@ else
 fi
 
 pick_id() {
-  id=${PLASMA_CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' | head -n 1)}
+  id=${PLASMA_CODESIGN_IDENTITY:-}
+  if [ -z "$id" ]; then
+    identities=$(security find-identity -v -p codesigning 2>/dev/null || true)
+    id=$(printf '%s\n' "$identities" | sed -n '/Plasma Local Signing/s/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' | head -n 1)
+  fi
   if [ -z "$id" ]; then
     id=-
     echo "ad-hoc signed: run script/codesign-setup once for a stable macOS signing identity"
@@ -28,15 +32,24 @@ sign_bin() {
 install_binary() {
   src=$1
   mkdir -p "$dst" "$bin"
-  cp "$src" "$dst/.plasma.new"
-  chmod 0755 "$dst/.plasma.new"
+  staged="$dst/.plasma.new.$$"
+  trap 'rm -f "$staged"' EXIT INT TERM
+  cp "$src" "$staged"
+  chmod 0755 "$staged"
   if [ "$(uname -s)" = Darwin ]; then
     pick_id
-    sign_bin "$dst/.plasma.new"
+    sign_bin "$staged"
   fi
-  mv -f "$dst/.plasma.new" "$dst/plasma"
-  ln -sf "$dst/plasma" "$bin/plasma"
-  echo "Installed plasma in $dst and linked $bin/plasma"
+  mv -f "$staged" "$dst/plasma"
+  trap - EXIT INT TERM
+  dst_real=$(CDPATH= cd -- "$dst" && pwd -P)
+  bin_real=$(CDPATH= cd -- "$bin" && pwd -P)
+  if [ "$dst_real" != "$bin_real" ]; then
+    ln -sf "$dst/plasma" "$bin/plasma"
+    echo "Installed plasma in $dst and linked $bin/plasma"
+  else
+    echo "Installed plasma in $dst"
+  fi
   case ":$PATH:" in
     *":$bin:"*) ;;
     *) echo "Add $bin to PATH: export PATH=\"$bin:\$PATH\"" ;;
@@ -70,6 +83,10 @@ fetch() {
   url=$1
   out=$2
   token=${GITHUB_TOKEN:-${GH_TOKEN:-}}
+  case "$url" in
+    https://github.com/*|https://api.github.com/*|https://*.githubusercontent.com/*) ;;
+    *) token="" ;;
+  esac
   if [ -n "$token" ]; then
     curl -fsSL -H "Authorization: Bearer $token" "$url" -o "$out"
   else
@@ -103,18 +120,23 @@ install_from_release() {
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
 
+  channel=${PLASMA_CHANNEL:-stable}
   if [ -n "${PLASMA_RELEASE_BASE:-}" ]; then
     base="$PLASMA_RELEASE_BASE"
   elif [ -n "${PLASMA_VERSION:-}" ]; then
     base="https://github.com/${repo}/releases/download/${PLASMA_VERSION}"
-  elif [ "${PLASMA_CHANNEL:-stable}" = "dev" ]; then
+  elif [ "$channel" = "dev" ] || [ "$channel" = "latest" ]; then
     base="https://github.com/${repo}/releases/download/dev"
-  else
+  elif [ "$channel" = "stable" ]; then
     base="https://github.com/${repo}/releases/latest/download"
+  else
+    echo "unknown PLASMA_CHANNEL '$channel'; use stable or dev" >&2
+    exit 1
   fi
 
   if ! fetch "${base}/checksums.txt" "$tmp/checksums.txt" 2>/dev/null; then
-    if [ -z "${PLASMA_RELEASE_BASE:-}" ] && [ -z "${PLASMA_VERSION:-}" ] && [ "${PLASMA_CHANNEL:-stable}" = "stable" ]; then
+    if [ -z "${PLASMA_RELEASE_BASE:-}" ] && [ -z "${PLASMA_VERSION:-}" ] && [ "$channel" = "stable" ]; then
+      echo "no stable release found; falling back to dev channel" >&2
       base="https://github.com/${repo}/releases/download/dev"
       fetch "${base}/checksums.txt" "$tmp/checksums.txt"
     else
@@ -125,12 +147,12 @@ install_from_release() {
 
   fetch "${base}/${asset}" "$tmp/${asset}"
 
-  expected=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/checksums.txt")
+  expected=$(awk -v f="$asset" '{ file=$2; sub(/^\*/, "", file); sub(/^\.\//, "", file); if (file == f) { print tolower($1); exit } }' "$tmp/checksums.txt")
   if [ -z "$expected" ]; then
     echo "checksum for ${asset} not found in checksums.txt" >&2
     exit 1
   fi
-  actual=$(sha256_file "$tmp/${asset}")
+  actual=$(sha256_file "$tmp/${asset}" | tr '[:upper:]' '[:lower:]')
   if [ "$actual" != "$expected" ]; then
     echo "checksum mismatch for ${asset}: expected ${expected}, got ${actual}" >&2
     exit 1
@@ -138,6 +160,7 @@ install_from_release() {
 
   tar -xzf "$tmp/${asset}" -C "$tmp"
   install_binary "$tmp/plasma"
+  rm -rf "$tmp"
 }
 
 script_dir=""

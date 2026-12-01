@@ -21,7 +21,7 @@ Pass `-S ID` to every command (or `export DRIVE_SESSION=ID`; the Bash tool of an
 
 | Command | Does |
 |---|---|
-| `start [--name ID] [--size WxH] [--inline] [--yolo] [--first-run] [--model replay/alpha] [--bin-dir DIR] [--env K=V] [--config TOML] [--file PATH=CONTENT] [--git] [--scenario FILE.py] [--plasma-args ...]` | New session, launches `plasma`, prints the first paint time and screen. `--first-run` has no model and no replay provider. `--file` and `--git` seed the work dir (`<session dir>/work`). |
+| `start [--name ID] [--size WxH] [--inline] [--first-run] [--model replay/alpha] [--bin-dir DIR] [--env K=V] [--config TOML] [--file PATH=CONTENT] [--git] [--scenario FILE.py] [--plasma-args ...]` | New session, launches `plasma`, prints the first paint time and screen. `--first-run` has no model and no replay provider. `--file` and `--git` seed the work dir (`<session dir>/work`). |
 | `keys TOKEN... [--text]` | Tokens that are tmux key names are keys (`Enter Escape Tab BTab Space BSpace Up Down Left Right Home End PageUp PageDown F1`, `C-c`, `M-x`, `ctrl+t`, `alt+Enter`, `hex:1b5b41`); everything else is literal text, always with `--text`. Returns once the screen is quiet for 150 ms. |
 | `type TEXT`, `submit TEXT`, `paste TEXT\|--file F` | Literal text, text and Enter, bracketed paste (`\n` is a newline). |
 | `screen [--scrollback] [--ansi] [-n] [--full]` | The pane. `--scrollback` includes history (inline mode prints there), `--ansi` shows colours and reverse video. |
@@ -30,8 +30,8 @@ Pass `-S ID` to every command (or `export DRIVE_SESSION=ID`; the Bash tool of an
 | `provider-log [--tail N] [--all]` | Every model request the TUI caused (message count, tools, size, directive, outcome; `client_closed` means the TUI aborted the stream) and any blocked egress. |
 | `provider release [gate] [--sticky]`, `hold [gate]`, `fail-next STATUS[:N] [--retry-after S]`, `models a,b [--delay-ms N]`, `body N`, `state`, `reload` | Live control of the replay provider and the request bodies it saw. |
 | `tui kill [--signal KILL]`, `tui close-terminal`, `tui relaunch [--continue] [--resume ID] [--inline\|--no-inline]` | Kill the TUI process, SIGHUP the pane like closing the window, start it again. |
-| `plasma ARGS...`, `events [--type RE] [--tail N]`, `logs` | Run the CLI in the isolated environment, inspect durable events in `events.jsonl`, or read `tui.log`. Close the pane process before running a second command that needs the store lock. |
-| `list`, `stop [--keep] [--all]` | Sessions; kill everything the session started and delete it (`--keep` leaves logs, `events.jsonl` and `provider/provider.jsonl`, `provider/bodies/` for a post-mortem). |
+| `plasma ARGS...`, `events [--type RE] [--tail N]`, `logs` | Run the CLI in the isolated environment, inspect durable events in `store/sessions/*.jsonl`, or read `tui.log`. Close the pane process before running a second command that needs the store lock. |
+| `list`, `stop [--keep] [--all]` | Sessions; kill everything the session started and delete it (`--keep` leaves logs, `store/sessions/*.jsonl` and `provider/provider.jsonl`, `provider/bodies/` for a post-mortem). |
 
 ## Replay provider
 

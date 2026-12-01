@@ -1,6 +1,6 @@
 # CLI reference
 
-Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI. All three execute inside one foreground process and write session logs locally. Run `plasma --help` or `plasma <command> --help` for full option lists.
+Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI, and `plasma acp` serves Agent Client Protocol (ACP v2) over stdio. All modes execute inside one foreground process and write session logs locally. Run `plasma --help` or `plasma <command> --help` for full option lists.
 
 ## Interactive sessions
 
@@ -36,7 +36,7 @@ Tool calls execute directly without permission prompts.
 
 | Command | Purpose |
 | --- | --- |
-| `plasma login <provider>` / `plasma logout <provider>` | Save or remove provider credentials. Use `chatgpt` for subscription OAuth, or a provider name for an API key. |
+| `plasma login <provider>` / `plasma logout <provider>` | Save or remove provider credentials. Use `chatgpt` or `anthropic` for subscription OAuth (or `anthropic --key` / another provider name for an API key). |
 | `plasma mcp` | List, add, remove, enable, disable, test, OAuth-login, or import (`codex`, `opencode`) MCP servers. See [MCP servers](settings.md#mcp-servers). |
 | `plasma init` | Scaffold `.plasma/config.toml` in the current directory. |
 | `plasma config` | Inspect effective settings, read or update keys in `~/.plasma/config.toml` (`get`, `set`, `path`), or pass `--prompt` to print the assembled system prompt. |

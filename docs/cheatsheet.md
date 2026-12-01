@@ -51,7 +51,7 @@ Fixed keys active whenever no popup, form, or overlay has focus:
 | `ctrl+u` | Clear the draft. |
 | `ctrl+a` | Select all draft text when non-empty; open tasks overlay when empty. |
 | `ctrl+l` | Redraw/re-emit the transcript at the current terminal width. |
-| `esc` | Close popups/overlays first. Otherwise interrupt a running turn, exit shell mode on an empty draft, or step back to the parent session (inside a child session, `esc` returns to the parent without stopping the child; use `/interrupt` to stop it). |
+| `esc` | Close popups/overlays first. Otherwise interrupt a running turn, exit shell mode on an empty draft, or step back to the parent session (inside a child session, `esc` returns to the parent without stopping the child; stop a child task from the tasks panel or `/tasks`). |
 | `!` (empty draft) | Toggle shell mode. Submit normally, or prefix with `& command` to launch a background shell task immediately. |
 | `?` (empty draft), `f1` | Open help overlay. |
 | `↑` `↓` `←` `→` `home` `end` | Move cursor (`↑` on line 1 and `↓` on the last line cycle prompt history). |
@@ -76,13 +76,13 @@ With a panel row selected:
 
 Task states display as `queued` (waiting on `[agents] max_concurrent` or session queue), `blocked`, `needs you` (waiting for input in its session), or `stopped`. Finished tasks clear from the panel; resumed sessions cannot be stopped from here.
 
-Inside the background shell stream viewer (`ShellView`, opened by clicking a background shell row or pressing `enter` on it):
+Inside the background shell stream viewer (`ShellView`, opened by selecting a background shell row and pressing `enter`, or from `/tasks`):
 
-| Key / Input | Action |
+| Key | Action |
 | --- | --- |
-| `↑` `↓`, `pgup` `pgdn`, mouse wheel | Scroll through the live log tail (up to 512 KiB); `end` resumes auto-follow. |
+| `↑` `↓`, `pgup` `pgdn` | Scroll through the live log tail (up to 512 KiB); `end` resumes auto-follow. |
 | `x` | Stop the running background command. |
-| `esc`, click header | Return to the session transcript. |
+| `esc` | Return to the session transcript. |
 
 ## Home
 
@@ -100,9 +100,7 @@ See [Home](tui-interfaces.md#home).
 
 ## Prompt delivery
 
-Submitted prompts steer active turns by default (`steer`). Switch modes anytime with `/delivery queue` (queues future prompts for the next turn and marks the composer border) or `/delivery steer` (restores default steering at the next step boundary). Mode switches affect subsequent prompts only.
-
-Pending prompts stack above the composer (up to two previews plus an overflow count; `/pending` shows full details). Narrow/short screens fold the stack while keeping the activity strip, composer, status bar, and at least one transcript line visible.
+Submitted prompts steer active turns by default (`steer`), entering at the next step boundary. Pending prompts stack above the composer (up to two previews plus an overflow count). Narrow/short screens fold the stack while keeping the activity strip, composer, status bar, and at least one transcript line visible.
 
 Status badges:
 
@@ -118,7 +116,7 @@ Plasma does not capture mouse events. Your terminal emulator owns scrolling, tex
 
 ## Popups
 
-Typing `/` opens fuzzy slash-command and skill completion (subsequence matching such as `/mdl` -> `/models`, plus typo tolerance ranked afterward). Typing `/<command>` followed by a space completes arguments from local state (capped at 50 items) for `/models`, `/effort`, `/sessions`, `/skills`, `/theme`, `/delivery`, `/mode`, `/export`, `/quiet`, `/review`, `/goal`, and `/mcp`. Typing `@` opens agent and workspace-file completion, attaching picked files while leaving `@path` in text.
+Typing `/` opens fuzzy slash-command and skill completion (subsequence matching such as `/mdl` -> `/models`, plus typo tolerance ranked afterward). Typing `/<command>` followed by a space completes arguments from local state (capped at 50 items) for `/models`, `/effort`, `/sessions`, `/skills`, `/review`, `/goal`, and `/mcp`. Typing `@` opens agent and workspace-file completion, attaching picked files while leaving `@path` in text.
 
 | Key | Action |
 | --- | --- |
@@ -147,16 +145,14 @@ Subagent questions surface here tagged with the child session so you can answer 
 
 ## Overlays
 
-Applies to sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings, `/btw`, and help:
+Applies to sessions, models, tasks, questions, commands, skills, MCP servers, integrations, settings, and help:
 
 | Key | Action |
 | --- | --- |
 | `enter` | Select or open row. |
 | `esc` | Close overlay. |
 | `↑` / `↓`, `pgup` / `pgdn` | Move selection. |
-| typing, `backspace` | Filter rows. |
-
-In `/search`, typing updates the query live, `↑`/`↓` step across matches (wrapping), `pgup`/`pgdn` scroll the matched block, `enter` jumps to it in fullscreen, and `/return` jumps back.
+| typing, `backspace` | Filter rows (in filterable list overlays). |
 
 ## Slash commands
 
@@ -215,11 +211,9 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 ### Command notes
 
 - `/new`: Detaches from the current conversation (keeping it saved); the next prompt opens a fresh session using the active agent and shared model default.
-- `/settings` and `/theme`: Save preferences under `preferences.settings` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`) without altering `config.toml` (except `compact at`, which updates global config live). CLI `--screen` flags still win for that launch.
+- `/settings`: Saves preferences under `preferences.settings` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`) without altering `config.toml` (except `compact at` and `[skills]`, which update global config live). CLI `--inline` still wins for that launch.
 - `/sessions`: Shows sessions across all directories newest first; press `tab` to filter to the current directory. Picking a session in another directory moves the client there (missing directories appear dimmed as `(missing)` and cannot be opened).
 - `/cd <directory>`: Moves the active session (or next session's launch directory) at the next step boundary, expanding `~`, `$NAME`, and `${NAME}` (unset variables error).
 - `/models` and `/effort`: `/models` refreshes provider catalogs and switches only the active session (fully qualified IDs like `/models provider/model` work even if uncached). A prompt rejected for lacking a model opens `/models` while keeping your draft. `/effort <level>` updates the current session and becomes the default for new sessions.
-- `/goal`: `/goal <text>` activates a kernel-driven goal loop (`metadata.goal`) that instructs the model to end with a standalone `GOAL COMPLETE` line once done and verified. Normal turns without `GOAL COMPLETE` automatically continue (`Goal: continuing (n)`), pausing after two no-tool continuations or on error/interrupt. Manage with `/goal`, `/goal status`, `/goal pause`, `/goal resume`, or `/goal clear`, or click the status badge in fullscreen. Unavailable inside child sessions.
-- `/undo` and `/redo`: `/undo` cancels the newest queued prompt, or interrupts an active turn and stages a revert returning the prompt to your draft. `/redo` clears the staged revert; sending a new prompt commits it.
-- `/connect`: `/connect <provider> <key>` skips prompt history and stores credentials in `credentials/<provider>`. `/connect <provider>` starts OAuth or provider login (such as `chatgpt` loopback/redirect paste). `/connect custom <name> <base-url> [key]` adds an OpenAI-compatible `[providers.<name>]` entry to `~/.plasma/config.toml` immediately. Providers without explicit model entries query their documented `/models` API dynamically.
-- `/export`: Writes `plasma-<session>.md` or `.json` into the temp directory and prints the path.
+- `/goal`: `/goal <text>` activates a kernel-driven goal loop (`metadata.goal`) that instructs the model to end with a standalone `GOAL COMPLETE` line once done and verified. Normal turns without `GOAL COMPLETE` automatically continue (`Goal: continuing (n)`), pausing after two no-tool continuations or on error/interrupt. Manage with `/goal`, `/goal status`, `/goal pause`, `/goal resume`, or `/goal clear`. Unavailable inside child sessions.
+- `/connect`: `/connect <provider> <key>` skips prompt history and stores credentials in `credentials/<provider>`. `/connect <provider>` starts OAuth or provider login (such as `anthropic` Claude OAuth or `chatgpt` loopback/redirect paste). `/connect custom <name> <base-url> [key]` adds an OpenAI-compatible `[providers.<name>]` entry to `~/.plasma/config.toml` immediately. Providers without explicit model entries query their documented `/models` API dynamically.

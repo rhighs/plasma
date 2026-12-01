@@ -16,6 +16,7 @@ Standard XDG overrides (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`) re
 
 ```toml
 model = "openai/gpt-5.4"                # default <provider>/<model>; PLASMA_MODEL wins
+image_model = "openai/gpt-image-1"      # optional <provider>/<model> for the image tool
 effort = "high"                         # reasoning level supported by the model; /effort lists options
 
 [compaction]
@@ -29,7 +30,7 @@ max_concurrent = 16                     # max concurrent subagents across sessio
 channel = "stable"                      # release track for `plasma update`: "stable" or "dev"
 ```
 
-Unknown keys fail fast with a parse error naming the file. Legacy `yolo`, `memory`, and `[[rule]]` keys in `config.toml` are ignored cleanly.
+Unknown and removed keys (such as legacy `yolo`, `memory`, or `[[rule]]`) fail fast with a parse error naming the file.
 
 `effort` sets the default reasoning level across model calls. Levels are model-specific labels (see [Providers](#providers)): if a configured label exceeds what a model supports, Plasma clamps down to the closest lower level; models without reasoning levels ignore it. Running `/effort` in the TUI overrides effort for the current session (`<provider>/<model>#<effort>`).
 
@@ -82,10 +83,11 @@ Project `.plasma/config.toml` layers apply directly, including `[mcp.<name>]` an
 | `SYSTEM.md` | Replaces the built-in system prompt; innermost wins. |
 | `APPEND.md` | Appends to the system prompt from every layer, outermost first. |
 | `agents/*.md` | Custom agent types; inner files replace outer ones with the same name. |
+| `skills/<name>/SKILL.md` | Project or personal skills; see [Skills](#skills). |
 
 ### `AGENTS.md` discovery
 
-The prompt begins with the innermost `SYSTEM.md` (or built-in prompt) plus environment context. On Unix, Plasma then loads `~/.plasma/AGENTS.md` followed by each `AGENTS.md` from the canonical Git checkout root down to the session directory, outermost first (linked worktrees use their own root; outside Git, only project root and session directory are checked). Windows skips direct `AGENTS.md` loading because scoped directory opens are unavailable. Layer `APPEND.md` files load afterward, outermost first.
+The prompt begins with the innermost `SYSTEM.md` (or built-in prompt) plus environment context. On Unix and Windows, Plasma then loads `~/.plasma/AGENTS.md` followed by each `AGENTS.md` from the canonical Git checkout root down to the session directory, outermost first (linked worktrees use their own root; outside Git, only project root and session directory are checked). Layer `APPEND.md` files load afterward, outermost first.
 
 Each canonical `AGENTS.md` loads at most once, symlink targets must stay within their respective scope, and files share a 16 KiB UTF-8 budget (files exceeding remaining budget are skipped whole rather than truncated). Prompt files reload on every turn.
 

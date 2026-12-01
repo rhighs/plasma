@@ -34,11 +34,10 @@
 ## Why Plasma
 
 - **Terminal-first UI.** Run fullscreen or inline with keyboard navigation, live host stats, expandable tool output, and a live viewer for background shell logs.
-- **Bring your own model.** Connect Anthropic, OpenAI, a ChatGPT subscription, OpenRouter, or any OpenAI-compatible server. Local models over Ollama or LM Studio too.
+- **Bring your own model.** Connect Anthropic (Claude Pro/Max OAuth or API key), OpenAI, a ChatGPT subscription, OpenRouter, or any OpenAI-compatible server. Local models over Ollama or LM Studio too.
 - **Parallel subagents.** Delegate tasks to child sessions and inspect or stop them from the prompt.
-- **Explicit rules.** Control file writes, shell commands, and MCP tools with layered allow, ask, and deny rules. Project allow rules apply only after you trust the directory.
 - **Local sessions.** Conversations, tool output, and token counts are stored in plain JSONL files on disk so you can reopen any session later.
-- **MCP native.** Import servers from Codex or OpenCode, OAuth from the prompt, and per-tool rules.
+- **MCP &amp; ACP v2 native.** Connect stdio/HTTP MCP servers (with OAuth and import from Codex or OpenCode), or run `plasma acp` as a foreground Agent Client Protocol v2 server for editors like Zed.
 
 ## Install
 
@@ -71,7 +70,7 @@ plasma
 /connect
 ```
 
-`/connect` walks you through a ChatGPT subscription (OAuth) or a provider API key; you can also run `plasma login <provider>` from the shell. Sessions, credentials, and logs persist locally under `~/.local/share/plasma`.
+`/connect` walks you through a Claude or ChatGPT subscription (OAuth) or a provider API key; you can also run `plasma login <provider>` from the shell. Sessions, credentials, and logs persist locally under `~/.local/share/plasma`.
 
 The built-in `web_search` tool sends search queries to Exa (`mcp.exa.ai`) by default; disable it with `[web.search] provider = "none"` in `~/.plasma/config.toml`.
 
@@ -107,6 +106,7 @@ Plasma runs tool calls automatically without permission prompts. See [settings](
 ## Documentation
 
 - [CLI reference](docs/cli.md)
+- [ACP v2 server](docs/acp.md)
 - [TUI cheatsheet](docs/cheatsheet.md)
 - [Terminal interface](docs/tui-interfaces.md)
 - [Settings](docs/settings.md)

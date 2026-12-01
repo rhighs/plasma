@@ -6,7 +6,6 @@ Plasma runs inside [Termux](https://termux.dev) on 64-bit ARM Android. It follow
 - File copy helpers look up `cp` on `PATH` because Android has no `/bin`. Workspace disk space uses `statvfs` directly with no external `df` subprocess.
 - Store locks call `flock` directly because Rust's `File::try_lock` is unavailable on Android.
 - When `TERMUX_VERSION` is set locally (without `SSH_TTY`), startup skips the Kitty keyboard protocol probe (`CSI ? u`).
-- Clipboard commands (`/copy`, `/copy-command`) emit OSC 52 sequences, which Termux handles natively without `termux-api`.
 - Keep Termux active while turns run. Use `termux-wake-lock` before locking the screen during long tasks.
 
 ## Small and mobile screens
@@ -17,7 +16,7 @@ Phone terminals commonly sit at 32 to 60 columns wide and shrink to 10 to 18 row
 - Active turn strips truncate long activity labels before the elapsed clock and interrupt hint so controls stay legible.
 - Overlays, `/settings`, `/help`, and multi-field forms reflow columns, keep `enter` and `esc` hints visible, wrap long lines, and pin action rows on short screens.
 - Completion popups for `/` and `@` clamp above the composer border so they stay clear of the prompt, and the top plasma orb scales down for narrow or short viewports.
-- Run with `--inline` (or `/mode inline`) if you prefer Termux's native touch scrollback and text selection over fullscreen scrolling.
+- Run with `--inline` (or switch **Screen** to `inline` in `/settings`) if you prefer Termux's native touch scrollback and text selection over fullscreen scrolling.
 
 ## Testing limits
 

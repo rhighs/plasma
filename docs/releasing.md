@@ -2,7 +2,7 @@
 
 Plasma follows [Semantic Versioning](https://semver.org/). All crates share the workspace version in `Cargo.toml` and pin internal dependencies with `=` so every published crate stays locked to the same release. While below `1.0`, minor bumps (`0.2.0` to `0.3.0`) may include breaking changes and patch bumps contain fixes. Pre-releases append `-rc.N`.
 
-Build versions derive automatically from git via `plasma-version`: tagged `vX.Y.Z` commits report `X.Y.Z`, and untagged commits report `X.Y.Z-dev.<commit-count>+<short-sha>`. Nothing needs a manual version bump between releases.
+Build versions derive automatically from git via `crates/plasma-cli/build.rs`: tagged `vX.Y.Z` commits report `X.Y.Z`, and untagged commits report `X.Y.Z-dev.<commit-count>+<short-sha>`. Nothing needs a manual version bump between releases.
 
 Commit titles use `type(scope): summary` (see [AGENTS.md](../AGENTS.md)), and `git cliff` generates `CHANGELOG.md` from `cliff.toml`.
 

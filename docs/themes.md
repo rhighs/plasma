@@ -1,6 +1,6 @@
 # Theme and terminal tiers
 
-Plasma ships one built-in palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. Changing **Theme** in `/settings` (or typing `/theme`) selects a color capability tier (`auto`, `truecolor`, `256`, `16`, or `mono`) and persists it in `state.toml`. Custom theme files are unsupported. On light backgrounds, state, feedback, and plasma emission roles switch to darker high-contrast values (see [Light background](#light-background)).
+Plasma ships one built-in palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. Changing **Theme** in `/settings` selects a color capability tier (`auto`, `truecolor`, `256`, `16`, or `mono`) and persists it in `state.toml`. Custom theme files are unsupported. On light backgrounds, state, feedback, and plasma emission roles switch to darker high-contrast values (see [Light background](#light-background)).
 
 Console adapts along two independent axes: a **color tier** and a **glyph tier**. Tiers affect styling and symbols only; column alignment and layout stay identical across every combination.
 
@@ -29,8 +29,6 @@ Color communicates state rather than identity, with one practical exception: you
 | `FeedbackWarning` | `#e5c07b` | light yellow | Non-fatal warnings, provider retries, and elevated host resource pressure. |
 | `FeedbackError` | `#ef6f6b` | light red | Command failures, rejected prompts, offline state, and critical host resource pressure. |
 | `Attention` | `#5fc8d8` | light cyan | Footer `new output` badge when scrolled back or unfocused. |
-| `Match` | terminal default | terminal default | Search matches in `/search` (reversed across all tiers). |
-| `MatchCurrent` | terminal default | terminal default | Focused match in `/search` (reversed, bold, and underlined). |
 | `ComposerCommand` | `#7aa7ff` | light blue | Recognized slash commands inside the composer (bold in mono). |
 | `ComposerPaste` | `#a6adbb` | gray | Collapsed paste pills such as `[Pasted text #1 +42 lines]` (italic in every tier). |
 | `ModeOn` | `#5fd79a` | light green | Enabled toggle states in completions and `/settings` (bold in mono). |

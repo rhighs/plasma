@@ -6,8 +6,10 @@
 flowchart LR
     CLI[plasma] --> TUI[Terminal UI]
     CLI --> Run[run / ask]
+    CLI --> ACP[ACP v2 stdio]
     TUI --> Kernel
     Run --> Kernel
+    ACP --> Kernel
     Kernel --> Store[(store/*.jsonl)]
     Kernel --> Tools[Providers and tools]
 ```
@@ -15,15 +17,15 @@ flowchart LR
 | Crate | Responsibility |
 | --- | --- |
 | `plasma-store` | Per-session append-only JSONL event logs (`store/sessions/<id>.jsonl`), lazy in-memory projections, compact catalog (`store/index.json`), and short per-write/per-session file locks. |
-| `plasma-provider` | Wire adapters for Anthropic Messages, OpenAI Chat Completions, and OpenAI Responses, built-in presets, `[providers.<name>]` loading, API keys, and ChatGPT OAuth. |
+| `plasma-provider` | Wire adapters for Anthropic Messages, OpenAI Chat Completions, and OpenAI Responses, built-in presets, `[providers.<name>]` loading, API keys, and ChatGPT / Anthropic OAuth. |
 | `plasma-mcp` | Native MCP client for stdio and streamable HTTP servers (MCP `2026-07-28`, falling back to `initialize` revisions `2025-11-25` through `2025-03-26`), exposing tools as `mcp__<server>__<tool>`. |
-| `plasma-tools` | Built-in `read`, `write`, `edit`, `glob`, `grep`, `shell` (with optional `cwd`), `question`, `web_fetch`, and `web_search` (keyless Exa unless `[web.search]` sets another provider or `none`), and read-only VCS status/diff helpers. |
+| `plasma-tools` | Built-in `read`, `write`, `edit`, `glob`, `grep`, `shell` (with optional `cwd`), `question`, `web_fetch`, and `web_search` (keyless Exa unless `[web.search]` sets another provider or `none`). |
 | `plasma-kernel` | Sessions, prompt admission, step execution, crash/restart recovery, system prompt assembly, skills, compaction, subagents, and background task orchestration. |
 | `plasma-acp` | Foreground Agent Client Protocol (ACP v2) stdio server bridging ACP v2 session lifecycle and updates onto `plasma-kernel`. See [ACP](acp.md). |
 | `plasma-cli` | The `plasma` entrypoint: config loading, interactive launch, `run`/`ask`/`acp`, `doctor`, `mcp`, `login`, `update`, and utility subcommands. |
 | `plasma-protocol` | Shared request, response, and event types across the in-process kernel boundary. |
 | `plasma-tui-core` | Pure `AppState` reducer (`Msg`, `Effect`) with zero I/O. |
-| `plasma-tui` | Terminal lifecycle, key/mouse input, layout, rendering, background shell viewer, host telemetry sampling, and diagnostic logging. |
+| `plasma-tui` | Terminal lifecycle, keyboard input, layout, rendering, background shell viewer, host telemetry sampling, and diagnostic logging. |
 
 `plasma-tui-core` stays purely functional. `plasma-tui` drives it through direct in-process calls and event channels.
 
@@ -53,7 +55,7 @@ Config layers stack from `~/.plasma` down through every `.plasma/` directory to 
   price = { input = 0.88, output = 0.88 }   # USD per million tokens
   ```
 
-- **Credentials**: Keys resolve from the provider's env var first, then `<cred_dir>/<provider>`, and are never logged. `Auth::ChatGpt` stores OAuth tokens in `<cred_dir>/chatgpt.toml` (mode `0600`) and refreshes on demand.
+- **Credentials**: Keys resolve from the provider's env var first, then `<cred_dir>/<provider>`, and are never logged. `Auth::ChatGpt` and Anthropic subscription OAuth store OAuth tokens in `<cred_dir>/chatgpt.toml` and `<cred_dir>/anthropic.toml` (mode `0600`) and refresh on demand.
 
 ## Step loop (Rust)
 
@@ -61,7 +63,7 @@ A turn runs from prompt admission until the session returns to idle. One step eq
 
 - **Output cap and effort**: Each call applies `Provider::tune` using configured `effort` clamped to the model's supported `Levels` (from `[[providers.<name>.models]]`, cached provider discovery, or the built-in family table). OpenAI Responses maps these to `max_output_tokens` and `reasoning.effort`; chat providers use `reasoning_effort` (or `reasoning.effort` on OpenRouter).
 - **Tool concurrency**: Consecutive read-only or external calls (`read`, `glob`, `grep`, `web_fetch`, `web_search`, MCP, foreground `agent`) execute concurrently, up to 10 at once, while preserving original call order in results. `shell`, `write`, and `edit` execute serially by themselves so filesystem mutations never overlap. Interrupting cancels all in-flight calls and marks remaining step calls `interrupted`.
-- **Retries**: Retryable failures (HTTP 408, 409, 429, 500, 502, 503, 504, 520-524, 529, stream-level overload/rate-limit/server errors, transport errors, truncated streams) retry up to 8 times with exponential backoff from 2 s up to 30 s (honoring `Retry-After` up to 5 minutes; longer delays fail immediately). Request-construction bugs such as invalid headers never retry. Because parts persist and tools execute only after a step finishes cleanly, retries discard partial streamed UI output and replay the whole request. Each backoff emits `step.retrying` (`session.status` `retry`), shown as `retrying in Ns · attempt n of 8`; `/retry` ends the wait immediately.
+- **Retries**: Retryable failures (HTTP 408, 409, 429, 500, 502, 503, 504, 520-524, 529, stream-level overload/rate-limit/server errors, transport errors, truncated streams) retry up to 8 times with exponential backoff from 2 s up to 30 s (honoring `Retry-After` up to 5 minutes; longer delays fail immediately). Request-construction bugs such as invalid headers never retry. Because parts persist and tools execute only after a step finishes cleanly, retries discard partial streamed UI output and replay the whole request. Each backoff emits `step.retrying` (`session.status` `retry`), shown as `retrying in Ns · attempt n of 8`; `ctrl+r` (`session.retry`) ends the wait immediately.
 - **Output-limit continuation**: If a call ends with `finish: length` and no tool calls, the kernel injects up to 3 synthetic continuation messages before ending the turn with reason `length`. Truncated tool-call arguments never execute and return an output-limit error.
 - **Durable turn boundaries**: Even early startup failures (for example an unreadable session log) record `turn.started` followed by `turn.finished` (`failed`) and mark the prompt receipt `rejected` (`turnFailed`), settling all waiting tasks and parent `agent` calls. Restarts skip `rejected` and `consumed` prompts. If the store fails to commit turn completion, the kernel retries 6 times with exponential backoff starting at 50 ms before failing waiters cleanly so recovery relies strictly on the persisted log.
 - **Steering vs. queuing**: Prompts submitted during a running turn steer by default (`delivery: "steer"`), injecting as a user message at the next step boundary (or continuing a turn that was about to stop). Prompts with `delivery: "queue"` wait for the active turn to finish in FIFO order.
@@ -133,7 +135,7 @@ Top-level sessions expose an `agent` tool (`description`, `prompt`, optional `ru
 
 - **Custom agent types**: Markdown files with frontmatter (`name`, `description`, `tools`, `model`) in `agents/` across `.plasma` layers (plus built-in `harness-optimizer` and plugin agents) are user-invocable only via `@name` in a top-level prompt. Such prompts wait for an active turn instead of steering it, run a single foreground `agent` call with tool restrictions and appended prompt text, and hand the result back to the parent session.
 - **Foreground grace & background promotion**: Foreground `agent` calls wait up to 2 s; interrupting the parent within that window cancels the child. Longer runs detach automatically into background tasks (`Task <id> ("<title>") is still running in the background; you will be notified when it finishes.`) and continue independently until finished, cancelled (`x` in the tasks panel), or parent deletion. The returned answer uses the closing assistant text of the child's final turn (joined across output-limit continuations, omitting pre-tool narration).
-- **Task state & restart recovery**: Task transitions write full `task.updated` snapshots onto the parent log (`plasma_kernel::fold_tasks`). Pending child forms mark the task `waiting` and can be answered directly from the parent view. Reopening a session automatically resumes interrupted subagent tasks in the background; interrupted shell tasks settle as `cancelled`, and `task.restart` reruns a finished task in its child session. Display slugs derive from the description or agent `name` and gain a `resumed` badge on resume.
+- **Task state & restart recovery**: Task transitions write full `task.updated` snapshots onto the parent log (`crates/plasma-kernel/src/task.rs`). Pending child forms mark the task `waiting` and can be answered directly from the parent view. Reopening a session automatically resumes interrupted subagent tasks in the background; interrupted shell tasks settle as `cancelled`, and `task.restart` reruns a finished task in its child session. Display slugs derive from the description or agent `name` and gain a `resumed` badge on resume.
 - **Scalability**: Store read handles are pooled (8 idle, 16 max open) to prevent FD exhaustion during large swarms. Child turn completion wakes waiters via an indexed store registry rather than per-child broadcast receivers; on the ignored `swarm` benchmark across 100, 500, and 1,000 concurrent children, CPU per child stayed flat at 5-6 ms instead of growing linearly (7, 19, and 30 ms).
 - **Concurrency cap**: `[agents] max_concurrent` bounds total active child sessions across the process (unlimited by default). Overflow tasks wait FIFO in `pending` state without failing, and because child sessions cannot spawn children, a full cap never deadlocks.
 
