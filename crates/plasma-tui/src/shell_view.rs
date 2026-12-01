@@ -173,11 +173,7 @@ fn status_parts(
     theme: Theme,
 ) -> (&'static str, &'static str, TextRole) {
     match task.map(|t| t.status) {
-        Some(TaskStatus::Running) => (
-            theme.shell_activity(now),
-            "running",
-            TextRole::CommandPrompt,
-        ),
+        Some(TaskStatus::Running) => (theme.spinner(now), "running", TextRole::CommandPrompt),
         Some(TaskStatus::Waiting) => (theme.bullet(), "waiting", TextRole::Waiting),
         Some(TaskStatus::Completed) => (theme.check(), "done", TextRole::Done),
         Some(TaskStatus::Failed) => (theme.cross(), "failed", TextRole::Failed),

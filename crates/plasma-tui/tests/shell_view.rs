@@ -86,13 +86,8 @@ fn background_shell_rows_have_distinct_graphics_from_subagent_rows_across_all_ti
             let shell_text = row_text(shell_line);
             assert!(sub_text.contains(theme.spinner(5_000.0)), "{sub_text:?}");
             assert!(
-                shell_text.contains(theme.shell_activity(5_000.0)),
+                shell_text.contains(theme.spinner(5_000.0)),
                 "{shell_text:?}"
-            );
-            assert_ne!(
-                theme.spinner(5_000.0),
-                theme.shell_activity(5_000.0),
-                "shell activity glyph must differ from subagent spinner"
             );
             assert!(
                 shell_text.contains("$ cargo test --workspace"),

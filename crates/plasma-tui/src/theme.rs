@@ -757,18 +757,6 @@ impl Theme {
         }
     }
 
-    /// Animated activity meter for a running background shell command,
-    /// visually distinct from the pulsing dot [`Self::spinner`] used by subagents.
-    pub fn shell_activity(self, now: f64) -> &'static str {
-        const BLOCKS: [&str; 6] = ["▁", "▃", "▅", "▇", "▅", "▃"];
-        const ASCII: [&str; 4] = ["|", "/", "-", "\\"];
-        let frame = (now.max(0.0) / 140.0) as usize;
-        match self.glyph {
-            GlyphTier::Blocks => BLOCKS[frame % BLOCKS.len()],
-            GlyphTier::Ascii => ASCII[frame % ASCII.len()],
-        }
-    }
-
     /// The key that expands or collapses a section.
     pub fn enter(self) -> &'static str {
         match self.glyph {

@@ -634,7 +634,7 @@ fn row(
         })
         .flatten();
     let (mark, role) = match agent.status {
-        TaskStatus::Running if is_shell => (theme.shell_activity(now), TextRole::CommandPrompt),
+        TaskStatus::Running if is_shell => (theme.spinner(now), TextRole::CommandPrompt),
         TaskStatus::Running if retrying => (theme.spinner(now), TextRole::Waiting),
         TaskStatus::Running if stalled_ms.is_some() => (theme.bullet(), TextRole::Warning),
         TaskStatus::Running if agent.resumed => (theme.spinner(now), TextRole::ResumedRunning),
