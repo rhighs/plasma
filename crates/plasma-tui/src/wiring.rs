@@ -23,7 +23,7 @@ pub fn process_tag() -> String {
         .clone()
 }
 
-/// The server id this process sends for one outbox entry.
+/// The kernel prompt id this process sends for one outbox entry.
 pub fn prompt_id(client_id: &str) -> String {
     plasma_tui_core::prompt::prompt_id(&process_tag(), client_id)
 }
@@ -68,6 +68,74 @@ pub async fn initial_session(client: &Client, args: &LaunchArgs) -> Result<Optio
 /// failures are messages too: the reducer decides where the reason is shown.
 pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
     match effect {
+        effect @ (Effect::CreateSession { .. }
+        | Effect::FetchSessions { .. }
+        | Effect::FetchSession { .. }
+        | Effect::FetchActive { .. }
+        | Effect::FetchMessages { .. }
+        | Effect::AdmitPrompt { .. }
+        | Effect::RunCommand { .. }
+        | Effect::RunShell { .. }
+        | Effect::Interrupt { .. }
+        | Effect::UpdateSession { .. }
+        | Effect::Compact { .. }
+        | Effect::RetryNow { .. }
+        | Effect::FetchDiff { .. }
+        | Effect::MoveSession { .. }) => execute_session(client, location, effect).await,
+
+        effect @ (Effect::FetchModels
+        | Effect::FetchAgents
+        | Effect::FetchCommands
+        | Effect::FindFiles { .. }
+        | Effect::FetchLocation
+        | Effect::ChangeLocation { .. }
+        | Effect::FetchConfig
+        | Effect::FetchVcs
+        | Effect::FetchModelSelection
+        | Effect::SelectModel(_)
+        | Effect::FetchSkills
+        | Effect::FetchSkillSettings
+        | Effect::SetSkillSettings(_)
+        | Effect::SetCompactionAt(_)
+        | Effect::SetPermissionMode(_)) => execute_config(client, location, effect).await,
+
+        effect @ (Effect::FetchMcp
+        | Effect::FetchMcpConfig { .. }
+        | Effect::FetchMcpCandidates
+        | Effect::SaveMcp { .. }
+        | Effect::RemoveMcp { .. }
+        | Effect::LoginMcp { .. }
+        | Effect::LogoutMcp { .. }
+        | Effect::ImportMcp { .. }
+        | Effect::ToggleMcp { .. }
+        | Effect::FetchIntegrations
+        | Effect::ConnectKey { .. }
+        | Effect::ConnectCustom { .. }
+        | Effect::ConnectOAuth { .. }
+        | Effect::AwaitOAuth { .. }
+        | Effect::CompleteOAuth { .. }
+        | Effect::ConnectCommand { .. }) => execute_integrations(client, location, effect).await,
+
+        effect @ (Effect::FetchPermissions { .. }
+        | Effect::ReplyPermission { .. }
+        | Effect::FetchForms { .. }
+        | Effect::ReplyForm { .. }
+        | Effect::CancelForm { .. }
+        | Effect::FetchQuestions
+        | Effect::FetchTasks { .. }
+        | Effect::CancelTasks { .. }) => execute_requests(client, effect).await,
+
+        // The runtime performs these before effects reach this edge.
+        Effect::SetScreen { .. }
+        | Effect::Quit
+        | Effect::ClearScreen
+        | Effect::PersistSettings(_) => Msg::ActionCompleted,
+    }
+}
+
+/// Sessions, messages, prompts and turn control.
+async fn execute_session(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
+    match effect {
         Effect::CreateSession { text, agent, model } => {
             let request = SessionCreateRequest {
                 location: location.and_then(LocationQuery::get).map(|directory| {
@@ -99,52 +167,14 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .await
         {
             Ok(page) => Msg::SessionsLoaded(page.data),
-            Err(error) => Msg::CatalogFailed {
-                part: CatalogPart::Sessions,
-                error: error.to_string(),
-            },
-        },
-        Effect::FetchModels => match client.models(location).await {
-            Ok(models) => Msg::ModelsLoaded(models),
-            Err(error) => Msg::CatalogFailed {
-                part: CatalogPart::Models,
-                error: error.to_string(),
-            },
-        },
-        Effect::FetchAgents => match client.agents(location).await {
-            Ok(agents) => Msg::AgentsLoaded(agents),
-            Err(error) => Msg::CatalogFailed {
-                part: CatalogPart::Agents,
-                error: error.to_string(),
-            },
-        },
-        Effect::FetchCommands => match client.commands(location).await {
-            Ok(commands) => Msg::CommandsLoaded(commands),
-            Err(error) => Msg::CatalogFailed {
-                part: CatalogPart::Commands,
-                error: error.to_string(),
-            },
+            Err(error) => catalog_failed(CatalogPart::Sessions, error),
         },
         Effect::FetchSession { session_id } => client.session(&session_id).await.map_or_else(
             |error| failed(error.to_string()),
             |info| Msg::SessionLoaded(Box::new(info)),
         ),
-        // A best-effort state read: an older server without the route keeps
-        // the event-driven state and is not reported as a failed action.
-        // A failed lookup leaves the popup on agents; it is
-        // retried on the next keystroke, so it is not reported.
-        Effect::FindFiles { query } => client
-            .find_files(
-                &plasma_tui_core::fuzzy::candidates_query(&query),
-                FIND_LIMIT,
-                location,
-            )
-            .await
-            .map_or(Msg::ActionCompleted, |list| Msg::FilesFound {
-                query,
-                directory: list.location.directory,
-                entries: list.data,
-            }),
+        // Best-effort state read: a failure keeps event-driven state without
+        // reporting a failed action.
         Effect::FetchActive { generation } => {
             client
                 .active_sessions()
@@ -199,66 +229,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 }
             }
         }
-        Effect::FetchPermissions {
-            session_id,
-            generation,
-        } => match client.permissions(&session_id).await {
-            Ok(requests) => Msg::PermissionsLoaded {
-                session_id,
-                requests,
-                generation,
-            },
-            Err(_) => Msg::QueueReadFailed {
-                session_id,
-                generation,
-                forms: false,
-            },
-        },
-        Effect::FetchForms {
-            session_id,
-            generation,
-        } => match client.forms(&session_id).await {
-            Ok(forms) => Msg::FormsLoaded {
-                session_id,
-                forms,
-                generation,
-            },
-            Err(_) => Msg::QueueReadFailed {
-                session_id,
-                generation,
-                forms: true,
-            },
-        },
-        Effect::FetchTasks { session_id } => client.tasks(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |tasks| Msg::TasksLoaded { session_id, tasks },
-        ),
-        Effect::CancelTasks { task_ids } => {
-            let mut first = None;
-            for task_id in task_ids {
-                if let Err(error) = client.cancel_task(&task_id).await {
-                    first.get_or_insert(error.to_string());
-                }
-            }
-            first.map_or(Msg::ActionCompleted, failed)
-        }
-        Effect::FetchLocation => client
-            .location(location)
-            .await
-            .map_or_else(read_failed, |info| Msg::LocationLoaded(Box::new(info))),
-        Effect::FetchConfig => client
-            .config(location)
-            .await
-            .map_or_else(read_failed, Msg::ConfigLoaded),
-        // A location without a repository has no branch; that is not a failure
-        // worth a notice.
-        Effect::FetchVcs => Msg::VcsLoaded {
-            branch: client
-                .vcs(location)
-                .await
-                .ok()
-                .and_then(|info| info.branch.current),
-        },
         Effect::AdmitPrompt {
             intent,
             client_id,
@@ -320,52 +290,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .interrupt(&session_id)
             .await
             .map_or_else(|error| failed(error.to_string()), |_| Msg::ActionCompleted),
-        Effect::FetchModelSelection => client
-            .model_selection()
-            .await
-            .map_or(Msg::ActionCompleted, Msg::ModelSelectionLoaded),
-        Effect::SelectModel(update) => Msg::ModelSelectionSaved {
-            result: client
-                .select_model(&update)
-                .await
-                .map_err(|e| e.to_string()),
-            session_id: update.session_id,
-        },
-        Effect::ReplyPermission {
-            session_id,
-            request_id,
-            decision,
-        } => match client
-            .reply_permission(&session_id, &request_id, decision, None)
-            .await
-        {
-            Ok(()) => Msg::ActionCompleted,
-            Err(error) => failed_in(session_id, error.to_string()),
-        },
-        Effect::ReplyForm {
-            session_id,
-            form_id,
-            answer,
-        } => match client.reply_question(&form_id, answer).await {
-            Ok(()) => Msg::ActionCompleted,
-            Err(error) => failed_in(session_id, error.to_string()),
-        },
-        Effect::CancelForm {
-            session_id,
-            form_id,
-        } => match client.cancel_question(&form_id).await {
-            Ok(()) => Msg::ActionCompleted,
-            Err(error) => failed_in(session_id, error.to_string()),
-        },
-        Effect::FetchQuestions => match client.questions().await {
-            Ok(questions) => Msg::QuestionsLoaded(questions),
-            Err(_) => Msg::ActionCompleted,
-        },
-        // The runtime performs these before effects reach this edge.
-        Effect::SetScreen { .. }
-        | Effect::Quit
-        | Effect::ClearScreen
-        | Effect::PersistSettings(_) => Msg::ActionCompleted,
         Effect::UpdateSession {
             session_id,
             title,
@@ -389,13 +313,102 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .map_err(|error| error.to_string()),
             session_id,
         },
+        Effect::FetchDiff { session_id } => client.session_diff(&session_id).await.map_or_else(
+            |error| failed(error.to_string()),
+            |files| Msg::Notice {
+                text: plasma_tui_core::report::diff(&files),
+                error: false,
+            },
+        ),
+        Effect::MoveSession {
+            session_id,
+            directory,
+        } => match expand_dir(&directory, |k| std::env::var(k).ok()) {
+            Ok(directory) => client
+                .move_session(&session_id, &directory)
+                .await
+                .map_or_else(
+                    |error| failed(error.to_string()),
+                    |()| Msg::SessionPatched { session_id },
+                ),
+            Err(error) => failed(error),
+        },
+        _ => Msg::ActionCompleted,
+    }
+}
+
+/// Models, catalogues, workspace location and kernel settings.
+async fn execute_config(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
+    match effect {
+        Effect::FetchModels => client.models(location).await.map_or_else(
+            |error| catalog_failed(CatalogPart::Models, error),
+            Msg::ModelsLoaded,
+        ),
+        Effect::FetchAgents => client.agents(location).await.map_or_else(
+            |error| catalog_failed(CatalogPart::Agents, error),
+            Msg::AgentsLoaded,
+        ),
+        Effect::FetchCommands => client.commands(location).await.map_or_else(
+            |error| catalog_failed(CatalogPart::Commands, error),
+            Msg::CommandsLoaded,
+        ),
+        // A failed lookup leaves the popup on agents; it is retried on the
+        // next keystroke, so it is not reported.
+        Effect::FindFiles { query } => client
+            .find_files(
+                &plasma_tui_core::fuzzy::candidates_query(&query),
+                FIND_LIMIT,
+                location,
+            )
+            .await
+            .map_or(Msg::ActionCompleted, |list| Msg::FilesFound {
+                query,
+                directory: list.location.directory,
+                entries: list.data,
+            }),
+        Effect::FetchLocation => client
+            .location(location)
+            .await
+            .map_or_else(read_failed, |info| Msg::LocationLoaded(Box::new(info))),
+        Effect::ChangeLocation { directory } => {
+            match expand_dir(&directory, |k| std::env::var(k).ok()) {
+                Ok(directory) => client
+                    .location(Some(&LocationQuery::directory(directory)))
+                    .await
+                    .map_or_else(
+                        |error| failed(error.to_string()),
+                        |info| Msg::LocationLoaded(Box::new(info)),
+                    ),
+                Err(error) => failed(error),
+            }
+        }
+        Effect::FetchConfig => client
+            .config(location)
+            .await
+            .map_or_else(read_failed, Msg::ConfigLoaded),
+        // A location without a repository has no branch; that is not a failure
+        // worth a notice.
+        Effect::FetchVcs => Msg::VcsLoaded {
+            branch: client
+                .vcs(location)
+                .await
+                .ok()
+                .and_then(|info| info.branch.current),
+        },
+        Effect::FetchModelSelection => client
+            .model_selection()
+            .await
+            .map_or(Msg::ActionCompleted, Msg::ModelSelectionLoaded),
+        Effect::SelectModel(update) => Msg::ModelSelectionSaved {
+            result: client
+                .select_model(&update)
+                .await
+                .map_err(|e| e.to_string()),
+            session_id: update.session_id,
+        },
         Effect::FetchSkills => client.skills(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Skills, error),
             Msg::SkillsLoaded,
-        ),
-        Effect::FetchMcp => client.mcp_servers(location).await.map_or_else(
-            |error| catalog_failed(CatalogPart::Mcp, error),
-            Msg::McpLoaded,
         ),
         Effect::FetchSkillSettings => {
             client
@@ -421,9 +434,20 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .set_permission_mode(mode)
             .await
             .map_or_else(|error| failed(error.to_string()), Msg::PermissionModeSaved),
-        Effect::FetchIntegrations => client.integrations(location).await.map_or_else(
-            |error| catalog_failed(CatalogPart::Integrations, error),
-            Msg::IntegrationsLoaded,
+        _ => Msg::ActionCompleted,
+    }
+}
+
+/// MCP servers and provider integrations.
+async fn execute_integrations(
+    client: &Client,
+    location: Option<&LocationQuery>,
+    effect: Effect,
+) -> Msg {
+    match effect {
+        Effect::FetchMcp => client.mcp_servers(location).await.map_or_else(
+            |error| catalog_failed(CatalogPart::Mcp, error),
+            Msg::McpLoaded,
         ),
         Effect::FetchMcpConfig { name } => client.mcp_config(&name, location).await.map_or_else(
             |error| Msg::ManageFailed {
@@ -498,6 +522,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .mcp_connect(location, &name, connect)
             .await
             .map_or_else(|error| failed(error.to_string()), |()| Msg::McpChanged),
+        Effect::FetchIntegrations => client.integrations(location).await.map_or_else(
+            |error| catalog_failed(CatalogPart::Integrations, error),
+            Msg::IntegrationsLoaded,
+        ),
         Effect::ConnectKey { integration, key } => client
             .connect_key(location, &integration, &key)
             .await
@@ -532,29 +560,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                     message: error.to_string(),
                 },
                 |attempt| {
-                    let browser = std::env::var("BROWSER").ok();
-                    let opener = browser.clone().unwrap_or_else(|| {
-                        if cfg!(target_os = "macos") {
-                            "open"
-                        } else if cfg!(target_os = "android") {
-                            "termux-open-url"
-                        } else if cfg!(windows) {
-                            "rundll32"
-                        } else {
-                            "xdg-open"
-                        }
-                        .to_owned()
-                    });
-                    let mut opener = tokio::process::Command::new(opener);
-                    if browser.is_none() && cfg!(windows) {
-                        opener.arg("url.dll,FileProtocolHandler");
-                    }
-                    let _ = opener
-                        .arg(&attempt.url)
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn();
+                    open_browser(&attempt.url);
                     Msg::OAuthStarted {
                         integration,
                         attempt,
@@ -598,39 +604,114 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             }
             Err(error) => failed(error.to_string()),
         },
-        Effect::FetchDiff { session_id } => client.session_diff(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |files| Msg::Notice {
-                text: plasma_tui_core::report::diff(&files),
-                error: false,
-            },
-        ),
-        Effect::MoveSession {
-            session_id,
-            directory,
-        } => match expand_dir(&directory, |k| std::env::var(k).ok()) {
-            Ok(directory) => client
-                .move_session(&session_id, &directory)
-                .await
-                .map_or_else(
-                    |error| failed(error.to_string()),
-                    |()| Msg::SessionPatched { session_id },
-                ),
-            Err(error) => failed(error),
-        },
-        Effect::ChangeLocation { directory } => {
-            match expand_dir(&directory, |k| std::env::var(k).ok()) {
-                Ok(directory) => client
-                    .location(Some(&LocationQuery::directory(directory)))
-                    .await
-                    .map_or_else(
-                        |error| failed(error.to_string()),
-                        |info| Msg::LocationLoaded(Box::new(info)),
-                    ),
-                Err(error) => failed(error),
-            }
-        }
+        _ => Msg::ActionCompleted,
     }
+}
+
+/// Permissions, forms, questions and background tasks.
+async fn execute_requests(client: &Client, effect: Effect) -> Msg {
+    match effect {
+        Effect::FetchPermissions {
+            session_id,
+            generation,
+        } => match client.permissions(&session_id).await {
+            Ok(requests) => Msg::PermissionsLoaded {
+                session_id,
+                requests,
+                generation,
+            },
+            Err(_) => Msg::QueueReadFailed {
+                session_id,
+                generation,
+                forms: false,
+            },
+        },
+        Effect::ReplyPermission {
+            session_id,
+            request_id,
+            decision,
+        } => match client
+            .reply_permission(&session_id, &request_id, decision, None)
+            .await
+        {
+            Ok(()) => Msg::ActionCompleted,
+            Err(error) => failed_in(session_id, error.to_string()),
+        },
+        Effect::FetchForms {
+            session_id,
+            generation,
+        } => match client.forms(&session_id).await {
+            Ok(forms) => Msg::FormsLoaded {
+                session_id,
+                forms,
+                generation,
+            },
+            Err(_) => Msg::QueueReadFailed {
+                session_id,
+                generation,
+                forms: true,
+            },
+        },
+        Effect::ReplyForm {
+            session_id,
+            form_id,
+            answer,
+        } => match client.reply_question(&form_id, answer).await {
+            Ok(()) => Msg::ActionCompleted,
+            Err(error) => failed_in(session_id, error.to_string()),
+        },
+        Effect::CancelForm {
+            session_id,
+            form_id,
+        } => match client.cancel_question(&form_id).await {
+            Ok(()) => Msg::ActionCompleted,
+            Err(error) => failed_in(session_id, error.to_string()),
+        },
+        Effect::FetchQuestions => match client.questions().await {
+            Ok(questions) => Msg::QuestionsLoaded(questions),
+            Err(_) => Msg::ActionCompleted,
+        },
+        Effect::FetchTasks { session_id } => client.tasks(&session_id).await.map_or_else(
+            |error| failed(error.to_string()),
+            |tasks| Msg::TasksLoaded { session_id, tasks },
+        ),
+        Effect::CancelTasks { task_ids } => {
+            let mut first = None;
+            for task_id in task_ids {
+                if let Err(error) = client.cancel_task(&task_id).await {
+                    first.get_or_insert(error.to_string());
+                }
+            }
+            first.map_or(Msg::ActionCompleted, failed)
+        }
+        _ => Msg::ActionCompleted,
+    }
+}
+
+fn open_browser(url: &str) {
+    let browser = std::env::var("BROWSER").ok();
+    let opener = browser.clone().unwrap_or_else(|| {
+        if cfg!(target_os = "macos") {
+            "open"
+        } else if cfg!(target_os = "android") {
+            "termux-open-url"
+        } else if cfg!(windows) {
+            "rundll32"
+        } else {
+            "xdg-open"
+        }
+        .to_owned()
+    });
+    let mut opener = tokio::process::Command::new(opener);
+    if browser.is_none() && cfg!(windows) {
+        opener.arg("url.dll,FileProtocolHandler");
+    }
+    let _ = opener
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 /// How often a connect attempt is polled, and for how long.
@@ -670,18 +751,10 @@ fn attempt_outcome(integration: String, status: plasma_protocol::Result<AttemptS
     }
 }
 
-/// Take back one prompt: a queued one is cancelled; a delivered one waits for
-/// the session to go idle, interrupting a running turn, then stages a revert.
-/// The `@` candidates one search returns. The server narrows the set to the
-/// paths every token of the query matches; the client's scorer ranks them.
+/// The `@` candidates one search returns. The kernel narrows the set to the
+/// paths every token of the query matches; the TUI's scorer ranks them.
 const FIND_LIMIT: u32 = 1_000;
 
-/// Whether an effect changes server state and must run in emission order.
-///
-/// Reads run concurrently; their responses are reconciled by the reducer.
-/// An interrupt is not ordered: it must never wait behind a slow admission.
-/// A shell command is not ordered either: the server answers only when the
-/// command exits, and replies and prompts must not wait behind it.
 /// Reads that answer with the latest state, so a repeat while one is in
 /// flight only needs one more read after it.
 pub fn coalesce_key(effect: &Effect) -> Option<String> {
@@ -699,6 +772,12 @@ fn model_refreshes_share_one_in_flight_slot() {
     assert!(!is_ordered(&Effect::FetchModels));
 }
 
+/// Whether an effect changes kernel state and must run in emission order.
+///
+/// Reads run concurrently; their responses are reconciled by the reducer.
+/// An interrupt is not ordered: it must never wait behind a slow admission.
+/// A shell command is not ordered either: the kernel answers only when the
+/// command exits, and replies and prompts must not wait behind it.
 pub fn is_ordered(effect: &Effect) -> bool {
     !matches!(
         effect,

@@ -616,3 +616,75 @@ fn resume_line_sanitises_control_bidi_and_newline_bytes() {
     assert!(colored.contains("ses_1 rm -rf /tmp"), "{colored:?}");
     assert!(!colored.contains('\u{202e}') && !colored.contains('\n') && !colored.contains('\t'));
 }
+
+#[tokio::test]
+async fn grouped_execute_subsystems_dispatch_sessions_config_integrations_and_requests() -> Test {
+    let (client, recording) = backend(vec![
+        // Sessions subsystem: FetchSessions
+        json!({ "data": [], "cursor": {} }),
+        // Config subsystem: FetchModels, SetCompactionAt
+        json!({ "data": [] }),
+        json!({ "at": 75 }),
+        // Integrations subsystem: FetchMcp, FetchIntegrations
+        json!({ "data": [] }),
+        json!({ "data": [] }),
+        // Requests subsystem: FetchQuestions, FetchTasks
+        json!({ "data": [] }),
+        json!({ "data": [] }),
+    ]);
+
+    assert!(matches!(
+        execute(&client, None, Effect::FetchSessions { limit: 10 }).await,
+        Msg::SessionsLoaded(sessions) if sessions.is_empty()
+    ));
+    assert!(matches!(
+        execute(&client, None, Effect::FetchModels).await,
+        Msg::ModelsLoaded(models) if models.is_empty()
+    ));
+    assert!(matches!(
+        execute(&client, None, Effect::SetCompactionAt(75)).await,
+        Msg::CompactionAtSaved(75)
+    ));
+    assert!(matches!(
+        execute(&client, None, Effect::FetchMcp).await,
+        Msg::McpLoaded(servers) if servers.is_empty()
+    ));
+    assert!(matches!(
+        execute(&client, None, Effect::FetchIntegrations).await,
+        Msg::IntegrationsLoaded(items) if items.is_empty()
+    ));
+    assert!(matches!(
+        execute(&client, None, Effect::FetchQuestions).await,
+        Msg::QuestionsLoaded(questions) if questions.is_empty()
+    ));
+    assert!(matches!(
+        execute(
+            &client,
+            None,
+            Effect::FetchTasks {
+                session_id: "ses_1".into(),
+            }
+        )
+        .await,
+        Msg::TasksLoaded { session_id, tasks } if session_id == "ses_1" && tasks.is_empty()
+    ));
+
+    let ops: Vec<&str> = recording
+        .finish()
+        .into_iter()
+        .map(|call| call.operation)
+        .collect();
+    assert_eq!(
+        ops,
+        [
+            "session.list",
+            "model.list",
+            "compaction.settings.set",
+            "mcp.list",
+            "integration.list",
+            "question.list",
+            "task.list",
+        ]
+    );
+    Ok(())
+}

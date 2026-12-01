@@ -644,22 +644,6 @@ impl Theme {
         self.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
     }
 
-    pub fn partition_border(self) -> ratatui::symbols::border::Set<'static> {
-        match self.glyph {
-            GlyphTier::Blocks => ratatui::symbols::border::ROUNDED,
-            GlyphTier::Ascii => ratatui::symbols::border::Set {
-                top_left: "+",
-                top_right: "+",
-                bottom_left: "+",
-                bottom_right: "+",
-                vertical_left: "|",
-                vertical_right: "|",
-                horizontal_top: "-",
-                horizontal_bottom: "-",
-            },
-        }
-    }
-
     /// Reasoning is plain dim text and never carries a glyph.
     pub fn reasoning_style(self) -> Style {
         self.style(TextRole::Dim)

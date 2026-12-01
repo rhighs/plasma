@@ -243,15 +243,13 @@ fn probe_keyboard_with(explicit: bool) -> bool {
     ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
 }
 
-/// Move the controlling terminal onto stdin when the CLI handed us a pipe.
+/// Move the controlling terminal onto stdin when stdin is not a terminal.
 ///
-/// The CLI writes one JSON handshake to stdin and closes it, so crossterm would
-/// otherwise try to read keys from a pipe at EOF. Reading the handshake is the
-/// only thing that uses the pipe; afterwards the operator's terminal is stdin.
-///
-/// stdout is duplicated first because it is the real pty the CLI inherited.
-/// Reopening `/dev/tty` here would point the event source at the special device
-/// node, which kqueue cannot monitor on macOS.
+/// When stdin is a pipe or redirected file, crossterm would otherwise try to
+/// read keys from it and hit EOF. Duplicating stdout (or stderr) onto stdin
+/// attaches the real pty this process inherited. Reopening `/dev/tty` here
+/// would point the event source at the special device node, which kqueue
+/// cannot monitor on macOS.
 ///
 /// Windows needs no move: crossterm reads keys from the console input buffer
 /// (`CONIN$`), not from the stdin handle, so a console on stdout is enough.

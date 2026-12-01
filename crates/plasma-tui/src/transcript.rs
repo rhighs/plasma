@@ -587,24 +587,6 @@ impl Renderer {
         None
     }
 
-    /// Open a tool run and its calls, so a search hit inside them is on screen.
-    /// Every other item keeps its fold.
-    pub fn reveal(&mut self, items: &[Item<'_>], id: &BlockId) {
-        let Some(Item::Block(block) | Item::Spawner(block, _)) =
-            items.iter().find(|item| item.id() == id)
-        else {
-            return;
-        };
-        let BlockKind::ToolRun(run) = &block.kind else {
-            return;
-        };
-        self.open_items.insert(id.clone());
-        self.open_calls
-            .extend(run.calls.iter().map(|call| call.id.clone()));
-        self.folds = self.folds.wrapping_add(1);
-        self.offsets.clear();
-    }
-
     /// The joined rows in `range`, from renderings [`Self::measure`] made.
     pub fn rows(&self, items: &[Item<'_>], range: Range<usize>) -> Vec<Line<'static>> {
         let mut out = Vec::with_capacity(range.len());
