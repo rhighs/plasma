@@ -25,12 +25,20 @@ pub enum Fail {
     Auth(String),
 }
 
+pub(crate) fn fmt_timeout(f: &mut fmt::Formatter<'_>, d: Duration) -> fmt::Result {
+    if d >= Duration::from_secs(1) && d.subsec_millis() == 0 {
+        write!(f, "timed out after {}s", d.as_secs())
+    } else {
+        write!(f, "timed out after {}ms", d.as_millis())
+    }
+}
+
 impl fmt::Display for Fail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Rpc { code, message, .. } => write!(f, "{message} (code {code})"),
             Self::Status { status, text, .. } => write!(f, "HTTP {status}: {text}"),
-            Self::Timeout(d) => write!(f, "timed out after {}s", d.as_secs()),
+            Self::Timeout(d) => fmt_timeout(f, *d),
             Self::Cancelled => f.write_str("cancelled"),
             Self::Closed(why) => write!(f, "server closed: {why}"),
             Self::Proto(why) => write!(f, "protocol error: {why}"),

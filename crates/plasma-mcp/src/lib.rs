@@ -137,10 +137,10 @@ impl Link {
         }
     }
 
-    async fn notify(&self, method: &str, params: &Value) {
+    async fn notify(&self, method: &str, params: &Value, limit: Duration) {
         match &self.wire {
             Wire::Stdio(l) => l.notify(method, params).await,
-            Wire::Http(l) => l.notify(method, params).await,
+            Wire::Http(l) => l.notify(method, params, limit).await,
         }
     }
 
@@ -148,6 +148,20 @@ impl Link {
         match &self.wire {
             Wire::Stdio(l) => l.closed().await,
             Wire::Http(l) => l.closed().await,
+        }
+    }
+
+    async fn close(&self) {
+        match &self.wire {
+            Wire::Stdio(l) => l.close().await,
+            Wire::Http(l) => l.close().await,
+        }
+    }
+
+    async fn close_dead(&self) {
+        match &self.wire {
+            Wire::Stdio(l) => l.close().await,
+            Wire::Http(l) => l.stop_reader().await,
         }
     }
 }
@@ -216,7 +230,7 @@ impl fmt::Display for CallError {
         match self {
             Self::Unknown(n) => write!(f, "unknown tool: {n}"),
             Self::Failed(m) => f.write_str(m),
-            Self::Timeout(d) => write!(f, "timed out after {}s", d.as_secs()),
+            Self::Timeout(d) => rpc::fmt_timeout(f, *d),
             Self::Cancelled => f.write_str("cancelled"),
         }
     }
@@ -561,11 +575,14 @@ impl Servers {
         args: Value,
         cancel: &CancellationToken,
     ) -> Result<(String, Value), CallError> {
+        if cancel.is_cancelled() {
+            return Err(CallError::Cancelled);
+        }
         let (mut e, mut tool) = self
             .find(name)
             .ok_or_else(|| CallError::Unknown(name.to_owned()))?;
         let mut retried = false;
-        let res = loop {
+        let (link, res) = loop {
             let link = e
                 .link
                 .lock()
@@ -591,7 +608,7 @@ impl Servers {
                     continue;
                 }
             }
-            break res;
+            break (link, res);
         };
         let res = match res {
             Ok(v) => v,
@@ -608,6 +625,17 @@ impl Servers {
                     "{} needs a login; run `plasma mcp login {}`",
                     e.cfg.name, e.cfg.name
                 )));
+            }
+            Err(Fail::Closed(why)) => {
+                let msg = format!("server closed: {why}");
+                if let Some(task) = fail_if_current(&e, &link, &self.changed, msg.clone()) {
+                    if let Some(t) = task {
+                        t.abort();
+                        let _ = t.await;
+                    }
+                    link.close_dead().await;
+                }
+                return Err(CallError::Failed(msg));
             }
             Err(other) => return Err(CallError::Failed(other.to_string())),
         };
@@ -678,30 +706,31 @@ impl Servers {
         self.connect(name)
     }
 
-    /// Ends HTTP sessions, all at once and within [`CLOSE_WAIT`] in all, so
-    /// servers that do not answer never stretch a shutdown. Stdio children
-    /// die when the servers drop.
+    /// Ends every server connection, all at once and within [`CLOSE_WAIT`] in
+    /// all: aborts background tasks and pending logins, closes HTTP sessions,
+    /// and kills and reaps stdio child processes.
     pub async fn shutdown(&self) {
-        let closes: Vec<_> = self
+        let stops: Vec<_> = self
             .all()
             .into_iter()
-            .filter_map(|e| {
-                let link = e
-                    .link
+            .map(|e| async move {
+                stop_login(&e);
+                stop_connection(&e).await;
+                e.protocol
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .clone()?;
-                Some(async move {
-                    if let Wire::Http(h) = &link.wire {
-                        h.close().await;
-                    }
-                })
+                    .clear();
+                let mut state = e.state();
+                if matches!(*state, State::Connecting | State::Ready(_)) {
+                    *state = State::Off;
+                }
             })
             .collect();
-        if closes.is_empty() {
+        if stops.is_empty() {
             return;
         }
-        let _ = tokio::time::timeout(CLOSE_WAIT, futures_util::future::join_all(closes)).await;
+        let _ = tokio::time::timeout(CLOSE_WAIT, futures_util::future::join_all(stops)).await;
+        self.changed.notify_waiters();
     }
 }
 
@@ -759,18 +788,42 @@ async fn stop_connection(e: &Entry) {
         let _ = t.await;
     }
     let link = e.link.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(l) = link
-        && let Wire::Http(h) = &l.wire
-    {
-        h.close().await;
+    if let Some(l) = link {
+        l.close().await;
     }
 }
 
-fn clear_link(e: &Entry, link: &Arc<Link>) {
+fn clear_link(e: &Entry, link: &Arc<Link>) -> bool {
     let mut slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
     if slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link)) {
         *slot = None;
+        true
+    } else {
+        false
     }
+}
+
+/// Atomically clears `e.link`, transitions `e` to `State::Failed(why)`, and
+/// takes `e.task` if `link` is still the active connection. Lock order matches
+/// `stop_connection` (`task` -> `link` -> `state`).
+fn fail_if_current(
+    e: &Entry,
+    link: &Arc<Link>,
+    changed: &Notify,
+    why: String,
+) -> Option<Option<JoinHandle<()>>> {
+    let mut task_slot = e.task.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut link_slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
+    if !link_slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link)) {
+        return None;
+    }
+    *link_slot = None;
+    *e.state() = State::Failed(why);
+    let task = task_slot.take();
+    drop(link_slot);
+    drop(task_slot);
+    changed.notify_waiters();
+    Some(task)
 }
 
 fn stop_login(e: &Entry) {
@@ -831,26 +884,39 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
         Err(f) => return fail(&e, &changed, f.to_string()),
     };
     *e.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&link));
-    let era = match negotiate(&link, e.cfg.timeout.min(PROBE_MAX)).await {
+    let connect_limit = e.cfg.timeout.min(CONNECT_TIMEOUT);
+    let era = match negotiate(&link, connect_limit).await {
         Ok(era) => era,
         Err(f) => {
-            clear_link(&e, &link);
-            return denied(&e, &changed, f);
+            let current = clear_link(&e, &link);
+            link.close_dead().await;
+            if current {
+                denied(&e, &changed, f);
+            }
+            return;
         }
     };
     *e.protocol.lock().unwrap_or_else(PoisonError::into_inner) = era.version().to_owned();
     let raw = match list(&link, e.cfg.timeout).await {
         Ok(raw) => raw,
         Err(f) => {
-            clear_link(&e, &link);
-            return denied(&e, &changed, f);
+            let current = clear_link(&e, &link);
+            link.close_dead().await;
+            if current {
+                denied(&e, &changed, f);
+            }
+            return;
         }
     };
     let tools = match tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors()) {
         Ok(t) => t,
         Err(why) => {
-            clear_link(&e, &link);
-            return fail(&e, &changed, why);
+            let current = clear_link(&e, &link);
+            link.close_dead().await;
+            if current {
+                fail(&e, &changed, why);
+            }
+            return;
         }
     };
     *e.state() = State::Ready(tools);
@@ -859,29 +925,38 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
     let sub = async {
         if listen {
             subscribe(&link, &tx).await;
-        } else {
-            std::future::pending::<()>().await;
         }
+        std::future::pending::<()>().await;
     };
     tokio::pin!(sub);
     loop {
         tokio::select! {
             Some(()) = rx.recv() => {
                 while rx.try_recv().is_ok() {}
-                let _ = relist(&e, &link, &changed).await;
+                if let Err(Fail::Closed(why)) = relist(&e, &link, &changed).await {
+                    let msg = format!("server closed: {why}");
+                    if fail_if_current(&e, &link, &changed, msg).is_some() {
+                        link.close_dead().await;
+                    }
+                    return;
+                }
             }
             why = link.closed() => {
-                clear_link(&e, &link);
-                return fail(&e, &changed, format!("server closed: {why}"));
+                let msg = format!("server closed: {why}");
+                if fail_if_current(&e, &link, &changed, msg).is_some() {
+                    link.close_dead().await;
+                }
+                return;
             }
             () = &mut sub => {}
         }
     }
 }
 
-async fn relist(e: &Entry, link: &Link, changed: &Notify) -> Result<(), String> {
-    let raw = list(link, e.cfg.timeout).await.map_err(|f| f.to_string())?;
-    let t = tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors())?;
+async fn relist(e: &Entry, link: &Link, changed: &Notify) -> Result<(), Fail> {
+    let raw = list(link, e.cfg.timeout).await?;
+    let t = tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors())
+        .map_err(Fail::Proto)?;
     *e.state() = State::Ready(t);
     changed.notify_waiters();
     Ok(())
@@ -918,7 +993,9 @@ fn pick_legacy(supported: &[String]) -> Result<(), Fail> {
 /// server. Any other answer, or silence, is a legacy server, which gets the
 /// `initialize` handshake on the same connection; only a failed connection or
 /// refused credentials end it here.
-async fn negotiate(link: &Link, probe: Duration) -> Result<Era, Fail> {
+async fn negotiate(link: &Link, limit: Duration) -> Result<Era, Fail> {
+    let deadline = tokio::time::Instant::now() + limit;
+    let probe = (limit / 2).min(PROBE_MAX).max(Duration::from_millis(1));
     link.set_modern(true);
     let found = link
         .call(
@@ -957,12 +1034,21 @@ async fn negotiate(link: &Link, probe: Duration) -> Result<Era, Fail> {
         },
     }
     link.set_modern(false);
-    handshake(link).await.map(Era::Legacy)
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(Fail::Timeout(limit));
+    }
+    handshake(link, remaining, limit).await.map(Era::Legacy)
 }
 
 /// The `initialize` handshake of 2025-11-25 and earlier; the negotiated
 /// revision.
-async fn handshake(link: &Link) -> Result<String, Fail> {
+async fn handshake(
+    link: &Link,
+    remaining: Duration,
+    total_limit: Duration,
+) -> Result<String, Fail> {
+    let deadline = tokio::time::Instant::now() + remaining;
     let init = link
         .call(
             "initialize",
@@ -972,10 +1058,11 @@ async fn handshake(link: &Link) -> Result<String, Fail> {
                 "clientInfo": { "name": "plasma", "version": env!("CARGO_PKG_VERSION") },
             }),
             &CancellationToken::new(),
-            CONNECT_TIMEOUT,
+            remaining,
         )
         .await
         .map_err(|f| match f {
+            Fail::Timeout(_) => Fail::Timeout(total_limit),
             Fail::Rpc {
                 code,
                 message,
@@ -1000,7 +1087,11 @@ async fn handshake(link: &Link) -> Result<String, Fail> {
     if let Wire::Http(h) = &link.wire {
         h.set_version(v);
     }
-    link.notify("notifications/initialized", &json!({})).await;
+    let notify_limit = deadline
+        .saturating_duration_since(tokio::time::Instant::now())
+        .max(Duration::from_millis(1));
+    link.notify("notifications/initialized", &json!({}), notify_limit)
+        .await;
     if let Wire::Http(h) = &link.wire {
         h.listen();
     }
@@ -1019,7 +1110,7 @@ async fn subscribe(link: &Link, changed: &mpsc::UnboundedSender<()>) {
         }
         again = true;
         let started = tokio::time::Instant::now();
-        let _ = link
+        let res = link
             .call(
                 "subscriptions/listen",
                 json!({ "notifications": { "toolsListChanged": true } }),
@@ -1027,6 +1118,9 @@ async fn subscribe(link: &Link, changed: &mpsc::UnboundedSender<()>) {
                 FOREVER,
             )
             .await;
+        if matches!(res, Err(Fail::Closed(_) | Fail::Auth(_) | Fail::Cancelled)) {
+            return;
+        }
         wait = if started.elapsed() > Duration::from_secs(30) {
             Duration::from_secs(1)
         } else {

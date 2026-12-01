@@ -68,7 +68,7 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
 }
 
 /// A server child process in its own process group (on Windows, killed with
-/// `taskkill /T`). Dropping the link kills the whole tree, so nothing outlives the kernel.
+/// `taskkill /T`). Dropping or closing the link kills the whole tree, so nothing outlives the kernel.
 pub(crate) struct Link {
     out: mpsc::UnboundedSender<String>,
     pending: Pending,
@@ -76,8 +76,29 @@ pub(crate) struct Link {
     dead: Arc<AtomicBool>,
     gone: Arc<Notify>,
     why: Arc<Mutex<String>>,
-    pid: Option<u32>,
-    _child: Child,
+    child: Mutex<Option<Child>>,
+}
+
+fn kill_tree(pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        use rustix::process::{Signal, kill_process_group};
+        let _ = kill_process_group(pid, Signal::KILL);
+    }
+    #[cfg(windows)]
+    if let Some(pid) = pid {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 impl Link {
@@ -109,7 +130,6 @@ impl Link {
         let mut child = cmd
             .spawn()
             .map_err(|e| Fail::Closed(format!("cannot start {command}: {e}")))?;
-        let pid = child.id();
         let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let (Some(mut stdin), Some(stdout), Some(mut stderr)) = pipes else {
             return Err(Fail::Closed("the child has no stdio pipes".into()));
@@ -219,8 +239,7 @@ impl Link {
             dead,
             gone,
             why,
-            pid,
-            _child: child,
+            child: Mutex::new(Some(child)),
         })
     }
 
@@ -244,6 +263,9 @@ impl Link {
         cancel: &CancellationToken,
         limit: Duration,
     ) -> Result<Value, Fail> {
+        if cancel.is_cancelled() {
+            return Err(Fail::Cancelled);
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         {
@@ -302,29 +324,29 @@ impl Link {
             n.await;
         }
     }
+    pub(crate) async fn close(&self) {
+        let child = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(mut child) = child {
+            kill_tree(child.id());
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        }
+    }
 }
 
 impl Drop for Link {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pid) = self
-            .pid
-            .and_then(|p| i32::try_from(p).ok())
-            .and_then(rustix::process::Pid::from_raw)
+        if let Some(child) = self
+            .child
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
         {
-            use rustix::process::{Signal, kill_process_group};
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
-        #[cfg(windows)]
-        if let Some(pid) = self.pid {
-            use std::os::windows::process::CommandExt;
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            kill_tree(child.id());
         }
     }
 }
@@ -396,8 +418,7 @@ mod tests {
             dead: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(Notify::new()),
             why: Arc::new(Mutex::new(String::new())),
-            pid: None,
-            _child: child,
+            child: Mutex::new(Some(child)),
         };
         let err = link
             .call(

@@ -230,6 +230,12 @@ async fn start_one(name: &str) -> Result<plasma_mcp::Servers, String> {
 
 async fn check(name: &str) -> Result<u8, String> {
     let servers = start_one(name).await?;
+    let code = check_started(&servers);
+    servers.shutdown().await;
+    Ok(code)
+}
+
+fn check_started(servers: &plasma_mcp::Servers) -> u8 {
     let p = Paint::stdout();
     let mut code = 1;
     for s in servers.status() {
@@ -241,23 +247,29 @@ async fn check(name: &str) -> Result<u8, String> {
             );
             continue;
         }
-        match s.error {
-            Some(e) => println!("{} {}", p.bold(&s.name), p.red(&format!("failed: {e}"))),
-            None => {
-                code = 0;
-                let shown: Vec<&str> = s.tool_names.iter().take(3).map(String::as_str).collect();
-                println!(
-                    "{} {} {} tools ({})",
-                    p.bold(&s.name),
-                    p.green("ok"),
-                    s.tools,
-                    shown.join(", ")
-                );
-            }
+        if s.state == "ready" {
+            code = 0;
+            let shown: Vec<&str> = s.tool_names.iter().take(3).map(String::as_str).collect();
+            println!(
+                "{} {} {} tools ({})",
+                p.bold(&s.name),
+                p.green("ok"),
+                s.tools,
+                shown.join(", ")
+            );
+            continue;
         }
+        let reason = s.error.as_deref().unwrap_or(match s.state {
+            "connecting" => "did not settle within 30 seconds",
+            other => other,
+        });
+        println!(
+            "{} {}",
+            p.bold(&s.name),
+            p.red(&format!("failed: {reason}"))
+        );
     }
-    servers.shutdown().await;
-    Ok(code)
+    code
 }
 
 const WAIT: u32 = 300;
@@ -271,18 +283,21 @@ fn one(args: &[String]) -> Result<&str, String> {
 
 async fn login(args: &[String]) -> Result<u8, String> {
     let name = one(args)?;
-    let p = Paint::stdout();
     let servers = start_one(name).await?;
-    let url = match servers.login(name).await {
-        Ok(url) => url,
-        Err(e) => {
-            servers.shutdown().await;
-            return Err(e);
-        }
-    };
+    login_with(servers, name).await
+}
+
+async fn login_with(servers: plasma_mcp::Servers, name: &str) -> Result<u8, String> {
+    let out = run_login(&servers, name).await;
+    servers.shutdown().await;
+    out
+}
+
+async fn run_login(servers: &plasma_mcp::Servers, name: &str) -> Result<u8, String> {
+    let p = Paint::stdout();
+    let url = servers.login(name).await?;
     plasma_kernel::open_url(&url);
     println!("opening your browser to log in to {name}; if it does not open, visit:\n{url}");
-    let mut out = Err("timed out waiting for the browser".to_owned());
     for _ in 0..WAIT {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let Some(s) = servers.status().into_iter().find(|s| s.name == name) else {
@@ -291,22 +306,18 @@ async fn login(args: &[String]) -> Result<u8, String> {
         match (s.state, s.error) {
             ("ready", _) => {
                 println!("{}", p.green(&format!("logged in; {name} works")));
-                out = Ok(0);
-                break;
+                return Ok(0);
             }
             ("needs_auth", Some(e)) => {
-                out = Err(format!("login failed: {e}"));
-                break;
+                return Err(format!("login failed: {e}"));
             }
             ("failed", Some(e)) => {
-                out = Err(format!("login worked but {name} failed: {e}"));
-                break;
+                return Err(format!("login worked but {name} failed: {e}"));
             }
             _ => {}
         }
     }
-    servers.shutdown().await;
-    out
+    Err("timed out waiting for the browser".to_owned())
 }
 
 async fn logout(args: &[String]) -> Result<u8, String> {
@@ -427,6 +438,72 @@ mod tests {
         let one = select_trusted_one(&all, "ok")?;
         assert!(one.trusted);
         assert_eq!(one.cfg.enabled, None);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn login_with_shuts_down_and_reaps_stdio_subprocess_on_failure()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir()?;
+        let pidfile = dir.path().join("stdio.pid");
+        let cfg = plasma_mcp::ServerCfg {
+            name: "dummy".into(),
+            transport: plasma_mcp::Transport::Stdio {
+                command: "/bin/sh".into(),
+                args: vec![
+                    "-c".into(),
+                    format!("echo $$ > '{}'; exec sleep 30", pidfile.display()),
+                ],
+                env: Vec::new(),
+                cwd: None,
+            },
+            tools: None,
+            timeout: Duration::from_secs(30),
+        };
+        let http = plasma_provider::http_client()?;
+        let servers = plasma_mcp::Servers::start_with(
+            vec![cfg],
+            &http,
+            dir.path().to_path_buf(),
+            Some(dir.path().to_path_buf()),
+        );
+        for _ in 0..100 {
+            if std::fs::read_to_string(&pidfile)
+                .ok()
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
+        assert!(!pid.is_empty(), "stdio dummy process never wrote its PID");
+
+        let alive = |p: &str| {
+            std::process::Command::new("kill")
+                .args(["-0", p])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        assert!(alive(&pid), "dummy stdio process {pid} should be running");
+
+        let err = super::login_with(servers, "dummy")
+            .await
+            .err()
+            .ok_or("expected login to fail for stdio server")?;
+        assert!(err.contains("HTTP"), "{err}");
+
+        // Immediately after `login_with` returns on this current_thread runtime,
+        // without yielding, the spawned subprocess must already be dead and reaped.
+        // Omitting `servers.shutdown().await` in `login_with` leaves the child alive here.
+        assert!(
+            !alive(&pid),
+            "login failure leaked live stdio subprocess {pid}"
+        );
         Ok(())
     }
 }

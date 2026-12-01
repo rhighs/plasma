@@ -36,6 +36,7 @@ pub(crate) struct Link {
     reader_body_pending: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     dead: Arc<AtomicBool>,
     gone: Arc<Notify>,
+    why: Arc<Mutex<String>>,
 }
 
 impl Link {
@@ -60,6 +61,7 @@ impl Link {
             reader_body_pending: Mutex::new(None),
             dead: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(Notify::new()),
+            why: Arc::new(Mutex::new(String::new())),
         }
     }
 
@@ -95,9 +97,29 @@ impl Link {
         rb
     }
 
-    fn die(&self) {
+    fn die(&self, reason: impl Into<String>) {
+        let reason = reason.into();
+        {
+            let mut slot = self.why.lock().unwrap_or_else(PoisonError::into_inner);
+            if slot.is_empty() {
+                *slot = reason;
+            }
+        }
         self.dead.store(true, Ordering::Release);
         self.gone.notify_waiters();
+    }
+
+    fn closed_reason(&self) -> String {
+        let why = self
+            .why
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if why.is_empty() {
+            "connection closed".to_owned()
+        } else {
+            why
+        }
     }
 
     async fn post(&self, body: &Value, extra: &[(String, String)]) -> Result<Response, Fail> {
@@ -122,11 +144,11 @@ impl Link {
                     rb = rb.header(k, v);
                 }
             }
-            let res = self
-                .decorate(rb)
-                .send()
-                .await
-                .map_err(|e| Fail::Closed(e.to_string()))?;
+            let res = self.decorate(rb).send().await.map_err(|e| {
+                let msg = e.to_string();
+                self.die(msg.clone());
+                Fail::Closed(msg)
+            })?;
             if let Some(s) = res.headers().get(SESSION).and_then(|v| v.to_str().ok()) {
                 *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(s.to_owned());
             }
@@ -164,7 +186,7 @@ impl Link {
                     .unwrap_or_else(PoisonError::into_inner)
                     .is_some()
             {
-                self.die();
+                self.die("the session expired");
                 return Err(Fail::Closed("the session expired".into()));
             }
             if !status.is_success() {
@@ -195,7 +217,10 @@ impl Link {
         limit: Duration,
     ) -> Result<Value, Fail> {
         if self.dead.load(Ordering::Acquire) {
-            return Err(Fail::Closed("the session expired".into()));
+            return Err(Fail::Closed(self.closed_reason()));
+        }
+        if cancel.is_cancelled() {
+            return Err(Fail::Cancelled);
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let body = rpc::request(id, method, &params);
@@ -231,7 +256,11 @@ impl Link {
             let mut sse = Sse::default();
             let mut body = res.bytes_stream();
             while let Some(chunk) = body.next().await {
-                let chunk = chunk.map_err(|e| Fail::Closed(e.to_string()))?;
+                let chunk = chunk.map_err(|e| {
+                    let msg = e.to_string();
+                    self.die(msg.clone());
+                    Fail::Closed(msg)
+                })?;
                 for data in sse.push(&chunk)? {
                     let Ok(msg) = serde_json::from_str::<Value>(&data) else {
                         continue;
@@ -245,12 +274,18 @@ impl Link {
                     }
                 }
             }
-            return Err(Fail::Closed("the stream ended before the response".into()));
+            let msg = "the stream ended before the response".to_owned();
+            self.die(msg.clone());
+            return Err(Fail::Closed(msg));
         }
         let mut body = res.bytes_stream();
         let mut buf = Vec::new();
         while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|e| Fail::Closed(e.to_string()))?;
+            let chunk = chunk.map_err(|e| {
+                let msg = e.to_string();
+                self.die(msg.clone());
+                Fail::Closed(msg)
+            })?;
             if buf.len().saturating_add(chunk.len()) > BODY_MAX {
                 return Err(Fail::Proto("the response body is too large".into()));
             }
@@ -286,7 +321,7 @@ impl Link {
         });
     }
 
-    pub(crate) async fn notify(&self, method: &str, params: &Value) {
+    pub(crate) async fn notify(&self, method: &str, params: &Value, limit: Duration) {
         let body = rpc::notification(method, params);
         let rb = self
             .decorate(
@@ -296,7 +331,7 @@ impl Link {
                     .header(CONTENT_TYPE, "application/json")
                     .body(body.to_string()),
             )
-            .timeout(Duration::from_secs(10));
+            .timeout(limit.min(Duration::from_secs(10)));
         let _ = rb.send().await;
     }
 
@@ -374,13 +409,13 @@ impl Link {
             tokio::pin!(n);
             n.as_mut().enable();
             if self.dead.load(Ordering::Acquire) {
-                return "the session expired".to_owned();
+                return self.closed_reason();
             }
             n.await;
         }
     }
 
-    pub(crate) async fn close(&self) {
+    pub(crate) async fn stop_reader(&self) {
         let reader = self
             .reader
             .lock()
@@ -390,6 +425,10 @@ impl Link {
             task.abort();
             let _ = task.await;
         }
+    }
+
+    pub(crate) async fn close(&self) {
+        self.stop_reader().await;
         if self
             .session
             .lock()

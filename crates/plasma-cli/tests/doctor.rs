@@ -104,3 +104,41 @@ fn doctor_succeeds_without_mcp_servers() -> R {
     assert!(!text.contains("providers dir"), "{text}");
     Ok(())
 }
+
+#[test]
+fn doctor_reports_timeout_failure_reason_and_reaps_hung_mcp_server() -> R {
+    let home = tempfile::tempdir()?;
+    let root = home.path().canonicalize()?;
+    let pidfile = root.join("work/hung.pid");
+    let hung = format!(
+        "[mcp.hung]\n\
+         command = '/bin/sh'\n\
+         args = ['-c', 'echo $$ > {}; exec sleep 30']\n\
+         timeout_s = 1\n",
+        pidfile.display()
+    );
+    let started = std::time::Instant::now();
+    let out = doctor(&root, &format!("{hung}{HEALTHY}"))?;
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "doctor stalled on hung MCP server for {:?}",
+        started.elapsed()
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        has_row(&text, &["hung", "failed:", "timed", "out", "after", "1s"]),
+        "{text}"
+    );
+    assert!(has_row(&text, &["healthy", "1", "tools,"]), "{text}");
+
+    let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
+    assert!(!pid.is_empty(), "hung MCP server never started");
+    let alive = Command::new("kill")
+        .args(["-0", &pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(!alive, "hung MCP server {pid} leaked after `plasma doctor`");
+    Ok(())
+}

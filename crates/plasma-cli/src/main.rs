@@ -961,7 +961,12 @@ async fn mcp_status(l: &Loaded) -> Result<bool, String> {
         return Ok(true);
     }
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
-    let servers = plasma_mcp::Servers::start(l.mcp.clone(), &http, PathBuf::from(&l.dir));
+    let servers = plasma_mcp::Servers::start_with(
+        l.mcp.clone(),
+        &http,
+        PathBuf::from(&l.dir),
+        Some(l.paths.creds()),
+    );
     servers.settled(Duration::from_secs(30)).await;
     let p = paint::Paint::stdout();
     println!("{}", p.bold("mcp:"));
@@ -973,6 +978,7 @@ async fn mcp_status(l: &Loaded) -> Result<bool, String> {
         let err = s.error.as_deref().or(match s.state {
             "connecting" => Some("did not settle within 30 seconds"),
             "needs_auth" => Some("authentication required"),
+            "failed" => Some("connection failed"),
             _ => None,
         });
         match err {
