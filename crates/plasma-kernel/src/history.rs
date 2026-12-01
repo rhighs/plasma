@@ -175,7 +175,14 @@ pub(crate) fn growth(
     model: &str,
 ) -> u64 {
     let added = render(new, false, model);
-    let mut grown = retained(&added);
+    let bridge = if sent.last().is_some_and(|m| m.role == Role::Assistant)
+        && added.first().is_some_and(|m| m.role == Role::Assistant)
+    {
+        crate::prompt::estimate("Continue.") as u64
+    } else {
+        0
+    };
+    let mut grown = retained(&added) + bridge;
     if clear {
         let old = tools(sent);
         let all: Vec<_> = old.iter().copied().chain(tools(&added)).collect();
@@ -255,7 +262,14 @@ pub(crate) fn push(out: &mut Vec<Message>, role: Role, parts: Vec<Part>) {
         return;
     }
     match out.last_mut() {
-        Some(last) if last.role == role => last.parts.extend(parts),
+        Some(last) if last.role == role && role == Role::User => last.parts.extend(parts),
+        Some(last) if last.role == Role::Assistant && role == Role::Assistant => {
+            out.push(Message {
+                role: Role::User,
+                parts: vec![Part::Text("Continue.".into())],
+            });
+            out.push(Message { role, parts });
+        }
         _ => out.push(Message { role, parts }),
     }
 }
@@ -425,5 +439,24 @@ mod tests {
         failed["status"] = json!("error");
         assert_eq!(found(vec![failed]), None);
         assert_eq!(found(vec![]), None);
+    }
+
+    #[test]
+    fn consecutive_assistant_messages_insert_user_bridge_instead_of_merging() {
+        let msgs = [
+            turn("user", 0, 0),
+            assistant("anthropic/claude", "sig1"),
+            assistant("anthropic/claude", "sig2"),
+        ];
+        let req = request(&msgs, false, "anthropic/claude");
+        assert_eq!(req.len(), 4);
+        assert_eq!(req[0].role, Role::User);
+        assert_eq!(req[1].role, Role::Assistant);
+        assert_eq!(req[2].role, Role::User);
+        assert_eq!(req[2].parts, vec![Part::Text("Continue.".into())]);
+        assert_eq!(req[3].role, Role::Assistant);
+        // Each assistant message keeps its own reasoning block at index 0.
+        assert!(matches!(req[1].parts.first(), Some(Part::Reasoning { .. })));
+        assert!(matches!(req[3].parts.first(), Some(Part::Reasoning { .. })));
     }
 }

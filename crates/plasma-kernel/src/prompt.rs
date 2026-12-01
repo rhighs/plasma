@@ -6,6 +6,8 @@ use std::{fs::File, io::Read};
 #[cfg(unix)]
 const AGENTS_BYTES: u64 = 16 * 1024;
 #[cfg(any(unix, windows))]
+const LAYER_FILE_BYTES: u64 = 128 * 1024;
+#[cfg(any(unix, windows))]
 const GIT_MARKER_BYTES: u64 = 8 * 1024;
 
 const BASE: &str = "\
@@ -48,18 +50,24 @@ impl Env {
     pub fn detect(cwd: &Path) -> Result<Self, String> {
         let root = root(cwd);
         let layers = layers(cwd);
+        let global = global();
         let resolved = cwd.canonicalize().ok();
         let checkout = resolved.as_deref().and_then(checkout);
         let agents = agents(cwd, &root, resolved.as_deref(), checkout);
+        let read_layer = |l: &Path, name: &str| {
+            let is_global = global.as_deref() == Some(l);
+            let text = read_layer_file(l, Path::new(name), is_global)?;
+            (!text.trim().is_empty()).then_some((l.join(name), text))
+        };
         Ok(Self {
             cwd: cwd.to_owned(),
             platform: std::env::consts::OS.to_owned(),
             date: today(),
             git: checkout.is_some(),
-            base: layers.iter().rev().find_map(|l| read(l.join("SYSTEM.md"))),
+            base: layers.iter().rev().find_map(|l| read_layer(l, "SYSTEM.md")),
             instructions: agents
                 .into_iter()
-                .chain(layers.iter().filter_map(|l| read(l.join("APPEND.md"))))
+                .chain(layers.iter().filter_map(|l| read_layer(l, "APPEND.md")))
                 .collect(),
         })
     }
@@ -70,16 +78,22 @@ pub fn global() -> Option<PathBuf> {
     plasma_store::home_dir().map(|h| h.join(".plasma"))
 }
 
-/// Project directories `plasma trust` listed, from `~/.plasma/trusted`.
-pub fn trusted() -> Vec<PathBuf> {
-    global()
-        .and_then(|g| std::fs::read_to_string(g.join("trusted")).ok())
+/// Project directories `plasma trust` listed, from `home/.plasma/trusted`.
+pub(crate) fn trusted_in(home: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(home.join(".plasma").join("trusted"))
         .unwrap_or_default()
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// Project directories `plasma trust` listed, from `~/.plasma/trusted`.
+pub fn trusted() -> Vec<PathBuf> {
+    plasma_store::home_dir()
+        .map(|h| trusted_in(&h))
+        .unwrap_or_default()
 }
 
 /// Every `.plasma` folder that applies to `cwd`, outermost first: `~/.plasma`,
@@ -393,9 +407,47 @@ fn git_text(_: &Path) -> Option<String> {
     None
 }
 
-fn read(p: PathBuf) -> Option<(PathBuf, String)> {
-    let text = std::fs::read_to_string(&p).ok()?;
-    (!text.trim().is_empty()).then_some((p, text))
+/// Reads `relative` inside a `.plasma` layer. Non-global layers reject
+/// symlinked `.plasma` dirs, canonical escapes outside the layer, non-regular
+/// files, and files over `LAYER_FILE_BYTES`.
+pub(crate) fn read_layer_file(layer: &Path, relative: &Path, is_global: bool) -> Option<String> {
+    if is_global {
+        return std::fs::read_to_string(layer.join(relative)).ok();
+    }
+    if std::fs::symlink_metadata(layer).ok()?.is_symlink() {
+        return None;
+    }
+    let scope = layer.canonicalize().ok()?;
+    let real = layer.join(relative).canonicalize().ok()?;
+    let rel = real.strip_prefix(&scope).ok()?;
+    read_confined(&scope, rel, LAYER_FILE_BYTES)
+}
+
+#[cfg(unix)]
+fn read_confined(scope: &Path, relative: &Path, limit: u64) -> Option<String> {
+    let dir = open_absolute(scope, true)?;
+    bounded_text(open_beneath(dir, relative, false)?, limit)
+}
+
+#[cfg(windows)]
+fn read_confined(scope: &Path, relative: &Path, limit: u64) -> Option<String> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const REPARSE_POINT: u32 = 0x0400;
+    let file = File::options()
+        .read(true)
+        .custom_flags(OPEN_REPARSE_POINT)
+        .open(scope.join(relative))
+        .ok()?;
+    if file.metadata().ok()?.file_attributes() & REPARSE_POINT != 0 {
+        return None;
+    }
+    bounded_text(file, limit)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_confined(_: &Path, _: &Path, _: u64) -> Option<String> {
+    None
 }
 
 fn today() -> String {
@@ -477,6 +529,73 @@ mod tests {
         let uid = std::fs::metadata(dir.path().join(".plasma"))?.uid();
         assert!(super::projects(&cwd, &[], Some(uid)).contains(&dir.path()));
         assert!(!super::projects(&cwd, &[], Some(uid + 1)).contains(&dir.path()));
+        Ok(())
+    }
+
+    #[test]
+    fn project_layer_system_append_and_agents_reject_escaping_symlinks_and_fifos()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use nix::{sys::stat::Mode, unistd::mkfifo};
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let outside = root.join("outside");
+        let proj = root.join("proj");
+        let plasma = proj.join(".plasma");
+        fs::create_dir_all(outside.join("agents"))?;
+        fs::create_dir_all(plasma.join("agents"))?;
+        fs::write(outside.join("secret.md"), "TOP SECRET")?;
+        fs::write(
+            outside.join("agents/leak.md"),
+            "---\nname: leak\n---\nSECRET AGENT",
+        )?;
+        fs::write(plasma.join("ok.md"), "Inside OK")?;
+        fs::write(
+            plasma.join("agents/good.md"),
+            "---\nname: good\n---\nGood agent",
+        )?;
+
+        symlink(outside.join("secret.md"), plasma.join("SYSTEM.md"))?;
+        symlink(
+            outside.join("agents/leak.md"),
+            plasma.join("agents/leak.md"),
+        )?;
+        mkfifo(&plasma.join("APPEND.md"), Mode::S_IRUSR | Mode::S_IWUSR)?;
+
+        assert!(
+            super::read_layer_file(&plasma, std::path::Path::new("SYSTEM.md"), false).is_none()
+        );
+        assert!(
+            super::read_layer_file(&plasma, std::path::Path::new("APPEND.md"), false).is_none()
+        );
+        assert!(
+            super::read_layer_file(&plasma, std::path::Path::new("agents/leak.md"), false)
+                .is_none()
+        );
+        assert_eq!(
+            super::read_layer_file(&plasma, std::path::Path::new("ok.md"), false).as_deref(),
+            Some("Inside OK")
+        );
+
+        let defs = crate::agent::defs(&proj);
+        assert!(defs.iter().any(|d| d.name == "good"));
+        assert!(!defs.iter().any(|d| d.name == "leak"));
+
+        // Symlinked .plasma directory itself is rejected for non-global layers.
+        let linked = root.join("linked_proj");
+        fs::create_dir_all(&linked)?;
+        symlink(&outside, linked.join(".plasma"))?;
+        assert!(
+            super::read_layer_file(
+                &linked.join(".plasma"),
+                std::path::Path::new("secret.md"),
+                false
+            )
+            .is_none()
+        );
+        assert!(!crate::agent::defs(&linked).iter().any(|d| d.name == "leak"));
         Ok(())
     }
 }

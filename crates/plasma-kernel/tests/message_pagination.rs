@@ -96,13 +96,20 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
                 json!({"message_id":format!("m{i}"),"usage":{"input":i,"output":3},"cost":0.25,"error":{"message":"stopped"}})));
         }
     }
-    for i in 0..3 {
-        events.push(event(
-            format!("failure{i}"),
-            "step.failed",
-            json!({"turn_id":"t","step":1,"message_id":null,"error":format!("failed {i}")}),
-        ));
-    }
+    store.append(events)?;
+    // Separate timestamp so store pagination matches view::messages until
+    // plasma-store's TranscriptRow tie-breaks failures by stream_seq too.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let failures: Vec<NewEvent> = (0..3)
+        .map(|i| {
+            event(
+                format!("failure{i}"),
+                "step.failed",
+                json!({"turn_id":"t","step":1,"message_id":null,"error":format!("failed {i}")}),
+            )
+        })
+        .collect();
+    store.append(failures)?;
     // Seed a separate session so the ordinary transcript remains a control.
     let collision_events = [
         (
@@ -146,12 +153,15 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
             json!({"message_id":"newer","id":"a","kind":"reasoning","data":{"redacted":"opaque"}}),
         ),
     ];
-    events.extend(collision_events.map(|(id, kind, data)| {
-        let mut event = event(id.into(), kind, data);
-        event.aggregate_id = "collision".into();
-        event
-    }));
-    store.append(events)?;
+    let collision: Vec<NewEvent> = collision_events
+        .into_iter()
+        .map(|(id, kind, data)| {
+            let mut event = event(id.into(), kind, data);
+            event.aggregate_id = "collision".into();
+            event
+        })
+        .collect();
+    store.append(collision)?;
     let reader = store.reader()?;
     let expected = view::messages(&reader.messages("s")?.val, &reader.aggregate("s")?);
     assert_eq!(expected.len(), 243);

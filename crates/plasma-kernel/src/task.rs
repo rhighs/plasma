@@ -96,6 +96,7 @@ pub struct AgentSpec {
 pub struct AgentResult {
     pub task_id: String,
     pub session_id: String,
+    pub attempt: u32,
     /// `completed`, `failed` or `cancelled`.
     pub status: String,
     pub text: String,
@@ -269,7 +270,10 @@ impl Kernel {
         t.updated = now;
         let token = CancellationToken::new();
         self.track(&t, &token);
-        self.save(&t).await?;
+        if let Err(e) = self.save(&t).await {
+            self.live_tasks().remove(&t.id);
+            return Err(e);
+        }
         self.background(t.clone(), token);
         Ok(t)
     }
@@ -447,6 +451,9 @@ impl Kernel {
     /// to running.
     pub(crate) async fn task_waiting(&self, child: &str, waiting: bool) {
         let _snap = self.inner.snap.lock().await;
+        if !waiting && self.asks().values().any(|p| p.sid == child) {
+            return;
+        }
         let snapshots = self
             .live_tasks()
             .values_mut()
@@ -743,6 +750,7 @@ impl Kernel {
         Ok(AgentResult {
             task_id: t.id,
             session_id: t.session_id,
+            attempt: t.attempt,
             status: status.into(),
             text,
             error,
@@ -816,16 +824,16 @@ impl Kernel {
             if t.kind == "resumed" {
                 return;
             }
-            let (status, body) = match res {
-                Ok(r) if r.status == "completed" => (r.status, r.text),
-                Ok(r) => (r.status, r.error.unwrap_or(r.text)),
-                Err(e) => ("failed".into(), e.to_string()),
+            let (attempt, status, body) = match res {
+                Ok(r) if r.status == "completed" => (r.attempt, r.status, r.text),
+                Ok(r) => (r.attempt, r.status, r.error.unwrap_or(r.text)),
+                Err(e) => (t.attempt, "failed".into(), e.to_string()),
             };
             k.notify(
                 &t.parent_id,
                 Note {
                     id: t.id.clone(),
-                    attempt: t.attempt,
+                    attempt,
                     title: t.title.clone(),
                     status,
                     body,
@@ -1104,7 +1112,9 @@ mod tests {
 
 #[cfg(test)]
 mod worktree_tests {
-    use super::{git, worktree};
+    use super::{
+        AgentResult, CancellationToken, Error, Kernel, NewSession, Task, Usage, git, now, worktree,
+    };
 
     #[tokio::test]
     async fn a_writer_gets_its_own_worktree_and_branch_at_the_parent_subdir()
@@ -1158,6 +1168,212 @@ mod worktree_tests {
             .err()
             .ok_or("expected an error")?;
         assert!(err.contains("needs a git checkout"), "{err}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn task_waiting_stays_waiting_while_another_ask_is_open()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            crate::Config::new(Vec::new(), dir.path().join("cred")),
+        )?;
+        let parent = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let child = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                parent_id: Some(parent.clone()),
+                ..Default::default()
+            })
+            .await?;
+        let at = now();
+        let t = Task {
+            id: "task_wait_par".into(),
+            parent_id: parent,
+            session_id: child.clone(),
+            agent: None,
+            slug: None,
+            kind: "agent".into(),
+            title: "worker".into(),
+            prompt: "work".into(),
+            model: None,
+            background: true,
+            status: "running".into(),
+            attempt: 1,
+            result: None,
+            error: None,
+            log: None,
+            call_id: None,
+            created: at,
+            updated: at,
+            started: Some(at),
+            completed: None,
+        };
+        k.track(&t, &CancellationToken::new());
+        k.save(&t).await?;
+
+        let (tx1, _rx1) = tokio::sync::oneshot::channel();
+        let (tx2, _rx2) = tokio::sync::oneshot::channel();
+        k.asks().insert(
+            "ask1".into(),
+            crate::Pending {
+                sid: child.clone(),
+                call_id: "c1".into(),
+                grant: None,
+                tx: tx1,
+            },
+        );
+        k.asks().insert(
+            "ask2".into(),
+            crate::Pending {
+                sid: child.clone(),
+                call_id: "c2".into(),
+                grant: None,
+                tx: tx2,
+            },
+        );
+        k.task_waiting(&child, true).await;
+        assert_eq!(
+            k.live_tasks().get(&t.id).map(|l| l.task.status.as_str()),
+            Some("waiting")
+        );
+
+        // Resolving only the first ask must keep the task waiting.
+        k.asks().remove("ask1");
+        k.task_waiting(&child, false).await;
+        assert_eq!(
+            k.live_tasks().get(&t.id).map(|l| l.task.status.as_str()),
+            Some("waiting")
+        );
+
+        // Resolving the last ask flips it back to running.
+        k.asks().remove("ask2");
+        k.task_waiting(&child, false).await;
+        assert_eq!(
+            k.live_tasks().get(&t.id).map(|l| l.task.status.as_str()),
+            Some("running")
+        );
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn restart_task_rolls_back_live_tasks_on_save_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            crate::Config::new(Vec::new(), dir.path().join("cred")),
+        )?;
+        let parent = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let child = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                parent_id: Some(parent.clone()),
+                ..Default::default()
+            })
+            .await?;
+        let at = now();
+        let t = Task {
+            id: "task_rb".into(),
+            parent_id: parent,
+            session_id: child,
+            agent: None,
+            slug: None,
+            kind: "agent".into(),
+            title: "worker".into(),
+            prompt: "work".into(),
+            model: None,
+            background: true,
+            status: "completed".into(),
+            attempt: 1,
+            result: Some("done".into()),
+            error: None,
+            log: None,
+            call_id: None,
+            created: at,
+            updated: at,
+            started: Some(at),
+            completed: Some(at),
+        };
+        k.save(&t).await?;
+        k.shutdown().await;
+        let err = k.restart_task(&t.id).await;
+        assert!(matches!(err, Err(Error::Stopped)), "{err:?}");
+        assert!(
+            !k.live_tasks().contains_key(&t.id),
+            "live_tasks must be rolled back on save error"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn finish_background_notifies_with_settled_attempt()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            crate::Config::new(Vec::new(), dir.path().join("cred")),
+        )?;
+        let parent = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let at = now();
+        let t = Task {
+            id: "task_att".into(),
+            parent_id: parent.clone(),
+            session_id: "ses_child".into(),
+            agent: None,
+            slug: None,
+            kind: "agent".into(),
+            title: "worker".into(),
+            prompt: "work".into(),
+            model: None,
+            background: true,
+            status: "running".into(),
+            attempt: 1,
+            result: None,
+            error: None,
+            log: None,
+            call_id: None,
+            created: at,
+            updated: at,
+            started: Some(at),
+            completed: None,
+        };
+        k.track(&t, &CancellationToken::new());
+        k.finish_background(t.clone(), async move {
+            Ok(AgentResult {
+                task_id: t.id,
+                session_id: t.session_id,
+                attempt: 2,
+                status: "completed".into(),
+                text: "done".into(),
+                error: None,
+                usage: Usage::default(),
+                cost: 0.0,
+            })
+        });
+        let bg = k.live_tasks().get_mut("task_att").and_then(|l| l.bg.take());
+        if let Some(h) = bg {
+            let _ = h.await;
+        }
+        assert_eq!(k.pending_attempts(&parent), vec![("task_att".into(), 2)]);
+        k.shutdown().await;
         Ok(())
     }
 }

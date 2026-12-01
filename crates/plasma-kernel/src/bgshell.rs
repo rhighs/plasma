@@ -66,7 +66,7 @@ impl Kernel {
             .clamp(1, WAIT_MAX);
         let end = tokio::time::Instant::now() + Duration::from_secs(secs);
         let text = loop {
-            if let Some(text) = self.take_notes(sid) {
+            if let Some(text) = self.take_notes(sid).await {
                 break text;
             }
             if !self.has_bg(sid) {
@@ -176,7 +176,7 @@ impl Kernel {
         // Interrupt and delete take this same lock to remove the turn token.
         let mut runs = self.runs();
         let run = runs.get_mut(sid).ok_or(ToolError::Cancelled)?;
-        if run.cancel.as_ref().is_none_or(|c| c.is_cancelled()) {
+        if run.deleting || run.cancel.as_ref().is_none_or(|c| c.is_cancelled()) {
             return Err(ToolError::Cancelled);
         }
         let bg = launch()?;
@@ -200,6 +200,7 @@ impl Kernel {
         tokio::select! {
             biased;
             () = ctx.cancel.cancelled() => {
+                token.cancel();
                 drop(run);
                 let _ = tokio::fs::remove_file(log).await;
                 Err(ToolError::Cancelled)
@@ -210,7 +211,7 @@ impl Kernel {
                 result
             }
             () = tokio::time::sleep(grace) => {
-                self.finish_shell(task, token, async move { run.await.1 }).await
+                self.finish_shell(sid, task, token, &ctx.cancel, async move { run.await.1 }).await
             }
         }
     }
@@ -249,14 +250,39 @@ impl Kernel {
 
     async fn finish_shell(
         &self,
+        sid: &str,
         t: Task,
         token: CancellationToken,
+        cancel: &CancellationToken,
         bg: impl Future<Output = plasma_tools::BgEnd> + Send + 'static,
     ) -> Result<Output, ToolError> {
+        let log = std::path::PathBuf::from(t.log.as_deref().unwrap_or_default());
+        if cancel.is_cancelled() {
+            token.cancel();
+            drop(bg);
+            let _ = tokio::fs::remove_file(&log).await;
+            return Err(ToolError::Cancelled);
+        }
         self.track(&t, &token);
-        self.save(&t)
-            .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if let Err(err) = self.detach_shell(sid, Launch::Detached, || {
+            if token.is_cancelled() || cancel.is_cancelled() {
+                return Err(ToolError::Cancelled);
+            }
+            Ok(())
+        }) {
+            token.cancel();
+            self.live_tasks().remove(&t.id);
+            drop(bg);
+            let _ = tokio::fs::remove_file(&log).await;
+            return Err(err);
+        }
+        if let Err(e) = self.save(&t).await {
+            token.cancel();
+            self.live_tasks().remove(&t.id);
+            drop(bg);
+            let _ = tokio::fs::remove_file(&log).await;
+            return Err(ToolError::Failed(e.to_string()));
+        }
         Ok(self.watch_shell(t, bg))
     }
 
@@ -287,8 +313,8 @@ impl Kernel {
             done.result = Some(format!("{code}\n{}\nfull log: {path}", end.tail));
             done.completed = Some(now);
             done.updated = now;
-            k.notify(&done.parent_id, note_of(&done));
             let _ = k.save(&done).await;
+            k.notify(&done.parent_id, note_of(&done));
         });
         self.track_waiter(&tid, h);
         Output {
@@ -510,6 +536,87 @@ mod tests {
         assert!(!spawned, "an interrupted shell must not spawn");
 
         k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn finish_shell_rejects_cancelled_or_inactive_parent_and_rolls_back_on_save_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            Config::new(Vec::new(), dir.path().join("creds")),
+        )?;
+        let sid = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+
+        // Case 1: parent turn has no active cancel token (deleted/interrupted).
+        let task = k.shell_task(&sid, &json!({"command": "sleep 10"}));
+        let log = std::path::PathBuf::from(task.log.as_deref().unwrap_or_default());
+        if let Some(p) = log.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::write(&log, "out")?;
+        let token = CancellationToken::new();
+        let ctx_cancel = CancellationToken::new();
+        let res = k
+            .finish_shell(&sid, task.clone(), token.clone(), &ctx_cancel, async {
+                plasma_tools::BgEnd {
+                    exit: Some(0),
+                    tail: String::new(),
+                    timed_out: false,
+                    cancelled: true,
+                }
+            })
+            .await;
+        assert!(matches!(res, Err(ToolError::Cancelled)), "{res:?}");
+        assert!(token.is_cancelled());
+        assert!(!log.exists(), "log file must be removed on handoff cancel");
+        assert!(k.live_tasks().is_empty());
+
+        // Case 2: active parent, but store is shut down so save() errors -> rollback live_tasks + log.
+        let turn = CancellationToken::new();
+        k.runs().insert(
+            sid.clone(),
+            Run {
+                cancel: Some(turn.clone()),
+                ..Run::default()
+            },
+        );
+        let task2 = k.shell_task(&sid, &json!({"command": "sleep 10"}));
+        let log2 = std::path::PathBuf::from(task2.log.as_deref().unwrap_or_default());
+        std::fs::write(&log2, "out2")?;
+        let token2 = CancellationToken::new();
+        k.shutdown().await;
+        // Re-insert active run so detach_shell succeeds and save() fails with Stopped.
+        k.runs().insert(
+            sid.clone(),
+            Run {
+                cancel: Some(turn),
+                ..Run::default()
+            },
+        );
+        let res = k
+            .finish_shell(&sid, task2.clone(), token2.clone(), &ctx_cancel, async {
+                plasma_tools::BgEnd {
+                    exit: Some(0),
+                    tail: String::new(),
+                    timed_out: false,
+                    cancelled: true,
+                }
+            })
+            .await;
+        assert!(matches!(res, Err(ToolError::Failed(_))), "{res:?}");
+        assert!(token2.is_cancelled());
+        assert!(!log2.exists(), "log file must be removed on save rollback");
+        assert!(
+            !k.live_tasks().contains_key(&task2.id),
+            "live_tasks must roll back when save fails"
+        );
         Ok(())
     }
 }

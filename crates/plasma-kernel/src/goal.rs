@@ -77,9 +77,12 @@ impl Kernel {
                         field(b, "status") != "active" || field(b, "text") != field(g, "text")
                     })
             });
-        if starts && let Some(g) = meta.get_mut(KEY).and_then(Value::as_object_mut) {
-            g.remove("loop");
-            g.remove("reason");
+        if starts {
+            self.model_for(&s).await?;
+            if let Some(g) = meta.get_mut(KEY).and_then(Value::as_object_mut) {
+                g.remove("loop");
+                g.remove("reason");
+            }
         }
         self.append(vec![ev(
             sid,
@@ -174,7 +177,11 @@ impl Kernel {
                 .goal_pause(sid, meta, "two continuations made no tool calls")
                 .await;
         }
-        let queued = self.runs().get(sid).is_some_and(|r| !r.queue.is_empty());
+        let queued = self.runs().get(sid).is_some_and(|r| {
+            r.queue
+                .iter()
+                .any(|j| j.shell.is_none() && j.compact.is_none())
+        });
         let n = if queued { n } else { n + 1 };
         let text = continue_text(g);
         self.goal_write(sid, meta, move |g| {

@@ -157,16 +157,23 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
         .filter(|e| e.kind == kind::STEP_FINISHED || e.kind == kind::STEP_FAILED)
         .filter_map(|e| Some((e.data.get("message_id")?.as_str()?, e)))
         .collect();
-    let mut all: Vec<(i64, Value)> = msgs
+    let msg_seq: HashMap<&str, i64> = evs
         .iter()
+        .filter(|e| e.kind == kind::MESSAGE_CREATED || e.kind == kind::SESSION_COMPACTED)
+        .filter_map(|e| Some((e.data.get("id")?.as_str()?, e.stream_seq)))
+        .collect();
+    let mut all: Vec<(i64, i64, usize, Value)> = msgs
+        .iter()
+        .enumerate()
         .rev()
-        .map(|m| {
+        .map(|(idx, m)| {
             let v = match m.role.as_str() {
                 "user" => user(m),
                 "compaction" => compaction(m, steps.get(m.id.as_str()).copied()),
                 _ => assistant(m, steps.get(m.id.as_str()).copied()),
             };
-            (m.created, v)
+            let seq = msg_seq.get(m.id.as_str()).copied().unwrap_or(0);
+            (m.created, seq, idx, v)
         })
         .collect();
     all.extend(
@@ -174,10 +181,10 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
             .rev()
             .filter(|e| e.kind == kind::STEP_FAILED)
             .filter(|e| e.data.get("message_id").and_then(Value::as_str).is_none())
-            .map(|e| (e.created, turn_failure(e))),
+            .map(|e| (e.created, e.stream_seq, usize::MAX, turn_failure(e))),
     );
-    all.sort_by(|a, b| b.0.cmp(&a.0));
-    all.into_iter().map(|(_, v)| v).collect()
+    all.sort_by(|a, b| (b.0, b.1, b.2).cmp(&(a.0, a.1, a.2)));
+    all.into_iter().map(|(_, _, _, v)| v).collect()
 }
 
 /// A turn that failed before its first message, as a durable row the client
@@ -211,12 +218,15 @@ fn injection(parts: &[&plasma_store::Part]) -> (&'static str, String) {
             format!("{n} file{} changed on disk", if n == 1 { "" } else { "s" }),
         ),
         Some("mcp") => ("mcp", "the MCP tools changed".to_owned()),
+        Some("memory") => ("memory", "checkout memory loaded".to_owned()),
         _ => ("continue", "continue after the output limit".to_owned()),
     }
 }
 
 fn text_of(p: &plasma_store::Part) -> Option<&str> {
-    p.data.get("text").and_then(Value::as_str)
+    (p.kind == "text")
+        .then(|| p.data.get("text").and_then(Value::as_str))
+        .flatten()
 }
 
 fn user(m: &Message) -> Value {
@@ -726,5 +736,90 @@ mod tests {
             json!({"turn_id":"t","step":1,"message_id":"m","error":"x"}),
         );
         assert!(messages(&[], &[with_message]).is_empty());
+    }
+
+    #[test]
+    fn memory_injection_and_non_text_parts_in_user_messages() {
+        let mem = user(&msg(&[("memory:0", "notes", true)]));
+        assert_eq!(mem["type"], "synthetic");
+        assert_eq!(mem["description"], "checkout memory loaded");
+        assert_eq!(
+            mem["metadata"],
+            json!({ "source": "plasma", "kind": "memory" })
+        );
+
+        let attached = Message {
+            id: "m_att".into(),
+            session_id: "s".into(),
+            role: "user".into(),
+            data: json!({ "id": "m_att", "role": "user" }),
+            created: 1,
+            parts: vec![
+                plasma_store::Part {
+                    id: "text".into(),
+                    kind: "text".into(),
+                    data: json!({ "text": "fix bug" }),
+                },
+                plasma_store::Part {
+                    id: "file:0".into(),
+                    kind: "file".into(),
+                    data: json!({ "path": "a.rs", "text": "RAW FILE BODY" }),
+                },
+            ],
+        };
+        let rendered = user(&attached);
+        assert_eq!(rendered["type"], "user");
+        assert_eq!(rendered["text"], "fix bug");
+    }
+
+    #[test]
+    fn turn_failure_tie_breaks_with_messages_by_stream_seq() {
+        let mk_msg = |id: &str| Message {
+            id: id.into(),
+            session_id: "s".into(),
+            role: "user".into(),
+            data: json!({ "id": id, "role": "user" }),
+            created: 100,
+            parts: vec![plasma_store::Part {
+                id: "text".into(),
+                kind: "text".into(),
+                data: json!({ "text": id }),
+            }],
+        };
+        let mk_ev = |seq: i64, id: &str, kind: &str, data: Value| Event {
+            stream_seq: seq,
+            id: id.into(),
+            aggregate_id: "s".into(),
+            aggregate_seq: seq,
+            kind: kind.into(),
+            version: 1,
+            data,
+            created: 100,
+        };
+        let rows = messages(
+            &[mk_msg("m1"), mk_msg("m2")],
+            &[
+                mk_ev(
+                    1,
+                    "e1",
+                    kind::MESSAGE_CREATED,
+                    json!({ "id": "m1", "role": "user" }),
+                ),
+                mk_ev(
+                    2,
+                    "f1",
+                    kind::STEP_FAILED,
+                    json!({ "turn_id": "t1", "step": 1, "message_id": null, "error": "boom" }),
+                ),
+                mk_ev(
+                    3,
+                    "e3",
+                    kind::MESSAGE_CREATED,
+                    json!({ "id": "m2", "role": "user" }),
+                ),
+            ],
+        );
+        let ids: Vec<&str> = rows.iter().filter_map(|v| v["id"].as_str()).collect();
+        assert_eq!(ids, ["m2", "msg_err_f1", "m1"]);
     }
 }

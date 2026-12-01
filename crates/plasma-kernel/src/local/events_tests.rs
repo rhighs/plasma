@@ -553,3 +553,27 @@ fn durable_error_tool_without_prior_start_emits_input_started_and_tool_failed() 
         .collect();
     assert_eq!(after_live_types, vec!["session.tool.failed"]);
 }
+
+#[test]
+fn session_compacted_emits_inbox_delivered_and_model_updated() {
+    let mut translator = Translator::default();
+    let event = Event {
+        stream_seq: 42,
+        id: "evt_compact".into(),
+        aggregate_id: "ses_1".into(),
+        aggregate_seq: 10,
+        kind: kind::SESSION_COMPACTED.into(),
+        version: 1,
+        created: 1000,
+        data: json!({ "id": "msg_c1", "summary": "summary text", "reason": "manual" }),
+    };
+    let frames = translator.durable(&event);
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].event.event_type, "session.inbox.delivered");
+    assert_eq!(frames[0].event.data["sessionID"], "ses_1");
+    assert_eq!(frames[0].event.data["inboxID"], "msg_c1");
+    assert_eq!(frames[0].seq, None);
+    assert_eq!(frames[1].event.event_type, "session.model.updated");
+    assert_eq!(frames[1].event.data["sessionID"], "ses_1");
+    assert_eq!(frames[1].seq, Some(42));
+}

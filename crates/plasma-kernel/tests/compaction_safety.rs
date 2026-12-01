@@ -272,6 +272,26 @@ async fn unsuccessful_summary_keeps_history_for_manual_and_automatic_compaction(
             assert!(events.iter().any(|e| e.kind == kind::STEP_FAILED
                 && e.data["compaction"] == true
                 && e.data["error"].as_str().is_some_and(|s| !s.is_empty())));
+            let turn_ends: Vec<_> = events
+                .iter()
+                .filter(|e| e.kind == kind::TURN_FINISHED)
+                .collect();
+            if !automatic {
+                assert_eq!(
+                    turn_ends[1].data["reason"], "failed",
+                    "manual compaction failure must surface as failed turn: {finish:?}"
+                );
+                assert!(
+                    turn_ends[1].data["error"]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty())
+                );
+            } else {
+                assert_eq!(
+                    turn_ends[0].data["reason"], "stop",
+                    "auto compaction failure must remain non-fatal: {finish:?}"
+                );
+            }
             {
                 let bodies = bodies.lock().unwrap();
                 assert_eq!(bodies.len(), 3);

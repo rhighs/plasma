@@ -945,3 +945,69 @@ fn a_symlinked_skill_file_is_skipped_with_a_warning() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn untrusted_project_skills_and_plugin_components_stay_untrusted_until_trusted() -> Test {
+    let t = Tree::new()?;
+    t.file("home/.plasma/skills/mine/SKILL.md", "Mine")?;
+    t.file("repo/.git/HEAD", "ref: refs/heads/main\n")?;
+    t.file("repo/.plasma/skills/proj/SKILL.md", "Proj")?;
+    t.file("repo/.plasma/skills/proj/commands/sub.md", "Sub")?;
+    t.file("repo/.plasma/commands/cmd.md", "Cmd")?;
+    let repo = t.root.join("repo");
+    let idx = t.index(&repo);
+    assert!(idx.find("review").ok_or("review")?.trusted);
+    assert!(idx.find("mine").ok_or("mine")?.trusted);
+    assert!(!idx.find("proj").ok_or("proj")?.trusted);
+    assert!(!idx.find("proj:sub").ok_or("proj:sub")?.trusted);
+    assert!(!idx.find("cmd").ok_or("cmd")?.trusted);
+
+    t.file("home/.plasma/trusted", &format!("{}\n", repo.display()))?;
+    assert!(
+        !idx.fresh(),
+        "adding trusted file must invalidate cached skill index"
+    );
+    let idx2 = t.index(&repo);
+    assert!(idx2.find("proj").ok_or("proj")?.trusted);
+    assert!(idx2.find("proj:sub").ok_or("proj:sub")?.trusted);
+    assert!(idx2.find("cmd").ok_or("cmd")?.trusted);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn project_symlinked_roots_and_directories_are_rejected() -> Test {
+    use std::os::unix::fs::symlink;
+
+    let t = Tree::new()?;
+    t.file("outside/skills/ext/SKILL.md", "Ext")?;
+    t.file("outside/commands/leak.md", "Leak")?;
+    t.file("repo/.git/HEAD", "ref: refs/heads/main\n")?;
+    t.file("repo/.plasma/skills/pkg/SKILL.md", "Pkg")?;
+    std::fs::create_dir_all(t.root.join("repo/.plasma/commands"))?;
+    symlink(
+        t.root.join("outside/skills/ext"),
+        t.root.join("repo/.plasma/skills/ext"),
+    )?;
+    symlink(
+        t.root.join("outside/commands"),
+        t.root.join("repo/.plasma/commands/sub"),
+    )?;
+    symlink(
+        t.root.join("outside/commands"),
+        t.root.join("repo/.plasma/skills/pkg/commands"),
+    )?;
+    symlink(t.root.join("outside"), t.root.join("repo/.claude"))?;
+
+    let idx = t.index(&t.root.join("repo"));
+    assert!(idx.find("pkg").is_some());
+    assert!(idx.find("ext").is_none(), "{:?}", names(&idx));
+    assert!(idx.find("sub:leak").is_none(), "{:?}", names(&idx));
+    assert!(idx.find("pkg:leak").is_none(), "{:?}", names(&idx));
+    assert!(
+        idx.warnings.iter().any(|w| w.contains("symlink")),
+        "{:?}",
+        idx.warnings
+    );
+    Ok(())
+}

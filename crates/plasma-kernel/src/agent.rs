@@ -97,11 +97,17 @@ const OPTIMIZER: &str = "You cut the tokens Plasma wastes, using its own session
 /// Built-ins, then `agents/` in every `.plasma` layer, outermost first;
 /// a later definition replaces an earlier one with the same name.
 pub fn defs(dir: &Path) -> Vec<Def> {
-    let dirs = crate::prompt::layers(dir)
-        .into_iter()
-        .map(|l| l.join("agents"));
+    let global = crate::prompt::global();
     let mut out = builtins();
-    for d in dirs {
+    for layer in crate::prompt::layers(dir) {
+        let is_global = global.as_deref() == Some(layer.as_path());
+        let d = layer.join("agents");
+        if !is_global
+            && (std::fs::symlink_metadata(&layer).is_ok_and(|m| m.is_symlink())
+                || std::fs::symlink_metadata(&d).is_ok_and(|m| m.is_symlink()))
+        {
+            continue;
+        }
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
         };
@@ -111,10 +117,11 @@ pub fn defs(dir: &Path) -> Vec<Def> {
             .filter(|p| p.extension().is_some_and(|x| x == "md"))
             .collect();
         files.sort();
-        for def in files
-            .iter()
-            .filter_map(|p| parse(&std::fs::read_to_string(p).ok()?))
-        {
+        for def in files.iter().filter_map(|p| {
+            let rel = Path::new("agents").join(p.file_name()?);
+            let text = crate::prompt::read_layer_file(&layer, &rel, is_global)?;
+            parse(&text)
+        }) {
             out.retain(|x| x.name != def.name);
             out.push(def);
         }

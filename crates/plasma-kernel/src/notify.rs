@@ -6,6 +6,7 @@
 //! log, so a restart neither repeats nor drops one.
 
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use plasma_store::{Event, NewEvent, Store};
@@ -167,21 +168,34 @@ pub(crate) fn note_events(sid: &str, text: &str, desc: &str, meta: &Value) -> Ve
 
 fn notified(evs: &[Event]) -> HashSet<(String, u32)> {
     let mut out = HashSet::new();
-    for e in evs.iter().filter(|e| e.kind == kind::PROMPT_QUEUED) {
-        if let Some(list) = e.data.pointer("/metadata/tasks").and_then(Value::as_array) {
-            out.extend(list.iter().filter_map(|t| {
-                let n = u32::try_from(t.get("attempt")?.as_u64()?).ok()?;
-                Some((t.get("id")?.as_str()?.to_owned(), n))
-            }));
-        }
-        if let Some((t, n)) = e
-            .data
-            .get("request_id")
-            .and_then(Value::as_str)
-            .and_then(|r| r.strip_prefix(OLD)?.split_once(':'))
-            && let Ok(n) = n.parse()
-        {
-            out.insert((t.to_owned(), n));
+    for e in evs {
+        match e.kind.as_str() {
+            kind::PROMPT_QUEUED => {
+                if let Some(list) = e.data.pointer("/metadata/tasks").and_then(Value::as_array) {
+                    out.extend(list.iter().filter_map(|t| {
+                        let n = u32::try_from(t.get("attempt")?.as_u64()?).ok()?;
+                        Some((t.get("id")?.as_str()?.to_owned(), n))
+                    }));
+                }
+                if let Some((t, n)) = e
+                    .data
+                    .get("request_id")
+                    .and_then(Value::as_str)
+                    .and_then(|r| r.strip_prefix(OLD)?.split_once(':'))
+                    && let Ok(n) = n.parse()
+                {
+                    out.insert((t.to_owned(), n));
+                }
+            }
+            kind::TASK_NOTIFIED => {
+                if let Some(list) = e.data.get("tasks").and_then(Value::as_array) {
+                    out.extend(list.iter().filter_map(|t| {
+                        let n = u32::try_from(t.get("attempt")?.as_u64()?).ok()?;
+                        Some((t.get("id")?.as_str()?.to_owned(), n))
+                    }));
+                }
+            }
+            _ => {}
         }
     }
     out
@@ -195,6 +209,9 @@ impl Kernel {
     /// such as one whose model does not resolve, is retried until it lands.
     pub(crate) fn notify(&self, sid: &str, n: Note) {
         let n = clipped(n);
+        if self.inner.stopping.load(Ordering::Acquire) {
+            return;
+        }
         let start = {
             let mut m = self.notes();
             let e = m.entry(sid.to_owned()).or_default();
@@ -210,8 +227,11 @@ impl Kernel {
             let mut said = false;
             loop {
                 tokio::time::sleep(wait).await;
+                if k.inner.stopping.load(Ordering::Acquire) {
+                    break;
+                }
                 match k.flush_notes(&sid).await {
-                    Ok(false) => break,
+                    Ok(false) | Err(Error::Stopped) => break,
                     Ok(true) => wait = WINDOW,
                     Err(e) => {
                         if !said {
@@ -221,6 +241,9 @@ impl Kernel {
                         wait = (wait * 2).min(MINUTE);
                     }
                 }
+            }
+            if let Some(e) = k.notes().get_mut(&sid) {
+                e.active = false;
             }
         });
     }
@@ -290,12 +313,30 @@ impl Kernel {
     }
 
     /// Takes the finished-task notes not yet sent to `sid`, as the model
-    /// reads them, so a blocking wait returns them and they are not sent again.
-    pub(crate) fn take_notes(&self, sid: &str) -> Option<String> {
-        let mut m = self.notes();
-        let e = m.get_mut(sid)?;
-        let taken = std::mem::take(&mut e.pending);
-        (!taken.is_empty()).then(|| taken.iter().map(block).collect::<Vec<_>>().join("\n"))
+    /// reads them, and durably marks them notified so a restart does not
+    /// replay them.
+    pub(crate) async fn take_notes(&self, sid: &str) -> Option<String> {
+        let taken = {
+            let mut m = self.notes();
+            let e = m.get_mut(sid)?;
+            let taken = std::mem::take(&mut e.pending);
+            if taken.is_empty() {
+                return None;
+            }
+            taken
+        };
+        let tasks: Vec<Value> = taken
+            .iter()
+            .map(|n| json!({ "id": n.id, "attempt": n.attempt }))
+            .collect();
+        let _ = self
+            .append(vec![ev(
+                sid,
+                kind::TASK_NOTIFIED,
+                json!({ "tasks": tasks }),
+            )])
+            .await;
+        Some(taken.iter().map(block).collect::<Vec<_>>().join("\n"))
     }
 
     pub(crate) fn notes(
@@ -305,6 +346,19 @@ impl Kernel {
             .notes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_attempts(&self, sid: &str) -> Vec<(String, u32)> {
+        self.notes()
+            .get(sid)
+            .map(|e| {
+                e.pending
+                    .iter()
+                    .map(|n| (n.id.clone(), n.attempt))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -326,7 +380,10 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let mut evs = Vec::new();
     let mut jobs = Vec::new();
     for p in parents {
-        let log = read.aggregate_of(&p, &[kind::PROMPT_QUEUED, kind::TASK_UPDATED])?;
+        let log = read.aggregate_of(
+            &p,
+            &[kind::PROMPT_QUEUED, kind::TASK_UPDATED, kind::TASK_NOTIFIED],
+        )?;
         let seen = notified(&log);
         let notes: Vec<Note> = task::fold(&log)
             .iter()
@@ -495,6 +552,69 @@ mod tests {
             .and_then(|e| e.pending.first().map(|n| n.body.len()));
         assert!(len.is_some_and(|n| n < CAP + 100), "{len:?}");
         k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn take_notes_persists_task_notified_so_recover_does_not_replay() -> Test {
+        let (dir, k, sid) = open().await?;
+        let at = crate::now();
+        let t = Task {
+            id: "task_wait_1".into(),
+            parent_id: sid.clone(),
+            session_id: String::new(),
+            agent: None,
+            slug: None,
+            kind: "shell".into(),
+            title: "echo hi".into(),
+            prompt: "echo hi".into(),
+            model: None,
+            background: true,
+            status: "completed".into(),
+            attempt: 1,
+            result: Some("exit 0\nhi".into()),
+            error: None,
+            log: None,
+            call_id: None,
+            created: at,
+            updated: at,
+            started: Some(at),
+            completed: Some(at),
+        };
+        k.save(&t).await?;
+        push(&k, &sid, note_of(&t));
+        let taken = k.take_notes(&sid).await;
+        assert!(taken.is_some_and(|s| s.contains("task_wait_1")));
+        k.runs().remove(&sid);
+        k.shutdown().await;
+        drop(k);
+
+        let mut store = Store::open(dir.path())?;
+        let recovered = recover(&mut store)?;
+        assert!(
+            recovered.is_empty(),
+            "shell(wait)-consumed task must not replay on restart"
+        );
+        let log = store.reader()?.aggregate(&sid)?;
+        assert!(log.iter().any(|e| e.kind == kind::TASK_NOTIFIED));
+        assert!(!log.iter().any(|e| e.kind == kind::PROMPT_QUEUED));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn notify_flusher_stops_promptly_on_shutdown() -> Test {
+        let (_dir, k, sid) = open().await?;
+        k.notify(&sid, note("t_stop"));
+        assert!(k.notes().get(&sid).is_some_and(|e| e.active));
+        k.shutdown().await;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while k.notes().get(&sid).is_some_and(|e| e.active) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            !k.notes().get(&sid).is_some_and(|e| e.active),
+            "notify flusher must exit promptly on shutdown"
+        );
         Ok(())
     }
 }

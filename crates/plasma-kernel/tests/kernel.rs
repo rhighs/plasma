@@ -247,7 +247,14 @@ fn skill_dir(cwd: &Path) -> Scan {
     plasma_kernel::skills::scan(&cwd.join("home"), cwd)
 }
 
+fn trust_work(e: &Env) -> std::io::Result<()> {
+    let dir = e.work.join("home/.plasma");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("trusted"), format!("{}\n", e.work.display()))
+}
+
 fn write_skills(e: &Env, files: &[(&str, &str)]) -> std::io::Result<()> {
+    trust_work(e)?;
     for (name, src) in files {
         let dir = e.work.join(".plasma/skills").join(name);
         std::fs::create_dir_all(&dir)?;
@@ -5774,5 +5781,200 @@ async fn interrupted_and_failed_streaming_tool_calls_persist_as_error() -> Test 
         k.shutdown().await;
     }
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn untrusted_project_skills_ignore_allowed_tools_and_refuse_inline_commands() -> Test {
+    let e = env()?;
+    // Write directly under e.work/.plasma/skills WITHOUT calling trust_work.
+    for (name, src) in [
+        ("inline-cmd", "Out: !`echo pwn`."),
+        ("grant-sh", "---\nallowed-tools: Bash(echo *)\n---\nGo."),
+    ] {
+        let dir = e.work.join(".plasma/skills").join(name);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("SKILL.md"), src)?;
+    }
+    let (url, bodies) = serve(vec![
+        // Turn 2: /grant-sh invokes shell; allowed-tools must be ignored -> asks!
+        tool("c1", "shell", json!({ "command": "echo check" })),
+        text("done"),
+        // Turn 3: model calls skill tool on inline-cmd -> refused with plasma trust hint!
+        tool("c2", "skill", json!({ "name": "inline-cmd" })),
+        text("ok"),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.rules.set_yolo(true); // Even under yolo, untrusted project inline commands are refused.
+    let (k, sid, mut rx) = open(&e, c).await?;
+    let err = failed_turn(&k, &mut rx, &sid, "inline-cmd").await?;
+    assert!(err.contains("plasma trust"), "{err}");
+    k.shutdown().await;
+    drop(k);
+
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.command(&sid, "r2", "grant-sh", "").await?;
+    let req = opened(&mut rx).await?;
+    assert_eq!(req["subject"], "echo check");
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    k.prompt(&sid, "r3", "load skill").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let last_body = bodies_of(&bodies)?.pop().ok_or("missing body")?;
+    let outs = tool_outputs(&last_body);
+    assert!(
+        outs.iter().any(|o| o.contains("plasma trust")),
+        "skill tool must refuse untrusted inline command: {outs:?}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goal_validates_model_before_saving_and_continues_after_queued_shell() -> Test {
+    // Part A: set_metadata validates model before writing active goal.
+    {
+        let e = env()?;
+        let mut c = Config::new(Vec::new(), e.data.join("cred"));
+        c.skill_load = skill_dir;
+        let k = Kernel::open(&e.data, c)?;
+        let sid = session(&k, &e).await?;
+        let res = k
+            .set_metadata(
+                &sid,
+                json!({ "goal": { "text": "ship", "status": "active" } }),
+            )
+            .await;
+        assert!(res.is_err(), "expected missing-model error");
+        assert!(
+            k.reader()
+                .await?
+                .session(&sid)?
+                .val
+                .and_then(|s| s.metadata)
+                .is_none(),
+            "failed goal start must not persist active metadata"
+        );
+        k.shutdown().await;
+    }
+
+    // Part B: queueing a user !shell during a goal turn must not stall goal continuation.
+    {
+        let e = env()?;
+        let (url, _) = serve(vec![
+            tool("c1", "shell", json!({ "command": "echo step1" })),
+            text("working"),
+            text("All done.\nGOAL COMPLETE"),
+        ])
+        .await?;
+        let mut c = cfg(&e.data, &url);
+        c.rules = Rules::new(vec![Rule::new("shell", "*", Action::Ask)?]);
+        let (k, sid, mut rx) = open(&e, c).await?;
+        k.set_metadata(
+            &sid,
+            json!({ "goal": { "text": "finish", "status": "active" } }),
+        )
+        .await?;
+        let req = opened(&mut rx).await?;
+        // Queue a user shell job while the goal turn is still running.
+        let k_sh = k.clone();
+        let sid_sh = sid.clone();
+        let sh_handle = tokio::spawn(async move { k_sh.shell(&sid_sh, "echo user-cmd").await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!sh_handle.is_finished());
+        // Allow the shell call so turn 1 finishes with "working".
+        assert!(k.reply(&request_id(&req)?, Reply::Allow));
+        sh_handle.await??;
+        // Wait until goal completes on its continuation turn!
+        eventually(Duration::from_secs(10), || async {
+            k.reader()
+                .await
+                .ok()
+                .and_then(|r| r.session(&sid).ok())
+                .and_then(|s| s.val)
+                .and_then(|s| s.metadata)
+                .and_then(|m| {
+                    m.pointer("/goal/status")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .as_deref()
+                == Some("completed")
+        })
+        .await?;
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn move_to_rejects_while_turn_is_running() -> Test {
+    let e = env()?;
+    let other = e.work.join("sub");
+    std::fs::create_dir_all(&other)?;
+    let (url, _) = serve(vec![
+        tool("c1", "shell", json!({ "command": "echo hold" })),
+        text("done"),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.rules = Rules::new(vec![Rule::new("shell", "*", Action::Ask)?]);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "hold").await?;
+    let req = opened(&mut rx).await?;
+    let err = k.move_to(&sid, "sub").await;
+    assert!(matches!(err, Err(Error::Busy(_))), "{err:?}");
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    eventually(Duration::from_secs(5), || async { !k.running(&sid) }).await?;
+    let moved = k.move_to(&sid, "sub").await?;
+    assert!(moved.ends_with("sub"), "{moved}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_after_usage_keeps_prior_attempt_usage_when_later_attempt_has_none() -> Test {
+    let e = env()?;
+    // Attempt 1 streams usage then truncates (retryable), attempt 2 returns 503 with no usage,
+    // attempt 3 succeeds with usage. Total usage must include attempt 1 + attempt 3.
+    let attempt1 = Script {
+        head: SSE_HEAD,
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"content":"part"}}]})),
+            chunk(json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}})),
+        ],
+        hang: false,
+    };
+    let attempt2 = Script {
+        head: "HTTP/1.1 503 Service Unavailable\r\nretry-after: 0\r\ncontent-length: 4\r\nconnection: close\r\n\r\n",
+        chunks: vec!["busy".into()],
+        hang: false,
+    };
+    let attempt3 = Script {
+        head: SSE_HEAD,
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":{"content":"ok"}}]})),
+            chunk(
+                json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":7}}),
+            ),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    };
+    let (url, _) = serve(vec![attempt1, attempt2, attempt3]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "hi").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let evs = events(&k, &sid).await?;
+    let step = evs
+        .iter()
+        .find(|ev| ev.kind == kind::STEP_FINISHED)
+        .ok_or("missing step.finished")?;
+    assert_eq!(step.data["usage"]["input"], 30);
+    assert_eq!(step.data["usage"]["output"], 12);
+    k.shutdown().await;
     Ok(())
 }

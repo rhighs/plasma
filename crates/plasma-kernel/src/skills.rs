@@ -244,12 +244,22 @@ pub fn scan(home: &Path, dir: &Path) -> Scan {
     let mut w = Walk::default();
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
     let projects = w.projects(&dir, home);
+    let trust_file = home.join(".plasma").join("trusted");
+    let trust_stamp = stamp(&trust_file);
+    w.stamps.push((trust_file, trust_stamp));
+    let trusted_dirs: HashSet<PathBuf> = crate::prompt::trusted_in(home)
+        .into_iter()
+        .flat_map(|t| {
+            let real = t.canonicalize().ok().filter(|r| *r != t);
+            std::iter::once(t).chain(real)
+        })
+        .collect();
     let personal = [home.join(".plasma"), home.join(".claude")];
     for r in &personal {
-        w.skills(&r.join("skills"), Origin::Global);
+        w.skills(&r.join("skills"), Origin::Global, None, true);
     }
     for r in &personal {
-        w.commands(&r.join("commands"), Origin::Global);
+        w.commands(&r.join("commands"), Origin::Global, None, true);
     }
     w.plasma_plugins(&personal[0].join("plugins"));
     w.installed(
@@ -257,15 +267,24 @@ pub fn scan(home: &Path, dir: &Path) -> Scan {
         &personal[1].join("settings.json"),
         &dir,
     );
+    let mut project_layers = Vec::new();
     for p in &projects {
+        let trusted = trusted_dirs.contains(p);
         for r in [".plasma", ".claude"] {
-            w.skills(&p.join(r).join("skills"), Origin::Project);
+            let layer = p.join(r);
+            if std::fs::symlink_metadata(&layer).is_ok_and(|m| m.is_symlink()) {
+                w.stamps.push((layer.clone(), stamp(&layer)));
+                w.warn(format!("{}: symlink; skipped", layer.display()));
+                continue;
+            }
+            project_layers.push((p.as_path(), layer, trusted));
         }
     }
-    for p in &projects {
-        for r in [".plasma", ".claude"] {
-            w.commands(&p.join(r).join("commands"), Origin::Project);
-        }
+    for (p, layer, trusted) in &project_layers {
+        w.skills(&layer.join("skills"), Origin::Project, Some(p), *trusted);
+    }
+    for (p, layer, trusted) in &project_layers {
+        w.commands(&layer.join("commands"), Origin::Project, Some(p), *trusted);
     }
     w.ranked()
 }
@@ -427,9 +446,45 @@ impl Walk {
         out
     }
 
+    /// For `Origin::Project` (`confine = Some(project_root)`), rejects symlinks
+    /// and verifies canonical confinement inside `project_root`. Missing paths
+    /// are stamped and return `false` without warning.
+    fn confined_dir(&mut self, dir: &Path, confine: Option<&Path>) -> bool {
+        let Some(proj) = confine else {
+            return true;
+        };
+        let Ok(meta) = std::fs::symlink_metadata(dir) else {
+            self.stamps.push((dir.to_owned(), stamp(dir)));
+            return false;
+        };
+        if meta.is_symlink() {
+            self.stamps.push((dir.to_owned(), stamp(dir)));
+            self.warn(format!("{}: symlink; skipped", dir.display()));
+            return false;
+        }
+        if !meta.is_dir() {
+            return false;
+        }
+        match dir.canonicalize() {
+            Ok(real) if real.starts_with(proj) => true,
+            Ok(_) => {
+                self.stamps.push((dir.to_owned(), stamp(dir)));
+                self.warn(format!(
+                    "{}: resolves outside project root; skipped",
+                    dir.display()
+                ));
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
     /// `<root>/<name>/SKILL.md` for each folder; a folder holding `commands`,
     /// `agents` or `skills` is also a plugin named for it.
-    fn skills(&mut self, root: &Path, origin: Origin) {
+    fn skills(&mut self, root: &Path, origin: Origin, confine: Option<&Path>, trusted: bool) {
+        if !self.confined_dir(root, confine) {
+            return;
+        }
         for d in self.list(root) {
             let Some(name) = d.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
                 continue;
@@ -437,14 +492,24 @@ impl Walk {
             if name.eq_ignore_ascii_case("synced") {
                 continue;
             }
-            let Some(mut s) = self.skill(&d, &name) else {
+            if !self.confined_dir(&d, confine) {
+                continue;
+            }
+            let Some(mut s) = self.skill(&d, &name, confine, trusted) else {
                 continue;
             };
             let mut shaped = false;
             for part in ["commands", "agents", "skills"] {
                 let p = d.join(part);
                 self.stamps.push((p.clone(), stamp(&p)));
-                shaped |= p.is_dir();
+                let ok = if confine.is_some() {
+                    std::fs::symlink_metadata(&p).is_ok_and(|m| !m.is_symlink() && m.is_dir())
+                        && p.canonicalize()
+                            .is_ok_and(|r| confine.is_none_or(|proj| r.starts_with(proj)))
+                } else {
+                    p.is_dir()
+                };
+                shaped |= ok;
             }
             let plugin = shaped.then(|| plugin_name(&name)).flatten();
             if let Some(p) = &plugin {
@@ -456,21 +521,40 @@ impl Walk {
             let tier = if origin == Origin::Global { 0 } else { 1 };
             let at = self.push(Found::new(s, origin), tier);
             if let Some(p) = plugin {
-                self.components(&Plugin { name: p, root: d }, Some(at), 4);
+                self.components(&Plugin { name: p, root: d }, Some(at), 4, confine, trusted);
             }
         }
     }
 
     /// The skill in folder `d`, when it holds a `SKILL.md` no earlier root
     /// already read through another path.
-    fn skill(&mut self, d: &Path, name: &str) -> Option<Skill> {
+    fn skill(
+        &mut self,
+        d: &Path,
+        name: &str,
+        confine: Option<&Path>,
+        trusted: bool,
+    ) -> Option<Skill> {
         let file = d.join("SKILL.md");
         let src = self.read(&file)?;
-        if !self.seen.insert(d.canonicalize().ok()?) {
+        let real = d.canonicalize().ok()?;
+        if let Some(proj) = confine
+            && (!real.starts_with(proj) || !file.canonicalize().is_ok_and(|f| f.starts_with(proj)))
+        {
+            self.warn(format!(
+                "{}: resolves outside project root; skipped",
+                file.display()
+            ));
+            return None;
+        }
+        if !self.seen.insert(real) {
             return None;
         }
         match skill::parse(&src, d, name) {
-            Ok(s) => Some(s),
+            Ok(mut s) => {
+                s.trusted = trusted;
+                Some(s)
+            }
             Err(e) => {
                 self.warnings.push(format!("{}: {e}", file.display()));
                 None
@@ -479,16 +563,26 @@ impl Walk {
     }
 
     /// `<dir>/**.md`: a command named for its path, `/` read as `:`.
-    fn commands(&mut self, dir: &Path, origin: Origin) {
+    fn commands(&mut self, dir: &Path, origin: Origin, confine: Option<&Path>, trusted: bool) {
         let tier = if origin == Origin::Global { 2 } else { 3 };
-        for (_, s) in self.command_files("", dir, 0) {
+        for (_, mut s) in self.command_files("", dir, 0, confine) {
+            s.trusted = trusted;
             self.push(Found::new(s, origin), tier);
         }
     }
 
-    fn command_files(&mut self, prefix: &str, dir: &Path, depth: usize) -> Vec<(String, Skill)> {
+    fn command_files(
+        &mut self,
+        prefix: &str,
+        dir: &Path,
+        depth: usize,
+        confine: Option<&Path>,
+    ) -> Vec<(String, Skill)> {
         let mut out = Vec::new();
-        if depth > DEPTH || !dir.canonicalize().is_ok_and(|c| self.listed.insert(c)) {
+        if depth > DEPTH || !self.confined_dir(dir, confine) {
+            return out;
+        }
+        if !dir.canonicalize().is_ok_and(|c| self.listed.insert(c)) {
             return out;
         }
         for p in self.list(dir) {
@@ -498,9 +592,13 @@ impl Walk {
             if name.starts_with('.') {
                 continue;
             }
+            if confine.is_some() && std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_symlink()) {
+                self.warn(format!("{}: symlink; skipped", p.display()));
+                continue;
+            }
             if p.is_dir() {
                 let sub = format!("{prefix}{name}:");
-                out.extend(self.command_files(&sub, &p, depth + 1));
+                out.extend(self.command_files(&sub, &p, depth + 1, confine));
                 continue;
             }
             let Some(stem) = name.strip_suffix(".md").filter(|s| !s.is_empty()) else {
@@ -509,7 +607,19 @@ impl Walk {
             let Some(src) = self.read(&p) else {
                 continue;
             };
-            if !p.canonicalize().is_ok_and(|c| self.seen.insert(c)) {
+            let Ok(real) = p.canonicalize() else {
+                continue;
+            };
+            if let Some(proj) = confine
+                && !real.starts_with(proj)
+            {
+                self.warn(format!(
+                    "{}: resolves outside project root; skipped",
+                    p.display()
+                ));
+                continue;
+            }
+            if !self.seen.insert(real) {
                 continue;
             }
             let cmd = format!("{prefix}{stem}");
@@ -534,10 +644,18 @@ impl Walk {
 
     /// The skills, commands and root skill of a plugin; `owner` is the skill
     /// whose folder is the plugin, when it is one.
-    fn components(&mut self, plugin: &Plugin, owner: Option<usize>, tier: u8) {
+    fn components(
+        &mut self,
+        plugin: &Plugin,
+        owner: Option<usize>,
+        tier: u8,
+        confine: Option<&Path>,
+        trusted: bool,
+    ) {
         let root = &plugin.root;
         let add = |w: &mut Self, mut s: Skill, bare: Vec<String>| {
             s.plugin = Some(plugin.clone());
+            s.trusted = trusted;
             let mut f = Found::new(s, Origin::Plugin);
             f.bare = bare;
             f.owner = owner;
@@ -556,37 +674,51 @@ impl Walk {
                     .push(format!("{}: {e}", root.join("SKILL.md").display())),
             }
         }
-        for d in self.list(&root.join("skills")) {
-            let Some(name) = d.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
-                continue;
-            };
-            if let Some(s) = self.skill(&d, &name) {
-                let (s, bare) = namespaced(s, &plugin.name);
-                add(self, s, bare);
+        let skills_dir = root.join("skills");
+        if self.confined_dir(&skills_dir, confine) {
+            for d in self.list(&skills_dir) {
+                let Some(name) = d.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+                    continue;
+                };
+                if !self.confined_dir(&d, confine) {
+                    continue;
+                }
+                if let Some(s) = self.skill(&d, &name, confine, trusted) {
+                    let (s, bare) = namespaced(s, &plugin.name);
+                    add(self, s, bare);
+                }
             }
         }
-        for (cmd, mut s) in self.command_files("", &root.join("commands"), 0) {
+        for (cmd, mut s) in self.command_files("", &root.join("commands"), 0, confine) {
             s.name = format!("{}:{cmd}", plugin.name);
             add(self, s, vec![cmd]);
         }
-        for p in self.list(&root.join("agents")) {
-            let hidden = p
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with('.'));
-            if hidden || p.extension().is_none_or(|x| x != "md") {
-                continue;
-            }
-            if let Some(mut d) = self.read(&p).and_then(|src| crate::agent::parse(&src)) {
-                d.name = format!("{}:{}", plugin.name, d.name);
-                d.tools = d
-                    .tools
-                    .map(|t| t.iter().map(|n| crate::agent::claude_tool(n)).collect());
-                d.deny = d
-                    .deny
-                    .iter()
-                    .map(|n| crate::agent::claude_tool(n))
-                    .collect();
-                self.agents.push((owner, d));
+        let agents_dir = root.join("agents");
+        if self.confined_dir(&agents_dir, confine) {
+            for p in self.list(&agents_dir) {
+                let hidden = p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+                if hidden || p.extension().is_none_or(|x| x != "md") {
+                    continue;
+                }
+                if let Some(proj) = confine
+                    && !p.canonicalize().is_ok_and(|r| r.starts_with(proj))
+                {
+                    continue;
+                }
+                if let Some(mut d) = self.read(&p).and_then(|src| crate::agent::parse(&src)) {
+                    d.name = format!("{}:{}", plugin.name, d.name);
+                    d.tools = d
+                        .tools
+                        .map(|t| t.iter().map(|n| crate::agent::claude_tool(n)).collect());
+                    d.deny = d
+                        .deny
+                        .iter()
+                        .map(|n| crate::agent::claude_tool(n))
+                        .collect();
+                    self.agents.push((owner, d));
+                }
             }
         }
     }
@@ -620,7 +752,7 @@ impl Walk {
             name,
             root: root.to_owned(),
         };
-        self.components(&plugin, None, tier);
+        self.components(&plugin, None, tier, None, true);
     }
 
     /// The plugins Claude Code installed, from its `installed_plugins.json`;

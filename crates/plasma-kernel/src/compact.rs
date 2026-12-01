@@ -89,7 +89,7 @@ const PROMPT: &str = "Summarize this session so far so the work can continue fro
 /// keeps signed thinking valid; every other model gets them cleared in
 /// `history::request`.
 pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
-    (m.provider.wire == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
+    (m.provider.wire_of(&m.id) == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
         keep: u32::try_from(KEEP).unwrap_or(u32::MAX),
         batch: u32::try_from(BATCH).unwrap_or(u32::MAX),
         exclude: KEPT_TOOLS.map(str::to_owned).to_vec(),
@@ -259,39 +259,54 @@ impl Kernel {
             Ok::<_, plasma_provider::Error>(())
         };
         let res = tokio::select! {
-            () = cancel.cancelled() => Err("Step interrupted".to_owned()),
-            r = call => r.map_err(|e| e.to_string()),
+            () = cancel.cancelled() => Err(None),
+            r = call => r.map_err(Some),
         };
         let mut data = step_ref;
         data["usage"] = json!(usage.as_ref().map(usage_json));
         let summary = text.trim();
-        let evs = match res {
+        let (evs, err) = match res {
             Ok(()) if finish == Some(Finish::Stop) && !summary.is_empty() => {
                 data["cost"] =
                     json!(usage.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p))));
                 data["finish"] = json!("stop");
-                vec![
-                    ev(
-                        sid,
-                        kind::SESSION_COMPACTED,
-                        json!({ "id": cid, "summary": summary, "reason": reason }),
-                    ),
-                    ev(sid, kind::STEP_FINISHED, data),
-                ]
+                (
+                    vec![
+                        ev(
+                            sid,
+                            kind::SESSION_COMPACTED,
+                            json!({ "id": cid, "summary": summary, "reason": reason }),
+                        ),
+                        ev(sid, kind::STEP_FINISHED, data),
+                    ],
+                    None,
+                )
             }
             r => {
-                data["error"] = json!(r.err().unwrap_or_else(|| {
-                    if finish != Some(Finish::Stop) {
-                        format!("summary did not finish with stop: {finish:?}")
-                    } else {
-                        "empty summary".to_owned()
+                let (msg, err) = match r {
+                    Err(Some(e)) => (e.to_string(), Some(crate::Error::Provider(e))),
+                    Err(None) => ("Step interrupted".to_owned(), None),
+                    Ok(()) => {
+                        let msg = if finish != Some(Finish::Stop) {
+                            format!("summary did not finish with stop: {finish:?}")
+                        } else {
+                            "empty summary".to_owned()
+                        };
+                        (msg.clone(), Some(crate::Error::Invalid(msg)))
                     }
-                }));
+                };
+                data["error"] = json!(msg);
                 data["aborted"] = json!(cancel.is_cancelled());
-                vec![ev(sid, kind::STEP_FAILED, data)]
+                (vec![ev(sid, kind::STEP_FAILED, data)], err)
             }
         };
         self.append(evs).await?;
+        if reason == "manual"
+            && !cancel.is_cancelled()
+            && let Some(err) = err
+        {
+            return Err(err);
+        }
         Ok(())
     }
 
@@ -356,5 +371,46 @@ mod tests {
                 "{s}"
             );
         }
+    }
+
+    #[test]
+    fn clear_uses_per_model_wire_of() {
+        use plasma_provider::{Auth, Effort, Model, Provider, Reasoning, Wire};
+
+        let provider = Provider {
+            name: "gateway".into(),
+            wire: Wire::OpenaiChat,
+            base_url: "http://127.0.0.1:9/v1".into(),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: vec![
+                Model {
+                    id: "claude-sonnet-4-5".into(),
+                    wire: Some(Wire::Anthropic),
+                    ..Model::default()
+                },
+                Model {
+                    id: "gpt-4o".into(),
+                    ..Model::default()
+                },
+            ],
+            reasoning: Reasoning::default(),
+        };
+        let claude = crate::Resolved {
+            provider: provider.clone(),
+            id: "claude-sonnet-4-5".into(),
+            full: "gateway/claude-sonnet-4-5".into(),
+            effort: Effort::HIGH,
+            key: None,
+        };
+        let gpt = crate::Resolved {
+            provider,
+            id: "gpt-4o".into(),
+            full: "gateway/gpt-4o".into(),
+            effort: Effort::HIGH,
+            key: None,
+        };
+        assert!(super::clear(&claude).is_some());
+        assert!(super::clear(&gpt).is_none());
     }
 }

@@ -392,6 +392,15 @@ impl Backend for Local {
                         ))
                     })?;
                     view::hydrate_reasoning_ordinals(r, &mut page.messages, snapshot.at)?;
+                    if page.events.iter().any(|e| {
+                        e.kind == crate::kind::STEP_FAILED
+                            && e.data.get("message_id").and_then(Value::as_str).is_none()
+                    }) {
+                        page.events.extend(r.aggregate_of(
+                            &sid,
+                            &[crate::kind::MESSAGE_CREATED, crate::kind::SESSION_COMPACTED],
+                        )?);
+                    }
                     let mut data = view::messages(&page.messages, &page.events);
                     if asc {
                         data.reverse();

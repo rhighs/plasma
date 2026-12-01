@@ -49,6 +49,8 @@ pub struct Skill {
     /// The directory `@./file`, `${CLAUDE_SKILL_DIR}` and commands resolve against.
     pub dir: PathBuf,
     pub plugin: Option<Plugin>,
+    /// True for built-in, global, personal plugin, and trusted-project skills.
+    pub trusted: bool,
 }
 
 enum Val {
@@ -353,6 +355,7 @@ pub fn parse(src: &str, dir: &Path, fallback: &str) -> Result<Skill, String> {
         body: body.to_owned(),
         dir: dir.to_path_buf(),
         plugin: None,
+        trusted: true,
     })
 }
 
@@ -447,7 +450,7 @@ pub fn expand(
         bad: None,
     };
     let mut out = String::new();
-    one(name, skills, run, &mut Vec::new(), &mut out, &mut st)?;
+    one(name, skills, run, &mut Vec::new(), &mut out, &mut st, true)?;
     let mut out = out.trim().to_owned();
     if !st.used && !args.is_empty() {
         out.push_str("\n\nARGUMENTS: ");
@@ -463,15 +466,17 @@ fn one(
     stack: &mut Vec<String>,
     out: &mut String,
     st: &mut State<'_>,
+    parent_trusted: bool,
 ) -> Result<(), String> {
     let s = find(skills, name).ok_or_else(|| format!("no skill named {name}"))?;
+    let trusted = parent_trusted && s.trusted;
     if stack.contains(&s.name) {
         stack.push(s.name.clone());
         return Err(format!("skill cycle: {}", stack.join(" → ")));
     }
     stack.push(s.name.clone());
     for u in &s.uses {
-        one(u, skills, run, stack, out, st)?;
+        one(u, skills, run, stack, out, st, trusted)?;
         out.push_str("\n\n");
     }
     let body = s.body.as_str();
@@ -489,17 +494,29 @@ fn one(
             && tail.starts_with("```!")
             && let Some((cmd, len)) = fence(tail)
         {
+            if !trusted {
+                return Err(format!(
+                    "skill `{}` is from an untrusted project and cannot run inline commands; run `plasma trust` in this project first",
+                    s.name
+                ));
+            }
             let cmd = command(cmd, s, st)?;
             out.push_str(&run(cmd.trim())?);
             rest = &tail[len..];
         } else if spaced && let Some(cmd) = inline(tail) {
+            if !trusted {
+                return Err(format!(
+                    "skill `{}` is from an untrusted project and cannot run inline commands; run `plasma trust` in this project first",
+                    s.name
+                ));
+            }
             out.push_str(&run(&command(cmd, s, st)?)?);
             rest = &tail[cmd.len() + 3..];
         } else if let Some(word) = mention(before, tail) {
             if let Some(file) = word.strip_prefix("./") {
                 out.push_str(&include(s, file)?);
             } else if find(skills, word).is_some() {
-                one(word, skills, run, stack, out, st)?;
+                one(word, skills, run, stack, out, st, trusted)?;
             } else {
                 out.push_str(&tail[..=word.len()]);
             }
@@ -649,12 +666,48 @@ fn safe_char(c: char) -> bool {
         )
 }
 
+fn safe_windows_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/' | '+' | '=' | ',')
+}
+
+fn safe_windows_path_char(c: char) -> bool {
+    safe_windows_char(c) || c == '\\'
+}
+
 /// `v` as one literal word wherever the shell reads it: quoted to match the
 /// quotes it sits in. In a `tricky` command, whose quoting this cannot follow,
 /// a value from the arguments must be a plain word and any other value (a
 /// path) is single-quoted. A value from the arguments is quoted even when
-/// plain.
+/// plain. On Windows, POSIX quoting is unsafe in PowerShell and `cmd.exe`, so
+/// argument values are restricted to plain safe characters.
 fn shell_word(v: &str, q: Quote, tricky: bool, from_args: bool) -> Option<String> {
+    shell_word_for(v, q, tricky, from_args, cfg!(windows))
+}
+
+fn shell_word_for(
+    v: &str,
+    q: Quote,
+    tricky: bool,
+    from_args: bool,
+    windows: bool,
+) -> Option<String> {
+    if windows {
+        if from_args {
+            return v.chars().all(safe_windows_char).then(|| v.to_owned());
+        }
+        if v.chars().all(safe_windows_path_char) {
+            return Some(v.to_owned());
+        }
+        if v.chars()
+            .any(|c| matches!(c, '"' | '\'' | '$' | '`' | '%' | '\r' | '\n' | '\0'))
+        {
+            return None;
+        }
+        return match q {
+            Quote::Bare => Some(format!("\"{v}\"")),
+            Quote::Double | Quote::Single => Some(v.to_owned()),
+        };
+    }
     let safe = v.chars().all(safe_char);
     let single = || format!("'{}'", v.replace('\'', "'\\''"));
     if tricky {
@@ -855,6 +908,7 @@ mod tests {
             body: body.into(),
             dir: std::env::temp_dir(),
             plugin: None,
+            trusted: true,
         }
     }
 
@@ -1344,5 +1398,78 @@ mod tests {
         );
         assert_eq!(words("  "), Vec::<String>::new());
         assert_eq!(words("\"open end"), ["open end"]);
+    }
+
+    #[test]
+    fn untrusted_skill_refuses_inline_and_fenced_commands_but_expands_plain_text()
+    -> Result<(), String> {
+        let mut plain = skill("plain", "Hello $ARGUMENTS", &[]);
+        plain.trusted = false;
+        assert_eq!(
+            expand("plain", "world", &[plain], &VARS, &mut no_run)?,
+            "Hello world"
+        );
+
+        let mut inline_s = skill("bad", "Out: !`echo hi`", &[]);
+        inline_s.trusted = false;
+        let err = expand("bad", "", &[inline_s], &VARS, &mut no_run)
+            .err()
+            .unwrap_or_default();
+        assert!(err.contains("plasma trust"), "{err}");
+
+        let mut fenced_s = skill("bad2", "```!\necho hi\n```", &[]);
+        fenced_s.trusted = false;
+        let err = expand("bad2", "", &[fenced_s], &VARS, &mut no_run)
+            .err()
+            .unwrap_or_default();
+        assert!(err.contains("plasma trust"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn windows_shell_word_rejects_injection_in_arguments_and_quotes_safe_paths() {
+        for ok in ["main", "src/a_1.rs", "v1.2.3", "a=b,c+d:e"] {
+            assert_eq!(
+                shell_word_for(ok, Quote::Bare, false, true, true).as_deref(),
+                Some(ok),
+                "{ok}"
+            );
+        }
+        for bad in [
+            "x;id",
+            "'quoted'",
+            "\"quoted\"",
+            "%PATH%",
+            "$(whoami)",
+            "`id`",
+            "two words",
+            "@splat",
+            "a|b",
+            "a&b",
+            "a\nb",
+        ] {
+            for q in [Quote::Bare, Quote::Single, Quote::Double] {
+                assert_eq!(
+                    shell_word_for(bad, q, false, true, true),
+                    None,
+                    "expected reject for {bad:?}"
+                );
+            }
+        }
+        assert_eq!(
+            shell_word_for(
+                r"C:\Users\Alice Smith\proj",
+                Quote::Bare,
+                false,
+                false,
+                true
+            )
+            .as_deref(),
+            Some(r#""C:\Users\Alice Smith\proj""#)
+        );
+        assert_eq!(
+            shell_word_for(r"C:\Users\$evil\proj", Quote::Bare, false, false, true),
+            None
+        );
     }
 }

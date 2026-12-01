@@ -307,6 +307,16 @@ impl Translator {
                 .and_then(|t| serde_json::from_value::<crate::Task>(t.clone()).ok())
                 .map(|t| vec![("task.updated", json!({ "task": view::task(&t, None) }))])
                 .unwrap_or_default(),
+            kind::SESSION_COMPACTED => vec![
+                (
+                    "session.inbox.delivered",
+                    json!({
+                        "sessionID": sid,
+                        "inboxID": d.get("id"),
+                    }),
+                ),
+                ("session.model.updated", json!({ "sessionID": sid })),
+            ],
             kind::TODO_UPDATED => vec![(
                 "session.todo",
                 json!({ "sessionID": sid, "todos": d.get("todos").cloned().unwrap_or_else(|| json!([])) }),

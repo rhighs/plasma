@@ -91,10 +91,12 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
                 if !turn_id.is_empty() {
                     k.end_failed(&sid, &turn_id, rid.as_deref(), &e, &recorded)
                         .await;
-                }
-                Outcome {
-                    reason: "failed",
-                    ..Outcome::default()
+                    Outcome {
+                        reason: "failed",
+                        ..Outcome::default()
+                    }
+                } else {
+                    Outcome::default()
                 }
             }
         };
@@ -871,6 +873,9 @@ impl Kernel {
                 cache_key: Some(sid.to_owned()),
             };
             m.provider.tune(&mut req, &m.effort);
+            if cancel.is_cancelled() {
+                return Ok("interrupted");
+            }
             let mid = id("msg");
             self.append(vec![
                 ev(
@@ -888,6 +893,7 @@ impl Kernel {
             let started = Instant::now();
             log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.start", "turn_id": turn_id, "step": step}));
             if cancel.is_cancelled() {
+                self.aborted(sid, turn_id, step, &mid, None).await?;
                 return Ok("interrupted");
             }
             self.consume_inputs(sid, turn_id, &mid).await?;
@@ -922,7 +928,9 @@ impl Kernel {
                     break (acc, end);
                 };
                 tries += 1;
-                spent = acc.usage.map(|u| add_usage(spent, u));
+                if let Some(u) = acc.usage {
+                    spent = Some(add_usage(spent, u));
+                }
                 log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
                 let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
                 self.append(vec![ev(

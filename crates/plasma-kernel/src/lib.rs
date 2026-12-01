@@ -98,6 +98,8 @@ pub mod kind {
     pub const PART_DELTA: &str = "part.delta";
     pub const MCP_FAILED: &str = "mcp.failed";
     pub const TASK_UPDATED: &str = "task.updated";
+    /// Records background task completions already delivered via `shell(wait)`.
+    pub const TASK_NOTIFIED: &str = "task.notified";
     /// A post on an agent tree's team board, kept on the root session.
     pub const BOARD_POSTED: &str = "board.posted";
     /// A checklist snapshot on an agent tree's root session.
@@ -325,6 +327,7 @@ struct Inner {
     snap: tokio::sync::Mutex<()>,
     question_lock: tokio::sync::Mutex<()>,
     todo_lock: tokio::sync::Mutex<()>,
+    board_lock: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
@@ -365,6 +368,8 @@ struct Run {
     activity_busy: bool,
     /// When the last activity call started.
     activity_at: Option<Instant>,
+    /// Generation bumped on turn clear/transition so stale activity drops.
+    activity_gen: u64,
     /// Present while a step waits out its retry backoff; notifying it retries now.
     wake: Option<Arc<tokio::sync::Notify>>,
 }
@@ -611,6 +616,7 @@ impl Kernel {
                 snap: tokio::sync::Mutex::new(()),
                 question_lock: tokio::sync::Mutex::new(()),
                 todo_lock: tokio::sync::Mutex::new(()),
+                board_lock: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
             }),
         };
@@ -1009,6 +1015,7 @@ impl Kernel {
         };
         let rules: Vec<Rule> = chain
             .iter()
+            .filter(|s| s.trusted)
             .flat_map(|s| skills::grants(&s.allowed))
             .filter_map(|(tool, pattern)| Rule::new(tool, &pattern, Action::Allow).ok())
             .collect();
@@ -1117,6 +1124,76 @@ impl Kernel {
         Ok(admission)
     }
 
+    /// Injects a steering job into `sid` only while it has an active running
+    /// turn; never starts a new turn.
+    async fn inject_running(
+        &self,
+        sid: &str,
+        request_id: &str,
+        text: &str,
+        mut job: Job,
+    ) -> Result<bool> {
+        let active = |runs: &HashMap<String, Run>| {
+            runs.get(sid).is_some_and(|r| {
+                r.task.is_some()
+                    && !r.deleting
+                    && r.cancel.as_ref().is_some_and(|c| !c.is_cancelled())
+            })
+        };
+        if self.inner.stopping.load(Ordering::Acquire) || !active(&self.runs()) {
+            return Ok(false);
+        }
+        let s = self.session(sid)?;
+        self.model_for(&s).await?;
+        let event_id = format!("prompt:{sid}:{request_id}");
+        let mut data = json!({
+            "request_id": request_id, "text": text,
+            "files": job.files, "steer": job.steer, "agent": job.agent, "intent": "steer",
+        });
+        if let Some(s) = &job.synthetic {
+            data["synthetic"] = json!(true);
+            data["description"] = json!(s.description);
+            data["metadata"] = json!(s.metadata);
+        }
+        let queued = NewEvent {
+            id: event_id,
+            aggregate_id: sid.to_owned(),
+            kind: kind::PROMPT_QUEUED.to_owned(),
+            version: 1,
+            data,
+        };
+        match self.append(vec![queued]).await {
+            Err(Error::Store(plasma_store::Error::Duplicate(_))) => return Ok(true),
+            r => r?,
+        };
+        job.request_id = Some(request_id.to_owned());
+        job.text = Some(text.to_owned());
+        let admission = {
+            let mut runs = self.runs();
+            if self.inner.stopping.load(Ordering::Acquire) || !active(&runs) {
+                None
+            } else if let Some(run) = runs.get_mut(sid) {
+                run.queue.push_back(job);
+                Some(Admission::Queued(run.queue.len()))
+            } else {
+                None
+            }
+        };
+        let Some(admission) = admission else {
+            let _ = self
+                .append(vec![ev(
+                    sid,
+                    kind::PROMPT_CANCELLED,
+                    json!({ "request_id": request_id }),
+                )])
+                .await;
+            return Ok(false);
+        };
+        self.input_admitted(sid, request_id, admission, true)
+            .await?;
+        Ok(true)
+    }
+
     /// Runs a user command in the session's directory as a turn of its own,
     /// queued like a prompt, and returns when it exits or is interrupted.
     pub async fn shell(&self, sid: &str, command: &str) -> Result<()> {
@@ -1216,6 +1293,9 @@ impl Kernel {
     /// Returns the new directory.
     pub async fn move_to(&self, sid: &str, directory: &str) -> Result<String> {
         let s = self.session(sid)?;
+        if self.running(sid) {
+            return Err(Error::Busy(sid.to_owned()));
+        }
         let to = Path::new(&s.directory).join(directory);
         let to = std::fs::canonicalize(&to)
             .ok()

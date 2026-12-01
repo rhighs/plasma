@@ -156,14 +156,14 @@ impl Kernel {
             )
         })?;
         let root = self.tree_root(sid).map_err(failed)?;
-        let reader = self.reader().await.map_err(failed)?;
-        let log = reader
-            .aggregate_of(&root, &[kind::BOARD_POSTED])
-            .map_err(failed)?;
-        drop(reader);
-        let all = posts(&log);
         match call {
             Call::Read { channel, since } => {
+                let reader = self.reader().await.map_err(failed)?;
+                let log = reader
+                    .aggregate_of(&root, &[kind::BOARD_POSTED])
+                    .map_err(failed)?;
+                drop(reader);
+                let all = posts(&log);
                 let channel = channel.map(|c| norm(&c));
                 let picked: Vec<&Post> = all
                     .iter()
@@ -203,17 +203,27 @@ impl Kernel {
                     .map(|n| norm(n))
                     .filter(|n| !n.is_empty())
                     .collect();
-                let post = Post {
-                    seq: all.last().map_or(1, |p| p.seq + 1),
-                    from: from.clone(),
-                    to: to.clone(),
-                    channel: channel.map_or_else(|| "general".into(), |c| norm(&c)),
-                    text: clip(text),
-                    at: now(),
+                let post = {
+                    let _guard = self.inner.board_lock.lock().await;
+                    let reader = self.reader().await.map_err(failed)?;
+                    let log = reader
+                        .aggregate_of(&root, &[kind::BOARD_POSTED])
+                        .map_err(failed)?;
+                    drop(reader);
+                    let all = posts(&log);
+                    let post = Post {
+                        seq: all.last().map_or(1, |p| p.seq + 1),
+                        from: from.clone(),
+                        to: to.clone(),
+                        channel: channel.map_or_else(|| "general".into(), |c| norm(&c)),
+                        text: clip(text),
+                        at: now(),
+                    };
+                    self.append(vec![ev(&root, kind::BOARD_POSTED, json!({ "post": post }))])
+                        .await
+                        .map_err(failed)?;
+                    post
                 };
-                self.append(vec![ev(&root, kind::BOARD_POSTED, json!({ "post": post }))])
-                    .await
-                    .map_err(failed)?;
                 let report = self.deliver(sid, &root, &team, &post).await;
                 Ok(plasma_tools::Output {
                     text: format!("Posted #{} as {from}. {report}", post.seq),
@@ -258,7 +268,14 @@ impl Kernel {
                 ..Job::default()
             };
             let rid = format!("board:{}:{}", post.seq, id("to"));
-            if self.enqueue(&sid, &rid, &body, job, false).await.is_ok() {
+            let delivered = if sid == root {
+                self.enqueue(&sid, &rid, &body, job, false).await.is_ok()
+            } else {
+                self.inject_running(&sid, &rid, &body, job)
+                    .await
+                    .is_ok_and(|ok| ok)
+            };
+            if delivered {
                 told.push(name);
             } else {
                 missed.push(name);
@@ -310,5 +327,123 @@ mod tests {
         let s = "x".repeat(TEXT_CAP + 10);
         assert!(clip(&s).ends_with("(clipped)"));
         assert!(clip("short") == "short");
+    }
+
+    #[tokio::test]
+    async fn concurrent_board_posts_get_distinct_monotonic_seqs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            crate::Config::new(Vec::new(), dir.path().join("cred")),
+        )?;
+        let sid = k
+            .create(crate::NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let mut handles = Vec::new();
+        for i in 0..8 {
+            let k = k.clone();
+            let sid = sid.clone();
+            handles.push(tokio::spawn(async move {
+                k.board_tool(
+                    &sid,
+                    json!({ "action": "post", "text": format!("msg {i}") }),
+                )
+                .await
+            }));
+        }
+        for h in handles {
+            h.await??;
+        }
+        let log = k
+            .reader()
+            .await?
+            .aggregate_of(&sid, &[kind::BOARD_POSTED])?;
+        let seqs: Vec<u64> = posts(&log).into_iter().map(|p| p.seq).collect();
+        assert_eq!(seqs, (1..=8).collect::<Vec<_>>());
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deliver_to_finished_teammate_does_not_spawn_a_new_turn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
+
+        let dir = tempfile::tempdir()?;
+        let provider = Provider {
+            name: "fake".into(),
+            wire: Wire::OpenaiChat,
+            base_url: "http://127.0.0.1:9/v1".into(),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: vec![Model {
+                id: "m1".into(),
+                ..Model::default()
+            }],
+            reasoning: Reasoning::default(),
+        };
+        let mut cfg = crate::Config::new(vec![provider], dir.path().join("cred"));
+        cfg.model = Some("fake/m1".into());
+        let k = Kernel::open(dir.path(), cfg)?;
+        let root = k
+            .create(crate::NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let child = k
+            .create(crate::NewSession {
+                directory: dir.path().display().to_string(),
+                parent_id: Some(root.clone()),
+                ..Default::default()
+            })
+            .await?;
+        let at = now();
+        let stale_team = vec![Task {
+            id: "task_scout".into(),
+            parent_id: root.clone(),
+            session_id: child.clone(),
+            agent: None,
+            slug: Some("scout".into()),
+            kind: "agent".into(),
+            title: "scout".into(),
+            prompt: "scout".into(),
+            model: None,
+            background: true,
+            status: "running".into(),
+            attempt: 1,
+            result: None,
+            error: None,
+            log: None,
+            call_id: None,
+            created: at,
+            updated: at,
+            started: Some(at),
+            completed: None,
+        }];
+        let post = Post {
+            seq: 1,
+            from: LEAD.into(),
+            to: vec!["scout".into()],
+            channel: "general".into(),
+            text: "ping".into(),
+            at,
+        };
+        // Child has no active run in k.runs(): deliver must NOT spawn a turn.
+        let report = k.deliver(&root, &root, &stale_team, &post).await;
+        assert!(report.contains("Not delivered to scout"), "{report}");
+        assert!(!k.running(&child));
+        assert!(
+            k.reader()
+                .await?
+                .aggregate_of(&child, &[kind::PROMPT_QUEUED])?
+                .is_empty()
+        );
+        k.shutdown().await;
+        Ok(())
     }
 }

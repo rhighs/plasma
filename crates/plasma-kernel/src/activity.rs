@@ -65,6 +65,11 @@ fn clean(reply: &str) -> Option<String> {
 impl Kernel {
     /// Blanks the strip when a turn starts, so the last turn's words never show.
     pub(crate) fn clear_activity(&self, sid: &str) {
+        if let Some(run) = self.runs().get_mut(sid) {
+            run.activity_gen = run.activity_gen.wrapping_add(1);
+            run.activity_busy = false;
+            run.activity_at = None;
+        }
         self.live(sid, ACTIVITY, json!({ "sessionID": sid, "text": "" }));
     }
 
@@ -77,26 +82,37 @@ impl Kernel {
         {
             return;
         }
-        {
+        let generation = {
             let mut runs = self.runs();
             let Some(run) = runs.get_mut(sid) else { return };
-            if run.activity_busy || run.activity_at.is_some_and(|t| t.elapsed() < GAP) {
+            if run.cancel.is_none()
+                || run.activity_busy
+                || run.activity_at.is_some_and(|t| t.elapsed() < GAP)
+            {
                 return;
             }
             run.activity_busy = true;
             run.activity_at = Some(Instant::now());
-        }
+            run.activity_gen
+        };
         let (k, sid) = (self.clone(), sid.to_owned());
         tokio::spawn(async move {
             let text = tokio::time::timeout(DEADLINE, k.activity_words(&sid, brief))
                 .await
                 .ok()
                 .flatten();
-            let live = {
+            let emit = {
                 let mut runs = k.runs();
-                runs.get_mut(&sid).map(|run| run.activity_busy = false)
+                runs.get_mut(&sid).is_some_and(|run| {
+                    if run.activity_gen == generation {
+                        run.activity_busy = false;
+                        run.cancel.is_some()
+                    } else {
+                        false
+                    }
+                })
             };
-            if let (Some(()), Some(text)) = (live, text) {
+            if emit && let Some(text) = text {
                 k.live(&sid, ACTIVITY, json!({ "sessionID": sid, "text": text }));
             }
         });
@@ -187,5 +203,38 @@ mod tests {
         );
         assert_eq!(call_brief("read", &json!({ "path": "a.rs" })), "read a.rs");
         assert_eq!(call_brief("board", &json!({})), "board");
+    }
+
+    #[tokio::test]
+    async fn clear_activity_bumps_generation_and_skips_when_turn_is_idle()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut cfg = crate::Config::new(Vec::new(), dir.path().join("cred"));
+        cfg.activity = true;
+        let k = Kernel::open(dir.path(), cfg)?;
+        let sid = k
+            .create(crate::NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        k.runs().insert(sid.clone(), crate::Run::default());
+        // With cancel == None (idle), note_activity must not start a task.
+        k.note_activity(&sid, "reading a.rs".into());
+        assert!(!k.runs().get(&sid).is_some_and(|r| r.activity_busy));
+
+        // clear_activity must advance activity_gen and clear busy state.
+        let before = k.runs().get(&sid).map(|r| r.activity_gen).unwrap_or(0);
+        if let Some(r) = k.runs().get_mut(&sid) {
+            r.activity_busy = true;
+        }
+        k.clear_activity(&sid);
+        let after = k
+            .runs()
+            .get(&sid)
+            .map(|r| (r.activity_gen, r.activity_busy));
+        assert_eq!(after, Some((before.wrapping_add(1), false)));
+        k.shutdown().await;
+        Ok(())
     }
 }
