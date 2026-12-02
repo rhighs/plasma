@@ -18,4 +18,4 @@ Client logs live at `$XDG_DATA_HOME/plasma/log/tui.log` (default `~/.local/share
 
 ## macOS permissions
 
-macOS can re-prompt for directory access after every reinstall if `plasma` only has an ad hoc signature. `install.sh` signs with `PLASMA_CODESIGN_IDENTITY` when set, falls back to the first codesigning identity from `security find-identity -v -p codesigning`, and uses ad hoc signing only if none exist. Run `script/codesign-setup` once to create a local certificate, then rerun `./install.sh`.
+macOS can re-prompt for directory access after every reinstall if `plasma` only has an ad hoc signature. `install.sh` signs with `PLASMA_CODESIGN_IDENTITY` when set, otherwise looks up the `Plasma Local Signing` certificate from `security find-identity -v -p codesigning`, and falls back to ad hoc signing (`-`) if it is not installed. Run `script/codesign-setup` once to create that local certificate, then rerun `./install.sh`.

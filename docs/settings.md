@@ -18,6 +18,7 @@ Standard XDG overrides (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`) re
 model = "openai/gpt-5.4"                # default <provider>/<model>; PLASMA_MODEL wins
 image_model = "openai/gpt-image-1"      # optional <provider>/<model> for the image tool
 effort = "high"                         # reasoning level supported by the model; /effort lists options
+activity = true                         # false disables the short model-written activity strip
 
 [compaction]
 buffer = 33000                          # headroom before compacting: token count or "20%"
@@ -25,6 +26,8 @@ buffer = 33000                          # headroom before compacting: token coun
 
 [agents]
 max_concurrent = 16                     # max concurrent subagents across sessions; unset = unlimited
+# fast = "openai/gpt-5.4-mini"          # optional model for subagents spawned with model = "fast"
+# strong = "openai/gpt-5.4-pro"         # optional model for subagents spawned with model = "strong"
 
 [update]
 channel = "stable"                      # release track for `plasma update`: "stable" or "dev"
@@ -56,9 +59,10 @@ url = "http://localhost:8080" # required for searxng; optional endpoint override
 
 `[web]` loads from `~/.plasma` and project `.plasma/config.toml` layers directly (innermost wins). Startup fails on missing keys (`brave`, `tavily`), unknown providers, or `searxng` without `url`.
 
-### Subagent concurrency and compaction
+### Subagent concurrency, model tiers, and compaction
 
 - `[agents] max_concurrent`: positive integer capping concurrent child sessions across all sessions (default unlimited; innermost layer wins; `0` is a startup error). Excess tasks wait FIFO in `pending` state without failing.
+- `[agents] fast` and `[agents] strong`: optional `<provider>/<model>` targets resolved when a subagent spawns with `model = "fast"` or `model = "strong"` (unset tiers inherit the parent's model).
 - `[compaction] buffer`: context headroom kept free before triggering compaction, specified as a token count (`30000`) or window percentage (`"20%"`, 1% to 90%). Default is `33000` (20,000 output reserve + 13,000 margin).
 - `[compaction] at`: trigger threshold as a percentage of total context window (`"50%"` to `"95%"`). Overrides `buffer` when both are present. Adjusting `compact at` inside `/settings` (60, 70, 80, 85, 90, 95) writes to `config.toml` and takes effect on the next step with no restart.
 
@@ -237,7 +241,7 @@ Both flags toggle live inside `/settings`. With `model = true`, the `skill` tool
 
 ## Agents
 
-Custom agent definitions are Markdown files with frontmatter (`name`, `description`, `tools`, `model`) placed in `agents/` within any `.plasma` layer or plugin (`<plugin>:<agent>`). Claude Code tool names (`Bash`, `WebFetch`) map automatically to Plasma tool names, and `disallowedTools` subtracts from `tools` (scoped entries like `Bash(rm *)` remove the whole tool; `mcp__server` removes that server's tools). Only you invoke custom agents via `@name`; model-spawned subagents run as plain copies of the active session.
+Custom agent definitions are Markdown files with frontmatter (`name`, `description`, `tools`, `model`) placed in `agents/` within any `.plasma` layer or plugin (`<plugin>:<agent>`). Claude Code tool names (`Bash`, `WebFetch`) map automatically to Plasma tool names, and `disallowedTools` subtracts from `tools` (scoped entries like `Bash(rm *)` remove the whole tool; `mcp__server` removes that server's tools). Invoke custom agents via `@name` in a prompt or let the model spawn them with `agent(agent: "<name>", ...)`.
 
 ## `[tui]`
 
@@ -266,7 +270,7 @@ Missing files or tables fall back silently to defaults; unreadable or malformed 
 | `theme.name` | Accepted for compatibility and mapped to the single Console palette (see [themes](themes.md)). |
 | `session.thinking` | `show` (default) or `hide` for newly opened sessions (`ctrl+x t` toggles per session). |
 | `terminal.title` | `true` updates terminal title (`plasma`, `plasma · input needed`) for multiplexers like tmux. Default `false`. |
-| `terminal.screen` | `fullscreen` (default alternate screen) or `inline` (viewport beneath native scrollback). Overridden by `--inline`/`--fullscreen` flags or `/mode`. |
+| `terminal.screen` | `fullscreen` (default alternate screen) or `inline` (viewport beneath native scrollback). Overridden by `--inline` or the **Screen** row in `/settings`. |
 | `terminal.kitty_keyboard` | `false` disables probing/requesting Kitty keyboard protocol. Default `true`. |
 
 Unrecognized keys under `[tui]` and `[tui.keybinds]` parse without errors and have no effect.
@@ -275,7 +279,7 @@ Unrecognized keys under `[tui]` and `[tui.keybinds]` parse without errors and ha
 
 Interactive client preferences persist separately in `$XDG_STATE_HOME/plasma/state.toml` (default `$HOME/.local/state/plasma/state.toml`, written atomically with mode `0600` without following symlinks). Missing or unreadable files fall back cleanly to `config.toml` and defaults.
 
-Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by `/settings` and `/theme`:
+Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by `/settings`:
 
 - `screen`: `fullscreen` or `inline` (overrides `[tui.terminal] screen`; CLI flags still win).
 - `thinking`: default reasoning visibility for new sessions (overrides `[tui.session] thinking`).

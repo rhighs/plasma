@@ -45,13 +45,13 @@ Fixed keys active whenever no popup, form, or overlay has focus:
 
 | Key | Action |
 | --- | --- |
-| `enter` | Submit draft. On an empty draft, open the newest child session. |
+| `enter` | Submit draft. On an empty draft, open the newest active (`running` or `waiting`) child session. |
 | `alt+enter`, `ctrl+j` | Insert a newline (`shift+enter` also works when the terminal distinguishes it). |
 | `ctrl+c` | Clear the draft without interrupting active work or quitting. |
 | `ctrl+u` | Clear the draft. |
 | `ctrl+a` | Select all draft text when non-empty; open tasks overlay when empty. |
 | `ctrl+l` | Redraw/re-emit the transcript at the current terminal width. |
-| `esc` | Close popups/overlays first. Otherwise interrupt a running turn, exit shell mode on an empty draft, or step back to the parent session (inside a child session, `esc` returns to the parent without stopping the child; stop a child task from the tasks panel or `/tasks`). |
+| `esc` | Close popups/overlays first. Otherwise interrupt a running turn (with a 400 ms cooldown), exit shell mode on an empty draft, or step back to the parent session when idle (inside a running child session, `esc` interrupts the child first; press `esc` again once idle to return to the parent, or stop child tasks from the tasks panel or `/tasks`). |
 | `!` (empty draft) | Toggle shell mode. Submit normally, or prefix with `& command` to launch a background shell task immediately. |
 | `?` (empty draft), `f1` | Open help overlay. |
 | `↑` `↓` `←` `→` `home` `end` | Move cursor (`↑` on line 1 and `↓` on the last line cycle prompt history). |
@@ -80,8 +80,8 @@ Inside the background shell stream viewer (`ShellView`, opened by selecting a ba
 
 | Key | Action |
 | --- | --- |
-| `↑` `↓`, `pgup` `pgdn` | Scroll through the live log tail (up to 512 KiB); `end` resumes auto-follow. |
-| `x` | Stop the running background command. |
+| `↑` `↓`, `pgup` `pgdn` | Scroll through the live log tail (up to 512 KiB); `home` jumps to the top and `end` resumes auto-follow. |
+| `x`, `ctrl+c` | Prompt to stop (`y` confirms) if running; `ctrl+c` closes the viewer once finished. |
 | `esc` | Return to the session transcript. |
 
 ## Home
@@ -153,6 +153,8 @@ Applies to sessions, models, tasks, questions, commands, skills, MCP servers, in
 | `esc` | Close overlay. |
 | `↑` / `↓`, `pgup` / `pgdn` | Move selection. |
 | typing, `backspace` | Filter rows (in filterable list overlays). |
+| `x` (`/tasks`, empty filter) | Prompt to stop (`y` confirms) the selected running subagent or background shell. |
+| `r` (`/tasks`, `/sessions`, empty filter) | In `/tasks`: restart a finished subagent task in its child session. In `/sessions`: switch and resume/retry immediately. |
 
 ## Slash commands
 

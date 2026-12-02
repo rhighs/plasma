@@ -563,8 +563,8 @@ class DriverSession:
         ]
         if inline:
             args.append("--inline")
-        if yolo:
-            args.append("--yolo")
+        # `yolo` is accepted for caller compatibility; Plasma has no permission prompts.
+        _ = yolo
         if first_run:
             args.append("--first-run")
         else:

@@ -11,7 +11,7 @@ Tool output defaults to `compact` in `/settings` across both modes: finished mod
 - **Fullscreen (default)**: Uses the terminal's alternate screen.
   - **Scrolling**: Transcript fills the area above the composer and follows live output automatically. Scroll with `pageup` and `pagedown`; while scrolled back, the top composer border displays `↓ N more · end jumps to latest` and incoming chunks keep your viewport stable. Wrapped rows cache per width and message revision so frames re-wrap only changed items.
   - **Expand/fold**: Press `ctrl+o` to expand or fold tool call details across the transcript.
-  - **Background shell viewer**: Running background shell commands appear in the anchored tasks panel with distinct shell visuals (`▁▃▅▇` activity bar, `$` prefix, and `bg` badge). Highlight a shell row and press `enter` (or open it from `/tasks`) to enter the live `ShellView` stream viewer: read the full command, watch streaming output from the task log tail (up to 512 KiB), scroll with arrows and page keys, stop it with `x`, and return with `esc`.
+  - **Background shell viewer**: Running background shell commands appear in the anchored tasks panel with distinct shell visuals (`▁▃▅▇` activity bar, `$` prefix, and `bg` badge). Highlight a shell row and press `enter` (or open it from `/tasks`) to enter the live `ShellView` stream viewer: read the full command, watch streaming output from the task log tail (up to 512 KiB), scroll with arrows, page keys, `home`, and `end`, prompt to stop with `x` or `ctrl+c` (`y` confirms; `ctrl+c` closes once finished), and return with `esc`.
   - **Grouped runs**: Compact mode collapses consecutive finished calls into one line such as `✓ ran 2 commands, read 3 files · 4.1s`. Press `ctrl+o` to expand individual calls; active calls remain visible underneath.
   - **Tool output & status labels**: In full or expanded view, output hangs under `⎿` (`\` in ASCII), showing three preview lines followed by `… N more lines`. Zero exit status is omitted in previews and shown as `exit 0` when expanded; non-zero exits mark the row failed with `exit N`. Structured tags describe outcomes in plain words (`timed out`, `signal N`, `cancelled`, `truncated`, `no matches`, `started in background`) so color is never required. Expanded calls also note exact byte truncation (`output truncated by the tool (N bytes omitted)`).
   - **Exit**: Leaving Plasma restores the main terminal screen cleanly.
@@ -77,7 +77,7 @@ Running `/home` displays active sessions/tasks under **Now** and saved conversat
 
 ## Navigation and status indicators
 
-- **Sessions & children**: `ctrl+s` opens all sessions sorted by latest activity; `ctrl+a` opens child tasks of the current session. Press `enter` on an empty draft to jump into the newest child session, and `esc` to climb back to the parent one level at a time.
+- **Sessions & children**: `ctrl+s` opens all sessions sorted by latest activity; `ctrl+a` (`/tasks`) lists tasks across the active session's full tree (including nested subagents and background shells) with `x` to stop and `r` to restart finished subagents. Press `enter` on an empty draft to jump into the newest active (`running` or `waiting`) child session; inside a running child, `esc` interrupts the turn first (with a 400 ms cooldown), and `esc` while idle climbs back to the parent one level at a time. Reopening a session also hydrates its persisted checklist (`SessionInfo.todos`) from the root session log.
 - **Activity & attention**: Running tools highlight in the running color with an elapsed clock. Status shows `N agents` while children run, `N waiting` for blocking questions/forms, and `N questions` for non-blocking inbox questions. If new output arrives while scrolled up or unfocused, `new output` appears until you return to the bottom with focus. When `[tui.terminal] title = true`, pending input sets the terminal title to `plasma · input needed`.
 - **Cost & context**: Status displays session cost (`$0.42`) and a 10-cell context bar (`N%` + window size) when the model window is known, with a `│` marker showing the compaction threshold (`[compaction] buffer` or `at`).
 - **Host resources**: Status shows right-aligned `cpu`, `ram`, and workspace `disk` availability refreshed every 5 seconds off the render path, with pressure-colored percentages.
@@ -88,9 +88,9 @@ Overlays stack so only the topmost overlay receives keys; typing filters rows im
 
 | Overlay | Trigger | Purpose |
 | --- | --- | --- |
-| sessions | `ctrl+s` | All saved sessions with state, agent, cost, and age (`tab` filters to current directory). |
+| sessions | `ctrl+s` | All saved sessions with state, agent, cost, and age (`tab` filters to current directory; `r` switches and resumes). |
 | models | `ctrl+t` | Available `provider/model` entries; `enter` switches the active session's model. |
-| tasks | `ctrl+a`, `/tasks` | Child subagents and background shells of the active session (`enter` opens child session or `ShellView`). |
+| tasks | `ctrl+a`, `/tasks` | Subagents and background shells across the active session tree (`enter` opens child session or `ShellView`; `x` stops; `r` restarts finished subagents). |
 | questions | `/questions` | Non-blocking agent questions across all sessions. |
 | commands | `ctrl+p` | Searchable palette of slash commands and skills. |
 | help | `?` (empty draft), `ctrl+g`, `f1`, `/help` | Grouped commands with live keybindings plus fixed keys. |

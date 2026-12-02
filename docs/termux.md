@@ -3,7 +3,7 @@
 Plasma runs inside [Termux](https://termux.dev) on 64-bit ARM Android. It follows Linux behavior with a few platform adaptations:
 
 - URLs open via `termux-open-url` (from `termux-tools`) unless `$BROWSER` is set.
-- File copy helpers look up `cp` on `PATH` because Android has no `/bin`. Workspace disk space uses `statvfs` directly with no external `df` subprocess.
+- Atomic file writes preserve permissions in-process via `std::fs::set_permissions` (no external `cp` subprocess). Workspace disk space uses `statvfs` directly with no external `df` subprocess.
 - Store locks call `flock` directly because Rust's `File::try_lock` is unavailable on Android.
 - When `TERMUX_VERSION` is set locally (without `SSH_TTY`), startup skips the Kitty keyboard protocol probe (`CSI ? u`).
 - Keep Termux active while turns run. Use `termux-wake-lock` before locking the screen during long tasks.
@@ -46,4 +46,4 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-cl
 cargo build --release --target aarch64-linux-android -p plasma-cli --bin plasma
 ```
 
-Copy `target/aarch64-linux-android/release/plasma` to a directory on your device's `PATH`, such as `~/.local/bin`.
+Copy `target/aarch64-linux-android/release/plasma` to a directory on your device's `PATH`, such as `$PREFIX/bin`.
