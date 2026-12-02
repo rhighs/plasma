@@ -44,13 +44,16 @@ pub(crate) struct AttachedSession {
     pub(crate) pending_updates: Vec<(String, SessionUpdate)>,
     pub(crate) cumulative_cost: f64,
     pub(crate) last_finish: Option<String>,
-    /// Active tool calls mapped to `(tool_name, has_terminal)`.
-    pub(crate) active_tools: HashMap<String, (String, bool)>,
+    /// Active tool calls mapped to whether they stream to a foreground terminal.
+    pub(crate) active_tools: HashMap<String, bool>,
     pub(crate) streamed_text: HashSet<String>,
     pub(crate) streamed_reasoning: HashSet<(String, u64)>,
     pub(crate) tool_inputs_started: HashSet<(String, String)>,
-    pub(crate) cancellable_terminals: HashMap<String, String>,
+    pub(crate) cancellable_terminals: HashSet<String>,
     pub(crate) cancellable_tools: HashMap<String, String>,
+    /// Subagent session IDs attached to active `agent` tool calls so completion
+    /// updates preserve their `SessionReference`.
+    pub(crate) tool_sessions: HashMap<String, String>,
     pub(crate) idempotency: HashMap<String, String>,
     pub(crate) idle_waiter: Option<oneshot::Sender<()>>,
     pub(crate) running: bool,
@@ -77,8 +80,9 @@ impl AttachedSession {
             streamed_text: HashSet::new(),
             streamed_reasoning: HashSet::new(),
             tool_inputs_started: HashSet::new(),
-            cancellable_terminals: HashMap::new(),
+            cancellable_terminals: HashSet::new(),
             cancellable_tools: HashMap::new(),
+            tool_sessions: HashMap::new(),
             idempotency: HashMap::new(),
             idle_waiter: None,
             running,
@@ -128,6 +132,23 @@ pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
     }
 }
 
+/// Returns the session whose replay buffer should hold updates for `sid` while
+/// `sid` itself or any ancestor in `child_parents` is currently replaying.
+fn replaying_buffer_owner(reg: &SessionRegistry, sid: &str) -> Option<String> {
+    let mut cur = sid;
+    let mut seen = HashSet::new();
+    while seen.insert(cur) {
+        if reg.sessions.get(cur).is_some_and(|s| s.replaying) {
+            return Some(cur.to_owned());
+        }
+        let Some(parent) = reg.child_parents.get(cur) else {
+            break;
+        };
+        cur = parent.as_str();
+    }
+    None
+}
+
 async fn handle_durable(
     kernel: &Kernel,
     registry: &Arc<Mutex<SessionRegistry>>,
@@ -135,34 +156,6 @@ async fn handle_durable(
 ) -> Vec<(String, SessionUpdate)> {
     let sid = e.aggregate_id.as_str();
     let d = &e.data;
-
-    // Auto-dismiss interactive questions on headless ACP connections so turns do not stall.
-    if e.kind == kind::REQUEST_OPENED
-        && d.get("type").and_then(Value::as_str) == Some("question")
-        && let Some(req_id) = d.get("request_id").and_then(Value::as_str)
-    {
-        let is_attached = {
-            let reg = registry.lock().await;
-            reg.sessions.contains_key(sid) || reg.child_parents.contains_key(sid)
-        };
-        if is_attached {
-            let k = kernel.clone();
-            let rid = req_id.to_owned();
-            tokio::spawn(async move {
-                let _ = k.dismiss_question(&rid).await;
-            });
-            return vec![(
-                sid.to_owned(),
-                SessionUpdate::Notice(
-                    Notice::new(
-                        NoticeSeverity::Info,
-                        "Interactive question automatically dismissed",
-                    )
-                    .description("This ACP client does not handle interactive Plasma forms."),
-                ),
-            )];
-        }
-    }
 
     let mut reg = registry.lock().await;
     let Some(sess) = reg.sessions.get_mut(sid) else {
@@ -176,6 +169,35 @@ async fn handle_durable(
     let emit = |list: &mut Vec<(String, SessionUpdate)>, u: SessionUpdate| {
         list.push((sid.to_owned(), u));
     };
+
+    // Auto-dismiss interactive questions on headless ACP connections so turns do not stall.
+    if e.kind == kind::REQUEST_OPENED
+        && d.get("type").and_then(Value::as_str) == Some("question")
+        && let Some(req_id) = d.get("request_id").and_then(Value::as_str)
+    {
+        let k = kernel.clone();
+        let rid = req_id.to_owned();
+        tokio::spawn(async move {
+            let _ = k.dismiss_question(&rid).await;
+        });
+        emit(
+            &mut out,
+            SessionUpdate::Notice(
+                Notice::new(
+                    NoticeSeverity::Info,
+                    "Interactive question automatically dismissed",
+                )
+                .description("This ACP client does not handle interactive Plasma forms."),
+            ),
+        );
+        if let Some(owner) = replaying_buffer_owner(&reg, sid)
+            && let Some(buf_sess) = reg.sessions.get_mut(&owner)
+        {
+            buf_sess.pending_updates.extend(out);
+            return Vec::new();
+        }
+        return out;
+    }
 
     let compaction = d.get("compaction") == Some(&json!(true));
 
@@ -365,10 +387,10 @@ async fn handle_durable(
         _ => {}
     }
 
-    if let Some(sess) = reg.sessions.get_mut(sid)
-        && sess.replaying
+    if let Some(owner) = replaying_buffer_owner(&reg, sid)
+        && let Some(buf_sess) = reg.sessions.get_mut(&owner)
     {
-        sess.pending_updates.extend(out);
+        buf_sess.pending_updates.extend(out);
         return Vec::new();
     }
 
@@ -430,6 +452,7 @@ fn handle_part_update(
                 "completed" | "error" => {
                     sess.active_tools.remove(call_id);
                     sess.cancellable_tools.remove(call_id);
+                    let session_ref = sess.tool_sessions.remove(call_id);
                     let status = if status_str == "completed" {
                         ToolCallStatus::Completed
                     } else if p
@@ -443,14 +466,21 @@ fn handle_part_update(
                     };
 
                     for upd in translate::completed_tool_updates(
-                        name, call_id, &input, p, status, &cwd, false, true,
+                        name,
+                        call_id,
+                        &input,
+                        p,
+                        status,
+                        &cwd,
+                        false,
+                        true,
+                        session_ref.as_deref(),
                     ) {
                         out.push((sid.to_owned(), upd));
                     }
                 }
                 "pending" => {
-                    sess.active_tools
-                        .insert(call_id.to_owned(), (name.to_owned(), false));
+                    sess.active_tools.insert(call_id.to_owned(), false);
                     let mut tc = ToolCallUpdate::new(call_id)
                         .name(name)
                         .title(translate::tool_title(name, &input))
@@ -464,9 +494,10 @@ fn handle_part_update(
                     out.push((sid.to_owned(), SessionUpdate::ToolCallUpdate(tc)));
                 }
                 _ => {
-                    let is_shell_cmd = translate::is_shell_command_tool(name, &input);
-                    sess.active_tools
-                        .insert(call_id.to_owned(), (name.to_owned(), is_shell_cmd));
+                    let is_bg_shell =
+                        input.get("run_in_background").and_then(Value::as_bool) == Some(true);
+                    let is_fg_shell = translate::is_shell_command_tool(name, &input) && !is_bg_shell;
+                    sess.active_tools.insert(call_id.to_owned(), is_fg_shell);
                     let mut tc = ToolCallUpdate::new(call_id)
                         .name(name)
                         .title(translate::tool_title(name, &input))
@@ -474,7 +505,7 @@ fn handle_part_update(
                         .status(ToolCallStatus::InProgress)
                         .raw_input(input.clone());
 
-                    if is_shell_cmd {
+                    if is_fg_shell {
                         let tid = translate::terminal_id_for_call(call_id);
                         let mut term = TerminalUpdate::new(tid.as_str()).cwd(cwd);
                         if let Some(cmd) = input.get("command").and_then(Value::as_str) {
@@ -526,8 +557,7 @@ fn handle_task_update(
                 term = term.output(TerminalOutput::new(BASE64.encode(res.as_bytes())));
             }
         } else {
-            sess.cancellable_terminals
-                .insert(tid.clone(), task.id.clone());
+            sess.cancellable_terminals.insert(tid);
             term = term.capabilities(
                 TerminalCapabilities::new().cancel(TerminalCancelCapabilities::new()),
             );
@@ -565,6 +595,8 @@ fn handle_task_update(
                 ToolCallCapabilities::new().cancel(ToolCallCancelCapabilities::new()),
             );
             if !task.session_id.is_empty() {
+                sess.tool_sessions
+                    .insert(call_id.to_owned(), task.session_id.clone());
                 tc = tc.content(vec![ToolCallContent::Session(SessionReference::new(
                     task.session_id.as_str(),
                 ))]);
@@ -584,12 +616,17 @@ fn handle_task_update(
 
         // Keep child subagent attached for the lifetime of the parent so its
         // live/durable updates stream on `task.session_id` per ACP v2 semantics.
+        let child_cwd = task
+            .worktree
+            .as_ref()
+            .map(|w| PathBuf::from(&w.root))
+            .unwrap_or(parent_cwd);
         reg.child_parents
             .insert(task.session_id.clone(), sid.to_owned());
         reg.sessions
             .entry(task.session_id.clone())
             .or_insert_with(|| {
-                AttachedSession::new(parent_cwd, 0, task.model.clone(), !task.done(), 0.0)
+                AttachedSession::new(child_cwd, 0, task.model.clone(), !task.done(), 0.0)
             });
     }
 }
@@ -671,8 +708,7 @@ async fn handle_live(
                 {
                     Vec::new()
                 } else {
-                    sess.active_tools
-                        .insert(call_id.to_owned(), (name.to_owned(), false));
+                    sess.active_tools.insert(call_id.to_owned(), false);
                     vec![(
                         sid.to_owned(),
                         SessionUpdate::ToolCallUpdate(
@@ -692,10 +728,7 @@ async fn handle_live(
                 if delta.is_empty() {
                     Vec::new()
                 } else {
-                    let is_terminal = sess
-                        .active_tools
-                        .get(call_id)
-                        .is_some_and(|(_, has_term)| *has_term);
+                    let is_terminal = sess.active_tools.get(call_id).copied().unwrap_or(false);
                     if is_terminal {
                         let tid = translate::terminal_id_for_call(call_id);
                         vec![(
@@ -720,8 +753,10 @@ async fn handle_live(
         }
     };
 
-    if sess.replaying {
-        sess.pending_updates.extend(out);
+    if let Some(owner) = replaying_buffer_owner(&reg, sid)
+        && let Some(buf_sess) = reg.sessions.get_mut(&owner)
+    {
+        buf_sess.pending_updates.extend(out);
         return Vec::new();
     }
     out

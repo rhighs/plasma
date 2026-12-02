@@ -692,6 +692,10 @@ fn install_dirs() -> Result<(PathBuf, PathBuf), String> {
         .or_else(|| {
             if cfg!(windows) {
                 Some(install_dir.clone())
+            } else if std::env::var_os("TERMUX_VERSION").is_some_and(|v| !v.is_empty())
+                && let Some(prefix) = std::env::var_os("PREFIX").filter(|v| !v.is_empty())
+            {
+                Some(PathBuf::from(prefix).join("bin"))
             } else {
                 plasma_store::home_dir().map(|h| h.join(".local/bin"))
             }
@@ -772,7 +776,7 @@ async fn install_binary(
         let bin_name = binary_name();
         let dst = install_dir.join(&bin_name);
         #[cfg(windows)]
-        {
+        let moved_old = {
             // Clean up leftovers from prior self-updates, then rename any
             // running `.exe` aside because Windows refuses in-place overwrites.
             if let Ok(rd) = std::fs::read_dir(&install_dir) {
@@ -793,10 +797,17 @@ async fn install_binary(
                     let _ = std::fs::remove_file(&staged);
                     return Err(format!("{}: {e}", dst.display()));
                 }
+                Some(old)
+            } else {
+                None
             }
-        }
+        };
         if let Err(e) = std::fs::rename(&staged, &dst) {
             let _ = std::fs::remove_file(&staged);
+            #[cfg(windows)]
+            if let Some(old) = moved_old {
+                let _ = std::fs::rename(&old, &dst);
+            }
             return Err(format!("{}: {e}", dst.display()));
         }
 
@@ -839,13 +850,18 @@ fn replace_symlink(target: &Path, link: &Path) -> Result<(), String> {
     };
     let tmp = parent.join(format!(".plasma.copy.{}", std::process::id()));
     std::fs::copy(target, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    if link.exists() {
+    let moved_old = if link.exists() {
         let old = parent.join(format!(".plasma.old.{}.exe", std::process::id()));
         let _ = std::fs::remove_file(&old);
-        let _ = std::fs::rename(link, &old);
-    }
+        std::fs::rename(link, &old).ok().map(|()| old)
+    } else {
+        None
+    };
     if let Err(e) = std::fs::rename(&tmp, link) {
         let _ = std::fs::remove_file(&tmp);
+        if let Some(old) = moved_old {
+            let _ = std::fs::rename(&old, link);
+        }
         return Err(format!("{}: {e}", link.display()));
     }
     Ok(())

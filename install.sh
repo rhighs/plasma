@@ -29,11 +29,18 @@ sign_bin() {
   codesign --verify "$1"
 }
 
+tmp=""
+staged=""
+cleanup() {
+  [ -n "$staged" ] && rm -f "$staged"
+  [ -n "$tmp" ] && rm -rf "$tmp"
+}
+trap cleanup EXIT INT TERM
+
 install_binary() {
   src=$1
   mkdir -p "$dst" "$bin"
   staged="$dst/.plasma.new.$$"
-  trap 'rm -f "$staged"' EXIT INT TERM
   cp "$src" "$staged"
   chmod 0755 "$staged"
   if [ "$(uname -s)" = Darwin ]; then
@@ -41,7 +48,7 @@ install_binary() {
     sign_bin "$staged"
   fi
   mv -f "$staged" "$dst/plasma"
-  trap - EXIT INT TERM
+  staged=""
   dst_real=$(CDPATH= cd -- "$dst" && pwd -P)
   bin_real=$(CDPATH= cd -- "$bin" && pwd -P)
   if [ "$dst_real" != "$bin_real" ]; then
@@ -118,7 +125,6 @@ install_from_release() {
   target=$(detect_target)
   asset="plasma-${target}.tar.gz"
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
 
   channel=${PLASMA_CHANNEL:-stable}
   if [ -n "${PLASMA_RELEASE_BASE:-}" ]; then
@@ -161,6 +167,7 @@ install_from_release() {
   tar -xzf "$tmp/${asset}" -C "$tmp"
   install_binary "$tmp/plasma"
   rm -rf "$tmp"
+  tmp=""
 }
 
 script_dir=""

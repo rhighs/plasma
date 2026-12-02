@@ -59,9 +59,13 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
         }
         None => crate::load()?,
     };
-    if let Some(model) = opts.model {
-        loaded.model = Some(model);
-    }
+    let default_model = if let Some(model) = opts.model {
+        validate_model(&model, &loaded.providers)?;
+        loaded.model = Some(model.clone());
+        Some(model)
+    } else {
+        None
+    };
 
     let runtime = crate::start(&loaded)?;
     let cancel = CancellationToken::new();
@@ -71,12 +75,49 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
         runtime.kernel.clone(),
         crate::VERSION.to_owned(),
         loaded.mcp.clone(),
+        default_model,
         cancel,
     )
     .await;
 
     runtime.stop().await;
     res.map(|()| 0)
+}
+
+fn validate_model(
+    model: &str,
+    providers: &[plasma_provider::Provider],
+) -> Result<(), String> {
+    let (base, effort) = match model.split_once('#') {
+        Some((b, e)) => (b, Some(e)),
+        None => (model, None),
+    };
+    let Some((provider_name, model_id)) = base.split_once('/') else {
+        return Err(format!(
+            "invalid --model `{model}`: expected <provider>/<model>[#<effort>]"
+        ));
+    };
+    if provider_name.is_empty() || model_id.is_empty() {
+        return Err(format!(
+            "invalid --model `{model}`: expected <provider>/<model>[#<effort>]"
+        ));
+    }
+    let Some(provider) = providers.iter().find(|p| p.name == provider_name) else {
+        return Err(format!("unknown provider `{provider_name}` in --model `{model}`"));
+    };
+    if let Some(raw_effort) = effort {
+        let parsed: plasma_provider::Effort = raw_effort
+            .parse()
+            .map_err(|e| format!("invalid effort in --model `{model}`: {e}"))?;
+        let levels = provider.levels(model_id);
+        let listed = provider.models.iter().any(|m| m.id == model_id);
+        if (!levels.efforts.is_empty() || listed) && !levels.efforts.contains(&parsed) {
+            return Err(format!(
+                "{provider_name}/{model_id} does not support effort `{raw_effort}`"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn spawn_signal_watcher(cancel: CancellationToken) {

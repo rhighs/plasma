@@ -31,11 +31,21 @@ pub async fn serve(
     kernel: Kernel,
     version: String,
     base_mcp: Vec<McpServerCfg>,
+    default_model: Option<String>,
     cancel: CancellationToken,
 ) -> Result<(), String> {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
-    serve_io(kernel, version, base_mcp, stdin, stdout, cancel).await
+    serve_io(
+        kernel,
+        version,
+        base_mcp,
+        default_model,
+        stdin,
+        stdout,
+        cancel,
+    )
+    .await
 }
 
 /// Serves ACP v2 over arbitrary async `reader` and `writer` streams.
@@ -43,6 +53,7 @@ pub async fn serve_io<R, W>(
     kernel: Kernel,
     version: String,
     base_mcp: Vec<McpServerCfg>,
+    default_model: Option<String>,
     reader: R,
     writer: W,
     cancel: CancellationToken,
@@ -64,7 +75,7 @@ where
         bridge_cancel.clone(),
     ));
 
-    let mut srv = Server::new(kernel, version, base_mcp, registry, wire);
+    let mut srv = Server::new(kernel, version, base_mcp, default_model, registry, wire);
     let mut reader = BufReader::new(reader);
 
     let result = loop {

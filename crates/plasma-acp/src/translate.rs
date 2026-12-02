@@ -6,9 +6,9 @@ use agent_client_protocol_schema::MaybeUndefined;
 use agent_client_protocol_schema::v2::{
     AgentMessage, AgentThought, CompactionStatus, CompactionUpdate, ContentBlock, Diff, DiffChange,
     DiffFileType, EmbeddedResource, EmbeddedResourceResource, Error, PlanEntry, PlanEntryPriority,
-    PlanEntryStatus, PlanUpdate, PlanUpdateContent, SessionUpdate, Terminal, TerminalExitStatus,
-    TerminalOutput, TerminalUpdate, TextResourceContents, ToolCallContent, ToolCallLocation,
-    ToolCallStatus, ToolCallUpdate, ToolKind, UserMessage,
+    PlanEntryStatus, PlanUpdate, PlanUpdateContent, SessionReference, SessionUpdate, Terminal,
+    TerminalExitStatus, TerminalOutput, TerminalUpdate, TextResourceContents, ToolCallContent,
+    ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolKind, UserMessage,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -171,7 +171,7 @@ pub(crate) fn tool_kind(name: &str) -> ToolKind {
 }
 
 /// Returns true when the Plasma tool executes a shell command and maps to an ACP terminal.
-pub(crate) fn is_shell_tool(name: &str) -> bool {
+fn is_shell_tool(name: &str) -> bool {
     matches!(name, "shell" | "bash")
 }
 
@@ -265,7 +265,7 @@ fn truncate_chars(s: &str, max: usize) -> String {
 }
 
 /// Resolves a path from a tool input or metadata against the session working directory.
-pub(crate) fn resolve_abs_path(raw: &str, cwd: &Path) -> PathBuf {
+fn resolve_abs_path(raw: &str, cwd: &Path) -> PathBuf {
     let p = Path::new(raw);
     if p.is_absolute() {
         p.to_path_buf()
@@ -298,7 +298,7 @@ pub(crate) fn tool_locations(input: &Value, data: &Value, cwd: &Path) -> Vec<Too
 
 /// Formats a Plasma unified diff into ACP v2 `DiffPatchFormat::GitPatch`:
 /// prepends `diff --git <abs> <abs>` with unprefixed native absolute paths.
-pub(crate) fn build_acp_diff(
+fn build_acp_diff(
     tool_name: &str,
     abs_path: &Path,
     raw_patch: &str,
@@ -390,7 +390,7 @@ fn git_quote_path(path: &str) -> String {
 }
 
 /// Converts a POSIX signal number to its conventional signal name when known.
-pub(crate) fn signal_name(sig: i64) -> String {
+fn signal_name(sig: i64) -> String {
     match sig {
         1 => "SIGHUP".to_owned(),
         2 => "SIGINT".to_owned(),
@@ -404,7 +404,7 @@ pub(crate) fn signal_name(sig: i64) -> String {
 }
 
 /// Builds a `TerminalExitStatus` from Plasma tool output fields.
-pub(crate) fn terminal_exit_status(data: &Value) -> TerminalExitStatus {
+fn terminal_exit_status(data: &Value) -> TerminalExitStatus {
     let mut status = TerminalExitStatus::new();
     if let Some(code) = data.get("exit").and_then(Value::as_i64) {
         status = status.exit_code(code);
@@ -427,20 +427,43 @@ pub(crate) fn parse_bg_shell_exit(task: &Task) -> TerminalExitStatus {
         if let Some(rest) = err
             .split_once("exit code ")
             .or_else(|| err.split_once("Exit code: "))
+            .or_else(|| err.split_once("exit "))
             .map(|(_, r)| r)
             && let Some(tok) = rest.split(|c: char| !c.is_ascii_digit() && c != '-').next()
+            && !tok.is_empty()
             && let Ok(code) = tok.parse::<i64>()
         {
             return TerminalExitStatus::new().exit_code(code);
         }
-        if let Some((_, rest)) = err.split_once("killed by ")
-            && let Some(sig) = rest.split_whitespace().next()
-            && !sig.is_empty()
+        if let Some((_, rest)) = err.split_once("killed by signal ")
+            && let Some(tok) = rest.split_whitespace().next()
         {
-            return TerminalExitStatus::new().signal(sig.trim_end_matches(['.', ',', ')']));
+            let tok = tok.trim_end_matches(['.', ',', ')']);
+            if let Ok(sig) = tok.parse::<i64>() {
+                return TerminalExitStatus::new().signal(signal_name(sig));
+            }
+            if is_signal_token(tok) {
+                return TerminalExitStatus::new().signal(tok);
+            }
+        }
+        if let Some((_, rest)) = err.split_once("killed by ")
+            && let Some(tok) = rest.split_whitespace().next()
+        {
+            let tok = tok.trim_end_matches(['.', ',', ')']);
+            if is_signal_token(tok) {
+                return TerminalExitStatus::new().signal(tok);
+            }
+            // Generic signal kill ("killed by a signal") has no exit code or specific signal name.
+            return TerminalExitStatus::new();
         }
     }
     TerminalExitStatus::new().exit_code(1)
+}
+
+fn is_signal_token(tok: &str) -> bool {
+    tok.len() >= 4
+        && tok.starts_with("SIG")
+        && tok[3..].bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
 /// Translates Plasma `TodoItem`s into an ACP v2 `PlanUpdate`.
@@ -465,21 +488,30 @@ pub(crate) fn todos_to_plan(items: &[TodoItem]) -> PlanUpdate {
 }
 
 /// Builds final `ToolCallContent` items for a completed/errored tool call part.
-pub(crate) fn tool_final_content(
+fn tool_final_content(
     name: &str,
     call_id: &str,
     input: &Value,
     data: &Value,
     cwd: &Path,
+    session_ref: Option<&str>,
 ) -> Vec<ToolCallContent> {
     let mut content = Vec::new();
     if is_shell_command_tool(name, input) {
-        content.push(ToolCallContent::Terminal(Terminal::new(
-            terminal_id_for_call(call_id),
-        )));
+        let tid = data
+            .pointer("/metadata/task_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| terminal_id_for_call(call_id));
+        content.push(ToolCallContent::Terminal(Terminal::new(tid)));
         return content;
     }
 
+    if let Some(child_sid) = session_ref.filter(|s| !s.is_empty()) {
+        content.push(ToolCallContent::Session(SessionReference::new(child_sid)));
+    }
+
+    let mut has_diff = false;
     if let Some(raw_patch) = data.get("patch").and_then(Value::as_str)
         && let Some(path_str) = data
             .pointer("/file/path")
@@ -488,11 +520,12 @@ pub(crate) fn tool_final_content(
         && let Some(diff) = build_acp_diff(name, &resolve_abs_path(path_str, cwd), raw_patch)
     {
         content.push(ToolCallContent::Diff(Box::new(diff)));
+        has_diff = true;
     }
 
     if let Some(output) = data.get("output").and_then(Value::as_str)
         && !output.is_empty()
-        && content.is_empty()
+        && !has_diff
     {
         content.push(ToolCallContent::from(ContentBlock::from(output)));
     }
@@ -515,9 +548,11 @@ pub(crate) fn completed_tool_updates(
     cwd: &Path,
     include_raw_input: bool,
     clear_caps: bool,
+    session_ref: Option<&str>,
 ) -> Vec<SessionUpdate> {
     let mut updates = Vec::new();
-    if is_shell_command_tool(name, input) {
+    let is_bg_shell = data.pointer("/metadata/task_id").and_then(Value::as_str).is_some();
+    if is_shell_command_tool(name, input) && !is_bg_shell {
         let tid = terminal_id_for_call(call_id);
         let mut term = TerminalUpdate::new(tid.as_str()).exit_status(terminal_exit_status(data));
         if include_raw_input {
@@ -536,7 +571,7 @@ pub(crate) fn completed_tool_updates(
     }
 
     let locations = tool_locations(input, data, cwd);
-    let content = tool_final_content(name, call_id, input, data, cwd);
+    let content = tool_final_content(name, call_id, input, data, cwd, session_ref);
     let mut tc = ToolCallUpdate::new(call_id)
         .name(name)
         .title(tool_title(name, input))
@@ -696,7 +731,7 @@ pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
                                 | ToolCallStatus::Cancelled
                         ) {
                             updates.extend(completed_tool_updates(
-                                name, call_id, &input, &part.data, status, cwd, true, false,
+                                name, call_id, &input, &part.data, status, cwd, true, false, None,
                             ));
                         } else {
                             let mut tc = ToolCallUpdate::new(call_id)
@@ -812,5 +847,98 @@ mod tests {
             .await
             .expect_err("whitespace-only prompt must be rejected");
         assert_eq!(empty_err.code, ErrorCode::InvalidParams);
+    }
+
+    #[test]
+    fn parse_bg_shell_exit_handles_exit_codes_and_signals() {
+        let task_with = |status: &str, error: Option<&str>| Task {
+            id: "task_1".into(),
+            parent_id: "ses_1".into(),
+            session_id: String::new(),
+            agent: None,
+            slug: None,
+            kind: "shell".into(),
+            title: "cmd".into(),
+            prompt: "cmd".into(),
+            model: None,
+            background: true,
+            status: status.into(),
+            attempt: 1,
+            result: None,
+            error: error.map(str::to_owned),
+            log: None,
+            call_id: None,
+            worktree: None,
+            created: 0,
+            updated: 0,
+            started: None,
+            completed: None,
+        };
+
+        let s42 = parse_bg_shell_exit(&task_with("failed", Some("exit 42")));
+        assert_eq!(s42.exit_code, Some(42));
+        assert_eq!(s42.signal, None);
+
+        let s127 = parse_bg_shell_exit(&task_with("failed", Some("exit code 127")));
+        assert_eq!(s127.exit_code, Some(127));
+        assert_eq!(s127.signal, None);
+
+        let generic_sig = parse_bg_shell_exit(&task_with("failed", Some("killed by a signal")));
+        assert_eq!(generic_sig.exit_code, None);
+        assert_eq!(generic_sig.signal, None);
+
+        let sig9 = parse_bg_shell_exit(&task_with("failed", Some("killed by signal 9")));
+        assert_eq!(sig9.exit_code, None);
+        assert_eq!(sig9.signal.as_deref(), Some("SIGKILL"));
+
+        let sigterm = parse_bg_shell_exit(&task_with("failed", Some("killed by SIGTERM.")));
+        assert_eq!(sigterm.exit_code, None);
+        assert_eq!(sigterm.signal.as_deref(), Some("SIGTERM"));
+    }
+
+    #[test]
+    fn completed_tool_updates_preserves_session_ref_and_bg_terminal_id() {
+        let updates = completed_tool_updates(
+            "agent",
+            "call_a",
+            &json!({ "description": "worker", "prompt": "hi" }),
+            &json!({ "output": "done" }),
+            ToolCallStatus::Completed,
+            Path::new("/tmp"),
+            false,
+            true,
+            Some("ses_child_1"),
+        );
+        assert_eq!(updates.len(), 1);
+        let SessionUpdate::ToolCallUpdate(tc) = &updates[0] else {
+            panic!("expected ToolCallUpdate");
+        };
+        let content = tc.content.value().expect("content");
+        assert!(content.iter().any(|c| matches!(
+            c,
+            ToolCallContent::Session(sr) if sr.session_id.0.as_ref() == "ses_child_1"
+        )));
+
+        // Background shell links directly to task_id without emitting a phantom `term_call_b`.
+        let bg = completed_tool_updates(
+            "shell",
+            "call_b",
+            &json!({ "command": "sleep 5", "run_in_background": true }),
+            &json!({ "output": "Running...", "metadata": { "task_id": "task_bg_9" } }),
+            ToolCallStatus::Completed,
+            Path::new("/tmp"),
+            false,
+            true,
+            None,
+        );
+        assert_eq!(bg.len(), 1, "must not emit phantom foreground TerminalUpdate");
+        let SessionUpdate::ToolCallUpdate(tc) = &bg[0] else {
+            panic!("expected ToolCallUpdate");
+        };
+        let content = tc.content.value().expect("content");
+        assert!(content.iter().any(|c| matches!(
+            c,
+            ToolCallContent::Terminal(t) if t.terminal_id.0.as_ref() == "task_bg_9"
+        )));
     }
 }

@@ -1,6 +1,6 @@
 //! ACP v2 JSON-RPC request and notification handlers backed by Plasma's `Kernel`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,7 +61,8 @@ pub(crate) struct Server<W> {
     version: String,
     base_mcp: Vec<McpServerCfg>,
     base_mcp_off: Vec<(String, String)>,
-    session_mcp: HashMap<String, Vec<McpServerCfg>>,
+    default_model: Option<String>,
+    session_mcp: BTreeMap<String, Vec<McpServerCfg>>,
     applied_mcp: Vec<McpServerCfg>,
     registry: Arc<Mutex<SessionRegistry>>,
     wire: Wire<W>,
@@ -76,6 +77,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         kernel: Kernel,
         version: String,
         base_mcp: Vec<McpServerCfg>,
+        default_model: Option<String>,
         registry: Arc<Mutex<SessionRegistry>>,
         wire: Wire<W>,
     ) -> Self {
@@ -96,7 +98,8 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             version,
             base_mcp,
             base_mcp_off,
-            session_mcp: HashMap::new(),
+            default_model,
+            session_mcp: BTreeMap::new(),
             applied_mcp,
             registry,
             wire,
@@ -275,7 +278,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             .create(NewSession {
                 title: String::new(),
                 directory: cwd_str,
-                model: None,
+                model: self.default_model.clone(),
                 agent: None,
                 parent_id: None,
             })
@@ -358,6 +361,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             .filter(|c| c.is_finite() && *c > 0.0)
             .sum();
         let running = self.kernel.running(&sid);
+        let tasks = self.kernel.tasks(&sid).await.unwrap_or_default();
 
         {
             let mut reg = self.registry.lock().await;
@@ -377,6 +381,41 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             entry.cumulative_cost = entry.cumulative_cost.max(seeded_cost);
             entry.replaying = true;
             entry.pending_updates.clear();
+            let mut live_children: Vec<(String, PathBuf, Option<String>)> = Vec::new();
+            for task in tasks.iter().filter(|t| !t.done()) {
+                if task.kind == "shell" {
+                    entry.cancellable_terminals.insert(task.id.clone());
+                } else {
+                    if let Some(call_id) = task.call_id.as_deref() {
+                        entry
+                            .cancellable_tools
+                            .insert(call_id.to_owned(), task.id.clone());
+                        if !task.session_id.is_empty() {
+                            entry
+                                .tool_sessions
+                                .insert(call_id.to_owned(), task.session_id.clone());
+                        }
+                    }
+                    if !task.session_id.is_empty() {
+                        let child_cwd = task
+                            .worktree
+                            .as_ref()
+                            .map(|w| PathBuf::from(&w.root))
+                            .unwrap_or_else(|| stored_dir.clone());
+                        live_children.push((
+                            task.session_id.clone(),
+                            child_cwd,
+                            task.model.clone(),
+                        ));
+                    }
+                }
+            }
+            for (child_sid, child_cwd, child_model) in live_children {
+                reg.child_parents.insert(child_sid.clone(), sid.clone());
+                reg.sessions
+                    .entry(child_sid)
+                    .or_insert_with(|| AttachedSession::new(child_cwd, 0, child_model, true, 0.0));
+            }
         }
         self.set_session_mcp(&sid, extra_mcp).await;
 
@@ -423,18 +462,39 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         }
         .await;
 
-        let buffered = {
+        if let Err(err) = replay_result {
             let mut reg = self.registry.lock().await;
             if let Some(sess) = reg.sessions.get_mut(&sid) {
                 sess.replaying = false;
-                std::mem::take(&mut sess.pending_updates)
-            } else {
-                Vec::new()
+                sess.pending_updates.clear();
             }
-        };
-        replay_result?;
-        for (target_sid, upd) in buffered {
-            self.wire.send_update(target_sid, upd).await?;
+            return Err(err.into());
+        }
+
+        // Drain buffered updates while keeping `replaying = true` until empty
+        // under the registry lock so live bridge updates cannot overtake them.
+        loop {
+            let buffered = {
+                let mut reg = self.registry.lock().await;
+                let Some(sess) = reg.sessions.get_mut(&sid) else {
+                    break;
+                };
+                if sess.pending_updates.is_empty() {
+                    sess.replaying = false;
+                    break;
+                }
+                std::mem::take(&mut sess.pending_updates)
+            };
+            for (target_sid, upd) in buffered {
+                if let Err(err) = self.wire.send_update(target_sid, upd).await {
+                    let mut reg = self.registry.lock().await;
+                    if let Some(sess) = reg.sessions.get_mut(&sid) {
+                        sess.replaying = false;
+                        sess.pending_updates.clear();
+                    }
+                    return Err(err.into());
+                }
+            }
         }
 
         let config_options = config::config_options(&self.kernel, sess_info.model.as_deref());
@@ -730,20 +790,20 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let sid = req.session_id.0.as_ref();
         let tid = req.terminal_id.0.as_ref();
 
-        let task_id = {
+        let cancellable = {
             let reg = self.registry.lock().await;
             let Some(sess) = reg.sessions.get(sid) else {
                 return Err(Error::session_not_found(req.session_id));
             };
-            sess.cancellable_terminals.get(tid).cloned()
+            sess.cancellable_terminals.contains(tid)
         };
 
-        let Some(task_id) = task_id else {
+        if !cancellable {
             return Err(Error::invalid_params()
                 .data("terminal is unknown, exited, or not cancellable"));
-        };
+        }
 
-        if !self.kernel.cancel_task(&task_id) {
+        if !self.kernel.cancel_task(tid) {
             return Err(Error::invalid_params().data("terminal has already exited"));
         }
 
@@ -767,7 +827,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             reg.sessions.remove(id);
             reg.child_parents.remove(id);
         }
-        reg.child_parents.retain(|_, p| !drop_ids.contains(p));
     }
 
     async fn set_session_mcp(&mut self, sid: &str, extra: Vec<McpServerCfg>) {

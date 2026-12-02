@@ -43,7 +43,7 @@ const TOP: &[(&str, Rows)] = &[
     (
         "Configure",
         &[
-            ("init", "Create the user config"),
+            ("init", "Create .plasma/config.toml in this directory"),
             ("config", "Show or change settings"),
             ("login", "Log in to a provider"),
             ("logout", "Remove a provider login"),
@@ -151,7 +151,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "login" => Page {
             usage: vec!["plasma login chatgpt|anthropic|<provider> [--key]"],
-            about: "Log in with a ChatGPT or Claude subscription (OAuth), or store an API key for a provider (use --key to force an API key for anthropic/chatgpt).",
+            about: "Log in with a ChatGPT or Claude subscription (OAuth), or store an API key for a provider (use --key to store an API key for anthropic).",
             sections: &[("Options", &[("--key", "Store an API key instead of OAuth"), HELP])],
             example: Some("plasma login openrouter"),
         },

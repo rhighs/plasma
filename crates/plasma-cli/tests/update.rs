@@ -10,22 +10,45 @@ use tokio::net::TcpListener;
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type Routes = HashMap<String, (u16, &'static str, Vec<u8>)>;
 
-fn target_triple() -> &'static str {
+fn binary_name() -> String {
+    format!("plasma{}", std::env::consts::EXE_SUFFIX)
+}
+
+fn target_triple() -> Option<&'static str> {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        "aarch64-apple-darwin"
+        Some("aarch64-apple-darwin")
     }
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     {
-        "x86_64-apple-darwin"
+        Some("x86_64-apple-darwin")
     }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     {
-        "x86_64-unknown-linux-gnu"
+        Some("x86_64-unknown-linux-gnu")
     }
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
     {
-        "aarch64-unknown-linux-gnu"
+        Some("aarch64-unknown-linux-gnu")
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        Some("x86_64-pc-windows-msvc")
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        Some("aarch64-pc-windows-msvc")
+    }
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"),
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+    )))]
+    {
+        None
     }
 }
 
@@ -43,7 +66,8 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn make_tar_gz(dir: &Path, binary_body: &str) -> R<Vec<u8>> {
     let src_dir = dir.join("tar-src");
     std::fs::create_dir_all(&src_dir)?;
-    let bin_path = src_dir.join("plasma");
+    let bin_name = binary_name();
+    let bin_path = src_dir.join(&bin_name);
     std::fs::write(&bin_path, binary_body)?;
     #[cfg(unix)]
     {
@@ -56,7 +80,7 @@ fn make_tar_gz(dir: &Path, binary_body: &str) -> R<Vec<u8>> {
         .arg(&archive)
         .arg("-C")
         .arg(&src_dir)
-        .arg("plasma")
+        .arg(&bin_name)
         .status()?;
     assert!(status.success(), "tar failed creating test archive");
     Ok(std::fs::read(&archive)?)
@@ -184,13 +208,17 @@ fn current_binary_version(home: &Path, install_dir: &Path, bin_dir: &Path) -> R<
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
+    let Some(target) = target_triple() else {
+        return Ok(());
+    };
+    let bin_name = binary_name();
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().join("home");
     let install_dir = tmp.path().join("install");
     let bin_dir = tmp.path().join("bin");
     std::fs::create_dir_all(&home)?;
 
-    let asset_name = format!("plasma-{}.tar.gz", target_triple());
+    let asset_name = format!("plasma-{target}.tar.gz");
     let tarball = make_tar_gz(tmp.path(), "#!/bin/sh\necho updated-plasma-dev\n")?;
     let checksum = format!("{}  {asset_name}\n", sha256_hex(&tarball));
 
@@ -259,7 +287,7 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
         check_out.contains("99.1.0 available (stable)"),
         "{check_out}"
     );
-    assert!(!install_dir.join("plasma").exists());
+    assert!(!install_dir.join(&bin_name).exists());
 
     // 2. Full install on `dev` verifies checksum, unpacks, installs atomically, and symlinks.
     let apply = run_plasma_async(
@@ -282,22 +310,23 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
         "{apply_out}"
     );
 
-    let installed = install_dir.join("plasma");
-    let linked = bin_dir.join("plasma");
+    let installed = install_dir.join(&bin_name);
+    let linked = bin_dir.join(&bin_name);
     assert!(installed.is_file());
     assert!(linked.exists());
     #[cfg(unix)]
-    assert_eq!(std::fs::read_link(&linked)?, installed);
-
-    // Execute the installed binary via the symlink.
-    let exec = Command::new(&linked).output()?;
-    assert!(exec.status.success());
-    assert_eq!(String::from_utf8(exec.stdout)?.trim(), "updated-plasma-dev");
+    {
+        assert_eq!(std::fs::read_link(&linked)?, installed);
+        // Execute the installed binary via the symlink.
+        let exec = Command::new(&linked).output()?;
+        assert!(exec.status.success());
+        assert_eq!(String::from_utf8(exec.stdout)?.trim(), "updated-plasma-dev");
+    }
 
     // Ensure no temporary staging directories or files remain.
     for entry in std::fs::read_dir(&install_dir)? {
         let name = entry?.file_name();
-        assert_eq!(name.to_string_lossy(), "plasma");
+        assert_eq!(name.to_string_lossy(), bin_name);
     }
 
     server.abort();
@@ -306,15 +335,19 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn update_rejects_checksum_mismatch_without_replacing_existing_binary() -> R {
+    let Some(target) = target_triple() else {
+        return Ok(());
+    };
+    let bin_name = binary_name();
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().join("home");
     let install_dir = tmp.path().join("install");
     let bin_dir = tmp.path().join("bin");
     std::fs::create_dir_all(&home)?;
     std::fs::create_dir_all(&install_dir)?;
-    std::fs::write(install_dir.join("plasma"), "#!/bin/sh\necho old-binary\n")?;
+    std::fs::write(install_dir.join(&bin_name), "#!/bin/sh\necho old-binary\n")?;
 
-    let asset_name = format!("plasma-{}.tar.gz", target_triple());
+    let asset_name = format!("plasma-{target}.tar.gz");
     let tarball = make_tar_gz(tmp.path(), "#!/bin/sh\necho tampered\n")?;
     let wrong_checksum =
         format!("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  {asset_name}\n");
@@ -363,7 +396,7 @@ async fn update_rejects_checksum_mismatch_without_replacing_existing_binary() ->
     assert!(!out.status.success());
     let stderr = String::from_utf8(out.stderr)?;
     assert!(stderr.contains("checksum mismatch"), "{stderr}");
-    let kept = std::fs::read_to_string(install_dir.join("plasma"))?;
+    let kept = std::fs::read_to_string(install_dir.join(&bin_name))?;
     assert!(kept.contains("old-binary"), "{kept}");
 
     server.abort();
@@ -372,6 +405,9 @@ async fn update_rejects_checksum_mismatch_without_replacing_existing_binary() ->
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn update_reports_up_to_date_when_versions_match() -> R {
+    if target_triple().is_none() {
+        return Ok(());
+    }
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().join("home");
     let install_dir = tmp.path().join("install");

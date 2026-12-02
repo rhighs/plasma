@@ -170,7 +170,7 @@ struct WebCfg {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SearchCfg {
-    provider: String,
+    provider: Option<String>,
     key_env: Option<String>,
     url: Option<String>,
 }
@@ -448,7 +448,8 @@ fn web_text(l: &Loaded) -> String {
 /// `<creds>/web-search`, so a missing key fails at startup and not mid-turn.
 /// Exa takes an optional key; `none` turns the tool off.
 fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
-    let provider = match s.provider.as_str() {
+    let provider_name = s.provider.as_deref().unwrap_or("exa");
+    let provider = match provider_name {
         "none" => return Ok(None),
         "exa" => SearchProvider::Exa,
         "brave" => SearchProvider::Brave,
@@ -486,8 +487,7 @@ fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
             .find(|k| !k.is_empty());
         if key.is_none() && provider != SearchProvider::Exa {
             return Err(format!(
-                "web.search: {} needs a key in the env var named by `key_env` or in {}",
-                s.provider,
+                "web.search: {provider_name} needs a key in the env var named by `key_env` or in {}",
                 creds.join("web-search").display()
             ));
         }
@@ -734,7 +734,7 @@ async fn login(args: &[String]) -> Result<u8, String> {
         return Ok(0);
     }
     if provider != "chatgpt" || force_key {
-        return login_key(provider).await;
+        return login_key(provider);
     }
     let paths = Paths::get()?;
     let oauth = plasma_provider::OAuth::default();
@@ -766,22 +766,25 @@ async fn login(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
-async fn login_key(provider: &str) -> Result<u8, String> {
+fn login_key(provider: &str) -> Result<u8, String> {
+    let l = load()?;
+    let Some(spec) = l.providers.iter().find(|p| p.name == provider) else {
+        return Err(format!("no provider named {provider}"));
+    };
+    match spec.auth {
+        plasma_provider::Auth::Key { .. } | plasma_provider::Auth::Anthropic => {}
+        plasma_provider::Auth::ChatGpt => {
+            return Err("chatgpt uses OAuth; run `plasma login chatgpt` without --key".into());
+        }
+        plasma_provider::Auth::None => {
+            return Err(format!("{provider} does not use an API key"));
+        }
+    }
     let key = secret::read_secret(&format!("{provider} API key: "))?;
     if key.is_empty() {
         return Err("no key given".into());
     }
-    let mut l = load()?;
-    l.mcp.clear();
-    l.mcp_off.clear();
-    let runtime = start_with_recovery(&l, false)?;
-    let result = runtime
-        .local
-        .client()
-        .connect_key(None, provider, &key)
-        .await;
-    runtime.stop().await;
-    result.map_err(|e| e.to_string())?;
+    plasma_provider::save_key(&l.paths.creds(), provider, &key).map_err(|e| e.to_string())?;
     println!("logged in to {provider}");
     Ok(0)
 }

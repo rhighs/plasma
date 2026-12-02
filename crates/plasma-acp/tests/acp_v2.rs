@@ -192,6 +192,7 @@ impl AcpHarness {
             kernel.clone(),
             "0.2.0-test".into(),
             Vec::new(),
+            None,
             server_r,
             server_w,
             cancel.clone(),
@@ -256,6 +257,7 @@ impl AcpHarness {
             kernel.clone(),
             "0.2.0-test".into(),
             Vec::new(),
+            None,
             server_r,
             server_w,
             cancel.clone(),
@@ -1094,6 +1096,86 @@ async fn subagent_child_streams_updates_and_attaches_session_ref() -> TestResult
         child_text.contains("Hello from child subagent!"),
         "expected child session updates on {child_sid}, got {child_text:?}"
     );
+
+    // Final completed ToolCallUpdate for `call_sub` must preserve SessionReference.
+    assert!(
+        upds.iter().any(|n| matches!(
+            &n.update,
+            SessionUpdate::ToolCallUpdate(tc)
+                if tc.tool_call_id.0.as_ref() == "call_sub"
+                    && tc.status.value() == Some(&ToolCallStatus::Completed)
+                    && tc.content.value().is_some_and(|cs| cs.iter().any(|c| matches!(
+                        c,
+                        ToolCallContent::Session(sr) if sr.session_id.0.as_ref() == child_sid
+                    )))
+        )),
+        "completed agent ToolCallUpdate must preserve SessionReference to {child_sid}"
+    );
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_default_model_overrides_persisted_model_selection() -> TestResult {
+    use agent_client_protocol_schema::v2::SessionConfigKind;
+
+    let data = tempfile::tempdir()?;
+    let work = tempfile::tempdir()?;
+    let url = start_replay(vec![]).await?;
+    let mut provider = test_provider(url);
+    let mut second = provider.models[0].clone();
+    second.id = "test-2".into();
+    provider.models.push(second);
+    let mut cfg = Config::new(vec![provider], data.path().join("creds"));
+    cfg.model = Some("replay/test-1".into());
+    cfg.effort = Effort::MEDIUM;
+    let kernel = Kernel::open(data.path(), cfg)?;
+    // Persist a global model selection in `settings:model` first.
+    kernel
+        .select_model_for(None, Some("replay/test-1"), None)
+        .await?;
+
+    let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+    let (server_r, server_w) = tokio::io::split(server_io);
+    let (client_r, client_w) = tokio::io::split(client_io);
+
+    let cancel = CancellationToken::new();
+    let server_task = tokio::spawn(plasma_acp::serve_io(
+        kernel.clone(),
+        "0.2.0-test".into(),
+        Vec::new(),
+        Some("replay/test-2".into()),
+        server_r,
+        server_w,
+        cancel.clone(),
+    ));
+
+    let mut h = AcpHarness {
+        _data: data,
+        work,
+        kernel,
+        cancel,
+        server_task,
+        tx: client_w,
+        rx: BufReader::new(client_r),
+    };
+    h.init_v2(1).await?;
+    let cwd = h.work.path().to_string_lossy().into_owned();
+    let (resp, _) = h
+        .call(2, "session/new", json!({ "cwd": cwd, "mcpServers": [] }))
+        .await?;
+    let new_resp: NewSessionResponse = serde_json::from_value(resp["result"].clone())?;
+    let model_opt = new_resp
+        .config_options
+        .iter()
+        .find(|o| o.config_id.0.as_ref() == "model")
+        .ok_or("missing model config option")?;
+    let current = match &model_opt.kind {
+        SessionConfigKind::Select(sel) => sel.current_value.0.as_ref(),
+        _ => "",
+    };
+    assert_eq!(current, "replay/test-2");
 
     h.shutdown().await;
     Ok(())
