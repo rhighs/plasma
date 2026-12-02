@@ -14,10 +14,6 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         .unwrap_or(DEFAULT_OUTPUT)
         .max(req.budget.map_or(0, |b| b + 1024));
     let mut messages: Vec<Value> = req.messages.iter().filter_map(message).collect();
-    // Cache breakpoints (up to Anthropic's 4-block limit): the last tool
-    // definition, the system prompt, the last user message, and the user
-    // message before it (where the previous step's breakpoint sat so its
-    // cached prefix hits regardless of how many blocks the step added).
     let users = messages
         .iter_mut()
         .rev()
@@ -69,10 +65,6 @@ pub(super) fn body(req: &ModelRequest) -> Value {
     if let Some(e) = &req.effort {
         b.insert("output_config".into(), json!({ "effort": e.as_str() }));
     }
-    // Server-side edits never invalidate signed thinking; clearing an earlier
-    // tool result client-side would invalidate every later thinking block.
-    // clear_thinking must come first and only applies with thinking on; it
-    // keeps every block so the cached prefix stays byte-stable.
     if let Some(c) = &req.clear {
         let mut edits = Vec::new();
         if b.contains_key("thinking") {
@@ -156,7 +148,6 @@ impl State {
                         cache_write: num(u, "/cache_creation_input_tokens"),
                         reasoning: 0,
                     };
-                    // Keep the input counts even if the stream fails before message_stop.
                     self.usage = Some(usage);
                     out.push_back(Delta::Usage(usage));
                 }
@@ -200,9 +191,6 @@ impl State {
             }
             "message_delta" => {
                 if let Some(r) = v.pointer("/delta/stop_reason").and_then(Value::as_str) {
-                    // `refusal` and `pause_turn` stay `Other`: the reason is
-                    // kept for the caller, and no server tools are sent.
-                    // https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons
                     self.finish = Some(match r {
                         "end_turn" | "stop_sequence" => Finish::Stop,
                         "max_tokens" | "model_context_window_exceeded" => Finish::Length,

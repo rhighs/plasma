@@ -1,5 +1,4 @@
-//! Pure translation helpers between Plasma kernel/store types and ACP v2 protocol types.
-
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol_schema::MaybeUndefined;
@@ -19,10 +18,8 @@ use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use url::Url;
 
-/// Maximum bytes read when resolving a local `file://` `resource_link` attachment.
 const RESOURCE_LINK_MAX_BYTES: usize = 512 * 1024;
 
-/// Formats a Unix timestamp in milliseconds as an RFC 3339 UTC timestamp string.
 pub(crate) fn format_rfc3339_ms(ms: i64) -> String {
     let secs = ms.div_euclid(1_000);
     let millis = ms.rem_euclid(1_000);
@@ -32,7 +29,6 @@ pub(crate) fn format_rfc3339_ms(ms: i64) -> String {
     let minute = (sec_of_day % 3_600) / 60;
     let second = sec_of_day % 60;
 
-    // Howard Hinnant's civil_from_days algorithm (proleptic Gregorian calendar).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -47,10 +43,6 @@ pub(crate) fn format_rfc3339_ms(ms: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
-/// Converts ACP v2 `session/prompt` content blocks into Plasma prompt text and attachments.
-///
-/// Rejects unadvertised content block types (`image`, `audio`, `other`) with `-32602`
-/// per the ACP v2 specification.
 pub(crate) async fn prompt_to_plasma(
     blocks: &[ContentBlock],
 ) -> Result<(String, Vec<Attachment>), Error> {
@@ -78,8 +70,9 @@ pub(crate) async fn prompt_to_plasma(
                     });
                 }
                 EmbeddedResourceResource::BlobResourceContents(_) => {
-                    return Err(Error::invalid_params()
-                        .data("binary embedded resources are not supported"));
+                    return Err(
+                        Error::invalid_params().data("binary embedded resources are not supported")
+                    );
                 }
                 _ => {
                     return Err(
@@ -157,7 +150,6 @@ fn uri_to_path_string(uri: &str) -> String {
         .unwrap_or_else(|| uri.to_owned())
 }
 
-/// Maps a Plasma tool name to an ACP v2 `ToolKind`.
 pub(crate) fn tool_kind(name: &str) -> ToolKind {
     match name {
         "read" | "ls" | "list" => ToolKind::Read,
@@ -170,12 +162,10 @@ pub(crate) fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
-/// Returns true when the Plasma tool executes a shell command and maps to an ACP terminal.
 fn is_shell_tool(name: &str) -> bool {
     matches!(name, "shell" | "bash")
 }
 
-/// Returns true when a shell tool call actually executes a command (as opposed to `shell(wait: N)`).
 pub(crate) fn is_shell_command_tool(name: &str, input: &Value) -> bool {
     is_shell_tool(name)
         && input
@@ -184,12 +174,10 @@ pub(crate) fn is_shell_command_tool(name: &str, input: &Value) -> bool {
             .is_some_and(|c| !c.trim().is_empty())
 }
 
-/// Stable ACP v2 terminal identifier for a shell tool call.
 pub(crate) fn terminal_id_for_call(call_id: &str) -> String {
     format!("term_{call_id}")
 }
 
-/// Human-readable plain-text title for a Plasma tool call.
 pub(crate) fn tool_title(name: &str, input: &Value) -> String {
     match name {
         "read" => input
@@ -213,34 +201,22 @@ pub(crate) fn tool_title(name: &str, input: &Value) -> String {
                 format!("Run {short}")
             })
             .unwrap_or_else(|| "Run shell command".to_owned()),
-        "grep" => input
-            .get("pattern")
-            .and_then(Value::as_str)
-            .map_or_else(
-                || "Search files".to_owned(),
-                |p| format!("Search {}", truncate_chars(p, 60)),
-            ),
-        "glob" | "find" => input
-            .get("pattern")
-            .and_then(Value::as_str)
-            .map_or_else(
-                || "Find files".to_owned(),
-                |p| format!("Find {}", truncate_chars(p, 60)),
-            ),
-        "web_search" => input
-            .get("query")
-            .and_then(Value::as_str)
-            .map_or_else(
-                || "Web search".to_owned(),
-                |q| format!("Search web: {}", truncate_chars(q, 60)),
-            ),
-        "web_fetch" => input
-            .get("url")
-            .and_then(Value::as_str)
-            .map_or_else(
-                || "Fetch URL".to_owned(),
-                |u| format!("Fetch {}", truncate_chars(u, 60)),
-            ),
+        "grep" => input.get("pattern").and_then(Value::as_str).map_or_else(
+            || "Search files".to_owned(),
+            |p| format!("Search {}", truncate_chars(p, 60)),
+        ),
+        "glob" | "find" => input.get("pattern").and_then(Value::as_str).map_or_else(
+            || "Find files".to_owned(),
+            |p| format!("Find {}", truncate_chars(p, 60)),
+        ),
+        "web_search" => input.get("query").and_then(Value::as_str).map_or_else(
+            || "Web search".to_owned(),
+            |q| format!("Search web: {}", truncate_chars(q, 60)),
+        ),
+        "web_fetch" => input.get("url").and_then(Value::as_str).map_or_else(
+            || "Fetch URL".to_owned(),
+            |u| format!("Fetch {}", truncate_chars(u, 60)),
+        ),
         "todo" => "Update plan".to_owned(),
         "agent" => input
             .get("description")
@@ -264,7 +240,6 @@ fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
-/// Resolves a path from a tool input or metadata against the session working directory.
 fn resolve_abs_path(raw: &str, cwd: &Path) -> PathBuf {
     let p = Path::new(raw);
     if p.is_absolute() {
@@ -274,7 +249,6 @@ fn resolve_abs_path(raw: &str, cwd: &Path) -> PathBuf {
     }
 }
 
-/// Extracts ACP v2 `ToolCallLocation` entries from tool input and output data.
 pub(crate) fn tool_locations(input: &Value, data: &Value, cwd: &Path) -> Vec<ToolCallLocation> {
     let path_str = data
         .pointer("/file/path")
@@ -296,20 +270,13 @@ pub(crate) fn tool_locations(input: &Value, data: &Value, cwd: &Path) -> Vec<Too
     vec![loc]
 }
 
-/// Formats a Plasma unified diff into ACP v2 `DiffPatchFormat::GitPatch`:
-/// prepends `diff --git <abs> <abs>` with unprefixed native absolute paths.
-fn build_acp_diff(
-    tool_name: &str,
-    abs_path: &Path,
-    raw_patch: &str,
-) -> Option<Diff> {
+fn build_acp_diff(tool_name: &str, abs_path: &Path, raw_patch: &str) -> Option<Diff> {
     if raw_patch.trim().is_empty() {
         return None;
     }
     let path_str = abs_path.to_string_lossy();
     let quoted = git_quote_path(&path_str);
 
-    // Determine whether this is an add (empty old side on `write`) or a modify.
     let is_add = tool_name == "write"
         && raw_patch
             .lines()
@@ -358,8 +325,6 @@ fn build_acp_diff(
     Some(Diff::patch(git_patch, vec![change]))
 }
 
-/// Quotes a path according to Git's C-style quoting when it contains whitespace,
-/// quotes, backslashes, or control characters.
 fn git_quote_path(path: &str) -> String {
     let needs_quote = path
         .chars()
@@ -389,7 +354,6 @@ fn git_quote_path(path: &str) -> String {
     out
 }
 
-/// Converts a POSIX signal number to its conventional signal name when known.
 fn signal_name(sig: i64) -> String {
     match sig {
         1 => "SIGHUP".to_owned(),
@@ -403,7 +367,6 @@ fn signal_name(sig: i64) -> String {
     }
 }
 
-/// Builds a `TerminalExitStatus` from Plasma tool output fields.
 fn terminal_exit_status(data: &Value) -> TerminalExitStatus {
     let mut status = TerminalExitStatus::new();
     if let Some(code) = data.get("exit").and_then(Value::as_i64) {
@@ -415,7 +378,6 @@ fn terminal_exit_status(data: &Value) -> TerminalExitStatus {
     status
 }
 
-/// Parses a background shell `Task`'s exit code or terminating signal.
 pub(crate) fn parse_bg_shell_exit(task: &Task) -> TerminalExitStatus {
     if task.status == "completed" {
         return TerminalExitStatus::new().exit_code(0);
@@ -453,7 +415,6 @@ pub(crate) fn parse_bg_shell_exit(task: &Task) -> TerminalExitStatus {
             if is_signal_token(tok) {
                 return TerminalExitStatus::new().signal(tok);
             }
-            // Generic signal kill ("killed by a signal") has no exit code or specific signal name.
             return TerminalExitStatus::new();
         }
     }
@@ -463,10 +424,11 @@ pub(crate) fn parse_bg_shell_exit(task: &Task) -> TerminalExitStatus {
 fn is_signal_token(tok: &str) -> bool {
     tok.len() >= 4
         && tok.starts_with("SIG")
-        && tok[3..].bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && tok[3..]
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
-/// Translates Plasma `TodoItem`s into an ACP v2 `PlanUpdate`.
 pub(crate) fn todos_to_plan(items: &[TodoItem]) -> PlanUpdate {
     let entries = items
         .iter()
@@ -487,7 +449,6 @@ pub(crate) fn todos_to_plan(items: &[TodoItem]) -> PlanUpdate {
     PlanUpdate::new(PlanUpdateContent::items("default", entries))
 }
 
-/// Builds final `ToolCallContent` items for a completed/errored tool call part.
 fn tool_final_content(
     name: &str,
     call_id: &str,
@@ -533,8 +494,6 @@ fn tool_final_content(
     content
 }
 
-/// Builds the ACP v2 terminal + tool call updates for a terminal (`completed`/`failed`/`cancelled`)
-/// tool part. Shared between live event bridging and `session/resume` replay.
 #[expect(
     clippy::too_many_arguments,
     reason = "shared translation helper keeps live bridge and replay updates identical"
@@ -551,7 +510,10 @@ pub(crate) fn completed_tool_updates(
     session_ref: Option<&str>,
 ) -> Vec<SessionUpdate> {
     let mut updates = Vec::new();
-    let is_bg_shell = data.pointer("/metadata/task_id").and_then(Value::as_str).is_some();
+    let is_bg_shell = data
+        .pointer("/metadata/task_id")
+        .and_then(Value::as_str)
+        .is_some();
     if is_shell_command_tool(name, input) && !is_bg_shell {
         let tid = terminal_id_for_call(call_id);
         let mut term = TerminalUpdate::new(tid.as_str()).exit_status(terminal_exit_status(data));
@@ -602,8 +564,11 @@ pub(crate) fn completed_tool_updates(
     updates
 }
 
-/// Builds the ACP v2 `SessionUpdate` replay sequence for a stored Plasma `Message`.
-pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
+pub(crate) fn replay_message(
+    msg: &Message,
+    cwd: &Path,
+    tool_sessions: &HashMap<String, String>,
+) -> Vec<SessionUpdate> {
     let mut updates = Vec::new();
     match msg.role.as_str() {
         "user" => {
@@ -701,11 +666,7 @@ pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
                             .get("name")
                             .and_then(Value::as_str)
                             .unwrap_or("tool");
-                        let input = part
-                            .data
-                            .get("input")
-                            .cloned()
-                            .unwrap_or_else(|| json!({}));
+                        let input = part.data.get("input").cloned().unwrap_or_else(|| json!({}));
                         let status = match part.data.get("status").and_then(Value::as_str) {
                             Some("completed") => ToolCallStatus::Completed,
                             Some("error") => {
@@ -731,7 +692,15 @@ pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
                                 | ToolCallStatus::Cancelled
                         ) {
                             updates.extend(completed_tool_updates(
-                                name, call_id, &input, &part.data, status, cwd, true, false, None,
+                                name,
+                                call_id,
+                                &input,
+                                &part.data,
+                                status,
+                                cwd,
+                                true,
+                                false,
+                                tool_sessions.get(call_id).map(String::as_str),
                             ));
                         } else {
                             let mut tc = ToolCallUpdate::new(call_id)
@@ -754,6 +723,11 @@ pub(crate) fn replay_message(msg: &Message, cwd: &Path) -> Vec<SessionUpdate> {
                                     tid.as_str(),
                                 ))]);
                             } else {
+                                if let Some(child_sid) = tool_sessions.get(call_id) {
+                                    tc = tc.content(vec![ToolCallContent::Session(
+                                        SessionReference::new(child_sid.as_str()),
+                                    )]);
+                                }
                                 let locations = tool_locations(&input, &part.data, cwd);
                                 if !locations.is_empty() {
                                     tc = tc.locations(locations);
@@ -797,7 +771,6 @@ mod tests {
     #[test]
     fn formats_rfc3339_utc_timestamps() {
         assert_eq!(format_rfc3339_ms(0), "1970-01-01T00:00:00.000Z");
-        // 2024-02-29T12:34:56.789Z (leap day)
         assert_eq!(
             format_rfc3339_ms(1_709_210_096_789),
             "2024-02-29T12:34:56.789Z"
@@ -807,8 +780,8 @@ mod tests {
     #[test]
     fn builds_git_patch_diff_with_unprefixed_absolute_paths_and_quoting() {
         let raw = "--- /tmp/my dir/a.txt\n+++ /tmp/my dir/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n";
-        let diff = build_acp_diff("edit", Path::new("/tmp/my dir/a.txt"), raw)
-            .expect("diff should build");
+        let diff =
+            build_acp_diff("edit", Path::new("/tmp/my dir/a.txt"), raw).expect("diff should build");
         assert!(matches!(
             &diff.changes[0].operation,
             DiffChangeOperation::Modify(p) if p.path.0 == Path::new("/tmp/my dir/a.txt")
@@ -820,7 +793,11 @@ mod tests {
                 .text
                 .starts_with("diff --git \"/tmp/my dir/a.txt\" \"/tmp/my dir/a.txt\"\n")
         );
-        assert!(patch.text.contains("--- \"/tmp/my dir/a.txt\"\n+++ \"/tmp/my dir/a.txt\"\n"));
+        assert!(
+            patch
+                .text
+                .contains("--- \"/tmp/my dir/a.txt\"\n+++ \"/tmp/my dir/a.txt\"\n")
+        );
     }
 
     #[tokio::test]
@@ -919,7 +896,6 @@ mod tests {
             ToolCallContent::Session(sr) if sr.session_id.0.as_ref() == "ses_child_1"
         )));
 
-        // Background shell links directly to task_id without emitting a phantom `term_call_b`.
         let bg = completed_tool_updates(
             "shell",
             "call_b",
@@ -931,7 +907,11 @@ mod tests {
             true,
             None,
         );
-        assert_eq!(bg.len(), 1, "must not emit phantom foreground TerminalUpdate");
+        assert_eq!(
+            bg.len(),
+            1,
+            "must not emit phantom foreground TerminalUpdate"
+        );
         let SessionUpdate::ToolCallUpdate(tc) = &bg[0] else {
             panic!("expected ToolCallUpdate");
         };

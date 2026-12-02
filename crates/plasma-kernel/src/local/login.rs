@@ -245,8 +245,6 @@ pub(super) fn connect_oauth(
     let created = events::now();
     let attempt_id = id("login");
     let url = login.url.clone();
-    // Replacing drops any previous attempt, whose `Drop` aborts its listener
-    // and frees the loopback port.
     let _prev = lock(&app.login).replace(Attempt {
         id: attempt_id.clone(),
         integration: integration.to_owned(),
@@ -317,7 +315,21 @@ pub(super) async fn complete_oauth(
             a.callback.clone(),
         )
     };
-    callback.abort();
+    struct ResetOnDrop {
+        status: Arc<Mutex<Status>>,
+        armed: bool,
+    }
+    impl Drop for ResetOnDrop {
+        fn drop(&mut self) {
+            if self.armed {
+                *lock(&self.status) = Status::Pending;
+            }
+        }
+    }
+    let mut reset = ResetOnDrop {
+        status: Arc::clone(&status),
+        armed: true,
+    };
     let http = app.k.http();
     let res = match flow {
         Flow::ChatGpt => {
@@ -337,10 +349,13 @@ pub(super) async fn complete_oauth(
     };
     match res {
         Ok(()) => {
+            reset.armed = false;
+            callback.abort();
             *lock(&status) = Status::Complete;
             Ok(())
         }
         Err(e) => {
+            reset.armed = false;
             *lock(&status) = Status::Pending;
             Err(bad_request(&e.to_string()))
         }

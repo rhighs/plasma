@@ -267,7 +267,6 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
     })
     .await?;
 
-    // 1. `--check` on stable reports availability without installing.
     let check = run_plasma_async(
         &home,
         &home,
@@ -289,7 +288,6 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
     );
     assert!(!install_dir.join(&bin_name).exists());
 
-    // 2. Full install on `dev` verifies checksum, unpacks, installs atomically, and symlinks.
     let apply = run_plasma_async(
         &home,
         &home,
@@ -317,13 +315,11 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
     #[cfg(unix)]
     {
         assert_eq!(std::fs::read_link(&linked)?, installed);
-        // Execute the installed binary via the symlink.
         let exec = Command::new(&linked).output()?;
         assert!(exec.status.success());
         assert_eq!(String::from_utf8(exec.stdout)?.trim(), "updated-plasma-dev");
     }
 
-    // Ensure no temporary staging directories or files remain.
     for entry in std::fs::read_dir(&install_dir)? {
         let name = entry?.file_name();
         assert_eq!(name.to_string_lossy(), bin_name);

@@ -1,5 +1,3 @@
-//! Launch arguments and location-scoped startup reads.
-
 use plasma_protocol::LocationQuery;
 use plasma_tui::wiring::{LaunchArgs, execute, initial_session};
 use plasma_tui_core::{Effect, Msg};

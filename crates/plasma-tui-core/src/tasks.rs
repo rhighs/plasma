@@ -1,18 +1,13 @@
-//! Subagent task snapshots and events, including resumed attachments and usage.
-
 use plasma_protocol::{TaskInfo, TaskStatus, TokenUsage};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Cost and tokens attributed to one session.
 #[derive(Debug, Clone, Default)]
 pub struct SessionUsage {
     pub cost: f64,
     pub tokens: TokenUsage,
 }
 
-/// An accepted task checkpoint and the child's steps, keyed by event
-/// position so a replayed step counts once.
 #[derive(Debug, Clone, Default)]
 struct StepUsage {
     seq: Option<u64>,
@@ -30,9 +25,6 @@ fn token_counters(tokens: &TokenUsage) -> [f64; 5] {
     ]
 }
 
-/// Whether a task snapshot shows evidence of reported tokens on the existing
-/// wire. With no local evidence, all-zero historical totals and a missing
-/// latest-step token object cannot distinguish unreported usage from zero.
 pub fn task_usage_reported(usage: &plasma_protocol::TaskUsage) -> bool {
     usage.last_step_tokens.is_some()
         || token_counters(&usage.tokens)
@@ -40,13 +32,11 @@ pub fn task_usage_reported(usage: &plasma_protocol::TaskUsage) -> bool {
             .any(|count| count != 0.0)
 }
 
-/// Tasks and child session usage the client has seen.
 #[derive(Debug, Clone, Default)]
 pub struct TaskState {
     tasks: BTreeMap<String, TaskInfo>,
     task_events: BTreeSet<String>,
     task_missed: BTreeSet<String>,
-    // A delayed tree read cannot revive a disproved parent-child edge.
     detached: BTreeMap<String, BTreeSet<String>>,
     pub(crate) task_refresh_seen: BTreeSet<String>,
     usage: BTreeMap<String, SessionUsage>,
@@ -60,8 +50,6 @@ fn task_freshness(left: &TaskInfo, right: &TaskInfo) -> Ordering {
     }
 }
 
-// These snapshots belong to the same child. Task timestamps do not order
-// the journal reads that produced the usage.
 fn merge_task_usage(
     previous: Option<plasma_protocol::TaskUsage>,
     incoming: Option<plasma_protocol::TaskUsage>,
@@ -74,7 +62,6 @@ fn merge_task_usage(
         Ordering::Less => return Some(previous),
         Ordering::Greater if previous.last_step_seq.is_some() => return Some(incoming),
         Ordering::Greater => {
-            // A delayed checkpoint can cover less work than a legacy total.
             let old = token_counters(&previous.tokens);
             let new = token_counters(&incoming.tokens);
             return Some(if old.into_iter().zip(new).any(|(old, new)| new < old) {
@@ -117,7 +104,6 @@ impl TaskState {
         self.tasks.get(task_id)
     }
 
-    /// Every task the client has seen.
     pub fn tasks(&self) -> impl Iterator<Item = &TaskInfo> {
         self.tasks.values()
     }
@@ -135,8 +121,6 @@ impl TaskState {
             })
     }
 
-    /// An active task wins over the tree hint. A terminal task only disproves
-    /// a hint for its own parent; a different parent may have resumed the child.
     pub(crate) fn resumed_parent<'a>(
         &'a self,
         session_id: &str,
@@ -186,8 +170,6 @@ impl TaskState {
         self.usage.get(session_id)
     }
 
-    /// Latest finished step's usage and cumulative output, each absent when
-    /// unreported. The outer option is absent before any step is known.
     pub fn step_usage(&self, session_id: &str) -> Option<(Option<&TokenUsage>, Option<f64>)> {
         use std::ops::Bound::{Excluded, Unbounded};
 
@@ -222,7 +204,6 @@ impl TaskState {
                 *step = tokens.cloned();
             }
         } else if let Some(tokens) = tokens {
-            // A covered replay proves presence but does not add a delta.
             usage.totals.get_or_insert_with(TokenUsage::default);
             if usage.seq == Some(seq) {
                 usage
@@ -250,8 +231,6 @@ impl TaskState {
         {
             let old = token_counters(accepted);
             let new = token_counters(&total.tokens);
-            // Same-step evidence can fill missing input even when the
-            // cumulative counters from that read are stale.
             if old == new || old.into_iter().zip(new).any(|(old, new)| new < old) {
                 if let Some(tokens) = &total.last_step_tokens {
                     usage
@@ -280,7 +259,6 @@ impl TaskState {
         usage.steps.insert(seq, last);
     }
 
-    /// Insert or replace one task. A settled task carries its child's usage.
     pub fn apply_task(&mut self, task: &TaskInfo) {
         let mut next = task.clone();
         let mut stale = false;
@@ -304,7 +282,6 @@ impl TaskState {
         }
     }
 
-    /// Merge a task list, retaining newer events and allowing later reads to remove tasks.
     pub fn replace_tasks(&mut self, session_id: &str, tasks: Vec<TaskInfo>) {
         let mut previous = std::mem::take(&mut self.tasks);
         for mut task in tasks {
@@ -332,11 +309,7 @@ impl TaskState {
             self.tasks.insert(task.id.clone(), task);
         }
         for (id, task) in previous {
-            if task.parent_id != session_id {
-                self.tasks.insert(id, task);
-            } else if self.task_missed.insert(id.clone()) {
-                // A newer task may be absent from an in-flight read. Give it one
-                // read to catch up without making absent tasks permanent.
+            if task.parent_id != session_id || self.task_missed.insert(id.clone()) {
                 self.tasks.insert(id, task);
             } else {
                 self.task_events.remove(&id);
@@ -355,7 +328,6 @@ impl TaskState {
         });
     }
 
-    /// Record the latest session usage.
     pub fn apply_usage(&mut self, session_id: &str, cost: f64, tokens: &TokenUsage) {
         self.usage.insert(
             session_id.to_string(),

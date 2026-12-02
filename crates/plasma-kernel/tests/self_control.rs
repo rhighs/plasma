@@ -262,7 +262,6 @@ async fn agent_models_lists_configured_models_and_active_subagents() -> Test {
         "{models_out}"
     );
 
-    // Also verify `<plasma-state .../>` on root step 1 had available_models and step 2 had subagents.
     let reqs = seen.lock().map_err(|_| "poisoned")?.clone();
     let root_reqs: Vec<&RecordedReq> = reqs
         .iter()
@@ -451,7 +450,6 @@ async fn set_model_hot_swaps_running_subagent_and_updates_task_snapshot() -> Tes
                         });
                     }
                     3 => {
-                        // Root has already applied set_model; release subagent step 1 so step 2 runs on beta/m-b.
                         allow_srv.notify_one();
                         let _ = send_sse(
                             &mut sock,
@@ -517,7 +515,6 @@ async fn set_model_hot_swaps_running_subagent_and_updates_task_snapshot() -> Tes
     wait_turn_finished(&mut rx, &sid).await?;
     tokio::time::timeout(Duration::from_secs(5), sub_done.notified()).await?;
 
-    // Wait for subagent task to settle on parent log.
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Ok(tasks) = k.tasks(&sid).await
@@ -712,7 +709,6 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
             }
             match i {
                 0 => {
-                    // Simulate high context (70% of 200k = 140k) so next step sees hint and compacts.
                     let call = tool_call(0, "c_list", "agent", &json!({ "action": "models" }));
                     let _ = send_sse(
                         &mut sock,
@@ -733,7 +729,6 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
                     .await;
                 }
                 2 => {
-                    // Compaction summary call.
                     let _ = send_sse(
                         &mut sock,
                         json!({ "content": "Goal: self compact. Next step: finish." }),
@@ -743,7 +738,6 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
                     .await;
                 }
                 _ => {
-                    // Post-compaction continuation step.
                     let _ = send_sse(
                         &mut sock,
                         json!({ "content": "compacted and done" }),
@@ -782,8 +776,6 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
     let reqs = seen.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(reqs.len(), 4);
 
-    // KV-cache safety: system prompt & tools are byte-identical across steps and compaction,
-    // and step 2's earlier user message [1] does NOT contain step 1's ephemeral <plasma-state>!
     assert_eq!(reqs[0].body["messages"][0], reqs[1].body["messages"][0]);
     assert_eq!(reqs[0].body["tools"], reqs[1].body["tools"]);
     assert_eq!(reqs[0].body["messages"][0], reqs[2].body["messages"][0]);
@@ -792,7 +784,6 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
         "manage your own context"
     );
 
-    // Step 2 (after 140k/200k = 70%) receives the high-context self-management hint.
     let step2_tail = last_msg_content(&reqs[1].body);
     assert!(
         step2_tail.contains("ctx=140000/200000 (70%"),
@@ -803,7 +794,6 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
         "{step2_tail}"
     );
 
-    // Request 3 (summary call) has valid paired tool_call + tool output for c_compact.
     let summary_msgs = reqs[2].body["messages"]
         .as_array()
         .ok_or("missing summary messages")?;
@@ -816,7 +806,6 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
         "{summary_msgs:?}"
     );
 
-    // Request 4 (post-compaction step) starts cleanly from the compaction summary with low ctx%.
     let post_msgs = reqs[3].body["messages"]
         .as_array()
         .ok_or("missing post-compaction messages")?;
@@ -833,7 +822,6 @@ async fn agent_compact_compacts_cleanly_between_steps_and_preserves_kv_cache_and
     assert!(post_content.contains("step=3"), "{post_content}");
     assert!(!post_content.contains("142000"), "{post_content}");
 
-    // Event store has SESSION_COMPACTED with reason="self" and NEVER persists `<plasma-state`.
     let evs = k.reader().await?.aggregate(&sid)?;
     let compacted: Vec<_> = evs
         .iter()

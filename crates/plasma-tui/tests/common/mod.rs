@@ -1,5 +1,3 @@
-//! Fixture builders for the renderer tests. Every value is constructed from
-//! the protocol types directly, so a fixture cannot panic on a bad shape.
 #![allow(
     dead_code,
     clippy::panic,
@@ -14,7 +12,6 @@ use plasma_protocol::{
 use plasma_tui_core::{AppState, Msg, update};
 use serde_json::{Value, json};
 
-/// A connected state with one selected session and no messages.
 pub fn ready() -> AppState {
     let mut state = AppState::default();
     update(
@@ -156,8 +153,6 @@ pub fn tool_completed(
     }
 }
 
-/// A finished call with the typed facts the tool reported; `failed` makes it
-/// an error part, as a timeout or a nonzero shell exit is.
 pub fn tool_with_facts(
     id: &str,
     name: &str,

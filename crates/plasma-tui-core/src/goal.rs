@@ -1,15 +1,7 @@
-//! The `/goal` command.
-//!
-//! A goal lives under the session metadata key `goal` as `{ text, status }`.
-//! This crate only edits it; the kernel starts, continues and ends the work
-//! when the metadata changes.
-
 use serde_json::{Map, Value, json};
 
-/// The metadata key.
 pub const KEY: &str = "goal";
 
-/// One parsed `/goal` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GoalCommand {
     Status,
@@ -19,8 +11,6 @@ pub enum GoalCommand {
     Set(String),
 }
 
-/// `/goal`, `/goal status`, `/goal clear`, `/goal pause`, `/goal resume`, or
-/// any other text, which sets the goal.
 pub fn parse(input: &str) -> GoalCommand {
     let text = input.trim();
     match text.to_lowercase().as_str() {
@@ -32,7 +22,6 @@ pub fn parse(input: &str) -> GoalCommand {
     }
 }
 
-/// The goal object in a session's metadata, when it has a text and status.
 pub fn goal(metadata: Option<&Value>) -> Option<&Map<String, Value>> {
     let goal = metadata?.get(KEY)?.as_object()?;
     goal.get("text")?.as_str()?;
@@ -40,12 +29,10 @@ pub fn goal(metadata: Option<&Value>) -> Option<&Map<String, Value>> {
     Some(goal)
 }
 
-/// The goal's status: `active`, `paused` or `completed`.
 pub fn status(metadata: Option<&Value>) -> Option<&str> {
     goal(metadata)?.get("status")?.as_str()
 }
 
-/// Where a goal stands, as the footer shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoalState {
     Active,
@@ -53,7 +40,6 @@ pub enum GoalState {
     Done,
 }
 
-/// What the footer shows of a session's goal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalFooter {
     pub text: String,
@@ -62,8 +48,6 @@ pub struct GoalFooter {
     pub reason: Option<String>,
 }
 
-/// The goal for the footer: one line of text, its state, the continuations
-/// used and, while paused, the reason.
 pub fn footer(metadata: Option<&Value>) -> Option<GoalFooter> {
     let goal = goal(metadata)?;
     let state = match goal.get("status")?.as_str()? {
@@ -96,7 +80,6 @@ pub fn footer(metadata: Option<&Value>) -> Option<GoalFooter> {
     })
 }
 
-/// One line describing the goal, or that none is set.
 pub fn summary(metadata: Option<&Value>) -> String {
     let Some(goal) = goal(metadata) else {
         return "no goal set".to_string();
@@ -129,8 +112,6 @@ pub fn summary(metadata: Option<&Value>) -> String {
     format!("goal {status}: {text} ({})", notes.join(", "))
 }
 
-/// The metadata with `goal` replaced, or removed when `goal` is `None`. Every
-/// other key is kept, because `session.update` replaces the whole object.
 pub fn with_goal(metadata: Option<&Value>, goal: Option<Value>) -> Value {
     let mut map = metadata
         .and_then(Value::as_object)
@@ -143,12 +124,10 @@ pub fn with_goal(metadata: Option<&Value>, goal: Option<Value>) -> Value {
     Value::Object(map)
 }
 
-/// A fresh active goal.
 pub fn new_goal(text: &str) -> Value {
     json!({ "text": text, "status": "active" })
 }
 
-/// The existing goal with another status.
 pub fn with_status(metadata: Option<&Value>, status: &str) -> Option<Value> {
     let mut goal = goal(metadata)?.clone();
     goal.insert("status".to_string(), Value::String(status.to_string()));

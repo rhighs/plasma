@@ -94,8 +94,6 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
         }
     }
     store.append(events)?;
-    // Separate timestamp so store pagination matches view::messages until
-    // plasma-store's TranscriptRow tie-breaks failures by stream_seq too.
     std::thread::sleep(std::time::Duration::from_millis(2));
     let failures: Vec<NewEvent> = (0..3)
         .map(|i| {
@@ -107,7 +105,6 @@ async fn local_pages_match_the_full_transcript_without_providers() -> Test {
         })
         .collect();
     store.append(failures)?;
-    // Seed a separate session so the ordinary transcript remains a control.
     let collision_events = [
         (
             "collision-session",

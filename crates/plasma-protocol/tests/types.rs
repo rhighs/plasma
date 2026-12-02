@@ -1,5 +1,3 @@
-//! Fixture decoding for the wire types with non-obvious shapes.
-
 use plasma_protocol::types::*;
 use std::error::Error;
 
@@ -51,8 +49,6 @@ fn event_envelope_decodes_and_dispatches_data() -> Test {
 
     let payload: serde_json::Value = event.decode_data()?;
     assert_eq!(payload, serde_json::json!({}));
-    // The live `kernel.ready` frame has no `created` field; the
-    // stream must not treat that as a malformed event.
     let connected: Event =
         serde_json::from_str(r#"{"id":"evt_2","type":"kernel.ready","data":{}}"#)?;
     assert_eq!(connected.created, 0.0);

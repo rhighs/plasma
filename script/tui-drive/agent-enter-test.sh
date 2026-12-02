@@ -1,5 +1,4 @@
 #!/bin/sh
-# Run with the plasma binary (optional bin-dir argument).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 id=agent-enter-$$
@@ -17,7 +16,6 @@ test -n "$row"
 drive mouse click 5 "$row" -q
 drive wait-for 'holding partial answer' --timeout 15
 drive type '::say composer-enter-ok' -q
-# Send an SGR mouse-motion event over the row before pressing Enter once.
 hover=$(printf '\033[<35;6;%sM' "$((row + 1))" | od -An -tx1 | tr -d ' \n')
 drive keys "hex:$hover" Enter -q
 drive provider release composer >/dev/null

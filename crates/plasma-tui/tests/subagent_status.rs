@@ -112,7 +112,6 @@ fn background_shell_commands_anchor_to_session_panel_status_and_tasks_overlay() 
     assert_eq!(shell_row.stoppable(), Some("task_bg1"));
     assert_eq!(shell_row.log.as_deref(), Some("/tmp/plasma-task_bg1.log"));
 
-    // Verify rendering across all 4 color tiers (including NO_COLOR) and both glyph tiers.
     for color in [
         ColorTier::TrueColor,
         ColorTier::Ansi256,
@@ -152,7 +151,6 @@ fn background_shell_commands_anchor_to_session_panel_status_and_tasks_overlay() 
         }
     }
 
-    // `/tasks` overlay also lists anchored background commands cleanly.
     let rows = plasma_tui_core::overlay::agent_rows(&state);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, "task:task_bg1");
@@ -591,8 +589,6 @@ fn subagent_usage_fills_only_missing_tokens_on_a_tied_snapshot() -> Result<(), s
         merge(&mut state, 8, &total, None)?;
         assert_eq!(shown_usage(&state), (None, Some(0)));
 
-        // Neither a lower checkpoint with explicit zero nor a lower unknown
-        // snapshot can supply or erase usage at the accepted checkpoint.
         merge(&mut state, 6, &zero, Some(zero.clone()))?;
         merge(&mut state, 6, &zero, None)?;
         assert_eq!(shown_usage(&state), (None, Some(0)));
@@ -606,7 +602,6 @@ fn subagent_usage_fills_only_missing_tokens_on_a_tied_snapshot() -> Result<(), s
         merge(&mut state, 6, &zero, None)?;
         assert_eq!(shown_usage(&state), (Some(0), Some(0)));
 
-        // An entirely ambiguous checkpoint can acquire zero evidence, too.
         merge(&mut state, 10, &zero, None)?;
         assert_eq!(shown_usage(&state), (None, Some(0)));
         merge(&mut state, 10, &zero, Some(zero.clone()))?;
@@ -662,7 +657,6 @@ fn subagent_usage_keeps_the_accepted_snapshot_at_an_equal_checkpoint() -> Result
             }
             assert_eq!(shown_usage(&state), (Some(2), Some(10)));
 
-            // A tied read cannot replace the accepted latest-step tokens.
             merge(&mut state, &snapshot(8, 10.0, Some(9.0)));
             assert_eq!(shown_usage(&state), (Some(2), Some(10)));
 
@@ -714,7 +708,6 @@ fn stale_task_list_advances_child_usage_without_reverting_task_state() {
         assert_eq!(agents::panel(&state).agents[1].status, TaskStatus::Waiting);
         assert_eq!(shown_usage(&state), (None, Some(8)));
 
-        // The delayed list read running metadata, then read the newer journal.
         task.usage = Some(TaskUsage {
             cost: 0.0,
             tokens: TokenUsage {
@@ -755,7 +748,6 @@ fn task_list_cannot_apply_usage_from_a_replaced_child() {
             last_step_tokens: None,
             last_step_seq: Some(99),
         });
-        // The event's child wins over both a stale list and a metadata tie.
         load_usage_task(&mut state, old);
         let row = &agents::panel(&state).agents[1];
         assert_eq!(row.session_id.as_deref(), Some("ses_replacement"));
@@ -1366,7 +1358,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
         },
     );
 
-    // Recent activity on active_sub (5s ago).
     update(
         &mut state,
         Msg::Event(Box::new(fixture::event(
@@ -1376,7 +1367,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
             serde_json::json!({ "sessionID": "ses_active", "text": "reading tests" }),
         ))),
     );
-    // Stale activity on retry_sub & stalled_sub, overridden by retry / stalled labels.
     update(
         &mut state,
         Msg::Event(Box::new(fixture::event(
@@ -1395,7 +1385,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
             serde_json::json!({ "sessionID": "ses_stalled", "text": "stale hung text" }),
         ))),
     );
-    // Retry statuses on ses_retry (2/8) and ses_retry_open (#3).
     update(
         &mut state,
         Msg::Event(Box::new(fixture::event(
@@ -1438,7 +1427,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
                     .cloned()
             };
 
-            // 1. Active subagent keeps running spinner + activity text.
             let active_line = find("active worker");
             let Some(active_line) = active_line else {
                 panic!("missing active row for {color:?}/{glyph:?}");
@@ -1457,7 +1445,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
                 active_line.spans
             );
 
-            // 2. Retrying subagent (2/8) shows Waiting role, hides stale activity, does not shimmer.
             let retry_line = find("retrying worker");
             let Some(retry_line) = retry_line else {
                 panic!("missing retry row for {color:?}/{glyph:?}");
@@ -1484,7 +1471,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
                 retry_line.spans
             );
 
-            // 2b. Retrying subagent without `of` shows `retrying #3`.
             let retry_open_line = find("open retry");
             let Some(retry_open_line) = retry_open_line else {
                 panic!("missing open retry row for {color:?}/{glyph:?}");
@@ -1495,7 +1481,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
                 retry_open_line
             );
 
-            // 3. Stalled subagent (252s = 4m12s) shows Warning role + static bullet, hides stale activity.
             let stalled_line = find("hung worker");
             let Some(stalled_line) = stalled_line else {
                 panic!("missing stalled row for {color:?}/{glyph:?}");
@@ -1525,7 +1510,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
                 stalled_line.spans
             );
 
-            // 4. Long-running background shell is never flagged as stalled.
             let shell_line = find("cargo test --workspace");
             let Some(shell_line) = shell_line else {
                 panic!("missing shell row for {color:?}/{glyph:?}");
@@ -1538,7 +1522,6 @@ fn running_subagent_panel_shows_active_retrying_and_stalled_across_all_tiers() {
         }
     }
 
-    // Progress on the stalled subagent immediately clears the stalled warning.
     update(
         &mut state,
         Msg::Event(Box::new(fixture::event(
@@ -1578,8 +1561,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
     use plasma_protocol::ModelRef;
     use plasma_tui::theme::TextRole;
 
-    // 1. short_model strips leading `<provider>/`, trims whitespace, preserves `#effort`,
-    //    and yields empty string for blank inputs.
     assert_eq!(
         agents::short_model("anthropic/claude-sonnet-4-5#high"),
         "claude-sonnet-4-5#high"
@@ -1600,7 +1581,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
     let now = 20_000.0;
     let mut state = fixture::ready();
 
-    // Load main session with explicit model + effort variant.
     let mut main_session = fixture::session("ses_1", None, 10_000.0);
     main_session.title = Some("main task".into());
     main_session.model = Some(ModelRef {
@@ -1610,7 +1590,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
     });
     update(&mut state, Msg::SessionLoaded(Box::new(main_session)));
 
-    // Subagent 1 carries its model directly on `task.model`.
     let mut sub_direct = fixture::task(
         "task_coder",
         "ses_1",
@@ -1623,7 +1602,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
     sub_direct.slug = Some("coder".into());
     sub_direct.model = Some("openai/gpt-5.4#medium".into());
 
-    // Subagent 2 has `task.model == None` and falls back to its child session's model.
     let mut sub_fallback = fixture::task(
         "task_review",
         "ses_1",
@@ -1643,7 +1621,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
     });
     update(&mut state, Msg::SessionLoaded(Box::new(review_session)));
 
-    // Background shell row must never display a model badge even if `task.model` is populated.
     let mut bg_shell = fixture::task(
         "task_bg",
         "ses_1",
@@ -1682,7 +1659,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
     assert_eq!(panel.agents[3].kind, agents::RowKind::Shell);
     assert_eq!(panel.agents[3].model, None);
 
-    // 2. Normal width (100 cols) across all 4 ColorTiers and both GlyphTiers.
     for color in [
         ColorTier::TrueColor,
         ColorTier::Ansi256,
@@ -1763,7 +1739,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
         }
     }
 
-    // 3. Live model switch via `task.updated` immediately updates the panel and rendered row.
     update(
         &mut state,
         Msg::Event(Box::new(fixture::event(
@@ -1809,7 +1784,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
         "updated coder row still showed old model: {updated_coder:?}"
     );
 
-    // 4. Narrow widths (< 56 cols) omit the model badge cleanly without truncating names or clipping.
     for width in [39u16, 48u16, 55u16] {
         for color in [
             ColorTier::TrueColor,
@@ -1846,7 +1820,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
         }
     }
 
-    // At width 56 the model badge reappears and rows still fit within bounds.
     let at_56 = agents::panel_lines(
         &updated_panel,
         None,
@@ -1869,8 +1842,6 @@ fn subagent_panel_shows_short_model_names_and_updates_live() {
         at_56[0].to_string()
     );
 
-    // 5. Even a manually constructed Shell row with `model: Some(...)` never renders a model badge,
-    //    and control characters / newlines / tabs in model strings are sanitised onto one line.
     let manual = agents::AgentPanel {
         agents: vec![
             agents::AgentRow {
@@ -1948,7 +1919,6 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
     use plasma_tui_core::overlay::{Overlay, RowState, agent_rows};
     use plasma_tui_core::{Effect, SessionStatus};
 
-    // 1. Persisted SessionInfo.todos hydrates AppState::active_todos() on load.
     let mut state = fixture::ready();
     let mut root_info = fixture::session("ses_1", None, 100.0);
     root_info.todos = vec![TodoItem {
@@ -1961,7 +1931,6 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
     assert_eq!(state.active_todos().len(), 1);
     assert_eq!(state.active_todos()[0].title, "Ship tasks overhaul");
 
-    // 2. Non-resumed failed subagents render task.error across all color/glyph tiers.
     let mut failed_task = fixture::task(
         "task_fail",
         "ses_1",
@@ -2021,7 +1990,11 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
     );
     update(
         &mut state,
-        Msg::SessionLoaded(Box::new(fixture::session("ses_wait", Some("ses_1"), 200_000.0))),
+        Msg::SessionLoaded(Box::new(fixture::session(
+            "ses_wait",
+            Some("ses_1"),
+            200_000.0,
+        ))),
     );
     state
         .sessions
@@ -2051,7 +2024,6 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
         }
     }
 
-    // 3. tasks_loaded seeds last_progress so a 4-minute-old task updated 10s ago is NOT stalled.
     update(&mut state, Msg::Tick { now: 260_000.0 });
     let panel = agents::panel(&state);
     let scanner = panel
@@ -2064,8 +2036,6 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
         "expected seeded progress: {scanner:?}"
     );
 
-    // 4. `/tasks` preserves Waiting even when summary is Running, works inside a child session,
-    //    and supports `x` (stop) and `r` (restart).
     let rows_from_root = agent_rows(&state);
     let wait_row = rows_from_root
         .iter()
@@ -2073,7 +2043,6 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
         .ok_or("ses_wait missing")?;
     assert_eq!(wait_row.state, RowState::Waiting);
 
-    // Switch into child session: `/tasks` still shows the tree rooted at ses_1!
     update(
         &mut state,
         Msg::SelectSession {
@@ -2097,7 +2066,6 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
         "opening /tasks must fetch root tasks: {push_effects:?}"
     );
 
-    // Select the failed task and press 'r' to restart it.
     let fail_idx = rows_from_child
         .iter()
         .position(|row| row.id == "ses_fail")
@@ -2113,7 +2081,6 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
         "expected RestartTask effect: {restart_effects:?}"
     );
 
-    // 5. Blocking child question shows human agent name instead of raw UUID.
     update(
         &mut state,
         Msg::SelectSession {
@@ -2136,7 +2103,6 @@ fn tasks_overhaul_covers_todos_errors_overlay_actions_and_child_origin()
     assert!(zone.contains("asker"), "expected agent name: {zone}");
     assert!(!zone.contains("ses_wait"), "raw UUID leaked: {zone}");
 
-    // 6. active_child ignores completed historical children while returning waiting/running ones.
     assert_eq!(
         plasma_tui::transcript::active_child(&state).as_deref(),
         Some("ses_wait")

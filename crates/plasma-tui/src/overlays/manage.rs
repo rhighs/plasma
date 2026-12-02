@@ -1,5 +1,3 @@
-//! The rows of `/connect` and `/mcp` forms and of the import checklist.
-
 use crate::layout::clip_line;
 use crate::overlays::marker;
 use crate::theme::{TextRole, Theme};
@@ -74,7 +72,8 @@ pub fn form_lines(
                 }
                 out
             } else {
-                let field_ref = form.and_then(|f| f.fields.iter().find(|field| field.key == row.id));
+                let field_ref =
+                    form.and_then(|f| f.fields.iter().find(|field| field.key == row.id));
                 let choices = field_ref
                     .filter(|field| !field.choices.is_empty())
                     .map(|field| field.choices);
@@ -205,7 +204,7 @@ pub fn import_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> 
             ];
             if let Some(d) = &row.detail {
                 spans.push(Span::styled(
-                    format!("  {}", crate::sanitise::one_line(d)),
+                    format!("  {}", theme.chrome_text(&crate::sanitise::one_line(d))),
                     theme.style(TextRole::Faint),
                 ));
             }

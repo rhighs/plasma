@@ -1,5 +1,3 @@
-//! Prompt submission, outbox admission, input receipts and history filtering.
-
 use crate::app::{AppState, Notice};
 use crate::composer::Mode;
 use crate::msg::Effect;
@@ -43,11 +41,6 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         return effects;
     }
     let Some(session_id) = state.active_session.clone() else {
-        // A fresh workspace has no session yet. Create one and admit the first
-        // prompt into it; a shell command still needs the session's context,
-        // so it keeps its draft and says so. The draft is
-        // taken now, so a repeated Enter or text typed during the create can
-        // neither create a second session nor resubmit the prompt.
         if state.creating.is_some() {
             return Vec::new();
         }
@@ -114,8 +107,6 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     }]
 }
 
-/// Time a new prompt. With nothing running it skips the pending stack and
-/// shows in the transcript at once.
 fn stamp_prompt(state: &mut AppState, client_id: &str, now: f64) {
     let Some(entry) = state.composer.pending_mut(client_id) else {
         return;
@@ -149,8 +140,6 @@ fn direct_prompt(state: &AppState, session_id: &str, id: &str) -> bool {
         .any(|entry| entry.direct && entry.session_id == session_id && entry.prompt_id == id)
 }
 
-/// A prompt of just `exit` stays a prompt, but the
-/// operator most likely meant the command; say how to run it.
 fn command_word_hint(state: &mut AppState, text: &str) {
     let word = text.trim();
     if word != "exit" {
@@ -162,7 +151,6 @@ fn command_word_hint(state: &mut AppState, text: &str) {
     );
 }
 
-/// Select a freshly created session and admit the first prompt into it.
 pub(super) fn session_created(
     state: &mut AppState,
     info: &SessionInfo,
@@ -179,8 +167,6 @@ pub(super) fn session_created(
         .take()
         .unwrap_or_else(|| state.composer.delivery());
     state.notice = None;
-    // The submitted prompt left the editor when the create was sent, so any
-    // session-less draft is text typed while the create was in flight.
     let carried = state
         .active_session
         .is_none()
@@ -191,8 +177,7 @@ pub(super) fn session_created(
         state.composer.editor_mut().restore(draft);
     }
     if let Some((name, args)) = crate::composer::slash_command(&text).filter(|(name, _)| {
-        crate::commands::find(name)
-            .is_some_and(|spec| spec.scope == crate::commands::Scope::Kernel)
+        crate::commands::find(name).is_some_and(|spec| spec.scope == crate::commands::Scope::Kernel)
             || crate::composer::is_known_command(&state.catalog.commands.items, name)
             || crate::composer::is_known_skill(&state.catalog.skills.items, name)
     }) {
@@ -231,7 +216,6 @@ pub(super) fn admit_prompt(state: &mut AppState, client_id: &str, item: &InboxUs
     Vec::new()
 }
 
-/// Maximum number of terminal input receipts retained for duplicate / race suppression.
 const TERMINAL_RECEIPT_LIMIT: usize = 256;
 
 fn receipt_terminal(receipt: &InputReceipt) -> bool {
@@ -299,7 +283,6 @@ pub(super) fn apply_receipt(state: &mut AppState, receipt: InputReceipt) -> Vec<
         return Vec::new();
     }
     record_terminal_receipt(state, id);
-    // Consumption may race the admission response or even the enqueued event.
     finish_receipt(state, receipt)
 }
 

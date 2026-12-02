@@ -1,5 +1,3 @@
-//! MCP server failures in the transcript.
-
 mod common;
 
 use common::{Test, ready, send_json};

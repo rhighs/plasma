@@ -1,13 +1,5 @@
-//! The Console palette, colour tiers and glyph tiers.
-//!
-//! Colour carries state only: running, waiting, done, failed, queued. The one
-//! identity hue is the user's own prompt, painted warm so it is findable when
-//! scrolling back. A tier never changes
-//! layout: it only changes how the same semantic role is painted.
-
 use ratatui::style::{Color, Modifier, Style};
 
-/// How much colour the terminal can render.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ColorTier {
     TrueColor,
@@ -17,12 +9,6 @@ pub enum ColorTier {
 }
 
 impl ColorTier {
-    /// Resolve the tier from environment overrides.
-    ///
-    /// An explicit `PLASMA_COLOR` wins, `NO_COLOR` next, then `COLORTERM`,
-    /// then `TERM`. Detection stays here so every renderer sees one value.
-    /// `NO_COLOR` only removes colour: emphasis is applied by the renderer and
-    /// survives because [`Theme::style`] carries no foreground in mono.
     pub fn detect(get: &impl Fn(&str) -> Option<String>) -> Self {
         if let Some(value) = get("PLASMA_COLOR")
             && let Some(tier) = Self::parse(&value)
@@ -42,8 +28,6 @@ impl ColorTier {
                 return Self::TrueColor;
             }
         }
-        // Windows Terminal sets `WT_SESSION` and supports 24-bit color even
-        // when `TERM`/`COLORTERM` are unset under PowerShell or cmd.exe.
         if get("WT_SESSION").is_some_and(|value| !value.trim().is_empty()) {
             return Self::TrueColor;
         }
@@ -78,12 +62,9 @@ impl ColorTier {
         if term.contains("256color") || term.contains("256") {
             return Self::Ansi256;
         }
-        // `TERM` absent, `xterm`, `screen`, `vt100` and anything unknown all get
-        // the safe 16-colour tier: truecolor is claimed only on a real signal.
         Self::Ansi16
     }
 
-    /// Parse an explicit override.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "truecolor" | "24bit" | "rgb" => Some(Self::TrueColor),
@@ -95,7 +76,6 @@ impl ColorTier {
     }
 }
 
-/// How the terminal draws blocks and rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GlyphTier {
     Blocks,
@@ -103,10 +83,6 @@ pub enum GlyphTier {
 }
 
 impl GlyphTier {
-    /// Blocks unless the terminal or the locale cannot be trusted with them:
-    /// a dumb terminal, the Linux virtual console or a DEC `vt*` terminal, or
-    /// a locale whose character set is not UTF-8. An unset locale keeps
-    /// blocks, since many terminals set none and still draw UTF-8.
     pub fn detect(get: &impl Fn(&str) -> Option<String>) -> Self {
         match get("PLASMA_GLYPHS").unwrap_or_default().as_str() {
             "ascii" => return Self::Ascii,
@@ -120,7 +96,6 @@ impl GlyphTier {
         if term == "dumb" || term == "linux" || dec {
             return Self::Ascii;
         }
-        // The first non-empty of these decides the character set, as in libc.
         let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
             .into_iter()
             .filter_map(get)
@@ -137,19 +112,14 @@ fn utf8(locale: &str) -> bool {
     locale.contains("utf-8") || locale.contains("utf8")
 }
 
-/// The semantic colours. Nothing here is decorative.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextRole {
     Primary,
-    /// Strong emphasis in Markdown prose.
     ProseStrong,
-    /// Clickable and plain-text hyperlinks in prose and Markdown.
     Link,
     Dim,
     Faint,
     User,
-    /// The user's own prompt in the transcript. Warmer than body text so it is
-    /// findable when scrolling back through a long session.
     Prompt,
     Running,
     ResumedRunning,
@@ -157,86 +127,47 @@ pub enum TextRole {
     Done,
     Failed,
     Queued,
-    /// A row that cannot start until something else finishes.
     Blocked,
     BarFill,
     BarTrack,
     Code,
-    /// Code inside a sentence, set on a subtle background.
     InlineCode,
-    /// A measured value nearing its limit, such as a filling context window.
     Warning,
-    /// A measured value at its limit.
     Error,
-    /// The composer's prompt marker. It must read on any background, so it
-    /// is drawn in the terminal's own foreground.
     ComposerMarker,
-    /// The draft in the composer, in the terminal's own foreground.
     ComposerText,
-    /// The rule that frames the composer.
     ComposerBorder,
-    /// A recognized slash command in the draft.
     ComposerCommand,
-    /// A collapsed paste in the draft, `[Pasted text #1 +42 lines]`; italic
-    /// in every tier.
     ComposerPaste,
-    /// A mode that is on, in a completion or settings row; bold in mono.
     ModeOn,
-    /// The current value of a mode that is not a switch, such as the effort.
     ModeValue,
-    /// The value typed into a form field, in the terminal's own foreground
-    /// like the draft it replaces.
     FormText,
-    /// A form field's numbered choice.
     FormOption,
-    /// The number before a form choice.
     FormOrdinal,
-    /// The highlighted or picked form choice and its selection marker.
     FormSelected,
-    /// A line a diff adds.
     DiffAdded,
-    /// A line a diff removes.
     DiffRemoved,
-    /// The span that changed inside an added line; drawn reversed so it reads
-    /// as a highlight on any background and survives mono.
     DiffAddedEmphasis,
-    /// The span that changed inside a removed line.
     DiffRemovedEmphasis,
-    /// A hunk header or the break between hunks.
     DiffHunk,
-    /// An informational outcome, such as a confirmation on the status line.
     Info,
-    /// Host resource measurements (CPU, RAM, disk) in the status bar.
     SystemStats,
-    /// A warning outcome, such as a stream that is reconnecting.
     FeedbackWarning,
-    /// A failure outcome, such as a failed command or a lost connection.
     FeedbackError,
-    /// Output the operator has not seen yet, such as new rows while scrolled.
     Attention,
-    /// The frame of a summoned overlay.
     OverlayBorder,
-    /// The selected row of a navigable list.
     Selected,
-    /// Text plasma added to the conversation on its own.
     Injection,
-    /// Shell command `$` prefix in tool call headers.
     CommandPrompt,
-    /// Agent roster / speaker name badge in team panels and transcript.
     AgentName,
-    /// Ionized plasma purple (N2+/Ar discharge) for the plasma orb & shimmer.
     PlasmaPurple,
-    /// Auroral plasma green ([O I] 557.7 nm) for the plasma orb & shimmer.
     PlasmaGreen,
-    /// Incandescent plasma orange (Ne/Na discharge) for the plasma orb & shimmer.
     PlasmaOrange,
-    /// White-gold hot plasma core highlight.
     PlasmaCore,
     Effort(u8),
 }
 
 impl TextRole {
-    /// The Console RGB value for a role.
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Primary | Self::User => (0xe8, 0xea, 0xef),
@@ -244,7 +175,6 @@ impl TextRole {
             Self::Link => (0x82, 0x9b, 0xff),
             Self::Prompt => (0xff, 0x94, 0x36),
             Self::Dim | Self::SystemStats => (0x8f, 0x95, 0xa3),
-            // At least 3:1 on common dark backgrounds and on white.
             Self::Faint => (0x6d, 0x74, 0x82),
             Self::Running | Self::BarFill => (0xf0, 0xa8, 0x42),
             Self::ResumedRunning => (0xc2, 0xa4, 0xff),
@@ -255,8 +185,6 @@ impl TextRole {
             Self::Blocked => (0xd9, 0x8c, 0x5f),
             Self::BarTrack => (0x5c, 0x63, 0x70),
             Self::Code => (0xd4, 0xd8, 0xe2),
-            // Balanced teal with ~4:1 contrast on both dark and light terminals
-            // when the terminal's background is unknown (e.g. over SSH).
             Self::InlineCode => (0x26, 0x8b, 0x99),
             Self::Warning => (0xe5, 0xc0, 0x7b),
             Self::Error => (0xf2, 0x6d, 0x6d),
@@ -294,8 +222,6 @@ impl TextRole {
         }
     }
 
-    /// The value for a light background: every state and feedback role
-    /// darkened to at least 4.5:1 on white.
     pub fn light_rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Dim
@@ -336,8 +262,6 @@ impl TextRole {
         }
     }
 
-    /// The 16-colour fallback is chosen by role, not by RGB distance: the muted
-    /// Console palette is closer to grey than to its own hue.
     pub fn ansi16(self) -> Color {
         match self {
             Self::Primary | Self::User | Self::Code => Color::Reset,
@@ -360,8 +284,6 @@ impl TextRole {
             Self::Error | Self::FeedbackError => Color::LightRed,
             Self::FeedbackWarning => Color::LightYellow,
             Self::Blocked => Color::Magenta,
-            // Decoration only: on some dark palettes DarkGray is the
-            // background itself, so no text uses it.
             Self::BarTrack => Color::DarkGray,
             Self::Running | Self::BarFill => Color::Yellow,
             Self::ResumedRunning => Color::LightMagenta,
@@ -399,10 +321,7 @@ impl TextRole {
 pub struct Theme {
     color: ColorTier,
     glyph: GlyphTier,
-    /// The terminal draws OSC 8 hyperlinks.
     links: bool,
-    /// The terminal background is light, so state colours take their
-    /// darker values.
     light: bool,
     opaque: bool,
 }
@@ -419,9 +338,6 @@ impl Default for Theme {
     }
 }
 
-/// Whether to write OSC 8 hyperlinks: `PLASMA_HYPERLINKS` (`on`/`off`) wins.
-/// Terminal.app, the Linux console, dumb terminals and multiplexers (which
-/// drop OSC 8 unless configured) get plain text with the URL instead.
 pub fn hyperlinks(get: &impl Fn(&str) -> Option<String>) -> bool {
     match get("PLASMA_HYPERLINKS").as_deref().map(str::trim) {
         Some("on" | "1") => return true,
@@ -446,14 +362,9 @@ pub fn hyperlinks(get: &impl Fn(&str) -> Option<String>) -> bool {
     ) || dec_vt
         || term_lower.starts_with("rxvt-")
         || term_lower.starts_with("urxvt-");
-    !(multiplexed
-        || unsupported
-        || get("TERM_PROGRAM").as_deref() == Some("Apple_Terminal"))
+    !(multiplexed || unsupported || get("TERM_PROGRAM").as_deref() == Some("Apple_Terminal"))
 }
 
-/// Whether the terminal background is light: `PLASMA_BACKGROUND` (`light`
-/// or `dark`) wins, then the background index of `COLORFGBG` (`fg;bg`), where
-/// 7 and 15 are the light greys. Without either the background counts as dark.
 pub fn light_background(get: &impl Fn(&str) -> Option<String>) -> bool {
     match get("PLASMA_BACKGROUND").as_deref().map(str::trim) {
         Some("light") => return true,
@@ -484,7 +395,6 @@ impl Theme {
         self.light
     }
 
-    /// Detect tiers from the environment, honouring every documented override.
     pub fn detect(get: impl Fn(&str) -> Option<String>) -> Self {
         Self {
             color: ColorTier::detect(&get),
@@ -530,7 +440,6 @@ impl Theme {
         self.glyph
     }
 
-    /// The foreground for a semantic role, or `None` in mono.
     pub fn fg(self, role: TextRole) -> Option<Color> {
         let (red, green, blue) = if self.light {
             role.light_rgb()
@@ -539,9 +448,6 @@ impl Theme {
         };
         match self.color {
             ColorTier::Mono => None,
-            // Body text and the composer must stay legible on a light or a
-            // dark background, which only the terminal's own foreground
-            // guarantees.
             _ if matches!(
                 role,
                 TextRole::Primary
@@ -570,7 +476,6 @@ impl Theme {
         }
     }
 
-    /// The style for a semantic role. Emphasis survives mono.
     pub fn style(self, role: TextRole) -> Style {
         let style = match self.fg(role) {
             Some(color) => Style::default().fg(color),
@@ -582,7 +487,6 @@ impl Theme {
             }
             TextRole::ComposerPaste => style.add_modifier(Modifier::ITALIC),
             TextRole::Link => style.add_modifier(Modifier::UNDERLINED),
-            // Without colour the selection still stands out.
             TextRole::Selected
             | TextRole::ComposerCommand
             | TextRole::CommandPrompt
@@ -596,8 +500,6 @@ impl Theme {
                 Some(color) => style.bg(color),
                 None => style,
             },
-            // Without colour, dim is the only hierarchy left for hints,
-            // secondary labels and frames.
             TextRole::Faint
             | TextRole::Dim
             | TextRole::SystemStats
@@ -612,9 +514,6 @@ impl Theme {
         }
     }
 
-    /// A subtle code background only when Plasma owns the full screen
-    /// background (`opaque`). Never paints a mismatched dark/light box when
-    /// the terminal's background polarity may be unknown (e.g. over SSH).
     fn code_background(self) -> Option<Color> {
         if !self.opaque {
             return None;
@@ -637,12 +536,10 @@ impl Theme {
         self.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
     }
 
-    /// Reasoning is plain dim text and never carries a glyph.
     pub fn reasoning_style(self) -> Style {
         self.style(TextRole::Dim)
     }
 
-    /// Completed / settled dot (`●` in Blocks, `*` in Ascii).
     pub fn check(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "●",
@@ -650,7 +547,6 @@ impl Theme {
         }
     }
 
-    /// User prompt marker (`❯` in Blocks, `>` in Ascii).
     pub fn user_mark(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "❯",
@@ -658,8 +554,6 @@ impl Theme {
         }
     }
 
-    /// Failed / error dot (`●` in colour Blocks, `×` in mono Blocks so failure
-    /// stays distinct without colour, `x` in Ascii).
     pub fn cross(self) -> &'static str {
         match (self.glyph, self.color) {
             (GlyphTier::Blocks, ColorTier::Mono) => "×",
@@ -689,7 +583,6 @@ impl Theme {
         }
     }
 
-    /// Work waiting for a slot, or stopped before it finished.
     pub fn dotted(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "◌",
@@ -697,7 +590,6 @@ impl Theme {
         }
     }
 
-    /// A pending checklist item.
     pub fn pending_circle(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "○",
@@ -716,7 +608,6 @@ impl Theme {
         }
     }
 
-    /// Render a blocks-tier tree branch prefix in the active glyph tier.
     pub fn tree_prefix(self, branch: &str) -> String {
         match self.glyph {
             GlyphTier::Blocks => branch.to_owned(),
@@ -732,8 +623,6 @@ impl Theme {
         }
     }
 
-    /// Rhythmic pulsing/beeping dot for live tools, subagents, todos and work,
-    /// advancing every 160 ms (~1 Hz heartbeat).
     pub fn spinner(self, now: f64) -> &'static str {
         const PULSE: [&str; 6] = ["●", "◉", "◎", "○", "◎", "◉"];
         const ASCII: [&str; 6] = ["*", "O", "o", ".", "o", "O"];
@@ -744,7 +633,6 @@ impl Theme {
         }
     }
 
-    /// The key that expands or collapses a section.
     pub fn enter(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "⏎",
@@ -752,7 +640,6 @@ impl Theme {
         }
     }
 
-    /// The dash of a range such as `1–20`.
     pub fn range(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "–",
@@ -760,7 +647,6 @@ impl Theme {
         }
     }
 
-    /// Points at rows above the view, the counterpart of [`Self::down`].
     pub fn left(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "←",
@@ -789,11 +675,21 @@ impl Theme {
         }
     }
 
+    pub fn chrome_text(self, text: &str) -> std::borrow::Cow<'_, str> {
+        if self.glyph == GlyphTier::Blocks || (!text.contains('·') && !text.contains('→')) {
+            std::borrow::Cow::Borrowed(text)
+        } else {
+            std::borrow::Cow::Owned(
+                text.replace('·', self.separator())
+                    .replace('→', self.flow()),
+            )
+        }
+    }
+
     pub fn ellipsis(self) -> &'static str {
         self.overflow()
     }
 
-    /// Points at rows below the view.
     pub fn down(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "↓",
@@ -801,7 +697,6 @@ impl Theme {
         }
     }
 
-    /// Where injected text came from: `→ plasma injected: ...`.
     pub fn flow(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "→",
@@ -816,7 +711,6 @@ impl Theme {
         }
     }
 
-    /// Hangs a block's result under its header.
     pub fn elbow(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "⎿",
@@ -824,7 +718,6 @@ impl Theme {
         }
     }
 
-    /// The minus sign of a removed-line count.
     pub fn minus(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "−",
@@ -839,9 +732,6 @@ impl Theme {
         }
     }
 
-    /// One horizontal rule of the requested width.
-    /// The composer box corners: top left, top right, bottom left, bottom
-    /// right.
     pub fn corners(self) -> [&'static str; 4] {
         match self.glyph {
             GlyphTier::Blocks => ["╭", "╮", "╰", "╯"],
@@ -849,7 +739,6 @@ impl Theme {
         }
     }
 
-    /// The composer box's side border.
     pub fn vertical(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "│",
@@ -857,7 +746,6 @@ impl Theme {
         }
     }
 
-    /// A task list box, ticked or empty.
     pub fn checkbox(self, checked: bool) -> &'static str {
         match (self.glyph, checked) {
             (GlyphTier::Blocks, true) => "☑",
@@ -867,7 +755,6 @@ impl Theme {
         }
     }
 
-    /// The heavier rule beside a top-level heading.
     pub fn heavy_rule(self, width: u16) -> String {
         let unit = match self.glyph {
             GlyphTier::Blocks => "━",
@@ -884,7 +771,6 @@ impl Theme {
         unit.repeat(usize::from(width))
     }
 
-    /// Disclosure chevron for collapsible rows (collapsed vs expanded).
     pub fn chevron(self, open: bool) -> &'static str {
         match (self.glyph, open) {
             (GlyphTier::Blocks, false) => "▸",
@@ -894,10 +780,6 @@ impl Theme {
         }
     }
 
-    /// Blend across the three plasma emission hues (`PlasmaPurple` -> `PlasmaGreen`
-    /// -> `PlasmaOrange` -> `PlasmaPurple`) at `phase` in `[0, 1)`, modulated by
-    /// `energy` in `[0, 1]` (higher energy glows toward `PlasmaCore`, lower energy
-    /// deepens toward the corona). Respects every colour tier and `NO_COLOR`.
     pub fn plasma_color(self, phase: f32, energy: f32) -> Option<Color> {
         if self.color == ColorTier::Mono {
             return None;
@@ -933,7 +815,6 @@ impl Theme {
         let idx = (scaled.floor() as usize) % 3;
         let next = (idx + 1) % 3;
         let frac = scaled - scaled.floor();
-        // Cosine easing keeps transitions fluid between purple, green and orange.
         let t = 0.5 - 0.5 * (frac * std::f32::consts::PI).cos();
         let base = lerp_rgb(stops[idx], stops[next], t);
         let core = rgb(TextRole::PlasmaCore);
@@ -942,7 +823,6 @@ impl Theme {
             lerp_rgb(base, core, boost * 0.65)
         } else {
             let shade = if self.light {
-                // On light terminals keep rim rich instead of washing to white.
                 0.72 + 0.28 * (energy / 0.62)
             } else {
                 0.42 + 0.58 * (energy / 0.62)
@@ -970,9 +850,6 @@ fn scale_rgb(c: (u8, u8, u8), factor: f32) -> (u8, u8, u8) {
     (s(c.0), s(c.1), s(c.2))
 }
 
-/// A 16-colour value that reads on a light background: the bright variants
-/// are pale on white, so they fall back to their normal ones, and grey text
-/// darkens.
 fn on_light(color: Color) -> Color {
     match color {
         Color::LightGreen => Color::Green,
@@ -988,7 +865,6 @@ fn on_light(color: Color) -> Color {
     }
 }
 
-/// Nearest xterm-256 index for an RGB triple.
 pub fn nearest_256(red: u8, green: u8, blue: u8) -> u8 {
     const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
     let quantise = |value: u8| -> usize {
@@ -1018,7 +894,6 @@ pub fn nearest_256(red: u8, green: u8, blue: u8) -> u8 {
     }
 }
 
-/// Nearest ANSI 16-colour index for an RGB triple.
 pub fn nearest_16(red: u8, green: u8, blue: u8) -> Color {
     const PALETTE: [(Color, (u8, u8, u8)); 16] = [
         (Color::Black, (0, 0, 0)),

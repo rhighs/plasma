@@ -1,6 +1,4 @@
 #!/bin/sh
-# Creates the self-signed "Plasma Local Signing" code-signing identity in the
-# login keychain so installed binaries keep one designated requirement.
 set -e
 name="Plasma Local Signing"
 kc="$HOME/Library/Keychains/login.keychain-db"

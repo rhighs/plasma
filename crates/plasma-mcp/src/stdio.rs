@@ -67,8 +67,6 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
     }
 }
 
-/// A server child process in its own process group (on Windows, killed with
-/// `taskkill /T`). Dropping or closing the link kills the whole tree, so nothing outlives the kernel.
 pub(crate) struct Link {
     out: mpsc::UnboundedSender<String>,
     pending: Pending,
@@ -91,7 +89,6 @@ fn kill_tree(pid: Option<u32>) {
     #[cfg(windows)]
     if let Some(pid) = pid {
         use std::os::windows::process::CommandExt;
-        // Offload synchronous `taskkill` off Tokio's 2-worker runtime.
         let _ = std::thread::Builder::new()
             .name("mcp-kill-tree".into())
             .spawn(move || {
@@ -329,6 +326,18 @@ impl Link {
             n.await;
         }
     }
+    pub(crate) fn close_sync(&self) {
+        if let Some(mut child) = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            kill_tree(child.id());
+            let _ = child.start_kill();
+        }
+    }
+
     pub(crate) async fn close(&self) {
         let child = self
             .child
@@ -384,7 +393,6 @@ mod tests {
             LineRead::Eof
         ));
 
-        // Oversized line with newline is rejected.
         let long = b"0123456789abcdefX\n";
         let mut rd = BufReader::new(&long[..]);
         assert!(matches!(
@@ -392,7 +400,6 @@ mod tests {
             LineRead::TooLong
         ));
 
-        // Oversized stream without newline across small buffer reads is rejected.
         let long_no_nl = [b'a'; 64];
         let mut rd = BufReader::with_capacity(8, &long_no_nl[..]);
         assert!(matches!(
@@ -406,7 +413,6 @@ mod tests {
     #[tokio::test]
     async fn call_removes_pending_and_uses_fallback_message_when_out_channel_closed() -> TestResult
     {
-        // Construct a Link whose `out` channel is already closed while `dead` is false and `why` is empty.
         let (out, rx) = mpsc::unbounded_channel();
         drop(rx);
         let child = tokio::process::Command::new("/bin/sh")

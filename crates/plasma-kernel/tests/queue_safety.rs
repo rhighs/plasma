@@ -341,8 +341,6 @@ async fn idle_undelivered_prompts_survive_repeated_restart() {
         ]).unwrap();
         drop(store);
 
-        // On this current-thread runtime, shutdown aborts the recovered jobs
-        // before they run, after recovery has committed the idle state.
         let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
         assert_eq!(
             plasma_store::Reader::open(&db)
@@ -483,10 +481,8 @@ async fn unconsumed_live_steer_dispatches_once_in_the_next_turn() {
         assert!(admitted.get(field).is_none(), "unexpected {field}");
     }
 
-    // Leave the response gated so the interrupt takes the exit before steer drain.
     assert!(k.interrupt(&sid));
     replay.received(2).await;
-    // No response has been released: consumption records local dispatch only.
     let receipt = k.input(&sid, RID).await.unwrap().unwrap();
     assert_eq!(receipt["requestID"], RID);
     assert_eq!(receipt["sessionID"], sid);
@@ -700,8 +696,6 @@ async fn restart_preserves_rejected_queued_input_without_replaying_it() {
         data,
     };
     let reason = json!({"type":"policy","message":"Input was rejected by policy."});
-    // Seed the denied audit message as well as the receipt: recovery uses
-    // the message's request ID, not input.updated, to exclude this request.
     store
         .append(vec![
             new(
@@ -754,15 +748,12 @@ async fn restart_preserves_rejected_queued_input_without_replaying_it() {
     let before = read.aggregate(&sid).unwrap().len();
     drop(read);
 
-    // No denial hook is installed on reopen: an accidental replay must not
-    // be able to pass by getting rejected again.
     let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
     replay.received(1).await;
     let sent = replay.requests.lock().unwrap()[0].to_string();
     assert!(sent.contains(BARRIER_TEXT));
     assert!(!sent.contains(REJECTED_TEXT));
     replay.gate.add_permits(1);
-    // The valid prompt was seeded second in the same session FIFO.
     idle(&recovered, &sid).await;
     let barrier = recovered.input(&sid, BARRIER).await.unwrap().unwrap();
     assert_consumed(&recovered, &sid, &barrier, "nextTurn").await;

@@ -1,7 +1,3 @@
-//! Who waits for a child session's turn to end. The store thread wakes each
-//! waiter itself, so an event costs one lookup and not a bus receiver and a
-//! copy of the event for every child that runs.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,7 +7,6 @@ use tokio::sync::oneshot;
 use crate::Signal;
 use crate::turn::unrecorded;
 
-/// The reason the turn ended, or why its end could not be recorded.
 pub(crate) type End = std::result::Result<String, String>;
 
 struct Waiter {
@@ -26,7 +21,6 @@ pub(crate) struct Ends {
     waiters: Mutex<HashMap<String, Vec<Waiter>>>,
 }
 
-/// A registered wait. Dropping it unregisters.
 pub(crate) struct Wait {
     ends: Arc<Ends>,
     child: String,
@@ -39,8 +33,6 @@ impl Ends {
         self.waiters.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Registers for the next end of a turn of `child`; `rid` is the request
-    /// the wait follows, if any.
     pub(crate) fn wait(self: &Arc<Self>, child: &str, rid: Option<&str>) -> Wait {
         let (tx, rx) = oneshot::channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -82,7 +74,6 @@ impl Ends {
         }
     }
 
-    /// Fails the waiters an `unrecorded` live signal belongs to.
     pub(crate) fn unrecorded(&self, sig: &Signal) {
         let Signal::Live { session_id, .. } = sig else {
             return;
@@ -157,7 +148,6 @@ mod tests {
         assert_eq!(r1.rx.try_recv(), Ok(Ok("stop".to_owned())));
         assert_eq!(any.rx.try_recv(), Ok(Ok("stop".to_owned())));
         assert_eq!(r2.rx.try_recv(), Err(TryRecvError::Empty));
-        // An untagged turn finish (e.g. `/compact` or `!shell`) must not wake a keyed waiter.
         ends.finished("a", None, "stop");
         assert_eq!(r2.rx.try_recv(), Err(TryRecvError::Empty));
         ends.finished("a", Some("r2"), "failed");

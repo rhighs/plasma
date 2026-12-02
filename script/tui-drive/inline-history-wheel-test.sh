@@ -1,5 +1,4 @@
 #!/bin/sh
-# Run against a debug build (optional bin-dir argument).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 id=inline-history-wheel-$$
@@ -30,7 +29,7 @@ drive keys PageUp -q
 drive wait-for 'history.*Esc to return'
 test "$(flags)" = 0:1:1:1
 before=$(body)
-drive mouse wheel-up 25 29 -q # The hint, not the history text.
+drive mouse wheel-up 25 29 -q
 test "$(body)" = "$before"
 drive mouse wheel-up 25 24 -N 2 -q
 test "$(body)" != "$before"

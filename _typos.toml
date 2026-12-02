@@ -1,0 +1,12 @@
+[files]
+extend-exclude = ["crates/plasma-provider/tests/fixtures/*.sse"]
+
+[default.extend-words]
+ratatui = "ratatui"
+
+[default]
+extend-ignore-re = [
+  '"/?(sesions|modles|sttings|reanme-it|setings|settin|claer)"',
+  '"(text /)?[Hh]el"',
+  '\|summar"',
+]

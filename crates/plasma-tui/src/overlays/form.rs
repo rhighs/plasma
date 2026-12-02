@@ -1,9 +1,3 @@
-//! A pending form inside the request zone.
-//!
-//! Field editing is core state; this module renders the focused field, its
-//! value, the options of a choice field, any validation error and structured
-//! key hints.
-
 use crate::layout::{clip_line, measure, wrap_spans};
 use crate::sanitise::{one_line, sanitise};
 use crate::theme::{TextRole, Theme};
@@ -14,26 +8,14 @@ use plasma_tui_core::{
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The rendered form and where its parts sit, so a short request zone can
-/// keep the focused field and the key hints in view.
 pub struct FormLines {
     pub lines: Vec<Line<'static>>,
-    /// The rows that stay on top when the zone is short: the tabs and the
-    /// question.
     pub head: usize,
     question: std::ops::Range<usize>,
-    /// The rows of the highlighted choice, its description included.
     pub focus: std::ops::Range<usize>,
-    /// The rows after the last field: any validation error and the hints.
     pub tail: usize,
 }
 
-/// The form inside the composer box, one question at a time: the questions
-/// as tabs when there are several, the focused question, its choices with
-/// their descriptions, any validation error and structured key hints.
-///
-/// In `room` rows every choice stays listed: when the descriptions do not fit,
-/// only the highlighted choice keeps its own.
 pub fn lines(
     form: &FormInfo,
     input: Option<&FormInput>,
@@ -165,9 +147,6 @@ fn render(
     }
 }
 
-/// One tab per question: the focused one highlighted, answered ones marked
-/// with a green dot. Falls back to a compact `N/M` focused tab indicator when
-/// all tabs do not fit `width`.
 fn tabs(
     fields: &[&FormField],
     focus: usize,
@@ -255,9 +234,6 @@ fn answered(field: &FormField, input: Option<&FormInput>) -> bool {
         .is_some_and(|value| !value.is_empty())
 }
 
-/// The focused question's answer area: numbered choices with their
-/// descriptions underneath, then a row for a typed answer where one is
-/// allowed; or the typed value of a free-text field.
 fn answer(
     field: &FormField,
     input: Option<&FormInput>,
@@ -386,7 +362,8 @@ fn answer(
                 }),
             ),
         ];
-        let custom = !value.is_empty() && !choices.iter().any(|(choice, _)| choice == value);
+        let custom =
+            !value.is_empty() && (current || !choices.iter().any(|(choice, _)| choice == value));
         if custom || current {
             row.extend(typed(if custom { value } else { "" }));
         }

@@ -1,6 +1,3 @@
-//! Store reads behind the server: they stay off the runtime's workers and
-//! cost what the caller asks for, not what the store holds.
-
 use std::time::{Duration, Instant};
 
 use plasma_kernel::local::{Local, Opts};
@@ -60,8 +57,6 @@ async fn boot(
     })
 }
 
-/// A session whose log holds one large message, which every receipt read has
-/// to scan past, and `n` prompts whose receipts each trigger such a read.
 fn heavy(store: &mut Store, n: usize) -> Test {
     let pad: Vec<Value> = (0..500_000).map(|i| json!({"k": i})).collect();
     let mut evs = vec![

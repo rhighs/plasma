@@ -1,22 +1,11 @@
-//! Key handling for the inline client and its fixed input precedence.
-//!
-//! One rule decides who owns a key: the completion popup, then the request
-//! zone, then a running turn, then the draft. A chord prefix is resolved before
-//! any surface sees the key so `ctrl+x t` is never mistaken for typing.
-
 use plasma_tui_core::{CliConfig, KeybindValue};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-/// One key binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chord {
-    /// The id is bound to nothing in this client.
     None,
-    /// A control-modified key.
     Ctrl(KeyCode),
-    /// A two-key sequence: a control prefix and a plain key.
     Sequence(KeyCode, KeyCode),
-    /// An unmodified key inside one surface.
     Plain(KeyCode),
 }
 
@@ -44,8 +33,6 @@ impl Chord {
             Self::None => false,
             Self::Ctrl(code) => is_ctrl(key, code),
             Self::Sequence(_, second) => {
-                // Terminals disagree about shifted letters: some send `t` with
-                // SHIFT, others send `T`. A sequence accepts both spellings.
                 let same = key.code == second
                     || match (key.code, second) {
                         (KeyCode::Char(left), KeyCode::Char(right)) => {
@@ -71,11 +58,8 @@ pub struct KeyMap {
     pub palette: Chord,
     pub help: Chord,
     pub retry: Chord,
-    /// Expand every tool call of the transcript, or fold them back.
     pub expand: Chord,
-    /// Scroll the fullscreen transcript one page toward older rows.
     pub page_up: Chord,
-    /// Scroll the fullscreen transcript one page toward newer rows.
     pub page_down: Chord,
 }
 
@@ -87,8 +71,6 @@ impl Default for KeyMap {
             agents: Chord::Ctrl(KeyCode::Char('a')),
             interrupt: Chord::Plain(KeyCode::Esc),
             sessions: Chord::Ctrl(KeyCode::Char('s')),
-            // Not ctrl+m: without the Kitty protocol it is the same byte as
-            // enter, so the advertised chord would submit the draft.
             models: Chord::Ctrl(KeyCode::Char('t')),
             palette: Chord::Ctrl(KeyCode::Char('p')),
             help: Chord::Ctrl(KeyCode::Char('g')),
@@ -100,10 +82,8 @@ impl Default for KeyMap {
     }
 }
 
-/// One keymap field, so the id table stays a value instead of a match.
 type Field = fn(&mut KeyMap) -> &mut Chord;
 
-/// Rebindable `[tui.keybinds]` ids; unrecognized ids are ignored.
 const BINDINGS: &[(&str, Field)] = &[
     ("session.toggle.thinking", |map| &mut map.reasoning),
     ("agents.focus", |map| &mut map.agents),
@@ -119,7 +99,6 @@ const BINDINGS: &[(&str, Field)] = &[
 ];
 
 impl Chord {
-    /// The chord in the CLI's spelling, empty when unbound.
     pub fn label(self) -> String {
         match self {
             Self::None => String::new(),
@@ -148,8 +127,6 @@ fn code_label(code: KeyCode) -> String {
 }
 
 impl KeyMap {
-    /// The live chord of every keybind id this client binds, for the help
-    /// sheet and the settings list.
     pub fn labels(&self) -> std::collections::BTreeMap<String, String> {
         let mut map = *self;
         BINDINGS
@@ -178,8 +155,6 @@ impl std::fmt::Display for KeybindError {
 impl std::error::Error for KeybindError {}
 
 impl KeyMap {
-    /// Apply `[tui.keybinds]` overrides over the defaults. Unrecognized ids are
-    /// ignored; `"none"` or `false` unbinds the default.
     pub fn from_config(config: &CliConfig) -> Result<Self, KeybindError> {
         let mut map = Self::default();
         let leader = config
@@ -205,43 +180,25 @@ impl KeyMap {
     }
 }
 
-/// Which surface owns input right now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyContext {
-    /// A slash or `@` popup is open.
     pub popup: bool,
-    /// The open popup lists slash commands: Tab completes, Enter submits.
     pub slash_popup: bool,
-    /// An overlay is on top of the stack.
     pub overlay: bool,
-    /// The top overlay takes `←` `→`: `/settings`.
     pub sideways: bool,
-    /// A form owns the request zone.
     pub form: bool,
-    /// The request appeared moments ago or the operator is still typing: only
-    /// escape and ctrl+c reach it, and draft-editing keys still edit the draft.
     pub guard: bool,
-    /// The active session has a turn in flight.
     pub running: bool,
-    /// The agent panel has keyboard focus, so escape leaves it, enter opens
-    /// the focused row, and `x` and `X` stop agents.
     pub agents: bool,
     pub draft_empty: bool,
-    /// The editor is in shell mode.
     pub shell: bool,
-    /// A stop waits for its answer: the next key gives it.
     pub stop_ask: bool,
-    /// The home is showing with an empty draft and rows to select: tab and
-    /// the arrows move a selection.
     pub home: bool,
-    /// A home row is selected: enter opens it and escape drops it.
     pub home_selected: bool,
-    /// The home is showing with an empty draft: escape returns to the conversation.
     pub home_shown: bool,
 }
 
 impl KeyContext {
-    /// No popup, request, overlay or running turn; the draft is empty.
     pub fn idle() -> Self {
         Self {
             draft_empty: true,
@@ -250,7 +207,6 @@ impl KeyContext {
     }
 }
 
-/// What a key asks the runtime to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Interrupt,
@@ -263,31 +219,23 @@ pub enum Action {
     ToggleExpand,
     ToggleShell,
     OpenChild,
-    /// Move the home's selection by one row.
     HomeMove(isize),
-    /// Open the selected home row.
     HomeOpen,
-    /// Drop the home's selection.
     HomeClear,
     OpenAgents,
     OpenSessions,
     OpenModels,
     OpenPalette,
     OpenHelp,
-    /// Ask to stop the selected agent of the panel.
     StopAgent,
-    /// Ask to stop every running agent of the panel.
     StopAgents,
-    /// The answer to a stop question; only `y` says yes.
     StopAnswer(bool),
     Back,
     Up,
     Down,
     ScrollUp,
     ScrollDown,
-    /// Page the fullscreen transcript toward older rows.
     TranscriptPageUp,
-    /// Page the fullscreen transcript toward newer rows.
     TranscriptPageDown,
     Left,
     Right,
@@ -311,12 +259,8 @@ pub enum Action {
     FormPrevious,
     FormSubmit,
     FormCancel,
-    /// Space on the focused field: toggle, pick an option or type a space.
     FormToggle,
-    /// Move the highlighted option of the focused field.
     FormOption(isize),
-    /// A digit on a form: pick that numbered choice of the focused field, 0
-    /// dismisses a choice, and free text types the digit.
     FormChoose(u8),
     OverlayAccept,
     OverlayScope,
@@ -325,19 +269,16 @@ pub enum Action {
     HistoryNext,
 }
 
-/// The prefix state of a chord.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyState {
     prefix: Option<KeyCode>,
 }
 
 impl KeyState {
-    /// Map one key press with the idle context. Kept for the plain bindings.
     pub fn handle(&mut self, key: KeyEvent, map: &KeyMap) -> Option<Action> {
         self.dispatch(key, map, &KeyContext::idle())
     }
 
-    /// Map one key press under the fixed ownership order.
     pub fn dispatch(
         &mut self,
         key: KeyEvent,
@@ -360,45 +301,36 @@ impl KeyState {
             return Some(Action::ToggleReasoning);
         }
 
-        // 1. The completion popup owns every key while it is open.
         if context.popup {
             if context.slash_popup && key.code == KeyCode::Enter && key.modifiers.is_empty() {
                 return Some(Action::Submit);
             }
             return popup_key(key);
         }
-        // 2. A focused agents panel leaves focus on Escape without disturbing
-        //    forms, overlays or a running turn (unless answering a stop prompt).
         if context.agents && !context.stop_ask && key.code == KeyCode::Esc {
             return Some(Action::Back);
         }
-        // 3. A pending form owns the request zone; the draft is untouched.
         if context.guard && context.form && !aborts(key) {
             return held_key(key, map, context);
         }
         if context.form {
             return form_key(key);
         }
-        // 3b. A pending stop confirmation owns the next key even over `/tasks`.
         if context.stop_ask {
             return Some(Action::StopAnswer(
                 key.code == KeyCode::Char('y') && plain(key),
             ));
         }
-        // 4. An overlay owns navigation and filtering.
         if context.overlay {
             return overlay_key(key, context.sideways);
         }
-        // 5. The transcript, a running turn and finally the draft.
         global_key(key, map, context)
     }
 
-    /// Whether a chord prefix is waiting for its second key.
     pub fn pending(&self) -> bool {
         self.prefix.is_some()
     }
 
-    /// Drop a pending prefix, for example when a resize interleaves.
     pub fn cancel(&mut self) {
         self.prefix = None;
     }
@@ -461,8 +393,6 @@ fn complete_sequence(
         })
 }
 
-/// Clean bracketed-paste content. The terminator and every control byte are
-/// stripped, so a paste can never submit, approve or launch anything.
 fn popup_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Esc => Some(Action::PopupDismiss),
@@ -593,8 +523,6 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
     if is_ctrl(key, KeyCode::Char('j')) {
         return Some(Action::Newline);
     }
-    // Windows reports AltGr international characters (`@`, `{`, `}`, `[`, `]`,
-    // `\`, `|`, `~`, `€`) as `CONTROL | ALT` + printable `Char`.
     if is_altgr_char(key)
         && let KeyCode::Char(value) = key.code
     {
@@ -656,7 +584,6 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
     }
 }
 
-/// The home's own keys: a selection over its rows while the draft is empty.
 fn home_key(key: KeyEvent, context: &KeyContext) -> Option<Action> {
     if (context.home_shown || context.home_selected)
         && key.code == KeyCode::Esc
@@ -726,10 +653,6 @@ fn is_ctrl(key: KeyEvent, code: KeyCode) -> bool {
     key.code == code && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
-/// Parse one chord in the CLI's spelling: `ctrl+p`, `f1`, `<leader>shift+t`.
-///
-/// A chord the client cannot express is dropped rather than approximated;
-/// unsupported modifier words return an error.
 fn parse_chord(text: &str, leader: Chord) -> Result<Option<Chord>, KeybindError> {
     let text = text.trim();
     let Some(rest) = text.strip_prefix("<leader>") else {
@@ -741,8 +664,6 @@ fn parse_chord(text: &str, leader: Chord) -> Result<Option<Chord>, KeybindError>
         Chord::None | Chord::Plain(_) => return Ok(None),
     };
     Ok(match second {
-        // A second chord with a control modifier cannot be expressed by a
-        // sequence; it is dropped rather than silently bound to something else.
         Some(Chord::Plain(code)) => Some(Chord::Sequence(first, code)),
         _ => None,
     })
@@ -778,11 +699,22 @@ fn parse_single_chord(text: &str) -> Result<Option<Chord>, KeybindError> {
     let shift = modifiers
         .iter()
         .any(|modifier| modifier.eq_ignore_ascii_case("shift"));
-    if shift
-        && let KeyCode::Char(value) = code
-        && value.is_ascii_lowercase()
-    {
-        code = KeyCode::Char(value.to_ascii_uppercase());
+    if shift {
+        match code {
+            KeyCode::Char(value) if value.is_ascii_lowercase() => {
+                code = KeyCode::Char(value.to_ascii_uppercase());
+            }
+            KeyCode::Char(value) if value.is_ascii_uppercase() => {}
+            KeyCode::Tab if !control => {
+                code = KeyCode::BackTab;
+            }
+            _ => {
+                return Err(KeybindError {
+                    chord: text.to_string(),
+                    modifier: "shift".to_string(),
+                });
+            }
+        }
     }
     if control {
         return Ok(Some(Chord::Ctrl(code)));

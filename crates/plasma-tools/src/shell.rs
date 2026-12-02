@@ -22,8 +22,6 @@ pub(crate) const MAX_TIMEOUT: u64 = 600_000;
 const KEEP: usize = 30 * 1024;
 const LOG_CAP: usize = 5 * 1024 * 1024;
 const TAIL_LINES: usize = 40;
-/// How long output may stay silent after the shell exits before it is taken
-/// as complete: a daemon in its own session can hold the pipes open for good.
 const DRAIN: Duration = Duration::from_millis(200);
 
 #[derive(Deserialize)]
@@ -151,8 +149,6 @@ fn foreground_timeout(args: &ShellArgs) -> Duration {
     Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT))
 }
 
-/// Runs the shell in its own process group (on Windows, killed with its tree).
-/// Dropping the future kills the group.
 pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     let (dir, _) = workdir(&args, ctx)?;
     let timeout = foreground_timeout(&args);
@@ -222,9 +218,6 @@ async fn collect(
                     std::future::pending().await
                 }
             }, if !detached => {
-                // Promoted to a background task: drop the foreground stream and
-                // remove any implicit foreground timeout while preserving an
-                // explicit caller-supplied timeout.
                 detached = true;
                 out = None;
                 timeout = explicit_timeout;
@@ -345,7 +338,7 @@ pub(crate) fn sleep_secs(command: &str) -> Option<f64> {
         || tail
             .strip_prefix("&&")
             .or_else(|| tail.strip_prefix(';'))
-            .or_else(|| tail.strip_prefix('&'))
+            .or_else(|| cfg!(windows).then(|| tail.strip_prefix('&')).flatten())
             .is_some_and(|r| !r.trim().is_empty());
     ok.then_some(n * unit)
 }
@@ -481,8 +474,6 @@ fn kill_group(pid: Option<u32>) {
     }
 }
 
-/// Kills what a shell that has exited left in its group; Windows keeps no
-/// group, and its pid may already be reused.
 fn reap_group(pid: Option<u32>) {
     if cfg!(unix) {
         kill_group(pid);
@@ -493,7 +484,6 @@ fn reap_group(pid: Option<u32>) {
 fn kill_group(pid: Option<u32>) {
     use std::os::windows::process::CommandExt;
     if let Some(pid) = pid {
-        // Offload synchronous `taskkill` off Tokio's 2-worker runtime.
         let _ = std::thread::Builder::new()
             .name("kill-group".into())
             .spawn(move || {
@@ -608,12 +598,14 @@ mod tests {
             None,
         )
         .await;
-        assert!(!end.timed_out, "detached shell must not hit implicit timeout");
+        assert!(
+            !end.timed_out,
+            "detached shell must not hit implicit timeout"
+        );
         assert_eq!(end.exit, Some(0));
         assert!(end.tail.contains("survived"), "tail={:?}", end.tail);
         assert!(res.is_ok(), "{res:?}");
 
-        // An explicit caller-supplied timeout still applies after detach.
         let cancel = CancellationToken::new();
         let detach = CancellationToken::new();
         let process = launch("sleep 2", dir.path())?;
@@ -628,7 +620,10 @@ mod tests {
             None,
         )
         .await;
-        assert!(end.timed_out, "explicit timeout must still apply after detach");
+        assert!(
+            end.timed_out,
+            "explicit timeout must still apply after detach"
+        );
         assert!(matches!(res, Err(Error::Timeout(..))), "{res:?}");
         Ok(())
     }

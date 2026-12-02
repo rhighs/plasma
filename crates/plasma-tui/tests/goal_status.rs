@@ -1,5 +1,3 @@
-//! Compact goal badges stay at the right edge across terminal tiers.
-
 mod common;
 
 use plasma_tui::layout::{self, SegmentKind, StatusInput, fitted_segments, measured};

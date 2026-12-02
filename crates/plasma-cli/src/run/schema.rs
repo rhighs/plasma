@@ -1,7 +1,5 @@
 use serde_json::Value;
 
-/// Checks `v` against the supported JSON Schema subset: `type`, `properties`, `required`, `items`,
-/// `enum`. Returns the first mismatch as a path and reason.
 pub(super) fn validate(schema: &Value, v: &Value) -> Result<(), String> {
     check(schema, v, "$")
 }
@@ -67,11 +65,23 @@ fn is(ty: &str, v: &Value) -> bool {
 
 pub(super) fn reply(text: &str) -> Result<Value, String> {
     let t = text.trim();
-    let t = t
-        .strip_prefix("```json")
-        .or_else(|| t.strip_prefix("```"))
-        .and_then(|s| s.strip_suffix("```"))
-        .unwrap_or(t)
-        .trim();
+    let t = if let Some(rest) = t.strip_prefix("```")
+        && let Some(body) = rest.strip_suffix("```")
+    {
+        match body.find('\n') {
+            Some(nl)
+                if body[..nl]
+                    .trim()
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+')) =>
+            {
+                &body[nl + 1..]
+            }
+            _ => body,
+        }
+    } else {
+        t
+    }
+    .trim();
     serde_json::from_str(t).map_err(|e| format!("the reply is not JSON: {e}"))
 }

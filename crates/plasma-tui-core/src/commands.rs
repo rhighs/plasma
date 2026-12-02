@@ -1,17 +1,9 @@
-//! The command manifest: every slash command, its group, key and
-//! description. Slash completion, the palette, the help sheet and the slash
-//! table in `docs/cheatsheet.md` are all derived from [`COMMANDS`].
-
-/// Where a command is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// The client handles it locally.
     Client,
-    /// The kernel runs it as a prompt template.
     Kernel,
 }
 
-/// The help sheet and cheatsheet section a command belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     App,
@@ -41,22 +33,15 @@ impl Group {
     }
 }
 
-/// One slash command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSpec {
     pub name: &'static str,
     pub group: Group,
-    /// The `[tui.keybinds]` id whose chord also runs this command.
     pub keybind: Option<&'static str>,
-    /// The client's default chord for `keybind`.
     pub chord: Option<&'static str>,
-    /// The argument hint, empty when the command takes none.
     pub args: &'static str,
     pub description: &'static str,
     pub scope: Scope,
-    /// Out of discovery: completion, the palette, help and the cheatsheet. It
-    /// still reserves its name and runs when typed.
-    pub hidden: bool,
 }
 
 const fn client(
@@ -73,7 +58,6 @@ const fn client(
         args,
         description,
         scope: Scope::Client,
-        hidden: false,
     }
 }
 
@@ -92,7 +76,6 @@ const fn kernel(spec: CommandSpec) -> CommandSpec {
     }
 }
 
-/// Every slash command, in help order.
 pub const COMMANDS: &[CommandSpec] = &[
     bound(
         client("help", Group::App, "", "commands and keys"),
@@ -171,32 +154,18 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
 ];
 
-/// Find a command by name.
 pub fn find(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|spec| spec.name == name)
 }
 
-/// Commands listed in completion, the palette, help and the cheatsheet.
 pub fn discoverable() -> impl Iterator<Item = &'static CommandSpec> {
-    COMMANDS.iter().filter(|spec| !spec.hidden)
+    COMMANDS.iter()
 }
 
-/// Commands completion offers: the discoverable ones, plus a hidden
-/// compatibility command once its exact name is typed, so typing `/theme`
-/// reads as known without ever suggesting it.
-pub fn completed(typed: &str) -> impl Iterator<Item = &'static CommandSpec> {
-    COMMANDS
-        .iter()
-        .filter(move |spec| !spec.hidden || spec.name == typed)
-}
-
-/// Every command name.
 pub fn names() -> impl Iterator<Item = &'static str> {
     COMMANDS.iter().map(|spec| spec.name)
 }
 
-/// The slash-command section of `docs/cheatsheet.md`, generated from the
-/// manifest so the page cannot drift from the client.
 pub fn cheatsheet() -> String {
     let mut out = String::new();
     for group in Group::ALL {

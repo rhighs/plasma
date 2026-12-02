@@ -1,6 +1,3 @@
-//! Frame cost with a long transcript: a streamed delta re-wraps only the
-//! live block, however much history is loaded above it.
-
 mod common;
 
 use common as fixture;

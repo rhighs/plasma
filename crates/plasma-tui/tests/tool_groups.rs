@@ -1,6 +1,3 @@
-//! Compact tool calls: the steps of one answer fold to one summary row that
-//! names what ran, open on click, and the calls still running show under it.
-
 mod common;
 
 use common as fixture;
@@ -353,7 +350,6 @@ fn inline_groups_multi_step_search_fetch_read_into_one_summary_row() -> Result<(
                 1_700.0,
                 2_200.0,
                 vec![
-                    // Whitespace-only text part must not split adjacent tool runs.
                     fixture::text("\n  \n"),
                     fixture::tool_completed(
                         "c2",
@@ -397,7 +393,6 @@ fn inline_groups_multi_step_search_fetch_read_into_one_summary_row() -> Result<(
     renderer.set_compact(true);
     let blocks = state.blocks();
     let plan = renderer.plan_inline(&blocks, &[], false, 5_000.0, 100, 10);
-    // Prose commits; all consecutive tool steps stay folded into ONE live tail run.
     assert_eq!(plan.commit.len(), 1);
     assert_eq!(plan.tail.len(), 1);
     let tail = plan.tail[0]
@@ -485,7 +480,6 @@ fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_expand_all() -> R
                     .is_some_and(|l| l.ends_with(theme.chevron(false)))
             );
 
-            // Ctrl+O (`set_expand_all`) opens the grouped summary and exposes call outputs.
             renderer.set_expand_all(true);
             let exp_total = renderer.measure(&items, 5_000.0, 120);
             let exp_rows: Vec<String> = renderer
@@ -545,7 +539,6 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         rows(state, &mut renderer)
     };
 
-    // 1. [read, edit]: compact mode collapses into one summary line with `+1 −1` diff totals.
     let mut s_diff = fixture::ready();
     fixture::load(
         &mut s_diff,
@@ -581,7 +574,6 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         "{diff_rows:#?}"
     );
 
-    // 2. [read, shell with non-zero exit] and [read, shell Error]: compact summary shows failure count.
     for (id, failed, meta, output) in [
         (
             "f_exit",
@@ -630,7 +622,6 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         );
     }
 
-    // 3. [read, user `!` shell (`shell_1`)]: ungrouped & user shell stdout remains visible.
     let mut s_user_shell = fixture::ready();
     fixture::load(
         &mut s_user_shell,
@@ -672,8 +663,6 @@ fn mixed_runs_in_fullscreen_compact_mode_keep_diffs_user_shells_and_failures_vis
         "{user_shell_rows:#?}"
     );
 
-    // 4. > CALL_ROWS (6 quiet reads + edit diff + failed shell):
-    //    compact mode collapses to one summary row; full mode folds excess quiet reads without click hint.
     let mut calls: Vec<plasma_protocol::AssistantPart> = (0..6)
         .map(|i| {
             fixture::tool_completed(

@@ -1,5 +1,3 @@
-//! Key bindings, the chord prefix and paste sanitisation.
-
 use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -526,7 +524,6 @@ fn the_manifest_chords_match_the_default_keymap() {
 }
 
 mod cheatsheet {
-    //! docs/cheatsheet.md rebind table matches the ids this client binds.
 
     use std::collections::BTreeSet;
     use std::error::Error;
@@ -643,7 +640,6 @@ fn shift_question_and_bang_require_empty_draft_and_leader_and_plain_bindings_dis
         ],
     );
 
-    // Custom `<leader>` sequence bindings and direct `Chord::Plain` bindings work across all KeyMap slots.
     let cfg = plasma_tui_core::CliConfig::parse(
         r#"
 [tui.keybinds]

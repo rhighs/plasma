@@ -149,7 +149,6 @@ fn step_usage_ignores_untracked_root_sessions_and_tracks_then_prunes_task_sessio
             Ok(event)
         };
 
-    // Root session steps must NOT accumulate in TaskState::step_usage.
     update(
         &mut state,
         Msg::Event(Box::new(step_event("e_root_1", "ses_root", 1, 50.0)?)),
@@ -163,7 +162,6 @@ fn step_usage_ignores_untracked_root_sessions_and_tracks_then_prunes_task_sessio
         "untracked root session must not accumulate step_usage"
     );
 
-    // Tracked task session DOES record step_usage.
     let mut child_task = task("tsk_1", "ses_root", "running", 1, 1_500.0)?;
     child_task.session_id = Some("ses_child".into());
     state.tasks.apply_task(&child_task);
@@ -178,7 +176,6 @@ fn step_usage_ignores_untracked_root_sessions_and_tracks_then_prunes_task_sessio
     assert_eq!(last.map(|t| t.input), Some(10.0));
     assert_eq!(total_out, Some(20.0));
 
-    // Removing the task drops its step_usage entry.
     state.tasks.replace_tasks("ses_root", vec![]);
     state.tasks.replace_tasks("ses_root", vec![]);
     assert!(state.tasks.step_usage("ses_child").is_none());

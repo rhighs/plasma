@@ -1,6 +1,3 @@
-//! The session switcher across directories, the location following the
-//! active session, and the model picker a rejected prompt opens.
-
 mod common;
 
 use common::{Test, model, ready, submitted};

@@ -1,5 +1,3 @@
-//! End-to-end smoke test for the `plasma acp` subcommand over real stdio pipes.
-
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
@@ -32,7 +30,6 @@ fn plasma_acp_speaks_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
     let stdout = child.stdout.take().ok_or("missing child stdout")?;
     let mut reader = BufReader::new(stdout);
 
-    // 1. Initialize v1 -> -32022.
     writeln!(
         stdin,
         "{}",
@@ -54,7 +51,6 @@ fn plasma_acp_speaks_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
     assert_eq!(v1["id"], 1);
     assert_eq!(v1["error"]["code"], -32022);
 
-    // 2. Initialize v2 -> succeeds with protocolVersion: 2.
     writeln!(
         stdin,
         "{}",
@@ -77,7 +73,6 @@ fn plasma_acp_speaks_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
     assert_eq!(v2["result"]["protocolVersion"], 2);
     assert_eq!(v2["result"]["info"]["name"], "plasma");
 
-    // 3. Create session in work dir.
     writeln!(
         stdin,
         "{}",
@@ -94,9 +89,12 @@ fn plasma_acp_speaks_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
     reader.read_line(&mut line)?;
     let created: Value = serde_json::from_str(&line)?;
     assert_eq!(created["id"], 3);
-    assert!(created["result"]["sessionId"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(
+        created["result"]["sessionId"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
 
-    // Closing stdin MUST end the foreground ACP process cleanly with exit status 0.
     drop(stdin);
     let status = child.wait()?;
     assert!(status.success(), "plasma acp exited with {status:?}");

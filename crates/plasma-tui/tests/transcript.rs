@@ -1,6 +1,3 @@
-//! Transcript rendering: commit eligibility, read-only scrollback, inline
-//! subagents, compact tool runs and sanitisation.
-
 mod common;
 
 use common as fixture;
@@ -47,9 +44,6 @@ fn assert_no_controls(lines: &[ratatui::text::Line<'static>]) {
 
 #[test]
 fn tools_use_the_viewport_but_conversation_keeps_its_prose_width() -> Test {
-    // 130 display cells, but 195 bytes: wider than the prose width, narrower
-    // than the viewport. The marker must not be clipped or moved to the next
-    // row at 160 columns.
     let wide = format!("{} END", "界".repeat(63));
     let mut state = fixture::ready();
     fixture::load(
@@ -134,8 +128,6 @@ fn tools_use_the_viewport_but_conversation_keeps_its_prose_width() -> Test {
         }
     }
 
-    // In the preview, keep a single row per shell or MCP output line: wide
-    // shows the marker, narrow clips instead of adding rows.
     let run = blocks
         .iter()
         .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))
@@ -1727,8 +1719,6 @@ fn render_all(state: &plasma_tui_core::AppState) -> Vec<ratatui::text::Line<'sta
     lines
 }
 
-/// A completed write as the server returned it, kept as a fixture so a
-/// change to the tool's result shape fails here.
 fn recorded_write() -> Result<plasma_protocol::AssistantPart, Box<dyn Error>> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -2186,7 +2176,6 @@ fn links_are_clickable_and_always_name_their_host() -> Test {
     assert!(!link::marked(&off), "{off}");
     assert!(off.contains("the docs (https://example.com/a/b)"), "{off}");
 
-    // Links use semantic `TextRole::Link` (blue/purple + underlined) in every tier.
     for tier in [
         ColorTier::TrueColor,
         ColorTier::Ansi256,
@@ -2754,7 +2743,6 @@ fn renderer_binary_search_offsets_match_span_and_rows_across_many_items() {
     let total = renderer.measure(&items, 1_000.0, 40);
     let all = renderer.rows(&items, 0..total);
     assert_eq!(all.len(), total);
-    // Slices starting on content rows and blank separator rows must match `all`.
     for start in 0..total {
         let end = (start + 7).min(total);
         assert_eq!(
@@ -2830,7 +2818,6 @@ fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
         (Some("timed out"), "no response"),
         (None, "document not found"),
     ]) {
-        // Collapsed compact mode: one crisp summary row naming the failure.
         let collapsed = renderer.render_item(transcript::Item::Block(block), 5_000.0, 32);
         assert_eq!(collapsed.len(), 1, "compact failure summary: {collapsed:?}");
         assert!(
@@ -2838,7 +2825,6 @@ fn compact_calls_keep_errors_and_exit_codes_readable_at_narrow_width() -> Test {
             "{collapsed:?}"
         );
 
-        // Expanded (`ctrl+o`) or full mode exposes the exit/tag and diagnostic line.
         let mut full = Renderer::new(theme());
         full.set_compact(false);
         let rows = full.render_item(transcript::Item::Block(block), 5_000.0, 32);
@@ -2971,8 +2957,6 @@ fn wrapped_user_prompt_keeps_hanging_indent_and_compact_calls_stack_tightly() ->
 
     let run_a = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_000.0, 80);
     let run_b = renderer.render_item(transcript::Item::Block(&blocks[1]), 2_160.0, 80);
-    // Compact mode collapses the 2 finished calls to 1 summary row and shows the
-    // live pulsing call right under it with no blank lines between them.
     assert_eq!(run_a.len(), 2, "{run_a:?}");
     assert!(
         line_text(&run_a[0]).contains("ran 1 command, ran 1 search"),
@@ -2982,7 +2966,6 @@ fn wrapped_user_prompt_keeps_hanging_indent_and_compact_calls_stack_tightly() ->
         run_a.iter().all(|l| !line_text(l).trim().is_empty()),
         "{run_a:?}"
     );
-    // Running tool call pulses its dot between beats.
     assert_ne!(
         line_text(&run_a[1]),
         line_text(&run_b[1]),
@@ -3021,7 +3004,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                         }
                     };
 
-                // 1. User: col 1 glyph, col 3 text on all wrapped lines, <= 123 at 160 cols.
                 let user_block = Block {
                     id: BlockId::new("u", 0),
                     kind: BlockKind::User {
@@ -3043,7 +3025,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     assert!(s.starts_with("   ") && !s.starts_with("    "), "{s:?}");
                 }
 
-                // 2. Text (paragraph + # H1 + ## H2 + code fence + table): col 3 rail.
                 let md_text = format!(
                     "# Top Heading\n\n## Sub Heading\n\n{long_prose}\n\n```rust\nlet x = 1;\n```\n\n| ColA | ColB |\n| --- | --- |\n| one | two |"
                 );
@@ -3087,7 +3068,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                         .any(|l| line_text(l).starts_with("   Sub Heading"))
                 );
 
-                // 3. Reasoning: col 3 rail on all lines, <= 123 at 160 cols.
                 let reasoning_block = Block {
                     id: BlockId::new("rsn", 0),
                     kind: BlockKind::Reasoning {
@@ -3109,7 +3089,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                // 4. System & Notice: col 3 rail on all lines.
                 let sys_block = Block {
                     id: BlockId::new("sys", 0),
                     kind: BlockKind::System {
@@ -3147,7 +3126,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                // 5. Failed: col 1 cross, col 3 text on line 0 and ALL wrapped lines, <= 123 at 160 cols.
                 let failed_block = Block {
                     id: BlockId::new("fail", 0),
                     kind: BlockKind::Failed {
@@ -3174,7 +3152,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                // 6. Rejected: user col 1/3 + reason col 1 cross / col 3 wrapped text, <= 123.
                 let rejected_block = Block {
                     id: BlockId::new("rej", 0),
                     kind: BlockKind::Rejected {
@@ -3199,7 +3176,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                // 7. Compaction (with summary): col 1 bullet + col 3 header, col 3 summary.
                 let comp_block = Block {
                     id: BlockId::new("cmp", 0),
                     kind: BlockKind::Compaction {
@@ -3225,7 +3201,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                // 8. McpFailed: col 1 bullet + col 3 text on line 0 and all wrapped lines.
                 let mcp_block = Block {
                     id: BlockId::new("mcp", 0),
                     kind: BlockKind::McpFailed {
@@ -3250,7 +3225,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                // 9. Other fallback: col 3 rail + bounded.
                 let other_block = Block {
                     id: BlockId::new("oth", 0),
                     kind: BlockKind::Other {
@@ -3265,7 +3239,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                 let oth0 = line_text(&other_lines[0]);
                 assert!(oth0.starts_with("   custom"), "Other col 3: {oth0:?}");
 
-                // 10. TaskNote, Injection, Skill (collapsed & expanded).
                 let task_note = Block {
                     id: BlockId::new("tn", 0),
                     kind: BlockKind::TaskNote {
@@ -3331,7 +3304,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     }
                 }
 
-                // 11. ToolRun: single-line stacking density, diff, command output, grouped open, and done.is_empty().
                 let single_stack = Block {
                     id: BlockId::new("tr_stack", 0),
                     kind: BlockKind::ToolRun(ToolRunBlock {
@@ -3403,7 +3375,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     line_text(&compact_lines[0])
                 );
 
-                // Grouped open ToolRun: summary at col 1/3, nested calls at col 3/5, zero blank lines.
                 let mut grouped_r = Renderer::new(t);
                 grouped_r.set_compact(true);
                 grouped_r.toggle(Fold::Item(single_stack.id.clone()));
@@ -3424,7 +3395,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                // Grouped ToolRun with done.is_empty(): running call must sit unnested at col 1/3!
                 let all_running = Block {
                     id: BlockId::new("tr_run", 0),
                     kind: BlockKind::ToolRun(ToolRunBlock {
@@ -3478,7 +3448,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                     );
                 }
 
-                // Diff + command output ToolRun: col 1/3 header, col 3 diff sign / elbow, col 5 diff code / output.
                 let diff_and_out = Block {
                     id: BlockId::new("tr_diff", 0),
                     kind: BlockKind::ToolRun(ToolRunBlock {
@@ -3555,7 +3524,6 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
                         .any(|l| line_text(l).starts_with("     row 2"))
                 );
 
-                // 12. Subagent (>3 result lines): col 1/3 header, col 3 elbow, col 5 result & +N more lines.
                 let mut sub_task = fixture::task(
                     "sub_1",
                     "ses_1",
@@ -3600,7 +3568,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let t = Theme::new(color, glyphs);
 
-            // 1. Mixed single + diff + single + single ToolRun call stacking & target() on blank rows.
             let mixed = Block {
                 id: BlockId::new("tr_mixed", 0),
                 kind: BlockKind::ToolRun(ToolRunBlock {
@@ -3706,7 +3673,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
             assert_eq!(targets[5], None);
             assert!(targets[0].is_some() && targets[6].is_some() && targets[7].is_some());
 
-            // 2. Subagent result: None ("returned to parent") stays bounded at w=10, 20.
             let sub_none_task = fixture::task(
                 "sub_none",
                 "ses_1",
@@ -3734,7 +3700,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
                 }
             }
 
-            // 3. Expanded >200-line TaskNote / Injection / Skill stay bounded at w=10.
             let long_body = (0..205)
                 .map(|i| format!("row\t{i}"))
                 .collect::<Vec<_>>()
@@ -3783,7 +3748,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
                 }
             }
 
-            // 4. Raw '\t' across BlockKinds, ToolRun, DiffLine::Hunk, and Subagent emits zero '\t'.
             let tabbed_blocks = vec![
                 Block {
                     id: BlockId::new("tb_txt", 0),
@@ -4174,7 +4138,6 @@ fn measure_skips_offscreen_highlighting_and_prunes_frozen_markdown() -> Test {
         "measure() must skip syntax highlighting for off-screen code fences"
     );
 
-    // Fullscreen tail highlights only the small visible tail slice, not all 30 blocks.
     let _tail = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 12, t);
     let highlighted = renderer.highlighter().computed();
     assert!(
@@ -4182,7 +4145,6 @@ fn measure_skips_offscreen_highlighting_and_prunes_frozen_markdown() -> Test {
         "expected only visible tail blocks highlighted, got {highlighted}"
     );
 
-    // Streaming markdown freezes blocks; pruning stale blocks drops them from Markdown::frozen.
     let mut streaming = Renderer::new(t);
     let stream_block = std::sync::Arc::new(plasma_tui_core::Block {
         id: plasma_tui_core::BlockId::new("stream_1", 0),
@@ -4208,7 +4170,6 @@ fn measure_skips_offscreen_highlighting_and_prunes_frozen_markdown() -> Test {
 
 #[test]
 fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user_shell() -> Test {
-    // 1. Streaming partial JSON command (including basic escapes) shows immediately.
     let streaming_part = plasma_protocol::AssistantPart::Tool {
         id: "call_stream".to_string(),
         name: "shell".to_string(),
@@ -4221,15 +4182,12 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
             completed: None,
         },
     };
-    // 2. Running shell call shows `$ <command>` + elapsed time while shimmering.
     let running_part = fixture::tool_running(
         "call_run",
         "shell",
         json!({ "command": "cargo test --workspace" }),
         1_100.0,
     );
-    // 3. Wait-only shell call (no command, only wait) shows `waiting up to Ns for a background task`
-    //    without bare `shell` or a `$ ` prefix.
     let wait_running_part =
         fixture::tool_running("call_wait_run", "shell", json!({ "wait": 30 }), 1_200.0);
     let wait_done_part = fixture::tool_completed(
@@ -4240,7 +4198,6 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
         1_300.0,
         1_500.0,
     );
-    // 4. User `!shell` row (running & completed) and background shell row always show command.
     let user_shell_running = fixture::tool_running(
         "shell_user_1",
         "shell",
@@ -4313,9 +4270,7 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
                     lines.iter().all(|l| measured(l) <= 100),
                     "{color:?} {glyphs:?} compact={compact}: width overflow\n{rendered}"
                 );
-                // Echo row
                 assert!(rendered.contains("$ ls -la"), "{rendered}");
-                // 1. Streaming partial JSON command
                 assert!(
                     rendered.contains("shell $ cargo test -p pla && echo \"hi\""),
                     "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
@@ -4324,7 +4279,6 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
                     rendered.contains("1.5s"),
                     "streaming shell should still show elapsed time:\n{rendered}"
                 );
-                // 2. Running shell call
                 assert!(
                     rendered.contains("shell $ cargo test --workspace"),
                     "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
@@ -4333,7 +4287,6 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
                     rendered.contains("1.4s"),
                     "running shell should still show elapsed time:\n{rendered}"
                 );
-                // 3. Wait-only shell calls (no `$ ` prefix!)
                 assert!(
                     rendered.contains("shell waiting up to 30s for a background task"),
                     "{color:?} {glyphs:?} compact={compact}:\n{rendered}"
@@ -4348,7 +4301,6 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
                         "{color:?} {glyphs:?}:\n{rendered}"
                     );
                 }
-                // 4. User `!shell` running + background shell row
                 assert!(
                     rendered.contains("shell $ git status --short"),
                     "{color:?} {glyphs:?} compact={compact}:\n{rendered}"

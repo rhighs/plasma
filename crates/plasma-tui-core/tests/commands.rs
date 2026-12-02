@@ -1,6 +1,3 @@
-//! The slash-command manifest: parsing, the effect each command emits, the
-//! help sheet and the generated cheatsheet section.
-
 mod common;
 
 use common::{Test, model, ready, session_info, submitted};
@@ -23,8 +20,6 @@ fn notices(state: &AppState) -> Vec<String> {
         .collect()
 }
 
-/// A state whose server answers every operation, to reach the flows the
-/// unsupported list hides.
 fn full() -> AppState {
     ready()
 }
@@ -215,12 +210,17 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
             && row.detail.as_deref() == Some("clear draft")
     }));
 
-    // Accepting a command row puts it in the draft.
+    let start = state
+        .overlays
+        .top_surface()
+        .map_or(0, |surface| surface.selected());
+    assert_eq!(rows[start].kind, RowKind::Command);
+
     let index = rows.iter().position(|row| row.id == "goal").unwrap_or(0);
     update(
         &mut state,
         Msg::OverlayMove {
-            delta: index as isize,
+            delta: index as isize - start as isize,
         },
     );
     update(&mut state, Msg::OverlayAccept);
@@ -354,7 +354,6 @@ fn settings_change_and_persist_client_preferences() -> Test {
         [Effect::FetchSkillSettings]
     );
     assert_eq!(state.overlays.top(), Some(Overlay::Settings));
-    // Row 0 is the screen.
     let effects = update(&mut state, Msg::OverlayAccept);
     let mut expected = plasma_tui_core::Settings {
         screen: Some("inline".to_string()),
@@ -369,13 +368,11 @@ fn settings_change_and_persist_client_preferences() -> Test {
             Effect::PersistSettings(expected.clone()),
         ]
     );
-    // Row 1 hides reasoning, for this session too.
     update(&mut state, Msg::OverlayMove { delta: 1 });
     let effects = update(&mut state, Msg::OverlayAccept);
     expected.thinking = Some(false);
     assert_eq!(effects, vec![Effect::PersistSettings(expected.clone())]);
     assert!(!state.overlays.reasoning_visible("ses_1"));
-    // Row 2 cycles the theme.
     update(&mut state, Msg::OverlayMove { delta: 1 });
     let effects = update(&mut state, Msg::OverlayAccept);
     expected.theme = Some("truecolor".to_string());
@@ -846,7 +843,6 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
         ]),
     );
 
-    // 1. Multi-method provider (anthropic) opens ConnectChoice form: default is oauth, space cycles to api key.
     let effects = update(&mut state, Msg::OverlayAccept);
     assert!(effects.is_empty());
     assert_eq!(state.overlays.top(), Some(Overlay::Form));
@@ -854,7 +850,6 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
         state.manage.form.as_ref().map(|f| &f.kind),
         Some(plasma_tui_core::manage::Kind::ConnectChoice { integration, .. }) if integration == "anthropic"
     ));
-    // Space cycles method -> "api key", revealing the masked api key field.
     update(&mut state, Msg::FormInsert { value: ' ' });
     update(&mut state, Msg::OverlayMove { delta: 1 });
     for ch in "sk-ant-secret".chars() {
@@ -866,7 +861,6 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
         !shown.contains("sk-ant") && shown.chars().all(|c| c == '\u{2022}'),
         "standalone secret field must be masked, got {shown:?}"
     );
-    // Advance to confirm and submit.
     update(&mut state, Msg::OverlayAccept);
     let effects = update(&mut state, Msg::OverlayAccept);
     assert_eq!(
@@ -876,7 +870,6 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
             key: "sk-ant-secret".to_string(),
         }]
     );
-    // IntegrationConnected closes the Connect form automatically.
     update(
         &mut state,
         Msg::IntegrationConnected {
@@ -885,7 +878,6 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
     );
     assert_eq!(state.overlays.top(), None);
 
-    // 2. Single key provider (opencode) opens masked ConnectKey form and submits on Enter.
     submitted(&mut state, "/connect opencode");
     assert_eq!(state.overlays.top(), Some(Overlay::Form));
     assert!(matches!(
@@ -910,7 +902,6 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
         },
     );
 
-    // 3. `/connect custom` opens ConnectCustom form with selectable wire.
     submitted(&mut state, "/connect custom");
     assert_eq!(state.overlays.top(), Some(Overlay::Form));
     assert_eq!(
@@ -921,7 +912,6 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
         update(&mut state, Msg::FormInsert { value: ch });
     }
     update(&mut state, Msg::OverlayMove { delta: 1 });
-    // Cycle wire twice: openai-chat -> openai-responses -> anthropic
     update(&mut state, Msg::FormInsert { value: ' ' });
     update(&mut state, Msg::FormInsert { value: ' ' });
     update(&mut state, Msg::OverlayMove { delta: 1 });
@@ -944,7 +934,6 @@ fn connect_opens_interactive_forms_for_multi_method_key_and_custom_providers() -
         }]
     );
 
-    // 4. Tab completion candidates for `/connect` include loaded providers.
     let cands = plasma_tui_core::slash::arg_candidates(&state, "connect");
     assert!(cands.iter().any(|(id, _)| id == "anthropic"));
     assert!(cands.iter().any(|(id, _)| id == "opencode"));

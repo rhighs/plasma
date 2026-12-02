@@ -1,6 +1,3 @@
-//! Derives `PLASMA_VERSION` from git (`X.Y.Z` on a matching `vX.Y.Z` tag, else
-//! `X.Y.Z-dev.<rev-count>+<short-sha>`), falling back to `CARGO_PKG_VERSION`.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

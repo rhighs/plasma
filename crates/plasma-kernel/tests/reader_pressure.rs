@@ -1,5 +1,3 @@
-//! Reads that outnumber the process's file descriptors still complete.
-
 #![cfg(unix)]
 
 use plasma_kernel::{Config, Kernel, NewSession};

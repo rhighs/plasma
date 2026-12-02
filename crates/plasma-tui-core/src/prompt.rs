@@ -1,8 +1,3 @@
-//! Pending prompts retained through admission until a receipt names their step.
-//!
-//! Rejection leaves the text on a retryable transcript line, independent of
-//! what is currently in the editor.
-
 use plasma_protocol::{InputIntent, InputReceipt, InputState};
 use std::collections::BTreeMap;
 
@@ -76,26 +71,20 @@ impl PendingPhase {
     }
 }
 
-/// One prompt not yet consumed or rejected.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OutboxEntry {
     pub client_id: String,
-    /// The id the server records for the admitted prompt, unique across client
-    /// processes.
     pub prompt_id: String,
     pub session_id: String,
     pub text: String,
     pub files: Vec<crate::AttachedFile>,
-    /// Admission ordering. A completion naming an unknown client ID is stale.
     pub generation: u64,
     pub created: f64,
     pub intent: InputIntent,
     pub submission: PromptSubmission,
-    /// Sent to an idle session: shown in the transcript, not the pending stack.
     pub direct: bool,
 }
 
-/// Prompts waiting for a terminal delivery receipt.
 #[derive(Debug, Clone, Default)]
 pub struct Outbox {
     entries: BTreeMap<String, OutboxEntry>,
@@ -103,16 +92,11 @@ pub struct Outbox {
     process: String,
 }
 
-/// The server id for one outbox entry. The server brands prompt ids as message
-/// ids (`msg_`) and treats a reused id as a retry of the first admission, so the
-/// id is stable for one entry. Client ids restart at 1 in every process, so the
-/// process tag keeps two clients of one session apart.
 pub fn prompt_id(process: &str, client_id: &str) -> String {
     format!("msg_tui{process}_{client_id}")
 }
 
 impl Outbox {
-    /// Set the tag that makes this process's prompt ids unique.
     pub fn set_process(&mut self, process: String) {
         self.process = process;
     }
@@ -142,12 +126,10 @@ impl Outbox {
         entry
     }
 
-    /// Acknowledge one admission. Returns `None` for an unknown (stale) ID.
     pub fn admit(&mut self, client_id: &str) -> Option<OutboxEntry> {
         self.entries.remove(client_id)
     }
 
-    /// Roll back one admission.
     pub fn reject(&mut self, client_id: &str) -> Option<OutboxEntry> {
         self.entries.remove(client_id)
     }

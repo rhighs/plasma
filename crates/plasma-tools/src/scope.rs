@@ -3,16 +3,10 @@ use std::path::{Path, PathBuf};
 pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .filter(|v| !v.is_empty() && cfg!(windows))
-        })
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty() && cfg!(windows)))
         .map(PathBuf::from)
 }
 
-/// Predicate for `filter_entry` that prunes `<home>/Library` when a walk from
-/// `root` would reach it from above: other apps' data lives there and macOS
-/// prompts for it. A root at or inside Library is an explicit request.
 pub fn walk_allows(
     root: &Path,
     home: Option<&Path>,

@@ -11,9 +11,6 @@ pub enum Flavor {
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-// Windows PowerShell 5.1 throws IOException on `[Console]::OutputEncoding = ...`
-// when spawned with CREATE_NO_WINDOW and redirected stdio; guard it so stderr
-// stays clean while still configuring UTF-8 whenever a console handle exists.
 const UTF8: &str = "$OutputEncoding=[System.Text.UTF8Encoding]::new($false);try{[Console]::OutputEncoding=$OutputEncoding}catch{};$global:LASTEXITCODE=0;";
 const EXIT_PROPAGATE: &str = "\nif($LASTEXITCODE -and $LASTEXITCODE -ne 0){exit $LASTEXITCODE}";
 
@@ -27,7 +24,6 @@ impl Flavor {
         }
     }
 
-    /// The arguments that make the shell run `command` and exit.
     pub fn args(self, command: &str) -> Vec<String> {
         match self {
             Self::Sh => vec!["-c".into(), command.into()],
@@ -48,8 +44,6 @@ impl Flavor {
     }
 }
 
-/// Windows tries `pwsh`, then `powershell`, then `cmd`; every other platform
-/// uses `sh`. `have` says whether a program is on the path.
 pub fn pick(windows: bool, have: impl Fn(&str) -> bool) -> Flavor {
     if !windows {
         Flavor::Sh
@@ -62,8 +56,6 @@ pub fn pick(windows: bool, have: impl Fn(&str) -> bool) -> Flavor {
     }
 }
 
-/// A command that runs `command` in the shell of this process, with no
-/// console window on Windows.
 pub fn shell_command(command: &str) -> std::process::Command {
     let flavor = get();
     let mut cmd = std::process::Command::new(flavor.program());
@@ -89,7 +81,6 @@ fn on_path(name: &str) -> bool {
     std::env::split_paths(&path).any(|d| Path::new(&d).join(format!("{name}.exe")).is_file())
 }
 
-/// The shell of this process, found on first use and kept.
 pub fn get() -> Flavor {
     static FLAVOR: OnceLock<Flavor> = OnceLock::new();
     *FLAVOR.get_or_init(|| pick(cfg!(windows), on_path))

@@ -1,5 +1,3 @@
-"""Tier 4 Real-World Application Scenarios (6 cases: T4-01 .. T4-06)."""
-
 from __future__ import annotations
 
 import re
@@ -36,7 +34,6 @@ _ASCII_STRIP_WORDS_RX = re.compile(
     r"^\s*[|/\\-]\s+(?!\d+(?:\.\d+)?s\s+esc\b)(.+?)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc to interrupt\s*$"
 )
 
-
 def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, object, str]]:
     out: list[tuple[int, object, str]] = []
     col = 0
@@ -49,9 +46,7 @@ def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, o
         col += w
     return out
 
-
 def _t4_01(ctx: TestContext) -> None:
-    """Full-Stack Bug Fix Workflow."""
     s = ctx.new_session("t4_01")
     s.start(
         size="120x36",
@@ -148,7 +143,6 @@ def _t4_01(ctx: TestContext) -> None:
     if "Cargo.toml" in summary_slice or "src/lib.rs" in summary_slice or "⎿" in txt1:
         raise TestFailure(f"Expected tool details hidden behind grouped '▸' summary in Turn 1.\n{s1.dump()}")
 
-    # Turn 2: edit diff + failing shell (exit 101) + passing shell
     s.submit("[SC:t4_01_turn2]", settle=False)
     s.wait_for("t401-turn2-done", timeout=20.0)
     s2 = s.screen(full=True)
@@ -165,7 +159,6 @@ def _t4_01(ctx: TestContext) -> None:
     ):
         raise TestFailure(f"Expected passing shell output collapsed in compact mode.\n{s2.dump()}")
 
-    # TAIL_GAP = 1 and todo_gap = 1
     r_ans, _ = s2.find_row("t401-turn2-done")
     r_tasks, _ = s2.find_row(r"^\s*Tasks\b")
     r_todo, _ = s2.find_row("Investigate bug")
@@ -175,7 +168,6 @@ def _t4_01(ctx: TestContext) -> None:
     if r_box - r_todo != 2 or rows2[r_box - 1].strip() != "":
         raise TestFailure(f"Expected TAIL_GAP=1 (r_box-r_todo==2), got {r_box - r_todo}.\n{s2.dump()}")
 
-    # Toggle Ctrl+O expand/collapse + PageUp/End
     s.keys("ctrl+o")
     if s.grab_fast().find_rows(r"↓\s+\d+\s+(?:more|rows below)"):
         s.keys("End", settle=False)
@@ -195,9 +187,7 @@ def _t4_01(ctx: TestContext) -> None:
     if "t401-turn2-done" not in s.screen(full=True).plain_text():
         raise TestFailure("End did not restore 't401-turn2-done' at transcript tail")
 
-
 def _t4_02(ctx: TestContext) -> None:
-    """Interactive Inline Shell + Code Edit + History Wheel + Resize + /exit."""
     s = ctx.new_session("t4_02")
     s.start(
         size="100x30",
@@ -220,20 +210,16 @@ def _t4_02(ctx: TestContext) -> None:
     ):
         raise TestFailure(f"Expected TrueColor top-painted inline orb and 'plasma' on launch.\n{f0.dump()}")
 
-    # Establish active session before user ! shell command
     s.submit("::say inline-init", settle=False)
     s.wait_for(r"^\s+inline-init\s*$", history=True)
 
-    # User ! shell command
     s.keys("!", settle=False)
     time.sleep(0.1)
     s.submit('git status -s && printf "INLINE_SHELL_%s\\n" OK', settle=False)
     s.wait_for(r"^\s*⎿\s+INLINE_SHELL_OK\s*$", history=True)
 
-    # Model turn with 4 tight calls + unlabeled fence + table
     s.submit("[SC:t4_02_turn]", settle=False)
     s.wait_for("inline-turn-done", history=True, timeout=20.0)
-    # Commit the full t4_02_turn block into inline scrollback so fence/table/done are all visible outside the 5-row tail
     s.submit("::say inline-tail", settle=False)
     s.wait_for(r"^\s+inline-tail\s*$", history=True)
     snap = s.screen(scrollback=True, full=True)
@@ -282,7 +268,6 @@ def _t4_02(ctx: TestContext) -> None:
     if len(dividers) != 1:
         raise TestFailure(f"Expected 1 header divider in inline table, found {len(dividers)}.\n{snap.dump()}")
 
-    # Retained history PageUp + wheel + Esc
     s.keys("PageUp", settle=False)
     s.wait_for(r"history.*Esc to return", ignore_case=True)
     s.mouse("wheel-up", 20, 20, n=2)
@@ -290,7 +275,6 @@ def _t4_02(ctx: TestContext) -> None:
     s.keys("Escape", settle=False)
     s.wait_for(r"history.*Esc to return", gone=True, ignore_case=True)
 
-    # Resize + Ctrl+L
     s.resize("52x18", settle=False)
     time.sleep(0.15)
     s.keys("ctrl+l")
@@ -307,7 +291,6 @@ def _t4_02(ctx: TestContext) -> None:
         if any(c in HALF_BLOCKS or c == "∘" for c in norm_ln) or re.search(r"\bplasma\b(?!\s+injected)", norm_ln):
             raise TestFailure(f"Orb debris after resize + Ctrl+L at row {idx}: {ln!r}.\n{post.dump()}")
 
-    # Clean /exit
     s.submit("/exit", settle=False)
     deadline = time.monotonic() + 8.0
     while time.monotonic() < deadline:
@@ -325,9 +308,7 @@ def _t4_02(ctx: TestContext) -> None:
         if chrome in post_exit_txt:
             raise TestFailure(f"Expected composer/status chrome {chrome!r} erased after /exit.\n{post_exit.dump()}")
 
-
 def _t4_03(ctx: TestContext) -> None:
-    """Subagent Audit + Shell Collapse + Click Expand & Scroll Return."""
     s = ctx.new_session("t4_03")
     s.start(
         size="120x36",
@@ -335,7 +316,6 @@ def _t4_03(ctx: TestContext) -> None:
         env={"COLORTERM": "truecolor"},
         files={"config.json": '{"ok": true}\n'},
     )
-    # Turn 1: 2 subagents
     s.submit('::spawn 2 --child "::hold c{i}"', settle=False)
     s.wait_for("child-0", timeout=20.0)
     s.wait_for("2 subagents", timeout=20.0)
@@ -381,11 +361,9 @@ def _t4_03(ctx: TestContext) -> None:
             f"Expected animated braille spinners on transcript ({trans_spinners!r}) and agents panel ({panel_spinners!r})"
         )
 
-    # Turn 2: direct shell run (collapsed by default)
     s.submit("[SC:t4_03_perm]", settle=False)
     s.wait_for("perm-turn-done", timeout=20.0)
 
-    # Click finished subagent row to expand/collapse
     s1 = s.screen(full=True)
     if "PERM_OUT_SEARCH_TARGET" in s1.plain_text():
         raise TestFailure(f"Expected PERM_OUT_SEARCH_TARGET collapsed by default after shell run.\n{s1.dump()}")
@@ -405,7 +383,6 @@ def _t4_03(ctx: TestContext) -> None:
         raise TestFailure(f"Clicking subagent row did not expand output at row {r_sub + 1}.\n{s_exp.dump()}")
     s.mouse("click", sub_col, r_sub)
 
-    # Click collapsed permission-approved shell call to reveal/re-collapse output, then scroll away & return to tail
     s_col = s.screen(full=True)
     if len(s_col.find_rows(r"click to expand")) != pre_clicks or "click to expand" not in s_col.plain_rows()[r_sub] or "⎿" in s_col.plain_text():
         raise TestFailure(f"Second click did not collapse subagent output.\n{s_col.dump()}")
@@ -429,9 +406,7 @@ def _t4_03(ctx: TestContext) -> None:
     if "END-OF-LONG 30" not in s.screen(full=True).plain_text():
         raise TestFailure("End did not return transcript to newest tail")
 
-
 def _t4_04(ctx: TestContext) -> None:
-    """Narrow/Short ASCII Monochrome Pair-Programming (42x15 -> 28x12 -> 80x24)."""
     s = ctx.new_session("t4_04")
     s.start(
         size="42x15",
@@ -518,7 +493,6 @@ def _t4_04(ctx: TestContext) -> None:
     if len(mid_dividers) != 1:
         raise TestFailure(f"Expected exactly 1 ASCII table header divider between Col1 and b, got {mid_dividers!r}.\n{settled.dump()}")
 
-    # Scroll up at 42x15 to verify wrapped prompt rail and collapsed summary with '>'
     saw_prompt = False
     saw_reads = False
     for _ in range(8):
@@ -566,9 +540,7 @@ def _t4_04(ctx: TestContext) -> None:
             if "t404-done" not in f_txt or not re.search(r"^\s*\+\s+.*read\s+3\s+files\b.*>\s*$", f_txt, re.M) or "f0.txt" in f_txt:
                 raise TestFailure(f"Expected t404-done and collapsed '+ ... read 3 files >' without f0.txt at 80x24.\n{f.dump()}")
 
-
 def _t4_05(ctx: TestContext) -> None:
-    """Wide Light-Terminal 256-Color Code Review (160x48)."""
     with LocalHttpServer() as http:
         s = ctx.new_session("t4_05")
         mcp_script = write_mock_mcp_server(s.drive_dir / "mock_mcp.py")
@@ -594,7 +566,6 @@ def _t4_05(ctx: TestContext) -> None:
         ):
             raise TestFailure(f"Expected 256-color (>=3 indices, zero TrueColor) orb + 'plasma' on light 160x48 welcome.\n{w.dump()}")
 
-        # Start session before user ! shell command
         s.submit("::say start-review", settle=False)
         s.wait_for(r"^\s+start-review\s*$")
         s.keys("!", settle=False)
@@ -641,14 +612,11 @@ def _t4_05(ctx: TestContext) -> None:
             if first_nonspace_col(dln) != rail or substring_col(dln, "Line 1") != rail + 2:
                 raise TestFailure(f"Diff rail misaligned (expected sign@{rail}, text@{rail + 2}): {dln!r}.\n{snap.dump()}")
 
-        # Drag-select copies directly on release and emits copied / copy sent notice
         r_p, _ = snap.find_row("Review prose")
         s.mouse("drag", 5, r_p, to_col=40, to_row=r_p)
         s.wait_for(r"\b(copied|copy sent)\b", timeout=5.0)
 
-
 def _t4_06(ctx: TestContext) -> None:
-    """/home, HTTP 429 Retry Recovery, SIGHUP Relaunch & /new."""
     s = ctx.new_session("t4_06")
     s.start(
         size="100x30",
@@ -666,11 +634,9 @@ def _t4_06(ctx: TestContext) -> None:
     ):
         raise TestFailure(f"Orb not rendering/animating initially.\n{pre[0].dump()}")
 
-    # Turn 1
     s.submit("[SC:t4_06_turn1]", settle=False)
     s.wait_for("turn1-complete", timeout=20.0)
 
-    # /home hides orb & lists recent session
     s.submit("/home", settle=False)
     s.wait_for("recent", ignore_case=True)
     home_snap = s.grab_fast()
@@ -683,12 +649,10 @@ def _t4_06(ctx: TestContext) -> None:
     s.keys("Escape", settle=False)
     s.wait_for("turn1-complete")
 
-    # Turn 2: HTTP 429 retry recovery
     s.submit("::err 429 1 times=1", settle=False)
     s.wait_for("retrying", ignore_case=True, timeout=10.0)
     s.wait_for("recovered after 1 failure", timeout=15.0)
 
-    # SIGHUP relaunch --continue
     s.tui("close-terminal")
     s.tui("relaunch", cont=True)
     s.wait_for("recovered after 1 failure", timeout=15.0)
@@ -698,7 +662,6 @@ def _t4_06(ctx: TestContext) -> None:
     if not reopened.find_rows(r"^\s*✓\s+read\s+3\s+files.*▸") or "f0.txt" in reopened.plain_text():
         raise TestFailure(f"Expected collapsed '✓ read 3 files ... ▸' without f0.txt across relaunch.\n{reopened.dump()}")
 
-    # /new restarts animated 14x7 orb
     s.submit("/new", settle=False)
     s.wait_for("/ commands", timeout=5.0)
     resumed = s.sample_frames(count=4, interval_s=0.20, ansi=True)
@@ -711,7 +674,6 @@ def _t4_06(ctx: TestContext) -> None:
         or not inspect_sgr(orb_res).has_truecolor()
     ):
         raise TestFailure(f"/new did not restart animated TrueColor 14x7 welcome orb.\n{resumed[0].dump()}")
-
 
 TESTS: list[TestCase] = [
     TestCase("T4-01", 4, "E1+E2+E3+E4+E5", "Full-Stack Bug Fix Workflow", _t4_01),

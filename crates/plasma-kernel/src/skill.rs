@@ -1,19 +1,6 @@
-//! Skills: `SKILL.md` prompt templates, read as Claude Code reads them.
-//!
-//! A skill is a directory holding `SKILL.md` (frontmatter `name`,
-//! `description`, `when_to_use`, `argument-hint`, `arguments`,
-//! `disable-model-invocation`, `user-invocable`, `allowed-tools`, and plasma's
-//! optional `uses`) plus whatever files it ships; a markdown command file is a
-//! skill without a directory. Expansion concatenates `uses` first, substitutes
-//! `$ARGUMENTS`, `$N`, named arguments and the `${CLAUDE_*}` variables,
-//! inlines `@other-skill` and `@./file`, and replaces each `` !`cmd` `` and
-//! `` ```! `` block with the command's output, which the caller produces.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The largest expansion, in bytes; a template that grows past it fails
-/// rather than flooding the request.
 pub const MAX_EXPANSION: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,28 +12,18 @@ pub struct Plugin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
     pub name: String,
-    /// Other names that invoke it; the index keeps those no other skill owns.
     pub aliases: Vec<String>,
     pub description: String,
     pub when: String,
-    /// The argument hint shown in completion.
     pub args: Option<String>,
-    /// Names for the positional arguments: `$name` is the Nth word.
     pub params: Vec<String>,
-    /// Skills concatenated before this one, in order.
     pub uses: Vec<String>,
-    /// `allowed-tools` entries, as written.
     pub allowed: Vec<String>,
-    /// `model`, when it names a `<provider>/<model>`: the model for the turn.
     pub with_model: Option<String>,
-    /// `effort`: the reasoning effort for the turn.
     pub with_effort: Option<String>,
-    /// False when the source forbids the model from loading it.
     pub model: bool,
-    /// False when only the model may load it.
     pub user: bool,
     pub body: String,
-    /// The directory `@./file`, `${CLAUDE_SKILL_DIR}` and commands resolve against.
     pub dir: PathBuf,
     pub plugin: Option<Plugin>,
 }
@@ -67,8 +44,6 @@ impl Meta {
         }
     }
 
-    /// A scalar as written; an unquoted `[a, b]` reads as a list, so it is
-    /// bracketed again.
     fn hint(&self, k: &str) -> Option<String> {
         match self.0.get(k)? {
             Val::Str(s) => Some(s.clone()),
@@ -93,7 +68,6 @@ impl Meta {
     }
 }
 
-/// Splits on `sep` outside parentheses, so `Bash(git add *)` stays whole.
 fn split(s: &str, sep: fn(char) -> bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -129,8 +103,6 @@ fn unquote(v: &str) -> &str {
     v.trim().trim_matches('"').trim_matches('\'')
 }
 
-/// The frontmatter and the body. `---` must be the first line; a block that is
-/// never closed is not frontmatter.
 fn frontmatter(src: &str) -> (Option<&str>, &str) {
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let mut lines = src.split_inclusive('\n');
@@ -147,8 +119,6 @@ fn frontmatter(src: &str) -> (Option<&str>, &str) {
     (None, src)
 }
 
-/// The indented lines (and blank ones) after the key at `lines[*i - 1]`; a
-/// list may also sit at the key's own indentation.
 fn block<'a>(lines: &[&'a str], i: &mut usize, listy: bool) -> Vec<&'a str> {
     let mut out = Vec::new();
     while *i < lines.len() {
@@ -163,7 +133,6 @@ fn block<'a>(lines: &[&'a str], i: &mut usize, listy: bool) -> Vec<&'a str> {
     out
 }
 
-/// A quoted scalar's text and what follows its closing quote.
 fn quoted(v: &str) -> Option<(String, &str)> {
     let q = v.chars().next().filter(|c| matches!(c, '"' | '\''))?;
     let mut out = String::new();
@@ -214,8 +183,6 @@ fn flow(v: &str) -> Vec<String> {
     )
 }
 
-/// The top-level `key: value` pairs, or `None` when the head is not YAML
-/// this reader understands. Nested mappings are skipped.
 fn pairs(head: &str) -> Option<Meta> {
     let lines: Vec<&str> = head.lines().collect();
     let mut meta = Meta::default();
@@ -292,10 +259,6 @@ fn pairs(head: &str) -> Option<Meta> {
     Some(meta)
 }
 
-/// Parses one skill file. `fallback` names it when the frontmatter does not
-/// (a command file's stem, or a skill directory's name); a skill with a
-/// different `name` is also invoked by `fallback`. Malformed frontmatter loads
-/// as no metadata. The error is why a name was refused.
 pub fn parse(src: &str, dir: &Path, fallback: &str) -> Result<Skill, String> {
     let (head, body) = frontmatter(src);
     let meta = head.and_then(pairs).unwrap_or_default();
@@ -356,8 +319,6 @@ pub fn parse(src: &str, dir: &Path, fallback: &str) -> Result<Skill, String> {
     })
 }
 
-/// Characters that hide or reorder text: control, zero-width, bidirectional,
-/// private-use and Unicode tag characters.
 fn hidden(c: char) -> bool {
     c.is_control()
         || matches!(c as u32,
@@ -365,15 +326,12 @@ fn hidden(c: char) -> bool {
             | 0xfeff | 0xe000..=0xf8ff | 0xe0000..=0xe007f | 0xf0000..=0x10ffff)
 }
 
-/// `s` without hidden characters; spaces and line breaks stay.
 pub fn clean(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_whitespace() || !hidden(*c))
         .collect()
 }
 
-/// A name no slash command, listing or path could misread: no hidden
-/// characters, no `<` or `>`, and no blank but one space inside.
 pub fn valid_name(n: &str) -> bool {
     !n.is_empty()
         && !n.starts_with(' ')
@@ -383,7 +341,6 @@ pub fn valid_name(n: &str) -> bool {
             .all(|c| c == ' ' || !(hidden(c) || c.is_whitespace() || matches!(c, '<' | '>')))
 }
 
-/// The skill invoked by `name` or one of its aliases, ignoring case.
 pub fn find<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
     let n = name.to_lowercase();
     skills
@@ -391,14 +348,11 @@ pub fn find<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
         .find(|s| s.name.to_lowercase() == n || s.aliases.iter().any(|a| a.to_lowercase() == n))
 }
 
-/// What `${CLAUDE_SESSION_ID}` and `${CLAUDE_PROJECT_DIR}` stand for.
 pub struct Vars<'a> {
     pub session: &'a str,
     pub project: &'a str,
 }
 
-/// Runs one command from a skill: the command in, its output (or the reason
-/// it did not run) out.
 pub type Run<'a> = dyn FnMut(&str) -> Result<String, String> + 'a;
 
 struct State<'a> {
@@ -406,13 +360,9 @@ struct State<'a> {
     words: Vec<String>,
     vars: &'a Vars<'a>,
     used: bool,
-    /// The first value a command could not take safely.
     bad: Option<String>,
 }
 
-/// Expands `name` with `args` against `skills`. Each placeholder is replaced
-/// once, in the skill's own text, so an argument never becomes a placeholder,
-/// a command or a mention. Arguments no placeholder took are appended.
 pub fn expand(
     name: &str,
     args: &str,
@@ -502,14 +452,11 @@ fn one(
     Ok(())
 }
 
-/// The command of an `` !`cmd` `` at the start of `tail`.
 fn inline(tail: &str) -> Option<&str> {
     let (cmd, _) = tail.strip_prefix("!`")?.split_once('`')?;
     (!cmd.trim().is_empty()).then_some(cmd)
 }
 
-/// A ```` ```! ```` block at the start of `tail`: its command and how many
-/// bytes the block spans, closing fence included.
 fn fence(tail: &str) -> Option<(&str, usize)> {
     let first = tail.find('\n')?;
     if !tail[4..first].trim().is_empty() {
@@ -527,7 +474,6 @@ fn fence(tail: &str) -> Option<(&str, usize)> {
     None
 }
 
-/// The word after an `@` that starts a token: `@name` or `@./path`.
 fn mention<'a>(before: &str, tail: &'a str) -> Option<&'a str> {
     if !tail.starts_with('@')
         || before
@@ -544,8 +490,6 @@ fn mention<'a>(before: &str, tail: &'a str) -> Option<&'a str> {
     (!word.is_empty()).then_some(word)
 }
 
-/// The whitespace-separated words of `args`; quotes and backslashes group
-/// them as in a shell.
 pub fn words(args: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -587,7 +531,6 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// `text` of an inline command with its placeholders replaced.
 fn command(text: &str, s: &Skill, st: &mut State<'_>) -> Result<String, String> {
     let out = substitute(text, s, st, true);
     match st.bad.take() {
@@ -605,7 +548,6 @@ enum Quote {
     Double,
 }
 
-/// Where the shell is, quoting-wise, after `text`.
 fn quote_state(text: &str) -> Quote {
     let mut q = Quote::Bare;
     let mut it = text.chars();
@@ -639,12 +581,6 @@ fn safe_windows_path_char(c: char) -> bool {
     safe_windows_char(c) || c == '\\'
 }
 
-/// `v` as one literal word wherever the shell reads it: quoted to match the
-/// quotes it sits in. In a `tricky` command, whose quoting this cannot follow,
-/// a value from the arguments must be a plain word and any other value (a
-/// path) is single-quoted. A value from the arguments is quoted even when
-/// plain. On Windows, POSIX quoting is unsafe in PowerShell and `cmd.exe`, so
-/// argument values are restricted to plain safe characters.
 fn shell_word(v: &str, q: Quote, tricky: bool, from_args: bool) -> Option<String> {
     shell_word_for(v, q, tricky, from_args, cfg!(windows))
 }
@@ -669,14 +605,11 @@ fn shell_word_for(
         {
             return None;
         }
-        // Under `cmd.exe` single quotes are literal, so metacharacters inside
-        // `Quote::Single` would execute commands; reject them cleanly.
         let has_cmd_meta = v
             .chars()
             .any(|c| matches!(c, '&' | '|' | ';' | '(' | ')' | '<' | '>' | '^' | '!'));
         return match q {
             Quote::Bare => {
-                // Avoid a trailing backslash escaping the closing quote in Win32 argv.
                 let escaped = if v.ends_with('\\') {
                     format!("{v}\\")
                 } else {
@@ -723,10 +656,6 @@ const VARS: [&str; 5] = [
     "CLAUDE_PLUGIN_ROOT",
 ];
 
-/// Whether quote tracking cannot be trusted for `text`: it ends inside a
-/// quote, has a comment, `$'...'`, command or process substitution, a
-/// here-document or a `${...}` expansion of its own, or hands text to another
-/// parser (`eval`, `sh -c`, `ssh`).
 fn tricky(text: &str) -> bool {
     quote_state(text) != Quote::Bare
         || ["$(", "`", "<<", "<(", ">(", "#", "$'"]
@@ -742,8 +671,6 @@ fn tricky(text: &str) -> bool {
         || reparses(text)
 }
 
-/// A word that runs text through a shell again: `eval`, `ssh`, or a shell
-/// given `-c`.
 fn reparses(text: &str) -> bool {
     let words: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '"' | '\''))
@@ -761,8 +688,6 @@ fn reparses(text: &str) -> bool {
     })
 }
 
-/// Replaces the placeholders of `text`. In a command (`shell`) each value is
-/// made safe for the quotes it sits in.
 fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String {
     let tricky = shell && tricky(text);
     let mut out = String::with_capacity(text.len());
@@ -771,7 +696,11 @@ fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String 
         out.push_str(&rest[..at]);
         let tail = &rest[at..];
         if let Some(r) = tail.strip_prefix("\\$") {
-            out.push('$');
+            if shell && placeholder(r, s, st).is_none() {
+                out.push_str("\\$");
+            } else {
+                out.push('$');
+            }
             rest = r;
             continue;
         }
@@ -786,6 +715,9 @@ fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String 
             rest = after;
             continue;
         };
+        if from_args {
+            st.used = true;
+        }
         if shell {
             let q = quote_state(&text[..text.len() - tail.len()]);
             match shell_word(&val, q, tricky, from_args) {
@@ -803,9 +735,7 @@ fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String 
     out
 }
 
-/// The value of the placeholder at the start of `after` (the text past a
-/// `$`), whether it came from the arguments, and how many bytes it spans.
-fn placeholder(after: &str, s: &Skill, st: &mut State<'_>) -> Option<(String, bool, usize)> {
+fn placeholder(after: &str, s: &Skill, st: &State<'_>) -> Option<(String, bool, usize)> {
     if let Some(r) = after.strip_prefix('{') {
         let (name, _) = r.split_once('}')?;
         let v = match name {
@@ -820,7 +750,6 @@ fn placeholder(after: &str, s: &Skill, st: &mut State<'_>) -> Option<(String, bo
     let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     if digits > 0 {
         let word = st.words.get(after[..digits].parse::<usize>().ok()?)?;
-        st.used = true;
         return Some((word.clone(), true, digits));
     }
     if let Some(r) = after.strip_prefix("ARGUMENTS")
@@ -828,10 +757,8 @@ fn placeholder(after: &str, s: &Skill, st: &mut State<'_>) -> Option<(String, bo
     {
         if let Some(n) = r.strip_prefix('[').and_then(|r| r.split_once(']')) {
             let word = st.words.get(n.0.trim().parse::<usize>().ok()?)?;
-            st.used = true;
             return Some((word.clone(), true, "ARGUMENTS[".len() + n.0.len() + 1));
         }
-        st.used = true;
         return Some((st.args.to_owned(), true, "ARGUMENTS".len()));
     }
     let (idx, name) = s
@@ -840,13 +767,10 @@ fn placeholder(after: &str, s: &Skill, st: &mut State<'_>) -> Option<(String, bo
         .enumerate()
         .filter(|(_, p)| after.starts_with(p.as_str()) && !after[p.len()..].starts_with(is_word))
         .max_by_key(|(_, p)| p.len())?;
-    st.used = true;
     let word = st.words.get(idx).cloned().unwrap_or_default();
     Some((word, true, name.len()))
 }
 
-/// A file the skill ships, resolved inside its directory: a path that leaves
-/// it, directly or through a symlink, is refused.
 fn include(skill: &Skill, rel: &str) -> Result<String, String> {
     let root = skill
         .dir

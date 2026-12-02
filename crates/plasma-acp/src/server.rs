@@ -1,6 +1,4 @@
-//! ACP v2 JSON-RPC request and notification handlers backed by Plasma's `Kernel`.
-
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,8 +34,6 @@ use crate::translate;
 const LIST_PAGE_SIZE: usize = 50;
 const CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Outcome of a JSON-RPC request handler: either a protocol error to send back
-/// or an underlying transport I/O error that ends the connection.
 enum CallErr {
     Rpc(Error),
     Io(std::io::Error),
@@ -55,7 +51,6 @@ impl From<std::io::Error> for CallErr {
     }
 }
 
-/// Stateful ACP v2 connection handler.
 pub(crate) struct Server<W> {
     kernel: Kernel,
     version: String,
@@ -110,7 +105,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         }
     }
 
-    /// Processes one parsed NDJSON message.
     pub(crate) async fn handle(&mut self, msg: Inbound) -> std::io::Result<()> {
         match msg {
             Inbound::Error { id, error } => self.wire.send_error(id, error).await,
@@ -127,13 +121,18 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
 
     async fn handle_notification(&mut self, method: &str, params: Option<Value>) {
         if method == AGENT_METHOD_NAMES.session_cancel {
+            if !self.initialized {
+                return;
+            }
             let Ok(req) = parse_params::<CancelSessionNotification>(params) else {
                 return;
             };
             let sid = req.session_id.0.as_ref();
-            let _ = self.kernel.cancel_all(sid).await;
+            let attached = self.registry.lock().await.sessions.contains_key(sid);
+            if attached {
+                let _ = self.kernel.cancel_all(sid).await;
+            }
         } else if method == PROTOCOL_LEVEL_METHOD_NAMES.cancel_request {
-            // `$/cancel_request`: ignore unknown or already-answered request IDs per spec.
             let _ = parse_params::<CancelRequestNotification>(params);
         }
     }
@@ -150,8 +149,9 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                     .wire
                     .send_error(
                         Some(id),
-                        Error::invalid_request()
-                            .data("initialize cannot be called after session requests have started"),
+                        Error::invalid_request().data(
+                            "initialize cannot be called after session requests have started",
+                        ),
                     )
                     .await;
             }
@@ -266,9 +266,9 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let req: NewSessionRequest = parse_params(params)?;
         validate_abs_dir(&req.cwd.0)?;
         if req.system_prompt.is_some() {
-            return Err(
-                Error::invalid_params().data("systemPrompt is not supported by this agent").into(),
-            );
+            return Err(Error::invalid_params()
+                .data("systemPrompt is not supported by this agent")
+                .into());
         }
         let extra_mcp = validate_mcp_servers(&req.mcp_servers, &req.cwd.0)?;
 
@@ -293,13 +293,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             let mut reg = self.registry.lock().await;
             reg.sessions.insert(
                 sid.clone(),
-                AttachedSession::new(
-                    req.cwd.0.clone(),
-                    snap.at,
-                    active_model.clone(),
-                    false,
-                    0.0,
-                ),
+                AttachedSession::new(req.cwd.0.clone(), snap.at, active_model.clone(), false, 0.0),
             );
         }
         self.set_session_mcp(&sid, extra_mcp).await;
@@ -318,12 +312,14 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
     ) -> Result<ResumeSessionResponse, CallErr> {
         let req: ResumeSessionRequest = parse_params(params)?;
         if !req.cwd.0.is_absolute() {
-            return Err(Error::invalid_params().data("cwd must be an absolute path").into());
+            return Err(Error::invalid_params()
+                .data("cwd must be an absolute path")
+                .into());
         }
         if req.system_prompt.is_some() {
-            return Err(
-                Error::invalid_params().data("systemPrompt is not supported by this agent").into(),
-            );
+            return Err(Error::invalid_params()
+                .data("systemPrompt is not supported by this agent")
+                .into());
         }
         let replay_start = match &req.replay_from {
             None => false,
@@ -349,8 +345,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 .into());
         }
 
-        // Snapshot messages and seed cumulative cost before registering the
-        // replay barrier so no events arriving during replay can be dropped.
         let msg_snap = reader.messages(&sid).map_err(map_store_error)?;
         let replay_floor = msg_snap.at;
         let seeded_cost: f64 = reader
@@ -419,10 +413,18 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         }
         self.set_session_mcp(&sid, extra_mcp).await;
 
+        let replay_tool_sessions: HashMap<String, String> = tasks
+            .iter()
+            .filter_map(|t| {
+                let call_id = t.call_id.as_deref()?;
+                (!t.session_id.is_empty()).then(|| (call_id.to_owned(), t.session_id.clone()))
+            })
+            .collect();
+
         let replay_result: std::io::Result<()> = async {
             if replay_start {
                 for msg in &msg_snap.val {
-                    for upd in translate::replay_message(msg, &stored_dir) {
+                    for upd in translate::replay_message(msg, &stored_dir, &replay_tool_sessions) {
                         self.wire.send_update(sid.as_str(), upd).await?;
                     }
                 }
@@ -441,6 +443,11 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                         )
                         .await?;
                 }
+                for task in &tasks {
+                    for upd in crate::bridge::task_replay_updates(task, &stored_dir) {
+                        self.wire.send_update(sid.as_str(), upd).await?;
+                    }
+                }
                 self.wire
                     .send_update(
                         sid.as_str(),
@@ -449,8 +456,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                     .await?;
             }
 
-            // ACP v2 requirement: MUST send a current `state_update` after any replay and
-            // before responding to `session/resume`, even when no replay was requested.
             let current_state = if running {
                 StateUpdate::Running(RunningStateUpdate::new())
             } else {
@@ -471,31 +476,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             return Err(err.into());
         }
 
-        // Drain buffered updates while keeping `replaying = true` until empty
-        // under the registry lock so live bridge updates cannot overtake them.
-        loop {
-            let buffered = {
-                let mut reg = self.registry.lock().await;
-                let Some(sess) = reg.sessions.get_mut(&sid) else {
-                    break;
-                };
-                if sess.pending_updates.is_empty() {
-                    sess.replaying = false;
-                    break;
-                }
-                std::mem::take(&mut sess.pending_updates)
-            };
-            for (target_sid, upd) in buffered {
-                if let Err(err) = self.wire.send_update(target_sid, upd).await {
-                    let mut reg = self.registry.lock().await;
-                    if let Some(sess) = reg.sessions.get_mut(&sid) {
-                        sess.replaying = false;
-                        sess.pending_updates.clear();
-                    }
-                    return Err(err.into());
-                }
-            }
-        }
+        self.flush_buffered_updates(&sid).await?;
 
         let config_options = config::config_options(&self.kernel, sess_info.model.as_deref());
         let available_commands = config::available_commands(&self.kernel, &stored_dir);
@@ -505,10 +486,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             .available_commands(available_commands))
     }
 
-    async fn session_list(
-        &self,
-        params: Option<Value>,
-    ) -> Result<ListSessionsResponse, Error> {
+    async fn session_list(&self, params: Option<Value>) -> Result<ListSessionsResponse, Error> {
         let req: ListSessionsRequest = match params {
             None => ListSessionsRequest::new(),
             Some(v) => serde_json::from_value(v)?,
@@ -527,13 +505,11 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let reader = self.kernel.reader().await.map_err(map_kernel_error)?;
         let mut sessions = reader.sessions().map_err(map_store_error)?.val;
 
-        // Exclude child subagent sessions and optionally filter by cwd.
         sessions.retain(|s| s.parent_id.is_none());
         if let Some(filter_cwd) = &req.cwd {
             sessions.retain(|s| same_dir(&filter_cwd.0, Path::new(&s.directory)));
         }
 
-        // Most recent activity first per ACP v2 spec.
         sessions.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
 
         let total = sessions.len();
@@ -552,8 +528,8 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             .collect();
 
         let next_offset = offset.saturating_add(page.len());
-        let next_cursor = (next_offset < total)
-            .then(|| SessionListCursor::new(format!("offset:{next_offset}")));
+        let next_cursor =
+            (next_offset < total).then(|| SessionListCursor::new(format!("offset:{next_offset}")));
 
         Ok(ListSessionsResponse::new(page).next_cursor(next_cursor))
     }
@@ -583,11 +559,9 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let req: CloseSessionRequest = parse_params(params)?;
         let sid = req.session_id.0.to_string();
 
-        // Cancel active turn, queued prompts, and child tasks owned by this session.
         let waiter = {
             let mut reg = self.registry.lock().await;
             let Some(sess) = reg.sessions.get_mut(&sid) else {
-                // Closing an unknown or inactive session succeeds per ACP v2 spec.
                 return Ok(CloseSessionResponse::new());
             };
             if self.kernel.running(&sid) || sess.running {
@@ -636,7 +610,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             (sess.cwd.clone(), cached)
         };
 
-        // Replay of an already-recorded idempotent submission returns the original messageId.
         if let Some(existing_msg_id) = cached_id {
             return Ok(PromptResponse::new(existing_msg_id));
         }
@@ -652,13 +625,17 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         };
         let message_id = format!("usr_{request_id}");
 
+        {
+            let mut reg = self.registry.lock().await;
+            if let Some(sess) = reg.sessions.get_mut(&sid) {
+                sess.replaying = true;
+            }
+        }
+
         let trimmed = text.trim();
         let slash = parse_slash_command(trimmed);
-        let admission = if slash.is_some_and(|(name, _)| name == "compact") {
-            self.kernel
-                .compact_with_id(&sid, &request_id)
-                .await
-                .map_err(|e| map_session_error(e, &req.session_id))?
+        let admitted = if slash.is_some_and(|(name, _)| name == "compact") {
+            self.kernel.compact_with_id(&sid, &request_id).await
         } else if let Some((cmd_name, cmd_args)) = slash
             && self
                 .kernel
@@ -669,12 +646,18 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             self.kernel
                 .command(&sid, &request_id, cmd_name, cmd_args)
                 .await
-                .map_err(|e| map_session_error(e, &req.session_id))?
         } else {
             self.kernel
                 .prompt_files(&sid, &request_id, &text, files, true)
                 .await
-                .map_err(|e| map_session_error(e, &req.session_id))?
+        };
+
+        let admission = match admitted {
+            Ok(a) => a,
+            Err(e) => {
+                let _ = self.flush_buffered_updates(&sid).await;
+                return Err(map_session_error(e, &req.session_id).into());
+            }
         };
 
         if let Some(key) = req.idempotency_key.as_ref() {
@@ -685,17 +668,26 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             }
         }
 
-        // Echo the user message once (duplicates were already echoed when originally inserted).
-        if admission != Admission::Duplicate {
-            self.wire
+        if admission != Admission::Duplicate
+            && let Err(err) = self
+                .wire
                 .send_update(
                     sid.as_str(),
                     SessionUpdate::UserMessage(
                         UserMessage::new(message_id.as_str()).content(req.prompt),
                     ),
                 )
-                .await?;
+                .await
+        {
+            let mut reg = self.registry.lock().await;
+            if let Some(sess) = reg.sessions.get_mut(&sid) {
+                sess.replaying = false;
+                sess.pending_updates.clear();
+            }
+            return Err(err.into());
         }
+
+        self.flush_buffered_updates(&sid).await?;
 
         Ok(PromptResponse::new(message_id))
     }
@@ -738,8 +730,9 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                     .1
             }
             other => {
-                return Err(Error::invalid_params()
-                    .data(format!("unknown config option `{other}`")));
+                return Err(
+                    Error::invalid_params().data(format!("unknown config option `{other}`"))
+                );
             }
         };
 
@@ -771,8 +764,9 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         };
 
         let Some(task_id) = task_id else {
-            return Err(Error::invalid_params()
-                .data("tool call is unknown, finished, or not cancellable"));
+            return Err(
+                Error::invalid_params().data("tool call is unknown, finished, or not cancellable")
+            );
         };
 
         if !self.kernel.cancel_task(&task_id) {
@@ -799,8 +793,9 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         };
 
         if !cancellable {
-            return Err(Error::invalid_params()
-                .data("terminal is unknown, exited, or not cancellable"));
+            return Err(
+                Error::invalid_params().data("terminal is unknown, exited, or not cancellable")
+            );
         }
 
         if !self.kernel.cancel_task(tid) {
@@ -808,6 +803,33 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         }
 
         Ok(CancelTerminalResponse::new())
+    }
+
+    async fn flush_buffered_updates(&self, sid: &str) -> std::io::Result<()> {
+        loop {
+            let buffered = {
+                let mut reg = self.registry.lock().await;
+                let Some(sess) = reg.sessions.get_mut(sid) else {
+                    break;
+                };
+                if sess.pending_updates.is_empty() {
+                    sess.replaying = false;
+                    break;
+                }
+                std::mem::take(&mut sess.pending_updates)
+            };
+            for (target_sid, upd) in buffered {
+                if let Err(err) = self.wire.send_update(target_sid, upd).await {
+                    let mut reg = self.registry.lock().await;
+                    if let Some(sess) = reg.sessions.get_mut(sid) {
+                        sess.replaying = false;
+                        sess.pending_updates.clear();
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn detach_session(&self, sid: &str) {
@@ -875,9 +897,7 @@ fn validate_abs_dir(path: &Path) -> Result<(), Error> {
         return Err(Error::invalid_params().data("cwd must be an absolute path"));
     }
     if !path.is_dir() {
-        return Err(
-            Error::invalid_params().data(format!("cwd does not exist: {}", path.display()))
-        );
+        return Err(Error::invalid_params().data(format!("cwd does not exist: {}", path.display())));
     }
     Ok(())
 }
@@ -918,8 +938,7 @@ fn validate_mcp_servers(servers: &[McpServer], cwd: &Path) -> Result<Vec<McpServ
     for server in servers {
         match server {
             McpServer::Stdio(s) => {
-                plasma_mcp::check_name(&s.name)
-                    .map_err(|e| Error::invalid_params().data(e))?;
+                plasma_mcp::check_name(&s.name).map_err(|e| Error::invalid_params().data(e))?;
                 if !seen.insert(s.name.clone()) {
                     return Err(Error::invalid_params()
                         .data(format!("duplicate MCP server name `{}`", s.name)));
@@ -948,8 +967,7 @@ fn validate_mcp_servers(servers: &[McpServer], cwd: &Path) -> Result<Vec<McpServ
                 });
             }
             McpServer::Http(h) => {
-                plasma_mcp::check_name(&h.name)
-                    .map_err(|e| Error::invalid_params().data(e))?;
+                plasma_mcp::check_name(&h.name).map_err(|e| Error::invalid_params().data(e))?;
                 if !seen.insert(h.name.clone()) {
                     return Err(Error::invalid_params()
                         .data(format!("duplicate MCP server name `{}`", h.name)));

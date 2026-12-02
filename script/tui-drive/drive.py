@@ -24,11 +24,9 @@ KEY = re.compile(r"(?:[CMS]-)*(?:Enter|Escape|Tab|BTab|Space|BSpace|DC|IC|Up|Dow
                  r"|PageUp|PageDown|F\d\d?|\S)")
 MODS = {"ctrl": "C-", "alt": "M-", "shift": "S-"}
 
-
 def die(msg):
     print(f"drive: {msg}", file=sys.stderr)
     sys.exit(1)
-
 
 def check_isolated(d):
     d = d.resolve()
@@ -40,7 +38,6 @@ def check_isolated(d):
     real = [r.resolve() for r in real]
     if d == home or d in home.parents or any(d == r or d in r.parents or r in d.parents for r in real):
         die(f"{d} overlaps your real home or plasma directories; set DRIVE_DIR elsewhere")
-
 
 class Sess:
     def __init__(self, sid, meta=None):
@@ -104,7 +101,6 @@ class Sess:
 def sessions():
     return sorted(p.parent.name for p in BASE.glob("*/meta.json"))
 
-
 def pick(a):
     sid = a.session or a.gsession or os.environ.get("DRIVE_SESSION")
     if sid:
@@ -114,14 +110,12 @@ def pick(a):
         return Sess(ss[0])
     die("no sessions; run `drive.py start`" if not ss else "several sessions; pass -S <id>: " + ", ".join(ss))
 
-
 def marked(d):
     flag = "-axwwE" if sys.platform == "darwin" else "axwwe"
     out = subprocess.run(["ps", flag, "-o", "pid=,command="], capture_output=True, text=True).stdout
     needle = f"{MARK}={d} "
     pids = (int(ln.split(None, 1)[0]) for ln in out.splitlines() if needle in ln + " ")
     return [p for p in pids if p != os.getpid()]
-
 
 def reap(d):
     t0 = time.time()
@@ -140,7 +134,6 @@ def reap(d):
         time.sleep(0.2)
     return []
 
-
 def pane_info(s):
     fmt = "#{pane_width}|#{pane_height}|#{cursor_x}|#{cursor_y}|#{alternate_on}|#{history_size}|" \
           "#{pane_dead}|#{pane_dead_status}|#{pane_pid}"
@@ -151,11 +144,9 @@ def pane_info(s):
     return {"w": f[0], "h": f[1], "cx": int(f[2]), "cy": int(f[3]), "alt": f[4] == "1", "hist": int(f[5]),
             "dead": f[6] == "1", "status": f[7], "pid": int(f[8] or 0)}
 
-
 def grab(s, ansi=False, scrollback=False):
     args = ["capture-pane", "-p", "-t", s.pane] + (["-e"] if ansi else []) + (["-S", "-"] if scrollback else [])
     return s.tmux(*args, check=False).stdout.decode("utf-8", "replace")
-
 
 def show(s, a=None, ansi=False, scrollback=False):
     info = pane_info(s)
@@ -181,7 +172,6 @@ def show(s, a=None, ansi=False, scrollback=False):
     if blank:
         print(f"   ({blank} blank row{'s' * (blank > 1)})")
 
-
 def settle(s, quiet=0.15, cap=1.5):
     last, t_last, t0 = None, time.time(), time.time()
     while time.time() - t0 < cap:
@@ -192,20 +182,16 @@ def settle(s, quiet=0.15, cap=1.5):
             return
         time.sleep(0.04)
 
-
 def as_key(tok):
     tok = re.sub(r"(ctrl|alt|shift)\+", lambda m: MODS[m.group(1).lower()], tok, flags=re.I)
     return tok if len(tok) > 1 and KEY.fullmatch(tok) else None
 
-
 def send_text(s, text):
-    # tmux reads a trailing ";" as a command separator, so those go through a paste buffer
     if text.endswith(";") or "\n" in text:
         s.tmux("load-buffer", "-b", "drv", "-", input=text.encode())
         s.tmux("paste-buffer", "-r", "-d", "-b", "drv", "-t", s.pane)
     else:
         s.tmux("send-keys", "-t", s.pane, "-l", "--", text)
-
 
 def send_tokens(s, toks, literal=False):
     for tok in toks:
@@ -219,11 +205,9 @@ def send_tokens(s, toks, literal=False):
             send_text(s, tok)
         time.sleep(0.02)
 
-
 def tui_cmd(s, inline, flags):
     args = (["--inline"] if inline else []) + flags
     return "exec " + shlex.join([str(s.bin / "plasma"), *args])
-
 
 def start_tui(s, flags, respawn=False):
     cmd = tui_cmd(s, s.meta["inline"], flags)
@@ -237,7 +221,6 @@ def start_tui(s, flags, respawn=False):
            "set-option", "-g", "default-terminal", "xterm-256color", ";",
            "new-session", "-d", "-s", "main", "-x", str(w), "-y", str(h), "-c", str(s.work), cmd)
 
-
 def first_paint(s, timeout):
     t0 = time.time()
     while time.time() - t0 < timeout:
@@ -246,7 +229,6 @@ def first_paint(s, timeout):
             break
         time.sleep(0.05)
     return int((time.time() - t0) * 1000)
-
 
 def cmd_start(a):
     bin_dir = Path(a.bin_dir).resolve()
@@ -269,7 +251,6 @@ def cmd_start(a):
     except BaseException:
         stop(s)
         raise
-
 
 def launch(s, a):
     log = open(s.dir / "provider/stderr", "wb")
@@ -320,14 +301,12 @@ def launch(s, a):
     if not a.quiet:
         show(s)
 
-
 def cmd_keys(a):
     s = pick(a)
     send_tokens(s, a.tokens, a.text)
     settle(s)
     if not a.quiet:
         show(s, a)
-
 
 def cmd_type(a):
     s = pick(a)
@@ -338,7 +317,6 @@ def cmd_type(a):
     if not a.quiet:
         show(s, a)
 
-
 def cmd_paste(a):
     s = pick(a)
     data = Path(a.file).read_bytes() if a.file else " ".join(a.text).replace("\\n", "\n").encode()
@@ -348,10 +326,8 @@ def cmd_paste(a):
     if not a.quiet:
         show(s, a)
 
-
 def cmd_screen(a):
     show(pick(a), a, a.ansi, a.scrollback)
-
 
 def cmd_wait_for(a):
     s = pick(a)
@@ -372,7 +348,6 @@ def cmd_wait_for(a):
             sys.exit(2)
         time.sleep(0.03)
 
-
 def cmd_resize(a):
     s = pick(a)
     w, h = (int(x) for x in a.size.lower().split("x"))
@@ -382,7 +357,6 @@ def cmd_resize(a):
     settle(s)
     if not a.quiet:
         show(s, a)
-
 
 def cmd_mouse(a):
     s = pick(a)
@@ -396,7 +370,6 @@ def cmd_mouse(a):
     settle(s)
     if not a.quiet:
         show(s, a)
-
 
 def cmd_provider(a):
     s = pick(a)
@@ -422,7 +395,6 @@ def cmd_provider(a):
         print("scenario reloaded")
     elif a.action == "body":
         print((s.dir / "provider/bodies" / f"{int(a.arg):04d}.json").read_text())
-
 
 def cmd_provider_log(a):
     s = pick(a)
@@ -456,7 +428,6 @@ def cmd_provider_log(a):
         print(f"{r['id']:3d} {t:7.2f} {r['model'][:8]:8} {r['nmsg']:3d} {r['ntools']:3d} {r['bytes'] / 1024:6.1f} "
               f"{r['k']:2d}  {(r['directive'] or r['last_user'])[:40]:40} {out}")
 
-
 def cmd_tui(a):
     s = pick(a)
     info = pane_info(s) or die("tmux pane gone (session stopped?)")
@@ -476,7 +447,6 @@ def cmd_tui(a):
     time.sleep(0.6)
     show(s, a)
 
-
 def cmd_plasma(a):
     s = pick(a)
     p = subprocess.run([str(s.bin / "plasma"), *a.args], env=s.env({"NO_COLOR": "1"}), cwd=s.work,
@@ -484,7 +454,6 @@ def cmd_plasma(a):
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
     sys.exit(p.returncode)
-
 
 def cmd_events(a):
     s = pick(a)
@@ -512,7 +481,6 @@ def cmd_events(a):
         flat = re.sub(r"\s+", " ", data)[:140]
         print(f"{seq:5d} {agg[-8:]:8s} {typ:28s} {flat}")
 
-
 def cmd_logs(a):
     s = pick(a)
     f = s.dir / "data/plasma/log/tui.log"
@@ -520,12 +488,10 @@ def cmd_logs(a):
         die(f"{f} missing")
     print("\n".join(f.read_text(errors="replace").splitlines()[-a.tail:]))
 
-
 def cmd_list(a):
     for sid in sessions():
         s = Sess(sid)
         print(f"{sid}  dir={s.dir}")
-
 
 def stop(s, keep=False):
     sock = s.tmux("display-message", "-p", "#{socket_path}", check=False).stdout.decode().strip()
@@ -539,7 +505,6 @@ def stop(s, keep=False):
         shutil.rmtree(s.dir, ignore_errors=True)
     return not left
 
-
 def cmd_stop(a):
     if not a.all and not (a.session or a.gsession or os.environ.get("DRIVE_SESSION")):
         die("stop needs -S <id> or $DRIVE_SESSION; --all stops every session")
@@ -550,7 +515,6 @@ def cmd_stop(a):
         ok = ok and done
         print(f"stopped {sid}" + (f" (kept {s.dir})" if a.keep else ""))
     sys.exit(0 if ok else 1)
-
 
 def main():
     ap = argparse.ArgumentParser(prog="drive.py", description="Drive the real Plasma TUI in an isolated tmux session")
@@ -650,7 +614,6 @@ def main():
         die(f"timeout: {e}")
     except (RuntimeError, OSError, json.JSONDecodeError) as e:
         die(str(e))
-
 
 if __name__ == "__main__":
     main()

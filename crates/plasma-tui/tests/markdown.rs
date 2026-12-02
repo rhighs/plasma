@@ -242,7 +242,6 @@ fn tables_preserve_inline_styles_br_breaks_and_fit_narrow_widths() {
         plain_rows(&narrow)
     );
 
-    // Every row in a structured box table aligns its borders identically, even with wrapping.
     let multi = "| Key | Description | Count |\n| --- | --- | ---: |\n| short | A longer cell value that wraps across multiple lines inside its column | 42 |\n| longer-key | Compact | 7 |";
     for (glyphs, sep) in [(GlyphTier::Blocks, '│'), (GlyphTier::Ascii, '|')] {
         let t = Theme::new(ColorTier::TrueColor, glyphs);
@@ -284,12 +283,10 @@ fn streaming_opening_fence_and_nested_four_backtick_fence_never_prematurely_high
     let block = BlockId::new("fence_stream", 0);
     let mut markdown = Markdown::new();
 
-    // A bare opening fence line must NOT be treated as closed.
     let _ = markdown.render(&block, "```rust\n", false, 60, theme, true);
     assert!(!markdown.highlighter().loaded());
     assert_eq!(markdown.highlighter().computed(), 0);
 
-    // A 4-backtick outer fence containing a 3-backtick example stays open across blank lines.
     let nested = "````markdown\n```rust\nfn main() {}\n```\n\nStill inside outer fence\n";
     let live = markdown.render(&block, nested, false, 60, theme, true);
     let full = Markdown::new().render(&block, nested, false, 60, theme, true);
@@ -380,7 +377,6 @@ fn left_aligned_headings_and_compact_fences_and_tables() {
             let theme = Theme::new(color, glyphs);
             for width in [40u16, 160u16] {
                 let expected_prose = usize::from(width.min(120));
-                // 1. Left-aligned # H1 and ## H2 with trailing rule.
                 let md = "# Alpha Heading\n\n## Beta Heading";
                 let lines =
                     Markdown::new().render(&BlockId::new("hd", 0), md, true, width, theme, true);
@@ -394,7 +390,6 @@ fn left_aligned_headings_and_compact_fences_and_tables() {
                 assert!(rows[2].ends_with(h2_rule(theme)), "{rows:?}");
                 assert_eq!(measured(&lines[2]), expected_prose, "{rows:?}");
 
-                // 2. Compact code fences: zero empty top/bottom padding rows; language header only when present.
                 let lang_fence = "```rust\nlet a = 1;\nlet b = 2;\n```";
                 let lang_lines = Markdown::new().render(
                     &BlockId::new("cf1", 0),
@@ -435,7 +430,6 @@ fn left_aligned_headings_and_compact_fences_and_tables() {
                     "no empty padding rows in unlabeled fence: {plain_f_rows:?}"
                 );
 
-                // 3. Wrapped markdown table: header divider only, zero mid-body dividers.
                 let tbl = "| Key | Description |\n| --- | --- |\n| k1 | First multi word description that wraps cleanly |\n| k2 | Second multi word description that wraps cleanly |";
                 let tbl_lines =
                     Markdown::new().render(&BlockId::new("tb", 0), tbl, true, 40, theme, true);
@@ -474,8 +468,6 @@ fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_boun
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyphs);
 
-            // Non-opaque themes use the bar prefix (1 row, no dark bg box); opaque
-            // color themes use the code surface panel (header + 1 body row).
             let empty_rust = Markdown::new().render(
                 &BlockId::new("empty_rust", 0),
                 "```rust\n```",
@@ -526,7 +518,6 @@ fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_boun
                 "{color:?} {glyphs:?} opaque empty rust fence: {empty_opaque:?}"
             );
 
-            // Long language headers and quoted fences stay within narrow widths 10, 20, 39.
             for width in [10u16, 20u16, 39u16] {
                 for md in [
                     "```typescript\nconst a = 1;\n```",
@@ -553,7 +544,6 @@ fn narrow_code_fence_language_headers_empty_fences_and_tabbed_headings_stay_boun
                 }
             }
 
-            // Tabbed headings, prose, and inline code emit zero raw '\t' characters.
             let tabbed =
                 "# First\tTabbed\tHeading\n\n## Second\tHeading\n\nBody\tprose and `inline\tcode`.";
             for width in [20u16, 80u16] {
@@ -614,7 +604,6 @@ fn committed_boundary_and_prefix_rows_stay_immutable_as_streaming_extends() {
     let mut md = Markdown::new();
     let id = BlockId::new("stream_boundary", 0);
 
-    // Single paragraph or trailing blank line without next non-indented line has boundary 0.
     assert_eq!(
         plasma_tui::markdown::committed_boundary("First para\n\n"),
         0

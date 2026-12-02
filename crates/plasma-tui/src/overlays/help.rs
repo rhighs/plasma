@@ -1,6 +1,3 @@
-//! The help sheet and the settings list: section titles, then one row per
-//! command, setting or key in two columns.
-
 use crate::layout::{clip_line, fit_end, measure};
 use crate::overlays::marker;
 use crate::sanitise::one_line;
@@ -9,10 +6,8 @@ use plasma_tui_core::{Row, RowKind};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The width of the first column on standard widths.
 const COLUMN: usize = 24;
 
-/// One row per entry; a section title is bold and unindented.
 pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
     let inner = usize::from(width).saturating_sub(2);
     let col = if usize::from(width) >= 52 {
@@ -34,7 +29,7 @@ pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Lin
                     theme,
                 );
             }
-            let raw_title = one_line(&row.title);
+            let raw_title = theme.chrome_text(&one_line(&row.title)).into_owned();
             let title = match col {
                 None => {
                     let fitted = fit_end(&raw_title, COLUMN, theme.overflow());
@@ -60,7 +55,7 @@ pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Lin
             ];
             if let Some(detail) = &row.detail {
                 spans.push(Span::styled(
-                    format!(" {}", one_line(detail)),
+                    format!(" {}", theme.chrome_text(&one_line(detail))),
                     theme.style(TextRole::Faint),
                 ));
             }

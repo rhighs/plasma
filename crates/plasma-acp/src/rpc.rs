@@ -1,8 +1,3 @@
-//! NDJSON JSON-RPC 2.0 transport enforcing ACP v2 framing rules.
-//!
-//! ACP v2 forbids JSON-RPC batch arrays and `null` request IDs, and requires
-//! stdout to contain only single-line JSON-RPC 2.0 messages.
-
 use std::sync::Arc;
 
 use agent_client_protocol_schema::v2::{
@@ -14,7 +9,6 @@ use serde_json::Value;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex;
 
-/// Classified inbound JSON-RPC 2.0 message from the Client.
 #[derive(Debug)]
 pub(crate) enum Inbound {
     Request {
@@ -26,16 +20,13 @@ pub(crate) enum Inbound {
         method: String,
         params: Option<Value>,
     },
-    /// Response to an Agent-initiated request (reserved for bidirectional RPC).
     Response,
-    /// Malformed line or protocol violation that requires an immediate error response.
     Error {
         id: Option<RequestId>,
         error: Error,
     },
 }
 
-/// Parses one NDJSON line according to JSON-RPC 2.0 and ACP v2 framing rules.
 pub(crate) fn parse_line(line: &str) -> Inbound {
     let val: Value = match serde_json::from_str(line) {
         Ok(v) => v,
@@ -47,7 +38,6 @@ pub(crate) fn parse_line(line: &str) -> Inbound {
         }
     };
 
-    // ACP v2 forbids JSON-RPC batching.
     if val.is_array() {
         return Inbound::Error {
             id: None,
@@ -75,7 +65,6 @@ pub(crate) fn parse_line(line: &str) -> Inbound {
     let method = obj.get("method");
 
     match (method, raw_id) {
-        // Request: has both `method` and `id` (which MUST NOT be `null` in ACP v2).
         (Some(m), Some(_)) => {
             let Some(id) = valid_id else {
                 return Inbound::Error {
@@ -97,7 +86,6 @@ pub(crate) fn parse_line(line: &str) -> Inbound {
                 params,
             }
         }
-        // Notification: has `method` and no `id`.
         (Some(m), None) => {
             let Some(method) = m.as_str() else {
                 return Inbound::Error {
@@ -111,7 +99,6 @@ pub(crate) fn parse_line(line: &str) -> Inbound {
                 params,
             }
         }
-        // Response to an Agent-initiated request.
         (None, Some(_)) if obj.contains_key("result") || obj.contains_key("error") => {
             Inbound::Response
         }
@@ -122,7 +109,6 @@ pub(crate) fn parse_line(line: &str) -> Inbound {
     }
 }
 
-/// Serialized async NDJSON writer shared across request handlers and the event bridge.
 pub(crate) struct Wire<W> {
     out: Arc<Mutex<W>>,
 }

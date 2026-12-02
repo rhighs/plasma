@@ -1,5 +1,4 @@
 #!/bin/sh
-# Exercise the real debug TUI in tmux PTYs, with and without SSH metadata.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bin=${1:-$here/../../target/debug}
@@ -34,7 +33,6 @@ for mode in fullscreen inline ssh-env; do
         drive resize "$size" -q
         drive wait-for 'resize-draft'
         if [ "$mode" != fullscreen ]; then
-            # tmux reflows the old screen before Plasma can redraw it.
             tries=0
             until pane capture-pane -p -t main:0.0 -S - | awk '
                 /resize-draft/ { drafts++ }
@@ -74,8 +72,6 @@ for mode in fullscreen inline ssh-env; do
     drive keys C-u -q
     drive submit '::hold resize-stream' -q
     drive wait-for 'holding partial answer'
-    # Use raw tmux resize-window for this burst, without drive.py's wait
-    # between sizes. The same TUI and PTY remain attached throughout.
     pane resize-window -t main:0 -x 89 -y 32 \; \
         resize-window -t main:0 -x 51 -y 18 \; \
         resize-window -t main:0 -x 103 -y 42

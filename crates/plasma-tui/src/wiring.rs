@@ -1,5 +1,3 @@
-//! Launch options and the I/O edge that executes core effects.
-
 use plasma_protocol::client::{
     Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptRequest,
     SessionCreateRequest, SessionListQuery, SessionUpdate,
@@ -9,8 +7,6 @@ use plasma_tui_core::{CatalogPart, Effect, Msg};
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The tag that keeps this process's prompt ids apart from another client's:
-/// the outbox counter restarts at 1 in every process.
 pub fn process_tag() -> String {
     static PROCESS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PROCESS
@@ -23,29 +19,22 @@ pub fn process_tag() -> String {
         .clone()
 }
 
-/// The kernel prompt id this process sends for one outbox entry.
 pub fn prompt_id(client_id: &str) -> String {
     plasma_tui_core::prompt::prompt_id(&process_tag(), client_id)
 }
 
-/// Options for starting the foreground TUI.
 #[derive(Debug, Clone, Default)]
 pub struct LaunchArgs {
     pub session_id: Option<String>,
     pub continue_session: bool,
-    /// `--inline` asks for the inline viewport over `terminal.screen`.
     pub screen: Option<String>,
-    /// The directory `plasma` was started in.
     pub directory: Option<String>,
 }
 
-/// Pick the session to open, if requested.
 pub async fn initial_session(client: &Client, args: &LaunchArgs) -> Result<Option<String>, String> {
     if let Some(session_id) = &args.session_id {
         return Ok(Some(session_id.clone()));
     }
-    // Without `--continue` a launch opens on a fresh prompt; the first prompt
-    // creates the session.
     if !args.continue_session {
         return Ok(None);
     }
@@ -64,8 +53,6 @@ pub async fn initial_session(client: &Client, args: &LaunchArgs) -> Result<Optio
         .map(|session| session.id))
 }
 
-/// Execute one effect and return the reducer message it produced. Transport
-/// failures are messages too: the reducer decides where the reason is shown.
 pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
     match effect {
         effect @ (Effect::CreateSession { .. }
@@ -123,15 +110,12 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         | Effect::CancelTasks { .. }
         | Effect::RestartTask { .. }) => execute_requests(client, effect).await,
 
-        // The runtime performs these before effects reach this edge.
-        Effect::SetScreen { .. }
-        | Effect::Quit
-        | Effect::ClearScreen
-        | Effect::PersistSettings(_) => Msg::ActionCompleted,
+        Effect::SetScreen { .. } | Effect::Quit | Effect::PersistSettings(_) => {
+            Msg::ActionCompleted
+        }
     }
 }
 
-/// Sessions, messages, prompts and turn control.
 async fn execute_session(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
     match effect {
         Effect::CreateSession { text, agent, model } => {
@@ -171,8 +155,6 @@ async fn execute_session(client: &Client, location: Option<&LocationQuery>, effe
             |error| failed(error.to_string()),
             |info| Msg::SessionLoaded(Box::new(info)),
         ),
-        // Best-effort state read: a failure keeps event-driven state without
-        // reporting a failed action.
         Effect::FetchActive { generation } => {
             client
                 .active_sessions()
@@ -335,7 +317,6 @@ async fn execute_session(client: &Client, location: Option<&LocationQuery>, effe
     }
 }
 
-/// Models, catalogues, workspace location and kernel settings.
 async fn execute_config(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
     match effect {
         Effect::FetchModels => client.models(location).await.map_or_else(
@@ -350,8 +331,6 @@ async fn execute_config(client: &Client, location: Option<&LocationQuery>, effec
             |error| catalog_failed(CatalogPart::Commands, error),
             Msg::CommandsLoaded,
         ),
-        // A failed lookup leaves the popup on agents; it is retried on the
-        // next keystroke, so it is not reported.
         Effect::FindFiles { query } => client
             .find_files(
                 &plasma_tui_core::fuzzy::candidates_query(&query),
@@ -384,8 +363,6 @@ async fn execute_config(client: &Client, location: Option<&LocationQuery>, effec
             .config(location)
             .await
             .map_or_else(read_failed, Msg::ConfigLoaded),
-        // A location without a repository has no branch; that is not a failure
-        // worth a notice.
         Effect::FetchVcs => Msg::VcsLoaded {
             branch: client
                 .vcs(location)
@@ -432,7 +409,6 @@ async fn execute_config(client: &Client, location: Option<&LocationQuery>, effec
     }
 }
 
-/// MCP servers and provider integrations.
 async fn execute_integrations(
     client: &Client,
     location: Option<&LocationQuery>,
@@ -602,7 +578,6 @@ async fn execute_integrations(
     }
 }
 
-/// Forms, questions and background tasks.
 async fn execute_requests(client: &Client, effect: Effect) -> Msg {
     match effect {
         Effect::FetchForms {
@@ -685,11 +660,9 @@ fn open_browser(url: &str) {
         .spawn();
 }
 
-/// How often a connect attempt is polled, and for how long.
 const ATTEMPT_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 const ATTEMPT_POLLS: u32 = 600;
 
-/// Poll an OAuth or command attempt until it stops being pending.
 async fn poll_attempt<F, R>(status: F) -> plasma_protocol::Result<AttemptStatus>
 where
     F: Fn() -> R,
@@ -722,12 +695,8 @@ fn attempt_outcome(integration: String, status: plasma_protocol::Result<AttemptS
     }
 }
 
-/// The `@` candidates one search returns. The kernel narrows the set to the
-/// paths every token of the query matches; the TUI's scorer ranks them.
 const FIND_LIMIT: u32 = 1_000;
 
-/// Reads that answer with the latest state, so a repeat while one is in
-/// flight only needs one more read after it.
 pub fn coalesce_key(effect: &Effect) -> Option<String> {
     match effect {
         Effect::FetchModels => Some("models".to_owned()),
@@ -743,12 +712,6 @@ fn model_refreshes_share_one_in_flight_slot() {
     assert!(!is_ordered(&Effect::FetchModels));
 }
 
-/// Whether an effect changes kernel state and must run in emission order.
-///
-/// Reads run concurrently; their responses are reconciled by the reducer.
-/// An interrupt is not ordered: it must never wait behind a slow admission.
-/// A shell command is not ordered either: the kernel answers only when the
-/// command exits, and replies and prompts must not wait behind it.
 pub fn is_ordered(effect: &Effect) -> bool {
     !matches!(
         effect,
@@ -773,7 +736,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::RunShell { .. }
             | Effect::SetScreen { .. }
             | Effect::Quit
-            | Effect::ClearScreen
             | Effect::PersistSettings(_)
             | Effect::FetchSkills
             | Effect::FetchSkillSettings
@@ -787,8 +749,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
     )
 }
 
-/// A typed directory with a leading `~` and every `$NAME` or `${NAME}`
-/// replaced from `var`, the way a shell would; an unset name is an error.
 pub fn expand_dir(dir: &str, var: impl Fn(&str) -> Option<String>) -> Result<String, String> {
     let home = || {
         var("HOME")
@@ -857,7 +817,6 @@ fn catalog_failed(part: CatalogPart, error: plasma_protocol::Error) -> Msg {
     }
 }
 
-/// The command that resumes a session, cyan when `color` since it is meant to be copied.
 pub fn resume_line(id: &str, color: bool) -> String {
     let id = crate::sanitise::one_line(id);
     let line = format!("plasma -s {}", shell_word(&id));
@@ -868,8 +827,6 @@ pub fn resume_line(id: &str, color: bool) -> String {
     }
 }
 
-/// A word that is safe to paste into a POSIX shell: plain when every
-/// character is, single-quoted otherwise.
 pub fn shell_word(word: &str) -> String {
     let plain = !word.is_empty()
         && word

@@ -1,7 +1,3 @@
-//! A scripted MCP server over stdio for the tests: `FAKE_MCP` is a JSON
-//! object with `version`, `page`, `modern`, `versions`, `mirror`,
-//! `bad_mirror`, `count`, `dup` and `start_ms` (a pause before the
-//! first reply); `reqlog` names a file that records every request.
 use std::io::{BufRead, Write};
 
 use serde_json::Value;

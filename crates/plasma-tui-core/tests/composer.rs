@@ -1,5 +1,3 @@
-//! The multiline editor, paste rules, history, shell mode and drafts.
-
 mod common;
 
 use common::{Test, ready};

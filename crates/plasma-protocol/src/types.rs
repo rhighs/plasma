@@ -1,8 +1,3 @@
-//! Serde types for the in-process kernel interface the TUI reads.
-//!
-//! Only the fields the client uses are modeled. Unknown fields are ignored by
-//! serde; a required field the client depends on disappearing is caught by tests.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -40,14 +35,12 @@ pub struct ConfigInfo {
     pub compaction: Option<CompactionInfo>,
 }
 
-/// Context kept free before a step compacts: a token count or window percentage.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 pub struct CompactionInfo {
     #[serde(default)]
     pub buffer: Option<u64>,
     #[serde(default)]
     pub buffer_percent: Option<u8>,
-    /// `[compaction] at`: percentage of the window filled when a step compacts.
     #[serde(default)]
     pub at: Option<u8>,
 }
@@ -57,13 +50,10 @@ pub struct CompactionSettings {
     pub at: u8,
 }
 
-/// A model selection in either `provider/model` or structured form.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum ModelSelector {
-    /// `provider/model` or `provider/model#variant`.
     Slug(String),
-    /// Explicit parts.
     Explicit {
         #[serde(rename = "providerID")]
         provider_id: String,
@@ -73,7 +63,6 @@ pub enum ModelSelector {
     },
 }
 
-/// A model identity used by sessions, messages and configuration.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelRef {
@@ -84,15 +73,12 @@ pub struct ModelRef {
     pub variant: Option<String>,
 }
 
-/// The daemon's shared model selection, in durable write order.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ModelSelection {
     pub revision: i64,
     pub model: Option<ModelRef>,
 }
 
-/// Omitted model and effort fields are unchanged. With no session, only the
-/// choices for new sessions are updated.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ModelSelectionUpdate {
@@ -104,7 +90,6 @@ pub struct ModelSelectionUpdate {
     pub effort: Option<String>,
 }
 
-/// Token accounting for one message or session.
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenUsage {
@@ -117,7 +102,6 @@ pub struct TokenUsage {
     pub cache: TokenCache,
 }
 
-/// Cache read/write token counts.
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenCache {
@@ -127,7 +111,6 @@ pub struct TokenCache {
     pub write: f64,
 }
 
-/// Money in US dollars.
 pub type Cost = f64;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -138,7 +121,6 @@ pub struct SessionPage {
     pub cursor: Cursor,
 }
 
-/// Opaque pagination cursors.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cursor {
@@ -148,7 +130,6 @@ pub struct Cursor {
     pub next: Option<String>,
 }
 
-/// Checklist item status shared across a session's agent tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TodoStatus {
@@ -160,7 +141,6 @@ pub enum TodoStatus {
     Failed,
 }
 
-/// One checklist item on a session's shared todo list.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TodoItem {
     pub id: String,
@@ -171,7 +151,6 @@ pub struct TodoItem {
     pub owner: Option<String>,
 }
 
-/// `Session.Info`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
@@ -194,10 +173,8 @@ pub struct SessionInfo {
     #[serde(default)]
     pub metadata: Option<Value>,
     pub location: LocationRef,
-    /// The session's directory no longer exists.
     #[serde(default)]
     pub missing: bool,
-    /// Persisted checklist snapshot for the session's agent tree.
     #[serde(default)]
     pub todos: Vec<TodoItem>,
 }
@@ -210,7 +187,6 @@ pub enum SessionOutcome {
     Interrupted,
 }
 
-/// Session timestamps in milliseconds since the epoch.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTime {
@@ -232,7 +208,6 @@ pub struct MessagePage {
     pub cursor: Cursor,
 }
 
-/// The discriminated `Session.Message.Info` union.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type")]
 pub enum SessionMessage {
@@ -258,7 +233,6 @@ pub enum SessionMessage {
     Idle(IdleMessage),
 }
 
-/// A prompt the operator sent.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserMessage {
@@ -273,7 +247,6 @@ pub struct UserMessage {
     pub skills: Vec<SkillAttachment>,
 }
 
-/// An assistant turn, split into ordered parts.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantMessage {
@@ -294,7 +267,6 @@ pub struct AssistantMessage {
     pub retry: Option<RetryInfo>,
 }
 
-/// One ordered assistant content part.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(
     tag = "type",
@@ -324,7 +296,6 @@ pub enum AssistantPart {
     },
 }
 
-/// A tool call's lifecycle state.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
 pub enum ToolState {
@@ -367,7 +338,6 @@ pub enum ToolContent {
     },
 }
 
-/// Why generation stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FinishReason {
@@ -379,7 +349,6 @@ pub enum FinishReason {
     Unknown,
 }
 
-/// A provider or tool failure attached to a message.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuredError {
@@ -390,7 +359,6 @@ pub struct StructuredError {
     pub status: Option<u16>,
 }
 
-/// Sanitized cause shared by failed steps and executions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FailureCause {
     #[serde(rename = "type")]
@@ -409,7 +377,6 @@ pub enum FailureKind {
     Execution,
 }
 
-/// A scheduled retry for an assistant turn.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetryInfo {
@@ -420,7 +387,6 @@ pub struct RetryInfo {
     pub error: StructuredError,
 }
 
-/// A durable system notice.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemMessage {
@@ -431,7 +397,6 @@ pub struct SystemMessage {
     pub description: Option<String>,
 }
 
-/// A client-supplied synthetic message.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntheticMessage {
@@ -444,7 +409,6 @@ pub struct SyntheticMessage {
     pub metadata: Option<Value>,
 }
 
-/// A skill invocation record.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillMessage {
@@ -468,7 +432,6 @@ pub struct ShellMessage {
     pub output: Option<ShellOutput>,
 }
 
-/// A process exit code, or the non-finite marker strings the wire allows.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum ShellExit {
@@ -476,7 +439,6 @@ pub enum ShellExit {
     Unbounded(String),
 }
 
-/// Shell command state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ShellStatus {
@@ -498,7 +460,6 @@ pub struct ShellOutput {
     pub truncated: bool,
 }
 
-/// A selected-model record.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSwitchedMessage {
@@ -517,7 +478,6 @@ pub struct LocationSwitchedMessage {
     pub location: LocationRef,
 }
 
-/// A compaction record; fields depend on `status`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionMessage {
@@ -539,7 +499,6 @@ pub struct CompactionMessage {
     pub error: Option<StructuredError>,
 }
 
-/// Compaction progress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CompactionState {
@@ -548,7 +507,6 @@ pub enum CompactionState {
     Failed,
 }
 
-/// Why compaction ran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CompactionReason {
@@ -556,7 +514,6 @@ pub enum CompactionReason {
     Manual,
 }
 
-/// The session went idle.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdleMessage {
@@ -565,7 +522,6 @@ pub struct IdleMessage {
     pub outcome: SessionOutcome,
 }
 
-/// Timestamps shared by message records.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageTime {
@@ -575,7 +531,6 @@ pub struct MessageTime {
     pub completed: Option<f64>,
 }
 
-/// Assistant timestamps.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantTime {
@@ -587,7 +542,6 @@ pub struct AssistantTime {
     pub completed: Option<f64>,
 }
 
-/// Reasoning timestamps.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReasoningTime {
@@ -597,7 +551,6 @@ pub struct ReasoningTime {
     pub completed: Option<f64>,
 }
 
-/// Shell timestamps.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellTime {
@@ -607,7 +560,6 @@ pub struct ShellTime {
     pub completed: Option<f64>,
 }
 
-/// A file attached to a prompt message.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileAttachment {
@@ -619,14 +571,12 @@ pub struct FileAttachment {
     pub description: Option<String>,
 }
 
-/// An agent mention attached to a prompt message.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAttachment {
     pub name: String,
 }
 
-/// A skill attached to a prompt message.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillAttachment {
@@ -634,7 +584,6 @@ pub struct SkillAttachment {
     pub name: String,
 }
 
-/// A pending form question.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormInfo {
@@ -648,7 +597,6 @@ pub struct FormInfo {
     pub fields: Vec<FormField>,
 }
 
-/// One form field, discriminated by `type`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(
     tag = "type",
@@ -761,7 +709,6 @@ pub enum FormField {
 }
 
 impl FormField {
-    /// The field's answer key.
     pub fn key(&self) -> &str {
         match self {
             FormField::String { key, .. }
@@ -774,7 +721,6 @@ impl FormField {
     }
 }
 
-/// One selectable option.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormOption {
@@ -784,7 +730,6 @@ pub struct FormOption {
     pub description: Option<String>,
 }
 
-/// A numeric bound. The wire uses a JSON number or the string `Infinity`/`NaN`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum FormNumber {
@@ -792,7 +737,6 @@ pub enum FormNumber {
     Unbounded(String),
 }
 
-/// A form field answer.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum FormValue {
@@ -802,17 +746,14 @@ pub enum FormValue {
     Strings(Vec<String>),
 }
 
-/// Answers keyed by field key.
 pub type FormAnswer = BTreeMap<String, FormValue>;
 
-/// A slash command exposed by the server.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandInfo {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    /// The argument hint completion shows.
     #[serde(default)]
     pub args: Option<String>,
 }
@@ -837,7 +778,6 @@ pub struct ModelInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ModelVariant {
     pub id: String,
-    /// Effort used when none is sent.
     #[serde(default)]
     pub default: bool,
 }
@@ -860,7 +800,6 @@ pub struct AgentInfo {
     pub model: Option<ModelRef>,
 }
 
-/// What a task's child session has spent so far.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskUsage {
@@ -869,12 +808,10 @@ pub struct TaskUsage {
     pub tokens: TokenUsage,
     #[serde(default)]
     pub last_step_tokens: Option<TokenUsage>,
-    /// Child session event position of the latest finished assistant step.
     #[serde(default)]
     pub last_step_seq: Option<u64>,
 }
 
-/// A task spawned by a session.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskInfo {
@@ -895,16 +832,12 @@ pub struct TaskInfo {
     pub model: Option<String>,
     #[serde(default)]
     pub background: bool,
-    /// `agent`, `shell`, or `resumed`.
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(rename = "callID", default)]
     pub call_id: Option<String>,
-    /// Child session spend, joined at read time. Absent until the session
-    /// records usage.
     #[serde(default)]
     pub usage: Option<TaskUsage>,
-    /// Runtime attempt count.
     #[serde(default)]
     pub attempt: Option<u32>,
     #[serde(default)]
@@ -916,7 +849,6 @@ pub struct TaskInfo {
     pub time: TaskTime,
 }
 
-/// Task lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
@@ -931,7 +863,6 @@ pub enum TaskStatus {
     TimedOut,
 }
 
-/// Task timestamps.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTime {
@@ -945,8 +876,6 @@ pub struct TaskTime {
     pub completed: Option<f64>,
 }
 
-/// One environment variable or header of a configured MCP server. `reference`
-/// is its `${VAR}` or `${file:PATH}` value; a literal is never sent back.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpRef {
     pub name: String,
@@ -954,7 +883,6 @@ pub struct McpRef {
     pub reference: Option<String>,
 }
 
-/// `mcp.server.get`: one server's configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpConfig {
@@ -976,7 +904,6 @@ pub struct McpConfig {
     pub timeout_seconds: Option<u64>,
 }
 
-/// An MCP server to write. A map value of `None` keeps the stored value.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpDraft {
@@ -995,20 +922,17 @@ pub struct McpDraft {
     pub timeout_seconds: Option<u64>,
 }
 
-/// Where `mcp.server.set` wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpSaved {
     pub name: String,
     pub file: String,
 }
 
-/// Where to log in, from `mcp.server.login`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpLogin {
     pub url: String,
 }
 
-/// One server another harness configures, from `mcp.import.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpCandidate {
     pub id: String,
@@ -1020,7 +944,6 @@ pub struct McpCandidate {
     pub skip: bool,
 }
 
-/// The outcome of importing one candidate.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpImported {
     pub id: String,
@@ -1028,7 +951,6 @@ pub struct McpImported {
     pub error: Option<String>,
 }
 
-/// One `FileSystem.Entry` from `fs.find`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileEntry {
     pub path: String,
@@ -1043,7 +965,6 @@ pub enum FileEntryKind {
     Directory,
 }
 
-/// The version control state of a location.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct VcsInfo {
     #[serde(default)]
@@ -1052,7 +973,6 @@ pub struct VcsInfo {
     pub branch: VcsBranch,
 }
 
-/// The checked-out and default branches. A detached head has no `current`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct VcsBranch {
     #[serde(default)]
@@ -1061,14 +981,12 @@ pub struct VcsBranch {
     pub default: Option<String>,
 }
 
-/// A location-scoped list response: `{ location, data }`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct LocationList<T> {
     pub location: LocationRef,
     pub data: Vec<T>,
 }
 
-/// The durable admission returned by `POST /api/session/:id/prompt`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxUser {
@@ -1082,7 +1000,6 @@ pub struct InboxUser {
     pub delivery: InboxDelivery,
 }
 
-/// The admitted prompt payload.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxUserPayload {
@@ -1097,7 +1014,6 @@ pub struct InboxUserPayload {
     pub metadata: Option<Value>,
 }
 
-/// How the admission will be delivered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InboxDelivery {
@@ -1105,7 +1021,6 @@ pub enum InboxDelivery {
     Queue,
 }
 
-/// `POST /api/session/:id/interrupt`.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InterruptResponse {
@@ -1113,15 +1028,12 @@ pub struct InterruptResponse {
     pub interrupted: bool,
 }
 
-/// One event from `GET /api/event`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     pub id: String,
     #[serde(rename = "type")]
     pub event_type: String,
-    /// Absent on `kernel.ready`, which the kernel emits before any clock
-    /// fact exists. Every other event carries it.
     #[serde(default)]
     pub created: f64,
     #[serde(default)]
@@ -1135,14 +1047,12 @@ pub struct Event {
 }
 
 impl Event {
-    /// Decode the event payload into a typed event from the core crate.
     pub fn decode_data<T: serde::de::DeserializeOwned>(&self) -> crate::Result<T> {
         T::deserialize(&self.data)
             .map_err(|error| crate::Error::Malformed(format!("event {} payload: {error}", self.id)))
     }
 }
 
-/// The position of a durable event in its aggregate log.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DurableEvent {
@@ -1152,7 +1062,6 @@ pub struct DurableEvent {
     pub version: u32,
 }
 
-/// One `Skill.ListEntry` from `skill.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillInfo {
@@ -1160,20 +1069,15 @@ pub struct SkillInfo {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    /// `bundled`, `user`, `project` or `plugin`.
     #[serde(default)]
     pub scope: Option<String>,
     pub path: String,
-    /// The argument hint.
     #[serde(default)]
     pub args: Option<String>,
-    /// The plugin a skill belongs to.
     #[serde(default)]
     pub plugin: Option<String>,
-    /// Whether the model may load it.
     #[serde(default)]
     pub autoinvoke: bool,
-    /// False for a skill only the model may load: `/name` does not run it.
     #[serde(default = "yes")]
     pub user_invocable: bool,
 }
@@ -1182,7 +1086,6 @@ fn yes() -> bool {
     true
 }
 
-/// `Skill.Settings`: `[skills]` as the server runs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct SkillSettings {
     #[serde(default)]
@@ -1191,7 +1094,6 @@ pub struct SkillSettings {
     pub model: bool,
 }
 
-/// What `skill.settings.set` changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SkillSettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1200,7 +1102,6 @@ pub struct SkillSettingsPatch {
     pub model: Option<bool>,
 }
 
-/// One `Mcp.Server` from `mcp.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServer {
@@ -1208,28 +1109,23 @@ pub struct McpServer {
     pub status: McpStatus,
     #[serde(default)]
     pub scope: Option<String>,
-    /// Where it runs: `stdio <command>` or the URL's host.
     #[serde(default)]
     pub transport: Option<String>,
     #[serde(default)]
     pub tools: Option<u64>,
-    /// What its tools add to every request, in tokens.
     #[serde(default)]
     pub tokens: Option<u64>,
     #[serde(default)]
     pub tool_names: Vec<String>,
 }
 
-/// The connection state of one MCP server.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpStatus {
-    /// `connected`, `pending`, `disabled`, `failed` or `needs_auth`.
     pub status: String,
     #[serde(default)]
     pub error: Option<String>,
 }
 
-/// One `Integration.Info` from `integration.list`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct IntegrationInfo {
     pub id: String,
@@ -1240,34 +1136,26 @@ pub struct IntegrationInfo {
     pub connections: Vec<Value>,
 }
 
-/// One way to connect an integration. Only the kind, id and label are read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct IntegrationMethod {
-    /// `oauth`, `command`, `key` or `env`.
     #[serde(rename = "type")]
     pub kind: String,
-    /// The method ID an OAuth or command connect names; key and env have none.
     #[serde(default)]
     pub id: Option<String>,
     #[serde(default)]
     pub label: Option<String>,
 }
 
-/// A started OAuth connect: open `url`, and for `code` mode paste the code
-/// the provider shows into the complete step.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct OAuthAttempt {
     #[serde(rename = "attemptID")]
     pub attempt_id: String,
     pub url: String,
     pub instructions: String,
-    /// `auto` completes by itself; `code` waits for a pasted code.
     pub mode: String,
     pub time: AttemptTime,
 }
 
-/// When a connect attempt started and when the server stops accepting it, in
-/// epoch milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct AttemptTime {
     #[serde(default)]
@@ -1276,23 +1164,19 @@ pub struct AttemptTime {
     pub expires: f64,
 }
 
-/// A started command connect.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CommandAttempt {
     #[serde(rename = "attemptID")]
     pub attempt_id: String,
 }
 
-/// The state of an OAuth or command connect attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct AttemptStatus {
-    /// `pending`, `complete` or `failed`.
     pub status: String,
     #[serde(default)]
     pub message: Option<String>,
 }
 
-/// `FileDiff.Info`: one file a session changed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileDiff {
     pub file: String,
@@ -1300,11 +1184,9 @@ pub struct FileDiff {
     pub additions: u64,
     #[serde(default)]
     pub deletions: u64,
-    /// `added`, `deleted` or `modified`.
     pub status: String,
 }
 
-/// The answer of `session.retry`.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct RetryResponse {
     #[serde(default)]

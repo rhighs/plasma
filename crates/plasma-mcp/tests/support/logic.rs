@@ -1,6 +1,5 @@
 use serde_json::{Value, json};
 
-/// How the fake server behaves, set per test.
 #[derive(Clone, Default)]
 pub struct Scenario {
     pub version: Option<String>,

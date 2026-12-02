@@ -1,6 +1,3 @@
-//! Two providers that serve the same model id stay distinct: the provider a session
-//! was given is the one that gets its requests, across restarts and children.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

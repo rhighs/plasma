@@ -959,7 +959,6 @@ fn project_skills_and_plugin_components_load_without_trust_file() -> Test {
     assert!(idx.find("proj:sub").is_some());
     assert!(idx.find("cmd").is_some());
 
-    // Legacy ~/.plasma/trusted is ignored and does not invalidate the skill index.
     t.file("home/.plasma/trusted", &format!("{}\n", repo.display()))?;
     assert!(idx.fresh());
     Ok(())

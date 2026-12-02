@@ -58,8 +58,6 @@ fn server_row(s: &KernelMcpStatus) -> McpServer {
     }
 }
 
-/// Runs what the config layers hold now: a server that is new or changed
-/// starts, one that is gone stops, the rest are left alone.
 pub(super) async fn reload(app: &App, dir: &str) -> Result<(), ProtocolError> {
     let all = mcpcfg::find(Path::new(dir)).map_err(|e| bad_request(&e))?;
     app.k.mcp_apply(mcpcfg::resolve_each(&all)).await;

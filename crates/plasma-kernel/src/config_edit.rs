@@ -1,11 +1,6 @@
-//! Surgical in-place edits of scalar keys in `config.toml`, keeping comments
-//! and formatting intact and validating the resulting TOML before atomic save.
-
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// Escapes `val` as a TOML basic string (`"..."`), encoding backslashes,
-/// quotes, and control characters.
 pub fn escape_toml_string(val: &str) -> String {
     let mut out = String::with_capacity(val.len() + 2);
     out.push('"');
@@ -28,8 +23,6 @@ pub fn escape_toml_string(val: &str) -> String {
     out
 }
 
-/// Parses a `[table]` header line, ignoring trailing `#` comments and
-/// excluding `[[array]]` headers.
 pub fn header(line: &str) -> Option<&str> {
     let t = line.split('#').next().unwrap_or(line).trim();
     if t.starts_with("[[") {
@@ -38,9 +31,6 @@ pub fn header(line: &str) -> Option<&str> {
     Some(t.strip_prefix('[')?.strip_suffix(']')?.trim())
 }
 
-/// Returns `text` with `key = lit` (a TOML literal) replaced or inserted in
-/// `[table]` (or top-level when `table` is empty). Any existing line matching
-/// one of `aliases` in the same section is replaced in place with `key`.
 pub fn assign(text: &str, table: &str, key: &str, lit: &str, aliases: &[&str]) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let start = if table.is_empty() {
@@ -112,15 +102,10 @@ fn validate(file: &Path, text: &str, table: &str, key: &str, lit: &str) -> Resul
     Ok(())
 }
 
-/// Sets `key = lit` (a TOML literal) in `[table]` (or top-level when `table` is
-/// empty) of `file`, keeping every other byte as written, validating the result
-/// with `toml::from_str`, and saving atomically.
 pub fn persist(file: &Path, table: &str, key: &str, lit: &str) -> Result<(), String> {
     persist_with_aliases(file, table, key, lit, &[])
 }
 
-/// Like [`persist`], also replacing any existing key named in `aliases` within
-/// the same section.
 pub fn persist_with_aliases(
     file: &Path,
     table: &str,

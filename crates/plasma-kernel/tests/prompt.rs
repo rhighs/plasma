@@ -7,7 +7,6 @@ const BUDGET: usize = 1_300;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-// Set HOME only in the child. Parallel tests never read or change the user's rules.
 fn isolated_home(test: &str) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
     const FIXTURE: &str = "PLASMA_PROMPT_TEST_HOME";
     if let Some(home) = std::env::var_os(FIXTURE) {

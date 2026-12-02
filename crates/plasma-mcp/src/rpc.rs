@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// Why a request got no result.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fail {
     Rpc {
@@ -21,7 +20,6 @@ pub enum Fail {
     Cancelled,
     Closed(String),
     Proto(String),
-    /// A 401, with the `WWW-Authenticate` challenge it carried.
     Auth(String),
 }
 
@@ -53,9 +51,6 @@ pub(crate) const UNSUPPORTED_VERSION: i64 = -32022;
 const MODERN_CODES: [i64; 3] = [-32020, -32021, UNSUPPORTED_VERSION];
 
 impl Fail {
-    /// The code of a 2026-07-28 protocol error: header mismatch, a missing
-    /// client capability or an unsupported version. Only a modern server
-    /// returns one, so it also tells the two eras apart.
     pub(crate) fn modern_code(&self) -> Option<i64> {
         let code = match self {
             Self::Rpc { code, .. } => Some(*code),
@@ -65,7 +60,6 @@ impl Fail {
         code.filter(|c| MODERN_CODES.contains(c))
     }
 
-    /// The versions an `UnsupportedProtocolVersionError` lists.
     pub(crate) fn supported(&self) -> Vec<String> {
         let data = match self {
             Self::Rpc { data, .. } | Self::Status { data, .. } => data.as_ref(),
@@ -86,7 +80,6 @@ pub(crate) fn strings(v: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// What a JSON-RPC error object carries.
 pub(crate) fn error_of(msg: &Value) -> Option<(i64, String, Option<Value>)> {
     let e = msg.get("error")?;
     Some((
@@ -99,8 +92,6 @@ pub(crate) fn error_of(msg: &Value) -> Option<(i64, String, Option<Value>)> {
     ))
 }
 
-/// The three `_meta` fields every 2026-07-28 request carries. No sampling,
-/// elicitation or roots capability is ever declared.
 pub(crate) fn meta() -> Value {
     json!({
         "io.modelcontextprotocol/protocolVersion": crate::MODERN,
@@ -139,7 +130,6 @@ pub(crate) fn reply(id: &Value, method: &str) -> Value {
     }
 }
 
-/// The result or error of a response message.
 pub(crate) fn outcome(msg: &Value) -> Result<Value, Fail> {
     if let Some((code, message, data)) = error_of(msg) {
         return Err(Fail::Rpc {

@@ -62,7 +62,10 @@ pub fn lines(
             if let Some(detail) = &row.detail
                 && used + 3 <= usize::from(width)
             {
-                let text = format!("  {}", one_line(detail).replace('\t', " "));
+                let text = format!(
+                    "  {}",
+                    theme.chrome_text(&one_line(detail).replace('\t', " "))
+                );
                 used += crate::layout::measure(&text);
                 spans.push(Span::styled(text, theme.style(TextRole::Faint)));
             }

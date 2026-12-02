@@ -21,8 +21,6 @@ const VERSION: &str = "mcp-protocol-version";
 const BODY_MAX: usize = 32 * 1024 * 1024;
 const ERROR_BODY_MAX: usize = 64 * 1024;
 
-/// Streamable HTTP: every message is a POST; the response is one JSON body or
-/// an SSE stream that ends with the response to the request.
 pub(crate) struct Link {
     http: Client,
     url: String,
@@ -68,6 +66,10 @@ impl Link {
 
     pub(crate) fn set_version(&self, v: &str) {
         *self.version.lock().unwrap_or_else(PoisonError::into_inner) = Some(v.to_owned());
+    }
+
+    pub(crate) fn clear_session(&self) {
+        *self.session.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn decorate(&self, mut rb: RequestBuilder) -> RequestBuilder {
@@ -123,7 +125,12 @@ impl Link {
         }
     }
 
-    async fn post(&self, body: &Value, extra: &[(String, String)]) -> Result<Response, Fail> {
+    async fn post(
+        &self,
+        body: &Value,
+        extra: &[(String, String)],
+        fatal: bool,
+    ) -> Result<Response, Fail> {
         let mut refreshed = false;
         loop {
             if let Some(a) = &self.auth
@@ -147,22 +154,25 @@ impl Link {
             }
             let res = self.decorate(rb).send().await.map_err(|e| {
                 let msg = e.to_string();
-                self.die(msg.clone());
-                Fail::Closed(msg)
+                if fatal {
+                    self.die(msg.clone());
+                    Fail::Closed(msg)
+                } else {
+                    Fail::Proto(msg)
+                }
             })?;
-            if let Some(s) = res.headers().get(SESSION).and_then(|v| v.to_str().ok()) {
-                *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(s.to_owned());
-            }
             let status = res.status();
             if status == StatusCode::UNAUTHORIZED
                 && let Some(a) = &self.auth
             {
                 let challenge = res
                     .headers()
-                    .get(WWW_AUTHENTICATE)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("")
-                    .to_owned();
+                    .get_all(WWW_AUTHENTICATE)
+                    .iter()
+                    .filter_map(|v| v.to_str().ok())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 if let Some(t) = sent.filter(|_| !refreshed) {
                     refreshed = true;
                     match a.refresh(&t).await {
@@ -202,18 +212,50 @@ impl Link {
                     data: err.and_then(|e| e.2),
                 });
             }
+            if let Some(s) = res.headers().get(SESSION).and_then(|v| v.to_str().ok()) {
+                *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(s.to_owned());
+            }
             return Ok(res);
         }
     }
 
-    /// `modern` is the 2026-07-28 revision, where closing the response stream
-    /// is itself the cancellation and no `notifications/cancelled` is sent.
     pub(crate) async fn call(
         &self,
         method: &str,
         params: Value,
         extra: &[(String, String)],
         modern: bool,
+        cancel: &CancellationToken,
+        limit: Duration,
+    ) -> Result<Value, Fail> {
+        self.call_inner(method, params, extra, modern, true, cancel, limit)
+            .await
+    }
+
+    pub(crate) async fn listen_call(
+        &self,
+        method: &str,
+        params: Value,
+        extra: &[(String, String)],
+        modern: bool,
+        cancel: &CancellationToken,
+        limit: Duration,
+    ) -> Result<Value, Fail> {
+        self.call_inner(method, params, extra, modern, false, cancel, limit)
+            .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal HTTP call helper shared by normal and reconnectable subscription calls"
+    )]
+    async fn call_inner(
+        &self,
+        method: &str,
+        params: Value,
+        extra: &[(String, String)],
+        modern: bool,
+        fatal: bool,
         cancel: &CancellationToken,
         limit: Duration,
     ) -> Result<Value, Fail> {
@@ -226,8 +268,8 @@ impl Link {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let body = rpc::request(id, method, &params);
         let run = async {
-            let res = self.post(&body, extra).await?;
-            self.response(res, id).await
+            let res = self.post(&body, extra, fatal).await?;
+            self.response(res, id, fatal).await
         };
         let stop = |why: &str, fail: Fail| {
             if !modern {
@@ -246,7 +288,7 @@ impl Link {
         }
     }
 
-    async fn response(&self, res: Response, id: u64) -> Result<Value, Fail> {
+    async fn response(&self, res: Response, id: u64, fatal: bool) -> Result<Value, Fail> {
         let ctype = res
             .headers()
             .get(CONTENT_TYPE)
@@ -259,8 +301,12 @@ impl Link {
             while let Some(chunk) = body.next().await {
                 let chunk = chunk.map_err(|e| {
                     let msg = e.to_string();
-                    self.die(msg.clone());
-                    Fail::Closed(msg)
+                    if fatal {
+                        self.die(msg.clone());
+                        Fail::Closed(msg)
+                    } else {
+                        Fail::Proto(msg)
+                    }
                 })?;
                 for data in sse.push(&chunk)? {
                     let Ok(msg) = serde_json::from_str::<Value>(&data) else {
@@ -288,16 +334,23 @@ impl Link {
                 }
             }
             let msg = "the stream ended before the response".to_owned();
-            self.die(msg.clone());
-            return Err(Fail::Closed(msg));
+            if fatal {
+                self.die(msg.clone());
+                return Err(Fail::Closed(msg));
+            }
+            return Err(Fail::Proto(msg));
         }
         let mut body = res.bytes_stream();
         let mut buf = Vec::new();
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|e| {
                 let msg = e.to_string();
-                self.die(msg.clone());
-                Fail::Closed(msg)
+                if fatal {
+                    self.die(msg.clone());
+                    Fail::Closed(msg)
+                } else {
+                    Fail::Proto(msg)
+                }
             })?;
             if buf.len().saturating_add(chunk.len()) > BODY_MAX {
                 return Err(Fail::Proto("the response body is too large".into()));
@@ -306,7 +359,14 @@ impl Link {
         }
         let msg: Value = serde_json::from_slice(&buf)
             .map_err(|e| Fail::Proto(format!("the response is not JSON: {e}")))?;
-        rpc::outcome(&msg)
+        match rpc::kind(&msg) {
+            Kind::Response(rid) if rid == id => rpc::outcome(&msg),
+            Kind::Response(rid) => Err(Fail::Proto(format!(
+                "unexpected JSON-RPC response id {rid} (expected {id})"
+            ))),
+            Kind::Other if rpc::error_of(&msg).is_some() => rpc::outcome(&msg),
+            _ => Err(Fail::Proto("expected a JSON-RPC response".into())),
+        }
     }
 
     fn incoming(&self, msg: &Value) {
@@ -348,8 +408,6 @@ impl Link {
         let _ = rb.send().await;
     }
 
-    /// The optional server-to-client stream, which carries `list_changed`.
-    /// A server that has none answers 405.
     pub(crate) fn listen(self: &Arc<Self>) {
         let link = Arc::downgrade(self);
         let rb = self.decorate(self.http.get(&self.url).header(ACCEPT, "text/event-stream"));
@@ -437,6 +495,17 @@ impl Link {
         }
     }
 
+    pub(crate) fn stop_reader_sync(&self) {
+        if let Some(task) = self
+            .reader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            task.abort();
+        }
+    }
+
     pub(crate) async fn stop_reader(&self) {
         let reader = self
             .reader
@@ -479,9 +548,6 @@ impl Drop for Link {
     }
 }
 
-/// A value as an `Mcp-Name` or `Mcp-Param-*` header: plain when it is visible
-/// ASCII with no edge whitespace and is not itself shaped like the sentinel,
-/// else `=?base64?<UTF-8 in base64>?=`.
 pub(crate) fn header_value(v: &str) -> String {
     let plain = v
         .bytes()
@@ -511,7 +577,6 @@ async fn read_capped_text(res: Response, max: usize) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-/// Server-sent events: yields each event's `data` once its blank line arrives.
 pub(crate) struct Sse {
     buf: Vec<u8>,
     data: Vec<String>,
@@ -643,20 +708,16 @@ mod tests {
 
     #[test]
     fn sse_caps_line_buffer_and_accumulated_event_data() -> Result<(), Fail> {
-        // Incomplete line without newline is capped.
         let mut sse = Sse::with_max(16);
         assert!(sse.push(b"0123456789").is_ok());
         assert!(matches!(sse.push(b"abcdefg"), Err(Fail::Proto(_))));
 
-        // Single line terminated by newline exceeding cap is rejected.
         let mut sse = Sse::with_max(16);
         assert!(matches!(
             sse.push(b"data: 0123456789abcdef\n"),
             Err(Fail::Proto(_))
         ));
 
-        // Multiple data: lines in one event exceeding cap are rejected, while
-        // separate events under cap reset cleanly on blank lines.
         let mut sse = Sse::with_max(16);
         assert_eq!(sse.push(b"data: 12345678\n\n")?, vec!["12345678"]);
         assert_eq!(sse.push(b"data: 12345678\n\n")?, vec!["12345678"]);
@@ -678,7 +739,6 @@ mod tests {
             if let Ok((mut sock, _)) = ln.accept().await {
                 let mut req = [0u8; 4096];
                 let _ = sock.read(&mut req).await;
-                // Advertise a huge error body and stream chunks until the client stops reading.
                 let head = format!(
                     "HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                     ERROR_BODY_MAX * 8

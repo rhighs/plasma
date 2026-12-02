@@ -1,5 +1,3 @@
-//! Event stream reduction and wire payload decoding.
-
 use super::composer::apply_receipt;
 use super::connected;
 use super::session::{
@@ -403,10 +401,11 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
                 if let Some(status) = data.status.retry_status(now) {
                     state.set_retry_status(&data.session_id, status);
                     state.sessions.set_retrying(&data.session_id, true);
-                    if state.active_session() == Some(data.session_id.as_str())
-                        && let Some((notice, clock)) = data.status.retry(now)
-                    {
-                        state.retry_notice = Some((data.status.message_id.clone(), notice, clock));
+                    if let Some((notice, clock)) = data.status.retry(now) {
+                        state.set_retry_notice(
+                            &data.session_id,
+                            (data.status.message_id.clone(), notice, clock),
+                        );
                     }
                 } else {
                     clear_retry_notice(state, &data.session_id, data.status.message_id.as_deref());
@@ -694,9 +693,6 @@ fn clear_retry_notice(state: &mut AppState, session_id: &str, message_id: Option
     }
 }
 
-/// Only a session in the transcript scope keeps a transcript: the stream
-/// carries every session on the server, and a session opened later reads its
-/// page.
 fn step_started(state: &mut AppState, event: &Event, data: &StepStarted) -> Vec<Effect> {
     state.record_progress(&data.session_id, event.created);
     if !in_transcript_scope(state, &data.session_id) {
@@ -732,9 +728,6 @@ fn in_transcript_scope(state: &AppState, session_id: &str) -> bool {
             .any(|scoped| scoped == session_id)
 }
 
-/// Show a user or synthetic message admitted by another client, or by a resume,
-/// when it is delivered, so it sits before the reply it
-/// causes. This client's own prompts already have a row.
 fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<Effect> {
     if state
         .queued
@@ -761,8 +754,6 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
         return Vec::new();
     }
     let Some(item) = queued else {
-        // The enqueue happened before this client connected; read the page so
-        // the message is placed by the server.
         if state.active_session() == Some(session_id.as_str()) {
             return vec![fetch_newest(state, session_id.clone(), MESSAGE_WINDOW)];
         }
@@ -793,8 +784,6 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
     Vec::new()
 }
 
-/// A known event whose payload does not decode is dropped, not applied, and
-/// counts as a lost event so retained history gets resynced.
 fn decode<T: DeserializeOwned>(state: &mut AppState, event: &Event) -> Option<T> {
     let data = event.decode_data::<T>().ok();
     if data.is_none() {

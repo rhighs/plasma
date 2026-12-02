@@ -49,7 +49,6 @@ async fn record(
                 assert!(body.is_empty());
                 assert_eq!(accept.as_deref(), Some("text/event-stream"));
                 assert_eq!(request_session.as_deref(), session);
-                // The test controls whether the open socket sends response headers.
                 stalled.send(socket)?;
                 continue;
             }
@@ -60,7 +59,6 @@ async fn record(
             "POST" => {
                 let request: Value = serde_json::from_slice(&body)?;
                 let result = match request["method"].as_str() {
-                    // A non-modern result selects the legacy initialize handshake.
                     Some("server/discover") => json!({}),
                     Some("initialize") => {
                         if session.is_some() {
@@ -150,7 +148,6 @@ async fn disconnect_with_stalled_http_reader(send_headers: bool) -> Result {
             };
 
             if let Some(body_pending) = body_pending {
-                // Advertise a body without sending its byte.
                 timeout(
                     deadline,
                     peer.write_all(
@@ -168,7 +165,6 @@ async fn disconnect_with_stalled_http_reader(send_headers: bool) -> Result {
                 "GET reader finished before disconnect"
             );
             let disconnected = timeout(deadline, servers.disconnect("web")).await?;
-            // No yield, socket operation, or peer teardown before this observation.
             assert!(
                 reader.is_finished(),
                 "disconnect returned before GET reader completion: {session:?}, attempt {attempt}"

@@ -259,7 +259,6 @@ async fn cancelling_a_subagent_cancels_its_background_shell_and_reaps_the_proces
                 }),
             )])
         } else {
-            // Keep the subagent turn alive after spawning its background shell.
             Reply::Hang
         }
     });
@@ -416,7 +415,6 @@ async fn a_subagent_hitting_a_hanging_provider_fails_releases_its_slot_and_notif
             } else {
                 let attempt = attempts_counter.fetch_add(1, Ordering::SeqCst);
                 if attempt == 0 {
-                    // First attempt fails with a fast 503 to verify activity clears on retry.
                     Reply::Status {
                         status: 503,
                         retry_after: 0,
@@ -497,7 +495,6 @@ async fn a_subagent_hitting_a_hanging_provider_fails_releases_its_slot_and_notif
         hung.error
     );
     let total_attempts = hung_attempts.load(Ordering::SeqCst);
-    // 1 initial 503 + 1 timeout attempt (or up to 2 timeout retries if provider marks Timeout retryable).
     assert!(
         (2..=3).contains(&total_attempts),
         "expected bounded attempts (2..=3), got {total_attempts}"

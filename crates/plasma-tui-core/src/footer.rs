@@ -1,17 +1,12 @@
-//! The facts the always-visible footer shows for the active session.
-
 use crate::app::AppState;
 use crate::goal::{self, GoalFooter};
 use crate::session::model_slug;
 use crate::transcript::MessageKind;
 use plasma_protocol::{ModelInfo, TokenUsage};
 
-/// Context fill above this percentage is a warning.
 pub const CONTEXT_WARNING: f64 = 70.0;
-/// Context fill above this percentage is critical.
 pub const CONTEXT_CRITICAL: f64 = 90.0;
 
-/// How full the context window is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageLevel {
     Normal,
@@ -19,8 +14,6 @@ pub enum UsageLevel {
     Critical,
 }
 
-/// Host CPU and RAM utilization plus workspace filesystem capacity, sampled
-/// asynchronously by the TUI without blocking frames.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SystemStats {
     pub cpu_percent: Option<u8>,
@@ -29,17 +22,14 @@ pub struct SystemStats {
     pub disk_total: Option<u64>,
 }
 
-/// The tokens the newest step left in context, against the model's window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextUsage {
     pub used: u64,
     pub window: Option<u64>,
-    /// The space the compaction buffer keeps free; `None` when unknown.
     pub free: Option<u64>,
 }
 
 impl ContextUsage {
-    /// The fill percentage, when the window is known.
     pub fn percent(&self) -> Option<f64> {
         self.window
             .filter(|window| *window > 0)
@@ -55,23 +45,17 @@ impl ContextUsage {
     }
 }
 
-/// One footer's worth of session facts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Footer {
-    /// The active or next session's model, with its effort
-    /// as `#<level>` or `#default`; `None` when no model is chosen.
     pub model: Option<String>,
     pub no_model: bool,
     pub context: ContextUsage,
     pub input: u64,
     pub output: u64,
-    /// The session's spend, when the server reported a non-zero cost.
     pub cost: Option<f64>,
     pub directory: Option<String>,
     pub branch: Option<String>,
-    /// The session's goal; child sessions have none.
     pub goal: Option<GoalFooter>,
-    /// Live host CPU, RAM, and workspace disk space when sampled for this directory.
     pub system_stats: Option<SystemStats>,
 }
 
@@ -99,9 +83,6 @@ impl AppState {
         }
     }
 
-    /// The footer for the active session. Usage comes from the session
-    /// summary; the context fill comes from the newest step that reported
-    /// tokens, which the stream keeps current during a turn.
     pub fn footer(&self) -> Footer {
         let session_id = self.active_session();
         let summary = session_id.and_then(|session_id| self.sessions.get(session_id));
@@ -161,8 +142,6 @@ impl AppState {
 }
 
 impl AppState {
-    /// The tokens the server keeps free before a step compacts, for the
-    /// model `slug`; `None` before the server said.
     fn compaction_buffer(&self, slug: Option<&str>) -> Option<u64> {
         let c = self.location.config.compaction?;
         if let Some(at) = c.at {
@@ -176,19 +155,16 @@ impl AppState {
     }
 }
 
-/// The tokens one step leaves in the window: its prompt, cache and output.
 pub fn context_tokens(tokens: &TokenUsage) -> u64 {
     input_tokens(tokens).saturating_add(count(tokens.output))
 }
 
-/// Input sent on one step, including the cached part of the prompt.
 pub fn input_tokens(tokens: &TokenUsage) -> u64 {
     count(tokens.input)
         .saturating_add(count(tokens.cache.read))
         .saturating_add(count(tokens.cache.write))
 }
 
-/// The context window of a `provider/model#variant` slug.
 pub fn context_window(models: &[ModelInfo], slug: Option<&str>) -> Option<u64> {
     let (provider, model) = slug?.split_once('/')?;
     let model = model.split('#').next().unwrap_or(model);
@@ -198,7 +174,6 @@ pub fn context_window(models: &[ModelInfo], slug: Option<&str>) -> Option<u64> {
         .map(|candidate| candidate.limit.context)
 }
 
-/// A token count as an integer; negative and non-finite values count as zero.
 pub fn count(value: f64) -> u64 {
     if !value.is_finite() || value <= 0.0 {
         return 0;
@@ -206,7 +181,6 @@ pub fn count(value: f64) -> u64 {
     value as u64
 }
 
-/// A token count with lowercase unit suffixes: `950`, `1k`, `92.4k`, `1.2m`.
 pub fn token_count(value: u64) -> String {
     if value < 1_000 {
         return value.to_string();

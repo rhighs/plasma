@@ -1,5 +1,3 @@
-//! The command and skill lists, `/name args`, and `[skills]` settings.
-
 use std::path::Path;
 use std::sync::Arc;
 

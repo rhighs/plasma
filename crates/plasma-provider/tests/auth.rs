@@ -437,7 +437,6 @@ async fn anthropic_oauth_login_refresh_and_bearer_headers_work() -> Test {
         "must identify honestly as plasma"
     );
 
-    // Switching to an API key removes anthropic.toml and uses x-api-key.
     save_key(&dir, "anthropic", "sk-ant-api03-plain")?;
     assert!(anthropic_credential(&dir).is_err());
     let (url, server) = serve(
@@ -513,7 +512,6 @@ async fn cross_process_refresh_race_adopts_peer_rotated_credentials() -> Test {
     let expired = "access = \"old-access\"\nrefresh = \"rt-old\"\nexpires = 1\n";
     let fresh = "access = \"peer-access\"\nrefresh = \"rt-peer\"\nexpires = 9999999999999\n";
 
-    // ChatGPT: server simulates another process rotating the credential before returning 400.
     let chatgpt_file = dir.join("chatgpt.toml");
     std::fs::write(&chatgpt_file, expired)?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -541,7 +539,6 @@ async fn cross_process_refresh_race_adopts_peer_rotated_credentials() -> Test {
     srv.await??;
     assert_eq!(got, Key::new("peer-access"));
 
-    // Anthropic: same peer-rotation adoption.
     let ant_file = dir.join("anthropic.toml");
     std::fs::write(&ant_file, expired)?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -568,7 +565,6 @@ async fn cross_process_refresh_race_adopts_peer_rotated_credentials() -> Test {
     let got = anthropic_access(&http, &o, &dir).await?;
     srv.await??;
     assert_eq!(anthropic_credential(&dir)?.expires(), 9_999_999_999_999);
-    // Verify the adopted Anthropic OAuth key carries `Bearer peer-access`.
     let sse = std::fs::read(format!(
         "{}/tests/fixtures/anthropic.sse",
         env!("CARGO_MANIFEST_DIR")
@@ -612,7 +608,6 @@ async fn cross_process_refresh_race_adopts_peer_rotated_credentials() -> Test {
     let raw = stream_srv.await??;
     assert_eq!(header(&raw, "authorization"), Some("Bearer peer-access"));
 
-    // Without a peer rotation on disk, the refresh error is still returned.
     std::fs::write(&chatgpt_file, expired)?;
     let (err_url, err_srv) = serve(
         "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: 25\r\nconnection: close\r\n\r\n",

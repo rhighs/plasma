@@ -1,9 +1,3 @@
-//! The home: what Plasma is doing and what it did lately, drawn in place of
-//! an empty transcript while no session is open.
-//!
-//! The panels are derived from state the client already holds. A new read
-//! happens once, when the home opens; events keep it current afterwards.
-
 use crate::app::AppState;
 use crate::msg::Effect;
 use crate::overlay::{RowState, format_age};
@@ -27,13 +21,11 @@ pub enum Kind {
     Task,
 }
 
-/// What Enter opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Session(String),
 }
 
-/// One row, `{name} · {state} · {when}`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub kind: Kind,
@@ -41,13 +33,10 @@ pub struct Item {
     pub name: String,
     pub state: RowState,
     pub label: String,
-    /// A state that wants a warning hue, such as a provider retry.
     pub warn: bool,
-    /// The facts after the state, joined by the theme separator.
     pub when: Vec<String>,
 }
 
-/// The rows of one panel and how many exist beyond the ones kept.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Panel {
     pub rows: Vec<Item>,
@@ -60,7 +49,6 @@ pub struct Home {
     pub recent: Panel,
 }
 
-/// The row Enter would open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selected {
     pub panel: PanelId,
@@ -68,7 +56,6 @@ pub struct Selected {
 }
 
 impl Home {
-    /// The rows a selection can land on, in reading order.
     pub fn selectable(&self) -> Vec<(PanelId, &Item)> {
         [(PanelId::Now, &self.now), (PanelId::Recent, &self.recent)]
             .into_iter()
@@ -85,19 +72,16 @@ impl Home {
 }
 
 impl AppState {
-    /// The home shows while no session is open and `/home` asked for it.
     pub fn home_visible(&self) -> bool {
         self.active_session.is_none() && self.home_on
     }
 
-    /// The selection, which only exists while the draft is empty.
     pub fn home_selected(&self) -> Option<&Selected> {
         self.home_sel
             .as_ref()
             .filter(|_| self.home_visible() && self.composer.draft().is_empty())
     }
 
-    /// Whether the arrows and tab move the home's selection.
     pub fn home_navigates(&self) -> bool {
         self.home_visible()
             && self.composer.draft().is_empty()
@@ -105,7 +89,6 @@ impl AppState {
             && !home(self).selectable().is_empty()
     }
 
-    /// Whether something on the home moves with the clock.
     pub fn home_live(&self) -> bool {
         self.home_visible() && !home(self).now.rows.is_empty()
     }
@@ -278,7 +261,6 @@ fn title(text: Option<&str>) -> String {
         .to_string()
 }
 
-/// Read active sessions when the home opens. Events keep them current.
 pub fn effects(state: &mut AppState) -> Vec<Effect> {
     if !state.connection.is_connected() {
         return Vec::new();
@@ -286,7 +268,6 @@ pub fn effects(state: &mut AppState) -> Vec<Effect> {
     vec![fetch_active(state)]
 }
 
-/// `/home`: leave the session and show the home.
 pub(crate) fn show(state: &mut AppState) -> Vec<Effect> {
     let prior = state.active_session.clone();
     crate::slash::leave_session(state);
@@ -300,8 +281,6 @@ pub(crate) fn show(state: &mut AppState) -> Vec<Effect> {
     effects(state)
 }
 
-/// Move the selection one row, wrapping; the first move lands on the first
-/// or last row.
 pub(crate) fn step(state: &mut AppState, delta: isize) {
     if !state.home_navigates() {
         return;
@@ -330,7 +309,6 @@ pub(crate) fn step(state: &mut AppState, delta: isize) {
     });
 }
 
-/// Enter on the selected row, through the action that already opens it.
 pub(crate) fn open(state: &mut AppState) -> Vec<Effect> {
     let Some(Target::Session(id)) = state.home_selected().map(|sel| sel.target.clone()) else {
         return Vec::new();
@@ -346,7 +324,6 @@ pub(crate) fn open(state: &mut AppState) -> Vec<Effect> {
     select_session(state, &id)
 }
 
-/// A compact elapsed time: `51s`, `3m43s`, `2h05m`, `1d03h`.
 fn elapsed_text(milliseconds: f64) -> String {
     let seconds = (milliseconds.max(0.0) / 1000.0).floor() as u64;
     if seconds < 60 {

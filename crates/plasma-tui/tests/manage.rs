@@ -1,5 +1,3 @@
-//! The `/mcp` add form and import list.
-
 use plasma_tui::overlays::view_in;
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui_core::{AppState, Msg, Overlay, update};

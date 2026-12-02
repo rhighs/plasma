@@ -1,5 +1,3 @@
-//! Typed event subscriptions to the local kernel adapter.
-
 use std::future::Future;
 use std::pin::Pin;
 
@@ -29,25 +27,21 @@ impl EventClient {
         }
     }
 
-    /// Subscribe from the current store head. The first event is `kernel.ready`.
     pub async fn subscribe(&mut self) -> Result<()> {
         self.open_at(None).await
     }
 
-    /// Replay durable events after `cursor` before following live events.
     pub async fn subscribe_after(&mut self, cursor: i64) -> Result<()> {
         self.open_at(Some(cursor)).await
     }
 
-    /// The latest durable stream position delivered to this subscriber.
     pub fn cursor(&self) -> Option<i64> {
         self.cursor
     }
 
     async fn open_at(&mut self, after: Option<i64>) -> Result<()> {
-        self.subscription = None;
-        self.cursor = None;
-        self.subscription = Some((self.open)(after).await?);
+        let subscription = (self.open)(after).await?;
+        self.subscription = Some(subscription);
         self.cursor = after;
         Ok(())
     }

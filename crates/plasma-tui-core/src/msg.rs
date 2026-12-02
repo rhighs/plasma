@@ -1,9 +1,3 @@
-//! Messages into the reducer and effects out of it.
-//!
-//! `Msg` is the only input to [`crate::update`]; `Effect` names work the I/O
-//! edge must perform. Effects are values: tests compare them and the runtime
-//! executes them in order.
-
 use crate::app::{CatalogPart, ConnectionStatus};
 use crate::composer::AttachedFile;
 use crate::config::ScreenMode;
@@ -16,48 +10,35 @@ use plasma_protocol::{
 };
 use serde_json::Value;
 
-/// One input to the reducer.
 #[derive(Debug, Clone)]
 pub enum Msg {
     Event(Box<Event>),
-    /// A change in the event stream's state, including the first connection.
     Connection {
         status: ConnectionStatus,
     },
-    /// A client tick carrying epoch milliseconds. Ignored while disconnected.
     Tick {
         now: f64,
     },
-    /// The operator is quitting; freeze timers without reporting a lost stream.
     Shutdown,
 
-    /// Submit the current draft.
     SubmitPrompt,
-    /// Move the home's selection; the first move lands on an end.
     HomeMove {
         delta: isize,
     },
-    /// Open the selected home row.
     HomeOpen,
-    /// Drop the home's selection.
     HomeClear,
-    /// The server admitted one optimistic prompt.
     PromptAdmitted {
         client_id: String,
         item: Box<InboxUser>,
     },
-    /// `session.create` succeeded for a first prompt; admit it into the new
-    /// session.
     SessionCreated {
         info: Box<SessionInfo>,
         text: String,
     },
-    /// Creating a session for a first prompt failed. The draft is restored.
     SessionCreateFailed {
         text: String,
         message: String,
     },
-    /// The server rejected one optimistic prompt.
     PromptRejected {
         client_id: String,
         reason: String,
@@ -66,28 +47,21 @@ pub enum Msg {
         client_id: String,
     },
     InputReceiptLoaded(plasma_protocol::InputReceipt),
-    /// Resubmit the text on one rejection line.
     RetryPrompt {
         rejection_id: String,
     },
 
-    /// A `session.get` response.
     SessionLoaded(Box<SessionInfo>),
-    /// A message page response that replaces the retained range.
-    /// `generation` echoes the request; an older response than the newest
-    /// request for the session is dropped.
     MessagesLoaded {
         session_id: String,
         messages: Vec<SessionMessage>,
         cursor: Option<String>,
         generation: u64,
     },
-    /// The sessions the server is executing right now (`session.active`).
     ActiveLoaded {
         sessions: Vec<String>,
         generation: u64,
     },
-    /// An older message page, prepended to the retained range.
     OlderMessagesLoaded {
         session_id: String,
         messages: Vec<SessionMessage>,
@@ -97,63 +71,47 @@ pub enum Msg {
         session_id: String,
         message: String,
     },
-    /// Request the next 20-message page before the retained range.
     LoadOlder,
-    /// Hold the retained range while it is being read.
     HoldTranscript {
         session_id: String,
     },
-    /// A form list response.
     FormsLoaded {
         generation: u64,
         session_id: String,
         forms: Vec<FormInfo>,
     },
     QuestionsLoaded(Vec<FormInfo>),
-    /// A form read failed without a snapshot.
     QueueReadFailed {
         generation: u64,
         session_id: String,
     },
-    /// A task list response.
     TasksLoaded {
         session_id: String,
         tasks: Vec<TaskInfo>,
     },
-    /// Ask whether to stop these subagents, named by `label`.
     AskStop {
         tasks: Vec<String>,
         label: String,
     },
-    /// The answer to the stop question; only `y` is a yes.
     AnswerStop {
         yes: bool,
     },
-    /// A `location.get` response.
     LocationLoaded(Box<LocationInfo>),
-    /// A `config.get` response.
     ConfigLoaded(Vec<ConfigEntry>),
-    /// A `session.list` response.
     SessionsLoaded(Vec<SessionInfo>),
-    /// A `model.list` response.
     ModelsLoaded(Vec<ModelInfo>),
-    /// An `agent.list` response.
     AgentsLoaded(Vec<AgentInfo>),
-    /// A `command.list` response.
     CommandsLoaded(Vec<CommandInfo>),
-    /// An `fs.find` answer for the `@` popup.
     FilesFound {
         query: String,
         directory: String,
         entries: Vec<FileEntry>,
     },
-    /// A catalogue read failed.
     CatalogFailed {
         part: CatalogPart,
         error: String,
     },
 
-    /// Validate and answer the first pending form of this session.
     ReplyForm {
         form_id: String,
     },
@@ -166,18 +124,13 @@ pub enum Msg {
     DismissQuestion {
         form_id: String,
     },
-    /// Interrupt the active session's turn.
     Interrupt,
-    /// An effect completed without changing state.
     ActionCompleted,
-    /// An effect failed; the reason is appended beside the transcript, of
-    /// `session_id` when the effect belonged to one other than the active.
     ActionFailed {
         session_id: Option<String>,
         message: String,
     },
 
-    /// Switch the transcript to another session.
     SelectSession {
         session_id: String,
     },
@@ -186,97 +139,70 @@ pub enum Msg {
         overlay: Overlay,
     },
     PopOverlay,
-    /// Replace the top overlay's filter text.
     OverlayFilter {
         filter: String,
     },
-    /// Move the top overlay's selection.
     OverlayMove {
         delta: isize,
     },
-    /// Activate the selected row of the top overlay.
     OverlayAccept,
-    /// `←` `→` in the top overlay: the selected `/settings` value.
     OverlaySideways {
         delta: isize,
     },
-    /// Switch the session switcher between every directory and this one.
     SessionsScope,
     ModelSelectionLoaded(plasma_protocol::ModelSelection),
     ModelSelectionSaved {
         session_id: Option<String>,
         result: Result<plasma_protocol::ModelSelection, String>,
     },
-    /// Scroll the fullscreen transcript; negative moves toward older rows.
     ScrollTranscript {
         delta: isize,
     },
-    /// Jump back to the newest transcript row and follow it.
     FollowTranscript,
-    /// A `vcs.get` response; `None` when the location has no branch.
     VcsLoaded {
         branch: Option<String>,
     },
-    /// The settings stored in `state.toml`.
     SettingsLoaded(Settings),
-    /// A `skill.list` response.
     SkillsLoaded(Vec<SkillInfo>),
-    /// An `mcp.list` response.
     McpLoaded(Vec<McpServer>),
-    /// The `[skills]` settings the server runs with; `saved` after a change.
     SkillSettingsLoaded {
         settings: plasma_protocol::SkillSettings,
         saved: bool,
     },
-    /// `[compaction] at` as the kernel now runs it.
     CompactionAtSaved(u8),
-    /// An `integration.list` response.
     IntegrationsLoaded(Vec<IntegrationInfo>),
-    /// `session.update` succeeded; reread the session.
     SessionPatched {
         session_id: String,
     },
-    /// An MCP server connected or disconnected; reread the list.
     McpChanged,
-    /// An `mcp.server.get` answer: open the edit form.
     McpConfigLoaded(plasma_protocol::McpConfig),
-    /// An `mcp.import.list` answer.
     McpCandidates(Vec<plasma_protocol::McpCandidate>),
-    /// An `mcp.import.run` answer, one result per server.
     McpImported(Vec<plasma_protocol::McpImported>),
-    /// `mcp.server.set` wrote the server and started it.
     McpSaved {
         name: String,
         edit: bool,
     },
-    /// An add, edit, remove or import the server refused, in one line.
     ManageFailed {
         message: String,
     },
-    /// A character typed into the focused field of the open form.
     FormInsert {
         value: char,
     },
     FormBackspace,
-    /// A key pressed on a list that has its own actions.
     OverlayKey {
         key: char,
     },
-    /// An integration accepted a key; reread integrations and models.
     IntegrationConnected {
         integration: String,
     },
-    /// An OAuth connect started: the operator opens its URL.
     OAuthStarted {
         integration: String,
         attempt: plasma_protocol::OAuthAttempt,
     },
-    /// A one-line outcome shown above the status line.
     Notice {
         text: String,
         error: bool,
     },
-    /// A formatted `/diff` report appended as a multi-line transcript notice.
     DiffLoaded {
         session_id: String,
         text: String,
@@ -285,7 +211,6 @@ pub enum Msg {
         session_id: String,
         result: Result<bool, String>,
     },
-    /// Host CPU, RAM, and workspace disk stats sampled asynchronously by the TUI.
     SystemStatsLoaded {
         directory: String,
         stats: crate::footer::SystemStats,
@@ -293,11 +218,8 @@ pub enum Msg {
     },
 }
 
-/// Work the reducer asks the I/O edge to perform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
-    /// Create a session for the first prompt in a fresh workspace, with the
-    /// model carried over from the session `/new` left.
     CreateSession {
         text: String,
         agent: Option<String>,
@@ -309,17 +231,12 @@ pub enum Effect {
     FetchSession {
         session_id: String,
     },
-    /// `generation` tags a newest-page read so a stale response is dropped;
-    /// it is `0` for an older page.
     FetchMessages {
         session_id: String,
         limit: u32,
         cursor: Option<String>,
         generation: u64,
     },
-    /// Read which sessions are executing, to learn the running state on
-    /// attach and after a reconnect. The generation orders the snapshot
-    /// against live execution events.
     FetchActive {
         generation: u64,
     },
@@ -331,17 +248,14 @@ pub enum Effect {
     FetchTasks {
         session_id: String,
     },
-    /// Cancel these tasks, each through `task.cancel`.
     CancelTasks {
         task_ids: Vec<String>,
     },
-    /// Restart one finished agent task through `task.restart`.
     RestartTask {
         task_id: String,
     },
     FetchLocation,
     FetchConfig,
-    /// Read the location's checked-out branch.
     FetchVcs,
     FetchModels,
     FetchAgents,
@@ -354,7 +268,6 @@ pub enum Effect {
         text: String,
         files: Vec<AttachedFile>,
     },
-    /// Find files for the `@` popup.
     FindFiles {
         query: String,
     },
@@ -382,19 +295,11 @@ pub enum Effect {
         session_id: String,
         form_id: String,
     },
-    /// Switch between the fullscreen and the inline screen. `None` toggles.
-    /// The runtime performs it; it never reaches the server.
     SetScreen {
         mode: Option<ScreenMode>,
     },
-    /// Leave the client. The runtime performs it.
     Quit,
-    /// Clear the terminal and its scrollback. The runtime performs it.
-    ClearScreen,
-    /// Store the settings in `state.toml` and apply the theme. The runtime
-    /// performs it.
     PersistSettings(Settings),
-    /// `session.update`; a field left `None` is not changed.
     UpdateSession {
         session_id: String,
         title: Option<String>,
@@ -403,7 +308,6 @@ pub enum Effect {
     Compact {
         session_id: String,
     },
-    /// Release a step waiting out retry backoff.
     RetryNow {
         session_id: String,
     },
@@ -440,45 +344,36 @@ pub enum Effect {
         integration: String,
         key: String,
     },
-    /// Install a custom OpenAI or Anthropic-compatible provider named `name`.
     ConnectCustom {
         name: String,
         base_url: String,
         key: Option<String>,
         wire: Option<String>,
     },
-    /// Start an OAuth connect with one of the integration's methods.
     ConnectOAuth {
         integration: String,
         method: String,
     },
-    /// Wait for an OAuth attempt that completes by itself.
     AwaitOAuth {
         integration: String,
         attempt: String,
     },
-    /// Finish an OAuth attempt with the code the provider showed.
     CompleteOAuth {
         integration: String,
         attempt: String,
         code: String,
     },
-    /// Run a command connect and wait for it to finish.
     ConnectCommand {
         integration: String,
         method: String,
     },
-    /// Read the files the session changed, for `/diff`.
     FetchDiff {
         session_id: String,
     },
-    /// `session.move`: move the session to `directory`, which the server
-    /// resolves against the session's directory.
     MoveSession {
         session_id: String,
         directory: String,
     },
-    /// Switch to the location at `directory` before a session exists.
     ChangeLocation {
         directory: String,
     },

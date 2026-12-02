@@ -1,5 +1,3 @@
-//! The model picker rows.
-
 use crate::layout::clip_line;
 use crate::overlays::{marker, row_line};
 use crate::sanitise::one_line;
@@ -8,7 +6,6 @@ use plasma_tui_core::{Row, RowState};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// One row per model, with the context window as the trailing fact.
 pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
     rows.iter()
         .enumerate()
@@ -16,8 +13,6 @@ pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Lin
         .collect()
 }
 
-/// A pick-one list such as `/effort` or `/theme`: the current choice carries
-/// a check instead of a state word, with a fixed label column so details align.
 pub fn choice_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
     const LABEL_COL: usize = 16;
     let fixed = usize::from(width) >= LABEL_COL + 10;
@@ -48,7 +43,10 @@ pub fn choice_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> 
                 if let Some(detail) = &row.detail {
                     let pad = LABEL_COL.saturating_sub(used);
                     spans.push(Span::raw(" ".repeat(pad + 2)));
-                    spans.push(Span::styled(one_line(detail), theme.style(TextRole::Faint)));
+                    spans.push(Span::styled(
+                        theme.chrome_text(&one_line(detail)).into_owned(),
+                        theme.style(TextRole::Faint),
+                    ));
                 }
             } else {
                 spans.push(Span::styled(title, title_style));
@@ -57,7 +55,7 @@ pub fn choice_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> 
                 }
                 if let Some(detail) = &row.detail {
                     spans.push(Span::styled(
-                        format!("  {}", one_line(detail)),
+                        format!("  {}", theme.chrome_text(&one_line(detail))),
                         theme.style(TextRole::Faint),
                     ));
                 }

@@ -24,8 +24,6 @@ struct TaskTrack {
     attempt: u32,
 }
 
-/// Per-session incremental state used to maintain [`SessionRecovery`] flags in
-/// the store index without scanning unloaded session logs on reopen.
 #[derive(Debug, Default)]
 pub(crate) struct SessionTracker {
     queued_pending: HashSet<String>,
@@ -245,8 +243,6 @@ struct PartUpdated {
     data: Value,
 }
 
-/// Validate a projected event before writing its batch to disk, so a malformed
-/// event rejects the whole batch cleanly.
 pub(crate) fn validate(ev: &Event) -> Result<()> {
     match ev.kind.as_str() {
         kind::SESSION_CREATED => {
@@ -269,8 +265,6 @@ pub(crate) fn validate(ev: &Event) -> Result<()> {
     Ok(())
 }
 
-// Projections read only the event, never the clock, so a rebuild reproduces
-// the live state exactly. Kinds without a projection are log-only.
 pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
     let sid = &ev.aggregate_id;
     match ev.kind.as_str() {
@@ -363,10 +357,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     });
             }
         }
-        // A synthetic input is for the model, not a draft the user can resend,
-        // so it stays in history. Restart recovery once rejected inputs that
-        // its rerun then answered, with the reason `restart`; a rebuild must
-        // not hide those.
         crate::input::UPDATED
             if ev.data["state"] == "rejected" && ev.data["reason"]["type"] != "restart" =>
         {
@@ -405,8 +395,6 @@ pub(crate) fn apply(state: &mut State, ev: &Event) -> Result<()> {
                     data: d.data.clone(),
                 });
             }
-            // A read, write, edit or change reminder records what a file's
-            // mtime was when this session saw it; the newest part wins.
             if let (Some(path), Some(mtime)) = (
                 d.data["file"]["path"].as_str(),
                 d.data["file"]["mtime"].as_u64(),

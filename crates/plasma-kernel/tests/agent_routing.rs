@@ -98,7 +98,6 @@ async fn replay(
             let last = messages
                 .last()
                 .ok_or_else(|| std::io::Error::other("missing last message"))?;
-            // Match children by their prompts, never by socket arrival order.
             let content = last["content"]
                 .as_str()
                 .map(|s| s.split("\n<plasma-state ").next().unwrap_or(s));

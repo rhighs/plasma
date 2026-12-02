@@ -48,7 +48,9 @@ fn script_thought_and_tool(thought: &str, call_id: &str, name: &str, args: Value
     Script {
         chunks: vec![
             chunk(json!({"choices":[{"index":0,"delta":{"reasoning_content":thought}}]})),
-            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]})),
+            chunk(
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]}),
+            ),
             chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
             chunk(json!({"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":12}})),
             "data: [DONE]\n\n".into(),
@@ -60,7 +62,9 @@ fn script_thought_and_tool(thought: &str, call_id: &str, name: &str, args: Value
 fn script_tool(call_id: &str, name: &str, args: Value) -> Script {
     Script {
         chunks: vec![
-            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]})),
+            chunk(
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]}),
+            ),
             chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
             chunk(json!({"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":6}})),
             "data: [DONE]\n\n".into(),
@@ -122,7 +126,6 @@ async fn start_replay(scripts: Vec<Script>) -> std::io::Result<String> {
             }
             let _ = sock.flush().await;
             if script.hang {
-                // Keep socket open until peer drops (when cancelled).
                 let mut sink = [0u8; 64];
                 let _ = sock.read(&mut sink).await;
             }
@@ -295,8 +298,6 @@ impl AcpHarness {
         Ok(serde_json::from_str(&line)?)
     }
 
-    /// Sends a JSON-RPC request and collects any interleaved `session/update`
-    /// notifications until the matching response `id` arrives.
     async fn call(
         &mut self,
         id: i64,
@@ -326,7 +327,6 @@ impl AcpHarness {
         }
     }
 
-    /// Reads `session/update` notifications until `StateUpdate::Idle` arrives.
     async fn drain_until_idle(
         &mut self,
         session_id: &str,
@@ -343,7 +343,10 @@ impl AcpHarness {
             if notif.session_id.0.as_ref() != session_id {
                 continue;
             }
-            let is_idle = matches!(notif.update, SessionUpdate::StateUpdate(StateUpdate::Idle(_)));
+            let is_idle = matches!(
+                notif.update,
+                SessionUpdate::StateUpdate(StateUpdate::Idle(_))
+            );
             collected.push(notif.update);
             if is_idle {
                 return Ok(collected);
@@ -379,14 +382,12 @@ impl AcpHarness {
 async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
     let mut h = AcpHarness::start(Vec::new()).await?;
 
-    // ACP v2 forbids JSON-RPC batching.
     h.send_raw(&json!([{"jsonrpc": "2.0", "id": 1, "method": "initialize"}]))
         .await?;
     let batch_err = h.recv_raw().await?;
     assert_eq!(batch_err["id"], Value::Null);
     assert_eq!(batch_err["error"]["code"], -32600);
 
-    // ACP v1 client MUST receive -32022 with { requested: 1, supported: [2] }.
     let (v1_resp, _) = h
         .call(
             2,
@@ -401,7 +402,6 @@ async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
     assert_eq!(v1_resp["error"]["data"]["requested"], 1);
     assert_eq!(v1_resp["error"]["data"]["supported"], json!([2]));
 
-    // ACP v2 client negotiates v2 and discovers Plasma capabilities.
     let init = h.init_v2(3).await?;
     assert_eq!(init.protocol_version.as_u16(), 2);
     assert_eq!(init.info.name, "plasma");
@@ -415,8 +415,20 @@ async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
             .and_then(|p| p.embedded_context.as_ref())
             .is_some()
     );
-    assert!(sess_cap.mcp.as_ref().and_then(|m| m.stdio.as_ref()).is_some());
-    assert!(sess_cap.mcp.as_ref().and_then(|m| m.http.as_ref()).is_some());
+    assert!(
+        sess_cap
+            .mcp
+            .as_ref()
+            .and_then(|m| m.stdio.as_ref())
+            .is_some()
+    );
+    assert!(
+        sess_cap
+            .mcp
+            .as_ref()
+            .and_then(|m| m.http.as_ref())
+            .is_some()
+    );
 
     h.shutdown().await;
     Ok(())
@@ -448,18 +460,15 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
     );
     let final_script = script_text("All tasks completed.");
 
-    let mut h = AcpHarness::start(vec![write_script, shell_script, todo_script, final_script])
-        .await?;
+    let mut h =
+        AcpHarness::start(vec![write_script, shell_script, todo_script, final_script]).await?;
     h.init_v2(1).await?;
 
     let cwd = h.cwd();
-    let (new_resp, _) = h
-        .call(2, "session/new", json!({ "cwd": cwd }))
-        .await?;
+    let (new_resp, _) = h.call(2, "session/new", json!({ "cwd": cwd })).await?;
     let created: NewSessionResponse = serde_json::from_value(new_resp["result"].clone())?;
     let sid = created.session_id.0.to_string();
 
-    // Config options expose both model and thought_level.
     assert!(
         created
             .config_options
@@ -479,7 +488,6 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
             .any(|c| matches!(c, AvailableCommand::Command(cmd) if cmd.name == "compact"))
     );
 
-    // Send prompt with idempotencyKey; response acknowledges immediately.
     let (prompt_resp, mut updates) = h
         .call(
             3,
@@ -491,7 +499,10 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
             }),
         )
         .await?;
-    assert!(prompt_resp.get("error").is_none(), "prompt failed: {prompt_resp}");
+    assert!(
+        prompt_resp.get("error").is_none(),
+        "prompt failed: {prompt_resp}"
+    );
     let ack: PromptResponse = serde_json::from_value(prompt_resp["result"].clone())?;
     let msg_id = ack.message_id.0.to_string();
 
@@ -503,13 +514,11 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
         all_updates.extend(h.drain_until_idle(&sid).await?);
     }
 
-    // 1. User message echoed with the exact messageId returned by PromptResponse.
     assert!(all_updates.iter().any(|u| matches!(
         u,
         SessionUpdate::UserMessage(m) if m.message_id.0.as_ref() == msg_id
     )));
 
-    // 2. State transitioned through Running to Idle(EndTurn).
     assert!(
         all_updates
             .iter()
@@ -521,14 +530,12 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
             if idle.stop_reason == Some(StopReason::EndTurn)
     )));
 
-    // 3. Thought chunks streamed.
     assert!(all_updates.iter().any(|u| matches!(
         u,
         SessionUpdate::AgentThoughtChunk(c)
             if matches!(&c.content, ContentBlock::Text(t) if t.text.contains("hello.txt"))
     )));
 
-    // 4. Write tool emitted ToolCallUpdate with ACP v2 GitPatch Diff and absolute path.
     let abs_hello = cwd.join("hello.txt");
     let found_diff = all_updates.iter().any(|u| {
         let SessionUpdate::ToolCallUpdate(tc) = u else {
@@ -557,9 +564,11 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
             })
         })
     });
-    assert!(found_diff, "expected completed write ToolCallUpdate with ACP v2 Diff");
+    assert!(
+        found_diff,
+        "expected completed write ToolCallUpdate with ACP v2 Diff"
+    );
 
-    // 5. Shell tool emitted Agent-owned TerminalUpdate with base64 output & exit code 0.
     let found_terminal = all_updates.iter().any(|u| {
         let SessionUpdate::TerminalUpdate(term) = u else {
             return false;
@@ -567,11 +576,7 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
         if term.terminal_id.0.as_ref() != "term_call_shell_1" {
             return false;
         }
-        let exit_ok = term
-            .exit_status
-            .value()
-            .and_then(|e| e.exit_code)
-            == Some(0);
+        let exit_ok = term.exit_status.value().and_then(|e| e.exit_code) == Some(0);
         let out_ok = term
             .output
             .value()
@@ -580,9 +585,11 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
             .is_some_and(|s| s.contains("acp_v2_ok"));
         exit_ok && out_ok
     });
-    assert!(found_terminal, "expected completed TerminalUpdate for shell tool");
+    assert!(
+        found_terminal,
+        "expected completed TerminalUpdate for shell tool"
+    );
 
-    // 6. Todo tool emitted PlanUpdate with items.
     let found_plan = all_updates.iter().any(|u| {
         let SessionUpdate::PlanUpdate(plan) = u else {
             return false;
@@ -596,7 +603,6 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
     });
     assert!(found_plan, "expected PlanUpdate from todo tool");
 
-    // 7. Final assistant text and usage emitted.
     let final_text: String = all_updates
         .iter()
         .filter_map(|u| match u {
@@ -613,7 +619,6 @@ async fn prompt_lifecycle_streams_thoughts_diffs_terminals_plans_and_usage() -> 
         SessionUpdate::UsageUpdate(usage) if usage.used > 0 && usage.size == 128_000
     )));
 
-    // 8. Retrying with the same idempotencyKey returns the exact same messageId.
     let (retry_resp, _) = h
         .call(
             4,
@@ -637,9 +642,7 @@ async fn session_cancel_ends_turn_with_cancelled_stop_reason() -> TestResult {
     let mut h = AcpHarness::start(vec![script_hang("working...")]).await?;
     h.init_v2(1).await?;
 
-    let (new_resp, _) = h
-        .call(2, "session/new", json!({ "cwd": h.cwd() }))
-        .await?;
+    let (new_resp, _) = h.call(2, "session/new", json!({ "cwd": h.cwd() })).await?;
     let created: NewSessionResponse = serde_json::from_value(new_resp["result"].clone())?;
     let sid = created.session_id.0.to_string();
 
@@ -654,21 +657,25 @@ async fn session_cancel_ends_turn_with_cancelled_stop_reason() -> TestResult {
         )
         .await?;
 
-    // Wait until Running state arrives.
-    let mut saw_running = updates
-        .drain(..)
-        .any(|n| matches!(n.update, SessionUpdate::StateUpdate(StateUpdate::Running(_))));
+    let mut saw_running = updates.drain(..).any(|n| {
+        matches!(
+            n.update,
+            SessionUpdate::StateUpdate(StateUpdate::Running(_))
+        )
+    });
     while !saw_running {
         let msg = h.recv_raw().await?;
         if msg.get("method").and_then(Value::as_str) == Some("session/update") {
             let notif: UpdateSessionNotification = serde_json::from_value(msg["params"].clone())?;
-            if matches!(notif.update, SessionUpdate::StateUpdate(StateUpdate::Running(_))) {
+            if matches!(
+                notif.update,
+                SessionUpdate::StateUpdate(StateUpdate::Running(_))
+            ) {
                 saw_running = true;
             }
         }
     }
 
-    // Send `session/cancel` NOTIFICATION (no `id`).
     h.send_raw(&json!({
         "jsonrpc": "2.0",
         "method": "session/cancel",
@@ -693,13 +700,10 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
     h.init_v2(1).await?;
 
     let cwd = h.cwd();
-    let (new_resp, _) = h
-        .call(2, "session/new", json!({ "cwd": cwd }))
-        .await?;
+    let (new_resp, _) = h.call(2, "session/new", json!({ "cwd": cwd })).await?;
     let created: NewSessionResponse = serde_json::from_value(new_resp["result"].clone())?;
     let sid = created.session_id.0.to_string();
 
-    // Update thought_level via `session/set_config_option`.
     let (cfg_resp, _) = h
         .call(
             3,
@@ -716,10 +720,13 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
         serde_json::from_value(cfg_resp["result"].clone())?;
     assert!(cfg_out.config_options.iter().any(|o| {
         o.config_id.0.as_ref() == "thought_level"
-            && serde_json::to_value(o).ok().and_then(|v| v["currentValue"].as_str().map(str::to_owned)).as_deref() == Some("high")
+            && serde_json::to_value(o)
+                .ok()
+                .and_then(|v| v["currentValue"].as_str().map(str::to_owned))
+                .as_deref()
+                == Some("high")
     }));
 
-    // Unknown configId MUST return -32602.
     let (bad_cfg, _) = h
         .call(
             4,
@@ -734,7 +741,6 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
         .await?;
     assert_eq!(bad_cfg["error"]["code"], -32602);
 
-    // Run one turn to populate history.
     let (p_resp, p_updates) = h
         .call(
             5,
@@ -754,22 +760,22 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
         let _ = h.drain_until_idle(&sid).await?;
     }
 
-    // Close the session on this connection.
     let (close_resp, _) = h
         .call(6, "session/close", json!({ "sessionId": sid }))
         .await?;
     assert!(close_resp.get("error").is_none());
 
-    // List sessions filtered by cwd.
-    let (list_resp, _) = h
-        .call(7, "session/list", json!({ "cwd": cwd }))
-        .await?;
+    let (list_resp, _) = h.call(7, "session/list", json!({ "cwd": cwd })).await?;
     let listed: ListSessionsResponse = serde_json::from_value(list_resp["result"].clone())?;
     assert_eq!(listed.sessions.len(), 1);
     assert_eq!(listed.sessions[0].session_id.0.as_ref(), sid);
-    assert!(listed.sessions[0].updated_at.as_deref().is_some_and(|t| t.ends_with('Z')));
+    assert!(
+        listed.sessions[0]
+            .updated_at
+            .as_deref()
+            .is_some_and(|t| t.ends_with('Z'))
+    );
 
-    // Unsupported replayFrom cursor MUST fail with -32602.
     let (bad_resume, _) = h
         .call(
             8,
@@ -783,8 +789,6 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
         .await?;
     assert_eq!(bad_resume["error"]["code"], -32602);
 
-    // Resume with replayFrom: { type: "start" }.
-    // Replayed messages, ReplayComplete, and current StateUpdate MUST arrive BEFORE response.
     let (resume_resp, replay_notifs) = h
         .call(
             9,
@@ -796,7 +800,10 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
             }),
         )
         .await?;
-    assert!(resume_resp.get("error").is_none(), "resume failed: {resume_resp}");
+    assert!(
+        resume_resp.get("error").is_none(),
+        "resume failed: {resume_resp}"
+    );
     let _resumed: ResumeSessionResponse = serde_json::from_value(resume_resp["result"].clone())?;
 
     let replayed: Vec<SessionUpdate> = replay_notifs.into_iter().map(|n| n.update).collect();
@@ -816,10 +823,11 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
     let state_pos = replayed
         .iter()
         .position(|u| matches!(u, SessionUpdate::StateUpdate(StateUpdate::Idle(_))))
-        .expect("StateUpdate must be emitted after ReplayComplete and before ResumeSessionResponse");
+        .expect(
+            "StateUpdate must be emitted after ReplayComplete and before ResumeSessionResponse",
+        );
     assert!(state_pos > replay_done_pos);
 
-    // Delete session and confirm subsequent resume returns -32002 with SessionNotFoundErrorData.
     let (del_resp, _) = h
         .call(10, "session/delete", json!({ "sessionId": sid }))
         .await?;
@@ -849,7 +857,6 @@ async fn resumed_session_across_server_restart_accepts_keyless_prompts() -> Test
     let work_path = std::fs::canonicalize(work1.path())?;
     let cwd = work_path.to_string_lossy().into_owned();
 
-    // First server launch: create session and send a keyless prompt.
     let sid = {
         let mut h =
             AcpHarness::start_with_dirs(data.path(), work1, vec![script_text("First reply")])
@@ -876,7 +883,6 @@ async fn resumed_session_across_server_restart_accepts_keyless_prompts() -> Test
         sid
     };
 
-    // Second server launch on the same store: resume and send another keyless prompt.
     let work2 = tempfile::tempdir()?;
     std::fs::create_dir_all(&work_path)?;
     let mut h = AcpHarness::start_with_dirs(
@@ -945,7 +951,6 @@ async fn cancel_clears_queued_prompts() -> TestResult {
         .ok_or("missing sessionId")?
         .to_owned();
 
-    // Start first hanging turn, wait for chunk so turn is active, then queue second prompt.
     let (_, mut upds) = h
         .call(
             3,
@@ -975,7 +980,6 @@ async fn cancel_clears_queued_prompts() -> TestResult {
         .await?;
     upds.extend(more);
 
-    // Cancel session: must abort active turn AND drop queued second prompt.
     h.send_raw(&json!({
         "jsonrpc": "2.0",
         "method": "session/cancel",
@@ -986,7 +990,6 @@ async fn cancel_clears_queued_prompts() -> TestResult {
     let (_, stop) = h.drain_all_until_idle(&sid).await?;
     assert_eq!(stop, StopReason::Cancelled);
 
-    // Give the kernel a brief window to prove the queued prompt never starts.
     let mut line = String::new();
     let mut extra = Vec::new();
     while let Ok(Ok(n)) =
@@ -997,7 +1000,8 @@ async fn cancel_clears_queued_prompts() -> TestResult {
         }
         if let Ok(msg) = serde_json::from_str::<Value>(&line)
             && msg.get("method").and_then(Value::as_str) == Some("session/update")
-            && let Ok(notif) = serde_json::from_value::<UpdateSessionNotification>(msg["params"].clone())
+            && let Ok(notif) =
+                serde_json::from_value::<UpdateSessionNotification>(msg["params"].clone())
         {
             extra.push(notif);
         }
@@ -1006,7 +1010,8 @@ async fn cancel_clears_queued_prompts() -> TestResult {
     assert!(
         !extra.iter().any(|n| matches!(
             &n.update,
-            SessionUpdate::AgentMessageChunk(_) | SessionUpdate::StateUpdate(StateUpdate::Running(_))
+            SessionUpdate::AgentMessageChunk(_)
+                | SessionUpdate::StateUpdate(StateUpdate::Running(_))
         )),
         "queued prompt started after session/cancel: {extra:?}"
     );
@@ -1050,7 +1055,6 @@ async fn subagent_child_streams_updates_and_attaches_session_ref() -> TestResult
     upds.extend(more);
     assert_eq!(stop, StopReason::EndTurn);
 
-    // Parent must announce SubagentUpdate and attach ToolCallContent::Session.
     let child_sid = upds
         .iter()
         .find_map(|n| match &n.update {
@@ -1074,7 +1078,6 @@ async fn subagent_child_streams_updates_and_attaches_session_ref() -> TestResult
         "expected ToolCallContent::Session referencing {child_sid}"
     );
 
-    // Child session itself must have streamed its own text chunks on `child_sid`.
     let child_text: String = upds
         .iter()
         .filter(|n| n.session_id.0.as_ref() == child_sid)
@@ -1097,7 +1100,6 @@ async fn subagent_child_streams_updates_and_attaches_session_ref() -> TestResult
         "expected child session updates on {child_sid}, got {child_text:?}"
     );
 
-    // Final completed ToolCallUpdate for `call_sub` must preserve SessionReference.
     assert!(
         upds.iter().any(|n| matches!(
             &n.update,
@@ -1131,7 +1133,6 @@ async fn explicit_default_model_overrides_persisted_model_selection() -> TestRes
     cfg.model = Some("replay/test-1".into());
     cfg.effort = Effort::MEDIUM;
     let kernel = Kernel::open(data.path(), cfg)?;
-    // Persist a global model selection in `settings:model` first.
     kernel
         .select_model_for(None, Some("replay/test-1"), None)
         .await?;

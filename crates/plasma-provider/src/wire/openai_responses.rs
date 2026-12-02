@@ -95,8 +95,6 @@ pub(super) fn body(req: &ModelRequest) -> Value {
     Value::Object(b)
 }
 
-/// Keyed by `output_index`; the flag records whether arguments streamed, so
-/// arguments sent only on `output_item.done` still reach the caller.
 #[derive(Default)]
 pub(crate) struct State {
     tools: HashMap<u64, (u32, bool)>,
@@ -137,9 +135,25 @@ impl State {
                 }
             }
             "response.output_item.done" => {
-                if let Some(&(idx, seen)) = self.tools.get(&item) {
+                if let Some((idx, seen)) = self.tools.remove(&item) {
                     let args = text(&v, "/item/arguments");
                     if !seen && !args.is_empty() {
+                        out.push_back(Delta::ToolArgs {
+                            idx,
+                            fragment: args.to_owned(),
+                        });
+                    }
+                    out.push_back(Delta::ToolEnd { idx });
+                } else if text(&v, "/item/type") == "function_call" {
+                    let idx = self.next;
+                    self.next += 1;
+                    out.push_back(Delta::ToolStart {
+                        idx,
+                        id: text(&v, "/item/call_id").to_owned(),
+                        name: text(&v, "/item/name").to_owned(),
+                    });
+                    let args = text(&v, "/item/arguments");
+                    if !args.is_empty() {
                         out.push_back(Delta::ToolArgs {
                             idx,
                             fragment: args.to_owned(),
@@ -158,6 +172,13 @@ impl State {
                 emit(out, text(&v, "/delta"), Delta::Reasoning)
             }
             kind @ ("response.completed" | "response.incomplete" | "response.cancelled") => {
+                if !self.tools.is_empty() {
+                    let mut open: Vec<u32> = self.tools.drain().map(|(_, (idx, _))| idx).collect();
+                    open.sort_unstable();
+                    for idx in open {
+                        out.push_back(Delta::ToolEnd { idx });
+                    }
+                }
                 if let Some(u) = v.pointer("/response/usage")
                     && let (Some(input), Some(output)) = (
                         u.get("input_tokens").and_then(Value::as_u64),

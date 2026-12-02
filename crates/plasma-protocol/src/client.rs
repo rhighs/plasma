@@ -1,5 +1,3 @@
-//! Typed in-process operations for the Plasma client.
-
 use crate::error::{Error, Result};
 use crate::location::LocationQuery;
 use crate::types::{
@@ -28,7 +26,6 @@ fn unimplemented<T: Send + 'static>(op: &'static str) -> BoxFuture<'static, Resu
     })
 }
 
-/// Typed in-process backend implemented by the local kernel adapter (and test doubles).
 pub trait Backend: Send + Sync {
     fn model_selection(&self) -> BoxFuture<'_, Result<ModelSelection>> {
         unimplemented("model_selection")
@@ -368,7 +365,6 @@ pub trait Backend: Send + Sync {
     }
 }
 
-/// Typed operations against one in-process backend.
 #[derive(Clone)]
 pub struct Client {
     backend: Arc<dyn Backend>,
@@ -663,7 +659,6 @@ impl Client {
     }
 }
 
-/// Optional filters for `sessions`.
 #[derive(Debug, Clone, Default)]
 pub struct SessionListQuery {
     pub limit: Option<u32>,
@@ -672,7 +667,6 @@ pub struct SessionListQuery {
     pub tree: bool,
 }
 
-/// Optional filters for `messages`.
 #[derive(Debug, Clone, Default)]
 pub struct MessageListQuery {
     pub limit: Option<u32>,
@@ -680,7 +674,6 @@ pub struct MessageListQuery {
     pub cursor: Option<String>,
 }
 
-/// Sort direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
     Asc,
@@ -696,7 +689,6 @@ impl Order {
     }
 }
 
-/// The body of `create_session`. An agent or model left `None` takes the default.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionCreateRequest {
@@ -708,12 +700,10 @@ pub struct SessionCreateRequest {
     pub model: Option<ModelRef>,
 }
 
-/// The body of `prompt`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptRequest {
     pub text: String,
-    /// Files referenced with `@path`, sent as `file://` attachments.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<PromptFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -722,8 +712,6 @@ pub struct PromptRequest {
     pub delivery: Option<crate::InputIntent>,
 }
 
-/// One `PromptInput.FileAttachment`: a `file://` URI and the `@path` mention
-/// that names it in the prompt text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PromptFile {
     pub uri: String,
@@ -732,7 +720,6 @@ pub struct PromptFile {
 }
 
 impl PromptFile {
-    /// A local file attachment, or `None` for a path that is not absolute.
     pub fn local(absolute: &str, name: &str, start: usize, end: usize) -> Option<Self> {
         let uri = Url::from_file_path(absolute).ok()?;
         Some(Self {
@@ -747,7 +734,6 @@ impl PromptFile {
     }
 }
 
-/// Where a mention sits in the prompt text, in characters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PromptMention {
     pub start: usize,
@@ -755,7 +741,6 @@ pub struct PromptMention {
     pub text: String,
 }
 
-/// The body of `command`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandRequest {
@@ -763,7 +748,6 @@ pub struct CommandRequest {
     pub text: String,
 }
 
-/// The body of `update_session`. A field left `None` is not sent.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SessionUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]

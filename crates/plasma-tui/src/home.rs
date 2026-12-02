@@ -1,10 +1,3 @@
-//! The home drawn above the composer while no session is open: a header, the
-//! Now panel beside Recent, and one line of key hints.
-//!
-//! Two columns from [`TWO_COLUMNS`] cells, one stack below it, by priority:
-//! Now, then Recent. A short view trims panel rows first, lowest priority
-//! first, and says `+N more`; the header and the hint stay.
-
 use crate::layout::{clip_line, fit_end, measure, measured};
 use crate::overlays::sessions::short_dir;
 use crate::overlays::{key_hints, state_label};
@@ -15,13 +8,11 @@ use plasma_tui_core::{AppState, chord_label};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// Width from which the panels sit in two columns.
 pub const TWO_COLUMNS: u16 = 100;
 const MARGIN: u16 = 1;
 const GAP: u16 = 4;
 const MARKER: usize = 2;
 const LABEL_MAX: usize = 12;
-/// Name cells below which the `when` column goes, then the state.
 const NAME_MIN: usize = 14;
 
 struct Block<'a> {
@@ -31,15 +22,10 @@ struct Block<'a> {
     panel: &'a Panel,
 }
 
-/// True when the Plasma orb header should be shown (unless `/home` or an
-/// overlay owns the screen). The header stays at the top of the session once
-/// messages arrive rather than disappearing on the first prompt.
 pub fn welcome_visible(state: &AppState) -> bool {
     !state.home_visible() && state.overlays.is_empty()
 }
 
-/// Grounded empty-transcript welcome intro with a morphing plasma orb beside
-/// the wordmark, active model, directory/branch, and prompt shortcuts.
 pub fn welcome_lines(
     state: &AppState,
     version: &str,
@@ -50,9 +36,6 @@ pub fn welcome_lines(
     welcome_lines_in(state, version, now, width, u16::MAX, theme)
 }
 
-/// Welcome intro adapted to both `width` and `max_height` so short mobile
-/// viewports step down to the compact orb or inline header instead of slicing
-/// the sphere in half.
 pub fn welcome_lines_in(
     state: &AppState,
     version: &str,
@@ -158,7 +141,6 @@ pub fn welcome_lines_in(
         secondary_shortcuts.push(format!("{chord} help"));
     }
 
-    // Wide terminal: full 14x7 morphing plasma orb beside structured intro copy.
     if inner >= 50 && usize::from(max_height) >= crate::orb::ORB_HEIGHT {
         let orb = crate::orb::orb_lines(now, theme);
         let gap = 3usize;
@@ -187,7 +169,6 @@ pub fn welcome_lines_in(
             .collect();
     }
 
-    // Medium terminal: compact 8x4 morphing plasma orb beside intro copy.
     if inner >= 32 && max_height >= 4 {
         let orb = crate::orb::mini_orb_lines(now, theme);
         let gap = 2usize;
@@ -213,7 +194,6 @@ pub fn welcome_lines_in(
             .collect();
     }
 
-    // Ultra-narrow or short terminal: animated inline plasma glyph + compact lines.
     let mut head = vec![crate::orb::inline_mark(now, theme), Span::raw(" ")];
     head.extend(title_spans);
     let mut rows = vec![
@@ -225,7 +205,6 @@ pub fn welcome_lines_in(
     rows
 }
 
-/// The home in `height` rows: never more, so the composer keeps its place.
 pub fn lines(
     state: &AppState,
     version: &str,
@@ -401,8 +380,6 @@ fn stack_height(blocks: &[Block<'_>], shown: &[usize]) -> usize {
     rows + blocks.len().saturating_sub(1)
 }
 
-/// Draw panels one above the other in `budget` rows, trimming the lowest
-/// priority first.
 fn stack(
     blocks: &[Block<'_>],
     budget: usize,

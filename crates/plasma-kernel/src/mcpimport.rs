@@ -1,6 +1,3 @@
-//! MCP servers other harnesses already know: Codex and opencode. Parsing is
-//! lenient: an entry that does not fit becomes a skipped row, never an error.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -11,12 +8,10 @@ const NAME_MAX: usize = 24;
 
 #[derive(Debug, Clone)]
 pub struct Cand {
-    /// `source:name`, what `import` takes.
     pub id: String,
     pub source: &'static str,
     pub name: String,
     pub draft: Option<Draft>,
-    /// Why the entry cannot be imported, or what to know before it is.
     pub note: Option<String>,
     pub skip: bool,
 }
@@ -248,7 +243,6 @@ fn opencode() -> Vec<Cand> {
         .unwrap_or_default()
 }
 
-/// Every entry the sources hold, a name already in `have` marked skipped.
 pub fn candidates(_cwd: &Path, have: &[String]) -> Vec<Cand> {
     let mut all: Vec<Cand> = codex();
     all.extend(opencode());
@@ -270,8 +264,6 @@ pub fn candidates(_cwd: &Path, have: &[String]) -> Vec<Cand> {
 
 pub type Imported = (String, Result<(), String>);
 
-/// Writes the chosen entries to `~/.plasma/config.toml`, each result apart so
-/// one bad entry never stops the rest. `ids` empty means every importable one.
 pub fn import(cwd: &Path, creds: &Path, ids: &[String]) -> Result<Vec<Imported>, String> {
     let have: Vec<String> = crate::mcpcfg::find(cwd)?
         .into_iter()

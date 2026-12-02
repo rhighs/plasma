@@ -1,7 +1,3 @@
-//! The session kernel: prompt admission, the turn and step loop, restart
-//! recovery and the live event bus. One writer thread owns the store; every
-//! durable event is broadcast after it commits.
-
 mod activity;
 pub mod agent;
 mod bgshell;
@@ -46,8 +42,6 @@ use tokio_util::sync::CancellationToken;
 pub use activity::ACTIVITY;
 pub use plasma_mcp::Status as McpStatus;
 
-/// Opens `url` with `$BROWSER`, else the default browser (`termux-open-url`
-/// under Termux, `wslview`/`explorer.exe` under WSL); no answer is waited for.
 pub fn open_url(url: &str) {
     let browser = std::env::var("BROWSER")
         .ok()
@@ -66,12 +60,14 @@ pub fn open_url(url: &str) {
             .ok()
     };
     let child = if let Some(b) = browser {
-        // On Unix, `$BROWSER` may be a `:`-separated fallback list.
         #[cfg(unix)]
         let candidates: Vec<&str> = if std::path::Path::new(&b).exists() {
             vec![b.as_str()]
         } else {
-            b.split(':').map(str::trim).filter(|s| !s.is_empty()).collect()
+            b.split(':')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect()
         };
         #[cfg(not(unix))]
         let candidates: Vec<&str> = vec![b.as_str()];
@@ -93,8 +89,6 @@ pub fn open_url(url: &str) {
             spawn("xdg-open", None)
         }
     };
-    // Reap the launcher subprocess on Unix so it doesn't stay a zombie for the
-    // lifetime of the TUI process.
     #[cfg(unix)]
     if let Some(mut child) = child {
         let _ = std::thread::Builder::new()
@@ -107,17 +101,11 @@ pub fn open_url(url: &str) {
     let _ = child;
 }
 
-/// Each running child holds open files (session lock, store reads, sockets).
-/// macOS starts processes at 256, which a burst of subagents exhausts; their
-/// writes then fail with EMFILE and tasks fail or stay `running`.
 fn raise_file_limit() {
     #[cfg(unix)]
     {
         use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
         let lim = getrlimit(Resource::Nofile);
-        // macOS refuses a soft limit above OPEN_MAX even when hard is unlimited.
-        // Cap Linux/Docker below huge systemd/containerd hard limits (up to 2^30)
-        // so subprocesses that iterate `3..rlim_cur` to close FDs do not stall.
         let cap = if cfg!(target_os = "macos") {
             10_240
         } else {
@@ -159,11 +147,8 @@ pub mod kind {
     pub const PART_DELTA: &str = "part.delta";
     pub const MCP_FAILED: &str = "mcp.failed";
     pub const TASK_UPDATED: &str = "task.updated";
-    /// Records background task completions already delivered via `shell(wait)`.
     pub const TASK_NOTIFIED: &str = "task.notified";
-    /// A post on an agent tree's team board, kept on the root session.
     pub const BOARD_POSTED: &str = "board.posted";
-    /// A checklist snapshot on an agent tree's root session.
     pub const TODO_UPDATED: &str = "todo.updated";
 }
 
@@ -173,22 +158,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     Store(plasma_store::Error),
     Provider(plasma_provider::Error),
-    /// No usable model; the message says what to connect or select.
     NoModel(String),
     UnknownSession(String),
     QueueFull(String),
     Busy(String),
     Config(String),
-    /// A request the caller can fix, such as a move to a missing directory.
     Invalid(String),
-    /// An unknown agent type or task.
     Agent(String),
-    /// Something that is missing may only be missing for now; trying again can
-    /// work.
     Unavailable(String),
-    /// No skill or command by this name.
     UnknownCommand(String),
-    /// An explicit background shell did not detach.
     ShellStart(plasma_tools::Error),
     UnknownQuestion(String),
     QuestionClosed(String),
@@ -229,52 +207,26 @@ impl From<plasma_store::Error> for Error {
 pub struct Config {
     pub providers: Vec<plasma_provider::Provider>,
     pub cred_dir: PathBuf,
-    /// Default `<provider>/<model>` for sessions without their own.
     pub model: Option<String>,
     pub system: Option<String>,
-    /// Reasoning effort, clamped to what each model takes; a session model
-    /// written `<provider>/<model>#<effort>` overrides it.
     pub effort: Effort,
     pub queue: usize,
     pub idle: Duration,
     pub bus: usize,
-    /// MCP servers, connected lazily on first turn or `mcp.list` when
-    /// `mcp_lazy` is true, or when the kernel opens otherwise.
     pub mcp: Vec<plasma_mcp::ServerCfg>,
-    /// Defer connecting `mcp` servers until the first turn or `mcp.list`.
-    /// Defaults to `true`.
     pub mcp_lazy: bool,
-    /// Servers that are configured but do not run, each with the reason, so
-    /// `mcp_status` can list them.
     pub mcp_off: Vec<(String, String)>,
     pub web: Arc<plasma_tools::Web>,
-    /// Learn each ready provider's reasoning levels in the background when the
-    /// kernel opens, unless a day-old result is saved.
     pub discover: bool,
-    /// Context kept free before a step compacts.
     pub buffer: Buffer,
     pub skills: skills::Settings,
-    /// Where skills come from; `skills::discover` outside tests.
     pub skill_load: skills::Load,
-    /// Child sessions that run at once across every session; the rest wait
-    /// their turn. `None` is unlimited.
     pub max_agents: Option<usize>,
-    /// `[agents] fast` and `strong`: the `<provider>/<model>` a subagent gets
-    /// when the model asks for that tier. Unset tiers inherit the parent.
     pub fast_model: Option<String>,
     pub strong_model: Option<String>,
-    /// `image_model`: the `<provider>/<model>` the `image` tool generates
-    /// with, an OpenAI or Gemini image model. Unset hides the tool.
     pub image_model: Option<String>,
-    /// How long a model's shell call waits before it detaches as a background
-    /// task; an operator's `!` command detaches after 2 s.
     pub shell_grace: Duration,
-    /// Writes a few words on what each running agent is doing, from its tool
-    /// calls, for the status strip. One short model call every few seconds.
     pub activity: bool,
-    /// Recover unfinished sessions, tasks, and pending notifications on open.
-    /// Defaults to `true`; disable for one-shot commands (such as `plasma login
-    /// --key` or fresh `plasma ask`) that should not resume unrelated sessions.
     pub recover: bool,
 }
 
@@ -324,7 +276,6 @@ pub enum Admission {
     Duplicate,
 }
 
-/// `after` is the newest durable `stream_seq` when a live event was sent.
 #[derive(Debug, Clone)]
 pub enum Signal {
     Durable(Event),
@@ -353,7 +304,6 @@ const DISCOVERY: &str = "discovery";
 
 struct Inner {
     cfg: Config,
-    /// `cfg.providers` plus providers installed while the kernel runs.
     providers: std::sync::RwLock<Vec<plasma_provider::Provider>>,
     dir: PathBuf,
     http: reqwest::Client,
@@ -370,15 +320,9 @@ struct Inner {
     mcp: plasma_mcp::Servers,
     mcp_off: std::sync::RwLock<Vec<(String, String)>>,
     mcp_seen: Mutex<HashMap<String, plasma_mcp::Catalog>>,
-    /// Set by `shutdown`; nothing is admitted after it.
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
-    /// Per-session advisory locks held while this process owns live tasks or
-    /// pending completion notes for a session, preventing another process's
-    /// startup recovery from clobbering them while the parent is idle.
     task_locks: Mutex<HashMap<String, plasma_store::SessionLock>>,
-    /// A child holds one for its whole turn and children never wait on other
-    /// children, so a full cap cannot deadlock. Waiters are served in order.
     slots: Arc<Semaphore>,
     snap: tokio::sync::Mutex<()>,
     question_lock: tokio::sync::Mutex<()>,
@@ -387,8 +331,6 @@ struct Inner {
     notes: Mutex<HashMap<String, notify::Notes>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
-    /// The skill index per session directory, rebuilt when a file it read
-    /// changes.
     skill_index: Mutex<HashMap<PathBuf, Arc<skills::Index>>>,
 }
 
@@ -410,24 +352,15 @@ enum Forget {
 #[derive(Default)]
 struct Run {
     queue: VecDeque<Job>,
-    /// Present only while a turn's steps run; taking it is the interrupt.
     cancel: Option<CancellationToken>,
     task: Option<JoinHandle<()>>,
-    /// Set while `delete` waits for the turn; admission is refused.
     deleting: bool,
-    /// The model a skill chose for the turn.
     model: Option<String>,
-    /// A model call writing the activity strip is in flight.
     activity_busy: bool,
-    /// When the last activity call started.
     activity_at: Option<Instant>,
-    /// Generation bumped on turn clear/transition so stale activity drops.
     activity_gen: u64,
-    /// Present while a step waits out its retry backoff; notifying it retries now.
     wake: Option<Arc<tokio::sync::Notify>>,
-    /// Deferred self-compaction requested by the model during the current step.
     compact_requested: bool,
-    /// Request id of the currently executing job, if any.
     active_request_id: Option<String>,
 }
 
@@ -437,7 +370,6 @@ impl Run {
     }
 }
 
-/// An open question request, answered through `reply`.
 struct Pending {
     sid: String,
     call_id: String,
@@ -449,23 +381,12 @@ struct Job {
     request_id: Option<String>,
     text: Option<String>,
     files: Vec<Attachment>,
-    /// A command the user ran with `!`; it runs instead of a model turn.
     shell: Option<(String, bool)>,
-    /// Joins the running turn at its next step boundary instead of waiting
-    /// for the turn to end.
     steer: bool,
-    /// Only valid while steering an already-running turn; if popped at the
-    /// start of `drive()`, cancel it rather than starting a new turn.
     steer_only: bool,
-    /// `/compact`: the id of the summary it writes, instead of a model turn.
     compact: Option<String>,
-    /// A message a client or the kernel wrote, shown by its description.
     synthetic: Option<Synthetic>,
-    /// The agent type an operator prompt mentions; it runs instead of a
-    /// model turn.
     agent: Option<String>,
-    /// `/name args`: the skill expands into a message of its own when the
-    /// turn starts.
     command: Option<Invocation>,
     done: Option<oneshot::Sender<Result<()>>>,
 }
@@ -481,7 +402,6 @@ struct Synthetic {
     metadata: Option<Value>,
 }
 
-/// A file attached to a prompt, already read and size-capped.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Attachment {
     pub path: String,
@@ -489,9 +409,6 @@ pub struct Attachment {
 }
 
 impl Kernel {
-    /// Opens the store and marks every turn a previous process left running
-    /// as interrupted. Each interrupted top-level turn runs again, then the
-    /// prompts still queued behind it, in order.
     pub fn compaction_buffer(&self) -> Buffer {
         *self
             .inner
@@ -500,7 +417,6 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Applies a new compaction trigger from the next step on.
     pub fn set_compaction_buffer(&self, b: Buffer) {
         *self
             .inner
@@ -542,7 +458,6 @@ impl Kernel {
             .is_some_and(|run| std::mem::take(&mut run.compact_requested))
     }
 
-    /// Where each provider's discovered reasoning levels are kept.
     pub fn discovery_dir(&self) -> PathBuf {
         self.inner.dir.join(DISCOVERY)
     }
@@ -555,8 +470,6 @@ impl Kernel {
         &self.inner.http
     }
 
-    /// Adds a provider, replacing one of the same name, for the next request,
-    /// clears stale discovery data, and triggers background discovery.
     pub fn put_provider(&self, provider: plasma_provider::Provider) {
         let dir = self.discovery_dir();
         {
@@ -601,8 +514,6 @@ impl Kernel {
         raise_file_limit();
         let mut store = Store::open(dir)?;
         pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
-        // Resumed subagents answer their parent's agent call before recover
-        // settles the tool calls no task will finish.
         let (resume, queued) = if cfg.recover {
             let resume = task::recover(&mut store)?;
             let resumed: HashSet<String> = resume.iter().map(|t| t.session_id.clone()).collect();
@@ -677,6 +588,13 @@ impl Kernel {
                 notes: Mutex::new(HashMap::new()),
             }),
         };
+        if (!queued.is_empty() || !resume.is_empty())
+            && tokio::runtime::Handle::try_current().is_err()
+        {
+            return Err(Error::Invalid(
+                "Kernel::open with pending recovery work requires an active Tokio runtime".into(),
+            ));
+        }
         for (sid, job) in queued {
             k.admit(&sid, job)?;
         }
@@ -689,14 +607,10 @@ impl Kernel {
         Ok(k)
     }
 
-    /// Starts any configured MCP servers whose startup was deferred by
-    /// `mcp_lazy`.
     pub fn mcp_ensure_started(&self) {
         self.inner.mcp.ensure_started();
     }
 
-    /// Every configured MCP server and its state, the ones that do not run
-    /// last with the reason.
     pub fn mcp_status(&self) -> Vec<McpStatus> {
         let mut out = self.inner.mcp.status();
         out.extend(
@@ -716,7 +630,6 @@ impl Kernel {
         out
     }
 
-    /// Connects one MCP server for this process; its tools join the next request.
     pub fn mcp_connect(&self, name: &str) -> Result<()> {
         if self.inner.mcp.connect(name) {
             return Ok(());
@@ -724,8 +637,6 @@ impl Kernel {
         Err(self.mcp_unavailable(name))
     }
 
-    /// Disconnects one MCP server: a stdio child is killed and its tools leave
-    /// the next request.
     pub async fn mcp_disconnect(&self, name: &str) -> Result<()> {
         if self.inner.mcp.disconnect(name).await {
             return Ok(());
@@ -733,8 +644,6 @@ impl Kernel {
         Err(self.mcp_unavailable(name))
     }
 
-    /// Starts the OAuth login of a remote MCP server; the URL to open comes
-    /// back at once.
     pub async fn mcp_login(&self, name: &str) -> Result<String> {
         if !self.inner.mcp.status().iter().any(|s| s.name == name) {
             return Err(self.mcp_unavailable(name));
@@ -746,7 +655,6 @@ impl Kernel {
             .map_err(|e| Error::Invalid(format!("mcp {name}: {e}")))
     }
 
-    /// Forgets a remote MCP server's tokens and reconnects it.
     pub async fn mcp_logout(&self, name: &str) -> Result<()> {
         if self.inner.mcp.logout(name).await {
             return Ok(());
@@ -762,8 +670,6 @@ impl Kernel {
             .clone()
     }
 
-    /// Runs what the config layers resolve to now, starting, restarting and
-    /// stopping only the servers that differ; their tools join the next request.
     pub async fn mcp_apply(&self, r: mcpcfg::Resolved) {
         *self
             .inner
@@ -784,13 +690,11 @@ impl Kernel {
         self.inner.bus.subscribe()
     }
 
-    /// Receivers on the event bus, for tests of what attaches to it.
     #[doc(hidden)]
     pub fn bus_receivers(&self) -> usize {
         self.inner.bus.receiver_count()
     }
 
-    /// A read-only store handle for snapshots and live event tails.
     pub async fn reader(&self) -> Result<Reader> {
         let (tx, rx) = oneshot::channel();
         self.inner
@@ -825,7 +729,6 @@ impl Kernel {
         Ok(sid)
     }
 
-    /// Stops the session's turn, drops its queue, then deletes it.
     pub async fn delete(&self, sid: &str) -> Result<()> {
         self.session(sid)?;
         #[cfg(test)]
@@ -840,8 +743,6 @@ impl Kernel {
             }
             run.task.take()
         };
-        // Shell startup registers its task before taking the runs lock to
-        // detach. Close that handoff before sweeping the registered tasks.
         self.cancel_children(sid);
         if let Some(t) = task {
             let _ = t.await;
@@ -855,9 +756,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// Drops what a subagent session keeps in memory once its queue is empty:
-    /// its run slot, MCP baseline and notification state. Top-level sessions
-    /// stay, and a later turn of a subagent starts them again.
     fn release(&self, sid: &str) {
         if self.session(sid).is_ok_and(|s| s.parent_id.is_none()) {
             return;
@@ -886,15 +784,11 @@ impl Kernel {
         }
     }
 
-    /// Admits a prompt. A request id already admitted for this session is a
-    /// no-op; a prompt while a turn runs joins the bounded queue and steers
-    /// the turn at its next step boundary.
     pub async fn prompt(&self, sid: &str, request_id: &str, text: &str) -> Result<Admission> {
         self.prompt_files(sid, request_id, text, Vec::new(), true)
             .await
     }
 
-    /// `steer` false waits for the running turn to end.
     pub async fn prompt_files(
         &self,
         sid: &str,
@@ -911,9 +805,6 @@ impl Kernel {
         self.enqueue(sid, request_id, text, job, true).await
     }
 
-    /// Admits `/name args`: the user message is the text as typed, and the
-    /// skill, resolved now, expands when its turn starts. It waits for a
-    /// running turn to end.
     pub async fn command(
         &self,
         sid: &str,
@@ -951,7 +842,6 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Applies `[skills]` now; the index is read again on next use.
     pub fn set_skill_settings(&self, s: skills::Settings) {
         *self
             .inner
@@ -960,8 +850,6 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner) = s;
     }
 
-    /// The skills a session in `dir` offers; none while `[skills] enabled` is
-    /// off. The index is rebuilt once a file or folder it read changes.
     pub fn skills(&self, dir: &Path) -> Arc<skills::Index> {
         if !self.skill_settings().enabled {
             return Arc::default();
@@ -980,8 +868,6 @@ impl Kernel {
         cached.filter(|i| i.fresh())
     }
 
-    /// Builds the index off the async runtime when the cached one is stale,
-    /// so the synchronous reads that follow find it ready.
     pub(crate) async fn warm_index(&self, dir: &Path) {
         if self.fresh_index(dir).is_some() {
             return;
@@ -1010,9 +896,6 @@ impl Kernel {
         idx
     }
 
-    /// The agent types a session in `dir` offers: the built-in and `.plasma`
-    /// ones, then those of plugins, which `[skills] enabled` does not hide: a
-    /// running agent keeps the tool limits of its definition.
     pub fn agent_defs(&self, dir: &Path) -> Vec<agent::Def> {
         let mut defs = agent::defs(dir);
         for d in &self.index(dir).agents {
@@ -1022,8 +905,6 @@ impl Kernel {
         defs
     }
 
-    /// Applies what a loaded skill asks of the session's turn until it ends:
-    /// its `model` and `effort` when they name a model the kernel can run.
     pub(crate) fn apply_for_turn(&self, sid: &str, skill: &skill::Skill) {
         let current = || self.session(sid).ok().and_then(|s| s.model);
         let model = match (&skill.with_model, &skill.with_effort) {
@@ -1042,8 +923,6 @@ impl Kernel {
         }
     }
 
-    /// Admits a message the model reads like a prompt but the transcript
-    /// shows by its `description`.
     pub async fn synthetic(
         &self,
         sid: &str,
@@ -1064,8 +943,6 @@ impl Kernel {
         self.enqueue(sid, request_id, text, job, true).await
     }
 
-    /// `bounded` false skips the queue limit, for task notifications that
-    /// would otherwise be lost.
     async fn enqueue(
         &self,
         sid: &str,
@@ -1129,8 +1006,6 @@ impl Kernel {
         Ok(admission)
     }
 
-    /// Injects a steering job into `sid` only while it has an active running
-    /// turn; never starts a new turn.
     async fn inject_running(
         &self,
         sid: &str,
@@ -1201,8 +1076,6 @@ impl Kernel {
         Ok(true)
     }
 
-    /// Runs a user command in the session's directory as a turn of its own,
-    /// queued like a prompt, and returns when it exits or is interrupted.
     pub async fn shell(&self, sid: &str, command: &str) -> Result<()> {
         self.user_shell(sid, command, false).await
     }
@@ -1228,8 +1101,6 @@ impl Kernel {
         rx.await.map_err(|_| Error::Stopped)?
     }
 
-    /// Queues a summary of the session's history, which then replaces that
-    /// history as model input. Returns the summary's message id.
     pub async fn compact(&self, sid: &str) -> Result<String> {
         self.session(sid)?;
         if self
@@ -1250,9 +1121,6 @@ impl Kernel {
         Ok(cid)
     }
 
-    /// Idempotent compaction keyed by `request_id`. Returns `Duplicate` if a
-    /// compaction with the same `request_id` is already queued, running, or
-    /// recorded in the session store.
     pub async fn compact_with_id(&self, sid: &str, request_id: &str) -> Result<Admission> {
         self.session(sid)?;
         let event_id = format!("compact:{sid}:{request_id}");
@@ -1291,8 +1159,6 @@ impl Kernel {
         Ok(Admission::Started)
     }
 
-    /// Cancels the running turn, drops every queued job on `sid`, and cancels
-    /// any live task owning `sid` or child tasks spawned under `sid`.
     pub async fn cancel_all(&self, sid: &str) -> Result<bool> {
         self.session(sid)?;
         let (cancelled_active, had_queued, dropped_ids) = {
@@ -1323,8 +1189,6 @@ impl Kernel {
         Ok(cancelled_active || had_queued || cancelled_task)
     }
 
-    /// Drops a prompt still waiting in the queue. False when it already
-    /// started or was never queued.
     pub async fn cancel_queued(&self, sid: &str, request_id: &str) -> Result<bool> {
         self.session(sid)?;
         let removed = self.runs().get_mut(sid).is_some_and(|r| {
@@ -1344,8 +1208,6 @@ impl Kernel {
         Ok(removed)
     }
 
-    /// Moves the session to `directory`, resolved against its current one.
-    /// Returns the new directory.
     pub async fn move_to(&self, sid: &str, directory: &str) -> Result<String> {
         let s = self.session(sid)?;
         if self.running(sid) {
@@ -1367,8 +1229,6 @@ impl Kernel {
         Ok(to)
     }
 
-    /// Runs a new turn on the existing history, for a failed or interrupted
-    /// turn.
     pub async fn retry(&self, sid: &str) -> Result<Admission> {
         let s = self.session(sid)?;
         self.model_for(&s).await?;
@@ -1378,8 +1238,6 @@ impl Kernel {
         self.admit(sid, Job::default())
     }
 
-    /// Ends the backoff of a step waiting to retry a failed model request.
-    /// Returns false when no step is waiting.
     pub fn retry_now(&self, sid: &str) -> bool {
         let Some(w) = self.runs().get_mut(sid).and_then(|r| r.wake.take()) else {
             return false;
@@ -1388,13 +1246,10 @@ impl Kernel {
         true
     }
 
-    /// True while a turn runs or a queued job waits to start.
     pub fn running(&self, sid: &str) -> bool {
         self.runs().get(sid).is_some_and(|r| r.task.is_some())
     }
 
-    /// Cancels the running turn; the first queued prompt starts next. Returns
-    /// false when nothing was running.
     pub fn interrupt(&self, sid: &str) -> bool {
         let Some(c) = self.runs().get_mut(sid).and_then(|r| r.cancel.take()) else {
             return false;
@@ -1403,15 +1258,12 @@ impl Kernel {
         true
     }
 
-    /// Answers an open question request. Returns false when
-    /// the request is not open, for example after its turn was interrupted.
     pub fn reply(&self, request_id: &str, reply: Reply) -> bool {
         self.asks()
             .remove(request_id)
             .is_some_and(|p| p.tx.send(reply).is_ok())
     }
 
-    /// Applies from the next step on.
     pub async fn set_model(&self, sid: &str, model: &str) -> Result<()> {
         self.select_model_for(Some(sid), Some(model), None).await?;
         Ok(())
@@ -1428,8 +1280,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// Aborts every turn without writing an outcome, so the next start marks
-    /// them interrupted, then stops the writer.
     pub async fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::Release);
         let tasks: Vec<_> = self
@@ -1475,7 +1325,6 @@ impl Kernel {
         Ok(Admission::Started)
     }
 
-    /// Runs `f` on a read connection of its own, off the async workers.
     async fn query<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Reader) -> Result<T> + Send + 'static,
@@ -1531,9 +1380,6 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Holds an OS advisory lock on `sid` while this process owns live tasks or
-    /// pending completion notes for `sid`, releasing it as soon as none remain.
-    /// Must not be called while holding `tasks` or `notes`.
     pub(crate) fn sync_task_lock(&self, sid: &str) {
         if sid.is_empty() {
             return;
@@ -1767,7 +1613,6 @@ impl Kernel {
 
 #[derive(Clone)]
 struct Resolved {
-    /// `<provider>/<model>`, without the effort.
     full: String,
     id: String,
     provider: plasma_provider::Provider,
@@ -1775,8 +1620,6 @@ struct Resolved {
     effort: Effort,
 }
 
-// Old sessions without a stored choice used the shared selection. Pin it
-// once at upgrade, without assigning it to model-less sessions created later.
 fn pin_legacy_session_models(store: &mut Store, config_model: Option<&str>) -> Result<()> {
     const SKIP: &str = "settings:model:scoped";
     let read = store.reader()?;
@@ -1843,12 +1686,6 @@ fn write_loop(
     }
 }
 
-/// Interrupt running turns, retry the top-level ones that started, and
-/// requeue undelivered top-level prompts, including those admitted while idle.
-/// An input a restart left `delivered` is in history but never reached the
-/// model: its top-level session runs again to send it, whatever its status,
-/// and a child nothing resumes rejects it. A session a task resumes is run
-/// again by that task, so it is never queued twice.
 fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let recovery = read.recovery()?;
@@ -2041,8 +1878,6 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                 )
             })
             .collect();
-        // Older stores cleared the queue on restart; prompts before that stay
-        // cleared.
         let since = evs
             .iter()
             .rposition(|e| e.kind == kind::QUEUE_CLEARED)
@@ -2093,10 +1928,6 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
     Ok(queued)
 }
 
-/// Whether the receipt of a prompt is terminal, such as the rejection of one
-/// whose turn failed before it got a message. Replaying it would run a prompt
-/// the client already shows as failed. A receipt that cannot be read is not
-/// terminal, so one corrupt row cannot stop the server from opening.
 fn settled(read: &Reader, sid: &str, rid: &str) -> bool {
     match read.input(sid, rid) {
         Ok(snap) => snap
@@ -2109,10 +1940,6 @@ fn settled(read: &Reader, sid: &str, rid: &str) -> bool {
     }
 }
 
-/// The inputs a restart left `delivered` in `s`: those of a session running
-/// now, or of an idle one whose last turn a restart ended. An older `delivered`
-/// receipt in an idle session is left alone. An unreadable session has none, so
-/// one corrupt row cannot stop the server from opening.
 fn carried_inputs(read: &Reader, s: &Session, rec: SessionRecovery) -> Vec<String> {
     if !rec.has_pending_inputs || (s.status != "running" && !rec.last_turn_restarted) {
         return Vec::new();
@@ -2135,7 +1962,6 @@ fn carried_inputs(read: &Reader, s: &Session, rec: SessionRecovery) -> Vec<Strin
     })
 }
 
-/// The `command` of a `prompt.queued` event; a missing `args` is empty.
 fn invocation(c: &Value) -> Option<Invocation> {
     Some(Invocation {
         name: c.get("name")?.as_str()?.to_owned(),
@@ -2163,7 +1989,6 @@ fn now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// A random version 4 UUID. Sessions created before this carry `ses_` ids; both stay opaque strings.
 pub fn session_id() -> Result<String> {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).map_err(|e| Error::Config(format!("no system randomness: {e}")))?;
@@ -2180,7 +2005,6 @@ pub fn session_id() -> Result<String> {
     ))
 }
 
-/// Unique within a process and ordered by creation; a store has one process.
 fn id(prefix: &str) -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let ms = SystemTime::now()

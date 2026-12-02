@@ -484,9 +484,6 @@ async fn grep_keeps_file_and_result_limits() -> R {
     Ok(())
 }
 
-/// The walk blocks on `z/.gitignore`, a pipe nobody writes to. A search that
-/// collects every candidate before it reads one never returns; one that
-/// streams them stops at the result cap, before the walk gets there.
 #[cfg(unix)]
 #[tokio::test]
 async fn grep_stops_walking_once_the_result_cap_is_reached() -> R {
@@ -506,7 +503,6 @@ async fn grep_stops_walking_once_the_result_cap_is_reached() -> R {
         run("grep", json!({ "pattern": "marker" }), &c),
     )
     .await;
-    // Opening the pipe for writing lets a blocked walk finish.
     drop(
         std::fs::OpenOptions::new()
             .read(true)
@@ -585,8 +581,6 @@ async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
 async fn a_daemon_in_its_own_session_does_not_hold_the_shell_open() -> R {
     let dir = tempfile::tempdir()?;
     let c = ctx(dir.path(), answer(Reply::Deny(None)).0);
-    // The shell waits for the daemon to leave its process group, or the group
-    // kill at exit would take it too.
     let command = r#"echo up; perl -MPOSIX -e 'POSIX::setsid(); open F, ">ready"; close F; sleep 8' & while [ ! -e ready ]; do sleep 0.05; done; exit 3"#;
 
     let started = Instant::now();
@@ -904,11 +898,9 @@ async fn confine_writes_refuses_outside_paths_while_allowing_inside_writes_and_o
     let mut c = ctx(&wt, answer(Reply::Cancel).0);
     c.confine_writes = true;
 
-    // (e) read outside root still succeeds.
     let read_out = run("read", json!({ "path": outside_file }), &c).await?;
     assert!(read_out.text.contains("main-original"), "{}", read_out.text);
 
-    // (a) absolute path to sibling directory (including shared string prefix) is refused for write & edit.
     let err = fail(
         &c,
         "write",
@@ -939,7 +931,6 @@ async fn confine_writes_refuses_outside_paths_while_allowing_inside_writes_and_o
     assert!(err.contains("write outside worktree"), "{err}");
     assert!(!outside_new.exists());
 
-    // (b) ../ traversal outside root (direct and via nonexistent intermediate dir) is refused.
     for path in [
         "../wt-sibling/main.txt",
         "../wt-sibling/created.txt",
@@ -957,7 +948,6 @@ async fn confine_writes_refuses_outside_paths_while_allowing_inside_writes_and_o
     assert!(err.contains("write outside worktree"), "{err}");
     assert_eq!(std::fs::read_to_string(&outside_file)?, "main-original\n");
 
-    // (d) relative and absolute paths inside root succeed (including new nested files).
     run(
         "write",
         json!({ "path": "nested/new.txt", "content": "hello\n" }),
@@ -995,7 +985,6 @@ async fn confine_writes_refuses_outside_paths_while_allowing_inside_writes_and_o
         "unexpected error: {shell_err}"
     );
 
-    // Default (confine_writes = false) still allows writing to sibling paths.
     c.confine_writes = false;
     run(
         "write",
@@ -1035,7 +1024,6 @@ async fn confine_writes_refuses_symlinks_pointing_outside_root() -> R {
     let mut c = ctx(&wt, answer(Reply::Cancel).0);
     c.confine_writes = true;
 
-    // (c) symlinks pointing outside root (existing file, dir symlink, dangling symlink) are refused.
     for (tool, args) in [
         ("write", json!({ "path": "link_file", "content": "bad\n" })),
         (
@@ -1065,11 +1053,9 @@ async fn confine_writes_refuses_symlinks_pointing_outside_root() -> R {
     assert!(!outside.join("new.txt").exists());
     assert!(!outside.join("dangling_new.txt").exists());
 
-    // Reading through an outside symlink is still allowed.
     let out = run("read", json!({ "path": "link_file" }), &c).await?;
     assert!(out.text.contains("untouched"), "{}", out.text);
 
-    // Writing through a symlink whose target stays inside root succeeds.
     run(
         "edit",
         json!({ "path": "link_inside", "old": "before", "new": "after" }),

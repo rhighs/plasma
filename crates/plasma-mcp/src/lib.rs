@@ -1,18 +1,3 @@
-//! A native MCP client: the servers of `[mcp.<name>]` config tables, their
-//! tools as `mcp__<server>__<tool>`, and one `call`. It speaks the stateless
-//! 2026-07-28 revision (per-request `_meta`, `server/discover`,
-//! `subscriptions/listen`) and the `initialize` handshake revisions
-//! (2025-11-25 down to 2025-03-26) over stdio and streamable HTTP. A server is
-//! probed with `server/discover` first and falls back to `initialize` when it
-//! does not answer like a 2026-07-28 server. The kernel sees only `Servers`.
-//!
-//! A remote server that answers 401 needs a login (OAuth with PKCE and
-//! dynamic client registration); the tokens refresh themselves.
-//!
-//! Not implemented: resources, prompts, sampling, roots, elicitation and tasks. A legacy server request other than `ping` is answered with
-//! JSON-RPC error -32601, and a 2026-07-28 `input_required` result becomes a
-//! tool error.
-
 mod config;
 #[cfg(test)]
 mod disconnect_tests;
@@ -40,7 +25,6 @@ pub use config::{
 };
 pub use rpc::Fail;
 
-/// Deletes the saved login of `name` under `dir`.
 pub fn forget_login(dir: &std::path::Path, name: &str) {
     oauth::forget(dir, name);
 }
@@ -66,8 +50,6 @@ enum Wire {
     Http(Arc<http::Link>),
 }
 
-/// One server connection. `modern` is the era it settled on: with it every
-/// request carries the 2026-07-28 `_meta` and, over HTTP, its headers.
 struct Link {
     wire: Wire,
     modern: AtomicBool,
@@ -89,7 +71,6 @@ impl Link {
         self.modern.store(v, Ordering::Release);
     }
 
-    /// Whether tool definitions carry `x-mcp-header` parameters to mirror.
     fn mirrors(&self) -> bool {
         self.modern() && matches!(self.wire, Wire::Http(_))
     }
@@ -112,6 +93,30 @@ impl Link {
         cancel: &CancellationToken,
         limit: Duration,
     ) -> Result<Value, Fail> {
+        self.call_inner(method, params, extra, true, cancel, limit)
+            .await
+    }
+
+    async fn subscribe_call(
+        &self,
+        method: &str,
+        params: Value,
+        cancel: &CancellationToken,
+        limit: Duration,
+    ) -> Result<Value, Fail> {
+        self.call_inner(method, params, &[], false, cancel, limit)
+            .await
+    }
+
+    async fn call_inner(
+        &self,
+        method: &str,
+        params: Value,
+        extra: &[(String, String)],
+        fatal: bool,
+        cancel: &CancellationToken,
+        limit: Duration,
+    ) -> Result<Value, Fail> {
         let modern = self.modern();
         let params = if modern {
             rpc::with_meta(params)
@@ -120,20 +125,26 @@ impl Link {
         };
         match &self.wire {
             Wire::Stdio(l) => l.call(method, params, cancel, limit).await,
-            Wire::Http(l) if modern => {
-                let mut h = vec![
-                    ("MCP-Protocol-Version".to_owned(), MODERN.to_owned()),
-                    ("Mcp-Method".to_owned(), method.to_owned()),
-                ];
-                if method == "tools/call"
-                    && let Some(n) = params.get("name").and_then(Value::as_str)
-                {
-                    h.push(("Mcp-Name".to_owned(), http::header_value(n)));
+            Wire::Http(l) => {
+                let mut headers = Vec::new();
+                if modern {
+                    headers.push(("MCP-Protocol-Version".to_owned(), MODERN.to_owned()));
+                    headers.push(("Mcp-Method".to_owned(), method.to_owned()));
+                    if method == "tools/call"
+                        && let Some(n) = params.get("name").and_then(Value::as_str)
+                    {
+                        headers.push(("Mcp-Name".to_owned(), http::header_value(n)));
+                    }
+                    headers.extend_from_slice(extra);
                 }
-                h.extend_from_slice(extra);
-                l.call(method, params, &h, true, cancel, limit).await
+                if fatal {
+                    l.call(method, params, &headers, modern, cancel, limit)
+                        .await
+                } else {
+                    l.listen_call(method, params, &headers, modern, cancel, limit)
+                        .await
+                }
             }
-            Wire::Http(l) => l.call(method, params, &[], false, cancel, limit).await,
         }
     }
 
@@ -162,6 +173,13 @@ impl Link {
         match &self.wire {
             Wire::Stdio(l) => l.close().await,
             Wire::Http(l) => l.stop_reader().await,
+        }
+    }
+
+    fn close_sync(&self) {
+        match &self.wire {
+            Wire::Stdio(l) => l.close_sync(),
+            Wire::Http(l) => l.stop_reader_sync(),
         }
     }
 }
@@ -202,7 +220,6 @@ impl Entry {
     }
 }
 
-/// A server's state for `plasma doctor`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     pub name: String,
@@ -212,11 +229,9 @@ pub struct Status {
     pub tools: usize,
     pub tokens: usize,
     pub tool_names: Vec<String>,
-    /// The protocol revision negotiated, empty until the server connected.
     pub protocol: String,
 }
 
-/// Why a call failed. `Display` is what the model sees.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CallError {
     Unknown(String),
@@ -238,7 +253,6 @@ impl fmt::Display for CallError {
 
 impl std::error::Error for CallError {}
 
-/// Every configured server, connected in the background.
 pub struct Servers {
     entries: RwLock<Vec<Arc<Entry>>>,
     changed: Arc<Notify>,
@@ -250,15 +264,10 @@ pub struct Servers {
 }
 
 impl Servers {
-    /// Starts connecting and returns at once; a server that fails to start is
-    /// reported by `take_failures` and its tools are absent. `cwd` is where a
-    /// stdio server without its own `cwd` runs.
     pub fn start(cfgs: Vec<ServerCfg>, http: &reqwest::Client, cwd: PathBuf) -> Self {
         Self::start_with(cfgs, http, cwd, None)
     }
 
-    /// `start`, with a directory for the OAuth tokens of remote servers; with
-    /// none, a server that wants a login just fails.
     pub fn start_with(
         cfgs: Vec<ServerCfg>,
         http: &reqwest::Client,
@@ -268,9 +277,6 @@ impl Servers {
         Self::init(cfgs, http, cwd, creds, false)
     }
 
-    /// Registers configured servers without spawning child processes or HTTP
-    /// handshakes until [`Self::ensure_started`] or [`Self::connect`] is
-    /// called.
     pub fn start_lazy(
         cfgs: Vec<ServerCfg>,
         http: &reqwest::Client,
@@ -310,9 +316,6 @@ impl Servers {
         this
     }
 
-    /// Spawns any configured servers that are still idle. Idempotent; once all
-    /// initial servers have started, subsequent calls return after a single
-    /// atomic load.
     pub fn ensure_started(&self) {
         if self.started.load(Ordering::Acquire) {
             return;
@@ -349,8 +352,6 @@ impl Servers {
             .clone()
     }
 
-    /// Starts `cfg` in place of the server of the same name, if any: the old
-    /// connection ends and a stdio child is killed first.
     pub async fn replace(&self, cfg: ServerCfg) {
         self.remove(&cfg.name).await;
         let e = entry_of(cfg, self.creds.as_deref(), State::Connecting);
@@ -361,9 +362,6 @@ impl Servers {
         self.spawn(&e);
     }
 
-    /// Makes the running servers match `cfgs`: one that is gone stops, one
-    /// whose config changed restarts, one that is new starts, the rest are
-    /// left alone.
     pub async fn apply(&self, cfgs: Vec<ServerCfg>) {
         let have: Vec<(String, ServerCfg)> = self
             .all()
@@ -382,7 +380,6 @@ impl Servers {
         }
     }
 
-    /// Stops and forgets one server. `false` when no server has this name.
     pub async fn remove(&self, name: &str) -> bool {
         if !self.disconnect(name).await {
             return false;
@@ -417,8 +414,6 @@ impl Servers {
         self.all().into_iter().find(|e| e.cfg.name == name)
     }
 
-    /// Connects a server that is off or failed; a connecting or ready one is
-    /// left alone. `false` when no server has this name.
     pub fn connect(&self, name: &str) -> bool {
         let Some(e) = self.entry(name) else {
             return false;
@@ -436,8 +431,6 @@ impl Servers {
         true
     }
 
-    /// Stops one server: its connection ends, a stdio child is killed and its
-    /// tools leave the next request. `false` when no server has this name.
     pub async fn disconnect(&self, name: &str) -> bool {
         let Some(e) = self.entry(name) else {
             return false;
@@ -457,7 +450,6 @@ impl Servers {
         self.all().is_empty()
     }
 
-    /// Waits until every server is ready or failed, at most `wait`.
     pub async fn settled(&self, wait: Duration) {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
@@ -478,7 +470,6 @@ impl Servers {
         }
     }
 
-    /// The tools of every ready server, in config order.
     pub fn tools(&self) -> Vec<Tool> {
         self.all()
             .iter()
@@ -489,7 +480,6 @@ impl Servers {
             .collect()
     }
 
-    /// The ready servers and their tool names.
     pub fn catalog(&self) -> Catalog {
         self.all()
             .iter()
@@ -535,7 +525,6 @@ impl Servers {
             .collect()
     }
 
-    /// Servers that failed since the last call, each named once.
     pub fn take_failures(&self) -> Vec<(String, String)> {
         self.all()
             .iter()
@@ -642,9 +631,6 @@ impl Servers {
         tools::render(&res).map_err(CallError::Failed)
     }
 
-    /// Starts a login for a remote server that needs one: the URL for the
-    /// browser comes back at once, and the server connects when the browser
-    /// returns to the loopback port. A newer login replaces an older one.
     pub async fn login(&self, name: &str) -> Result<String, String> {
         let e = self.entry(name).ok_or("no server has this name")?;
         let Transport::Http { url, .. } = &e.cfg.transport else {
@@ -659,7 +645,15 @@ impl Servers {
             _ => String::new(),
         };
         let (open, flow) = oauth::begin(url, &challenge).await?;
+        if !self.entry(name).is_some_and(|cur| Arc::ptr_eq(&cur, &e)) {
+            return Err("server was removed during login".into());
+        }
         stop_login(&e);
+        *e.state() = State::NeedsAuth {
+            challenge: challenge.clone(),
+            note: None,
+        };
+        self.changed.notify_waiters();
         let (http, cwd, changed) = (
             self.http.clone(),
             self.cwd.clone(),
@@ -687,12 +681,17 @@ impl Servers {
                 changed.notify_waiters();
             })
         };
-        *e.login.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+        if let Some(prev) = e
+            .login
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(task)
+        {
+            prev.abort();
+        }
         Ok(open)
     }
 
-    /// Forgets a server's tokens and reconnects it, which asks for a login
-    /// again. `false` when no server has this name.
     pub async fn logout(&self, name: &str) -> bool {
         let Some(e) = self.entry(name) else {
             return false;
@@ -704,9 +703,6 @@ impl Servers {
         self.connect(name)
     }
 
-    /// Ends every server connection, all at once and within [`CLOSE_WAIT`] in
-    /// all: aborts background tasks and pending logins, closes HTTP sessions,
-    /// and kills and reaps stdio child processes.
     pub async fn shutdown(&self) {
         let stops: Vec<_> = self
             .all()
@@ -741,6 +737,9 @@ impl Drop for Servers {
                 t.abort();
             }
             stop_login(e);
+            if let Some(link) = e.link.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                link.close_sync();
+            }
         }
     }
 }
@@ -801,9 +800,6 @@ fn clear_link(e: &Entry, link: &Arc<Link>) -> bool {
     }
 }
 
-/// Atomically clears `e.link`, transitions `e` to `next`, and takes `e.task`
-/// if `link` is still the active connection. Lock order matches
-/// `stop_connection` (`task` -> `link` -> `state`).
 fn transition_if_current(
     e: &Entry,
     link: &Arc<Link>,
@@ -919,7 +915,10 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
     };
     {
         let link_slot = e.link.lock().unwrap_or_else(PoisonError::into_inner);
-        if !link_slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &link)) {
+        if !link_slot
+            .as_ref()
+            .is_some_and(|cur| Arc::ptr_eq(cur, &link))
+        {
             return;
         }
         *e.state() = State::Ready(tools);
@@ -981,7 +980,6 @@ async fn relist(
     Ok(())
 }
 
-/// What a server turned out to speak.
 enum Era {
     Modern { listen: bool },
     Legacy(String),
@@ -1007,11 +1005,6 @@ fn pick_legacy(supported: &[String]) -> Result<(), Fail> {
     )))
 }
 
-/// Probes with `server/discover`, as the 2026-07-28 backward-compatibility
-/// rules say. A discover result, or a 2026-07-28 protocol error, is a modern
-/// server. Any other answer, or silence, is a legacy server, which gets the
-/// `initialize` handshake on the same connection; only a failed connection or
-/// refused credentials end it here.
 async fn negotiate(link: &Link, limit: Duration) -> Result<Era, Fail> {
     let deadline = tokio::time::Instant::now() + limit;
     let probe = (limit / 2).min(PROBE_MAX).max(Duration::from_millis(1));
@@ -1053,6 +1046,9 @@ async fn negotiate(link: &Link, limit: Duration) -> Result<Era, Fail> {
         },
     }
     link.set_modern(false);
+    if let Wire::Http(h) = &link.wire {
+        h.clear_session();
+    }
     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
     if remaining.is_zero() {
         return Err(Fail::Timeout(limit));
@@ -1060,8 +1056,6 @@ async fn negotiate(link: &Link, limit: Duration) -> Result<Era, Fail> {
     handshake(link, remaining, limit).await.map(Era::Legacy)
 }
 
-/// The `initialize` handshake of 2025-11-25 and earlier; the negotiated
-/// revision.
 async fn handshake(
     link: &Link,
     remaining: Duration,
@@ -1117,9 +1111,6 @@ async fn handshake(
     Ok(v.to_owned())
 }
 
-/// Holds a `subscriptions/listen` stream open for tool list changes, which
-/// reach the connection's change channel as they arrive. A dropped stream is
-/// reopened after a growing pause, with a re-list to catch what it missed.
 async fn subscribe(link: &Link, changed: &mpsc::UnboundedSender<()>) {
     let mut wait = Duration::from_secs(1);
     let mut again = false;
@@ -1130,7 +1121,7 @@ async fn subscribe(link: &Link, changed: &mpsc::UnboundedSender<()>) {
         again = true;
         let started = tokio::time::Instant::now();
         let res = link
-            .call(
+            .subscribe_call(
                 "subscriptions/listen",
                 json!({ "notifications": { "toolsListChanged": true } }),
                 &CancellationToken::new(),
@@ -1149,7 +1140,11 @@ async fn subscribe(link: &Link, changed: &mpsc::UnboundedSender<()>) {
     }
 }
 
-async fn list(link: &Link, limit: Duration, cancel: &CancellationToken) -> Result<Vec<Value>, Fail> {
+async fn list(
+    link: &Link,
+    limit: Duration,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, Fail> {
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..PAGES {

@@ -1,5 +1,3 @@
-//! Wrapped text lines for the `/goal` overlay, scrolled by the selection.
-
 use crate::layout::wrap_text;
 use crate::overlays::scrolled_in;
 use crate::theme::{TextRole, Theme};
@@ -25,5 +23,5 @@ pub fn lines(
             wrap_text(&row.title, width, style)
         })
         .collect();
-    scrolled_in(wrapped, scroll, height).0
+    scrolled_in(wrapped, scroll, height)
 }

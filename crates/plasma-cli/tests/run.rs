@@ -1,6 +1,3 @@
-//! `plasma run`: one prompt in the foreground, no TUI. A scripted
-//! OpenAI-compatible server stands in for the provider.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;

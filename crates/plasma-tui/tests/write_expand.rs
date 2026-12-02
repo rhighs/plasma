@@ -1,6 +1,3 @@
-//! Expanding a `write` call: what it wrote, its diff when it overwrote, the
-//! caps, and the toggle that expands every call.
-
 mod common;
 
 use common as fixture;

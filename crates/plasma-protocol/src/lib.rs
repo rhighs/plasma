@@ -1,5 +1,3 @@
-//! Typed requests, responses and events for the local Plasma kernel adapter.
-
 pub mod client;
 pub mod error;
 pub mod events;

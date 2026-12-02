@@ -1,9 +1,3 @@
-//! Slash commands from the manifest, answered by the client.
-//!
-//! Only a draft that starts with `/` reaches this module: `new` typed as a
-//! word is a prompt. A manifest name runs here; a name only the
-//! server lists runs on the server; anything else stays a prompt.
-
 use crate::app::{AppState, Notice};
 use crate::commands::{self, CommandSpec, Scope};
 use crate::composer::{is_known_command, is_known_skill, slash_command};
@@ -29,13 +23,11 @@ fn command_target(state: &AppState, name: &str) -> Option<CommandTarget> {
     }
 }
 
-/// Whether submission handles the current draft as a slash command.
 pub fn draft_is_command(state: &AppState) -> bool {
     if state.composer.mode() != crate::composer::Mode::Prompt {
         return false;
     }
     let draft = state.composer.draft();
-    // A folded paste in the arguments cannot change the leading command name.
     let head = draft.split_whitespace().next().unwrap_or_default();
     let expanded;
     let draft = if head.contains("[pasted") || head.contains("[Pasted") {
@@ -47,7 +39,6 @@ pub fn draft_is_command(state: &AppState) -> bool {
     slash_command(draft).is_some_and(|(name, _)| command_target(state, name).is_some())
 }
 
-/// Run the slash command in the draft. `None` when the draft is not one.
 pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     let draft = state.composer.expand(state.composer.draft());
     let (name, arguments) = slash_command(&draft)
@@ -57,7 +48,6 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     state.home_return_rev = None;
     if let CommandTarget::Builtin(spec) = target {
         if spec.name == "connect" && !arguments.is_empty() {
-            // An API key never enters the prompt history.
             state.composer.clear_draft();
         } else {
             state.composer.take_for_command();
@@ -69,8 +59,6 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     Some(server_command(state, name, arguments))
 }
 
-/// Runs `/name` with no arguments, as a `/settings` row does, without
-/// touching the draft or the prompt history.
 pub(crate) fn run_named(state: &mut AppState, name: &str) -> Vec<Effect> {
     let Some(spec) = commands::find(name) else {
         return Vec::new();
@@ -112,18 +100,14 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
     }
 }
 
-/// Show informational feedback above the status line.
 pub(crate) fn tell(state: &mut AppState, text: &str) {
     state.set_notice(Notice::info(text));
 }
 
-/// [`tell`] for a failure or a rejected command.
 pub(crate) fn warn(state: &mut AppState, text: &str) {
     state.set_notice(Notice::error(text));
 }
 
-/// A skill or server command runs in the active session, or in a new one
-/// that it starts.
 fn server_command(state: &mut AppState, name: String, text: String) -> Vec<Effect> {
     if let Some(session_id) = state.active_session.clone() {
         return vec![Effect::RunCommand {
@@ -148,7 +132,6 @@ fn server_command(state: &mut AppState, name: String, text: String) -> Vec<Effec
     }]
 }
 
-/// The active session, or a notice that the command needs one.
 fn session(state: &mut AppState, name: &str) -> Option<String> {
     let session_id = state.active_session.clone();
     if session_id.is_none() {
@@ -239,8 +222,6 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     }]
 }
 
-/// The values `/name <arg>` can complete, as value and detail, from state the
-/// client already holds. Empty for a command without a fixed value set.
 pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<String>)> {
     let fixed = |vals: &[(&str, &str)]| {
         vals.iter()
@@ -396,7 +377,6 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             wire: None,
         }];
     }
-    // An expired attempt no longer takes a code, so the text is an API key.
     if state
         .oauth
         .as_ref()
@@ -445,9 +425,6 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     }]
 }
 
-/// Connect an integration without a typed key: opens a choice form when both
-/// OAuth and API key are supported, starts OAuth/command directly when single,
-/// or opens a masked key / custom endpoint form.
 pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Vec<Effect> {
     if integration == "custom" {
         return crate::manage::open_connect_custom(state);
@@ -500,8 +477,6 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
     Vec::new()
 }
 
-/// The model the next prompt uses: the session's, the latest assistant step's,
-/// the carried selection, or the configured default.
 pub(crate) fn current_model(state: &AppState) -> Option<plasma_protocol::ModelRef> {
     if let Some(session_id) = state.active_session() {
         let session_model = state
@@ -509,17 +484,14 @@ pub(crate) fn current_model(state: &AppState) -> Option<plasma_protocol::ModelRe
             .get(session_id)
             .and_then(|summary| summary.model_ref.clone())
             .or_else(|| {
-                state
-                    .transcript
-                    .messages(session_id)
-                    .iter()
-                    .rev()
-                    .find_map(|message| match &message.kind {
+                state.transcript.messages(session_id).iter().rev().find_map(
+                    |message| match &message.kind {
                         crate::transcript::MessageKind::Assistant(assistant) => {
                             assistant.model.clone()
                         }
                         _ => None,
-                    })
+                    },
+                )
             });
         if session_model.is_some() {
             return session_model;
@@ -538,7 +510,6 @@ pub(crate) fn current_model(state: &AppState) -> Option<plasma_protocol::ModelRe
         .and_then(crate::parse_model_slug)
 }
 
-/// The effort levels a model offers, in catalogue order.
 pub(crate) fn efforts(state: &AppState, model: &plasma_protocol::ModelRef) -> Vec<String> {
     state
         .catalog
@@ -555,8 +526,6 @@ pub(crate) fn efforts(state: &AppState, model: &plasma_protocol::ModelRef) -> Ve
         .unwrap_or_default()
 }
 
-/// `/effort` opens the effort picker for the session's model; `/effort <level>`
-/// sets one across sessions.
 pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
     let Some(current) = current_model(state) else {
         warn(state, "/effort needs a model; pick one with /models");
@@ -591,9 +560,6 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
     })]
 }
 
-/// `/cd <directory>` moves the session; the server resolves the directory
-/// against the session's. Before a session exists it switches the location,
-/// resolving a relative directory against the current one here.
 fn change_directory(state: &mut AppState, directory: &str) -> Vec<Effect> {
     if directory.is_empty() {
         warn(state, "/cd takes a directory: /cd <directory>");
@@ -611,8 +577,6 @@ fn change_directory(state: &mut AppState, directory: &str) -> Vec<Effect> {
     vec![Effect::ChangeLocation { directory }]
 }
 
-/// Join a relative directory onto `base` and drop its `.` and `..` parts. An
-/// absolute, `~` or `$NAME` directory is kept for the client to expand.
 fn resolve_directory(base: Option<&str>, directory: &str) -> String {
     use std::path::{Component, Path, PathBuf};
     let path = Path::new(directory);

@@ -1,11 +1,3 @@
-//! Performance benchmark and regression suite for a 2,000-message session (END-3838).
-//!
-//! Run with `--nocapture` to inspect per-frame timings across:
-//! (a) typing in the prompt (unchanged transcript),
-//! (b) scrolling (page up / page down),
-//! (c) streaming a delta into the last message,
-//! (d) initial open / cold measure.
-
 mod common;
 
 use common as fixture;
@@ -78,7 +70,6 @@ fn build_2000_message_session() -> AppState {
                 ))],
             ),
             _ => {
-                // Keep the very last message open/streaming so we can stream deltas into it.
                 let mut m = fixture::assistant(
                     &id,
                     t,
@@ -113,7 +104,6 @@ fn bench_and_verify_2000_message_session_frames() -> Test {
     let mut state = build_2000_message_session();
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
 
-    // (d) Initial open / cold measure
     let t_open = Instant::now();
     let mut renderer = Renderer::new(theme);
     let initial = fullscreen_tail(&mut renderer, &mut state, 500_000.0, WIDTH, HEIGHT, theme);
@@ -122,7 +112,6 @@ fn bench_and_verify_2000_message_session_frames() -> Test {
     assert!(initial.rows > MESSAGE_COUNT);
     assert!(initial_wraps > 0);
 
-    // Breakdown of one warm frame (state.blocks + sequence + measure + append_view)
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
@@ -146,7 +135,6 @@ fn bench_and_verify_2000_message_session_frames() -> Test {
     }
     let measure_us = avg_us(t_measure.elapsed(), warm_iters);
 
-    // (a) Typing in prompt (unchanged transcript)
     let wraps_before_typing = renderer.wraps();
     let type_iters = 50;
     let t_typing = Instant::now();
@@ -159,7 +147,6 @@ fn bench_and_verify_2000_message_session_frames() -> Test {
     let typing_us = avg_us(t_typing.elapsed(), type_iters);
     let typing_wraps = renderer.wraps() - wraps_before_typing;
 
-    // (b) Scrolling (page up / page down)
     let wraps_before_scroll = renderer.wraps();
     let scroll_iters = 40;
     let t_scroll = Instant::now();
@@ -176,7 +163,6 @@ fn bench_and_verify_2000_message_session_frames() -> Test {
     let scroll_us = avg_us(t_scroll.elapsed(), scroll_iters);
     let scroll_wraps = renderer.wraps() - wraps_before_scroll;
 
-    // (c) Streaming a delta into the last message (with per-stage breakdown)
     let wraps_before_stream = renderer.wraps();
     let stream_iters = 40;
     let last_id = format!("msg_{:04}", MESSAGE_COUNT - 1);
@@ -241,8 +227,6 @@ fn bench_and_verify_2000_message_session_frames() -> Test {
     let stream_us = avg_us(t_stream.elapsed(), stream_iters);
     let stream_wraps = renderer.wraps() - wraps_before_stream;
 
-    // Also verify compact fullscreen mode on 2,000 messages keeps zero unchanged re-wraps
-    // when typing, scrolling, or streaming into the tail message.
     state.settings.tools = Some("compact".to_string());
     renderer.set_compact(true);
     let compact_open = fullscreen_tail(&mut renderer, &mut state, 501_000.0, WIDTH, HEIGHT, theme);
@@ -316,8 +300,6 @@ fn bench_and_verify_2000_message_session_frames() -> Test {
         stream_wraps, stream_iters as u64,
         "streaming {stream_iters} deltas should re-wrap only the 1 tail item per delta"
     );
-    // Generous regression ceilings so debug/CI builds never flake while still
-    // catching O(N) per-frame regressions.
     assert!(
         typing_us < 5_000.0,
         "typing frame too slow on 2,000 messages: {typing_us:.1} µs"

@@ -1,5 +1,3 @@
-//! Color and glyph tier detection, plus Unicode display-width checks.
-
 use plasma_tui::layout::{grapheme_width, measure};
 use plasma_tui::terminal;
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
@@ -29,7 +27,6 @@ fn the_four_tiers_resolve_console_in_precedence_order() {
     assert_eq!(detect(&[("TERM", "dumb")]).color_tier(), ColorTier::Mono);
     assert_eq!(detect(&[("TERM", "dumb")]).glyph_tier(), GlyphTier::Ascii);
 
-    // An explicit override wins over every ambient signal.
     assert_eq!(
         detect(&[
             ("PLASMA_COLOR", "256"),
@@ -98,21 +95,16 @@ fn glyph_tiers_follow_the_terminal_and_locale() {
 
 #[test]
 fn the_width_corrections_match_the_ported_rules() {
-    // Text presentation is one cell; adding VS16 makes it two.
     assert_eq!(measure("☀"), 1);
     assert_eq!(measure("☀\u{fe0f}"), 2);
     assert_eq!(measure("❤"), 1);
     assert_eq!(measure("❤\u{fe0f}"), 2);
-    // ZWJ families and flags are one two-cell cluster each.
     assert_eq!(measure("👨\u{200d}👩\u{200d}👧"), 2);
     assert_eq!(measure("🇯🇵"), 2);
-    // Keycaps stay two cells; without VS16 the cluster is text presentation.
     assert_eq!(measure("1\u{fe0f}\u{20e3}"), 2);
     assert_eq!(measure("#\u{20e3}"), 1);
-    // East-Asian wide characters keep their two columns.
     assert_eq!(measure("中"), 2);
     assert_eq!(measure("日本語"), 6);
-    // Skin-tone modifiers stay inside the cluster.
     assert_eq!(measure("👩🏽"), 2);
     assert_eq!(grapheme_width("a"), 1);
     assert_eq!(measure("\x1b[31mred\x1b[0m"), 3, "escapes never count");

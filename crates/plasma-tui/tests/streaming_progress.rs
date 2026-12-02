@@ -178,7 +178,6 @@ fn inline_streaming_commits_long_responses_and_final_answers_without_clipping_or
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let mut renderer = Renderer::new(theme);
 
-    // Load a user prompt + completed tool call, then stream a long response in the same turn.
     common::load(
         &mut state,
         vec![
@@ -270,7 +269,6 @@ fn inline_streaming_commits_long_responses_and_final_answers_without_clipping_or
         );
     }
 
-    // Complete the text block and assistant turn.
     update(
         &mut state,
         Msg::Event(Box::new(common::event(

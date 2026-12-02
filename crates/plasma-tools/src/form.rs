@@ -22,7 +22,6 @@ pub const MAX_TEXT: usize = 500;
 pub const MAX_OPTIONS: usize = 16;
 pub const MAX_OPTION: usize = 200;
 
-/// The validated arguments go to the caller as-is; the answer comes back as JSON.
 pub(crate) async fn ask_user(args: Value, ctx: &Ctx) -> Result<Output, Error> {
     let parsed: Args =
         serde_json::from_value(args.clone()).map_err(|err| Error::Args(err.to_string()))?;

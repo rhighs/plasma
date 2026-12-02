@@ -1,10 +1,3 @@
-//! Completion notifications: when a background task ends,
-//! the parent session gets a synthetic user message with each result, so the
-//! model never has to poll. Completions gather into one message while the
-//! parent has not read the previous one, and a session is woken at most once
-//! per `GAP`. Whether a task was already told about is read from the parent's
-//! log, so a restart neither repeats nor drops one.
-
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -31,7 +24,6 @@ pub(crate) struct Note {
     pub title: String,
     pub status: String,
     pub body: String,
-    /// The transcript row of a run's note, when it has one of its own.
     pub row: Option<String>,
 }
 
@@ -52,8 +44,6 @@ impl Notes {
     }
 }
 
-/// Ensures `Notes.flushing` is cleared and waiters are woken if `flush_notes`
-/// is cancelled or dropped mid-await.
 struct FlushGuard<'a> {
     kernel: &'a Kernel,
     sid: &'a str,
@@ -79,9 +69,6 @@ impl Drop for FlushGuard<'_> {
     }
 }
 
-/// Active `shell(wait)` waiter on a session. While held, `flush_notes` defers
-/// flushing `pending` into `run.queue` so completions return directly to the
-/// waiter; dropping restarts the flusher if unconsumed notes remain.
 pub(crate) struct NoteWaitGuard {
     kernel: Kernel,
     sid: String,
@@ -160,7 +147,6 @@ fn block(n: &Note) -> String {
     )
 }
 
-/// How many leading notes fit one message; a message holds at least one.
 fn fit(list: &[Note]) -> usize {
     let mut size = 0;
     for (i, n) in list.iter().enumerate() {
@@ -206,8 +192,6 @@ fn batch_desc(list: &[Note]) -> String {
     format!("{total} tasks finished ({})", parts.join(", "))
 }
 
-/// The text the model reads, the transcript description and the metadata
-/// that records which tasks the message covers.
 fn compose(list: &[Note]) -> (String, String, Value) {
     let text = list.iter().map(block).collect::<Vec<_>>().join("\n");
     let desc = match list {
@@ -231,7 +215,6 @@ fn compose(list: &[Note]) -> (String, String, Value) {
     (text, desc, meta)
 }
 
-/// A transcript line no turn follows.
 pub(crate) fn note_events(sid: &str, text: &str, desc: &str, meta: &Value) -> Vec<NewEvent> {
     let (rid, mid) = (id("inbox"), id("msg"));
     vec![
@@ -305,12 +288,6 @@ impl Kernel {
         }
     }
 
-    /// Queues a notification for `sid`. Notes that arrive within a short
-    /// window, or while an earlier notification still waits in the queue,
-    /// leave as one message; a long backlog splits into messages of at most
-    /// `LIMIT` bytes, one per `GAP`. A flush the session cannot queue yet,
-    /// such as one whose credentials are temporarily missing, retries until it
-    /// lands (or drops cleanly if the session was deleted).
     pub(crate) fn notify(&self, sid: &str, n: Note) {
         let n = clipped(n);
         if self.inner.stopping.load(Ordering::Acquire) {
@@ -372,10 +349,6 @@ impl Kernel {
         });
     }
 
-    /// Sends the oldest notes that fit one message, once the parent has read
-    /// the last one and `GAP` has passed. A failed batch keeps its request id, so
-    /// a row it already wrote is the one that counts. Returns whether notes
-    /// remain.
     async fn flush_notes(&self, sid: &str) -> Result<bool> {
         let held = self
             .runs()
@@ -467,10 +440,6 @@ impl Kernel {
         Ok(more)
     }
 
-    /// Takes the finished-task notes not yet delivered to `sid` (from `inflight`,
-    /// `pending`, or already-flushed steering notes waiting in `run.queue`), as
-    /// the model reads them, and durably marks them notified so neither the
-    /// current turn nor a restart repeats them.
     pub(crate) async fn take_notes(&self, sid: &str) -> Result<Option<String>> {
         let (inflight, pending) = {
             let mut m = self.notes();
@@ -487,7 +456,11 @@ impl Kernel {
             if let Some((ref rid, ref batch)) = inflight {
                 let event_id = format!("prompt:{sid}:{rid}");
                 if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
-                    evs.push(ev(sid, kind::PROMPT_CANCELLED, json!({ "request_id": rid })));
+                    evs.push(ev(
+                        sid,
+                        kind::PROMPT_CANCELLED,
+                        json!({ "request_id": rid }),
+                    ));
                 }
                 for n in batch {
                     tasks.push(json!({ "id": n.id, "attempt": n.attempt }));
@@ -519,9 +492,6 @@ impl Kernel {
             return Ok(Some(blocks.join("\n")));
         }
 
-        // Also claim any task notifications that the 150ms flusher already moved
-        // into `run.queue` before `shell(wait)` was invoked, cancelling their
-        // queued steering prompts so the model does not receive them twice.
         let stolen: Vec<Job> = {
             let mut runs = self.runs();
             if let Some(run) = runs.get_mut(sid) {
@@ -548,7 +518,11 @@ impl Kernel {
         let mut texts = Vec::new();
         for job in &stolen {
             if let Some(rid) = &job.request_id {
-                evs.push(ev(sid, kind::PROMPT_CANCELLED, json!({ "request_id": rid })));
+                evs.push(ev(
+                    sid,
+                    kind::PROMPT_CANCELLED,
+                    json!({ "request_id": rid }),
+                ));
             }
             if let Some(list) = job
                 .synthetic
@@ -617,9 +591,6 @@ impl Kernel {
     }
 }
 
-/// Finished background tasks whose parent was never told because the
-/// process ended first. Returns the
-/// jobs that start a turn.
 pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let live: HashSet<String> = read.sessions()?.val.into_iter().map(|s| s.id).collect();
@@ -643,7 +614,13 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         let notes: Vec<Note> = task::fold(&log)
             .iter()
             .filter(|t| t.done() && t.background && t.kind != "resumed")
-            .map(note_of)
+            .map(|t| {
+                if t.kind == "shell" {
+                    note_of(t)
+                } else {
+                    task::agent_completion_note(t)
+                }
+            })
             .collect();
         let notes: Vec<Note> = notes
             .into_iter()
@@ -880,7 +857,6 @@ mod tests {
         push(&k, &sid, note("t_flushed"));
         assert!(!k.flush_notes(&sid).await?);
         assert_eq!(k.runs().get(&sid).map(|r| r.queue.len()), Some(1));
-        // Add a non-note user prompt behind it and ensure take_notes preserves it.
         if let Some(run) = k.runs().get_mut(&sid) {
             run.queue.push_back(Job {
                 request_id: Some("user_req".into()),
@@ -945,14 +921,26 @@ mod tests {
         );
 
         let (_, desc_fail, _) = compose(&[
-            Note { status: "failed".into(), ..note("a") },
-            Note { status: "failed".into(), ..note("b") },
+            Note {
+                status: "failed".into(),
+                ..note("a")
+            },
+            Note {
+                status: "failed".into(),
+                ..note("b")
+            },
         ]);
         assert_eq!(desc_fail, "2 tasks failed");
         let (_, desc_mix, _) = compose(&[
             note("a"),
-            Note { status: "failed".into(), ..note("b") },
-            Note { status: "cancelled".into(), ..note("c") },
+            Note {
+                status: "failed".into(),
+                ..note("b")
+            },
+            Note {
+                status: "cancelled".into(),
+                ..note("c")
+            },
         ]);
         assert_eq!(desc_mix, "3 tasks finished (1 failed, 1 cancelled)");
         Ok(())

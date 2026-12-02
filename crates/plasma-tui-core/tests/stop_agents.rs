@@ -116,8 +116,6 @@ fn stop_confirmation_survives_an_already_pending_form() -> Result<(), Box<dyn st
     )?;
     assert!(state.requests.form_in(&state.request_scope()).is_some());
 
-    // Asking to stop a task (e.g. from `/tasks` or `ShellView`) while a form is
-    // already waiting must keep `stop_ask` intact so `y` cancels the task.
     ask(&mut state, &["tsk_1"], "scout");
     assert!(
         state.stop_ask.is_some(),
@@ -151,7 +149,6 @@ fn clearing_todos_on_root_never_resurrects_stale_child_checklist()
     );
     assert_eq!(state.active_todos().len(), 1);
 
-    // Clearing todos on root clears the checklist for both root and child views.
     common::send_json(
         &mut state,
         "evt_todo_clear",

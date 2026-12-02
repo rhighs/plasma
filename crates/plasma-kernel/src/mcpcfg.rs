@@ -1,7 +1,3 @@
-//! `[mcp.<name>]` tables across the `.plasma` layers: finding, resolving and
-//! edit-preserving writes. A typed secret never reaches `config.toml`: it is
-//! kept in a mode 0600 file and the table holds a `${file:PATH}` reference.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -28,8 +24,6 @@ pub struct Resolved {
     pub off: Vec<(String, String)>,
 }
 
-/// Every table of every layer, outermost first; an inner layer replaces an
-/// outer table of the same name.
 pub fn find(cwd: &Path) -> Result<Vec<Found>, String> {
     find_layers(&prompt::layers(cwd))
 }
@@ -80,7 +74,6 @@ fn one(f: &Found, res: &mut Resolved) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates every table; the first bad one is an error.
 pub fn resolve(all: &[Found]) -> Result<Resolved, String> {
     let mut res = Resolved::default();
     for f in all {
@@ -89,8 +82,6 @@ pub fn resolve(all: &[Found]) -> Result<Resolved, String> {
     Ok(res)
 }
 
-/// `resolve`, where a bad table is a server that does not run, with the
-/// reason, so one broken entry cannot stop the others.
 pub fn resolve_each(all: &[Found]) -> Resolved {
     let mut res = Resolved::default();
     for f in all {
@@ -114,8 +105,6 @@ pub fn layer_file(layer: Layer, cwd: &Path) -> Result<PathBuf, String> {
     })
 }
 
-/// What to write. Values may hold a literal secret, a `${VAR}` reference or
-/// `@file:PATH`.
 #[derive(Debug, Clone, Default)]
 pub struct Draft {
     pub name: String,
@@ -195,7 +184,8 @@ fn secure(creds: &Path, name: &str, key: &str, raw: &str) -> Result<String, Stri
     if raw.is_empty() {
         return Ok(String::new());
     }
-    let file = creds.join(format!("mcp-{}-{}", slug(name), slug(key)));
+    let srv = slug(name);
+    let file = creds.join(format!("mcp-{}-{srv}-{}", srv.len(), slug(key)));
     private(&file, raw)?;
     Ok(format!("${{file:{}}}", shown(&file)))
 }
@@ -307,9 +297,6 @@ fn is_server_header(header: &str, own: &str, sub: &str) -> bool {
     header == own || header.starts_with(sub)
 }
 
-/// Every `[mcp.<name>]` and `[mcp.<name>.*]` section range in `text`, in order,
-/// so scattered subtables (e.g. `[mcp.foo.env]` separated by another table) are
-/// replaced or removed cleanly without leaving stale subtables behind.
 fn ranges(text: &str, name: &str) -> Vec<(usize, usize)> {
     let own = format!("mcp.{name}");
     let sub = format!("mcp.{name}.");
@@ -333,10 +320,6 @@ fn ranges(text: &str, name: &str) -> Vec<(usize, usize)> {
     out
 }
 
-fn range(text: &str, name: &str) -> Option<(usize, usize)> {
-    ranges(text, name).into_iter().next()
-}
-
 fn read(file: &Path) -> Result<String, String> {
     match std::fs::read_to_string(file) {
         Ok(t) => Ok(t),
@@ -345,7 +328,6 @@ fn read(file: &Path) -> Result<String, String> {
     }
 }
 
-/// Replaces `file` with `text` through a temp file, keeping its permissions.
 pub fn save(file: &Path, text: &str) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{}: {e}", file.display());
     if let Some(dir) = file.parent() {
@@ -376,8 +358,6 @@ fn put(file: &Path, name: &str, f: &plasma_mcp::File) -> Result<(), String> {
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let found = ranges(&text, name);
     if !found.is_empty() {
-        // Remove any scattered trailing subtables first (in reverse order),
-        // then replace the first section with the complete rendered block.
         for &(a, b) in found.iter().skip(1).rev() {
             lines.drain(a..b);
         }
@@ -404,9 +384,6 @@ fn put(file: &Path, name: &str, f: &plasma_mcp::File) -> Result<(), String> {
     save(file, &out)
 }
 
-/// Writes one table to `layer`, or to the layer that holds it when `layer` is
-/// None and it exists, else to the global one. `replace` false refuses an
-/// existing name.
 pub fn add(
     cwd: &Path,
     creds: &Path,
@@ -429,8 +406,6 @@ pub fn add(
     Ok(file)
 }
 
-/// Drops the table from the layer that defines it and the credential files
-/// the server kept; None when no layer has it.
 pub fn remove(cwd: &Path, creds: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     let all = find(cwd)?;
     let Some(f) = select(&all, name)? else {
@@ -457,29 +432,37 @@ pub fn remove(cwd: &Path, creds: &Path, name: &str) -> Result<Option<PathBuf>, S
     }
     toml::from_str::<Doc>(&out).map_err(|e| format!("{}: {e}", f.file.display()))?;
     save(&f.file, &out)?;
-    // Remove only credential files belonging to this exact server (not sibling
-    // servers sharing a prefix like `db` vs `db-prod`), plus its OAuth token file.
     let srv = slug(name);
-    for key in f.cfg.headers.keys().chain(f.cfg.env.keys()) {
-        let _ = std::fs::remove_file(creds.join(format!("mcp-{srv}-{}", slug(key))));
+    for (key, val) in f.cfg.headers.iter().chain(f.cfg.env.iter()) {
+        let key_slug = slug(key);
+        let _ = std::fs::remove_file(creds.join(format!("mcp-{}-{srv}-{key_slug}", srv.len())));
+        let legacy = creds.join(format!("mcp-{srv}-{key_slug}"));
+        if val.contains(&format!("mcp-{srv}-{key_slug}")) {
+            let _ = std::fs::remove_file(legacy);
+        }
     }
     plasma_mcp::forget_login(creds, name);
     Ok(Some(f.file.clone()))
 }
 
-/// Sets `enabled` in the table; false when no layer has it.
 pub fn set_enabled(cwd: &Path, name: &str, on: bool) -> Result<bool, String> {
     let all = find(cwd)?;
     let Some(f) = select(&all, name)? else {
         return Ok(false);
     };
     let text = read(&f.file)?;
-    let (a, b) = range(&text, name)
+    let spans = ranges(&text, name);
+    let &(first_a, _) = spans
+        .first()
         .ok_or_else(|| format!("{}: edit mcp.{name} by hand", f.file.display()))?;
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let own = format!("mcp.{name}");
     let line = format!("enabled = {on}");
-    if let Some(hdr) = (a..b).find(|&i| header_of(&lines[i]) == Some(own.as_str())) {
+    if let Some((hdr, b)) = spans.iter().find_map(|&(a, b)| {
+        (a..b)
+            .find(|&i| header_of(&lines[i]) == Some(own.as_str()))
+            .map(|hdr| (hdr, b))
+    }) {
         let end = (hdr + 1..b)
             .find(|&i| header_of(&lines[i]).is_some())
             .unwrap_or(b);
@@ -493,7 +476,7 @@ pub fn set_enabled(cwd: &Path, name: &str, on: bool) -> Result<bool, String> {
             None => lines.insert(hdr + 1, line),
         }
     } else {
-        lines.splice(a..a, [format!("[{own}]"), line, String::new()]);
+        lines.splice(first_a..first_a, [format!("[{own}]"), line, String::new()]);
     }
     let mut out = lines.join("\n");
     out.push('\n');

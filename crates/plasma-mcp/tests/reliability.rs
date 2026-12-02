@@ -74,9 +74,6 @@ fn test_http_client() -> R<reqwest::Client> {
     Ok(reqwest::Client::builder().no_proxy().http1_only().build()?)
 }
 
-/// Requirement 1 (stdio): a server that never answers `initialize` — whether
-/// completely silent or after rejecting `server/discover` — respects its
-/// connect timeout bound cleanly and kills/reaps the hung subprocess.
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_server_that_never_answers_initialize_respects_connect_timeout() -> R {
@@ -149,8 +146,6 @@ done"#,
     Ok(())
 }
 
-/// Requirement 1 (HTTP): a server that accepts TCP connections but never
-/// answers `initialize` respects the connect timeout bound cleanly.
 #[tokio::test]
 async fn http_server_that_never_answers_initialize_respects_connect_timeout() -> R {
     let ln = TcpListener::bind("127.0.0.1:0").await?;
@@ -171,7 +166,6 @@ async fn http_server_that_never_answers_initialize_respects_connect_timeout() ->
                 )
                 .await;
             } else {
-                // Hold the initialize socket open without replying.
                 held.push(sock);
             }
         }
@@ -210,8 +204,6 @@ async fn http_server_that_never_answers_initialize_respects_connect_timeout() ->
     Ok(())
 }
 
-/// Requirement 2 (HTTP): a hanging tool call is cancelled promptly on timeout
-/// OR CancellationToken and never stalls subsequent calls.
 #[tokio::test]
 async fn http_hanging_tool_call_cancels_on_timeout_and_token_without_stalling() -> R {
     let ln = TcpListener::bind("127.0.0.1:0").await?;
@@ -298,7 +290,6 @@ async fn http_hanging_tool_call_cancels_on_timeout_and_token_without_stalling() 
     s.settled(Duration::from_secs(5)).await;
     assert_eq!(s.status()[0].state, "ready");
 
-    // 1. Timeout cancels promptly and returns clear timeout error.
     let started = Instant::now();
     let res = s
         .call("mcp__web__hang", json!({}), &CancellationToken::new())
@@ -310,7 +301,6 @@ async fn http_hanging_tool_call_cancels_on_timeout_and_token_without_stalling() 
     );
     assert!(started.elapsed() < Duration::from_secs(2));
 
-    // Subsequent call succeeds immediately.
     let ok = s
         .call(
             "mcp__web__echo",
@@ -320,7 +310,6 @@ async fn http_hanging_tool_call_cancels_on_timeout_and_token_without_stalling() 
         .await?;
     assert_eq!(ok, "ok:after-timeout");
 
-    // 2. CancellationToken interrupts promptly.
     let cancel = CancellationToken::new();
     let c = cancel.clone();
     tokio::spawn(async move {
@@ -332,13 +321,11 @@ async fn http_hanging_tool_call_cancels_on_timeout_and_token_without_stalling() 
     assert_eq!(res, Err(CallError::Cancelled));
     assert!(started.elapsed() < Duration::from_millis(500));
 
-    // Pre-cancelled token never even hits the server.
     let hits_before = hang_hits.load(Ordering::SeqCst);
     let res = s.call("mcp__web__hang", json!({}), &cancel).await;
     assert_eq!(res, Err(CallError::Cancelled));
     assert_eq!(hang_hits.load(Ordering::SeqCst), hits_before);
 
-    // Subsequent call still succeeds immediately.
     let ok = s
         .call(
             "mcp__web__echo",
@@ -353,13 +340,10 @@ async fn http_hanging_tool_call_cancels_on_timeout_and_token_without_stalling() 
     Ok(())
 }
 
-/// Requirement 2 (stdio): a hanging tool call is cancelled promptly on timeout
-/// OR CancellationToken and does not stall subsequent calls.
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_hanging_tool_call_cancels_on_timeout_and_token_without_stalling() -> R {
     let dir = tempfile::tempdir()?;
-    // Drops `hang` requests without replying while continuing to serve `echo`.
     let script = r#"
 while IFS= read -r req; do
     id=${req#*'"id":'}
@@ -417,9 +401,6 @@ done
     Ok(())
 }
 
-/// Requirement 3 (stdio): a server process that dies mid-session fails its
-/// in-flight call once with a clear error, records its failed state cleanly,
-/// exposes zero tools, and does NOT spin in a retry loop.
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
@@ -461,7 +442,6 @@ done"#,
     };
     assert!(why.contains("server closed"), "{why}");
 
-    // Immediately recorded as failed with zero tools (no race).
     let st = s.status();
     assert_eq!(st[0].state, "failed");
     assert!(
@@ -477,7 +457,6 @@ done"#,
     assert_eq!(s.take_failures().len(), 1);
     assert!(s.take_failures().is_empty());
 
-    // Confirm no background retry loop restarts the process.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(std::fs::read_to_string(&starts)?, "x");
     assert_eq!(s.status()[0].state, "failed");
@@ -486,10 +465,6 @@ done"#,
     Ok(())
 }
 
-/// Requirement 3 (HTTP, both legacy and modern 2026-07-28 with subscriptions):
-/// an HTTP server that drops connections mid-session fails its in-flight call
-/// once, records failed state cleanly, exposes zero tools, and does not spin
-/// in a retry loop.
 #[tokio::test]
 async fn http_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
     for modern in [false, true] {
@@ -513,7 +488,6 @@ async fn http_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
                 let mut drop_rx = drop_tx.subscribe();
                 tokio::spawn(async move {
                     if dead.load(Ordering::SeqCst) {
-                        // Drop the connection abruptly without writing a response.
                         return;
                     }
                     let Some(req) = read_req(&mut sock).await else {
@@ -527,8 +501,6 @@ async fn http_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
                     let id = &req.body["id"];
                     if method == "tools/call" {
                         posts.fetch_add(1, Ordering::SeqCst);
-                        // Simulate the server dying mid-call by dropping both
-                        // this connection and any active subscription stream.
                         dead.store(true, Ordering::SeqCst);
                         let _ = drop_tx.send(());
                         return;
@@ -606,7 +578,6 @@ async fn http_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
         };
         assert!(why.contains("server closed"), "modern={modern}: {why}");
 
-        // Recorded immediately as failed with zero tools.
         let st = s.status();
         assert_eq!(st[0].state, "failed", "modern={modern}: {st:?}");
         assert!(
@@ -622,7 +593,6 @@ async fn http_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
         assert_eq!(s.take_failures().len(), 1, "modern={modern}");
         assert!(s.take_failures().is_empty(), "modern={modern}");
 
-        // Must NOT retry the call or spin subscriptions/listen.
         let subs_before = sub_calls.load(Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(350)).await;
         assert_eq!(post_calls.load(Ordering::SeqCst), 1, "modern={modern}");
@@ -639,8 +609,6 @@ async fn http_server_dying_mid_session_fails_once_and_does_not_retry() -> R {
     Ok(())
 }
 
-/// Requirement 4: a failed server exposes zero tools in `catalog()`/`tools()`,
-/// and when it reconnects/recovers its tools reappear and work again.
 #[tokio::test]
 async fn failed_http_server_exposes_zero_tools_and_reappears_after_reconnect() -> R {
     let ln = TcpListener::bind("127.0.0.1:0").await?;
@@ -710,7 +678,6 @@ async fn failed_http_server_exposes_zero_tools_and_reappears_after_reconnect() -
         Some(&vec!["mcp__web__echo".to_owned()])
     );
 
-    // Server dies -> in-flight call fails and tools disappear.
     healthy.store(false, Ordering::SeqCst);
     let err = s
         .call(
@@ -724,7 +691,6 @@ async fn failed_http_server_exposes_zero_tools_and_reappears_after_reconnect() -
     assert!(s.tools().is_empty());
     assert!(s.catalog().is_empty());
 
-    // Server recovers -> reconnect brings tools back and calls work again.
     healthy.store(true, Ordering::SeqCst);
     assert!(s.connect("web"));
     s.settled(Duration::from_secs(5)).await;
@@ -750,8 +716,6 @@ async fn failed_http_server_exposes_zero_tools_and_reappears_after_reconnect() -
     Ok(())
 }
 
-/// Requirement 4 (stdio): a server that initially fails exposes zero tools,
-/// and after recovering and reconnecting its tools appear cleanly.
 #[cfg(unix)]
 #[tokio::test]
 async fn failed_stdio_server_exposes_zero_tools_and_recovers_on_reconnect() -> R {
@@ -816,8 +780,6 @@ done"#,
     Ok(())
 }
 
-/// Verifies `Servers::shutdown().await` kills and reaps stdio subprocesses
-/// BEFORE `Servers` is even dropped.
 #[cfg(unix)]
 #[tokio::test]
 async fn shutdown_kills_and_reaps_stdio_subprocesses_before_drop() -> R {
@@ -849,7 +811,6 @@ done"#,
     let pid = wait_for_pid(&pidfile).await?;
     assert!(pid_alive(&pid), "stdio server {pid} should be running");
 
-    // Shut down while `s` is still in scope.
     s.shutdown().await;
     assert!(
         !pid_alive(&pid),

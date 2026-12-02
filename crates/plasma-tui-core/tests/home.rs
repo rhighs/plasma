@@ -1,5 +1,3 @@
-//! The home: its rows, the selection over them, what Enter opens and `/home`.
-
 mod common;
 
 use common::{Test, send_json};
@@ -333,7 +331,6 @@ fn a_prompt_on_the_home_starts_a_new_session() -> Test {
 
 #[test]
 fn escape_from_slash_home_returns_to_prior_session_or_welcome() -> Test {
-    // 1. Entering /home from an active session and pressing Esc returns to that session.
     let mut state = start()?;
     update(
         &mut state,
@@ -357,7 +354,6 @@ fn escape_from_slash_home_returns_to_prior_session_or_welcome() -> Test {
             .any(|e| matches!(e, Effect::FetchSession { session_id } if session_id == "ses_here"))
     );
 
-    // 2. Entering /home with no active session and pressing Esc stays on welcome (no session).
     let mut empty = AppState::default();
     empty.composer.set_draft("/home");
     update(&mut empty, Msg::SubmitPrompt);
@@ -368,7 +364,6 @@ fn escape_from_slash_home_returns_to_prior_session_or_welcome() -> Test {
     assert_eq!(empty.active_session(), None);
     assert!(effects.is_empty());
 
-    // 3. Running /new from /home clears home_return.
     update(
         &mut state,
         Msg::SelectSession {
@@ -389,7 +384,6 @@ fn escape_from_slash_home_returns_to_prior_session_or_welcome() -> Test {
 
 #[test]
 fn composer_mutations_on_home_invalidate_home_return() -> Test {
-    // 1. ses_1 -> /home -> set_draft("hello") -> /home -> Msg::HomeClear => active_session == None
     let mut state = start()?;
     update(
         &mut state,
@@ -407,7 +401,6 @@ fn composer_mutations_on_home_invalidate_home_return() -> Test {
     update(&mut state, Msg::HomeClear);
     assert_eq!(state.active_session(), None);
 
-    // 2. ses_1 -> /home -> set_draft("hello") -> clear_draft() -> Msg::HomeClear => active_session == None
     update(
         &mut state,
         Msg::SelectSession {
@@ -422,7 +415,6 @@ fn composer_mutations_on_home_invalidate_home_return() -> Test {
     update(&mut state, Msg::HomeClear);
     assert_eq!(state.active_session(), None);
 
-    // 3. ses_1 -> /home -> editor_mut().toggle_shell() -> Msg::HomeClear => active_session == None
     update(
         &mut state,
         Msg::SelectSession {

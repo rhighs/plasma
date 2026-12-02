@@ -1,13 +1,9 @@
-//! The footer facts and the fullscreen scroll position, through the reducer.
-
 mod common;
 
 use common::{Test, model, ready, send_json};
 use plasma_tui_core::{AppState, Effect, Msg, UsageLevel, update};
 use serde_json::json;
 
-/// A session that runs on the configured default model: the summary names no
-/// model, so the footer has to find it on the step.
 fn default_model_session(state: &mut AppState) -> Test {
     let info = serde_json::from_value(json!({
         "id": "ses_1",
@@ -80,12 +76,10 @@ fn context_is_the_newest_step_against_the_step_models_window() -> Test {
     let footer = state.footer();
     assert_eq!(footer.model.as_deref(), Some("gateway/deepseek-v3"));
     assert_eq!(footer.context.window, Some(200_000));
-    // The newest step's prompt and output, not the session's cumulative spend.
     assert_eq!(footer.context.used, 142_000);
     let percent = footer.context.percent().ok_or("a known window")?;
     assert!((percent - 71.0).abs() < 1e-9, "{percent}");
     assert_eq!(footer.context.level(), UsageLevel::Warning);
-    // The summary's totals plus the two streamed steps.
     assert_eq!(footer.input, 300_000 + 160_000);
     assert_eq!(footer.output, 40_000 + 3_000);
     Ok(())
@@ -119,11 +113,9 @@ fn scrolling_up_pins_the_view_and_follow_returns_to_the_tail() {
     assert_eq!(state.scroll.offset(), 10);
     assert!(!state.scroll.following());
 
-    // New output below a scrolled view keeps the same rows in view.
     state.scroll.measure(105, 20);
     assert_eq!(state.scroll.offset(), 15);
 
-    // The offset never passes the first row.
     update(&mut state, Msg::ScrollTranscript { delta: -1_000 });
     assert_eq!(state.scroll.offset(), 85);
     update(&mut state, Msg::ScrollTranscript { delta: 1_000 });
@@ -133,7 +125,6 @@ fn scrolling_up_pins_the_view_and_follow_returns_to_the_tail() {
     update(&mut state, Msg::FollowTranscript);
     assert!(state.scroll.following());
 
-    // While following, new output keeps the view on the tail.
     state.scroll.measure(130, 20);
     assert!(state.scroll.following());
 }

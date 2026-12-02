@@ -14,8 +14,6 @@ pub enum Error {
     },
     Auth(String),
     Transport(String),
-    /// A request that could not be built, such as a header value that is not
-    /// valid. Sending it again cannot help.
     Request(String),
     Http {
         status: u16,
@@ -25,14 +23,11 @@ pub enum Error {
     Timeout(Duration),
     Decode(String),
     Provider(String),
-    /// A mid-stream overload, rate-limit or transient server error.
     Overloaded(String),
     Truncated,
 }
 
 impl Error {
-    /// True when the same request may succeed later: a rate limit, an
-    /// overload or a transient server error.
     pub fn retryable(&self) -> bool {
         match self {
             Self::Http { status, body, .. } => {
@@ -44,8 +39,6 @@ impl Error {
     }
 }
 
-/// Statuses worth a retry: request and lock timeouts, rate limits, server
-/// errors and the Cloudflare 52x origin failures.
 pub(crate) fn retryable_status(status: u16) -> bool {
     matches!(
         status,

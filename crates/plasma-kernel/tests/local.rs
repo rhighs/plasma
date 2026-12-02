@@ -1,5 +1,3 @@
-//! Kernel-backed tests through the same local client and events the TUI uses.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -102,7 +100,6 @@ fn http_failure(status: u16, retry_after_secs: u64) -> Script {
 
 type Bodies = Arc<Mutex<Vec<String>>>;
 
-/// Serves one script per request and records each request body.
 async fn provider(scripts: Vec<Script>, bodies: Bodies) -> std::io::Result<String> {
     gated_provider(scripts, bodies, None).await
 }
@@ -159,7 +156,6 @@ async fn gated_provider(
     Ok(url)
 }
 
-/// Reads one HTTP request and returns its body.
 async fn read_request(sock: &mut tokio::net::TcpStream) -> Option<String> {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 8192];
@@ -335,13 +331,10 @@ impl Harness {
     }
 }
 
-/// Skills the test wrote under `<location>`, with a home directory of its own
-/// in place of the user's.
 fn skill_dir(cwd: &std::path::Path) -> plasma_kernel::skills::Scan {
     plasma_kernel::skills::scan(&cwd.join("home"), cwd)
 }
 
-/// Collects events until one of type `until` arrives.
 async fn until(
     ev: &mut EventClient,
     until: &str,
@@ -513,8 +506,6 @@ async fn assert_reasoning_stream_matches_retained_history(
     let mid = assistant.id.as_str();
     assert!(live.iter().all(|e| e.data["assistantMessageID"] == mid));
 
-    // Ends come from persistence, so compare each family in observed order
-    // without assuming an end is emitted before the next live start.
     let mut streaming = Vec::new();
     let mut ended = Vec::new();
     for event in &live {
@@ -588,7 +579,6 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
                 sid
             );
 
-            // Read through a later durable event, not just the first idle frame.
             let marker = json!({ "providerFailureReplayBarrier": status });
             h.client
                 .update_session(
@@ -690,7 +680,6 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
         assert_eq!(terminal.event_type, "session.execution.failed");
         assert_eq!(terminal.data["turnID"], turn);
 
-        // The public step has no turnID; its durable source supplies the turn.
         let message_id = step.data["message_id"]
             .as_str()
             .ok_or("missing durable step message ID")?;
@@ -762,7 +751,6 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
 async fn interrupt_during_provider_retry_backoff_finalizes_once() -> Test {
     use plasma_kernel::kind;
 
-    // Keep the provider listening so an unexpected second request is recorded.
     let h = Harness::start(vec![http_failure(429, 60), text(&["unexpected retry"])]).await?;
     let sid = h.session().await?;
     let mut ev = h.events().await?;
@@ -788,7 +776,6 @@ async fn interrupt_during_provider_retry_backoff_finalizes_once() -> Test {
         assert!(h.client.interrupt(&sid).await?.interrupted);
         seen.extend(until(&mut ev, "session.idle").await?);
 
-        // Read past idle to catch duplicate or conflicting terminal events.
         let marker = json!({ "providerRetryInterruptBarrier": true });
         h.client
             .update_session(
@@ -888,8 +875,6 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
         Bodies::default(),
         |_| {},
         |data, work| {
-            // Public creation validates the default. Seed an unused legacy
-            // session so startup pins the configured default without resolving it.
             let mut store = plasma_store::Store::open(data)?;
             store.append(vec![plasma_store::NewEvent {
                 id: "unavailable-default-session-created".into(),
@@ -939,7 +924,6 @@ async fn prompt_preflight_rejects_unknown_session_and_model_provider() -> Test {
     ));
     assert_eq!(h.client.input(SID, UNKNOWN_PROVIDER_REQUEST).await?, None);
 
-    // The receipt route's 404 alone cannot rule out orphan durable events.
     let reader = h.kernel.reader().await?;
     assert!(reader.aggregate(MISSING)?.is_empty());
     let after = reader.aggregate(SID)?;
@@ -1042,7 +1026,6 @@ async fn parallel_tools(interrupt: bool) -> Test {
     .await?;
     let mut ev = h.events().await?;
     let sid = h.session().await?;
-    // Unattended runs keep foreground children attached, even past the grace period.
     h.kernel
         .set_metadata(&sid, json!({"note":"replay"}))
         .await?;
@@ -1153,7 +1136,6 @@ async fn tool_terminals(
         .collect())
 }
 
-/// Events until a reset arrives or the subscription is quiet.
 async fn collect_events(
     mut events: EventClient,
 ) -> Result<Vec<(Option<i64>, String)>, Box<dyn std::error::Error>> {
@@ -1580,7 +1562,6 @@ async fn metadata_streams_as_session_updated() -> Test {
     Ok(())
 }
 
-/// Answers every request with the same JSON body.
 async fn json_server(path: &str, body: Value) -> std::io::Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}{path}", listener.local_addr()?);
@@ -1832,14 +1813,12 @@ async fn anthropic_supports_oauth_and_api_key_switching() -> Test {
         .ok_or("no anthropic integration")?;
     assert_eq!(ant.connections.len(), 1);
 
-    // Switching to an API key replaces the OAuth file cleanly.
     client
         .connect_key(None, "anthropic", "sk-ant-api03-test")
         .await?;
     assert!(tmp.path().join("creds/anthropic").is_file());
     assert!(!tmp.path().join("creds/anthropic.toml").exists());
 
-    // OpenCode preset accepts a user key cleanly.
     client.connect_key(None, "opencode", "oc-key-1").await?;
     assert_eq!(
         std::fs::read_to_string(tmp.path().join("creds/opencode"))?,
@@ -2261,7 +2240,6 @@ async fn background_shell_failure_and_log_tail_are_retrievable_locally() -> Test
         assert!(output.starts_with("exit 7\n"), "{output}");
         assert!(output.contains("shell-stdout"), "{output}");
         assert!(output.contains("shell-stderr"), "{output}");
-        // The task API returns a tail and a path, not the full log bytes.
         assert!(
             output.lines().any(|line| {
                 line.strip_prefix("full log: ")
@@ -2669,8 +2647,6 @@ async fn session_tree_keeps_ancestors_outside_the_result_limit()
         })
         .await?;
 
-    // Session writes can share a millisecond. Ensure the child takes the
-    // only result slot without depending on the server's tie-breaker.
     let root_updated = h.client.session(&root).await?.time.updated;
     tokio::time::timeout(WAIT, async {
         while h.client.session(&child).await?.time.updated <= root_updated {

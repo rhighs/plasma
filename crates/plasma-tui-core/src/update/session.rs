@@ -1,5 +1,3 @@
-//! Session selection, message paging, task tree tracking, and request replies.
-
 use super::composer::{history_messages, retry_prompt};
 use super::overlay::settle;
 use crate::app::{AppState, Notice, StopAsk};
@@ -323,8 +321,6 @@ pub(super) fn action_failed(
     state
         .transcript
         .append_notice(&session_id, now, &format!("failed: {message}"));
-    // A reply that never reached the server leaves the request pending
-    // there; refetch so the queue shows the truth instead of a guess.
     vec![
         Effect::FetchForms {
             session_id,
@@ -342,7 +338,7 @@ pub(super) fn retry_finished(
 ) -> Vec<Effect> {
     if state.active_session() == Some(session_id.as_str()) {
         let notice = match result {
-            Ok(true) => None, // The next provider attempt clears the backoff.
+            Ok(true) => None,
             Ok(false) => Some(Notice::info("nothing to retry: the turn did not fail")),
             Err(error) => Some(Notice::error(format!("retry failed: {error}"))),
         };
@@ -352,8 +348,6 @@ pub(super) fn retry_finished(
     Vec::new()
 }
 
-/// The location follows the active session: a session picked from another
-/// directory, or moved with `/cd`, brings the client with it.
 fn follow_directory(state: &mut AppState, info: &SessionInfo) -> Vec<Effect> {
     let dir = &info.location.directory;
     if state.active_session.as_deref() != Some(info.id.as_str())
@@ -388,14 +382,13 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     } else {
         state.stop_ask = None;
     }
-    // The session left keeps its scope until the next switch: going back
-    // shows its page at once, and a child's parent may not be known yet.
     let mut scope = state.transcript_scope();
     state.home_on = false;
     state.home_sel = None;
     state.home_return = None;
     state.home_return_rev = None;
     state.active_session = Some(session_id.to_string());
+    state.restore_retry_notice(session_id);
     state.composer.select_session(session_id);
     scope.extend(state.transcript_scope());
     state
@@ -410,8 +403,6 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     refetch_active(state)
 }
 
-/// A request from a session this client has not read yet: read it, so its
-/// parent is known and a descendant's request reaches the parent's view.
 pub(super) fn learn_parent(state: &AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() == Some(session_id)
         || state.sessions.get(session_id).is_some()
@@ -430,7 +421,6 @@ pub(super) fn reply_form(state: &mut AppState, form_id: &str) -> Vec<Effect> {
                 return Vec::new();
             };
             state.requests.reset_scroll();
-            // A question's tool row shows its answers; other forms have no row.
             let question = form
                 .metadata
                 .as_ref()
@@ -508,8 +498,6 @@ pub(super) fn interrupt(state: &mut AppState) -> Vec<Effect> {
     let Some(session_id) = state.active_session.clone() else {
         return Vec::new();
     };
-    // The key layer already decided the turn is running; the server is the
-    // authority on an idle session and treats the interrupt as a no-op.
     vec![Effect::Interrupt { session_id }]
 }
 
@@ -541,8 +529,6 @@ pub(super) fn apply_model_selection(state: &mut AppState, selection: ModelSelect
     }
 }
 
-/// A request in another session may have been answered while the stream lagged;
-/// re-read every queue still held.
 pub(super) fn refetch_held_queues(state: &AppState) -> Vec<Effect> {
     let active = state.active_session.as_deref();
     let mut effects = Vec::new();
@@ -558,7 +544,6 @@ pub(super) fn refetch_held_queues(state: &AppState) -> Vec<Effect> {
     effects
 }
 
-/// A newest-page read tagged with the next generation for its session.
 pub(super) fn fetch_newest(state: &mut AppState, session_id: String, limit: usize) -> Effect {
     let generation = state
         .message_fetches
@@ -576,9 +561,6 @@ pub(super) fn fetch_newest(state: &mut AppState, session_id: String, limit: usiz
     }
 }
 
-/// Overwrite every known running state with the server's executing set. Live
-/// execution events keep it current afterwards, so a session with an event
-/// since the request was sent keeps the event's state.
 pub(super) fn apply_active(state: &mut AppState, sessions: &[String], generation: u64) {
     if generation < state.active_fetch {
         return;
@@ -611,8 +593,6 @@ pub(super) fn apply_active(state: &mut AppState, sessions: &[String], generation
     }
 }
 
-/// A running state from a live event, recorded so an older snapshot cannot
-/// overwrite it.
 pub(super) fn live_status(state: &mut AppState, session_id: &str, status: SessionStatus) {
     if status == SessionStatus::Idle {
         state.clear_retry(session_id);
@@ -692,8 +672,6 @@ pub(super) fn refetch_active(state: &mut AppState) -> Vec<Effect> {
     effects
 }
 
-/// Refresh live queues from this listing and any cached task branch that
-/// just entered scope. Task traversal has its own deduplication.
 pub(super) fn fetch_task_requests(
     state: &AppState,
     before_scope: &[String],

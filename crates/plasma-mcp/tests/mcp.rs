@@ -78,7 +78,6 @@ async fn results_errors_and_list_changes_come_back() -> R {
         call(&s, "mcp__fake__nope", json!({})).await,
         Err(CallError::Unknown("mcp__fake__nope".into()))
     );
-    // `structured` declares an outputSchema its result does not match.
     assert_eq!(
         call(&s, "mcp__fake__structured", json!({})).await?,
         r#"{"n":3}"#
@@ -506,8 +505,6 @@ async fn tool_name_separators_round_trip_without_changing_the_upstream_name() ->
     Ok(())
 }
 
-/// `a_` + `b` and `a` + `_b` are both `mcp__a___b`. A config that skips
-/// `parse` still cannot start the server whose name allows it.
 #[tokio::test]
 async fn a_trailing_underscore_cannot_give_two_servers_one_tool_name() -> R {
     let plain = serve(Mode {

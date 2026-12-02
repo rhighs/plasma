@@ -1,5 +1,3 @@
-//! Builds ACP v2 `SessionConfigOption` and `AvailableCommand` lists from Plasma's Kernel.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -13,8 +11,6 @@ use plasma_kernel::Kernel;
 pub(crate) const CONFIG_MODEL: &str = "model";
 pub(crate) const CONFIG_THOUGHT_LEVEL: &str = "thought_level";
 
-/// Builds the full list of ACP v2 session configuration options for `active_model`
-/// (in `<provider>/<model>` or `<provider>/<model>#<effort>` form).
 pub(crate) fn config_options(
     kernel: &Kernel,
     active_model: Option<&str>,
@@ -30,9 +26,6 @@ pub(crate) fn config_options(
         None => (None, None),
     };
 
-    // Build provider-grouped model options. Every configured provider's known models
-    // are listed; if the active model isn't in the static catalog (e.g. custom/discovered
-    // model), ensure it is included so `currentValue` always belongs to `options`.
     let mut groups: Vec<SessionConfigSelectGroup> = Vec::new();
     let mut seen_values: BTreeSet<String> = BTreeSet::new();
 
@@ -93,7 +86,6 @@ pub(crate) fn config_options(
         out.push(option);
     }
 
-    // Reasoning / thought-level selector for the active model when it exposes effort levels.
     if let Some(base) = active_base
         && let Some((pname, mid)) = base.split_once('/')
         && let Some(provider) = providers.iter().find(|p| p.name == pname)
@@ -129,8 +121,6 @@ pub(crate) fn config_options(
     out
 }
 
-/// Builds the list of slash commands available in `cwd`: built-ins plus
-/// user-invocable Plasma skills.
 pub(crate) fn available_commands(kernel: &Kernel, cwd: &Path) -> Vec<AvailableCommand> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut cmds: Vec<AvailableCommand> = Vec::new();
@@ -146,7 +136,6 @@ pub(crate) fn available_commands(kernel: &Kernel, cwd: &Path) -> Vec<AvailableCo
         if !skill.user {
             continue;
         }
-        // ACP v2 command names MUST NOT contain whitespace and MUST be unique.
         if skill.name.is_empty()
             || skill.name.chars().any(char::is_whitespace)
             || !seen.insert(skill.name.clone())
@@ -170,7 +159,6 @@ pub(crate) fn available_commands(kernel: &Kernel, cwd: &Path) -> Vec<AvailableCo
     cmds
 }
 
-/// Looks up the context window (in tokens) for `<provider>/<model>` (ignoring `#effort`).
 pub(crate) fn context_window(kernel: &Kernel, model: Option<&str>) -> u64 {
     const FALLBACK_WINDOW: u64 = 200_000;
     let Some(model) = model else {

@@ -14,7 +14,7 @@ Complete reference for keys and slash commands in the TUI. Rebindable defaults a
   "model.list" = "none"
   ```
 
-  Values accept a single chord, a comma-separated fallback list (first valid chord wins), `"none"`, or `false` to unbind. Unrecognized keybind IDs are ignored, and unparseable chords leave the action unbound. Unsupported modifiers (`alt`, `meta`) in any alternative produce a config error rather than binding a bare key.
+  Values accept a single chord, a comma-separated fallback list (first valid chord wins), `"none"`, or `false` to unbind. Unrecognized keybind IDs are ignored, and unparsable chords leave the action unbound. Unsupported modifiers (`alt`, `meta`) in any alternative produce a config error rather than binding a bare key.
 - Current binding constraints:
   - Only `session.toggle.thinking` accepts `<leader>` sequences (`leader` defaults to `ctrl+x`).
   - `session.interrupt`, `session.page.up`, and `session.page.down` accept plain keys or `ctrl+` chords.

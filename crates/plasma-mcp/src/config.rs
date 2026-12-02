@@ -7,7 +7,6 @@ use serde::Deserialize;
 const DEFAULT_TIMEOUT_S: u64 = 60;
 const NAME_MAX: usize = 24;
 
-/// One `[mcp.<name>]` table of a `config.toml`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct File {
@@ -40,8 +39,6 @@ pub enum Transport {
 }
 
 impl Transport {
-    /// Where the server runs, for display: the command name or the host. Never
-    /// arguments, environment values, headers, credentials or a query.
     pub fn label(&self) -> String {
         match self {
             Self::Stdio { command, .. } => {
@@ -65,8 +62,6 @@ pub struct Server {
     pub timeout: Duration,
 }
 
-/// The trimmed contents of a secret file: a regular file only its owner can
-/// read, with a leading `~/` meaning the home directory.
 pub fn read_secret(path: &str) -> Result<String, String> {
     let home_rest = path
         .strip_prefix("~/")
@@ -76,8 +71,7 @@ pub fn read_secret(path: &str) -> Result<String, String> {
             std::env::var_os("HOME")
                 .filter(|v| !v.is_empty())
                 .or_else(|| {
-                    std::env::var_os("USERPROFILE")
-                        .filter(|v| !v.is_empty() && cfg!(windows))
+                    std::env::var_os("USERPROFILE").filter(|v| !v.is_empty() && cfg!(windows))
                 })
                 .ok_or("set HOME")?,
         )
@@ -102,9 +96,6 @@ pub fn read_secret(path: &str) -> Result<String, String> {
     Ok(text.trim().to_owned())
 }
 
-/// Validates one table. `None` means the server is disabled. `env` resolves
-/// the `${NAME}` references in `env` and `headers` values; `${file:PATH}`
-/// reads a secret file.
 pub fn parse(
     name: &str,
     f: File,
@@ -113,9 +104,6 @@ pub fn parse(
     parse_with(name, f, env, true)
 }
 
-/// What a server may be called. Its tools are named `mcp__<server>__<tool>`,
-/// so a `__` or a trailing `_` in the server name would let another server's
-/// tool end up with the same name (`a_` + `b` and `a` + `_b`).
 pub fn check_name(name: &str) -> Result<(), String> {
     let at = |msg: &str| format!("mcp.{name}: {msg}");
     if name.is_empty()
@@ -141,8 +129,6 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `parse`, where `files` false leaves `${file:PATH}` references unread so a
-/// check at write time touches no file.
 pub fn parse_with(
     name: &str,
     f: File,

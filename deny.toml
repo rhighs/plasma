@@ -21,12 +21,10 @@ allow = [
     "CDLA-Permissive-2.0",
     "Unlicense",
 
-    # Decision: BSL-1.0 (Boost) is permissive; allowed.
     "BSL-1.0",
 ]
 
 [[licenses.exceptions]]
-# r-efi is tri-licensed MIT OR Apache-2.0 OR LGPL-2.1-or-later and only builds for UEFI targets.
 crate = "r-efi"
 allow = ["LGPL-2.1-or-later"]
 

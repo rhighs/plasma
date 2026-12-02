@@ -1,17 +1,7 @@
-//! Fast, low-overhead host CPU, RAM, and workspace disk sampling for the TUI status bar.
-//!
-//! - Disk capacity uses `rustix::fs::statvfs` on Unix (zero subprocesses, sub-millisecond).
-//! - Linux and Android/Termux read `/proc/stat` and `/proc/meminfo` directly in-process
-//!   (zero subprocesses; stateful tick deltas avoid sleeping after the initial prime).
-//! - macOS caches `hw.memsize` and `hw.logicalcpu` once per process and samples
-//!   `vm_stat` (~6 ms, Activity-Monitor-style active/wired/compressed accounting) plus
-//!   `ps -A -o %cpu=` (~17 ms, avoiding `top -l 2 -s 1`'s >1.5 s CPU spike).
-
 use std::path::Path;
 
 use plasma_tui_core::SystemStats;
 
-/// Stateful host metrics sampler so rolling CPU deltas avoid repeated sleeps.
 #[derive(Debug, Default)]
 pub struct Sampler {
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -23,7 +13,6 @@ impl Sampler {
         Self::default()
     }
 
-    /// Sample host CPU%, RAM%, and workspace filesystem capacity for `directory`.
     pub async fn sample(&mut self, directory: &Path) -> SystemStats {
         let (disk_available, disk_total) = disk(directory);
         let (cpu_percent, memory_percent) = self.cpu_and_memory().await;
@@ -105,7 +94,6 @@ mod linux {
                 return Some(pct);
             }
         }
-        // First sample (or counter stall): brief 120 ms interval so CPU% shows immediately.
         tokio::time::sleep(Duration::from_millis(120)).await;
         let second_text = tokio::fs::read_to_string("/proc/stat").await.ok()?;
         let after = parse_cpu_ticks(&second_text)?;
@@ -125,7 +113,6 @@ mod linux {
             return None;
         }
         let mut ticks = [0; 8];
-        // Guest counters are already included in user/nice; do not double-count them.
         for tick in &mut ticks {
             *tick = fields.next()?.parse().ok()?;
         }
@@ -138,7 +125,6 @@ mod linux {
         for (index, (before, after)) in before.into_iter().zip(after).enumerate() {
             let delta = after.checked_sub(before)?;
             total = total.checked_add(delta)?;
-            // I/O wait (index 4), like idle (index 3), is not CPU execution time.
             if index == 3 || index == 4 {
                 idle = idle.checked_add(delta)?;
             }
@@ -286,9 +272,6 @@ mod macos {
         Some(pct)
     }
 
-    /// Parse macOS `vm_stat` into a RAM usage percentage aligned with Activity
-    /// Monitor's Memory Used (`(anonymous - purgeable) + wired + compressed`),
-    /// falling back to `total - (free + inactive + speculative)` when needed.
     pub(super) fn parse_macos_memory(pages: &str, total_bytes: u64) -> Option<u8> {
         if total_bytes == 0 {
             return None;
@@ -326,7 +309,6 @@ mod macos {
                 .min(total_bytes);
             return percent(used_bytes, total_bytes);
         }
-        // Fallback for older/minimal vm_stat output without anonymous/compressor rows.
         let available = count("Pages free:")?
             .checked_add(count("Pages inactive:")?)?
             .checked_add(count("Pages speculative:")?)?
@@ -387,7 +369,6 @@ mod tests {
         assert_eq!(macos::parse_ps_cpu("", 4), None);
         assert_eq!(macos::parse_ps_cpu("NaN\n", 4), None);
 
-        // Activity Monitor style: (anonymous - purgeable) + wired + compressed
         let modern = "\
 Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
 Pages free:                                100.\n\
@@ -398,10 +379,8 @@ Pages wired down:                          200.\n\
 Pages purgeable:                            20.\n\
 Anonymous pages:                           320.\n\
 Pages occupied by compressor:              100.\n";
-        // used = (320 - 20) + 200 + 100 = 600 pages out of 1000 pages = 60%
         assert_eq!(macos::parse_macos_memory(modern, 1000 * 16384), Some(60));
 
-        // Minimal fallback without anonymous/compressor lines:
         let fallback = "\
 Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
 Pages free: 10.\n\

@@ -171,7 +171,6 @@ fn leaving_or_switching_session_clears_holds_and_transient_session_state()
             Ok(())
         };
 
-    // `/new` invokes `leave_session`
     let mut left = loaded()?;
     populate(&mut left)?;
     left.composer.set_draft("/new");
@@ -186,7 +185,6 @@ fn leaving_or_switching_session_clears_holds_and_transient_session_state()
     assert!(left.retry_feedback.is_none());
     assert!(left.model_retry.is_none());
 
-    // `SelectSession` invokes `select_session`
     let mut switched = loaded()?;
     populate(&mut switched)?;
     update(

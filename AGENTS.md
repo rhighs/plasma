@@ -19,13 +19,13 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 - See `docs/settings.md` for configuration and state locations.
 - Use semantic `TextRole` styles and `Theme` glyph helpers, not literal colors or glyphs in TUI components. State colors represent state, not agent identity. Add a role when needed rather than repurposing one.
 - For theme changes, verify all color tiers (including `NO_COLOR`) and both glyph tiers; run `cargo test -p plasma-tui`. See `docs/themes.md`.
-- Prefer simple, local code. Validate external input at its boundary, return typed errors, and add comments only for non-obvious constraints. Workspace lints forbid `unsafe` and deny `unwrap`, `expect` and `panic` outside tests.
+- Prefer simple, local code. Validate external input at its boundary, return typed errors, and do not write code comments (express intent through names, types, tests, or commit messages). Workspace lints forbid `unsafe` and deny `unwrap`, `expect` and `panic` outside tests.
 - Before adding complexity for a speculative race or security edge case, explain the failure mode, likelihood and cost and get buy-in.
 
 ## Checks
 
 - Test real implementations rather than copies; use a local provider replay server instead of mocks where possible.
-- Run `script/affected` before pushing: it tests (or, with `clippy`, lints) only the crates a change reaches plus their dependents. The whole workspace is never required.
+- Run `script/affected` and `script/check-comments` before pushing: `script/affected` tests (or, with `clippy`, lints) only the crates a change reaches plus their dependents, and `script/check-comments` enforces the zero-comments rule across code and config files.
 
 ## Git
 

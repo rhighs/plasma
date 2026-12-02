@@ -1,5 +1,3 @@
-"""Tier 1 Feature Coverage tests (30 cases: T1-E1-01 .. T1-E6-05)."""
-
 from __future__ import annotations
 
 import re
@@ -32,9 +30,7 @@ from .mocks import LocalHttpServer, mcp_config_toml, write_mock_mcp_server
 
 SCENARIO_PATH = Path(__file__).resolve().parent / "scenarios.py"
 
-
 def _t1_e1_01(ctx: TestContext) -> None:
-    """Tight ToolRun single-line stacking: 4 consecutive read calls stack with 0 blank rows."""
     s = ctx.new_session("t1e101")
     s.start(
         size="100x32",
@@ -43,7 +39,6 @@ def _t1_e1_01(ctx: TestContext) -> None:
     )
     s.submit("::reads 4", settle=False)
     s.wait_for("4 reads done")
-    # Click grouped summary chevron '▸' (without Ctrl+O) so calls remain single-line collapsed
     pre = s.screen(full=True)
     r_sum, sum_line = pre.find_row(r"▸")
     s.mouse("click", max(2, substring_col(sum_line, "✓") or 3), r_sum)
@@ -59,9 +54,7 @@ def _t1_e1_01(ctx: TestContext) -> None:
                 f"got rows {read_rows}.\n{snap.dump()}"
             )
 
-
 def _t1_e1_02(ctx: TestContext) -> None:
-    """Single-line read + multi-line edit diff + single-line read have blank row around edit."""
     s = ctx.new_session("t1e102")
     s.start(
         size="100x36",
@@ -85,7 +78,6 @@ def _t1_e1_02(ctx: TestContext) -> None:
         raise TestFailure(f"Unexpected ordering reads={read_rows}, edit={edit_hdr}.\n{snap.dump()}")
     if "✓" not in rows[edit_hdr] or "✗" in "\n".join(rows[first_read : second_read + 2]):
         raise TestFailure(f"Expected succeeded edit diff in read_edit_read.\n{snap.dump()}")
-    # Both read calls remain single-line collapsed while multi-line edit diff gets blank padding around it
     if rows[first_read + 1].strip() != "" or rows[edit_hdr - 1].strip() != "" or edit_hdr - first_read != 2:
         raise TestFailure(
             f"Expected single-line first read + blank row before edit (first={first_read}, edit={edit_hdr}).\n{snap.dump()}"
@@ -99,9 +91,7 @@ def _t1_e1_02(ctx: TestContext) -> None:
             f"Expected second read to stay single-line collapsed without '⎿' body.\n{snap.dump()}"
         )
 
-
 def _t1_e1_03(ctx: TestContext) -> None:
-    """TAIL_GAP = 1: exactly 1 blank row between transcript tail and composer top border."""
     s = ctx.new_session("t1e103")
     s.start(size="100x30")
     s.submit("::long 18", settle=False)
@@ -120,9 +110,7 @@ def _t1_e1_03(ctx: TestContext) -> None:
             f"Expected TAIL_GAP=1 (r_box - r_ans == 2), got r_ans={r_ans}, r_box={r_box}.\n{snap.dump()}"
         )
 
-
 def _t1_e1_04(ctx: TestContext) -> None:
-    """Code fence panels omit empty top/bottom padding; header row only when language exists."""
     s = ctx.new_session("t1e104")
     s.start(size="100x30", scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor"})
     s.submit("[SC:fence_rust]", settle=False)
@@ -131,28 +119,24 @@ def _t1_e1_04(ctx: TestContext) -> None:
     s.wait_for("plain_line")
     snap = s.screen(ansi=True, full=True)
     rows = snap.plain_rows()
-    ansi_lines = parse_ansi_lines(snap.raw)[1:]  # skip header line
+    ansi_lines = parse_ansi_lines(snap.raw)[1:]
 
     def row_has_bg(idx: int) -> bool:
         return idx < len(ansi_lines) and any(sp.bg is not None for sp in ansi_lines[idx])
 
-    # Check rust fence: header row immediately above fn main(), zero empty panel-bg padding rows
     r_fn, _ = snap.find_row(r"fn main\(\)")
     if "rust" not in rows[r_fn - 1]:
         raise TestFailure(f"Expected 'rust' header immediately above fn main(), got {rows[r_fn - 1]!r}.\n{snap.dump()}")
     if row_has_bg(r_fn + 1) or rows[r_fn + 1].strip() != "":
         raise TestFailure(f"Expected no bottom padding row inside rust fence, got {rows[r_fn + 1]!r}.\n{snap.dump()}")
 
-    # Check unlabeled fence: no header row, no top/bottom padding rows
     r_plain, _ = snap.find_row(r"plain_line")
     if row_has_bg(r_plain - 1) or rows[r_plain - 1].strip() != "":
         raise TestFailure(f"Expected no header/padding above unlabeled fence, got {rows[r_plain - 1]!r}.\n{snap.dump()}")
     if row_has_bg(r_plain + 1) or rows[r_plain + 1].strip() != "":
         raise TestFailure(f"Expected no padding below unlabeled fence, got {rows[r_plain + 1]!r}.\n{snap.dump()}")
 
-
 def _t1_e1_05(ctx: TestContext) -> None:
-    """Wrapped markdown table keeps header divider without mid-body row dividers."""
     s = ctx.new_session("t1e105")
     s.start(size="70x30", scenario=SCENARIO_PATH)
     s.submit("[SC:table_wrapped]", settle=False)
@@ -174,9 +158,7 @@ def _t1_e1_05(ctx: TestContext) -> None:
     if not any("└" in ln or "╰" in ln for ln in rows[r_gamma : r_gamma + 3]):
         raise TestFailure(f"Expected closing bottom border after gamma.\n{snap.dump()}")
 
-
 def _t1_e2_01(ctx: TestContext) -> None:
-    """Wrapped user prompt keeps hanging indent matching '✦ ' mark."""
     s = ctx.new_session("t1e201")
     s.start(size="60x28")
     prompt = (
@@ -191,7 +173,6 @@ def _t1_e2_01(ctx: TestContext) -> None:
     if text_col is None or text_col == 0:
         raise TestFailure(f"Could not find 'This' after '✦ ': {line0!r}")
     rows = snap.plain_rows()
-    # Find continuation lines until blank line or ok#1
     cont = []
     for ln in rows[r0 + 1 :]:
         if not ln.strip() or "ok#1" in ln:
@@ -206,9 +187,7 @@ def _t1_e2_01(ctx: TestContext) -> None:
                 f"Wrapped user prompt line misaligned: expected col {text_col}, got {col} in {ln!r}.\n{snap.dump()}"
             )
 
-
 def _t1_e2_02(ctx: TestContext) -> None:
-    """H1/H2 headings left-align on prose rail with trailing rule (never centered)."""
     s = ctx.new_session("t1e202")
     s.start(size="120x32", scenario=SCENARIO_PATH)
     s.submit("[SC:headings_left]", settle=False)
@@ -227,7 +206,6 @@ def _t1_e2_02(ctx: TestContext) -> None:
         raise TestFailure(
             f"Headings not left-aligned with prose rail: h1={c_h1}, b1={c_b1}, h2={c_h2}, b2={c_b2}.\n{snap.dump()}"
         )
-    # Trailing rule only to the right of heading text
     h1_prefix = h1_line[: h1_line.index("Heading One")]
     h1_suffix = h1_line[h1_line.index("Heading One") + len("Heading One") :]
     if "━" in h1_prefix or "─" in h1_prefix or "━" not in h1_suffix:
@@ -237,9 +215,7 @@ def _t1_e2_02(ctx: TestContext) -> None:
     if "━" in h2_prefix or "─" in h2_prefix or "─" not in h2_suffix:
         raise TestFailure(f"H2 rule must be trailing only: {h2_line!r}")
 
-
 def _t1_e2_03(ctx: TestContext) -> None:
-    """Unified left visual rail across user prompt, reasoning, assistant prose, and system notice."""
     s = ctx.new_session("t1e203")
     s.start(size="100x36", model="replay/reasoner")
     s.submit("::reason deliberating step", settle=False)
@@ -260,7 +236,6 @@ def _t1_e2_03(ctx: TestContext) -> None:
         raise TestFailure(
             f"Left rail mismatch across user/reasoning/prose: user={c_u}, reason={c_r}, prose={c_p}.\n{snap.dump()}"
         )
-    # /compact notice either renders in the composer bottom border (╰... notice ╯) or as a transcript block on the unified rail
     if "╰" in n_line or "+-" in n_line:
         if first_nonspace_col(n_line) != 0 or display_width(n_line) != 100 or not n_line.rstrip().endswith(("╯", "+")):
             raise TestFailure(f"/compact composer border notice misaligned: {n_line!r}.\n{snap.dump()}")
@@ -269,9 +244,7 @@ def _t1_e2_03(ctx: TestContext) -> None:
         if nc not in (1, c_u):
             raise TestFailure(f"/compact transcript notice misaligned (col={nc}, expected 1 or {c_u}): {n_line!r}.\n{snap.dump()}")
 
-
 def _t1_e2_04(ctx: TestContext) -> None:
-    """Tool calls and edit diff align on unified transcript rail with prose."""
     s = ctx.new_session("t1e204")
     s.start(size="100x36", yolo=True, scenario=SCENARIO_PATH, files={"app.rs": "fn f() { old }\n"})
     s.submit('::tool read {"path":"app.rs"}', settle=False)
@@ -291,7 +264,6 @@ def _t1_e2_04(ctx: TestContext) -> None:
         raise TestFailure(
             f"Tool/prompt rail mismatch: user={c_u}, prose={c_p}, glyph={c_t_glyph}, edit={c_t_edit}.\n{snap.dump()}"
         )
-    # Diff lines (never matching user prompt '✦') must align on unified diff rail (col 3 for -/+, col 5 for code)
     diff_rows = [(i, ln) for i, ln in snap.find_rows(r"^\s*[+-]\s+fn f") if "✦" not in ln]
     if len(diff_rows) < 2:
         raise TestFailure(f"Expected >= 2 diff lines ('-' and '+'), got {diff_rows}.\n{snap.dump()}")
@@ -303,9 +275,7 @@ def _t1_e2_04(ctx: TestContext) -> None:
                 f"Diff line rail misaligned (expected sign@{c_u}, code@{c_u + 2}; got sign@{dc}, code@{code_col}): {dln!r}.\n{snap.dump()}"
             )
 
-
 def _t1_e2_05(ctx: TestContext) -> None:
-    """Welcome intro, todo panel rail, and live activity strip align on unified left rail."""
     s = ctx.new_session("t1e205")
     s.start(size="100x36", yolo=True, scenario=SCENARIO_PATH)
     time.sleep(0.2)
@@ -349,9 +319,7 @@ def _t1_e2_05(ctx: TestContext) -> None:
     if act_col != 1:
         raise TestFailure(f"Activity strip misaligned (expected GUTTER=1, got {act_col}): {act_rows[0][1]!r}.\n{live.dump()}")
 
-
 def _t1_e3_01(ctx: TestContext) -> None:
-    """Default compact mode collapses model shell call and hides stdout."""
     s = ctx.new_session("t1e301")
     s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH)
     s.submit("[SC:shell_clean LINE_OUT]", settle=False)
@@ -364,9 +332,7 @@ def _t1_e3_01(ctx: TestContext) -> None:
         if hidden in txt:
             raise TestFailure(f"Expected {hidden!r} to be collapsed/hidden in compact mode.\n{snap.dump()}")
 
-
 def _t1_e3_02(ctx: TestContext) -> None:
-    """Settled non-diff model calls (grep, glob, read, web_fetch, mcp__mock__*) collapse cleanly."""
     with LocalHttpServer() as http:
         s = ctx.new_session("t1e302")
         mcp_script = write_mock_mcp_server(s.drive_dir / "mock_mcp.py")
@@ -399,7 +365,6 @@ def _t1_e3_02(ctx: TestContext) -> None:
             if expected not in sum_line:
                 raise TestFailure(f"Expected {expected!r} in grouped summary {sum_line!r}.\n{snap.dump()}")
 
-        # Expand group via click and verify every settled non-diff call collapses cleanly to 1 row
         s.mouse("click", max(2, substring_col(sum_line, "✓") or 3), r_sum)
         expanded = s.screen(full=True)
         exp_txt = expanded.plain_text()
@@ -430,9 +395,7 @@ def _t1_e3_02(ctx: TestContext) -> None:
                     f"Expected all 6 settled non-diff calls to collapse to 1 consecutive row each, got {call_rows}.\n{expanded.dump()}"
                 )
 
-
 def _t1_e3_03(ctx: TestContext) -> None:
-    """Grouped reads show single summary with '✓', count, elapsed time, and '▸' chevron."""
     s = ctx.new_session("t1e303")
     s.start(
         size="120x36",
@@ -450,9 +413,7 @@ def _t1_e3_03(ctx: TestContext) -> None:
         if f"f{i}.txt" in txt or f"CONTENT_F{i}" in txt:
             raise TestFailure(f"Expected f{i}.txt hidden behind closed group.\n{snap.dump()}")
 
-
 def _t1_e3_04(ctx: TestContext) -> None:
-    """Mouse click toggles grouped summary '▸' -> '▾', clicks call row to expand, clicks back."""
     s = ctx.new_session("t1e304")
     s.start(
         size="120x36",
@@ -482,9 +443,7 @@ def _t1_e3_04(ctx: TestContext) -> None:
     if "▸" not in snap4.plain_text() or "FILE_BODY_0" in snap4.plain_text():
         raise TestFailure(f"Expected group collapsed back to '▸' on second click.\n{snap4.dump()}")
 
-
 def _t1_e3_05(ctx: TestContext) -> None:
-    """Ctrl+O toggles expand/collapse of tool outputs in fullscreen."""
     s = ctx.new_session("t1e305")
     s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH)
     s.submit("[SC:shell_clean EXPANDED_OUT]", settle=False)
@@ -504,9 +463,7 @@ def _t1_e3_05(ctx: TestContext) -> None:
     if "EXPANDED_OUT_1" in s3.plain_text():
         raise TestFailure(f"Expected EXPANDED_OUT_1 collapsed after second Ctrl+O.\n{s3.dump()}")
 
-
 def _t1_e4_01(ctx: TestContext) -> None:
-    """Running shell tool call animates braille spinner and transitions to '✓' on finish."""
     s = ctx.new_session("t1e401")
     s.start(size="120x36", yolo=True, env={"COLORTERM": "truecolor"})
     s.submit("::shell while [ ! -f .go41 ]; do sleep 0.05; done; echo done41", settle=False)
@@ -530,9 +487,7 @@ def _t1_e4_01(ctx: TestContext) -> None:
     if "✓" not in done_snap.plain_text():
         raise TestFailure(f"Expected '✓' after completion.\n{done_snap.dump()}")
 
-
 def _t1_e4_02(ctx: TestContext) -> None:
-    """In-progress todo item animates braille spinner (never static '▸')."""
     s = ctx.new_session("t1e402")
     s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor"})
     s.submit("[SC:todo_hold t1:Spin todo item]", settle=False)
@@ -553,11 +508,9 @@ def _t1_e4_02(ctx: TestContext) -> None:
     if len(set(glyphs)) < 2:
         raise TestFailure(f"Expected advancing braille spinner on todo item, saw {glyphs!r}")
 
-
 _STRIP_WORDS_RX = re.compile(
     r"^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+(?!\d+(?:\.\d+)?s\s+esc\b)(.+?)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc to interrupt\s*$"
 )
-
 
 def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, object, str]]:
     out: list[tuple[int, object, str]] = []
@@ -571,9 +524,7 @@ def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, o
         col += w
     return out
 
-
 def _t1_e4_03(ctx: TestContext) -> None:
-    """Live activity strip animates spinner and TrueColor plasma hue shimmer."""
     s = ctx.new_session("t1e403")
     s.start(size="120x36", yolo=True, env={"COLORTERM": "truecolor"})
     s.submit("::hold shimmer-gate", settle=False)
@@ -601,7 +552,6 @@ def _t1_e4_03(ctx: TestContext) -> None:
             raise TestFailure(f"Live activity strip with non-empty shimmer words not found.\n{f.dump()}")
         ansi_line = f.rows[cand_idx]
         spans = parse_ansi_lines(ansi_line)[0]
-        # Exclude the spinner span and elapsed/esc tail spans: inspect only shimmer text [start(1), end(1))
         shim_spans = _slice_spans(spans, cand_match.start(1), cand_match.end(1))
         shim_rgb_fgs = [sp.fg[1:] for _, sp, txt in shim_spans if sp.fg and sp.fg[0] == "rgb" and txt.strip()]
         rgb_counts.append(len(set(shim_rgb_fgs)))
@@ -617,9 +567,7 @@ def _t1_e4_03(ctx: TestContext) -> None:
     if len(set(hue_sigs)) < 2:
         raise TestFailure(f"Expected shifting TrueColor shimmer positions across snapshots: {hue_sigs!r}")
 
-
 def _t1_e4_04(ctx: TestContext) -> None:
-    """PLASMA_GLYPHS=ascii animates running tool, todo, and activity strip with '|/-\\'."""
     s = ctx.new_session("t1e404")
     s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH, env={"PLASMA_GLYPHS": "ascii"})
     s.submit("[SC:ascii_running_todo]", settle=False)
@@ -652,9 +600,7 @@ def _t1_e4_04(ctx: TestContext) -> None:
             f"Expected ASCII spinner animation: todo={todo_glyphs!r}, shell={shell_glyphs!r}, strip={strip_glyphs!r}"
         )
 
-
 def _t1_e4_05(ctx: TestContext) -> None:
-    """NO_COLOR=1 activity strip has 0 color SGR and bold shimmer sweep."""
     s = ctx.new_session("t1e405")
     s.start(size="120x36", yolo=True, env={"NO_COLOR": "1"})
     s.submit("::hold mono-shim", settle=False)
@@ -678,7 +624,6 @@ def _t1_e4_05(ctx: TestContext) -> None:
         if cand_idx is None or cand_match is None:
             raise TestFailure(f"NO_COLOR activity strip with non-empty shimmer words not found.\n{f.dump()}")
         spans = parse_ansi_lines(f.rows[cand_idx])[0]
-        # Exclude the bold spinner span and tail spans: inspect only shimmer text [start(1), end(1))
         shim_spans = _slice_spans(spans, cand_match.start(1), cand_match.end(1))
         bold_sigs.append(tuple((off, txt) for off, sp, txt in shim_spans if sp.bold))
     if not any(bold_sigs):
@@ -686,9 +631,7 @@ def _t1_e4_05(ctx: TestContext) -> None:
     if len(set(bold_sigs)) < 2:
         raise TestFailure(f"Expected bold shimmer band to shift across frames: {bold_sigs!r}")
 
-
 def _t1_e5_01(ctx: TestContext) -> None:
-    """14x7 half-block morphing orb with transparent bg beside plasma wordmark & metadata."""
     s = ctx.new_session("t1e501")
     s.start(size="120x36", git=True, model="replay/alpha", env={"COLORTERM": "truecolor"})
     time.sleep(0.5)
@@ -703,15 +646,12 @@ def _t1_e5_01(ctx: TestContext) -> None:
     for expected in ("plasma", "alpha", "main", "/ commands", "@ files", "! shell", "ctrl+s", "ctrl+p", "ctrl+g"):
         if expected not in txt:
             raise TestFailure(f"Welcome intro missing {expected!r}.\n{snap.dump()}")
-    # Transparent background: outer leading spaces before orb cells must not carry bg fill
     first_orb_ansi = snap.rows[orb_rows[0]]
     spans = parse_ansi_lines(first_orb_ansi)[0]
     if spans and spans[0].text.startswith("  ") and spans[0].bg is not None:
         raise TestFailure(f"Orb outer whitespace has opaque bg instead of transparent: {spans[0]!r}")
 
-
 def _t1_e5_02(ctx: TestContext) -> None:
-    """Orb + wordmark emit TrueColor green, purple, orange, and core hues + per-letter bold wordmark."""
     s = ctx.new_session("t1e502")
     s.start(size="120x36", env={"COLORTERM": "truecolor"})
     frames = s.sample_frames(count=4, interval_s=0.25, ansi=True)
@@ -737,9 +677,7 @@ def _t1_e5_02(ctx: TestContext) -> None:
     if not wordmark_colored_bold:
         raise TestFailure("Expected per-letter colored bold spans on 'plasma' wordmark")
 
-
 def _t1_e5_03(ctx: TestContext) -> None:
-    """Focused empty session animates orb continuously (~15 FPS, >=4 distinct frames in 600ms)."""
     s = ctx.new_session("t1e503")
     s.start(size="120x36", env={"COLORTERM": "truecolor"})
     frames = s.sample_frames(count=5, interval_s=0.15, ansi=True)
@@ -747,9 +685,7 @@ def _t1_e5_03(ctx: TestContext) -> None:
     if distinct < 4:
         raise TestFailure(f"Expected >= 4 distinct orb frames across 600ms, got {distinct}")
 
-
 def _t1_e5_04(ctx: TestContext) -> None:
-    """Orb animates on launch, disappears on prompt submit, and produces 0 idle redraws after settle."""
     s = ctx.new_session("t1e504")
     s.start(size="120x36", env={"COLORTERM": "truecolor"})
     pre = s.sample_frames(count=3, interval_s=0.15, ansi=True)
@@ -762,15 +698,11 @@ def _t1_e5_04(ctx: TestContext) -> None:
     post = s.sample_frames(count=4, interval_s=0.33, ansi=True)
     if any(any(c in ORB_BLOCKS for c in f.plain_text()) for f in post):
         raise TestFailure(f"Welcome orb remained visible after session started.\n{post[0].dump()}")
-    # Normalize only the blinking composer block cursor ('█' vs ' ') if terminal cursor blinks
     norm_post = {normalize_caret(f.raw) for f in post}
     if len(norm_post) != 1:
         raise TestFailure("Expected 100% identical ANSI frames (excluding cursor blink) across 1s idle window after settle")
 
-
 def _t1_e5_05(ctx: TestContext) -> None:
-    """Orb fallbacks: 44x24 (8x4), 30x20 (1-line), NO_COLOR (░▒▓█), PLASMA_GLYPHS=ascii (.:+*#@)."""
-    # (a) 44x24 -> 8x4 mini orb
     s1 = ctx.new_session("t1e505a")
     s1.start(size="44x24", env={"COLORTERM": "truecolor"})
     fa = s1.sample_frames(count=2, interval_s=0.25, ansi=True)
@@ -785,7 +717,6 @@ def _t1_e5_05(ctx: TestContext) -> None:
         raise TestFailure("Expected 8x4 orb at 44x24 to animate")
     s1.stop()
 
-    # (b) 30x20 -> 1-line mark
     s2 = ctx.new_session("t1e505b")
     s2.start(size="30x20", env={"COLORTERM": "truecolor"})
     fb = s2.sample_frames(count=3, interval_s=0.20, ansi=True)
@@ -797,7 +728,6 @@ def _t1_e5_05(ctx: TestContext) -> None:
         raise TestFailure("Expected 1-line mark at 30x20 to animate")
     s2.stop()
 
-    # (c) NO_COLOR=1 -> shaded blocks ░▒▓█, 0 color
     s3 = ctx.new_session("t1e505c")
     s3.start(size="100x30", env={"NO_COLOR": "1"})
     fc = s3.sample_frames(count=2, interval_s=0.25, ansi=True)
@@ -808,7 +738,6 @@ def _t1_e5_05(ctx: TestContext) -> None:
         raise TestFailure("Expected NO_COLOR mono orb to animate")
     s3.stop()
 
-    # (d) PLASMA_GLYPHS=ascii -> .:+*#@ orb
     s4 = ctx.new_session("t1e505d")
     s4.start(size="100x30", env={"PLASMA_GLYPHS": "ascii"})
     fd = s4.sample_frames(count=2, interval_s=0.25, ansi=True)
@@ -822,9 +751,7 @@ def _t1_e5_05(ctx: TestContext) -> None:
         raise TestFailure("Expected ASCII orb to animate")
     s4.stop()
 
-
 def _t1_e6_01(ctx: TestContext) -> None:
-    """PLASMA_COLOR=256 uses xterm-256 (38;5;/48;5;) and zero TrueColor (38;2;/48;2;)."""
     s = ctx.new_session("t1e601")
     s.start(size="120x36", yolo=True, env={"PLASMA_COLOR": "256"})
     time.sleep(0.3)
@@ -845,9 +772,7 @@ def _t1_e6_01(ctx: TestContext) -> None:
             f"Live strip under PLASMA_COLOR=256: 256={len(rep_l.c256_fgs)}, rgb={len(rep_l.rgb_fgs)}"
         )
 
-
 def _t1_e6_02(ctx: TestContext) -> None:
-    """PLASMA_COLOR=16 uses 16-color SGR only and zero 38;2; or 38;5;."""
     s = ctx.new_session("t1e602")
     s.start(size="120x36", yolo=True, env={"PLASMA_COLOR": "16"})
     time.sleep(0.3)
@@ -868,9 +793,7 @@ def _t1_e6_02(ctx: TestContext) -> None:
             f"Live under PLASMA_COLOR=16: 16={len(rep_l.c16_fgs)}, 256={len(rep_l.c256_fgs)}, rgb={len(rep_l.rgb_fgs)}"
         )
 
-
 def _t1_e6_03(ctx: TestContext) -> None:
-    """PLASMA_BACKGROUND=light uses WCAG >= 4.5:1 dark-on-light contrast on #ffffff."""
     s = ctx.new_session("t1e603")
     s.start(
         size="120x36",
@@ -880,7 +803,6 @@ def _t1_e6_03(ctx: TestContext) -> None:
     )
     time.sleep(0.3)
     w = s.grab_fast(ansi=True)
-    # Check plasma wordmark RGB contrast >= 4.5 on white
     _, w_plain = w.find_row("plasma")
     w_idx = w.plain_rows().index(w_plain)
     wordmark_checked = 0
@@ -929,9 +851,7 @@ def _t1_e6_03(ctx: TestContext) -> None:
             f"Expected >= 1 RGB span checked per role (strong={strong_checked}, prompt={prompt_checked}, done={done_checked}).\n{snap.dump()}"
         )
 
-
 def _t1_e6_04(ctx: TestContext) -> None:
-    """PLASMA_GLYPHS=ascii renders every UI surface in pure 7-bit ASCII (zero Unicode UI chrome)."""
     s = ctx.new_session("t1e604")
     s.start(
         size="100x32",
@@ -960,9 +880,7 @@ def _t1_e6_04(ctx: TestContext) -> None:
                     f"Non-ASCII char {ch!r} (U+{ord(ch):04X}) found in {label} under PLASMA_GLYPHS=ascii.\n{snap.dump()}"
                 )
 
-
 def _t1_e6_05(ctx: TestContext) -> None:
-    """--inline mode: alternate_on==0, tight collapsed read stack, /exit cleans viewport."""
     s = ctx.new_session("t1e605")
     s.start(
         size="100x30",
@@ -1001,7 +919,6 @@ def _t1_e6_05(ctx: TestContext) -> None:
             raise TestFailure(
                 f"Expected inline composer/status chrome {chrome!r} erased after /exit.\n{post_exit.dump()}"
             )
-
 
 TESTS: list[TestCase] = [
     TestCase("T1-E1-01", 1, "E1", "Tight ToolRun single-line stacking", _t1_e1_01),

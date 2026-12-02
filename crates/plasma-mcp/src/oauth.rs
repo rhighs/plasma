@@ -21,7 +21,6 @@ const STEP: Duration = Duration::from_secs(15);
 const BODY_MAX: usize = 1024 * 1024;
 const CALLBACK_MAX: usize = 16 * 1024;
 pub(crate) const LOGIN_WAIT: Duration = Duration::from_secs(300);
-/// A browser can open a connection to the redirect port and send nothing.
 const REQUEST_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -116,7 +115,6 @@ fn write(p: &Path, s: &Saved) -> std::io::Result<()> {
 
 struct Store {
     saved: Option<Saved>,
-    /// True when `saved` holds newer tokens than disk because a write failed.
     dirty: bool,
 }
 
@@ -160,8 +158,6 @@ fn oauth_client() -> Result<Client, String> {
     }
 }
 
-/// One server's login: the tokens on disk, refreshed one caller at a time so
-/// a rotating refresh token is never spent twice.
 pub(crate) struct Auth {
     path: PathBuf,
     endpoint: String,
@@ -199,7 +195,7 @@ impl Auth {
             .as_ref()
             .filter(|s| s.refresh.is_some())
             .and_then(|s| s.expires)
-            .is_some_and(|e| e <= now() + SKEW)
+            .is_some_and(|e| e <= now().saturating_add(SKEW))
     }
 
     fn install(&self, s: Saved) -> std::io::Result<()> {
@@ -217,9 +213,6 @@ impl Auth {
         store.dirty = false;
     }
 
-    /// Replaces `stale`, the access token a request was refused with. When the
-    /// file already holds a newer one, another caller or process got there
-    /// first and nothing is spent. A transient failure keeps the login.
     pub(crate) async fn refresh(&self, stale: &str) -> Refresh {
         let _turn = self.gate.lock().await;
         let cur = {
@@ -269,7 +262,7 @@ impl Auth {
                 let next = Saved {
                     access: t.access,
                     refresh: t.refresh.or(Some(rt)),
-                    expires: t.expires_in.map(|n| now() + n),
+                    expires: t.expires_in.map(|n| now().saturating_add(n)),
                     ..cur
                 };
                 if let Err(e) = self.install(next) {
@@ -278,8 +271,6 @@ impl Auth {
                 Refresh::Ok
             }
             Err(Failed::Rejected(_)) => {
-                // Another process may have spent the refresh token first and
-                // saved the new ones, unless we know our own disk copy is stale.
                 let dirty = self.store().dirty;
                 let newer = (!dirty)
                     .then(|| read(&self.path, &self.endpoint))
@@ -376,8 +367,6 @@ async fn token_request(
     })
 }
 
-/// The value of `key` in a `WWW-Authenticate` challenge (case-insensitive key,
-/// quote-aware value parsing).
 pub(crate) fn param(challenge: &str, key: &str) -> Option<String> {
     let bytes = challenge.as_bytes();
     let mut i = 0;
@@ -523,10 +512,6 @@ fn is_metadata_domain(domain: &str) -> bool {
     )
 }
 
-/// Validates an OAuth endpoint URL. Loopback `http://` targets are only
-/// permitted when the configured MCP server itself is on loopback; all other
-/// endpoints must use `https://` and must not target loopback, private,
-/// link-local or cloud metadata addresses.
 fn validate_url(raw: &str, allow_loopback: bool) -> Result<Url, String> {
     let url = Url::parse(raw).map_err(|e| format!("{raw}: {e}"))?;
     let Some(host) = url.host() else {
@@ -560,8 +545,6 @@ fn validate_url(raw: &str, allow_loopback: bool) -> Result<Url, String> {
     Ok(url)
 }
 
-/// RFC 9728 §3.1: `resource_metadata` must satisfy the URL guard and match the
-/// protected resource's origin.
 fn validate_resource_metadata(
     raw: &str,
     server: &Url,
@@ -577,8 +560,6 @@ fn validate_resource_metadata(
     Ok(url)
 }
 
-/// Protected-resource metadata (RFC 9728), then the authorization server's
-/// (RFC 8414, or OpenID configuration).
 async fn discover(http: &Client, server: &str, challenge: &str) -> Result<Meta, String> {
     let su = Url::parse(server).map_err(|e| e.to_string())?;
     let allow_loopback = is_loopback(&su);
@@ -707,7 +688,6 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
     Ok(buf)
 }
 
-/// A login waiting for the browser to come back to the loopback port.
 pub(crate) struct Flow {
     http: Client,
     listener: TcpListener,
@@ -719,7 +699,6 @@ pub(crate) struct Flow {
     state: String,
 }
 
-/// Binds the loopback port, registers a client and builds the URL to open.
 pub(crate) async fn begin(server: &str, challenge: &str) -> Result<(String, Flow), String> {
     let http = oauth_client()?;
     let meta = discover(&http, server, challenge).await?;
@@ -868,7 +847,6 @@ impl Flow {
         }
     }
 
-    /// Waits for the browser, trades the code for tokens and saves them.
     pub(crate) async fn finish(self, auth: &Auth) -> Result<(), String> {
         let code = tokio::time::timeout(LOGIN_WAIT, self.callback())
             .await
@@ -897,7 +875,7 @@ impl Flow {
             resource: self.meta.resource,
             access: t.access,
             refresh: t.refresh,
-            expires: t.expires_in.map(|n| now() + n),
+            expires: t.expires_in.map(|n| now().saturating_add(n)),
         })
         .map_err(|e| format!("cannot save login: {e}"))?;
         Ok(())
@@ -909,7 +887,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_save_never_writes_through_another_processs_temporary_file()
+    fn a_save_never_writes_through_another_process_temporary_file()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let p = file(dir.path(), "remote");
@@ -1060,7 +1038,6 @@ mod tests {
             }
         });
 
-        // Cross-origin resource_metadata is rejected before any HTTP request is made.
         let challenge = format!(
             r#"Bearer resource_metadata="http://{trap_addr}/.well-known/oauth-protected-resource""#
         );
@@ -1071,7 +1048,6 @@ mod tests {
         assert!(err.contains("does not match server origin"), "{err}");
         assert!(!trap_hit.load(Ordering::Acquire));
 
-        // 302 redirect on metadata/registration/token must never be followed.
         let redir = format!(
             "HTTP/1.1 302 Found\r\nlocation: http://{trap_addr}/steal\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
         );
@@ -1099,7 +1075,6 @@ mod tests {
         assert!(!trap_hit.load(Ordering::Acquire));
         trap_task.abort();
 
-        // RFC 8414 §3.3: mismatched `issuer` in authorization server metadata is rejected.
         let ln = TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}", ln.local_addr()?);
         let base_srv = base.clone();
@@ -1234,7 +1209,6 @@ mod tests {
         let endpoint = format!("{tok_base}/mcp");
         let auth = Auth::open(dir.path(), "remote", &endpoint);
         let p = file(dir.path(), "remote");
-        // Make `p` a non-empty directory so atomic rename in `write()` fails on all platforms.
         std::fs::create_dir_all(p.join("blocker"))?;
         let s2 = Saved {
             endpoint: endpoint.clone(),
@@ -1249,7 +1223,6 @@ mod tests {
         assert!(auth.install(s2.clone()).is_err());
         assert_eq!(auth.token().as_deref(), Some("at2"));
 
-        // Replace blocker directory with stale disk tokens (`at1`/`rt1`).
         std::fs::remove_dir_all(&p)?;
         write(
             &p,
@@ -1260,7 +1233,6 @@ mod tests {
             },
         )?;
 
-        // Refreshing `at2` must use in-memory `rt2` instead of reverting to stale disk `at1`.
         assert!(matches!(auth.refresh("at2").await, Refresh::Ok));
         let _ = srv.await;
         assert_eq!(auth.token().as_deref(), Some("at3"));
@@ -1300,7 +1272,6 @@ mod tests {
         };
 
         let client = tokio::spawn(async move {
-            // First connection sends > 16 KiB without CRLF -> gets 400 and does not abort login.
             let mut bad = tokio::net::TcpStream::connect(addr).await?;
             let big = vec![b'a'; CALLBACK_MAX + 128];
             let _ = bad.write_all(&big).await;
@@ -1309,7 +1280,6 @@ mod tests {
             let _ = bad.read_to_end(&mut reply).await;
             assert!(String::from_utf8_lossy(&reply).starts_with("HTTP/1.1 400"));
 
-            // Second connection sends the callback request line in small fragments.
             let mut ok = tokio::net::TcpStream::connect(addr).await?;
             for part in [
                 "GET ",

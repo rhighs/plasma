@@ -12,21 +12,13 @@ use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
 use crate::wire;
 
-/// Which Anthropic API endpoint is being called, determining which beta
-/// headers apply without ambiguous boolean flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AnthropicEndpoint {
-    /// `GET /v1/models`
     Models,
-    /// `POST /v1/messages` without `context_management`.
     Messages,
-    /// `POST /v1/messages` with `context_management`.
     MessagesManaged,
 }
 
-/// https://platform.claude.com/docs/en/api/versioning
-/// Plasma sends no temperature, top_p or top_k, which 2026-10-21 rejects.
-/// Other hosts and OAuth endpoints use 2023-06-01.
 fn anthropic_version(host: &str, key: Option<&Key>) -> &'static str {
     if key.is_some_and(Key::is_anthropic_oauth) {
         return "2023-06-01";
@@ -69,7 +61,6 @@ pub(crate) fn anthropic_headers(
     rb
 }
 
-/// Ends after `Finish` or the first error.
 pub type DeltaStream = Pin<Box<dyn Stream<Item = Result<Delta, Error>> + Send>>;
 
 type Body = Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>>;
@@ -93,8 +84,6 @@ pub fn http_client() -> Result<reqwest::Client, Error> {
     let base = || reqwest::Client::builder().connect_timeout(Duration::from_secs(30));
     #[cfg(target_os = "android")]
     {
-        // rustls-platform-verifier requires a JVM/JNI context on Android and
-        // panics in standalone Termux binaries; use Mozilla roots directly.
         return Ok(base()
             .tls_backend_preconfigured(webpki_tls_config())
             .build()?);
@@ -110,7 +99,6 @@ pub fn http_client() -> Result<reqwest::Client, Error> {
     }
 }
 
-/// `idle` bounds the wait for the response head, error body, and time between emitted deltas.
 pub async fn stream(
     http: &reqwest::Client,
     provider: &Provider,
@@ -132,7 +120,6 @@ pub async fn stream(
     }
 }
 
-/// A 404 or 405, or a 400 that calls the endpoint itself unsupported.
 fn lacks_responses(status: u16, body: &str) -> bool {
     let body = body.to_lowercase();
     let at = ["endpoint", "route", "url", "path"]
@@ -210,22 +197,7 @@ async fn open(
         let status = res.status().as_u16();
         log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.http_error", "status": status}));
         let retry_after = parse_retry_after(res.headers(), SystemTime::now());
-        let mut chunks = res.bytes_stream();
-        let mut bytes = Vec::new();
-        const LIMIT: usize = 8000;
-        let deadline = Instant::now() + idle;
-        while bytes.len() < LIMIT {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            let Ok(Some(Ok(chunk))) = tokio::time::timeout(remaining, chunks.next()).await else {
-                break;
-            };
-            let len = chunk.len().min(LIMIT - bytes.len());
-            bytes.extend_from_slice(&chunk[..len]);
-        }
-        let body = String::from_utf8_lossy(&bytes).chars().take(2000).collect();
+        let body = read_capped_text(res, 8000, 2000, idle).await;
         return Err(Error::Http {
             status,
             body,
@@ -290,13 +262,77 @@ pub(crate) fn authorize(
     rb
 }
 
-fn endpoint_url(base_url: &str, path: &str) -> String {
+pub(crate) async fn read_capped_text(
+    res: reqwest::Response,
+    byte_limit: usize,
+    char_limit: usize,
+    timeout: Duration,
+) -> String {
+    let mut chunks = res.bytes_stream();
+    let mut bytes = Vec::new();
+    let deadline = Instant::now() + timeout;
+    while bytes.len() < byte_limit {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let Ok(Some(Ok(chunk))) = tokio::time::timeout(remaining, chunks.next()).await else {
+            break;
+        };
+        let len = chunk.len().min(byte_limit - bytes.len());
+        bytes.extend_from_slice(&chunk[..len]);
+    }
+    String::from_utf8_lossy(&bytes)
+        .chars()
+        .take(char_limit)
+        .collect()
+}
+
+pub(crate) fn endpoint_url(base_url: &str, path: &str) -> String {
+    endpoint_url_with_query(base_url, path, &[])
+}
+
+pub(crate) fn endpoint_url_with_query(
+    base_url: &str,
+    path: &str,
+    query: &[(&str, &str)],
+) -> String {
     if let Ok(mut url) = url::Url::parse(base_url) {
         let joined = format!("{}{path}", url.path().trim_end_matches('/'));
         url.set_path(&joined);
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query.iter().copied());
+        }
         url.into()
     } else {
-        format!("{}{path}", base_url.trim_end_matches('/'))
+        let mut out = format!("{}{path}", base_url.trim_end_matches('/'));
+        if !query.is_empty() {
+            let encoded = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(query.iter().copied())
+                .finish();
+            out.push(if out.contains('?') { '&' } else { '?' });
+            out.push_str(&encoded);
+        }
+        out
+    }
+}
+
+pub(crate) fn root_url(base_url: &str, suffixes: &[&str], path: &str) -> String {
+    let strip = |mut p: &str| {
+        p = p.trim_end_matches('/');
+        for suffix in suffixes {
+            if let Some(stripped) = p.strip_suffix(suffix) {
+                p = stripped;
+            }
+        }
+        format!("{p}{path}")
+    };
+    if let Ok(mut url) = url::Url::parse(base_url) {
+        let joined = strip(url.path());
+        url.set_path(&joined);
+        url.into()
+    } else {
+        strip(base_url)
     }
 }
 
@@ -328,18 +364,15 @@ fn parse_retry_after(headers: &reqwest::header::HeaderMap, now: SystemTime) -> O
     Some(target.duration_since(now).unwrap_or(Duration::ZERO))
 }
 
-/// Parses RFC 9110 §5.6.7 HTTP-date (IMF-fixdate, RFC 850, and asctime).
 fn parse_http_date(s: &str) -> Option<SystemTime> {
     let parts: Vec<&str> = s.split_ascii_whitespace().collect();
     let (year, month, day, time) = match parts.as_slice() {
-        // IMF-fixdate: "Sun, 06 Nov 1994 08:49:37 GMT"
         [day_name, day, mon, year, time, "GMT"] if day_name.ends_with(',') => (
             year.parse::<i64>().ok()?,
             parse_month(mon)?,
             day.parse::<u32>().ok()?,
             *time,
         ),
-        // obs-date RFC 850: "Sunday, 06-Nov-94 08:49:37 GMT"
         [day_name, date, time, "GMT"] if day_name.ends_with(',') => {
             let mut it = date.split('-');
             let day = it.next()?.parse::<u32>().ok()?;
@@ -351,7 +384,6 @@ fn parse_http_date(s: &str) -> Option<SystemTime> {
             let year = if yy >= 70 { 1900 + yy } else { 2000 + yy };
             (year, mon, day, *time)
         }
-        // obs-date asctime: "Sun Nov  6 08:49:37 1994"
         [_, mon, day, time, year] => (
             year.parse::<i64>().ok()?,
             parse_month(mon)?,
@@ -476,8 +508,6 @@ impl Run {
                 match self.wire.frame(&f, &mut self.out) {
                     Ok(true) => return Ok(()),
                     Ok(false) => {}
-                    // A response cut inside its last frame reaches this point
-                    // as bad JSON. Report the cut, which is retryable.
                     Err(Error::Decode(_)) => return Err(Error::Truncated),
                     Err(e) => return Err(e),
                 }
@@ -551,7 +581,6 @@ mod tests {
             parse_retry_after(&headers(&[("retry-after", "1.5")]), now),
             Some(Duration::from_millis(1500))
         );
-        // 1994-11-06 08:49:37 GMT == Unix 784_111_777 == now + 77s.
         assert_eq!(
             parse_retry_after(
                 &headers(&[("retry-after", "Sun, 06 Nov 1994 08:49:37 GMT")]),
@@ -573,7 +602,6 @@ mod tests {
             ),
             Some(Duration::from_secs(77))
         );
-        // Past HTTP-date clamps to zero.
         let later = UNIX_EPOCH + Duration::from_secs(784_111_800);
         assert_eq!(
             parse_retry_after(
@@ -582,7 +610,6 @@ mod tests {
             ),
             Some(Duration::ZERO)
         );
-        // Invalid values return None without panicking.
         assert_eq!(
             parse_retry_after(&headers(&[("retry-after", "-5")]), now),
             None

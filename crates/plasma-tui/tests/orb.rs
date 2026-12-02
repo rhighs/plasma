@@ -1,5 +1,3 @@
-//! Morphing plasma orb intro art tests across epoch timestamps, tiers, and breakpoints.
-
 use plasma_tui::orb::{ORB_HEIGHT, ORB_WIDTH, inline_mark, mini_orb_lines, orb_lines, wordmark};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use ratatui::style::Color;
@@ -32,7 +30,7 @@ fn line_text(line: &Line<'_>) -> String {
 
 #[test]
 fn orb_wordmark_and_inline_mark_animate_at_unix_epoch_without_quantization_freeze() {
-    let base = 1_790_000_000_000.0; // ~Nov 2026 Unix epoch ms (~1.79e9 s)
+    let base = 1_790_000_000_000.0;
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
 
     let orb_frames: HashSet<FrameSignature> = (0..10)

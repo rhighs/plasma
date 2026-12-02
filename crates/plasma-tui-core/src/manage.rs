@@ -1,7 +1,3 @@
-//! What `/mcp` opens to change the config: the add and edit forms,
-//! the delete confirmation and the import checklist. Pure state; the server
-//! owns every file write, and a typed secret leaves only inside an effect.
-
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -292,7 +288,6 @@ impl Form {
         self.show_with(f, "\u{2022}")
     }
 
-    /// Render a field value with `mask` replacing secret characters.
     pub fn show_with(&self, f: &Field, mask: &str) -> String {
         if !f.secret {
             return f.value.clone();
@@ -381,11 +376,9 @@ impl Form {
         if f.locked || !f.choices.is_empty() {
             return;
         }
-        if let Some((idx, _)) = unicode_segmentation::UnicodeSegmentation::grapheme_indices(
-            f.value.as_str(),
-            true,
-        )
-        .next_back()
+        if let Some((idx, _)) =
+            unicode_segmentation::UnicodeSegmentation::grapheme_indices(f.value.as_str(), true)
+                .next_back()
         {
             f.value.truncate(idx);
         }

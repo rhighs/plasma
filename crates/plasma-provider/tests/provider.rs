@@ -536,7 +536,6 @@ fn write_provider_preserves_comments_and_round_trips() -> Test {
 fn write_provider_handles_utf8_headers_and_empty_models_with_headers() -> Test {
     let dir = tmp("edit-utf8-empty")?;
     let cfg_file = dir.join("config.toml");
-    // UTF-8 table header + UTF-8 comments must not panic when scanning sections.
     std::fs::write(
         &cfg_file,
         "# café 日本語\n[providers.\"café\"]\nwire = \"openai-chat\"\nbase_url = \"http://localhost:8080/v1\"\n",

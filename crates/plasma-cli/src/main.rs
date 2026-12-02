@@ -1,5 +1,3 @@
-//! The foreground Plasma command.
-
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -53,13 +51,17 @@ fn main() -> ExitCode {
             Some("logout") => logout(&args[1..]),
             Some("doctor") => {
                 if let Some(extra) = args.get(1) {
-                    return Err(format!("unknown argument `{extra}`; see plasma doctor --help"));
+                    return Err(format!(
+                        "unknown argument `{extra}`; see plasma doctor --help"
+                    ));
                 }
                 doctor().await
             }
             Some("init") => {
                 if let Some(extra) = args.get(1) {
-                    return Err(format!("unknown argument `{extra}`; see plasma init --help"));
+                    return Err(format!(
+                        "unknown argument `{extra}`; see plasma init --help"
+                    ));
                 }
                 init()
             }
@@ -93,25 +95,18 @@ fn fail(msg: &str) -> ExitCode {
 #[serde(deny_unknown_fields)]
 struct FileCfg {
     model: Option<String>,
-    /// `<provider>/<model>` for the `image` tool.
     image_model: Option<String>,
     #[serde(alias = "reasoning")]
     effort: Option<Effort>,
-    /// `false` turns off the model-written activity strip.
     activity: Option<bool>,
     compaction: Option<CompactionCfg>,
     agents: Option<AgentsCfg>,
     web: Option<WebCfg>,
     skills: Option<SkillsCfg>,
-    /// Only the user-level layer (`~/.plasma/config.toml`) may define `[update]`.
     update: Option<UpdateCfg>,
-    /// Only the user-level layer (`~/.plasma/config.toml`) may define
-    /// `[providers]`; project layers are rejected below.
     providers: Option<plasma_provider::Patches>,
-    /// Read and validated by `plasma_kernel::mcpcfg`.
     #[serde(default, rename = "mcp")]
     _mcp: serde::de::IgnoredAny,
-    /// Read by the terminal client.
     #[serde(default, rename = "tui")]
     _tui: serde::de::IgnoredAny,
 }
@@ -197,7 +192,6 @@ impl Paths {
         Ok(Self { data, config })
     }
 
-    /// `~/.plasma/config.toml`, the outermost layer's settings.
     fn file(&self) -> PathBuf {
         plasma_kernel::prompt::global()
             .unwrap_or_else(|| self.config.clone())
@@ -209,8 +203,6 @@ impl Paths {
     }
 }
 
-/// Reads `[update].channel` strictly from the user-level `~/.plasma/config.toml`
-/// so a project repository cannot redirect self-updates.
 fn configured_update_channel() -> Result<Option<update::Channel>, String> {
     let paths = Paths::get()?;
     let file = paths.file();
@@ -239,30 +231,28 @@ struct Loaded {
     mcp: Vec<plasma_mcp::ServerCfg>,
     mcp_off: Vec<(String, String)>,
     dir: String,
-    /// Every `.plasma` layer, outermost first.
     layers: Vec<PathBuf>,
 }
 
-/// Validates only the global user config file (ignoring any project `.plasma`
-/// in CWD), used by `plasma config set`.
-fn validate_global_config() -> Result<(), String> {
+fn validate_global_config_str(text: &str) -> Result<(), String> {
     let paths = Paths::get()?;
     let file = paths.file();
     let global_dir = file
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| paths.config.clone());
-    let layers = if file.is_file() {
-        vec![global_dir.clone()]
-    } else {
-        Vec::new()
-    };
-    let _ = load_from(&global_dir, paths, Some(global_dir.clone()), layers, &[])?;
+    let layers = vec![global_dir.clone()];
+    let _ = load_from_with_override(
+        &global_dir,
+        paths,
+        Some(global_dir.clone()),
+        layers,
+        &[],
+        Some((file.as_path(), text)),
+    )?;
     Ok(())
 }
 
-/// `config.toml` from every `.plasma` layer, outermost first: innermost
-/// settings win. `[providers]` and `[update]` apply only from `~/.plasma`.
 fn load() -> Result<Loaded, String> {
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
@@ -284,6 +274,17 @@ fn load_from(
     layer_dirs: Vec<PathBuf>,
     mcp_all: &[plasma_kernel::mcpcfg::Found],
 ) -> Result<Loaded, String> {
+    load_from_with_override(cwd, paths, global, layer_dirs, mcp_all, None)
+}
+
+fn load_from_with_override(
+    cwd: &Path,
+    paths: Paths,
+    global: Option<PathBuf>,
+    layer_dirs: Vec<PathBuf>,
+    mcp_all: &[plasma_kernel::mcpcfg::Found],
+    override_file: Option<(&Path, &str)>,
+) -> Result<Loaded, String> {
     let global_file = global
         .as_deref()
         .map_or_else(|| paths.file(), |g| g.join("config.toml"));
@@ -304,14 +305,36 @@ fn load_from(
     };
     for dir in layer_dirs {
         let file = dir.join("config.toml");
-        if file.is_file() {
-            let text =
-                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let text = if let Some((path, raw)) = override_file
+            && path == file
+        {
+            Some(raw.to_owned())
+        } else if file.is_file() {
+            Some(std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?)
+        } else {
+            None
+        };
+        if let Some(text) = text {
             let cfg: FileCfg =
                 toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
             if let Some(w) = cfg.web {
                 web.allow_private = w.allow_private.or(web.allow_private);
-                web.search = w.search.or(web.search);
+                if let Some(s) = w.search {
+                    web.search = Some(match web.search {
+                        Some(cur)
+                            if s.provider.is_none()
+                                || cur.provider.is_none()
+                                || s.provider == cur.provider =>
+                        {
+                            SearchCfg {
+                                provider: s.provider.or(cur.provider),
+                                key_env: s.key_env.or(cur.key_env),
+                                url: s.url.or(cur.url),
+                            }
+                        }
+                        _ => s,
+                    });
+                }
             }
             model = cfg.model.or(model);
             if let Some(m) = cfg.image_model {
@@ -444,9 +467,6 @@ fn web_text(l: &Loaded) -> String {
     format!("web_fetch on; web_search {search}{private}")
 }
 
-/// `[web.search]`: the key is read once here, from `key_env` or
-/// `<creds>/web-search`, so a missing key fails at startup and not mid-turn.
-/// Exa takes an optional key; `none` turns the tool off.
 fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
     let provider_name = s.provider.as_deref().unwrap_or("exa");
     let provider = match provider_name {
@@ -744,14 +764,26 @@ async fn login(args: &[String]) -> Result<u8, String> {
         login.url
     );
     plasma_kernel::open_url(&login.url);
-    let mut line = String::new();
     let mut stdin = BufReader::new(tokio::io::stdin());
+    let read_pasted = async {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match stdin.read_line(&mut line).await {
+                Ok(0) => return std::future::pending::<Result<String, String>>().await,
+                Ok(_) => {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        return Ok(trimmed.to_owned());
+                    }
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    };
     let input = tokio::select! {
         r = plasma_provider::callback(&oauth, &login) => r.map_err(|e| e.to_string())?,
-        r = stdin.read_line(&mut line) => {
-            r.map_err(|e| e.to_string())?;
-            line.trim().to_owned()
-        }
+        r = read_pasted => r?,
     };
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     let cred = plasma_provider::complete_login(&http, &oauth, &login, &input, &paths.creds())
@@ -795,9 +827,11 @@ fn logout(args: &[String]) -> Result<u8, String> {
     };
     let provider = provider.as_str();
     let creds = Paths::get()?.creds();
-    if !provider
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    if provider.is_empty()
+        || provider.starts_with('-')
+        || !provider
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
     {
         return Err(format!("no provider named {provider}"));
     }
@@ -855,7 +889,11 @@ async fn doctor() -> Result<u8, String> {
         let auth = match plasma_provider::key(&http, c, &l.paths.creds()).await {
             Ok(Some(_)) => p.green("key present"),
             Ok(None) => p.dim("no key needed"),
-            Err(_) => p.yellow("no key"),
+            Err(plasma_provider::Error::MissingKey { .. }) => p.yellow("no key"),
+            Err(plasma_provider::Error::Auth(msg)) if msg.ends_with("is not logged in") => {
+                p.yellow("not logged in")
+            }
+            Err(e) => p.red(&format!("auth error: {e}")),
         };
         println!(
             "  {} {} {} {} {auth} {}",
@@ -873,8 +911,6 @@ async fn doctor() -> Result<u8, String> {
     Ok(u8::from(!mcp_ok))
 }
 
-/// The reasoning levels of the selected model, learned the way a session
-/// learns them, and where they came from.
 async fn effort_status(l: &Loaded) {
     let p = paint::Paint::stdout();
     let Ok(http) = plasma_provider::http_client() else {
@@ -924,8 +960,6 @@ async fn effort_status(l: &Loaded) {
     );
 }
 
-/// Connects each configured MCP server and prints what its tools add to
-/// every request, next to the first-request estimate. Returns whether all checks passed.
 async fn mcp_status(l: &Loaded) -> Result<bool, String> {
     if l.mcp.is_empty() {
         return Ok(true);
@@ -1067,7 +1101,6 @@ mod config_tests {
         assert!(loaded.skills.enabled);
         assert!(loaded.skills.model);
 
-        // Also check the reverse direction: project layer can disable global defaults.
         std::fs::write(global.join("config.toml"), "")?;
         std::fs::write(
             proj.join("config.toml"),

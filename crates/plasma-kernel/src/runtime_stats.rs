@@ -1,7 +1,3 @@
-//! Per-turn ephemeral runtime stats injected at the tail of `ModelRequest.messages`
-//! so the model sees its own model, context fill, host resources, subagents, and
-//! available models without ever invalidating the cached prefix or persisting bloat.
-
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -29,8 +25,6 @@ pub(crate) struct HostStats {
 
 static HOST_CACHE: Mutex<Option<(Instant, CpuRam)>> = Mutex::new(None);
 
-/// Tracks how `<plasma-state .../>` was ephemerally attached to the last message
-/// of a `ModelRequest`, so it can be reverted before `compact_after` inspects `req`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StatePatch {
     None,
@@ -38,10 +32,6 @@ pub(crate) enum StatePatch {
     AppendedToolOutput(usize),
 }
 
-/// Attaches `state_line` ephemerally to the very last message of `messages` when it
-/// is a `User` message, preserving prior messages (KV cache) and avoiding adding
-/// text to tool-result-only user messages (which OpenAI wires treat as a new user
-/// turn boundary and would strip in-turn reasoning).
 pub(crate) fn attach(messages: &mut [Message], state_line: &str) -> StatePatch {
     let Some(last) = messages.last_mut().filter(|m| m.role == Role::User) else {
         return StatePatch::None;
@@ -59,7 +49,6 @@ pub(crate) fn attach(messages: &mut [Message], state_line: &str) -> StatePatch {
     StatePatch::PushedPart
 }
 
-/// Reverts a previous [`attach`] call on the same `messages` slice.
 pub(crate) fn detach(messages: &mut [Message], patch: StatePatch) {
     let Some(last) = messages.last_mut() else {
         return;
@@ -290,7 +279,6 @@ fn format_elapsed(ms: i64) -> String {
 }
 
 impl Kernel {
-    /// Formats one compact, self-explanatory `<plasma-state .../>` line for this step.
     #[expect(
         clippy::too_many_arguments,
         reason = "internal step helper formats ephemeral runtime state from already-resolved step inputs"
@@ -419,7 +407,6 @@ Pages inactive:                          100000.
 Pages wired down:                        150000.
 Pages occupied by compressor:            100000.
 ";
-        // (300000 + 150000 + 100000) * 16384 = 9_011_200_000 / 17_179_869_184 = 52%
         assert_eq!(parse_macos_vm_stat(vm, 17_179_869_184), Some(52));
     }
 

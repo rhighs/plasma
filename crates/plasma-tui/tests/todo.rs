@@ -1,5 +1,3 @@
-//! Tests for the live multi-agent todo checklist and empty-transcript welcome.
-
 mod common;
 
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
@@ -105,7 +103,6 @@ fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
         rows[3].contains("○ Verify surface tests") && rows[3].contains("@lead"),
         "{rows:?}"
     );
-    // `@owner` stays pinned to one fixed column regardless of task title width.
     let col = |r: &str| r.find('@');
     assert_eq!(col(&rows[1]), col(&rows[2]), "{rows:?}");
     assert_eq!(col(&rows[2]), col(&rows[3]), "{rows:?}");
@@ -114,7 +111,6 @@ fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
         "{rows:?}"
     );
 
-    // Once every item finishes and the session goes idle, fold to one line.
     if let Some(list) = state.todos.get_mut("ses_1") {
         for item in list {
             item.status = TodoStatus::Done;

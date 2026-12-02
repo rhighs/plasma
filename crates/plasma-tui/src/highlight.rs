@@ -1,10 +1,3 @@
-//! Syntax highlighting for visible code blocks only.
-//!
-//! Highlighting is expensive, so a block is highlighted only while it is being
-//! drawn, and the result is cached by `(block, fence, language, revision, width, theme)`.
-//! A committed block is drawn once when it is committed and never highlighted
-//! again. Streaming (unclosed) fences are never highlighted.
-
 use crate::layout::{clip_line, expand_tabs};
 use crate::sanitise::sanitise;
 use crate::theme::Theme;
@@ -19,7 +12,6 @@ use syntect::highlighting::{FontStyle, Theme as SyntectTheme};
 use syntect::parsing::SyntaxSet;
 use two_face::theme::{EmbeddedThemeName, extra};
 
-/// How many highlighted fences are retained under LRU eviction.
 const CACHE_LIMIT: usize = 128;
 
 struct Assets {
@@ -41,8 +33,6 @@ fn assets() -> &'static Assets {
     })
 }
 
-/// Decompress syntax definitions and themes on a background thread so the
-/// first visible code fence does not stall rendering.
 pub fn warm_async() {
     if ASSETS.get().is_some() {
         return;
@@ -67,7 +57,6 @@ struct Key {
     theme: Theme,
 }
 
-/// One code fence to highlight.
 #[derive(Debug, Clone, Copy)]
 pub struct Code<'a> {
     pub block: &'a BlockId,
@@ -76,11 +65,6 @@ pub struct Code<'a> {
     pub text: &'a str,
 }
 
-/// Highlight one block's code with syntect, quantised to the theme tier.
-///
-/// The process-wide syntax set and colour themes load lazily on the first
-/// highlighted fence (or on a background thread via [`warm_async`] after the
-/// first frame draws), so startup never pays for them before rendering.
 pub struct Highlighter {
     loaded: bool,
     cache: HashMap<Key, (u64, Vec<Line<'static>>)>,
@@ -109,14 +93,10 @@ impl Highlighter {
         self.clock
     }
 
-    /// How many fences were actually highlighted. Tests assert that an
-    /// invisible block costs nothing.
     pub fn computed(&self) -> u64 {
         self.computed
     }
 
-    /// Whether this highlighter has loaded syntax highlighting for a fence.
-    /// Tests assert a launch without highlighted code never loads it.
     pub fn loaded(&self) -> bool {
         self.loaded
     }
@@ -125,7 +105,6 @@ impl Highlighter {
         self.cache.len()
     }
 
-    /// Highlight a closed code fence.
     pub fn highlight(
         &mut self,
         code: Code<'_>,
@@ -220,9 +199,6 @@ fn highlight_with(
     lines
 }
 
-/// Map one highlighted region to a ratatui style. The palette's plain
-/// foreground becomes the terminal's own, like body text, so identifiers read
-/// on any background; only accent scopes keep a colour.
 fn convert(
     style: syntect::highlighting::Style,
     plain_text: Option<syntect::highlighting::Color>,
@@ -230,9 +206,7 @@ fn convert(
 ) -> ratatui::style::Style {
     let mut converted = match theme.color_tier() {
         crate::theme::ColorTier::Mono => ratatui::style::Style::default(),
-        _ if plain_text == Some(style.foreground) => {
-            theme.style(crate::theme::TextRole::Code)
-        }
+        _ if plain_text == Some(style.foreground) => theme.style(crate::theme::TextRole::Code),
         _ => {
             let (red, green, blue) = (style.foreground.r, style.foreground.g, style.foreground.b);
             ratatui::style::Style::default().fg(match theme.color_tier() {
@@ -421,7 +395,6 @@ mod tests {
         assert_eq!(hl.cached(), CACHE_LIMIT);
         assert_eq!(hl.computed(), limit);
 
-        // Touch block 0 so block 1 becomes the least recently used entry.
         hl.highlight(
             Code {
                 block: &blocks[0],
@@ -435,7 +408,6 @@ mod tests {
         );
         assert_eq!(hl.computed(), limit);
 
-        // Insert one more entry past CACHE_LIMIT: evicts only 1 entry (block 1), keeping CACHE_LIMIT entries.
         let extra = format!("let x = {CACHE_LIMIT};");
         hl.highlight(
             Code {
@@ -451,7 +423,6 @@ mod tests {
         assert_eq!(hl.cached(), CACHE_LIMIT);
         assert_eq!(hl.computed(), limit + 1);
 
-        // Block 0 must still hit cache; block 1 was evicted and recomputes.
         hl.highlight(
             Code {
                 block: &blocks[0],

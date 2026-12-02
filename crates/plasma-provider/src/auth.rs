@@ -22,9 +22,6 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Where a subscription OAuth provider logs in. `Default` holds the ChatGPT
-/// endpoints and `OAuth::anthropic()` holds Anthropic's; tests point the URLs
-/// at a local server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuth {
     pub authorize_url: String,
@@ -43,7 +40,6 @@ impl Default for OAuth {
 }
 
 impl OAuth {
-    /// Standard OAuth 2.0 PKCE endpoints for a Claude Pro/Max subscription.
     pub fn anthropic() -> Self {
         Self {
             authorize_url: "https://claude.ai/oauth/authorize".into(),
@@ -53,8 +49,6 @@ impl OAuth {
     }
 }
 
-/// One pending login. The browser redirects to a loopback `callback`, or the
-/// operator pastes the redirect URL.
 #[derive(Clone)]
 pub struct Login {
     pub url: String,
@@ -70,7 +64,6 @@ impl fmt::Debug for Login {
     }
 }
 
-/// A stored subscription token. `Debug` never prints the tokens.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credential {
     access: String,
@@ -80,7 +73,6 @@ pub struct Credential {
 }
 
 impl Credential {
-    /// Unix milliseconds.
     pub fn expires(&self) -> u64 {
         self.expires
     }
@@ -131,8 +123,6 @@ pub fn login_url(oauth: &OAuth) -> Result<Login, Error> {
     })
 }
 
-/// Waits on the redirect's loopback port for the browser callback and returns
-/// the redirect URL to pass to `complete_login`. `/cancel` aborts.
 pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
     let redirect = Url::parse(&oauth.redirect).map_err(|e| Error::Auth(e.to_string()))?;
     let port = redirect
@@ -170,8 +160,6 @@ pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
             }
         }
         if buf.is_empty() {
-            // Ignore silent browser preconnects or closed probes so they
-            // cannot stall the real OAuth redirect.
             continue;
         }
         let head = String::from_utf8_lossy(&buf);
@@ -208,8 +196,6 @@ pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
                         "Login failed. Return to Plasma.",
                         Some(Err(e)),
                     ),
-                    // Ignore stray/spoofed requests with an invalid state or
-                    // missing code so they cannot abort an in-progress login.
                     Err(_) => ("400 Bad Request", "Login failed. Return to Plasma.", None),
                 }
             }
@@ -226,7 +212,6 @@ pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
     }
 }
 
-/// `input` is a raw code or the full redirect URL.
 pub async fn complete_login(
     http: &reqwest::Client,
     oauth: &OAuth,
@@ -247,7 +232,6 @@ pub async fn complete_login(
     Ok(cred)
 }
 
-/// Builds an Anthropic OAuth 2.0 PKCE authorize URL for Claude Pro/Max.
 pub fn anthropic_login_url(oauth: &OAuth) -> Result<Login, Error> {
     let verifier = verifier()?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -270,8 +254,6 @@ pub fn anthropic_login_url(oauth: &OAuth) -> Result<Login, Error> {
     })
 }
 
-/// Completes an Anthropic OAuth login from a pasted `code#state`, callback URL,
-/// or raw authorization code, saving `<cred_dir>/anthropic.toml`.
 pub async fn complete_anthropic_login(
     http: &reqwest::Client,
     oauth: &OAuth,
@@ -294,7 +276,6 @@ pub async fn complete_anthropic_login(
     Ok(cred)
 }
 
-/// Stores a provider's API key in `<cred_dir>/<provider>`, readable only by the user.
 pub fn save_key(cred_dir: &Path, provider: &str, key: &str) -> Result<(), Error> {
     std::fs::create_dir_all(cred_dir).map_err(|e| io(cred_dir, e))?;
     let p = cred_dir.join(provider);
@@ -314,7 +295,6 @@ pub fn logout(cred_dir: &Path) -> Result<(), Error> {
     remove_if_exists(&path(cred_dir))
 }
 
-/// Removes both API key and OAuth token files for `provider`, if present.
 pub fn logout_provider(cred_dir: &Path, provider: &str) -> Result<(), Error> {
     remove_if_exists(&cred_dir.join(provider))?;
     remove_if_exists(&cred_dir.join(format!("{provider}.toml")))
@@ -327,20 +307,16 @@ fn remove_if_exists(p: &Path) -> Result<(), Error> {
     }
 }
 
-/// The stored access token, refreshed and saved first when it expires within
-/// a minute.
-/// Refreshes are serialized process-wide: a refresh token is single-use, so
-/// a second caller reads the token the first one saved.
 pub async fn access(http: &reqwest::Client, oauth: &OAuth, cred_dir: &Path) -> Result<Key, Error> {
     static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let p = path(cred_dir);
     let cur = stored(&p, "chatgpt")?;
-    if cur.expires > now_ms() + REFRESH_MARGIN_MS {
+    if cur.expires > now_ms().saturating_add(REFRESH_MARGIN_MS) {
         return Ok(cur.key());
     }
     let _refresh = REFRESH.lock().await;
     let cur = stored(&p, "chatgpt")?;
-    if cur.expires > now_ms() + REFRESH_MARGIN_MS {
+    if cur.expires > now_ms().saturating_add(REFRESH_MARGIN_MS) {
         return Ok(cur.key());
     }
     let fields = [
@@ -363,8 +339,6 @@ pub async fn access(http: &reqwest::Client, oauth: &OAuth, cred_dir: &Path) -> R
     Ok(next.key())
 }
 
-/// The stored Anthropic OAuth access token, refreshed and saved first when it
-/// expires within a minute.
 pub async fn anthropic_access(
     http: &reqwest::Client,
     oauth: &OAuth,
@@ -373,12 +347,12 @@ pub async fn anthropic_access(
     static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let p = anthropic_path(cred_dir);
     let cur = stored(&p, "anthropic")?;
-    if cur.expires > now_ms() + REFRESH_MARGIN_MS {
+    if cur.expires > now_ms().saturating_add(REFRESH_MARGIN_MS) {
         return Ok(cur.anthropic_key());
     }
     let _refresh = REFRESH.lock().await;
     let cur = stored(&p, "anthropic")?;
-    if cur.expires > now_ms() + REFRESH_MARGIN_MS {
+    if cur.expires > now_ms().saturating_add(REFRESH_MARGIN_MS) {
         return Ok(cur.anthropic_key());
     }
     let body = serde_json::json!({
@@ -401,10 +375,8 @@ pub async fn anthropic_access(
     Ok(next.anthropic_key())
 }
 
-/// True when another process already rotated or refreshed the stored
-/// credential while this process's single-use refresh was in flight.
 fn refreshed_by_peer(cur: &Credential, fresh: &Credential) -> bool {
-    fresh.expires > now_ms() + REFRESH_MARGIN_MS
+    fresh.expires > now_ms().saturating_add(REFRESH_MARGIN_MS)
         || ((fresh.access != cur.access || fresh.refresh != cur.refresh)
             && fresh.expires > cur.expires
             && fresh.expires > now_ms())
@@ -418,8 +390,6 @@ fn stored(p: &Path, name: &str) -> Result<Credential, Error> {
     toml::from_str(&text).map_err(|_| io(p, "invalid credential TOML"))
 }
 
-/// Resolves the credential a provider sends: none, an API key, or a
-/// subscription OAuth token refreshed on demand.
 pub async fn key(
     http: &reqwest::Client,
     provider: &Provider,
@@ -428,7 +398,13 @@ pub async fn key(
     match &provider.auth {
         Auth::ChatGpt => access(http, &OAuth::default(), cred_dir).await.map(Some),
         Auth::Anthropic => {
-            if anthropic_credential(cred_dir).is_ok() {
+            if let Some(secret) = std::env::var("ANTHROPIC_API_KEY")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+            {
+                Ok(Some(Key::new(secret)))
+            } else if anthropic_credential(cred_dir).is_ok() {
                 anthropic_access(http, &OAuth::anthropic(), cred_dir)
                     .await
                     .map(Some)
@@ -485,7 +461,7 @@ async fn token(
             .or_else(|| prev.map(|p| p.refresh.clone()))
             .ok_or_else(|| Error::Auth("token response has no refresh token".into()))?,
         access: t.access_token,
-        expires: now_ms() + t.expires_in.unwrap_or(3600) * 1000,
+        expires: now_ms().saturating_add(t.expires_in.unwrap_or(3600).saturating_mul(1000)),
         account,
     })
 }
@@ -518,19 +494,16 @@ async fn anthropic_token(
             .or_else(|| prev.map(|p| p.refresh.clone()))
             .ok_or_else(|| Error::Auth("token response has no refresh token".into()))?,
         access: t.access_token,
-        expires: now_ms() + t.expires_in.unwrap_or(3600) * 1000,
+        expires: now_ms().saturating_add(t.expires_in.unwrap_or(3600).saturating_mul(1000)),
         account: prev.and_then(|p| p.account.clone()),
     })
 }
 
-/// Extracts only the RFC 6749 `error` / `error_description` fields from a
-/// failed OAuth token response so diagnostics stay actionable without leaking
-/// arbitrary response payloads.
 async fn oauth_error_detail(res: reqwest::Response) -> String {
-    let Ok(text) = res.text().await else {
+    let bounded = crate::stream::read_capped_text(res, 8192, 4096, TIMEOUT).await;
+    if bounded.is_empty() {
         return String::new();
-    };
-    let bounded: String = text.chars().take(4096).collect();
+    }
     let Ok(v) = serde_json::from_str::<Value>(&bounded) else {
         return String::new();
     };

@@ -212,7 +212,10 @@ impl Panel {
 
     fn fact(&mut self, key: &str, value: &Cell) {
         self.push(vec![
-            Span::styled(format!("{}: ", one_line(key)), self.theme.style(TextRole::Dim)),
+            Span::styled(
+                format!("{}: ", one_line(key)),
+                self.theme.style(TextRole::Dim),
+            ),
             Span::styled(value.text(), self.theme.style(TextRole::Primary)),
         ]);
     }

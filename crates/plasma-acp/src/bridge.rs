@@ -1,7 +1,5 @@
-//! Bridges Plasma `Kernel` broadcast signals to ACP v2 `session/update` notifications.
-
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_client_protocol_schema::MaybeUndefined;
@@ -28,15 +26,12 @@ use crate::config;
 use crate::rpc::Wire;
 use crate::translate;
 
-/// Tracks sessions currently attached to this ACP v2 connection.
 #[derive(Default)]
 pub(crate) struct SessionRegistry {
     pub(crate) sessions: HashMap<String, AttachedSession>,
-    /// Maps a child subagent session ID to its parent session ID.
     pub(crate) child_parents: HashMap<String, String>,
 }
 
-/// Per-session live state maintained by the ACP bridge.
 pub(crate) struct AttachedSession {
     pub(crate) cwd: PathBuf,
     pub(crate) replay_floor: i64,
@@ -44,15 +39,12 @@ pub(crate) struct AttachedSession {
     pub(crate) pending_updates: Vec<(String, SessionUpdate)>,
     pub(crate) cumulative_cost: f64,
     pub(crate) last_finish: Option<String>,
-    /// Active tool calls mapped to whether they stream to a foreground terminal.
     pub(crate) active_tools: HashMap<String, bool>,
     pub(crate) streamed_text: HashSet<String>,
     pub(crate) streamed_reasoning: HashSet<(String, u64)>,
     pub(crate) tool_inputs_started: HashSet<(String, String)>,
     pub(crate) cancellable_terminals: HashSet<String>,
     pub(crate) cancellable_tools: HashMap<String, String>,
-    /// Subagent session IDs attached to active `agent` tool calls so completion
-    /// updates preserve their `SessionReference`.
     pub(crate) tool_sessions: HashMap<String, String>,
     pub(crate) idempotency: HashMap<String, String>,
     pub(crate) idle_waiter: Option<oneshot::Sender<()>>,
@@ -92,7 +84,6 @@ impl AttachedSession {
     }
 }
 
-/// Runs the background loop translating `Kernel` signals into ACP v2 notifications.
 pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
     kernel: Kernel,
     mut rx: broadcast::Receiver<Signal>,
@@ -113,14 +104,17 @@ pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
             },
         };
 
-        let out = match sig {
+        let (out, idle_waiter) = match sig {
             Signal::Durable(event) => handle_durable(&kernel, &registry, &event).await,
             Signal::Live {
                 session_id,
                 kind: sig_kind,
                 data,
                 ..
-            } => handle_live(&registry, &session_id, sig_kind, &data).await,
+            } => (
+                handle_live(&registry, &session_id, sig_kind, &data).await,
+                None,
+            ),
         };
 
         for (sid, update) in out {
@@ -129,11 +123,12 @@ pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
                 return;
             }
         }
+        if let Some(waiter) = idle_waiter {
+            let _ = waiter.send(());
+        }
     }
 }
 
-/// Returns the session whose replay buffer should hold updates for `sid` while
-/// `sid` itself or any ancestor in `child_parents` is currently replaying.
 fn replaying_buffer_owner(reg: &SessionRegistry, sid: &str) -> Option<String> {
     let mut cur = sid;
     let mut seen = HashSet::new();
@@ -153,24 +148,24 @@ async fn handle_durable(
     kernel: &Kernel,
     registry: &Arc<Mutex<SessionRegistry>>,
     e: &Event,
-) -> Vec<(String, SessionUpdate)> {
+) -> (Vec<(String, SessionUpdate)>, Option<oneshot::Sender<()>>) {
     let sid = e.aggregate_id.as_str();
     let d = &e.data;
 
     let mut reg = registry.lock().await;
     let Some(sess) = reg.sessions.get_mut(sid) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     if e.stream_seq <= sess.replay_floor {
-        return Vec::new();
+        return (Vec::new(), None);
     }
 
     let mut out: Vec<(String, SessionUpdate)> = Vec::new();
+    let mut idle_waiter: Option<oneshot::Sender<()>> = None;
     let emit = |list: &mut Vec<(String, SessionUpdate)>, u: SessionUpdate| {
         list.push((sid.to_owned(), u));
     };
 
-    // Auto-dismiss interactive questions on headless ACP connections so turns do not stall.
     if e.kind == kind::REQUEST_OPENED
         && d.get("type").and_then(Value::as_str) == Some("question")
         && let Some(req_id) = d.get("request_id").and_then(Value::as_str)
@@ -194,9 +189,9 @@ async fn handle_durable(
             && let Some(buf_sess) = reg.sessions.get_mut(&owner)
         {
             buf_sess.pending_updates.extend(out);
-            return Vec::new();
+            return (Vec::new(), None);
         }
-        return out;
+        return (out, None);
     }
 
     let compaction = d.get("compaction") == Some(&json!(true));
@@ -224,9 +219,7 @@ async fn handle_durable(
                     IdleStateUpdate::new().stop_reason(stop),
                 )),
             );
-            if let Some(waiter) = sess.idle_waiter.take() {
-                let _ = waiter.send(());
-            }
+            idle_waiter = sess.idle_waiter.take();
         }
         kind::STEP_STARTED if compaction => {
             let cid = d
@@ -340,9 +333,15 @@ async fn handle_durable(
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
             if items.is_empty() {
-                emit(&mut out, SessionUpdate::PlanRemoved(PlanRemoved::new("default")));
+                emit(
+                    &mut out,
+                    SessionUpdate::PlanRemoved(PlanRemoved::new("default")),
+                );
             } else {
-                emit(&mut out, SessionUpdate::PlanUpdate(translate::todos_to_plan(&items)));
+                emit(
+                    &mut out,
+                    SessionUpdate::PlanUpdate(translate::todos_to_plan(&items)),
+                );
             }
         }
         kind::SESSION_COMPACTED => {
@@ -391,10 +390,10 @@ async fn handle_durable(
         && let Some(buf_sess) = reg.sessions.get_mut(&owner)
     {
         buf_sess.pending_updates.extend(out);
-        return Vec::new();
+        return (Vec::new(), None);
     }
 
-    out
+    (out, idle_waiter)
 }
 
 fn handle_part_update(
@@ -496,7 +495,8 @@ fn handle_part_update(
                 _ => {
                     let is_bg_shell =
                         input.get("run_in_background").and_then(Value::as_bool) == Some(true);
-                    let is_fg_shell = translate::is_shell_command_tool(name, &input) && !is_bg_shell;
+                    let is_fg_shell =
+                        translate::is_shell_command_tool(name, &input) && !is_bg_shell;
                     sess.active_tools.insert(call_id.to_owned(), is_fg_shell);
                     let mut tc = ToolCallUpdate::new(call_id)
                         .name(name)
@@ -512,9 +512,8 @@ fn handle_part_update(
                             term = term.command(cmd);
                         }
                         out.push((sid.to_owned(), SessionUpdate::TerminalUpdate(term)));
-                        tc = tc.content(vec![ToolCallContent::Terminal(Terminal::new(
-                            tid.as_str(),
-                        ))]);
+                        tc = tc
+                            .content(vec![ToolCallContent::Terminal(Terminal::new(tid.as_str()))]);
                     } else {
                         let locations = translate::tool_locations(&input, p, &cwd);
                         if !locations.is_empty() {
@@ -528,6 +527,61 @@ fn handle_part_update(
         }
         _ => {}
     }
+}
+
+fn task_terminal_update(task: &Task, parent_cwd: &Path) -> TerminalUpdate {
+    let mut term = TerminalUpdate::new(task.id.as_str())
+        .command(&task.prompt)
+        .cwd(parent_cwd.to_path_buf());
+    if task.done() {
+        term = term
+            .exit_status(translate::parse_bg_shell_exit(task))
+            .capabilities(MaybeUndefined::Null);
+        if let Some(res) = task.result.as_deref() {
+            term = term.output(TerminalOutput::new(BASE64.encode(res.as_bytes())));
+        }
+    } else {
+        term = term
+            .capabilities(TerminalCapabilities::new().cancel(TerminalCancelCapabilities::new()));
+    }
+    term
+}
+
+fn task_subagent_update(task: &Task) -> SubagentUpdate {
+    let child_state = match task.status.as_str() {
+        "completed" => StateUpdate::Idle(IdleStateUpdate::new().stop_reason(StopReason::EndTurn)),
+        "cancelled" => StateUpdate::Idle(IdleStateUpdate::new().stop_reason(StopReason::Cancelled)),
+        "failed" => {
+            let err = match task.error.as_deref() {
+                Some(msg) => Error::internal_error().data(msg),
+                None => Error::internal_error(),
+            };
+            StateUpdate::Idle(
+                IdleStateUpdate::new()
+                    .stop_reason(StopReason::Error(ErrorStopReason::new().error(err))),
+            )
+        }
+        _ => StateUpdate::Running(RunningStateUpdate::new()),
+    };
+    let mut sub = SubagentUpdate::new(task.session_id.as_str())
+        .title(&task.title)
+        .state(child_state);
+    if !task.done() {
+        sub = sub.capabilities(SubagentSessionCapabilities::new());
+    }
+    sub
+}
+
+pub(crate) fn task_replay_updates(task: &Task, parent_cwd: &Path) -> Vec<SessionUpdate> {
+    if task.kind == "shell" {
+        return vec![SessionUpdate::TerminalUpdate(task_terminal_update(
+            task, parent_cwd,
+        ))];
+    }
+    if !task.session_id.is_empty() {
+        return vec![SessionUpdate::SubagentUpdate(task_subagent_update(task))];
+    }
+    Vec::new()
 }
 
 fn handle_task_update(
@@ -544,44 +598,17 @@ fn handle_task_update(
         let Some(sess) = reg.sessions.get_mut(sid) else {
             return;
         };
-        let tid = task.id.clone();
-        let mut term = TerminalUpdate::new(tid.as_str())
-            .command(&task.prompt)
-            .cwd(parent_cwd);
         if task.done() {
-            sess.cancellable_terminals.remove(&tid);
-            term = term
-                .exit_status(translate::parse_bg_shell_exit(task))
-                .capabilities(MaybeUndefined::Null);
-            if let Some(res) = task.result.as_deref() {
-                term = term.output(TerminalOutput::new(BASE64.encode(res.as_bytes())));
-            }
+            sess.cancellable_terminals.remove(&task.id);
         } else {
-            sess.cancellable_terminals.insert(tid);
-            term = term.capabilities(
-                TerminalCapabilities::new().cancel(TerminalCancelCapabilities::new()),
-            );
+            sess.cancellable_terminals.insert(task.id.clone());
         }
-        out.push((sid.to_owned(), SessionUpdate::TerminalUpdate(term)));
+        out.push((
+            sid.to_owned(),
+            SessionUpdate::TerminalUpdate(task_terminal_update(task, &parent_cwd)),
+        ));
         return;
     }
-
-    // Subagent child session update.
-    let child_state = match task.status.as_str() {
-        "completed" => StateUpdate::Idle(IdleStateUpdate::new().stop_reason(StopReason::EndTurn)),
-        "cancelled" => StateUpdate::Idle(IdleStateUpdate::new().stop_reason(StopReason::Cancelled)),
-        "failed" => {
-            let err = match task.error.as_deref() {
-                Some(msg) => Error::internal_error().data(msg),
-                None => Error::internal_error(),
-            };
-            StateUpdate::Idle(
-                IdleStateUpdate::new()
-                    .stop_reason(StopReason::Error(ErrorStopReason::new().error(err))),
-            )
-        }
-        _ => StateUpdate::Running(RunningStateUpdate::new()),
-    };
 
     if let Some(sess) = reg.sessions.get_mut(sid)
         && let Some(call_id) = task.call_id.as_deref()
@@ -606,16 +633,11 @@ fn handle_task_update(
     }
 
     if !task.session_id.is_empty() {
-        let mut sub = SubagentUpdate::new(task.session_id.as_str())
-            .title(&task.title)
-            .state(child_state);
-        if !task.done() {
-            sub = sub.capabilities(SubagentSessionCapabilities::new());
-        }
-        out.push((sid.to_owned(), SessionUpdate::SubagentUpdate(sub)));
+        out.push((
+            sid.to_owned(),
+            SessionUpdate::SubagentUpdate(task_subagent_update(task)),
+        ));
 
-        // Keep child subagent attached for the lifetime of the parent so its
-        // live/durable updates stream on `task.session_id` per ACP v2 semantics.
         let child_cwd = task
             .worktree
             .as_ref()
@@ -643,10 +665,7 @@ async fn handle_live(
     };
 
     let out = if sig_kind == kind::MCP_FAILED {
-        let server = d
-            .get("server")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
+        let server = d.get("server").and_then(Value::as_str).unwrap_or("unknown");
         let mut notice = Notice::new(
             NoticeSeverity::Warning,
             format!("MCP server `{server}` failed"),

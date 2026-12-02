@@ -1,6 +1,3 @@
-//! Diagnostics: owner-only files, redaction, rotation, and transcript bodies
-//! staying off unless the operator opts in.
-
 use plasma_tui::logging::{self, Logger, MAX_LOG_BYTES};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -45,7 +42,6 @@ fn successful_turn_does_not_touch_diagnostic_log() -> Result<(), Box<dyn std::er
     log("session.execution.failed", "")?;
     log("session.execution.interrupted", "")?;
     let after = std::fs::read_to_string(&path)?;
-    // Every line opens with its timestamp and the logging client's tag.
     let events: Vec<_> = after[before.len()..]
         .lines()
         .filter_map(|line| {
@@ -68,7 +64,6 @@ fn successful_turn_does_not_touch_diagnostic_log() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-// Windows has no mode bits to assert; the profile ACL is the boundary there.
 #[cfg(unix)]
 fn mode(path: &std::path::Path) -> u32 {
     std::fs::metadata(path)

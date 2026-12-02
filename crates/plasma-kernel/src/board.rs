@@ -1,9 +1,3 @@
-//! The team board: one message board per agent tree, kept on the root
-//! session's log so a restart replays it. Any agent in the tree posts and
-//! reads; a post addressed to `@lead` wakes the root session, and one
-//! addressed to a running teammate by name reaches it at its next step.
-//! Nothing polls: delivery rides the same queue as task notifications.
-
 use std::collections::{HashMap, HashSet};
 
 use plasma_provider::Tool;
@@ -15,9 +9,7 @@ use crate::task::{self, Task};
 use crate::{Job, Kernel, Synthetic, ev, id, kind, now};
 
 pub(crate) const NAME: &str = "board";
-/// What the root session answers to.
 pub const LEAD: &str = "lead";
-/// Addresses the lead and every running teammate.
 const ALL: &str = "all";
 const TEXT_CAP: usize = 4_000;
 const READ_CAP: usize = 20;
@@ -52,7 +44,6 @@ pub struct Post {
     pub at: i64,
 }
 
-/// Every post on a root session's log, oldest first.
 pub fn posts(evs: &[Event]) -> Vec<Post> {
     evs.iter()
         .filter(|e| e.kind == kind::BOARD_POSTED)
@@ -91,7 +82,6 @@ fn norm_channel(name: &str) -> Option<String> {
     (!c.is_empty()).then_some(c)
 }
 
-/// The name a task answers to on the board.
 pub fn task_name(t: &Task) -> String {
     [
         t.slug.as_deref(),
@@ -124,7 +114,6 @@ fn failed(e: impl std::fmt::Display) -> plasma_tools::Error {
     plasma_tools::Error::Failed(e.to_string())
 }
 
-/// Walks `parent_id` links in `r` to find the root of `sid`'s agent tree.
 pub(crate) fn tree_root_in(r: &plasma_store::Reader, sid: &str) -> plasma_store::Result<String> {
     let mut cur = sid.to_owned();
     for _ in 0..64 {
@@ -140,14 +129,11 @@ pub(crate) fn tree_root_in(r: &plasma_store::Reader, sid: &str) -> plasma_store:
 }
 
 impl Kernel {
-    /// The root of `sid`'s agent tree.
     pub(crate) fn tree_root(&self, sid: &str) -> crate::Result<String> {
         self.session(sid)?;
         self.read(|r| Ok(tree_root_in(r, sid)?))
     }
 
-    /// Every agent task in the tree under `root`, newest snapshot per child
-    /// session, protected against cyclic or duplicate links.
     pub(crate) async fn team(&self, root: &str) -> crate::Result<Vec<Task>> {
         let reader = self.reader().await?;
         let mut by_session: HashMap<String, usize> = HashMap::new();
@@ -267,8 +253,6 @@ impl Kernel {
         }
     }
 
-    /// Queues `post` for each addressee other than the sender; returns what
-    /// happened in one line.
     async fn deliver(&self, sender: &str, root: &str, team: &[Task], post: &Post) -> String {
         let everyone = post.to.iter().any(|n| n == ALL);
         let mut targets: Vec<(String, String)> = Vec::new();
@@ -468,7 +452,6 @@ mod tests {
             text: "ping".into(),
             at,
         };
-        // Child has no active run in k.runs(): deliver must NOT spawn a turn.
         let report = k.deliver(&root, &root, &stale_team, &post).await;
         assert!(report.contains("Not delivered to scout"), "{report}");
         assert!(!k.running(&child));

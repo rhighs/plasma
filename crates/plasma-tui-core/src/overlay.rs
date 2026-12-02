@@ -1,10 +1,3 @@
-//! Summoned surfaces, their row models and per-session display preferences.
-//!
-//! Only the top surface receives input. Rows are derived here from state so the
-//! renderer chooses colors and widths but never decides what exists. Every
-//! surface distinguishes loading, error, zero rows and no filter match so the
-//! renderer can reserve one fixed height for all four.
-
 use crate::app::AppState;
 use crate::commands::{self, Group};
 use crate::settings::{Setting, screen_label};
@@ -27,7 +20,6 @@ pub enum RowState {
     Unknown,
 }
 
-/// One summoned surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Overlay {
     Sessions,
@@ -38,20 +30,15 @@ pub enum Overlay {
     Palette,
     Skills,
     Mcp,
-    /// The form `/mcp` opens to add or edit a server.
     Form,
-    /// The servers other harnesses configure, to import.
     Import,
-    /// Integrations `/connect` can add a key to.
     Connect,
     Settings,
     Goal,
-    /// The reasoning effort levels of the session's model.
     Effort,
 }
 
 impl Overlay {
-    /// The title drawn over the surface.
     pub fn title(self) -> &'static str {
         match self {
             Self::Sessions => "sessions",
@@ -71,12 +58,6 @@ impl Overlay {
         }
     }
 
-    /// Whether arrow keys move a row selection.
-    pub fn selectable(self) -> bool {
-        true
-    }
-
-    /// Whether typing filters the rows of this overlay.
     pub fn filterable(self) -> bool {
         !matches!(
             self,
@@ -84,7 +65,6 @@ impl Overlay {
         )
     }
 
-    /// The line shown before the first read completes.
     pub fn empty_message(self) -> &'static str {
         match self {
             Self::Sessions => "no sessions",
@@ -106,7 +86,6 @@ impl Overlay {
         }
     }
 
-    /// The message shown when a filter matches nothing.
     pub fn no_match_message(self) -> &'static str {
         match self {
             Self::Sessions => "no matching sessions",
@@ -127,19 +106,14 @@ impl Overlay {
     }
 }
 
-/// What activating a row means beyond selecting it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RowKind {
-    /// The surface's own entity, such as a session, model or command.
     #[default]
     Item,
-    /// A section title of the help sheet; accepting it does nothing.
     Header,
-    /// A help row for a slash command; accepting it puts it in the draft.
     Command,
 }
 
-/// One row of a summoned surface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub id: String,
@@ -149,9 +123,7 @@ pub struct Row {
     pub cost: Option<f64>,
     pub updated: Option<f64>,
     pub kind: RowKind,
-    /// The row's subject is gone; it renders dim.
     pub missing: bool,
-    /// Sibling rails from the root to this row; the last is its own branch.
     pub branches: Vec<bool>,
     pub resumed: bool,
     pub subagent: bool,
@@ -196,7 +168,6 @@ impl Row {
     }
 }
 
-/// The four non-list states plus the list itself.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Rows {
     Loading,
@@ -226,7 +197,6 @@ impl Rows {
     }
 }
 
-/// One entry on the stack and its transient interaction state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Surface {
     kind: Overlay,
@@ -255,7 +225,6 @@ impl Surface {
         &self.filter
     }
 
-    /// The selected index, or `usize::MAX` when selection was cleared.
     pub fn selected(&self) -> usize {
         self.selected
     }
@@ -264,8 +233,6 @@ impl Surface {
         self.selected = usize::MAX;
     }
 
-    /// Reset row selection back to the first item, e.g. when a scope toggle
-    /// changes the displayed rows without changing the filter text.
     pub fn reset_selection(&mut self) {
         self.selected = 0;
     }
@@ -278,19 +245,16 @@ impl Surface {
         self.error.as_deref()
     }
 
-    /// Mark the surface as waiting for its first read.
     pub fn begin(&mut self) {
         self.loading = true;
         self.error = None;
     }
 
-    /// Record a read failure. The message stays visible until a retry starts.
     pub fn fail(&mut self, error: String) {
         self.loading = false;
         self.error = Some(error);
     }
 
-    /// Clear a completed read.
     pub fn complete(&mut self) {
         self.loading = false;
         self.error = None;
@@ -304,11 +268,8 @@ impl Surface {
         self.selected = 0;
     }
 
-    /// Move the selection inside `rows`, wrapping at both ends.
-    /// Wrapped text overlays such as [`Overlay::Goal`] treat `selected` as a
-    /// vertical scroll offset rather than a row index.
     pub fn move_selection(&mut self, delta: isize, rows: usize) {
-        if rows == 0 || !self.kind.selectable() {
+        if rows == 0 {
             return;
         }
         if self.kind == Overlay::Goal {
@@ -325,7 +286,6 @@ impl Surface {
         self.selected = next as usize;
     }
 
-    /// Adjust the scroll offset of a wrapped-text surface without wrapping.
     pub fn scroll_selection(&mut self, delta: isize) {
         if self.selected == usize::MAX {
             self.selected = 0;
@@ -334,7 +294,6 @@ impl Surface {
     }
 }
 
-/// The overlay stack plus per-session display preferences.
 #[derive(Debug, Clone, Default)]
 pub struct Overlays {
     stack: Vec<Surface>,
@@ -342,8 +301,6 @@ pub struct Overlays {
 }
 
 impl Overlays {
-    /// Push an overlay, or move an existing one to the top without losing its
-    /// filter or selection.
     pub fn push(&mut self, overlay: Overlay) {
         if self.top() == Some(overlay) {
             return;
@@ -360,12 +317,10 @@ impl Overlays {
         self.stack.push(Surface::new(overlay));
     }
 
-    /// Pop the top overlay. Escape on an empty stack is a no-op.
     pub fn pop(&mut self) -> Option<Overlay> {
         self.stack.pop().map(|surface| surface.kind)
     }
 
-    /// Close one overlay wherever it sits on the stack.
     pub fn close(&mut self, overlay: Overlay) -> bool {
         let Some(index) = self
             .stack
@@ -378,7 +333,6 @@ impl Overlays {
         true
     }
 
-    /// The overlay that owns input, if any.
     pub fn top(&self) -> Option<Overlay> {
         self.stack.last().map(Surface::kind)
     }
@@ -391,7 +345,6 @@ impl Overlays {
         self.stack.last_mut()
     }
 
-    /// The top surface of one kind, even when another overlay is above it.
     pub fn surface_mut(&mut self, overlay: Overlay) -> Option<&mut Surface> {
         self.stack
             .iter_mut()
@@ -410,12 +363,10 @@ impl Overlays {
         &self.stack
     }
 
-    /// Reasoning is visible by default; the toggle is per session.
     pub fn reasoning_visible(&self, session_id: &str) -> bool {
         !self.reasoning_hidden.contains(session_id)
     }
 
-    /// Toggle reasoning for one session and return the new visibility.
     pub fn toggle_reasoning(&mut self, session_id: &str) -> bool {
         if self.reasoning_hidden.remove(session_id) {
             return true;
@@ -433,7 +384,6 @@ impl Overlays {
     }
 }
 
-/// Derive the rows of one surface. `filter` usually comes from the surface.
 pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     let needle = filter.trim().to_ascii_lowercase();
     let mut items = match overlay {
@@ -463,8 +413,6 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     if matches!(overlay, Overlay::Palette | Overlay::Help) && !state.scroll.following() {
         items.push(Row::new("latest", "latest").detail("jump to the newest transcript output"));
     }
-    // The palette ranks by the fuzzy scorer; lists keep their own order. A
-    // filtered help sheet drops its section titles.
     let filtered: Vec<Row> = if overlay == Overlay::Sessions {
         items
     } else if overlay == Overlay::Palette {
@@ -489,7 +437,6 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     Rows::Items(filtered)
 }
 
-/// Rows respecting a surface's loading and error states.
 pub fn surface_rows(state: &AppState, surface: &Surface) -> Rows {
     if let Some(error) = surface.error() {
         return Rows::Error(error.to_string());
@@ -547,7 +494,6 @@ fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
     }
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    // The fallback keeps every row reachable even if old data has a cycle.
     for root in roots.into_iter().chain(0..candidates.len()) {
         let mut stack = vec![(root, Vec::new())];
         while let Some((i, branches)) = stack.pop() {
@@ -569,12 +515,10 @@ fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
     out
 }
 
-/// `<provider>/<model>`: the row key, since a model id repeats across providers.
 pub(crate) fn model_key(model: &plasma_protocol::ModelInfo) -> String {
     format!("{}/{}", model.provider_id, model.model_id)
 }
 
-/// Every enabled model, provider ordered.
 pub fn model_rows(state: &AppState) -> Vec<Row> {
     state
         .catalog
@@ -597,7 +541,6 @@ pub fn model_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// Every child of the active session: loaded summaries plus parented tasks.
 pub fn question_rows(state: &AppState) -> Vec<Row> {
     let mut forms: Vec<&plasma_protocol::FormInfo> = state
         .requests
@@ -655,7 +598,6 @@ pub fn question_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// Walk from `start` up to the root session of its task/session tree.
 pub fn task_tree_root<'a>(state: &'a AppState, start: &'a str) -> &'a str {
     let mut root = start;
     let mut seen = HashSet::new();
@@ -671,7 +613,6 @@ pub fn task_tree_root<'a>(state: &'a AppState, start: &'a str) -> &'a str {
     root
 }
 
-/// Every session id belonging to the task/session tree rooted at `root`.
 fn task_tree_owners(state: &AppState, root: &str) -> HashSet<String> {
     let mut owners: HashSet<String> = HashSet::from([root.to_owned()]);
     let mut queue: Vec<String> = vec![root.to_owned()];
@@ -696,9 +637,10 @@ fn task_tree_owners(state: &AppState, root: &str) -> HashSet<String> {
     owners
 }
 
-/// Resolve the underlying `TaskInfo` for one `/tasks` (`Overlay::Agents`) row id,
-/// scoped to the active session's task tree.
-pub fn agent_row_task<'a>(state: &'a AppState, row_id: &str) -> Option<&'a plasma_protocol::TaskInfo> {
+pub fn agent_row_task<'a>(
+    state: &'a AppState,
+    row_id: &str,
+) -> Option<&'a plasma_protocol::TaskInfo> {
     if let Some(task_id) = row_id.strip_prefix("task:") {
         return state.tasks.task(task_id);
     }
@@ -770,8 +712,6 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
     let root = task_tree_root(state, active);
     let owners = task_tree_owners(state, root);
 
-    // Index newest TaskInfo per child session_id so SessionSummary rows preserve
-    // Waiting / Pending / Failed / slug / model / error metadata.
     let mut newest_by_session: HashMap<&str, &plasma_protocol::TaskInfo> = HashMap::new();
     let mut shell_tasks: Vec<&plasma_protocol::TaskInfo> = Vec::new();
     for task in state
@@ -871,8 +811,6 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
     rows
 }
 
-/// The server commands the client manifest does not name, then the
-/// discoverable built-ins.
 pub fn command_rows(state: &AppState) -> Vec<Row> {
     let mut rows: Vec<Row> = state
         .catalog
@@ -895,8 +833,6 @@ pub fn command_rows(state: &AppState) -> Vec<Row> {
     rows
 }
 
-/// The chord bound to a keybind id: the runtime's live label, else the
-/// manifest default. `None` when the id is unbound.
 pub fn chord_label(state: &AppState, keybind: &str, default: &str) -> Option<String> {
     match state.keybinds.get(keybind) {
         Some(label) if label.is_empty() => None,
@@ -905,9 +841,6 @@ pub fn chord_label(state: &AppState, keybind: &str, default: &str) -> Option<Str
     }
 }
 
-/// The help sheet: one section per command group, generated from the
-/// manifest with each command's live chord, then the server's own commands,
-/// then the fixed keys.
 pub fn help_rows(state: &AppState) -> Vec<Row> {
     let mut rows = Vec::new();
     for group in Group::ALL {
@@ -962,8 +895,6 @@ fn header(label: &str) -> Row {
         .kind(RowKind::Header)
 }
 
-/// The fixed keys of the help sheet: the keybind id that rebinds a key, if
-/// any, its default chord and what it does.
 pub const KEYS: &[(Option<&str>, &str, &str)] = &[
     (None, "enter", "submit prompt or open focused task"),
     (None, "alt+enter · ctrl+j", "insert newline"),
@@ -995,7 +926,6 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
     (None, "esc", "dismiss popup, dialog or child"),
 ];
 
-/// Every installed skill with its scope.
 pub fn skill_rows(state: &AppState) -> Vec<Row> {
     state
         .catalog
@@ -1026,7 +956,6 @@ pub fn skill_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// Every configured MCP server and its connection state.
 pub fn mcp_rows(state: &AppState) -> Vec<Row> {
     if state.catalog.mcp.items.is_empty() {
         return vec![
@@ -1086,9 +1015,6 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// One row per field of the open form, then the confirmation. An empty field
-/// shows its hint and is `Pending`; the confirmation is `Failed` with the
-/// server's reason after a refusal.
 pub fn form_rows(state: &AppState) -> Vec<Row> {
     let Some(form) = &state.manage.form else {
         return Vec::new();
@@ -1123,7 +1049,6 @@ pub fn form_rows(state: &AppState) -> Vec<Row> {
     rows
 }
 
-/// One row per server another harness configures; `Completed` when marked.
 pub fn import_rows(state: &AppState) -> Vec<Row> {
     state
         .manage
@@ -1146,7 +1071,6 @@ pub fn import_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// Providers to log in to, with how many connections each has.
 pub fn integration_rows(state: &AppState) -> Vec<Row> {
     state
         .catalog
@@ -1208,8 +1132,6 @@ pub fn effort_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// Every client setting with its value, then what this session and the
-/// server run with and the command keys, read-only.
 pub fn settings_rows(state: &AppState) -> Vec<Row> {
     let mut rows: Vec<Row> = Setting::ALL
         .into_iter()
@@ -1290,7 +1212,6 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
     rows
 }
 
-/// The `[skills]` toggles; enter or `←` `→` turns one on or off.
 fn skill_rows_for_settings(state: &AppState) -> Vec<Row> {
     let Some(s) = state.skill_settings else {
         return Vec::new();
@@ -1307,7 +1228,6 @@ fn skill_rows_for_settings(state: &AppState) -> Vec<Row> {
     ]
 }
 
-/// A short, human activity age. `0` means unknown and renders as empty.
 pub fn format_age(now: f64, updated: f64) -> String {
     let seconds = ((now - updated) / 1000.0).max(0.0);
     if updated <= 0.0 || !seconds.is_finite() {

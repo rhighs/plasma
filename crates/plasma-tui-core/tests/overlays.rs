@@ -1,5 +1,3 @@
-//! Overlay stack, row states, the request zone and session switching.
-
 mod common;
 
 use common::{Test, form, model, ready, required_string, send_json, session_info};
@@ -347,7 +345,6 @@ fn pop_overlay_clears_secret_form_and_confirmation_state() {
     );
     assert!(state.manage.confirm.is_none());
 
-    // Popping a non-form overlay also clears any pending confirmation.
     update(
         &mut state,
         Msg::PushOverlay {
@@ -397,7 +394,6 @@ fn keys_omit_click_and_goal_overlay_scrolls_and_closes() -> Test {
     assert_eq!(state.overlays.top_surface().map(|s| s.selected()), Some(14));
     update(&mut state, Msg::OverlayMove { delta: -6 });
     assert_eq!(state.overlays.top_surface().map(|s| s.selected()), Some(8));
-    // Enter while scrolled down still dismisses the goal overlay.
     update(&mut state, Msg::OverlayAccept);
     assert_eq!(state.overlays.top(), None);
     Ok(())
@@ -411,7 +407,6 @@ fn overlay_accept_strips_escape_control_bidi_and_tag_chars_from_external_names()
         serde_json::from_value(json!({ "name": malicious, "description": "cmd" }))?;
     update(&mut state, Msg::CommandsLoaded(vec![cmd]));
 
-    // Palette
     update(
         &mut state,
         Msg::PushOverlay {
@@ -421,7 +416,6 @@ fn overlay_accept_strips_escape_control_bidi_and_tag_chars_from_external_names()
     update(&mut state, Msg::OverlayAccept);
     assert_eq!(state.composer.draft(), "/deploy ");
 
-    // Help (server command row)
     state.composer.clear_draft();
     update(
         &mut state,
@@ -434,16 +428,19 @@ fn overlay_accept_strips_escape_control_bidi_and_tag_chars_from_external_names()
         .iter()
         .position(|r| r.id == malicious)
         .ok_or("server command row in help")?;
+    let start = state
+        .overlays
+        .top_surface()
+        .map_or(0, |surface| surface.selected());
     update(
         &mut state,
         Msg::OverlayMove {
-            delta: idx as isize,
+            delta: idx as isize - start as isize,
         },
     );
     update(&mut state, Msg::OverlayAccept);
     assert_eq!(state.composer.draft(), "/deploy ");
 
-    // Skills
     state.composer.clear_draft();
     let skill: plasma_protocol::SkillInfo = serde_json::from_value(json!({
         "id": "skill_1",

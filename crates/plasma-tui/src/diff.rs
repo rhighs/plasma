@@ -1,17 +1,9 @@
-//! Unified-diff rendering for file writes, edits and patches.
-//!
-//! The transcript shows a compact preview: changed lines only, hunks parted by
-//! one faint row, bounded with an omission hint. An expanded call shows every
-//! line. A removed line followed by its added replacement highlights the span
-//! that changed between them.
-
 use crate::layout::{clip_line, expand_tabs};
 use crate::sanitise::sanitise;
 use crate::theme::{TextRole, Theme};
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
-/// One parsed row of a unified diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffLine {
     Added(String),
@@ -20,32 +12,78 @@ pub enum DiffLine {
     Hunk(String),
 }
 
-/// Parse a unified diff. File headers before the first hunk and the
-/// `\ No newline at end of file` marker are dropped.
 pub fn parse(patch: &str) -> Vec<DiffLine> {
     let mut started = false;
+    let mut remaining: Option<(usize, usize)> = None;
     patch
         .lines()
         .filter_map(|line| {
             if line.starts_with("@@") {
                 started = true;
+                remaining = hunk_counts(line);
                 return Some(DiffLine::Hunk(line.to_string()));
+            }
+            if line.starts_with("diff --git ") {
+                started = false;
+                remaining = None;
+                return None;
+            }
+            let at_header = !started || remaining == Some((0, 0));
+            if at_header && (line.starts_with("--- ") || line.starts_with("+++ ")) {
+                started = false;
+                remaining = None;
+                return None;
             }
             if !started || line.starts_with('\\') {
                 return None;
             }
             Some(match line.split_at_checked(1) {
-                Some(("+", rest)) => DiffLine::Added(rest.to_string()),
-                Some(("-", rest)) => DiffLine::Removed(rest.to_string()),
-                Some((_, rest)) => DiffLine::Context(rest.to_string()),
-                None => DiffLine::Context(String::new()),
+                Some(("+", rest)) => {
+                    if let Some((_, new_rem)) = &mut remaining {
+                        *new_rem = new_rem.saturating_sub(1);
+                    }
+                    DiffLine::Added(rest.to_string())
+                }
+                Some(("-", rest)) => {
+                    if let Some((old_rem, _)) = &mut remaining {
+                        *old_rem = old_rem.saturating_sub(1);
+                    }
+                    DiffLine::Removed(rest.to_string())
+                }
+                Some((_, rest)) => {
+                    if let Some((old_rem, new_rem)) = &mut remaining {
+                        *old_rem = old_rem.saturating_sub(1);
+                        *new_rem = new_rem.saturating_sub(1);
+                    }
+                    DiffLine::Context(rest.to_string())
+                }
+                None => {
+                    if let Some((old_rem, new_rem)) = &mut remaining {
+                        *old_rem = old_rem.saturating_sub(1);
+                        *new_rem = new_rem.saturating_sub(1);
+                    }
+                    DiffLine::Context(String::new())
+                }
             })
         })
         .collect()
 }
 
-/// Render a diff. `compact` keeps only changed lines and draws one faint row
-/// between hunks; `limit` caps the rows and names how many were left out.
+fn hunk_counts(line: &str) -> Option<(usize, usize)> {
+    let body = line.strip_prefix("@@ ")?.split(" @@").next()?;
+    let mut parts = body.split_whitespace();
+    let old = parse_hunk_count(parts.next()?.strip_prefix('-')?)?;
+    let new = parse_hunk_count(parts.next()?.strip_prefix('+')?)?;
+    Some((old, new))
+}
+
+fn parse_hunk_count(range: &str) -> Option<usize> {
+    match range.split_once(',') {
+        Some((_, count)) => count.parse().ok(),
+        None => Some(1),
+    }
+}
+
 pub fn render(
     patch: &str,
     compact: bool,
@@ -58,7 +96,9 @@ pub fn render(
     for line in &parsed {
         match line {
             DiffLine::Context(_) if compact => {}
-            DiffLine::Hunk(_) if compact && rows.is_empty() => {}
+            DiffLine::Hunk(_)
+                if compact
+                    && (rows.is_empty() || matches!(rows.last(), Some(DiffLine::Hunk(_)))) => {}
             line => rows.push(line),
         }
     }
@@ -81,7 +121,6 @@ pub fn render(
     lines
 }
 
-/// The `+N more lines` omission line.
 pub fn omitted(count: usize, width: u16, theme: Theme) -> Line<'static> {
     let text = format!("  +{count} more line{}", if count == 1 { "" } else { "s" });
     clip_line(
@@ -131,10 +170,7 @@ fn row_line(
             }
             spans.push(Span::styled(piece(start..end), theme.style(strong)));
             if end < graphemes.len() {
-                spans.push(Span::styled(
-                    piece(end..graphemes.len()),
-                    theme.style(role),
-                ));
+                spans.push(Span::styled(piece(end..graphemes.len()), theme.style(role)));
             }
         }
         None => spans.push(Span::styled(clean, theme.style(role))),
@@ -142,10 +178,6 @@ fn row_line(
     clip_line(Line::from(spans), width, theme)
 }
 
-/// The changed grapheme span of every row: a run of removed lines followed by a
-/// run of added lines pairs up in order, and each pair highlights what lies
-/// between their common prefix and suffix. A pair with nothing in common
-/// highlights nothing, since the whole line changed.
 fn emphasis(rows: &[&DiffLine]) -> Vec<Option<(usize, usize)>> {
     let mut spans = vec![None; rows.len()];
     let mut index = 0;
@@ -262,5 +294,34 @@ mod tests {
         let lines = render(&patch, true, 8, 80, theme);
         assert_eq!(lines.len(), 9);
         assert_eq!(text(&lines[8]), "  +4 more lines");
+    }
+
+    #[test]
+    fn hunk_body_lines_starting_with_double_sign_are_not_dropped_as_headers() {
+        let patch = "\
+--- a/a.sql
++++ b/a.sql
+@@ -1,2 +1,2 @@
+--- old note
++++ new note
+ keep
+--- a/b.sql
++++ b/b.sql
+@@ -1,1 +1,1 @@
+-a
++b
+";
+        assert_eq!(
+            parse(patch),
+            vec![
+                DiffLine::Hunk("@@ -1,2 +1,2 @@".to_string()),
+                DiffLine::Removed("-- old note".to_string()),
+                DiffLine::Added("++ new note".to_string()),
+                DiffLine::Context("keep".to_string()),
+                DiffLine::Hunk("@@ -1,1 +1,1 @@".to_string()),
+                DiffLine::Removed("a".to_string()),
+                DiffLine::Added("b".to_string()),
+            ]
+        );
     }
 }

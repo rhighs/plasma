@@ -1,9 +1,3 @@
-//! Agent Client Protocol (ACP) version 2 server for Plasma.
-//!
-//! Runs in-process over newline-delimited JSON-RPC 2.0 on stdio (or any async
-//! byte stream in tests), bridging ACP v2 session lifecycle and updates directly
-//! onto Plasma's foreground [`Kernel`].
-
 mod bridge;
 mod config;
 mod rpc;
@@ -23,10 +17,8 @@ use crate::bridge::SessionRegistry;
 use crate::rpc::{Inbound, Wire};
 use crate::server::Server;
 
-/// Maximum NDJSON line length accepted from an ACP v2 client (32 MiB).
 const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
 
-/// Serves ACP v2 over standard input and standard output until EOF or `cancel`.
 pub async fn serve(
     kernel: Kernel,
     version: String,
@@ -48,7 +40,6 @@ pub async fn serve(
     .await
 }
 
-/// Serves ACP v2 over arbitrary async `reader` and `writer` streams.
 pub async fn serve_io<R, W>(
     kernel: Kernel,
     version: String,

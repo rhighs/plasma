@@ -1,7 +1,3 @@
-//! Keeping long sessions inside the context window: a summary checkpoint
-//! when a step comes near the window, cleared old tool results, and a pointer
-//! instead of a second copy of an unchanged file.
-
 use futures_util::StreamExt;
 use plasma_provider::{Clear, Delta, Finish, Message, ModelRequest, Part, Role, Usage, Wire};
 use plasma_tools::Output;
@@ -12,17 +8,12 @@ use crate::history::{self, BATCH, KEEP, KEPT_TOOLS, UNCHANGED};
 use crate::turn::usage_json;
 use crate::{Kernel, Resolved, Result, ev, id, kind};
 
-/// Tokens kept free below the window by default: a 20,000 output reserve and
-/// a 13,000 margin.
 const BUFFER: u64 = 33_000;
 
-/// Context kept free before a step compacts: a token count, or a percentage
-/// of the model's window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Buffer {
     Tokens(u64),
     Percent(u8),
-    /// Compact once this percentage of the window is filled.
     At(u8),
 }
 
@@ -41,7 +32,6 @@ impl Buffer {
         }
     }
 
-    /// Percentage of `window` at which automatic compaction fires.
     pub(crate) fn auto_compact_pct(self, window: u64) -> u8 {
         match self {
             Self::At(p) => p,
@@ -53,7 +43,6 @@ impl Buffer {
         }
     }
 
-    /// `[compaction] at`: a percentage from 50% to 95% of the window.
     pub fn at(s: &str) -> std::result::Result<Self, crate::Error> {
         let s = s.trim();
         s.strip_suffix('%')
@@ -97,9 +86,6 @@ impl std::str::FromStr for Buffer {
 
 const PROMPT: &str = "Summarize this session so far so the work can continue from the summary alone. Do not call tools. Use these sections: Goal; Decisions; Files touched (paths and what changed); Current state; Open tasks; Next step. Quote exact paths, names, commands and errors. Stay under 2000 tokens.";
 
-/// Claude on the Anthropic wire clears old tool results server-side, which
-/// keeps signed thinking valid; every other model gets them cleared in
-/// `history::request`.
 pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
     (m.provider.wire_of(&m.id) == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
         keep: u32::try_from(KEEP).unwrap_or(u32::MAX),
@@ -109,8 +95,6 @@ pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
 }
 
 impl Kernel {
-    /// The request history, and the stream position it was read at, past which
-    /// `compact_after` finds what the step added.
     pub(crate) async fn history(&self, sid: &str, m: &Resolved) -> Result<(Vec<Message>, i64)> {
         let sid = sid.to_owned();
         let local = clear(m).is_none();
@@ -122,9 +106,6 @@ impl Kernel {
         .await
     }
 
-    /// Compacts after a step whose retained history comes within the configured buffer of
-    /// the window. `req` is the step's request: the summary call reuses its system
-    /// prompt and tools, so the provider's cached prefix still applies.
     #[expect(
         clippy::too_many_arguments,
         reason = "internal turn boundary passes step metadata without allocating a wrapper struct"
@@ -159,8 +140,6 @@ impl Kernel {
             .await
     }
 
-    /// Model-requested compaction between steps, after all tool results of the
-    /// current step have been recorded.
     pub(crate) async fn compact_now(
         &self,
         sid: &str,
@@ -174,7 +153,6 @@ impl Kernel {
             .await
     }
 
-    /// `/compact`: a turn of its own that only writes the summary.
     pub(crate) async fn compact_turn(
         &self,
         sid: &str,
@@ -246,7 +224,7 @@ impl Kernel {
             done["reason"] = json!("failed");
             done["error"] = json!(e.to_string());
         }
-        self.append(vec![
+        self.append_ending(vec![
             ev(sid, kind::TURN_FINISHED, done),
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
         ])
@@ -254,9 +232,6 @@ impl Kernel {
         res
     }
 
-    /// One summary call over the history since the last summary. Its usage is
-    /// a step of its own, marked `compaction`; a failed call leaves the
-    /// history as it was.
     #[expect(
         clippy::too_many_arguments,
         reason = "internal helper carries step, model, request, and cancellation context from both auto and manual triggers"
@@ -366,8 +341,6 @@ impl Kernel {
         Ok(compacted)
     }
 
-    /// A full read whose output the model still sees from an earlier read of
-    /// the same path answers with a pointer to that read instead.
     pub(crate) async fn unchanged(
         &self,
         sid: &str,

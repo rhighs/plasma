@@ -59,7 +59,6 @@ fn tick_redraws_detects_in_progress_todos_and_live_tools_while_idle_stays_false(
     update(&mut state, Msg::Tick { now: 2_000.0 });
     assert!(!tick_redraws(&state));
 
-    // InProgress todo wakes redraw ticks even while session.status is Idle.
     state.todos.insert(
         "ses_1".into(),
         vec![TodoItem {
@@ -82,7 +81,6 @@ fn tick_redraws_detects_in_progress_todos_and_live_tools_while_idle_stays_false(
         "settled todos stop scheduling ticks while idle"
     );
 
-    // Live streaming/running tool call wakes redraw ticks while session.status is Idle.
     let send = |state: &mut _,
                 id: &str,
                 event_type: &str,

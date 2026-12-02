@@ -1,21 +1,10 @@
-//! Owner-only, redacted diagnostics.
-//!
-//! The log lives next to the rest of the client's data, is created with mode
-//! 0600, rotates once at a fixed size and never records transcript bodies
-//! unless the operator opts in. Every line is redacted before it reaches the
-//! file: a password that appears in a handshake error or an `Authorization`
-//! header must not survive here.
-
 use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// Rotate once the file reaches two mebibytes.
 pub const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
-/// A logger rooted at one file. `path` is `None` when no home directory is
-/// known, which makes every call a no-op instead of a failure.
 #[derive(Debug, Clone)]
 pub struct Logger {
     path: Option<PathBuf>,
@@ -25,7 +14,6 @@ pub struct Logger {
 }
 
 impl Logger {
-    /// The real log, with transcript bodies off unless explicitly enabled.
     pub fn init() -> Self {
         let Some(path) = path() else {
             return Self::disabled();
@@ -57,20 +45,15 @@ impl Logger {
         self.path.as_deref()
     }
 
-    /// The id that prefixes every line, so clients sharing the file stay apart.
     pub fn client(&self) -> &str {
         &self.client
     }
 
-    /// Append one diagnostic line. Redaction happens here, not at the call site.
     pub fn event(&self, message: &str) {
         let line = format!("{} {} {}\n", timestamp(), self.client, redact(message));
         let _ = self.append(&line);
     }
 
-    /// Log execution problems, not the routine lifecycle of every prompt.
-    /// Reading this log during a session shouldn't make every successful
-    /// turn change it again.
     pub fn session_event(&self, event: &plasma_protocol::Event) {
         let kind = event.event_type.as_str();
         match kind {
@@ -88,12 +71,11 @@ impl Logger {
         self.event(&format!("event {kind} {sid}"));
     }
 
-    /// Append a transcript body. Off by default, and still redacted.
     pub fn transcript(&self, body: &str) {
         if !self.transcript {
             return;
         }
-        self.event(&format!("transcript {}", redact(body)));
+        self.event(&format!("transcript {body}"));
     }
 
     fn append(&self, line: &str) -> io::Result<()> {
@@ -111,8 +93,6 @@ impl Logger {
         #[cfg(unix)]
         options.mode(0o600);
         let mut file = options.open(path)?;
-        // `mode` only applies on creation; a pre-existing file is narrowed too.
-        // Windows has no mode bits: the profile directory's ACL is the boundary.
         #[cfg(unix)]
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         file.write_all(line.as_bytes())
@@ -135,7 +115,6 @@ impl Logger {
     }
 }
 
-/// The process id plus a per-process counter.
 fn client_id() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -146,14 +125,11 @@ fn client_id() -> String {
     )
 }
 
-/// `$XDG_DATA_HOME/plasma/log/tui.log`, else `%LOCALAPPDATA%` on Windows, else
-/// `<home>/.local/share/plasma/log/tui.log`.
 pub fn path() -> Option<PathBuf> {
     crate::config::data_root("XDG_DATA_HOME", ".local/share")
         .map(|root| root.join("plasma").join("log").join("tui.log"))
 }
 
-/// The message printed after a panic restored the terminal.
 pub fn crash_message(path: Option<&Path>) -> String {
     match path {
         Some(path) => format!("plasma-tui crashed. Diagnostics: {}", path.display()),
@@ -161,12 +137,6 @@ pub fn crash_message(path: Option<&Path>) -> String {
     }
 }
 
-/// Compose a panic hook after the terminal's own hook, so the restore runs
-/// first, the report is written to the log, and the last line names the file.
-///
-/// The process exits after the report. Tokio catches a panic in a spawned task
-/// and keeps the main loop running; after the restore that loop would draw
-/// onto a cooked terminal with a dead effect or event task.
 pub fn install_panic_hook(logger: Logger) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -177,8 +147,6 @@ pub fn install_panic_hook(logger: Logger) {
     }));
 }
 
-/// The exit status after a panic, matching Rust's default for a panicking
-/// main thread.
 pub const PANIC_EXIT_CODE: i32 = 101;
 
 fn timestamp() -> u64 {
@@ -187,7 +155,6 @@ fn timestamp() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// Keys whose `:`/`=` value is always a secret.
 const SECRET_KEYS: &[&str] = &[
     "authorization",
     "password",
@@ -209,7 +176,6 @@ const SECRET_KEYS: &[&str] = &[
     "token",
 ];
 
-/// Prefixes that can only belong to a credential.
 const SECRET_PREFIXES: &[&str] = &[
     "sk-",
     "sk_live_",
@@ -226,11 +192,6 @@ const SECRET_PREFIXES: &[&str] = &[
 
 const REPLACEMENT: &str = "[redacted]";
 
-/// Strip credentials out of one line.
-///
-/// Covers `Authorization: Basic …`, `Bearer …`/`Basic …` tokens, every
-/// `secret=…`-shaped pair and the common key prefixes. Values are replaced, the
-/// key and any surrounding quoting are kept so the line still reads.
 pub fn redact(input: &str) -> String {
     let lower = input.to_ascii_lowercase();
     let mut out = String::with_capacity(input.len());
@@ -280,7 +241,6 @@ fn keep_earliest(best: &mut Option<Found>, candidate: Found) {
     }
 }
 
-/// `key: value` or `key=value`, with or without JSON quoting.
 fn secret_pair(input: &str, lower: &str, from: usize, key: &str) -> Option<Found> {
     let mut search = from;
     let (start, after_key, value_start, mut end, quote) = loop {
@@ -295,7 +255,6 @@ fn secret_pair(input: &str, lower: &str, from: usize, key: &str) -> Option<Found
         search = after_key;
     };
     let value = &lower[value_start..end];
-    // `Authorization: Basic abc` and `token: Bearer abc` hide two tokens.
     if quote.is_none() && matches!(value, "basic" | "bearer" | "token") {
         let mut next = end;
         let bytes = lower.as_bytes();
@@ -322,8 +281,6 @@ fn secret_pair(input: &str, lower: &str, from: usize, key: &str) -> Option<Found
     })
 }
 
-/// The value start after `key`, following an optional closing quote, spaces and
-/// one `:` or `=`, then an optional opening quote.
 fn assignment(lower: &str, after_key: usize) -> Option<(usize, Option<char>)> {
     let bytes = lower.as_bytes();
     let mut index = after_key;
@@ -378,71 +335,79 @@ fn scan_value(lower: &str, start: usize, quote: Option<char>) -> (usize, Option<
     (index, quote)
 }
 
-/// A prefixed credential such as `sk-…`, from the prefix to the end of its token.
 fn secret_token(lower: &str, from: usize, prefix: &str) -> Option<Found> {
-    let start = find_word(lower, &prefix.to_ascii_lowercase(), from)?;
-    let mut end = start + prefix.len();
+    let needle = prefix.to_ascii_lowercase();
     let bytes = lower.as_bytes();
-    while end < bytes.len()
-        && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-'))
-    {
-        end += 1;
-    }
-    if end.saturating_sub(start + prefix.len()) < 8 {
-        return None;
-    }
-    Some(Found {
-        start,
-        end,
-        replacement: REPLACEMENT.to_string(),
-    })
-}
-
-/// `Bearer …` or `Basic …` without a key.
-fn marked_token(input: &str, lower: &str, from: usize) -> Option<Found> {
-    let mut best: Option<usize> = None;
-    for marker in ["bearer", "basic"] {
-        if let Some(start) = find_word(lower, marker, from) {
-            best = Some(best.map_or(start, |current| current.min(start)));
+    let mut search = from;
+    while let Some(start) = find_prefix(lower, &needle, search) {
+        let mut end = start + prefix.len();
+        while end < bytes.len()
+            && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-'))
+        {
+            end += 1;
         }
+        if end.saturating_sub(start + prefix.len()) >= 8 {
+            return Some(Found {
+                start,
+                end,
+                replacement: REPLACEMENT.to_string(),
+            });
+        }
+        search = end.max(start + 1);
     }
-    let start = best?;
+    None
+}
+
+fn marked_token(input: &str, lower: &str, from: usize) -> Option<Found> {
     let bytes = lower.as_bytes();
-    let mut index = start;
-    while index < bytes.len() && !bytes[index].is_ascii_whitespace() {
-        index += 1;
+    let mut search = from;
+    loop {
+        let mut best: Option<(usize, usize)> = None;
+        for marker in ["bearer", "basic"] {
+            if let Some(start) = find_word(lower, marker, search)
+                && best.is_none_or(|(current, _)| start < current)
+            {
+                best = Some((start, marker.len()));
+            }
+        }
+        let (start, len) = best?;
+        let after_marker = start + len;
+        if bytes.get(after_marker).is_some_and(u8::is_ascii_whitespace) {
+            let mut index = after_marker;
+            while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                index += 1;
+            }
+            let (end, _) = scan_value(lower, index, None);
+            if end > index {
+                return Some(Found {
+                    start,
+                    end,
+                    replacement: format!("{} {REPLACEMENT}", &input[start..after_marker]),
+                });
+            }
+        }
+        search = after_marker;
     }
-    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-        index += 1;
-    }
-    let (end, _) = scan_value(lower, index, None);
-    if end == index {
-        return None;
-    }
-    Some(Found {
-        start,
-        end,
-        replacement: format!(
-            "{} {REPLACEMENT}",
-            &input[start..start + marker_len(input, start)]
-        ),
-    })
 }
 
-fn marker_len(input: &str, start: usize) -> usize {
-    input[start..]
-        .find(char::is_whitespace)
-        .unwrap_or(input.len() - start)
+fn find_prefix(haystack: &str, needle: &str, from: usize) -> Option<usize> {
+    let mut search = from;
+    while search <= haystack.len() {
+        let offset = haystack.get(search..)?.find(needle)?;
+        let start = search + offset;
+        let before = start == 0 || !is_word_byte(haystack.as_bytes()[start - 1]);
+        if before {
+            return Some(start);
+        }
+        search = start + needle.len();
+    }
+    None
 }
 
-/// Find an ASCII needle at a word boundary.
 fn find_word(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     find_bounded(haystack, needle, from, is_word_byte)
 }
 
-/// Find a secret key, which may end an identifier: `PLASMA_PASSWORD` and
-/// `X-Api-Key` hold `password` and `api-key` after a `_` or `-`. Only an
-/// alphanumeric byte before the key blocks a match.
 fn find_key(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     find_bounded(haystack, needle, from, |byte: u8| {
         byte.is_ascii_alphanumeric()
@@ -472,4 +437,36 @@ fn find_bounded(
 
 fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact;
+
+    #[test]
+    fn redacts_prefixed_credentials_and_later_matches() {
+        for raw in [
+            "key sk-proj-1234567890abcdef done",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123",
+            "AKIAIOSFODNN7EXAMPLE",
+            "xoxb-1234567890-abcdef",
+            "npm_1234567890abcdef",
+        ] {
+            let out = redact(raw);
+            assert!(
+                out.contains("[redacted]"),
+                "expected redaction for {raw}: {out}"
+            );
+            assert!(!out.contains("1234567890"), "leaked secret in {out}");
+            assert!(!out.contains("IOSFODNN7"), "leaked secret in {out}");
+            assert!(!out.contains("abcdef"), "leaked secret in {out}");
+        }
+        let out = redact("sk-short and sk-live1234567890");
+        assert!(out.contains("sk-short"), "{out}");
+        assert!(!out.contains("sk-live1234567890"), "{out}");
+        assert!(out.contains("[redacted]"), "{out}");
+        let out = redact("bearer, bearer topsecretvalue");
+        assert!(!out.contains("topsecretvalue"), "{out}");
+        assert!(out.contains("bearer [redacted]"), "{out}");
+    }
 }

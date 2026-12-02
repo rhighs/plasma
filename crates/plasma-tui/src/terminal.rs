@@ -1,10 +1,3 @@
-//! Terminal lifecycle: the fullscreen alternate screen or an inline viewport,
-//! bracketed paste, focus events, a keyboard-protocol probe and a restore that
-//! survives panics and signals.
-//!
-//! Neither fullscreen nor inline captures the mouse: terminal selection,
-//! copy/paste and scrollback stay native.
-
 use crate::layout::inline_height;
 use crate::link;
 use plasma_tui_core::ScreenMode;
@@ -25,62 +18,43 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 
-/// Terminal queries and key reads share one input parser.
 static TERMINAL_IO: Mutex<()> = Mutex::new(());
-/// Number of callers currently waiting to acquire [`TERMINAL_IO`].
 static IO_WAITERS: AtomicU32 = AtomicU32::new(0);
 
-/// Serialise terminal queries with key reads.
 pub fn lock_io() -> MutexGuard<'static, ()> {
     IO_WAITERS.fetch_add(1, Ordering::AcqRel);
     let guard = match TERMINAL_IO.lock() {
         Ok(guard) => guard,
-        // A panic while holding the lock does not corrupt the terminal; the
-        // panic hook restored it before unwinding.
         Err(poisoned) => poisoned.into_inner(),
     };
     IO_WAITERS.fetch_sub(1, Ordering::AcqRel);
     guard
 }
 
-/// Whether another thread is waiting for [`TERMINAL_IO`].
 pub(crate) fn io_waiting() -> bool {
     IO_WAITERS.load(Ordering::Acquire) > 0
 }
 
-/// Bracketed paste is on for the whole session.
 pub const BRACKETED_PASTE_ON: &str = "\x1b[?2004h";
-/// Bracketed paste is off on restore.
 pub const BRACKETED_PASTE_OFF: &str = "\x1b[?2004l";
-/// Focus reporting lets the client know when the viewport is actually visible.
 pub const FOCUS_ON: &str = "\x1b[?1004h";
 pub const FOCUS_OFF: &str = "\x1b[?1004l";
-/// The Kitty keyboard protocol is pushed only when the probe succeeded.
 pub const KEYBOARD_ON: &str = "\x1b[>1u";
 pub const KEYBOARD_OFF: &str = "\x1b[<u";
-/// The alternate screen, entered only in fullscreen mode.
 pub const ALT_SCREEN_ON: &str = "\x1b[?1049h";
 pub const ALT_SCREEN_OFF: &str = "\x1b[?1049l";
 pub const CURSOR_ON: &str = "\x1b[?25h";
 pub const CURSOR_OFF: &str = "\x1b[?25l";
-/// Clear the visible screen, home the cursor and then drop the scrollback, so
-/// no row of the previous page stays on screen above the new one.
 pub const CLEAR_ALL: &str = "\x1b[2J\x1b[H\x1b[3J";
-/// Save the window title on the terminal's title stack.
 pub const TITLE_PUSH: &str = "\x1b[22;0t";
-/// Restore the window title saved by [`TITLE_PUSH`].
 pub const TITLE_POP: &str = "\x1b[23;0t";
 
-/// The terminal capabilities this client turns on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setup {
     pub keyboard_enhancement: bool,
     pub bracketed_paste: bool,
     pub focus_events: bool,
-    /// The client writes the window title, so the previous one is saved on the
-    /// title stack at startup and restored on every exit path.
     pub title: bool,
-    /// The alternate screen is on.
     pub fullscreen: bool,
 }
 
@@ -103,7 +77,6 @@ impl Setup {
         Self { fullscreen, ..self }
     }
 
-    /// The startup sequence.
     pub fn startup(&self) -> String {
         let mut sequence = String::new();
         if self.fullscreen {
@@ -125,7 +98,6 @@ impl Setup {
         sequence
     }
 
-    /// The restore sequence, in the reverse order of `startup`.
     pub fn restore(&self) -> String {
         let mut sequence = String::from(CURSOR_ON);
         if self.title {
@@ -147,14 +119,12 @@ impl Setup {
     }
 }
 
-/// Whether this session is running over SSH or mosh.
 pub fn is_remote_with(get: &impl Fn(&str) -> Option<String>) -> bool {
     ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "MOSH_CONNECTION"]
         .into_iter()
         .any(|var| get(var).is_some_and(|value| !value.is_empty()))
 }
 
-/// Whether the live process environment is running over SSH or mosh.
 pub fn is_remote() -> bool {
     is_remote_with(&|name| std::env::var(name).ok())
 }
@@ -165,8 +135,6 @@ fn is_dec_vt(term_lower: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-/// Whether synchronized output (`CSI ? 2026 h/l`) should be emitted.
-/// Skipped on Linux console, DEC `vt*`, GNU `screen`, and over SSH/mosh.
 pub fn supports_sync_update(get: &impl Fn(&str) -> Option<String>) -> bool {
     if is_remote_with(get) {
         return false;
@@ -184,16 +152,10 @@ pub fn supports_sync_update(get: &impl Fn(&str) -> Option<String>) -> bool {
         || term_lower.starts_with("screen"))
 }
 
-/// Whether the terminal might support the Kitty keyboard enhancement protocol.
-///
-/// Skipping terminals known not to implement `CSI ? u` avoids a blocking
-/// terminal round-trip timeout on startup.
 pub fn should_probe_keyboard(get: &impl Fn(&str) -> Option<String>) -> bool {
     should_probe_keyboard_with(get, || "", false)
 }
 
-/// Like [`should_probe_keyboard`], taking tmux's client features and whether
-/// `kitty_keyboard = true` was explicitly configured.
 pub fn should_probe_keyboard_with(
     get: &impl Fn(&str) -> Option<String>,
     tmux_features: impl FnOnce() -> &'static str,
@@ -204,13 +166,9 @@ pub fn should_probe_keyboard_with(
     if term_program.eq_ignore_ascii_case("Apple_Terminal") {
         return false;
     }
-    // Termux on Android does not implement the Kitty keyboard protocol;
-    // keep probing when attached over SSH/mosh from an external terminal.
     if get("TERMUX_VERSION").is_some_and(|v| !v.trim().is_empty()) && !is_remote_with(get) {
         return false;
     }
-    // GNU screen (`$STY`) and Zellij do not implement Kitty keyboard probing;
-    // avoid blocking on inherited outer `TERM_PROGRAM`.
     if get("STY").is_some_and(|v| !v.is_empty())
         || get("ZELLIJ").is_some_and(|v| !v.is_empty())
         || get("ZELLIJ_SESSION_NAME").is_some_and(|v| !v.is_empty())
@@ -256,16 +214,6 @@ fn probe_keyboard_with(explicit: bool) -> bool {
     ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
 }
 
-/// Move the controlling terminal onto stdin when stdin is not a terminal.
-///
-/// When stdin is a pipe or redirected file, crossterm would otherwise try to
-/// read keys from it and hit EOF. Duplicating stdout (or stderr) onto stdin
-/// attaches the real pty this process inherited. Reopening `/dev/tty` here
-/// would point the event source at the special device node, which kqueue
-/// cannot monitor on macOS.
-///
-/// Windows needs no move: crossterm reads keys from the console input buffer
-/// (`CONIN$`), not from the stdin handle, so a console on stdout is enough.
 pub fn attach_terminal() -> Result<(), String> {
     use std::io::IsTerminal;
     if !std::io::stdout().is_terminal() {
@@ -284,10 +232,6 @@ pub fn attach_terminal() -> Result<(), String> {
     Ok(())
 }
 
-/// Refuse a terminal that cannot run an interactive client.
-///
-/// `TERM=dumb` means no cursor addressing, no colour and no reliable keys. The
-/// message is plain text because the terminal may not render anything else.
 pub fn require_capable(get: &impl Fn(&str) -> Option<String>) -> Result<(), String> {
     if get("TERM").is_some_and(|term| term.trim().eq_ignore_ascii_case("dumb")) {
         return Err(
@@ -297,7 +241,6 @@ pub fn require_capable(get: &impl Fn(&str) -> Option<String>) -> Result<(), Stri
     Ok(())
 }
 
-/// Maximum time to wait for `tmux display-message` before falling back.
 const TMUX_FEATURES_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
 
 pub(crate) fn record_tmux_session(session_id: Option<&str>) {
@@ -378,8 +321,6 @@ fn bounded_command_stdout(
     }
 }
 
-/// The outer terminal's features as tmux reports them for this client, asked
-/// once. Empty outside tmux or when tmux cannot answer.
 fn tmux_features() -> &'static str {
     static FEATURES: OnceLock<String> = OnceLock::new();
     FEATURES.get_or_init(|| {
@@ -398,8 +339,6 @@ fn tmux_features() -> &'static str {
     })
 }
 
-/// What tmux hides from the environment: the outer terminal's truecolor and
-/// OSC 8 support live in tmux's client features, not `COLORTERM` or `TERM`.
 pub fn tmux_fallback(name: &str, features: impl FnOnce() -> &'static str) -> Option<String> {
     let feature = match name {
         "COLORTERM" => "RGB",
@@ -412,39 +351,24 @@ pub fn tmux_fallback(name: &str, features: impl FnOnce() -> &'static str) -> Opt
         .then(|| if feature == "RGB" { "truecolor" } else { "on" }.to_string())
 }
 
-/// An environment variable, filled in from tmux's client features when unset.
 pub fn environment(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .or_else(|| tmux_fallback(name, tmux_features))
 }
 
-/// No inline viewport is on screen.
 const NO_VIEWPORT: u32 = u32::MAX;
-/// The top row of the inline viewport the last frame drew, so every exit
-/// path can erase it.
 static VIEWPORT_TOP: AtomicU32 = AtomicU32::new(NO_VIEWPORT);
-/// The history rows written above the inline viewport since the screen was
-/// last cleared, so an exit can erase the ones still on screen.
 static INSERTED: AtomicU32 = AtomicU32::new(0);
-/// Rows filled top-down from row 0 above the inline viewport before scrolling,
-/// tracked atomically so panic and signal restores erase them cleanly too.
 static TOP_FILLED: AtomicU32 = AtomicU32::new(0);
-/// The top-of-screen welcome banner rows currently painted in inline mode, so
-/// normal exit, panic and signal restores always erase them.
 static WELCOME_ROWS: AtomicU32 = AtomicU32::new(0);
-/// The capabilities currently on, for the panic and signal restores.
+static LIVE_TOP_END: AtomicU32 = AtomicU32::new(0);
 static ACTIVE: Mutex<Option<Setup>> = Mutex::new(None);
-/// Set by a stop signal; the runtime loop quits through its normal path.
 static STOP: AtomicBool = AtomicBool::new(false);
 static HOOKS: Once = Once::new();
-/// How long the runtime gets to quit after a stop signal before the signal
-/// thread restores the terminal and exits by itself.
 #[cfg(unix)]
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Record where the inline viewport starts. `None` when no viewport is on
-/// screen, such as in fullscreen mode.
 pub fn record_viewport(top: Option<u16>) {
     VIEWPORT_TOP.store(top.map_or(NO_VIEWPORT, u32::from), Ordering::Relaxed);
 }
@@ -461,23 +385,18 @@ fn record_welcome_rows(rows: u16) {
     WELCOME_ROWS.store(u32::from(rows), Ordering::Relaxed);
 }
 
-/// Whether a stop signal asked the client to quit.
+fn record_live_top_end(end: u16) {
+    LIVE_TOP_END.store(u32::from(end), Ordering::Relaxed);
+}
+
 pub fn stop_requested() -> bool {
     STOP.load(Ordering::Relaxed)
 }
 
-/// Everything a restore writes: the inline viewport and the `inserted` history
-/// rows above it that are still on screen are erased from the first of them,
-/// so the shell's prompt continues where plasma started, and then the
-/// capabilities are turned off. Rows that scrolled into the terminal's
-/// scrollback stay there.
 pub fn restore_sequence(setup: Setup, viewport_top: Option<u16>, inserted: u16) -> String {
     restore_sequence_with_welcome(setup, viewport_top, inserted, 0)
 }
 
-/// Like [`restore_sequence`], also erasing any painted top-of-screen welcome
-/// banner rows and parking the cursor cleanly at row 1 when no history was
-/// committed.
 pub fn restore_sequence_with_welcome(
     setup: Setup,
     viewport_top: Option<u16>,
@@ -509,16 +428,14 @@ pub fn restore_sequence_with_welcome(
     sequence
 }
 
-/// Write the restore sequence and leave raw mode. Safe to call twice: the
-/// viewport is erased only once.
 pub fn restore_now(setup: Setup) {
     let top = VIEWPORT_TOP.swap(NO_VIEWPORT, Ordering::Relaxed);
     let top = u16::try_from(top).ok();
     let mut inserted = u16::try_from(INSERTED.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
     let top_filled = u16::try_from(TOP_FILLED.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
+    let live_top_end = u16::try_from(LIVE_TOP_END.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
     if let Some(top_y) = top
-        && top_filled > 0
-        && top_filled < top_y
+        && ((top_filled > 0 && top_filled < top_y) || live_top_end > 0)
     {
         inserted = inserted.max(top_y);
     }
@@ -541,9 +458,6 @@ fn set_active(setup: Option<Setup>) {
     }
 }
 
-/// Turn a stop signal into a quit the runtime loop sees on its next tick, so
-/// the normal shutdown erases the viewport with its real geometry. A second
-/// signal, or a loop that does not quit in time, restores here and exits.
 #[cfg(unix)]
 fn watch_signals() -> io::Result<()> {
     use signal_hook::consts::signal::{SIGHUP, SIGINT, SIGTERM};
@@ -569,15 +483,11 @@ fn watch_signals() -> io::Result<()> {
     Ok(())
 }
 
-/// Raw mode on Windows turns Ctrl+C into a key event, and a closed console
-/// takes the process with it, so there is no signal to restore on.
 #[cfg(not(unix))]
 fn watch_signals() -> io::Result<()> {
     Ok(())
 }
 
-/// Arm the panic and signal restores before entering raw mode. A screen-mode
-/// switch changes the active setup, not the hooks.
 fn arm_restore() -> io::Result<()> {
     let mut armed = Ok(());
     HOOKS.call_once(|| {
@@ -602,16 +512,8 @@ fn enter(setup: Setup) -> io::Result<()> {
     stdout.flush()
 }
 
-/// The terminal the runtime draws on.
 pub type Screen = Terminal<FrameBackend<io::BufWriter<io::Stdout>>>;
 
-/// Crossterm output that writes nothing for a frame that changes nothing.
-///
-/// ratatui resets the colours after every diff and hides the cursor on every
-/// draw, so a redraw of an unchanged screen still writes bytes. This backend
-/// drops an empty diff and a repeated hide, and opens the synchronized update
-/// of a frame only once something is actually written, so an idle client
-/// stays silent however often its state is marked dirty.
 pub struct FrameBackend<W: Write> {
     inner: CrosstermBackend<W>,
     batch: Batch,
@@ -647,13 +549,10 @@ impl<W: Write> FrameBackend<W> {
         self
     }
 
-    /// Start a frame: the synchronized update opens before its first write.
     pub fn begin_frame(&mut self) {
         self.batch = Batch::Armed;
     }
 
-    /// Close the frame's synchronized update if one was opened, flushing the
-    /// buffered frame in one write.
     pub fn end_frame(&mut self) -> io::Result<()> {
         let open = self.batch == Batch::Open;
         self.batch = Batch::Off;
@@ -666,8 +565,6 @@ impl<W: Write> FrameBackend<W> {
         Ok(())
     }
 
-    /// Draw cells that carry link marks: each run of cells with one URL is
-    /// written inside an OSC 8 hyperlink, with the marks stripped.
     fn draw_links(&mut self, cells: Vec<(u16, u16, &Cell)>) -> io::Result<()> {
         let mut run: Vec<(u16, u16, Cell)> = Vec::new();
         let mut open: Option<String> = None;
@@ -773,8 +670,6 @@ impl<W: Write> Backend for FrameBackend<W> {
         if let Some(origin) = self.inline_origin {
             return Ok(origin);
         }
-        // Crossterm writes CSI 6 n directly to stdout and flushes it; drain any
-        // buffered output first so the query sees current terminal state.
         Backend::flush(&mut self.inner)?;
         self.inner.get_cursor_position()
     }
@@ -825,8 +720,6 @@ impl<W: Write> Backend for FrameBackend<W> {
             return Ok(());
         }
         self.open()?;
-        // Crossterm flushes its scroll command immediately; keep insertion
-        // in the same buffered update as the frame that commits it.
         write!(
             self.inner,
             "\x1b[{};{}r\x1b[{}S\x1b[r",
@@ -857,8 +750,6 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 }
 
-/// Tracks an inline welcome banner already written into rows `0..viewport_top`
-/// so it can keep animating in place until scrollback pushes it off screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CommittedBanner {
     inserted_before: u32,
@@ -866,38 +757,31 @@ struct CommittedBanner {
     size: Size,
 }
 
-/// The live terminal plus the capability setup it owns.
 pub struct TerminalSession {
     terminal: Screen,
     setup: Setup,
     mode: ScreenMode,
     remote: bool,
     restored: bool,
-    /// Last inline top-of-screen welcome banner buffer painted above the viewport.
     welcome_buf: Option<ratatui::buffer::Buffer>,
-    /// Number of top rows currently occupied by the painted welcome banner.
     welcome_rows: u16,
-    /// Rows filled top-down from row 0 above the inline viewport before scrolling.
     top_filled: u16,
-    /// Live anchor of a committed inline banner still visible above the viewport.
+    live_top_buf: Option<ratatui::buffer::Buffer>,
+    live_top_origin: u16,
+    live_top_rows: u16,
     committed_banner: Option<CommittedBanner>,
+    inline_bg: Option<Color>,
 }
 
 impl TerminalSession {
-    /// Enter the default screen with the keyboard protocol enabled, after the
-    /// probe. Used by tests and by a default configuration.
     pub fn start() -> io::Result<Self> {
         Self::start_with_config(None, false, ScreenMode::default())
     }
 
-    /// Enter the screen `mode` names, probing keyboard enhancement when
-    /// `kitty_keyboard` is true.
     pub fn start_with(kitty_keyboard: bool, title: bool, mode: ScreenMode) -> io::Result<Self> {
         Self::start_with_config(if kitty_keyboard { None } else { Some(false) }, title, mode)
     }
 
-    /// Enter the screen `mode` names with optional explicit `kitty_keyboard`
-    /// config (`Some(true)` forces probing over SSH, `Some(false)` disables).
     pub fn start_with_config(
         kitty_keyboard: Option<bool>,
         title: bool,
@@ -914,7 +798,6 @@ impl TerminalSession {
         Self::start_with_setup(setup, mode)
     }
 
-    /// Enter `mode` using an already-probed [`Setup`] without re-probing.
     pub(crate) fn start_with_setup(setup: Setup, mode: ScreenMode) -> io::Result<Self> {
         let setup = setup.with_fullscreen(mode == ScreenMode::Fullscreen);
         let (width, height) = ratatui::crossterm::terminal::size()?;
@@ -923,9 +806,8 @@ impl TerminalSession {
         record_inserted(0);
         record_top_filled(0);
         record_welcome_rows(0);
+        record_live_top_end(0);
         arm_restore()?;
-        // Ensure Windows stdout has ENABLE_VIRTUAL_TERMINAL_PROCESSING active
-        // before emitting raw VT setup sequences.
         #[cfg(windows)]
         let _ = ratatui::crossterm::ansi_support::supports_ansi();
         enable_raw_mode()?;
@@ -942,11 +824,13 @@ impl TerminalSession {
             welcome_buf: None,
             welcome_rows: 0,
             top_filled: 0,
+            live_top_buf: None,
+            live_top_origin: 0,
+            live_top_rows: 0,
             committed_banner: None,
+            inline_bg: None,
         };
         if mode == ScreenMode::Inline {
-            // Clear the visible screen (preserving scrollback) so the top-anchored
-            // welcome banner starts cleanly at row 0 above the inline viewport.
             let mut stdout = io::stdout();
             stdout.write_all(b"\x1b[2J\x1b[H")?;
             stdout.flush()?;
@@ -967,8 +851,6 @@ impl TerminalSession {
             ScreenMode::Fullscreen => Viewport::Fullscreen,
             ScreenMode::Inline => {
                 let height = inline_height(size.height);
-                // Ratatui can still insert history above this viewport, but
-                // initialization needs neither a cursor reply nor a newline.
                 backend.inline_origin = Some(Position::new(0, size.height - height));
                 Viewport::Inline(height)
             }
@@ -996,7 +878,6 @@ impl TerminalSession {
         Ok(())
     }
 
-    /// Use one PTY size for layout, history insertion and paint.
     pub(crate) fn begin_frame(&mut self, size: Size) -> io::Result<()> {
         if !self.size_changed(size) {
             self.terminal.backend_mut().begin_frame();
@@ -1004,11 +885,19 @@ impl TerminalSession {
         }
         self.welcome_buf = None;
         self.committed_banner = None;
+        let old_top_filled = self.top_filled;
+        let old_live_start = self.live_top_origin;
+        let old_live_end = self.live_top_origin.saturating_add(self.live_top_rows);
+        self.live_top_buf = None;
+        self.live_top_origin = 0;
+        self.live_top_rows = 0;
+        record_live_top_end(0);
         let mut old = self.terminal.get_frame().area();
+        let prev_area_y = old.y;
         let old_screen = self.terminal.backend().frame_size;
+        let narrowed = old_screen.is_some_and(|prev| size.width < prev.width);
         let inserted = INSERTED.load(Ordering::Relaxed);
         if self.mode == ScreenMode::Inline && inserted > 0 {
-            // Avoid blocking CSI 6 n round-trips over SSH/mosh during resize.
             let pos = if self.remote {
                 None
             } else {
@@ -1028,17 +917,30 @@ impl TerminalSession {
         if inserted == 0 {
             self.top_filled = 0;
             record_top_filled(0);
-            // Zero committed history: erase visible rows in place so resize
-            // never appends blank lines into terminal scrollback.
             self.erase_inline_rows(0..size.height)?;
             record_viewport(self.viewport_top());
             return Ok(());
         }
-        self.top_filled = self.terminal.get_frame().area().y;
+        let new_top = self.terminal.get_frame().area().y;
+        let shift = prev_area_y.saturating_sub(old.y);
+        self.top_filled = if !narrowed && old_top_filled < prev_area_y {
+            old_top_filled.saturating_sub(shift).min(new_top)
+        } else {
+            new_top
+        };
         record_top_filled(self.top_filled);
 
-        // Clear rows individually: tmux can push an erase-to-end-of-screen
-        // into native scrollback. Scroll only if there is not enough room.
+        if !narrowed {
+            let live_start = old_live_start.saturating_sub(shift);
+            let live_end = old_live_end.saturating_sub(shift);
+            if live_end > live_start {
+                let from = live_start.min(old.y).min(size.height);
+                let to = live_end.min(old.y).min(size.height);
+                if to > from {
+                    self.erase_inline_rows(from..to)?;
+                }
+            }
+        }
         self.erase_inline_rows(old.y..size.height)?;
         let needed = inline_height(size.height).saturating_sub(size.height - old.y);
         self.reserve_inline_rows(size.height, needed)?;
@@ -1046,7 +948,21 @@ impl TerminalSession {
         Ok(())
     }
 
+    pub fn set_inline_bg(&mut self, background: Option<Color>) {
+        self.inline_bg = background;
+    }
+
     fn erase_inline_rows(&mut self, rows: std::ops::Range<u16>) -> io::Result<()> {
+        if rows.start >= rows.end {
+            return Ok(());
+        }
+        if let Some(bg) = self.inline_bg {
+            let width = self.terminal.get_frame().area().width;
+            let height = rows.end - rows.start;
+            let buf = render_top_buffer(&[], width, height, Some(bg));
+            let cells = top_draw_cells_at(&buf, rows.start);
+            return self.terminal.backend_mut().draw(cells.into_iter());
+        }
         let backend = self.terminal.backend_mut();
         for row in rows {
             backend.set_cursor_position((0, row))?;
@@ -1093,8 +1009,14 @@ impl TerminalSession {
         INSERTED.load(Ordering::Relaxed)
     }
 
-    /// Clear the screen and scrollback before a switch re-emits a page.
-    /// Terminals without `CSI 3 J` support keep their scrollback.
+    pub(crate) fn top_filled(&self) -> u16 {
+        self.top_filled
+    }
+
+    pub(crate) fn welcome_rows(&self) -> u16 {
+        self.welcome_rows
+    }
+
     pub fn clear_scrollback(&mut self) -> io::Result<()> {
         let size = self.read_size()?;
         if self.mode == ScreenMode::Fullscreen {
@@ -1110,14 +1032,17 @@ impl TerminalSession {
         record_welcome_rows(0);
         self.top_filled = 0;
         record_top_filled(0);
+        self.live_top_buf = None;
+        self.live_top_origin = 0;
+        self.live_top_rows = 0;
+        record_live_top_end(0);
         self.committed_banner = None;
+        self.inline_bg = None;
         record_inserted(0);
         record_viewport(self.viewport_top());
         Ok(())
     }
 
-    /// Paint `lines` at row 0 above the inline viewport, diffing against the
-    /// previously painted top buffer so animation frames only emit changed cells.
     pub fn paint_top(
         &mut self,
         lines: &[Line<'static>],
@@ -1127,6 +1052,7 @@ impl TerminalSession {
         if self.mode != ScreenMode::Inline {
             return Ok(());
         }
+        self.inline_bg = background;
         let top = self.terminal.get_frame().area().y;
         let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).min(top);
         if height == 0 {
@@ -1156,7 +1082,6 @@ impl TerminalSession {
         Ok(())
     }
 
-    /// Erase any previously painted top-of-screen welcome banner rows.
     pub fn clear_top(&mut self) -> io::Result<()> {
         self.welcome_buf = None;
         if self.mode != ScreenMode::Inline || self.welcome_rows == 0 {
@@ -1170,9 +1095,74 @@ impl TerminalSession {
         self.erase_inline_rows(0..rows)
     }
 
-    /// Commit `banner` followed by `rest` above the inline viewport, anchoring
-    /// `banner` so it stays at row 0 (top-down fill) and can keep animating in
-    /// place until scrollback pushes it off screen.
+    pub fn paint_live_above(
+        &mut self,
+        lines: &[Line<'static>],
+        origin: u16,
+        size: Size,
+        background: Option<Color>,
+    ) -> io::Result<()> {
+        if self.mode != ScreenMode::Inline {
+            return Ok(());
+        }
+        self.inline_bg = background;
+        let top = self.terminal.get_frame().area().y;
+        let avail = top.saturating_sub(origin);
+        let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).min(avail);
+        if height == 0 {
+            return self.clear_live_above();
+        }
+        if self.welcome_rows > 0 && origin > self.welcome_rows && background.is_some() {
+            self.erase_inline_rows(self.welcome_rows..origin)?;
+        }
+        let new_end = origin.saturating_add(height);
+        let old_start = self.live_top_origin;
+        let old_end = self.live_top_origin.saturating_add(self.live_top_rows);
+        if self.live_top_rows > 0 {
+            if old_start < origin {
+                self.erase_inline_rows(old_start..old_end.min(origin))?;
+            }
+            if old_end > new_end {
+                self.erase_inline_rows(old_start.max(new_end)..old_end)?;
+            }
+        }
+        let buf = render_top_buffer(lines, size.width, height, background);
+        let same_origin = self.live_top_rows > 0 && self.live_top_origin == origin;
+        if same_origin
+            && let Some(prev) = &self.live_top_buf
+            && prev.area.width == buf.area.width
+        {
+            let cells = top_diff_cells_at(prev, &buf, origin);
+            if !cells.is_empty() {
+                self.terminal.backend_mut().draw(cells.into_iter())?;
+            }
+        } else {
+            let cells = top_draw_cells_at(&buf, origin);
+            self.terminal.backend_mut().draw(cells.into_iter())?;
+        }
+        self.live_top_buf = Some(buf);
+        self.live_top_origin = origin;
+        self.live_top_rows = height;
+        record_live_top_end(new_end);
+        Ok(())
+    }
+
+    pub fn clear_live_above(&mut self) -> io::Result<()> {
+        self.live_top_buf = None;
+        if self.mode != ScreenMode::Inline || self.live_top_rows == 0 {
+            self.live_top_origin = 0;
+            self.live_top_rows = 0;
+            record_live_top_end(0);
+            return Ok(());
+        }
+        let start = self.live_top_origin;
+        let end = start.saturating_add(self.live_top_rows);
+        self.live_top_origin = 0;
+        self.live_top_rows = 0;
+        record_live_top_end(0);
+        self.erase_inline_rows(start..end)
+    }
+
     pub fn insert_with_banner(
         &mut self,
         banner: &[Line<'static>],
@@ -1203,9 +1193,6 @@ impl TerminalSession {
         Ok(())
     }
 
-    /// Repaint the still-visible rows of a committed inline banner in place so
-    /// the plasma orb keeps animating until it scrolls into native scrollback.
-    /// Returns `true` while at least one row of the banner remains on screen.
     pub fn repaint_committed_banner(
         &mut self,
         banner: &[Line<'static>],
@@ -1272,16 +1259,10 @@ impl TerminalSession {
         Ok(true)
     }
 
-    /// Write rows above the viewport, once, as committed history.
-    /// Fills top-down from row 0 while empty space remains above the viewport
-    /// so the welcome header stays anchored at the top of the terminal, then
-    /// scrolls smoothly into native scrollback once the area is full.
     pub fn insert(&mut self, lines: &[Line<'static>]) -> io::Result<()> {
         self.insert_with_bg(lines, None)
     }
 
-    /// Like [`Self::insert`], preserving an opaque theme `background` on rows
-    /// written top-down above the inline viewport.
     pub fn insert_with_bg(
         &mut self,
         lines: &[Line<'static>],
@@ -1290,6 +1271,7 @@ impl TerminalSession {
         if lines.is_empty() {
             return Ok(());
         }
+        self.inline_bg = background;
         self.welcome_buf = None;
         let area = self.terminal.get_frame().area();
         let top = area.y;
@@ -1303,6 +1285,20 @@ impl TerminalSession {
             self.terminal.backend_mut().draw(cells.into_iter())?;
             self.top_filled = self.top_filled.saturating_add(direct_u16);
             record_top_filled(self.top_filled);
+            if self.live_top_rows > 0 {
+                let old_end = self.live_top_origin.saturating_add(self.live_top_rows);
+                let new_start = self.live_top_origin.max(self.top_filled);
+                self.live_top_buf = None;
+                if new_start >= old_end {
+                    self.live_top_origin = 0;
+                    self.live_top_rows = 0;
+                    record_live_top_end(0);
+                } else {
+                    self.live_top_origin = new_start;
+                    self.live_top_rows = old_end - new_start;
+                    record_live_top_end(old_end);
+                }
+            }
             INSERTED.fetch_add(u32::from(direct_u16), Ordering::Relaxed);
             remaining = &remaining[direct..];
         }
@@ -1310,6 +1306,9 @@ impl TerminalSession {
             let height = u16::try_from(remaining.len()).unwrap_or(u16::MAX);
             INSERTED.fetch_add(u32::from(height), Ordering::Relaxed);
             self.terminal.insert_before(height, |buffer| {
+                if let Some(bg) = background {
+                    buffer.set_style(buffer.area, Style::default().bg(bg));
+                }
                 for (index, line) in remaining.iter().enumerate() {
                     let Ok(offset) = u16::try_from(index) else {
                         break;
@@ -1326,25 +1325,21 @@ impl TerminalSession {
         Ok(())
     }
 
-    /// Restore once. Drop also calls this. The inline viewport and the history
-    /// rows above it that are still on screen are erased and the cursor left
-    /// on the first of them.
     pub fn restore(&mut self) {
         if self.restored {
             return;
         }
         self.restored = true;
-        // The restore sequence shows the cursor and erases any painted welcome
-        // banner via WELCOME_ROWS. Clear Ratatui's hidden flag without I/O so
-        // its destructor won't retry and print to broken stderr.
         self.terminal.backend_mut().restoring = true;
         self.welcome_buf = None;
         self.welcome_rows = 0;
-        if self.mode == ScreenMode::Inline && self.top_filled > 0 {
+        let had_live_top = self.live_top_rows > 0;
+        self.live_top_buf = None;
+        self.live_top_origin = 0;
+        self.live_top_rows = 0;
+        if self.mode == ScreenMode::Inline && (self.top_filled > 0 || had_live_top) {
             let top = self.terminal.get_frame().area().y;
             if self.top_filled < top {
-                // Rows were written top-down from row 0; tell `restore_now`
-                // to erase from row 0 down so no top-anchored lines remain.
                 INSERTED.store(u32::from(top), Ordering::Relaxed);
             }
         }
@@ -1355,7 +1350,6 @@ impl TerminalSession {
         set_active(None);
     }
 
-    /// The top row of the inline viewport; `None` in fullscreen mode.
     pub fn viewport_top(&mut self) -> Option<u16> {
         (self.mode == ScreenMode::Inline).then(|| self.terminal.get_frame().area().y)
     }
@@ -1389,26 +1383,55 @@ fn top_draw_cells(buf: &ratatui::buffer::Buffer) -> Vec<(u16, u16, &Cell)> {
 fn top_draw_cells_at(buf: &ratatui::buffer::Buffer, y_offset: u16) -> Vec<(u16, u16, &Cell)> {
     let mut cells = Vec::with_capacity(usize::from(buf.area.width) * usize::from(buf.area.height));
     for y in 0..buf.area.height {
-        let mut x = 0u16;
-        while x < buf.area.width {
-            let cell = &buf[(x, y)];
-            if !matches!(cell.diff_option, ratatui::buffer::CellDiffOption::Skip) {
-                cells.push((x, y_offset.saturating_add(y), cell));
-            }
-            let width = match cell.diff_option {
-                ratatui::buffer::CellDiffOption::ForcedWidth(w) => w.get(),
-                _ => u16::try_from(crate::layout::grapheme_width(cell.symbol())).unwrap_or(1),
-            };
-            x = x.saturating_add(width.max(1));
-        }
+        push_row_cells_at(buf, y, y_offset, &mut cells);
     }
     cells
 }
 
-/// Choose the old inline viewport's top row on the resized terminal.
-/// When a taller terminal has committed scrollback above the old screen, a
-/// cursor reply still at or above `old_area.y` is stale from before reflow;
-/// using it would erase history rows that just moved into view.
+fn top_diff_cells_at<'a>(
+    prev: &ratatui::buffer::Buffer,
+    next: &'a ratatui::buffer::Buffer,
+    y_offset: u16,
+) -> Vec<(u16, u16, &'a Cell)> {
+    if prev.area == next.area {
+        return prev
+            .diff(next)
+            .into_iter()
+            .map(|(x, y, cell)| (x, y_offset.saturating_add(y), cell))
+            .collect();
+    }
+    let width = next.area.width;
+    let common = prev.area.height.min(next.area.height);
+    let mut cells = Vec::new();
+    for y in 0..next.area.height {
+        if y < common && (0..width).all(|x| prev[(x, y)] == next[(x, y)]) {
+            continue;
+        }
+        push_row_cells_at(next, y, y_offset, &mut cells);
+    }
+    cells
+}
+
+fn push_row_cells_at<'a>(
+    buf: &'a ratatui::buffer::Buffer,
+    y: u16,
+    y_offset: u16,
+    cells: &mut Vec<(u16, u16, &'a Cell)>,
+) {
+    let mut x = 0u16;
+    while x < buf.area.width {
+        let cell = &buf[(x, y)];
+        if !matches!(cell.diff_option, ratatui::buffer::CellDiffOption::Skip) {
+            cells.push((x, y_offset.saturating_add(y), cell));
+        }
+        let width = match cell.diff_option {
+            ratatui::buffer::CellDiffOption::ForcedWidth(w) => w.get(),
+            _ => u16::try_from(crate::layout::grapheme_width(cell.symbol())).unwrap_or(1),
+        };
+        x = x.saturating_add(width.max(1));
+    }
+}
+
 fn resolve_inline_origin(
     cursor: Option<Position>,
     old_area: Rect,
@@ -1530,7 +1553,6 @@ mod tests {
         assert!(check(&[("TERM", "xterm-kitty")]));
         assert!(check(&[("TERM", "alacritty")]));
         assert!(check(&[("TERM", "foot")]));
-        // tmux without extkeys skips the blocking probe; with extkeys probes.
         assert!(!check(&[
             ("TERM", "tmux-256color"),
             ("TERM_PROGRAM", "tmux")
@@ -1552,7 +1574,6 @@ mod tests {
             false
         ));
 
-        // Over SSH only explicit supporting TERMs or explicit config probe.
         assert!(!check(&[
             ("SSH_CONNECTION", "1.2.3.4 22 5.6.7.8 22"),
             ("TERM", "xterm-256color"),
@@ -1599,7 +1620,6 @@ mod tests {
         let old_screen = Some(Size::new(60, 30));
         let new_size = Size::new(110, 55);
 
-        // Stale cursor reply from before tmux/terminal pulled scrollback down.
         assert_eq!(
             super::resolve_inline_origin(
                 Some(Position::new(0, 20)),
@@ -1610,7 +1630,6 @@ mod tests {
             ),
             45
         );
-        // Valid post-reflow cursor reply is accepted.
         assert_eq!(
             super::resolve_inline_origin(
                 Some(Position::new(0, 45)),
@@ -1621,7 +1640,6 @@ mod tests {
             ),
             45
         );
-        // Without scrollback above the viewport, a grow keeps the viewport at old_area.y.
         assert_eq!(
             super::resolve_inline_origin(
                 Some(Position::new(0, 20)),
@@ -1632,7 +1650,6 @@ mod tests {
             ),
             20
         );
-        // Shrinking still trusts an in-bounds cursor reply.
         assert_eq!(
             super::resolve_inline_origin(
                 Some(Position::new(0, 2)),
@@ -1655,9 +1672,6 @@ mod tests {
         let buf = super::render_top_buffer(&lines, 30, 1, None);
         let cells = super::top_draw_cells(&buf);
 
-        // Trailing placeholder columns of 2-column CJK/emoji graphemes (6, 8, 10, 12,
-        // 14, 16, 18, 21) must not be passed to backend.draw, or CrosstermBackend
-        // overwrites column x+1 with ' '.
         let emitted_x: Vec<u16> = cells.iter().map(|(x, _, _)| *x).collect();
         for skipped_col in [6, 8, 10, 12, 14, 16, 18, 21] {
             assert!(
@@ -1695,7 +1709,6 @@ mod tests {
             backend.draw(cells.into_iter())?;
         }
         let raw = String::from_utf8(out)?;
-        // Strip CSI cursor-positioning/SGR escapes to verify emitted characters in order.
         let mut plain = String::new();
         let mut chars = raw.chars().peekable();
         while let Some(ch) = chars.next() {
@@ -1808,5 +1821,47 @@ mod tests {
         let diff = frame_a.diff(&frame_b);
         assert_eq!(diff.len(), 1, "only changed cell should diff: {diff:?}");
         assert_eq!((diff[0].0, diff[0].1, diff[0].2.symbol()), (5, 0, "b"));
+    }
+
+    #[test]
+    fn top_diff_cells_at_shifts_rows_handles_growth_and_skips_wide_placeholders() {
+        use ratatui::text::Line;
+
+        let prev =
+            super::render_top_buffer(&[Line::from("first"), Line::from("日本語")], 16, 2, None);
+        let same_size =
+            super::render_top_buffer(&[Line::from("first"), Line::from("日本a ")], 16, 2, None);
+        let diff_same = super::top_diff_cells_at(&prev, &same_size, 10);
+        assert!(
+            !diff_same.is_empty() && diff_same.iter().all(|(_, y, _)| *y == 11),
+            "same-height diff must only touch shifted row 11: {diff_same:?}"
+        );
+
+        let grown = super::render_top_buffer(
+            &[
+                Line::from("first"),
+                Line::from("日本語"),
+                Line::from("third 🚀"),
+            ],
+            16,
+            3,
+            None,
+        );
+        let diff_grown = super::top_diff_cells_at(&prev, &grown, 10);
+        assert!(
+            diff_grown.iter().all(|(_, y, _)| *y == 12),
+            "unchanged rows 10..12 should be skipped on growth: {diff_grown:?}"
+        );
+        assert!(
+            !diff_grown.iter().any(|(x, _, _)| *x == 7),
+            "wide grapheme trailing column 7 must be skipped: {diff_grown:?}"
+        );
+
+        let shrunk = super::render_top_buffer(&[Line::from("first")], 16, 1, None);
+        let diff_shrunk = super::top_diff_cells_at(&prev, &shrunk, 10);
+        assert!(
+            diff_shrunk.is_empty(),
+            "unchanged prefix row should emit no cells when shrinking: {diff_shrunk:?}"
+        );
     }
 }

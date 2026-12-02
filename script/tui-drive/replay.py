@@ -22,58 +22,44 @@ MODELS = [
     {"id": "reasoner", "context_window": 100000},
 ]
 
-
 def text(s, chunk=48, delay=0.0):
     return ("text", s, chunk, delay)
-
 
 def reasoning(s, chunk=40, delay=0.0):
     return ("reasoning", s, chunk, delay)
 
-
 def tool(name, args, cid=None):
     return ("tool", name, args, cid)
-
 
 def sleep(sec):
     return ("sleep", float(sec))
 
-
 def hold(gate="default", timeout=600.0):
     return ("hold", gate, float(timeout))
-
 
 def http_error(status, message="error", retry_after=None, etype=None):
     return ("http_error", int(status), message, retry_after, etype)
 
-
 def stream_error(message, etype="overloaded_error", code=None):
     return ("stream_error", message, etype, code)
-
 
 def stall(sec):
     return ("stall", float(sec))
 
-
 def cut():
     return ("cut",)
-
 
 def raw(line):
     return ("raw", line)
 
-
 def usage(inp, out):
     return ("usage", int(inp), int(out))
-
 
 def finish(reason):
     return ("finish", reason)
 
-
 class ClientGone(Exception):
     pass
-
 
 def content_text(c):
     if isinstance(c, str):
@@ -82,9 +68,7 @@ def content_text(c):
         return "".join(p.get("text", "") for p in c if isinstance(p, dict))
     return ""
 
-
 def split_directives(line):
-    # Plasma joins consecutive user messages with a space; the newest ::directive wins.
     out, cur, q = [], "", None
     for i, c in enumerate(line):
         if q:
@@ -97,7 +81,6 @@ def split_directives(line):
         cur += c
     out.append(cur)
     return out
-
 
 class Req:
     def __init__(self, body, n, st):
@@ -133,11 +116,9 @@ class Req:
             self.st.attempts[key] = self.st.attempts.get(key, 0) + 1
             return self.st.attempts[key]
 
-
 def clip(s, n=160):
     s = " ".join(str(s).split())
     return s if len(s) <= n else s[: n - 1] + "…"
-
 
 LONG_BLOCKS = [
     "## Section {i}\n\nThis paragraph is generated line {i} of the replay answer. It is long enough to wrap in a narrow terminal so that wrapping, scrollback and reflow can be inspected by eye.\n",
@@ -146,11 +127,9 @@ LONG_BLOCKS = [
     "| col a | col b | col c |\n|---|---|---|\n| {i} | row {i} | 値 {i} |\n",
 ]
 
-
 def long_text(n):
     out = [f"LINE {i:04d}\n\n" + LONG_BLOCKS[i % len(LONG_BLOCKS)].format(i=i) for i in range(n)]
     return "\n".join(out) + f"\nEND-OF-LONG {n}\n"
-
 
 UNICODE_TEXT = (
     "Wide: 日本語 中文 한국어 | Emoji: 🚀 🎉 👩‍💻 🇯🇵 👨‍👩‍👧 | Combining: é ñ å | "
@@ -163,7 +142,6 @@ UNICODE_TEXT = (
 ERR_MSGS = {"429": "Rate limit exceeded", "500": "Internal error", "503": "Service unavailable",
             "529": "Overloaded", "400": "Bad request: unsupported parameter", "401": "Invalid API key",
             "403": "Forbidden", "404": "model not found"}
-
 
 def default_plan(r):
     d = r.directive
@@ -308,7 +286,6 @@ def default_plan(r):
         return [text("plan finished")]
     return [text(f"unknown directive ::{d}")]
 
-
 def dict_op(s):
     k = s["op"]
     if k == "text":
@@ -322,7 +299,6 @@ def dict_op(s):
     if k == "error":
         return http_error(s["status"], s.get("message", "error"), s.get("retry_after"))
     raise ValueError(k)
-
 
 class State:
     def __init__(self, d, scenario):
@@ -364,10 +340,8 @@ class State:
         with self.lock:
             return [dict(x) for x in self.recs]
 
-
 def ms():
     return int((time.time() - T0) * 1000)
-
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
@@ -652,12 +626,10 @@ class H(BaseHTTPRequestHandler):
         emit("[DONE]")
         return "complete"
 
-
 class Srv(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
     allow_reuse_address = True
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -672,7 +644,6 @@ def main():
         srv.serve_forever()
     finally:
         srv.server_close()
-
 
 if __name__ == "__main__":
     main()

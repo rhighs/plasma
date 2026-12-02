@@ -1,6 +1,3 @@
-//! Question forms record a choice, and a subagent's requests are answered from
-//! the parent view.
-
 mod common;
 
 use common::{Test, form, ready, send_json, session_info};
@@ -52,7 +49,6 @@ fn value(state: &AppState) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The field the question tool sends for a choice (`Question.toField`).
 fn choice() -> serde_json::Value {
     json!({
         "type": "string",
@@ -340,7 +336,6 @@ fn a_digit_typed_into_a_custom_answer_is_text_not_a_pick() -> Test {
 
 #[test]
 fn backspace_cannot_corrupt_strict_or_picked_choice_fields_but_edits_custom_and_text() -> Test {
-    // Strict choice (`custom: false`): backspace leaves selected option untouched.
     let mut state = ready();
     queued(
         &mut state,
@@ -363,7 +358,6 @@ fn backspace_cannot_corrupt_strict_or_picked_choice_fields_but_edits_custom_and_
         "backspace must not corrupt a strict choice field"
     );
 
-    // Custom-capable choice (`custom: true`): backspace ignores picked option, edits custom text.
     let mut state = ready();
     queued(&mut state, choice())?;
     assert!(state.requests.choose_form("frm_q", 1));
@@ -380,7 +374,6 @@ fn backspace_cannot_corrupt_strict_or_picked_choice_fields_but_edits_custom_and_
     state.requests.backspace_form("frm_q");
     assert_eq!(value(&state).as_deref(), Some("x"));
 
-    // Plain free-text field: backspace works normally.
     let mut state = ready();
     queued(
         &mut state,
@@ -400,7 +393,6 @@ fn request_scope_traverses_deep_trees_and_handles_cycles_once() -> Test {
         ("ses_a", Some("ses_1")),
         ("ses_b", Some("ses_a")),
         ("ses_c", Some("ses_b")),
-        // Cycle back to active session should not loop.
         ("ses_1", Some("ses_c")),
     ] {
         update(

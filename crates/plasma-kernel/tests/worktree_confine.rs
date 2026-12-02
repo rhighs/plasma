@@ -76,8 +76,6 @@ async fn read_body(sock: &mut tokio::net::TcpStream) -> Option<Value> {
     }
 }
 
-/// Routes parent requests (which carry the `agent` tool) and child requests
-/// from separate queues so parallel/nested turns stay deterministic.
 async fn serve_routed(
     parent_scripts: Vec<String>,
     child_scripts: Vec<String>,
@@ -239,9 +237,7 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
         text("parent finished"),
     ];
     let child_scripts = vec![
-        // Step 1: read the main checkout file (allowed!), putting it in ctx.read too.
         calls(&[("c1", "read", json!({ "path": main_file }))]),
-        // Step 2: attempt write & edit on absolute paths in the main checkout (both must be refused).
         calls(&[
             (
                 "c2",
@@ -254,13 +250,11 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
                 json!({ "path": main_file, "old": "original-main", "new": "corrupted" }),
             ),
         ]),
-        // Step 3: write a relative file inside the worktree (must succeed).
         calls(&[(
             "c4",
             "write",
             json!({ "path": "inside.txt", "content": "in-worktree\n" }),
         )]),
-        // Step 4: finish.
         text("child finished"),
     ];
 
@@ -294,7 +288,6 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
     let wt_root = PathBuf::from(&child_session.directory).canonicalize()?;
     let wt_str = wt_root.display().to_string();
 
-    // Check child's <plasma-state> advertised its worktree confinement.
     {
         let bodies = seen.lock().map_err(|_| "lock poisoned")?;
         let first_child_req = bodies
@@ -309,8 +302,6 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
         );
     }
 
-    // Inspect child's tool parts to confirm read succeeded, main-checkout write/edit failed
-    // with an error naming the worktree, and relative inside write succeeded.
     let msgs = k.reader().await?.messages(&child_sid)?.val;
     let tool_part = |call_id: &str| -> Option<&Value> {
         msgs.iter()
@@ -340,7 +331,6 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
     let write_inside = tool_part("c4").ok_or("missing c4")?;
     assert_eq!(write_inside["status"], "completed", "{write_inside}");
 
-    // Main checkout is completely untouched; worktree got the relative write.
     assert_eq!(std::fs::read_to_string(&main_file)?, "original-main\n");
     assert!(!main_new.exists());
     assert_eq!(
@@ -348,7 +338,6 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
         "in-worktree\n"
     );
 
-    // Shutdown and reopen Kernel on the same data directory: confinement MUST persist on resume.
     k.shutdown().await;
 
     let resumed_child_scripts = vec![

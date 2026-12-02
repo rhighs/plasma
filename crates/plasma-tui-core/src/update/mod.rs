@@ -1,10 +1,3 @@
-//! The pure reducer.
-//!
-//! Every rule that changes state lives here. The only I/O this module knows
-//! about is the list of [`Effect`] values it returns; it never reads a clock,
-//! touches a file or emits a random value, so replaying a fixture twice yields
-//! the same state.
-
 mod composer;
 mod events;
 mod overlay;
@@ -17,7 +10,6 @@ use crate::slash::{tell, warn};
 pub(crate) use overlay::push_overlay;
 pub(crate) use session::{clear_active_session_state, fetch_active, select_session, switch_model};
 
-/// Apply one message and return the work the I/O edge must perform.
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     if state
         .home_return_rev
@@ -54,7 +46,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     effects
 }
 
-/// Jump to the newest output and let go of the older pages the view held.
 pub(super) fn follow_transcript(state: &mut AppState) {
     state.older_fetches.clear();
     state.history_prepended = false;
@@ -64,10 +55,6 @@ pub(super) fn follow_transcript(state: &mut AppState) {
     state.scroll.follow();
 }
 
-/// Hold the active session's transcript while the view is scrolled up, and
-/// release it once the view follows again or another session is shown.
-/// [`crate::TranscriptScroll::measure`] keeps rows in view only when rows are
-/// added below; a trim would remove rows above.
 fn hold_while_scrolled(state: &mut AppState) {
     let wanted = (!state.scroll.following())
         .then(|| state.active_session.clone())
@@ -307,7 +294,6 @@ fn apply_connection(state: &mut AppState, status: ConnectionStatus) -> Vec<Effec
     Vec::new()
 }
 
-/// A live stream: refetch everything the missed events could have changed.
 pub(super) fn connected(state: &mut AppState) -> Vec<Effect> {
     if !state.connection.connect() {
         return Vec::new();
@@ -315,13 +301,12 @@ pub(super) fn connected(state: &mut AppState) -> Vec<Effect> {
     resync(state)
 }
 
-/// Events were lost (`stream.reset`, or initial connection): refetch everything
-/// they could have changed.
 fn resync(state: &mut AppState) -> Vec<Effect> {
     state.requests.invalidate_reads();
     state.retry_notice = None;
     state.retry_feedback = None;
     state.retry_statuses.clear();
+    state.retry_notices.clear();
     let mut effects = session::refetch_active(state);
     effects.push(Effect::FetchModelSelection);
     effects.extend(session::refetch_held_queues(state));

@@ -486,7 +486,6 @@ fn sync_index_evicts_stale_loaded_aggregates_for_shared_readers() -> R {
             .collect::<Vec<_>>(),
         ["m1"]
     );
-    // Also exercise `loaded_all = true` before another process writes.
     assert!(!r1.has("never_existed")?);
 
     let mut s2 = Store::open(dir.path())?;
@@ -500,7 +499,6 @@ fn sync_index_evicts_stale_loaded_aggregates_for_shared_readers() -> R {
         created("c_other", "s_other"),
     ])?;
 
-    // Appending to an unrelated aggregate runs `sync_index()` on `s1`.
     s1.append(vec![created("c3", "s3")])?;
 
     assert_eq!(
@@ -554,7 +552,6 @@ fn task_owner_lock_marks_session_active_independently_of_turn_lock() -> R {
     assert!(store.is_session_active("s1"));
     assert!(other.is_session_active("s1"));
 
-    // Turn lock and task-owner lock live on separate lock files and never conflict.
     let turn_guard = Store::claim_session_at(dir.path(), "s1")?.ok_or("expected turn lock")?;
     drop(turn_guard);
     assert!(

@@ -1,6 +1,3 @@
-//! Kernel signals rendered as the protocol events the TUI reducer handles.
-//! Durable reasoning uses stored order; live deltas track starts per subscription.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,8 +19,6 @@ mod tests;
 const BACKLOG_PAGE: usize = 512;
 const OUTPUT_CAP: usize = 64 * 1024;
 
-/// A running tool's output is sent in full, at most this often: a command
-/// that prints fast would otherwise resend the whole tail with every chunk.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
@@ -34,7 +29,6 @@ pub struct Translator {
     output: HashMap<String, Progress>,
 }
 
-/// The output of one running tool call as far as this stream has seen it.
 #[derive(Default)]
 struct Progress {
     sid: String,
@@ -59,11 +53,8 @@ impl Progress {
     }
 }
 
-/// Live ids are unique for the process: a client remembers recent ids across
-/// reconnects and drops repeats.
 static LIVE: AtomicU64 = AtomicU64::new(0);
 
-/// Only the last projection of a stored event advances the replay cursor.
 pub struct Out {
     pub seq: Option<i64>,
     pub event: Event,
@@ -134,8 +125,8 @@ impl Translator {
         if matches!(e.kind.as_str(), kind::STEP_FINISHED | kind::STEP_FAILED) {
             self.started.retain(|(m, _, _)| m != mid);
             self.tool_inputs.retain(|(m, _)| m != mid);
+            self.output.retain(|_, p| p.mid != mid);
         }
-        // A compaction's summary call shows as its compaction message.
         let compaction = d.get("compaction") == Some(&json!(true));
         let out: Vec<(&str, Value)> = match e.kind.as_str() {
             plasma_store::kind::MODEL_SELECTED => vec![("model.selected", json!({}))],
@@ -349,7 +340,6 @@ impl Translator {
                 let Some(ordinal) = ordinal else {
                     return Vec::new();
                 };
-                // Keep the legacy empty-text clear for a previously visible slot.
                 let Some(text) =
                     view::visible_reasoning(p).or_else(|| legacy_reasoning_clear(p).then_some(""))
                 else {
@@ -533,7 +523,6 @@ impl Translator {
             .collect()
     }
 
-    /// When the earliest held tool output falls due, if any is held.
     pub fn next_flush(&self) -> Option<Instant> {
         self.output
             .values()
@@ -542,7 +531,6 @@ impl Translator {
             .min()
     }
 
-    /// The held tool output that is due at `at`.
     pub fn flush(&mut self, at: Instant) -> Vec<Out> {
         let mut out = Vec::new();
         for (call, p) in &mut self.output {
@@ -560,7 +548,6 @@ fn legacy_reasoning_clear(part: &Value) -> bool {
     part.get("ordinal").is_none() && part.get("text").and_then(Value::as_str) == Some("")
 }
 
-/// An id no other live frame of this process carries.
 pub fn unique(prefix: &str) -> String {
     format!("{prefix}:{}", LIVE.fetch_add(1, Ordering::Relaxed) + 1)
 }
@@ -582,9 +569,7 @@ fn envelope(id: &str, t: &str, created: i64, data: Value, e: Option<&StoredEvent
 }
 
 pub fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    crate::now()
 }
 
 type Delivery = (Event, Option<i64>);
@@ -593,7 +578,6 @@ pub(crate) async fn subscribe(
     app: Arc<App>,
     after: Option<i64>,
 ) -> plasma_protocol::Result<mpsc::Receiver<Delivery>> {
-    // Subscribe before reading the head so nothing committed after it is lost.
     let rx = app.k.subscribe();
     let last = match after {
         Some(cursor) => cursor,
@@ -618,6 +602,7 @@ async fn follow(
 ) {
     let mut stream = Stream {
         last,
+        floor: last,
         ..Stream::default()
     };
     let connected = envelope("connected", "kernel.ready", 0, json!({}), None);
@@ -645,13 +630,19 @@ async fn follow(
                         None => return,
                     }
                 }
-                Ok(live) => stream.tr.signal(&live),
+                Ok(live) => {
+                    if let Signal::Live { after, .. } = &live
+                        && *after < stream.floor
+                    {
+                        continue;
+                    }
+                    stream.tr.signal(&live)
+                }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     let last = stream.last;
                     if !stream.catch_up(app, tx).await {
                         return;
                     }
-                    // Live deltas cannot be replayed. Refetch the projection.
                     vec![reset(last, stream.last)]
                 }
                 Err(broadcast::error::RecvError::Closed) => return,
@@ -695,6 +686,7 @@ fn reset(floor: i64, head: i64) -> Out {
 struct Stream {
     tr: Translator,
     last: i64,
+    floor: i64,
 }
 
 impl Stream {
@@ -724,6 +716,7 @@ impl Stream {
                 return false;
             }
             if !more {
+                self.floor = self.last;
                 return true;
             }
         }

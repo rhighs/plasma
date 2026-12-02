@@ -3,22 +3,11 @@ use serde_json::{Value, json};
 
 use crate::agent;
 
-/// The newest tool results kept whole. Older ones are cleared in batches of
-/// `BATCH`, so the cached request prefix changes once per batch.
 pub(crate) const KEEP: usize = 12;
 pub(crate) const BATCH: usize = 8;
-/// Re-running these would ask the user again or rerun a subagent.
 pub(crate) const KEPT_TOOLS: [&str; 2] = [agent::NAME, "question"];
 pub(crate) const UNCHANGED: &str = "File unchanged since your read at step";
 
-/// Projected history as model input, from the latest compaction summary on.
-/// A tool call without a recorded result gets an `interrupted` error result,
-/// because every wire requires one. A call cut off mid-arguments keeps its
-/// partial JSON as a string, which wires reject, so it goes out as an empty
-/// object. With `clear`, the output of every tool result older than the
-/// newest `KEEP` is replaced in whole batches by a pointer to re-run it.
-/// Reasoning goes only to the model that wrote it: another model cannot read
-/// a provider's signed or encrypted thinking.
 pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Message> {
     let mut out = render(msgs, clear, model);
     if out.first().is_some_and(|m| m.role == Role::Assistant) {
@@ -128,7 +117,6 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
     out
 }
 
-/// The estimated tokens a request carries; reasoning is not counted.
 pub(crate) fn retained(msgs: &[Message]) -> u64 {
     msgs.iter()
         .flat_map(|m| &m.parts)
@@ -145,7 +133,6 @@ pub(crate) fn retained(msgs: &[Message]) -> u64 {
         .sum()
 }
 
-/// The clearable tool calls of a request with their outputs, oldest first.
 fn tools(msgs: &[Message]) -> Vec<(&str, &Value, &str)> {
     let parts = || msgs.iter().flat_map(|m| &m.parts);
     let calls = parts().filter_map(|p| match p {
@@ -163,11 +150,6 @@ fn tools(msgs: &[Message]) -> Vec<(&str, &Value, &str)> {
         .collect()
 }
 
-/// By how much `retained(request(..))` grows when `new`, the messages created
-/// after `sent` was built from the rest of the history, join it: their own
-/// parts, less the older tool results that the larger count of results then
-/// clears. It equals the difference of two full builds without reading the
-/// history again.
 pub(crate) fn growth(
     sent: &[Message],
     new: &[plasma_store::Message],
@@ -197,7 +179,6 @@ pub(crate) fn growth(
     grown
 }
 
-/// The latest compaction summary and the messages after it.
 pub(crate) fn since_summary(
     msgs: &[plasma_store::Message],
 ) -> (Option<&str>, &[plasma_store::Message]) {
@@ -211,10 +192,6 @@ pub(crate) fn since_summary(
     (summary, &msgs[i + 1..])
 }
 
-/// The stream position of the message holding the newest full read of `path`
-/// in `tail`, when its output was `text` and nothing wrote `path` since. `tail`
-/// is the newest `KEEP` tool parts since the latest compaction, oldest first,
-/// so a read it holds is one neither clearing path has hidden from the model.
 pub(crate) fn read_before(tail: &[(i64, Value)], path: &str, text: &str) -> Option<i64> {
     for (ord, d) in tail.iter().rev() {
         if d["input"]["path"] != path {
@@ -244,7 +221,6 @@ fn clearable(p: &plasma_store::Part) -> bool {
             .is_some_and(|n| !KEPT_TOOLS.contains(&n))
 }
 
-/// What a call acted on, short enough for a cleared-output note.
 fn subject(input: &Value) -> String {
     let s = ["path", "pattern", "command"]
         .iter()
@@ -455,7 +431,6 @@ mod tests {
         assert_eq!(req[2].role, Role::User);
         assert_eq!(req[2].parts, vec![Part::Text("Continue.".into())]);
         assert_eq!(req[3].role, Role::Assistant);
-        // Each assistant message keeps its own reasoning block at index 0.
         assert!(matches!(req[1].parts.first(), Some(Part::Reasoning { .. })));
         assert!(matches!(req[3].parts.first(), Some(Part::Reasoning { .. })));
     }

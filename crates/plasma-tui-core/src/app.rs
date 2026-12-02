@@ -1,9 +1,3 @@
-//! The complete client state.
-//!
-//! Everything the renderer needs is reachable from [`AppState`]. Sub-states
-//! own one concern each so the reducer mutates the narrowest field it can and
-//! the renderer reads derived views instead of assembling facts itself.
-
 use crate::composer::Composer;
 use crate::config::Config;
 use crate::overlay::Overlays;
@@ -17,13 +11,10 @@ use plasma_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-/// Up to this many event IDs are remembered for duplicate suppression.
 const SEEN_EVENT_LIMIT: usize = 4096;
 
-/// Maximum entries retained in per-session progress and retry tracking maps.
 const SESSION_TRACKING_LIMIT: usize = 256;
 
-/// What the event stream is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionStatus {
     Disconnected,
@@ -31,10 +22,6 @@ pub enum ConnectionStatus {
     Connected,
 }
 
-/// Connection state, the client clock and duplicate-event suppression.
-///
-/// `now` advances only while the stream is connected, so elapsed timers stop
-/// the moment the connection drops and never catch up on a missed interval.
 #[derive(Debug, Clone)]
 pub struct Connection {
     status: ConnectionStatus,
@@ -71,17 +58,12 @@ impl Connection {
         self.status == ConnectionStatus::Connected
     }
 
-    /// Advance the clock. A disconnected client ignores ticks, which freezes
-    /// every elapsed timer derived from `now`.
     pub(crate) fn tick(&mut self, now: f64) {
         if self.status == ConnectionStatus::Connected {
             self.now = now;
         }
     }
 
-    /// Enter the connected state. Returns whether this was a new connection,
-    /// which is when the caller refetches volatile state; a duplicate
-    /// `server.connected`/connection message is a no-op.
     pub(crate) fn connect(&mut self) -> bool {
         let was_connected = self.status == ConnectionStatus::Connected;
         self.status = ConnectionStatus::Connected;
@@ -93,7 +75,6 @@ impl Connection {
         !was_connected
     }
 
-    /// Enter a disconnected state.
     pub(crate) fn disconnect(&mut self, status: ConnectionStatus) {
         self.status = status;
     }
@@ -102,17 +83,14 @@ impl Connection {
         self.status = ConnectionStatus::Disconnected;
     }
 
-    /// Remember an event ID. Returns false for a duplicate that must be ignored.
     pub(crate) fn record_event(&mut self, event_id: &str, durable: bool) -> bool {
         self.seen.insert(event_id, durable)
     }
 
-    /// Note that an event was lost, so retained history needs a resync.
     pub(crate) fn lose_event(&mut self) {
         self.resync_pending = true;
     }
 
-    /// Whether a known event failed payload decoding on the open connection.
     pub fn invalid_known_payload(&self) -> bool {
         self.invalid_known_payload
     }
@@ -122,9 +100,6 @@ impl Connection {
         self.invalid_known_payload |= self.is_connected();
     }
 
-    /// Whether a pending resync runs now. Live streams resync at most once per
-    /// `RESYNC_INTERVAL_MS`, so a run of junk frames never becomes a refetch
-    /// loop; a deferred one runs on a later tick.
     pub(crate) fn take_resync(&mut self) -> bool {
         if !self.resync_pending
             || self.status != ConnectionStatus::Connected
@@ -142,8 +117,6 @@ impl Connection {
 
 const RESYNC_INTERVAL_MS: f64 = 1000.0;
 
-/// Durable IDs are persisted and never repeat. Live IDs count from 1 in every
-/// server process, so a new connection forgets them.
 #[derive(Debug, Clone, Default)]
 struct SeenEvents {
     order: VecDeque<(String, bool)>,
@@ -176,15 +149,11 @@ impl SeenEvents {
     }
 }
 
-/// The location this client is attached to and its configuration.
 #[derive(Debug, Clone, Default)]
 pub struct LocationState {
     pub info: Option<LocationInfo>,
     pub config: Config,
-    /// The checked-out branch from `vcs.get`, when the location has one.
     pub branch: Option<String>,
-    /// The directory last requested to follow the active session, so a
-    /// server that reports it differently is not asked again.
     pub synced: Option<String>,
 }
 
@@ -194,15 +163,11 @@ impl LocationState {
     }
 }
 
-/// The answer being typed into one form.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FormInput {
     values: BTreeMap<String, String>,
-    /// The chosen values of each multiselect, kept as a list because an
-    /// option value can contain any character, a comma included.
     picks: BTreeMap<String, Vec<String>>,
     focus: usize,
-    /// The highlighted option of the focused field, for fields with options.
     option: usize,
     error: Option<String>,
 }
@@ -238,7 +203,6 @@ impl FormInput {
         input
     }
 
-    /// The option index the field's current value names, or the first one.
     fn selected_option(&self, field: &FormField) -> usize {
         let first = match field {
             FormField::Multiselect { .. } => self.picks(field.key()).first(),
@@ -258,7 +222,6 @@ impl FormInput {
         self.values.get(key).map(String::as_str)
     }
 
-    /// The chosen values of a multiselect, options in declared order first.
     pub fn picks(&self, key: &str) -> &[String] {
         self.picks.get(key).map_or(&[], Vec::as_slice)
     }
@@ -267,7 +230,6 @@ impl FormInput {
         self.focus
     }
 
-    /// The highlighted option of the focused field.
     pub fn option(&self) -> usize {
         self.option
     }
@@ -281,11 +243,6 @@ impl FormInput {
     }
 }
 
-/// Pending interactive forms in arrival order.
-///
-/// The first form owns the request zone; resolving one reveals the next
-/// without reordering the queue. `scroll` moves the visible window without
-/// changing which form receives the answer.
 #[derive(Debug, Clone, Default)]
 pub struct Requests {
     generation: u64,
@@ -325,7 +282,6 @@ impl Requests {
         &self.forms
     }
 
-    /// The first form raised by any session in `scope`, in arrival order.
     pub fn form_in(&self, scope: &[String]) -> Option<&FormInfo> {
         let pulled = self
             .open
@@ -368,7 +324,6 @@ impl Requests {
             .count()
     }
 
-    /// Every session with a queued form.
     pub fn sessions(&self) -> BTreeSet<&str> {
         self.forms
             .iter()
@@ -376,12 +331,10 @@ impl Requests {
             .collect()
     }
 
-    /// The visible window into the request queue.
     pub fn scroll(&self) -> usize {
         self.scroll
     }
 
-    /// Scroll the request zone. The answer target never moves with it.
     pub fn scroll_by(&mut self, delta: isize, total_rows: usize) {
         let max = total_rows.saturating_sub(1);
         let next = if delta < 0 {
@@ -396,7 +349,6 @@ impl Requests {
         self.scroll = 0;
     }
 
-    /// Queue a form and prepare its editable answer. A known ID is ignored.
     pub fn queue_form(&mut self, form: FormInfo) {
         self.generation = self.generation.wrapping_add(1);
         if self.forms.iter().any(|queued| queued.id == form.id) {
@@ -426,7 +378,6 @@ impl Requests {
         self.inputs.get_mut(form_id)
     }
 
-    /// Move the form's focus one visible field forward or backward.
     pub fn focus_form(&mut self, form_id: &str, delta: isize) {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return;
@@ -450,8 +401,6 @@ impl Requests {
         input.option = input.selected_option(fields[next]);
     }
 
-    /// Move the highlighted choice of the focused field. A single choice or a
-    /// yes/no selects the choice it lands on; a multiselect only moves.
     pub fn move_form_option(&mut self, form_id: &str, delta: isize) {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return;
@@ -485,8 +434,6 @@ impl Requests {
         }
     }
 
-    /// Enter on a single choice or a yes/no that nothing was picked for yet:
-    /// take the highlighted choice. A typed answer is kept.
     pub fn pick_form_option(&mut self, form_id: &str) {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return;
@@ -519,7 +466,6 @@ impl Requests {
         visible_fields(form).get(focus).copied()
     }
 
-    /// Whether the focus is on the form's last visible field.
     pub fn form_at_last(&self, form_id: &str) -> bool {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return true;
@@ -528,7 +474,6 @@ impl Requests {
         focus + 1 >= visible_fields(form).len()
     }
 
-    /// Insert a character into the focused form field.
     pub fn insert_form(&mut self, form_id: &str, value: char) {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return;
@@ -561,8 +506,7 @@ impl Requests {
         if let Some(input) = self.inputs.get_mut(form_id)
             && let Some(buffer) = input.values.get_mut(&key)
         {
-            // Typing over a picked option starts a custom answer.
-            if single && picked.contains(buffer) {
+            if single && input.option < picked.len() && picked.contains(buffer) {
                 buffer.clear();
             }
             buffer.push(value);
@@ -573,7 +517,6 @@ impl Requests {
         }
     }
 
-    /// Delete the last character of the focused form field.
     pub fn backspace_form(&mut self, form_id: &str) {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return;
@@ -619,9 +562,6 @@ impl Requests {
         }
     }
 
-    /// The space key on the focused field: toggle a boolean, pick or cycle
-    /// the option of a single choice, add or remove the highlighted option of
-    /// a multiselect, and type a space into free text.
     pub fn toggle_form(&mut self, form_id: &str) {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return;
@@ -645,7 +585,6 @@ impl Requests {
                 }
                 None => chosen.push(option.value.clone()),
             }
-            // Options keep their declared order; values outside them follow.
             let ordered = options
                 .iter()
                 .filter(|option| chosen.contains(&option.value))
@@ -688,10 +627,6 @@ impl Requests {
         }
     }
 
-    /// Pick the `number`th choice (counted from one) of the focused field: a
-    /// boolean's yes or no, a single choice's option, or a multiselect option
-    /// to toggle. False when the field offers no such choice, so the caller
-    /// can treat the key as typed text instead.
     pub fn choose_form(&mut self, form_id: &str, number: usize) -> bool {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return false;
@@ -722,8 +657,6 @@ impl Requests {
         true
     }
 
-    /// Whether the focused field holds a typed answer that names none of its
-    /// options, so a digit is part of that answer rather than a pick.
     pub fn form_typing(&self, form_id: &str) -> bool {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return false;
@@ -736,7 +669,6 @@ impl Requests {
             .is_some_and(|field| typing_custom(input, field))
     }
 
-    /// How many numbered choices the focused field offers.
     pub fn form_choices(&self, form_id: &str) -> usize {
         let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
             return 0;
@@ -747,8 +679,6 @@ impl Requests {
             .map_or(0, |field| field_choices(field).len())
     }
 
-    /// Whether the form is one question answered by one pick, so choosing
-    /// an option can submit it at once.
     pub fn form_single_choice(&self, form_id: &str) -> bool {
         self.forms
             .iter()
@@ -760,8 +690,6 @@ impl Requests {
             })
     }
 
-    /// Validate and convert the typed answer. An empty required field is an
-    /// error, never an empty submission.
     pub fn form_answer(&self, form_id: &str) -> Result<FormAnswer, String> {
         let form = self
             .forms
@@ -775,8 +703,6 @@ impl Requests {
         let mut answer = FormAnswer::new();
         for (index, field) in visible_fields(form).into_iter().enumerate() {
             let value = input.values.get(field.key()).cloned().unwrap_or_default();
-            // Enter on a choice the operator has not picked takes the option
-            // the arrow points at, as the focused field draws it.
             let value = match field {
                 FormField::String { options, .. } if index == input.focus && value.is_empty() => {
                     options
@@ -802,7 +728,9 @@ impl Requests {
                         let parsed = value
                             .trim()
                             .parse::<f64>()
-                            .map_err(|_| format!("{} must be a number", field_label(field)))?;
+                            .ok()
+                            .filter(|n| n.is_finite())
+                            .ok_or_else(|| format!("{} must be a number", field_label(field)))?;
                         answer.insert(field.key().to_string(), FormValue::Number(parsed));
                     }
                 }
@@ -842,7 +770,6 @@ impl Requests {
         Ok(answer)
     }
 
-    /// Replace one session's forms without disturbing other owners.
     pub fn replace_forms(&mut self, session_id: &str, forms: Vec<FormInfo>) {
         let generation = self.generation;
         let keep: Vec<&str> = forms.iter().map(|form| form.id.as_str()).collect();
@@ -897,12 +824,10 @@ fn typing_custom(input: &FormInput, field: &FormField) -> bool {
             || (!value.is_empty() && !options.iter().any(|option| option.value == value)))
 }
 
-/// Whether a choice field also takes a typed answer, offered as a last row.
 pub fn typable(field: &FormField) -> bool {
     matches!(field, FormField::String { options, custom, .. } if !options.is_empty() && *custom != Some(false))
 }
 
-/// The visible fields of a form, in display order.
 pub fn visible_fields(form: &FormInfo) -> Vec<&FormField> {
     form.fields
         .iter()
@@ -910,7 +835,6 @@ pub fn visible_fields(form: &FormInfo) -> Vec<&FormField> {
         .collect()
 }
 
-/// The options a field offers: a single choice or a multiselect.
 pub fn field_options(field: &FormField) -> &[FormOption] {
     match field {
         FormField::String { options, .. } | FormField::Multiselect { options, .. } => options,
@@ -918,8 +842,6 @@ pub fn field_options(field: &FormField) -> &[FormOption] {
     }
 }
 
-/// The numbered choices a field offers as `(value, label)`: a boolean's yes
-/// and no, or a choice field's options. Free text offers none.
 pub fn field_choices(field: &FormField) -> Vec<(String, String)> {
     match field {
         FormField::Boolean { .. } => vec![
@@ -933,7 +855,6 @@ pub fn field_choices(field: &FormField) -> Vec<(String, String)> {
     }
 }
 
-/// Whether a form field is hidden from the operator.
 pub fn field_hidden(field: &FormField) -> bool {
     match field {
         FormField::String { hidden, .. }
@@ -945,7 +866,6 @@ pub fn field_hidden(field: &FormField) -> bool {
     }
 }
 
-/// The label a form field is shown with.
 pub fn field_label(field: &FormField) -> String {
     let key = field.key().to_string();
     match field {
@@ -999,7 +919,6 @@ fn required_message(field: &FormField) -> String {
     format!("{} is required", field_label(field))
 }
 
-/// A value read once from the server and refreshed on request.
 #[derive(Debug, Clone)]
 pub struct Loaded<T> {
     pub items: Vec<T>,
@@ -1020,13 +939,11 @@ impl<T> Default for Loaded<T> {
 }
 
 impl<T> Loaded<T> {
-    /// Mark a read as in flight, clearing a previous error.
     pub fn begin(&mut self) {
         self.loading = true;
         self.error = None;
     }
 
-    /// Apply a successful read.
     pub fn succeed(&mut self, items: Vec<T>) {
         self.items = items;
         self.loaded = true;
@@ -1034,14 +951,12 @@ impl<T> Loaded<T> {
         self.error = None;
     }
 
-    /// Record a failed read without dropping the last known items.
     pub fn fail(&mut self, error: String) {
         self.loading = false;
         self.error = Some(error);
     }
 }
 
-/// One catalogue a read can target, so a failure reaches the right overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogPart {
     Sessions,
@@ -1054,7 +969,6 @@ pub enum CatalogPart {
 }
 
 impl CatalogPart {
-    /// The overlay this catalogue feeds.
     pub fn overlay(self) -> crate::overlay::Overlay {
         match self {
             Self::Sessions => crate::overlay::Overlay::Sessions,
@@ -1067,7 +981,6 @@ impl CatalogPart {
     }
 }
 
-/// The server-owned catalogues the composer overlays read.
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     pub models: Loaded<ModelInfo>,
@@ -1079,126 +992,79 @@ pub struct Catalog {
     pub files: FileMatches,
 }
 
-/// The newest `fs.find` answer for the `@` popup.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileMatches {
-    /// The newest query sent to `fs.find`. Searches run concurrently, so an
-    /// answer to any other query arrived late and is dropped.
     pub requested: Option<String>,
     pub query: String,
-    /// The directory the entry paths are relative to.
     pub directory: Option<String>,
     pub entries: Vec<FileEntry>,
 }
 
-/// The whole client state.
 #[derive(Debug, Clone, Default)]
 pub struct AppState {
     pub connection: Connection,
     pub location: LocationState,
     pub sessions: Sessions,
     pub active_session: Option<String>,
-    /// The home row Enter opens; shown only while the draft is empty.
-    /// `/home` asked for the home; a fresh launch shows the plain new session.
     pub home_on: bool,
     pub home_sel: Option<crate::home::Selected>,
-    /// The session `/home` left behind, so `Esc` returns to it.
     pub home_return: Option<String>,
-    /// Composer revision when `home_return` was captured; any subsequent
-    /// composer mutation invalidates `home_return`.
     pub home_return_rev: Option<u64>,
-    /// The model-written words on what each session's agent is doing now.
     pub activity: std::collections::HashMap<String, String>,
-    /// The shared checklist per root session.
     pub todos: std::collections::HashMap<String, Vec<crate::todo::TodoItem>>,
     pub transcript: Transcript,
     pub composer: Composer,
     pub catalog: Catalog,
-    /// `[skills]` as the server runs it, once `/settings` has read it.
     pub skill_settings: Option<plasma_protocol::SkillSettings>,
     pub overlays: Overlays,
     pub requests: Requests,
     pub tasks: TaskState,
-    /// The first prompt of a session create that is still in flight. A submit
-    /// while it is set is ignored, so one Enter creates one session.
     pub creating: Option<String>,
     pub creating_intent: Option<plasma_protocol::InputIntent>,
     pub creating_since: Option<f64>,
-    /// Client feedback above the status line. Informational notices expire.
     pub notice: Option<Notice>,
     pub notice_until: Option<f64>,
-    /// The active session's pending retry, shown above the prompt and keyed
-    /// by its assistant message when known.
     pub retry_notice: Option<(Option<String>, Notice, RetryClock)>,
     pub retry_feedback: Option<(String, Notice, f64)>,
-    /// Per-session retry status while a session's provider call is backing off.
     pub retry_statuses: HashMap<String, RetryStatus>,
-    /// Newest meaningful progress timestamp (epoch ms) observed per running session.
+    pub retry_notices: HashMap<String, (Option<String>, Notice, RetryClock)>,
     pub last_progress: HashMap<String, f64>,
-    /// The newest message-page request per session. A response tagged with an
-    /// older generation is stale and dropped.
     pub message_fetches: BTreeMap<String, u64>,
     pub message_positions: BTreeMap<String, u64>,
     pub older_fetches: BTreeMap<String, String>,
     pub history_holds: BTreeSet<String>,
     pub history_prepended: bool,
-    /// The newest `session.active` request. A response tagged with an older
-    /// generation is stale and dropped.
     pub active_fetch: u64,
-    /// Per session, the newest `session.active` generation issued when a live
-    /// execution event last set its running state. A snapshot requested no later
-    /// than that event is older than it and leaves the session alone.
     pub status_events: BTreeMap<String, u64>,
-    /// Inbox items waiting for consumption (user) or delivery (synthetic).
     pub queued: BTreeMap<String, QueuedItem>,
     pub input_receipts: BTreeMap<String, plasma_protocol::InputReceipt>,
-    /// FIFO order of terminal receipts in `input_receipts` for bounded eviction.
     pub terminal_receipts: VecDeque<String>,
-    /// The fullscreen transcript position for the active session.
     pub scroll: TranscriptScroll,
-    /// The session whose retained range is held because the operator is
-    /// scrolled away from its newest row: trimming the top would move the
-    /// rows in view.
     pub scroll_hold: Option<String>,
-    /// The settings stored in `state.toml`.
     pub settings: crate::settings::Settings,
-    /// The screen the runtime draws on.
     pub screen: crate::config::ScreenMode,
-    /// The live chord label per keybind id, set by the runtime from its
-    /// keymap. An id missing here shows the manifest default; an empty label
-    /// means the id is unbound.
     pub keybinds: BTreeMap<String, String>,
     pub model_selection: Option<plasma_protocol::ModelSelection>,
-    /// The rejected prompt to resend once a model is picked.
     pub model_retry: Option<String>,
-    /// An OAuth attempt waiting for the code the provider showed;
-    /// `/connect <integration> <code>` finishes it until it expires.
     pub oauth: Option<OAuthCode>,
-    /// The `/mcp` forms, the delete question and the import picks.
     pub manage: crate::manage::Manage,
-    /// A stop of subagents that waits for the next key: `y` confirms.
     pub stop_ask: Option<StopAsk>,
-    /// Latest host CPU/RAM/disk reading keyed by workspace directory and sample timestamp.
     pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
 }
 
-/// The subagents a stop was asked for, by task id, and what the question named.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StopAsk {
     pub tasks: Vec<String>,
     pub label: String,
 }
 
-/// An OAuth attempt that completes with a pasted code.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OAuthCode {
     pub integration: String,
     pub attempt: String,
-    /// Epoch milliseconds after which the server no longer accepts the code.
     pub expires: f64,
 }
 
-/// Per-session retry details reported by `session.status` (`type = "retry"`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RetryStatus {
     pub attempt: Option<u32>,
@@ -1207,7 +1073,6 @@ pub struct RetryStatus {
     pub message_id: Option<String>,
 }
 
-/// When a retry's backoff ends, and the rest of its notice after the clock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RetryClock {
     pub deadline: Option<f64>,
@@ -1225,7 +1090,6 @@ impl RetryClock {
     }
 }
 
-/// A one-line notice and whether it reports a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub text: String,
@@ -1248,7 +1112,6 @@ impl Notice {
     }
 }
 
-/// One enqueued user or synthetic inbox item awaiting delivery.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedItem {
     pub created: f64,
@@ -1323,8 +1186,32 @@ impl AppState {
                 .cloned()
         {
             self.retry_statuses.remove(&evict);
+            self.retry_notices.remove(&evict);
         }
         self.retry_statuses.insert(session_id.to_string(), status);
+    }
+
+    pub(crate) fn set_retry_notice(
+        &mut self,
+        session_id: &str,
+        entry: (Option<String>, Notice, RetryClock),
+    ) {
+        if self.active_session() == Some(session_id) {
+            self.retry_notice = Some(entry.clone());
+        }
+        self.retry_notices.insert(session_id.to_string(), entry);
+    }
+
+    pub(crate) fn restore_retry_notice(&mut self, session_id: &str) {
+        let now = self.connection.now();
+        self.retry_notice =
+            self.retry_notices
+                .get(session_id)
+                .cloned()
+                .map(|(mid, mut notice, clock)| {
+                    notice.text = clock.text(now);
+                    (mid, notice, clock)
+                });
     }
 
     pub(crate) fn clear_retry_status(&mut self, session_id: &str, message_id: Option<&str>) {
@@ -1335,7 +1222,16 @@ impl AppState {
         });
         if should_clear {
             self.retry_statuses.remove(session_id);
+            self.retry_notices.remove(session_id);
             self.sessions.set_retrying(session_id, false);
+        } else if self
+            .retry_notices
+            .get(session_id)
+            .is_some_and(|(retry_id, _, _)| {
+                message_id.is_none() || retry_id.is_none() || retry_id.as_deref() == message_id
+            })
+        {
+            self.retry_notices.remove(session_id);
         }
     }
 
@@ -1383,12 +1279,10 @@ impl AppState {
             self.retry_feedback = None;
         }
         self.retry_statuses.remove(session);
+        self.retry_notices.remove(session);
         self.sessions.set_retrying(session, false);
     }
 
-    /// The sessions whose requests the active view answers: the active session
-    /// first, then every descendant known from a session read or a task.
-    /// Empty without an active session.
     pub fn request_scope(&self) -> Vec<String> {
         let Some(active) = self.active_session.as_deref() else {
             return Vec::new();
@@ -1438,9 +1332,6 @@ impl AppState {
         order.into_iter().map(str::to_owned).collect()
     }
 
-    /// The sessions that keep a transcript: the request scope, whose children
-    /// show their newest activity from theirs, then the active session's
-    /// ancestors.
     pub fn transcript_scope(&self) -> Vec<String> {
         let mut scope = self.request_scope();
         let mut current = self.active_session();
@@ -1456,7 +1347,6 @@ impl AppState {
         scope
     }
 
-    /// Blocks for the active session with the current reasoning preference.
     pub fn blocks(&self) -> Vec<std::sync::Arc<Block>> {
         let Some(session_id) = self.active_session() else {
             return Vec::new();
@@ -1478,8 +1368,6 @@ impl AppState {
         }
     }
 
-    /// Local feedback before the server reports an executing turn. It does not
-    /// make the session interruptible or change how prompts are delivered.
     pub fn starting_turn(&self) -> Option<f64> {
         if !self.connection.is_connected() {
             return None;
@@ -1582,13 +1470,11 @@ impl AppState {
                 .any(|item| item.session_id == session_id && !item.synthetic)
     }
 
-    /// Whether the active session is ready for an initial history emission.
     pub fn can_emit(&self) -> bool {
         self.active_session()
             .is_some_and(|session_id| !self.awaiting_input(session_id))
     }
 
-    /// The startup/session-switch page for the active session.
     pub fn emission(&self) -> Option<Emission> {
         let session_id = self.active_session()?;
         if self.awaiting_input(session_id) {
@@ -1598,8 +1484,6 @@ impl AppState {
         Some(self.transcript.emit_recent(session_id, visible))
     }
 
-    /// Milliseconds from `started` to the client clock. The value stops moving
-    /// while disconnected because ticks are ignored.
     pub fn elapsed_ms(&self, started: f64) -> f64 {
         self.connection.now() - started
     }

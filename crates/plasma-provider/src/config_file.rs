@@ -1,6 +1,3 @@
-//! Format-preserving, atomic editing of `[providers.<name>]` tables in user
-//! `config.toml`.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -17,8 +14,6 @@ struct ProvidersDoc {
     providers: Patches,
 }
 
-/// Reads the `[providers]` tables from `file`. Returns an empty map when the
-/// file does not exist.
 pub fn read_patches(file: &Path) -> Result<Patches, Error> {
     let text = read_or_empty(file)?;
     parse_patches(&text, file)
@@ -43,8 +38,6 @@ fn read_or_empty(file: &Path) -> Result<String, Error> {
     }
 }
 
-/// Replaces `file` atomically via a unique temp file in the same directory,
-/// preserving existing file permissions.
 fn save_atomic(file: &Path, text: &str) -> Result<(), Error> {
     let err = |path: &Path, e: std::io::Error| Error::Config {
         path: path.to_owned(),
@@ -70,8 +63,6 @@ fn save_atomic(file: &Path, text: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Inserts or replaces `[providers.<name>]` in `file` while preserving every
-/// other line, comment, and formatting byte-for-byte.
 pub fn write_provider(file: &Path, name: &str, patch: &Patch) -> Result<(), Error> {
     let text = read_or_empty(file)?;
     let existing = parse_patches(&text, file)?;
@@ -131,7 +122,6 @@ fn splice_patch(
         return Ok(append_block(text, block));
     }
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    // Remove extra scattered ranges in reverse order, then replace the first.
     for &(a, b) in ranges[1..].iter().rev() {
         lines.drain(a..b);
     }
@@ -146,8 +136,6 @@ fn splice_patch(
     Ok(out)
 }
 
-/// Parses a TOML table header line (`[a.b]` or `[[a.b]]`) into its key path,
-/// ignoring trailing `#` comments.
 fn header_path(line: &str) -> Option<Vec<String>> {
     let trimmed = line.trim();
     if !trimmed.starts_with('[') {
@@ -292,7 +280,6 @@ fn section_ranges(text: &str, name: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
-/// Renders one `[providers.<name>]` table and any nested headers/models tables.
 pub(crate) fn render_patch(name: &str, patch: &Patch) -> String {
     let key = toml_key(name);
     let mut o = format!("[providers.{key}]\n");

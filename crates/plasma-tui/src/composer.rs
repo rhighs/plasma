@@ -1,11 +1,4 @@
-//! The prompt editor's rendering, cursor and slash/`@` completion popups.
-//!
-//! Editing lives in the core; this module only turns the editor state into
-//! cells and derives the completion list from the catalogues the server sent.
-//! A popup never submits: accepting it inserts text and leaves the cursor after
-//! the inserted token.
-
-use crate::layout::{clip_line, wrap_spans};
+use crate::layout::clip_line;
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::{AppState, Mode, ModeState, commands, fuzzy};
 use ratatui::style::Modifier;
@@ -13,13 +6,10 @@ use ratatui::text::{Line, Span};
 use std::collections::BTreeSet;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// The most rows a completion popup occupies.
 pub const POPUP_ROWS: usize = 6;
 
-/// The most argument candidates a popup lists.
 pub const ARG_CAP: usize = 50;
 
-/// Which trigger opened the popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupKind {
     Slash,
@@ -37,28 +27,19 @@ impl PopupKind {
     }
 }
 
-/// One completable item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PopupItem {
-    /// Text inserted after the trigger.
     pub value: String,
     pub label: String,
     pub detail: Option<String>,
-    /// False for a slash command the server did not advertise.
-    pub known: bool,
-    /// The state of the mode this command switches, as the footer shows it.
     pub mode: Option<ModeState>,
-    /// The absolute path of a file match; accepting it attaches the file.
     pub file: Option<String>,
 }
 
-/// An open completion popup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Popup {
     pub kind: PopupKind,
-    /// Char index of the trigger.
     pub start: usize,
-    /// Char index of the cursor when the popup was derived.
     pub end: usize,
     pub query: String,
     pub items: Vec<PopupItem>,
@@ -66,12 +47,10 @@ pub struct Popup {
 }
 
 impl Popup {
-    /// The item accept would insert.
     pub fn selected_item(&self) -> Option<&PopupItem> {
         self.items.get(self.selected)
     }
 
-    /// Move the selection, wrapping at both ends.
     pub fn move_selection(&mut self, delta: isize) {
         if self.items.is_empty() {
             return;
@@ -81,11 +60,6 @@ impl Popup {
     }
 }
 
-/// Derive the popup for the current editor position.
-///
-/// A slash or `@` trigger opens at a token boundary and closes once whitespace
-/// separates it from the cursor. Only matching commands are listed, so an
-/// unmatched slash token stays text.
 pub fn popup(state: &AppState, selected: usize) -> Option<Popup> {
     let (kind, start, cursor, query) = trigger(state)?;
     let items = match kind {
@@ -106,17 +80,16 @@ pub fn popup(state: &AppState, selected: usize) -> Option<Popup> {
     })
 }
 
-/// The `@` query being typed, which the file lookup answers. `None` outside
-/// a mention or before its first character.
 pub fn mention_query(state: &AppState) -> Option<String> {
     let (kind, _, _, query) = trigger(state)?;
     (kind == PopupKind::Mention && !query.is_empty()).then_some(query)
 }
 
-/// The trigger the cursor is in: its kind, char index, the cursor and the
-/// text typed after it.
 fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     let editor = state.composer.editor();
+    if editor.mode() == Mode::Shell {
+        return None;
+    }
     let text = editor.text();
     if text.is_empty() {
         return None;
@@ -159,8 +132,6 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     }
     let chars: Vec<char> = text.chars().collect();
     let cursor = editor.cursor().min(chars.len());
-    // The trigger is the first character of the token under the cursor, so a
-    // `/` inside an `@src/main.rs` path stays part of the mention.
     let start = chars[..cursor]
         .iter()
         .rposition(|value| value.is_whitespace())
@@ -185,8 +156,6 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     ))
 }
 
-/// The argument being typed after a leading `/<command> `: where it starts and
-/// its text. `None` unless the command has candidates.
 fn arg_trigger(chars: &[char], cursor: usize) -> Option<(usize, String)> {
     if chars.first() != Some(&'/') {
         return None;
@@ -202,8 +171,6 @@ fn arg_trigger(chars: &[char], cursor: usize) -> Option<(usize, String)> {
     (!query.contains('\n') && !query.starts_with(['/', '@'])).then_some((start, query))
 }
 
-/// A slash candidate before it becomes a popup row: names are scored first,
-/// so labels, usage and mode strings are built only for the matches.
 enum Slash<'a> {
     Server(&'a plasma_protocol::CommandInfo),
     Builtin(&'static plasma_tui_core::CommandSpec),
@@ -226,7 +193,7 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
         .iter()
         .filter(|command| commands::find(&command.name).is_none())
         .map(Slash::Server);
-    let builtin = commands::completed(query).map(Slash::Builtin);
+    let builtin = commands::discoverable().map(Slash::Builtin);
     let matched = fuzzy::filter(server.chain(builtin).collect(), query, Slash::name);
     let modes = if matched.iter().any(|c| matches!(c, Slash::Builtin(..))) {
         state.modes()
@@ -250,7 +217,6 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
                     (Some(args), None) => Some(args.clone()),
                     (None, d) => d.clone(),
                 },
-                known: true,
                 file: None,
                 mode: None,
             },
@@ -262,7 +228,6 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
                 } else {
                     format!("{} · {}", spec.args, spec.description)
                 }),
-                known: true,
                 file: None,
                 mode: mode_of(spec.name),
             },
@@ -287,7 +252,6 @@ fn arg_items(state: &AppState, query: &str) -> Vec<PopupItem> {
             label: value.clone(),
             value,
             detail,
-            known: true,
             file: None,
             mode: None,
         })
@@ -307,13 +271,11 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
             value: agent.id.clone(),
             label: format!("@{}", agent.id),
             detail: Some(agent.name.clone()),
-            known: true,
             file: None,
             mode: None,
         });
     }
     let mut items = fuzzy::filter(named, query, |item| item.value.as_str());
-    // Files answer the exact query typed; an older answer waits for the next.
     let files = &state.catalog.files;
     if files.query == query
         && let Some(directory) = &files.directory
@@ -328,7 +290,6 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
                     value: entry.path.clone(),
                     label: format!("@{}", entry.path),
                     detail: Some(if directory_entry { "directory" } else { "file" }.to_string()),
-                    known: true,
                     file: Some(
                         std::path::Path::new(directory)
                             .join(&entry.path)
@@ -344,14 +305,10 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
     items
 }
 
-/// Insert the selected item. Returns false when the popup has no usable item.
 pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     let Some(item) = popup.selected_item() else {
         return false;
     };
-    if !item.known {
-        return false;
-    }
     let editor = state.composer.editor_mut();
     let chars: Vec<char> = editor.text().chars().collect();
     let start = popup.start.min(chars.len());
@@ -394,15 +351,13 @@ pub(crate) fn complete_for_submit(state: &mut AppState, popup: &Popup) {
     }
 }
 
-/// The wrapped rows of every logical line of the draft, with the cursor and
-/// any selection drawn in place and the marker not yet added.
-fn groups(
+fn wrapped_rows(
     state: &AppState,
     available: u16,
     theme: Theme,
     focused: bool,
     caret: bool,
-) -> (Vec<char>, Vec<(usize, Vec<Line<'static>>)>) {
+) -> (Vec<Line<'static>>, Option<usize>) {
     let editor = state.composer.editor();
     let chars: Vec<char> = editor.text().chars().collect();
     let cursor = if focused {
@@ -416,14 +371,15 @@ fn groups(
         .into_iter()
         .map(|(start, end, _)| (start, end))
         .collect();
-    let mut out = Vec::new();
+    let mut rows = Vec::new();
     let mut line_start = 0usize;
+    let mut cursor_row = None;
     while line_start <= chars.len() {
         let line_end = chars[line_start..]
             .iter()
             .position(|value| *value == '\n')
             .map_or(chars.len(), |index| line_start + index);
-        let spans = line_spans(
+        let (spans, cursor_span) = line_spans(
             &chars[line_start..line_end],
             line_start,
             (cursor, caret),
@@ -431,17 +387,21 @@ fn groups(
             (&cmds, &pastes),
             theme,
         );
-        let mut wrapped = wrap_spans(&spans, available);
+        let (mut wrapped, row_in_line) =
+            crate::layout::wrap_spans_cursor(&spans, available, cursor_span);
         if wrapped.is_empty() {
             wrapped.push(Line::default());
         }
-        out.push((line_start, wrapped));
+        if let Some(local) = row_in_line {
+            cursor_row = Some(rows.len() + local);
+        }
+        rows.extend(wrapped);
         if line_end >= chars.len() {
             break;
         }
         line_start = line_end + 1;
     }
-    (chars, out)
+    (rows, cursor_row)
 }
 
 fn known_command(state: &AppState, name: &str) -> bool {
@@ -486,7 +446,6 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
     }
 }
 
-/// The ordinary composer's delivery intent, shortened to fit the border.
 fn delivery_label(state: &AppState, width: u16, _theme: Theme) -> Option<String> {
     let label = if state.composer.mode() == Mode::Shell {
         state.active_session()?;
@@ -603,12 +562,10 @@ pub fn pending_lines(
     lines
 }
 
-/// The prompt rows, with the cursor and any selection drawn in place.
 pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
     prompt_lines_focused(state, width, theme, true, true)
 }
 
-/// The prompt rows; `caret` is the blink phase, which hides only the cursor.
 pub fn prompt_lines_focused(
     state: &AppState,
     width: u16,
@@ -616,6 +573,16 @@ pub fn prompt_lines_focused(
     focused: bool,
     caret: bool,
 ) -> Vec<Line<'static>> {
+    prompt_lines_with_cursor(state, width, theme, focused, caret).0
+}
+
+pub(crate) fn prompt_lines_with_cursor(
+    state: &AppState,
+    width: u16,
+    theme: Theme,
+    focused: bool,
+    caret: bool,
+) -> (Vec<Line<'static>>, Option<usize>) {
     let marker = marker_of(state, theme);
     let marker_width = u16::try_from(crate::layout::measure(&marker)).unwrap_or(2);
     let available = width.saturating_sub(marker_width).max(1);
@@ -642,11 +609,13 @@ pub fn prompt_lines_focused(
         if let Some(text) = placeholder(state, available.saturating_sub(1), theme) {
             spans.push(Span::styled(text, theme.style(TextRole::Faint)));
         }
-        return vec![clip_line(Line::from(spans), width, theme)];
+        return (
+            vec![clip_line(Line::from(spans), width, theme)],
+            focused.then_some(0),
+        );
     }
 
-    let (_, grouped) = groups(state, available, theme, focused, caret);
-    let mut rows: Vec<Line<'static>> = grouped.into_iter().flat_map(|(_, rows)| rows).collect();
+    let (mut rows, cursor_row) = wrapped_rows(state, available, theme, focused, caret);
     for (index, row) in rows.iter_mut().enumerate() {
         let prefix = if index == 0 {
             marker.clone()
@@ -662,11 +631,9 @@ pub fn prompt_lines_focused(
         spans.append(&mut row.spans);
         *row = Line::from(spans);
     }
-    rows
+    (rows, cursor_row)
 }
 
-/// The hint in an empty composer on the home, which names where a prompt
-/// starts its session.
 fn placeholder(state: &AppState, room: u16, theme: Theme) -> Option<String> {
     if !state.home_visible() {
         return None;
@@ -694,9 +661,10 @@ fn line_spans(
     selection: Option<(usize, usize)>,
     (cmds, pastes): Marks<'_>,
     theme: Theme,
-) -> Vec<Span<'static>> {
+) -> (Vec<Span<'static>>, Option<usize>) {
     let text: String = line.iter().collect();
     let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut cursor_span: Option<usize> = None;
     let mut index = 0usize;
     let mut column = 0usize;
     for grapheme in text.graphemes(true) {
@@ -721,6 +689,9 @@ fn line_spans(
         if grapheme == "\t" {
             let stop = 4 - column % 4;
             column += stop;
+            if under_cursor {
+                cursor_span = Some(spans.len());
+            }
             if under_cursor && caret {
                 spans.push(Span::styled(
                     " ".to_string(),
@@ -738,6 +709,9 @@ fn line_spans(
             let clean = crate::sanitise::sanitise(grapheme);
             if !clean.is_empty() {
                 column += crate::layout::measure(&clean);
+                if under_cursor {
+                    cursor_span = Some(spans.len());
+                }
                 if under_cursor && caret {
                     style = style
                         .add_modifier(Modifier::REVERSED)
@@ -750,6 +724,7 @@ fn line_spans(
     }
     let line_end = offset + line.len();
     if cursor == line_end {
+        cursor_span = Some(spans.len());
         spans.push(Span::styled(
             if caret { theme.cursor() } else { " " }.to_string(),
             theme
@@ -757,17 +732,13 @@ fn line_spans(
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    spans
+    (spans, cursor_span)
 }
 
-/// The popup rows. The window follows the selection and never exceeds
-/// [`POPUP_ROWS`].
 pub fn popup_lines(popup: &Popup, width: u16, theme: Theme) -> Vec<Line<'static>> {
     popup_lines_in(popup, width, POPUP_ROWS, theme)
 }
 
-/// The popup rows capped to `max_rows` (at most [`POPUP_ROWS`]), keeping the
-/// highlighted selection in view on short viewports.
 pub fn popup_lines_in(
     popup: &Popup,
     width: u16,
@@ -805,21 +776,13 @@ pub fn popup_lines_in(
                     TextRole::Faint
                 }),
             )];
-            if !item.known {
-                spans.push(Span::styled(
-                    format!("{} ", theme.cross()),
-                    theme.style(TextRole::Failed),
-                ));
-            }
-            // Labels and details come from the server (file paths, command
-            // names and descriptions) and may carry bidi or line controls.
             spans.push(Span::styled(
                 crate::sanitise::one_line(&item.label),
                 theme
-                    .style(match (item.known, selected) {
-                        (true, true) => TextRole::FormSelected,
-                        (true, false) => TextRole::Primary,
-                        (false, _) => TextRole::Failed,
+                    .style(if selected {
+                        TextRole::FormSelected
+                    } else {
+                        TextRole::Primary
                     })
                     .add_modifier(if selected {
                         Modifier::BOLD
@@ -845,12 +808,11 @@ pub fn popup_lines_in(
             }
             if let Some(detail) = &item.detail {
                 spans.push(Span::styled(
-                    format!("  {}", crate::sanitise::one_line(detail)),
-                    theme.style(if item.known {
-                        TextRole::Faint
-                    } else {
-                        TextRole::Failed
-                    }),
+                    format!(
+                        "  {}",
+                        theme.chrome_text(&crate::sanitise::one_line(detail))
+                    ),
+                    theme.style(TextRole::Faint),
                 ));
             }
             clip_line(Line::from(spans), width, theme)
@@ -944,5 +906,31 @@ mod completion_tests {
         };
         complete_for_submit(&mut state, &menu);
         assert_eq!(state.composer.draft(), "text /hel");
+    }
+
+    #[test]
+    fn shell_mode_suppresses_completion_popup_and_multiline_tracks_cursor_row() {
+        use super::prompt_lines_with_cursor;
+        use crate::theme::{ColorTier, GlyphTier, Theme};
+        use plasma_tui_core::Mode;
+
+        let mut state = AppState::default();
+        state.composer.editor_mut().set_mode(Mode::Shell);
+        state.composer.set_draft("/help");
+        assert!(popup(&state, 0).is_none());
+        state.composer.set_draft("cat @src");
+        assert!(popup(&state, 0).is_none());
+
+        state.composer.editor_mut().set_mode(Mode::Prompt);
+        state
+            .composer
+            .set_draft("line0\nline1\nline2\nline3\nline4\nline5");
+        let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
+        let (rows, cursor) = prompt_lines_with_cursor(&state, 40, theme, true, true);
+        assert_eq!(rows.len(), 6);
+        assert_eq!(cursor, Some(5));
+        state.composer.editor_mut().set_cursor(0);
+        let (_, cursor) = prompt_lines_with_cursor(&state, 40, theme, true, true);
+        assert_eq!(cursor, Some(0));
     }
 }

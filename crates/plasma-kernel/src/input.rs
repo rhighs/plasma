@@ -66,7 +66,6 @@ impl Kernel {
     }
 }
 
-/// The receipt of a prompt whose turn failed before it was delivered.
 pub(crate) fn failed(sid: &str, rid: &str, turn_id: &str, message: &str) -> NewEvent {
     ev(
         sid,
@@ -87,8 +86,6 @@ pub(crate) fn rejected(sid: &str, rid: &str) -> NewEvent {
     )
 }
 
-/// The input of a skill whose expansion a restart cut off: it was never sent
-/// to the model, and nothing runs it again.
 pub(crate) fn restarted(sid: &str, rid: &str) -> NewEvent {
     ev(
         sid,

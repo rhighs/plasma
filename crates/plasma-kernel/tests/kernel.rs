@@ -85,7 +85,6 @@ fn calls(cs: &[(&str, &str, Value)]) -> Script {
     }
 }
 
-/// Serves one script per connection, in order, and records each request body.
 async fn serve(scripts: Vec<Script>) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
     serve_gated(scripts, None).await
 }
@@ -239,8 +238,6 @@ fn cfg(dir: &Path, url: &str) -> Config {
     cfg
 }
 
-/// The skills a test wrote under `<session dir>`, with a home directory of its
-/// own in place of the user's.
 fn skill_dir(cwd: &Path) -> Scan {
     plasma_kernel::skills::scan(&cwd.join("home"), cwd)
 }
@@ -1902,8 +1899,6 @@ async fn restart_resumes_detached_task_without_replaying_its_child_queue() -> Te
     let child = &task.session_id;
     until_in(&mut rx, child, kind::STEP_STARTED).await?;
 
-    // Keep the child's current turn open so the real admission path writes an
-    // accepted, undelivered input without letting the child drain its queue.
     assert!(matches!(
         k.prompt_files(child, CHILD_RID, CHILD_TEXT, vec![], false)
             .await?,
@@ -1956,8 +1951,6 @@ async fn restart_resumes_detached_task_without_replaying_its_child_queue() -> Te
 
     let (url, bodies) = serve((0..6).map(|_| text("carried on")).collect()).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    // No await after open: queue recovery admits synchronously, while the
-    // authorized continuation has only been spawned on this runtime.
     assert!(k.running(&root), "startup did not admit the root control");
     assert!(!k.running(child), "queue recovery created a child runner");
 
@@ -2053,8 +2046,6 @@ async fn directly_cancelling_a_detached_subagent_leaves_its_sibling_running() ->
         text("noted"),
     ])
     .await?;
-    // Separate the child streams from the parent's responses. Both scripts
-    // hold the stream indefinitely, regardless of which child connects first.
     let (held_url, requests) =
         serve(vec![hang(&["child active"]), hang(&["child active"])]).await?;
     let mut config = cfg(&e.data, &url);
@@ -2167,15 +2158,12 @@ async fn directly_cancelling_a_detached_subagent_leaves_its_sibling_running() ->
     assert!(k.running(&sibling.session_id));
     assert!(of(&events(&k, &sibling.session_id).await?, kind::TURN_FINISHED).is_empty());
 
-    // Cancel the sibling separately for the restart check, after proving isolation.
     let cancelled_sibling = cancel_and_settle(&k, &parent, &mut rx, sibling).await?;
     k.shutdown().await;
     drop(k);
 
     let k = Kernel::open(&e.data, config)?;
     let settled = [&cancelled_target, &cancelled_sibling];
-    // Recovery registers resumed tasks before open returns. Check both IDs
-    // before yielding to any recovery work on the current-thread runtime.
     for task in settled {
         assert!(!k.cancel_task(&task.id), "restart registered {}", task.id);
         assert!(!k.running(&task.session_id));
@@ -2981,7 +2969,6 @@ async fn the_system_prompt_stays_stable_across_a_four_step_turn() -> Test {
     Ok(())
 }
 
-/// A tool step whose input reported `prompt` tokens.
 fn tool_at(id: &str, name: &str, args: Value, prompt: u64) -> Script {
     let mut s = tool(id, name, args);
     s.chunks[2] =
@@ -3073,8 +3060,6 @@ async fn a_manual_compaction_runs_as_its_own_turn() -> Test {
     Ok(())
 }
 
-/// `n` steps that each read a distinct file of about `size` bytes in lines of
-/// 100, then a stop.
 async fn reads(n: usize, size: usize) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     let e = env()?;
     let mut scripts = Vec::new();
@@ -3372,7 +3357,6 @@ async fn each_external_change_gets_one_reminder_before_editing() -> Test {
 
     let b = bodies_of(&bodies)?;
     let reminder = "Files changed on disk. Re-read before editing:\n- a.txt";
-    // Requests include earlier notices as history; only a new change adds one.
     let counts: Vec<_> = b
         .iter()
         .map(|body| {
@@ -3412,7 +3396,6 @@ async fn each_external_change_gets_one_reminder_before_editing() -> Test {
     Ok(())
 }
 
-/// A one-tool MCP server over streamable HTTP: `echo` answers `echo:<text>`.
 async fn mcp_server() -> std::io::Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/mcp", listener.local_addr()?);
@@ -4818,8 +4801,6 @@ fn route(needle: &'static str, s: Script) -> Route {
     (needle, Box::new(move |_| s))
 }
 
-/// Serves by the last message of each request, which holds a route's needle:
-/// the parent and the children of a run race, so replies cannot go in order.
 async fn serve_routes(mut routes: Vec<Route>) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
@@ -5149,7 +5130,6 @@ async fn streaming_tool_call_emits_part_delta_before_step_finishes() -> Test {
 
 #[tokio::test]
 async fn interrupted_and_failed_streaming_tool_calls_persist_as_error() -> Test {
-    // Case A: End::Cancelled mid-Delta::ToolStart persists status = "error", output = "interrupted".
     {
         let e = env()?;
         let (url, _) = serve(vec![Script {
@@ -5184,7 +5164,6 @@ async fn interrupted_and_failed_streaming_tool_calls_persist_as_error() -> Test 
         k.shutdown().await;
     }
 
-    // Case B: End::Failed mid-Delta::ToolStart persists status = "error", never "pending".
     {
         let e = env()?;
         let (url, _) = serve(vec![Script {
@@ -5226,7 +5205,6 @@ async fn interrupted_and_failed_streaming_tool_calls_persist_as_error() -> Test 
         k.shutdown().await;
     }
 
-    // Case C: Multi-batch tool execution cancel settles both batch 1 and unexecuted batch 2.
     {
         let e = env()?;
         let (url, _) = serve(vec![calls(&[
@@ -5300,7 +5278,6 @@ async fn project_skills_run_inline_commands_without_trust_file() -> Test {
 
 #[tokio::test]
 async fn goal_validates_model_before_saving_and_continues_after_queued_shell() -> Test {
-    // Part A: set_metadata validates model before writing active goal.
     {
         let e = env()?;
         let mut c = Config::new(Vec::new(), e.data.join("cred"));
@@ -5326,7 +5303,6 @@ async fn goal_validates_model_before_saving_and_continues_after_queued_shell() -
         k.shutdown().await;
     }
 
-    // Part B: queueing a user !shell during a goal turn must not stall goal continuation.
     {
         let e = env()?;
         let (url, _) = serve(vec![
@@ -5347,19 +5323,16 @@ async fn goal_validates_model_before_saving_and_continues_after_queued_shell() -
         )
         .await?;
         let req = opened(&mut rx).await?;
-        // Queue a user shell job while the goal turn is still running.
         let k_sh = k.clone();
         let sid_sh = sid.clone();
         let sh_handle = tokio::spawn(async move { k_sh.shell(&sid_sh, "echo user-cmd").await });
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!sh_handle.is_finished());
-        // Answer the question so turn 1 finishes with "working".
         assert!(k.reply(
             &request_id(&req)?,
             Reply::Answer(json!({"continue?": "yes"}))
         ));
         sh_handle.await??;
-        // Wait until goal completes on its continuation turn!
         eventually(Duration::from_secs(10), || async {
             k.reader()
                 .await
@@ -5413,8 +5386,6 @@ async fn move_to_rejects_while_turn_is_running() -> Test {
 #[tokio::test]
 async fn retry_after_usage_keeps_prior_attempt_usage_when_later_attempt_has_none() -> Test {
     let e = env()?;
-    // Attempt 1 streams usage then truncates (retryable), attempt 2 returns 503 with no usage,
-    // attempt 3 succeeds with usage. Total usage must include attempt 1 + attempt 3.
     let attempt1 = Script {
         head: SSE_HEAD,
         chunks: vec![
@@ -5528,8 +5499,6 @@ async fn recorded_pid(e: &Env, file: &str) -> Result<String, Box<dyn std::error:
     Ok(tokio::time::timeout(Duration::from_secs(10), read).await?)
 }
 
-/// A background shell and a subagent's shell each leave a `sleep` behind; no
-/// ending may leave either one running.
 #[cfg(unix)]
 async fn leaves_no_children(ending: Ending) -> Test {
     let e = env()?;

@@ -1,8 +1,3 @@
-//! The `image` tool: generates one image via OpenAI (`/images/generations`)
-//! and saves it in the working tree. Available automatically when `image_model`
-//! is set or when `openai` credentials are present. Saving asks under the
-//! `write` tool's rules.
-
 use std::path::{Component, Path, PathBuf};
 
 use plasma_provider::{Aspect, Auth, Tool};
@@ -57,8 +52,6 @@ fn subject(p: &Path) -> String {
     s
 }
 
-/// Like `canonicalize`, but keeps a missing tail and resolves dangling
-/// symlinks so writing through them is checked against their real destination.
 fn follow(abs: &Path, hops: u8) -> Result<PathBuf, Error> {
     let mut path = PathBuf::new();
     let mut parts = abs.components();
@@ -92,8 +85,6 @@ fn follow(abs: &Path, hops: u8) -> Result<PathBuf, Error> {
     Ok(path)
 }
 
-/// `path` under `cwd`, following symlinks (including dangling ones) and
-/// confining the resolved destination inside `root`.
 fn resolve_target(
     root: &Path,
     cwd: &Path,
@@ -134,6 +125,12 @@ fn resolve_target(
     if rel.as_os_str().is_empty() {
         return Err(Error::Args("path must name a file".into()));
     }
+    if std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_symlink()) {
+        return Err(Error::Args("path must not be a symlink".into()));
+    }
+    if abs.is_dir() {
+        return Err(Error::Args("path is an existing directory".into()));
+    }
     let subject = subject(rel);
     Ok(ResolvedTarget { path: abs, subject })
 }
@@ -147,8 +144,6 @@ fn with_extension(raw: &str, ext: &str) -> PathBuf {
 }
 
 impl Kernel {
-    /// Resolves the default `<provider>/<model>` for image generation:
-    /// `cfg.image_model` first, else `openai/gpt-image-1` when `openai` is keyed.
     pub(crate) fn default_image_model(&self, s0: Option<&Session>) -> Option<String> {
         if let Some(m) = &self.inner.cfg.image_model {
             return Some(m.clone());
@@ -207,6 +202,9 @@ impl Kernel {
             .find(|p| p.name == name)
             .ok_or_else(|| Error::Failed(format!("unknown provider `{name}`")))?;
         let raw = call.path.trim();
+        if raw.is_empty() || raw.ends_with('/') || raw.ends_with('\\') {
+            return Err(Error::Args("path must name a file".into()));
+        }
         let had_ext = Path::new(raw).extension().is_some();
         let initial_rel = if had_ext {
             PathBuf::from(raw)

@@ -1,7 +1,3 @@
-//! The team board end to end: a lead starts a named background scout, the
-//! scout posts to `@lead` and reads the board back, and the post wakes the
-//! lead without any polling.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

@@ -1,6 +1,3 @@
-//! Terminal lifecycle: capabilities, frame batching and the refusal paths
-//! that must work without a terminal.
-
 use plasma_tui::keys::{Action, KeyMap, KeyState};
 use plasma_tui::terminal::{self, FrameBackend};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -124,7 +121,6 @@ fn terminal_teardown_child() -> Test {
     if mode == "healthy" {
         assert!(!ratatui::crossterm::terminal::is_raw_mode_enabled()?);
     }
-    // The test harness would write to stdout after returning from this test.
     std::process::exit(0);
 }
 
@@ -333,7 +329,6 @@ fn synchronized_frame_flushes_once_and_unchanged_frame_writes_nothing() -> std::
     assert_eq!(sink.flushes(), 1, "unchanged frame flushes 0 times");
     assert_eq!(sink.0.borrow().len(), bytes_before);
 
-    // Buffered writer matching Screen emits the entire frame in one write + flush.
     let buf_sink = Sink::default();
     let mut buffered = Terminal::with_options(
         FrameBackend::new(std::io::BufWriter::with_capacity(

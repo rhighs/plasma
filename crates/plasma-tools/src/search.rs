@@ -38,8 +38,6 @@ struct GlobHit {
 }
 
 impl Ord for GlobHit {
-    /// Ordered so the oldest mtime (or lexicographically largest path on a tie)
-    /// sits at the top of a max-heap and is evicted first.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         other
             .mtime
@@ -93,6 +91,9 @@ async fn glob_within(
     home: Option<PathBuf>,
 ) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
+    if !t.path.exists() {
+        return Err(Error::Failed(format!("{} does not exist", t.subject)));
+    }
     let matcher = matcher(&args.pattern, true)?;
     let cancel = ctx.cancel.clone();
     let (dir, subject) = (t.path, t.subject);
@@ -155,6 +156,9 @@ async fn grep_within(
     home: Option<PathBuf>,
 ) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
+    if !t.path.exists() {
+        return Err(Error::Failed(format!("{} does not exist", t.subject)));
+    }
     let re = RegexBuilder::new(&args.pattern)
         .case_insensitive(args.i)
         .build()
@@ -202,10 +206,11 @@ async fn grep_within(
     let mut clipped = false;
     let mut capped = false;
     let mut stuck = false;
+    let deadline = tokio::time::Instant::now() + wait;
     'files: loop {
         let next = tokio::select! {
             () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
-            next = tokio::time::timeout(wait, rx.recv()) => next,
+            next = tokio::time::timeout_at(deadline, rx.recv()) => next,
         };
         let Ok(next) = next else {
             stuck = true;
@@ -215,7 +220,15 @@ async fn grep_within(
         if ctx.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let Ok(bytes) = tokio::fs::read(path).await else {
+        let read = tokio::select! {
+            () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
+            read = tokio::time::timeout_at(deadline, tokio::fs::read(path)) => read,
+        };
+        let Ok(read) = read else {
+            stuck = true;
+            break;
+        };
+        let Ok(bytes) = read else {
             continue;
         };
         if bytes[..bytes.len().min(8192)].contains(&0) {
@@ -345,10 +358,6 @@ impl Drop for StopOnDrop {
     }
 }
 
-/// Runs `work` on a thread of its own, which a stuck `open()` can hold
-/// forever: after the deadline `stop` is raised so a non-blocked walk exits
-/// right away, while `state` holds what it had found. True when the deadline
-/// passed.
 async fn bounded<S: Send + 'static>(
     cancel: &tokio_util::sync::CancellationToken,
     wait: Duration,

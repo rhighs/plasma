@@ -1,8 +1,3 @@
-//! Multi-agent shared checklist (`todo`) end to end: a lead sets a 3-step plan,
-//! spawns two named scouts in parallel, each marks its assigned step `done`
-//! concurrently without clobbering the other, and the root log retains every
-//! owner and status cleanly.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

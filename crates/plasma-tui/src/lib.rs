@@ -1,6 +1,3 @@
-//! The foreground TUI: transcript rendering, terminal lifecycle and the
-//! runtime that joins the local protocol client to the pure core reducer.
-
 pub mod agents;
 mod cards;
 pub mod composer;
@@ -28,7 +25,6 @@ pub mod todo;
 pub mod transcript;
 pub mod wiring;
 
-/// Run the TUI on the caller's terminal until quit or an error.
 pub async fn run(
     client: plasma_protocol::Client,
     mut events: plasma_protocol::EventClient,

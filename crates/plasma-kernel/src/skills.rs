@@ -1,5 +1,3 @@
-//! Built-in skills and the skills, commands and plugins found on disk.
-
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,26 +13,18 @@ const BUILTIN: [(&str, &str); 2] = [
     ("init", include_str!("builtin/init.md")),
 ];
 
-/// The longest description a listing keeps, in characters.
 const DESC_CAP: usize = 1536;
 
-/// How deep `commands/` subdirectories are read.
 const DEPTH: usize = 4;
 
-/// The largest file a scan reads, and what one scan may list and read in all;
-/// past them it stops with a warning.
 const MAX_FILE: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
-/// A folder listing longer than this is skipped whole: a cut of an unsorted
-/// listing would keep an arbitrary subset.
 const MAX_LISTED: usize = 5_000;
 const MAX_FILES: usize = 4_000;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 pub const TOOL: &str = "skill";
 
-/// `[skills]`: `enabled` offers skills at all; `model` lets the model load
-/// them through the `skill` tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub enabled: bool,
@@ -59,7 +49,6 @@ pub enum Origin {
 }
 
 impl Origin {
-    /// The `Skill.ListEntry` scope.
     pub fn scope(self) -> &'static str {
         match self {
             Self::Builtin => "bundled",
@@ -70,8 +59,6 @@ impl Origin {
     }
 }
 
-/// A file or directory a scan read, as `(modified, length)`; `None` when it
-/// was absent.
 pub type Stamp = Option<(SystemTime, u64)>;
 
 fn stamp(p: &Path) -> Stamp {
@@ -79,24 +66,17 @@ fn stamp(p: &Path) -> Stamp {
     Some((m.modified().unwrap_or(UNIX_EPOCH), m.len()))
 }
 
-/// The stamp of something only its existence matters for, such as `.git`,
-/// whose modified time moves with every git command.
 const PRESENT: (SystemTime, u64) = (UNIX_EPOCH, u64::MAX);
 
 fn presence(p: &Path) -> Stamp {
     p.exists().then_some(PRESENT)
 }
 
-/// One skill a scan found, before names are resolved.
 #[derive(Debug, Clone)]
 pub struct Found {
     pub skill: Skill,
     pub origin: Origin,
-    /// Bare names a plugin's part also answers to, unless a skill or an
-    /// earlier part has the name.
     pub bare: Vec<String>,
-    /// The `Scan::found` position of the skill whose folder holds this one;
-    /// it is dropped with its owner.
     pub owner: Option<usize>,
 }
 
@@ -111,49 +91,36 @@ impl Found {
     }
 }
 
-/// What a loader found, highest precedence first, and the files it read.
 #[derive(Debug, Default)]
 pub struct Scan {
     pub found: Vec<Found>,
     pub warnings: Vec<String>,
-    /// Plugin agents, each with the position of the skill whose folder holds it.
     pub agents: Vec<(Option<usize>, Def)>,
-    /// A source that may hold more skills and agents could not be read, so
-    /// something missing may only be missing for now.
     pub incomplete: bool,
-    /// Everything the scan read or probed; an index built from it is current
-    /// while none of them changed. Empty means never cached.
     pub stamps: Vec<(PathBuf, Stamp)>,
 }
 
-/// Where skills come from for a session directory: [`discover`] outside tests.
 pub type Load = fn(&Path) -> Scan;
 
 #[derive(Debug, Default)]
 pub struct Index {
     pub skills: Vec<Skill>,
-    /// Parallel to `skills`.
     pub origins: Vec<Origin>,
     pub warnings: Vec<String>,
-    /// The agent types plugins ship, named `<plugin>:<agent>`.
     pub agents: Vec<Def>,
-    /// See [`Scan::incomplete`].
     pub incomplete: bool,
     stamps: Vec<(PathBuf, Stamp)>,
 }
 
 impl Index {
-    /// The skill `name` invokes, by its name or an alias, ignoring case.
     pub fn find(&self, name: &str) -> Option<&Skill> {
         skill::find(&self.skills, name)
     }
 
-    /// Skills the model may load on its own.
     pub fn loadable(&self) -> impl Iterator<Item = &Skill> {
         self.skills.iter().filter(|s| s.model)
     }
 
-    /// Whether nothing the scan read has changed since.
     pub fn fresh(&self) -> bool {
         !self.stamps.is_empty()
             && self.stamps.iter().all(|(p, s)| match s {
@@ -170,14 +137,10 @@ fn builtins() -> Vec<Skill> {
         .collect()
 }
 
-/// Built-in skills first, then what `load` found in precedence order. A name
-/// an earlier skill owns skips the later skill; aliases, and the bare names of
-/// plugin parts, go to the first skill that asks for a name no skill is called.
 pub fn build(dir: &Path, load: Load) -> Index {
     index(load(dir))
 }
 
-/// [`build`] from a scan already made.
 pub fn index(scan: Scan) -> Index {
     let mut idx = Index {
         warnings: scan.warnings,
@@ -226,7 +189,6 @@ pub fn index(scan: Scan) -> Index {
     idx
 }
 
-/// The skills a session in `dir` sees, found under the `HOME` directory.
 pub fn discover(dir: &Path) -> Scan {
     match plasma_store::home_dir() {
         Some(home) => scan(&home, dir),
@@ -234,12 +196,6 @@ pub fn discover(dir: &Path) -> Scan {
     }
 }
 
-/// Reads every skill root for a session in `dir`, with `home` as the home
-/// directory. What you own is read first, so the limits a scan shares cannot
-/// be spent by a repository on its own skills before yours: personal skills
-/// (`.plasma` before `.claude`), personal commands, plugins, then project
-/// skills and commands from `dir` up to the repository root. The result is
-/// ranked skills before commands before plugin parts, personal before project.
 pub fn scan(home: &Path, dir: &Path) -> Scan {
     let mut w = Walk::default();
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
@@ -281,16 +237,12 @@ pub fn scan(home: &Path, dir: &Path) -> Scan {
 #[derive(Default)]
 struct Walk {
     found: Vec<Found>,
-    /// Parallel to `found`: its rank (0 personal skills, 1 project skills, 2
-    /// personal and 3 project commands, 4 parts of plugin-shaped skill folders,
-    /// 5 Plasma plugins, 6 Claude Code plugins).
     tiers: Vec<u8>,
     incomplete: bool,
     warnings: Vec<String>,
     agents: Vec<(Option<usize>, Def)>,
     stamps: Vec<(PathBuf, Stamp)>,
     seen: HashSet<PathBuf>,
-    /// Command folders already listed, by real path, so a link loop ends.
     listed: HashSet<PathBuf>,
     entries: usize,
     files: usize,
@@ -305,8 +257,6 @@ impl Walk {
         self.found.len() - 1
     }
 
-    /// The scan with `found` in rank order (stable within a rank) and every
-    /// position that points into it moved along.
     fn ranked(self) -> Scan {
         let mut order: Vec<usize> = (0..self.found.len()).collect();
         order.sort_by_key(|&i| (self.tiers[i], i));
@@ -373,8 +323,6 @@ impl Walk {
         paths
     }
 
-    /// A regular file of at most 1 MiB, read as text. Anything else (a pipe,
-    /// a device, a folder) is skipped without being opened.
     fn read(&mut self, file: &Path) -> Option<String> {
         self.stamps.push((file.to_owned(), stamp(file)));
         if std::fs::symlink_metadata(file).ok()?.is_symlink() {
@@ -405,9 +353,6 @@ impl Walk {
         Some(text)
     }
 
-    /// The directories a session in `dir` reads project skills from, nearest
-    /// first: up to the repository root, else the nearest `.plasma` project
-    /// root, never the home directory.
     fn projects(&mut self, dir: &Path, home: &Path) -> Vec<PathBuf> {
         let homes: Vec<PathBuf> = [Some(home.to_owned()), home.canonicalize().ok()]
             .into_iter()
@@ -435,9 +380,6 @@ impl Walk {
         out
     }
 
-    /// For `Origin::Project` (`confine = Some(project_root)`), rejects symlinks
-    /// and verifies canonical confinement inside `project_root`. Missing paths
-    /// are stamped and return `false` without warning.
     fn confined_dir(&mut self, dir: &Path, confine: Option<&Path>) -> bool {
         let Some(proj) = confine else {
             return true;
@@ -468,8 +410,6 @@ impl Walk {
         }
     }
 
-    /// `<root>/<name>/SKILL.md` for each folder; a folder holding `commands`,
-    /// `agents` or `skills` is also a plugin named for it.
     fn skills(&mut self, root: &Path, origin: Origin, confine: Option<&Path>) {
         if !self.confined_dir(root, confine) {
             return;
@@ -515,8 +455,6 @@ impl Walk {
         }
     }
 
-    /// The skill in folder `d`, when it holds a `SKILL.md` no earlier root
-    /// already read through another path.
     fn skill(&mut self, d: &Path, name: &str, confine: Option<&Path>) -> Option<Skill> {
         let file = d.join("SKILL.md");
         let src = self.read(&file)?;
@@ -542,7 +480,6 @@ impl Walk {
         }
     }
 
-    /// `<dir>/**.md`: a command named for its path, `/` read as `:`.
     fn commands(&mut self, dir: &Path, origin: Origin, confine: Option<&Path>) {
         let tier = if origin == Origin::Global { 2 } else { 3 };
         for (_, s) in self.command_files("", dir, 0, confine) {
@@ -621,8 +558,6 @@ impl Walk {
         out
     }
 
-    /// The skills, commands and root skill of a plugin; `owner` is the skill
-    /// whose folder is the plugin, when it is one.
     fn components(
         &mut self,
         plugin: &Plugin,
@@ -692,7 +627,6 @@ impl Walk {
         }
     }
 
-    /// `<root>/<plugin>/` for each folder.
     fn plasma_plugins(&mut self, root: &Path) {
         for d in self.list(root) {
             let hint = d
@@ -724,8 +658,6 @@ impl Walk {
         self.components(&plugin, None, tier, None);
     }
 
-    /// The plugins Claude Code installed, from its `installed_plugins.json`;
-    /// a project or local install counts only inside its project.
     fn installed(&mut self, file: &Path, settings: &Path, dir: &Path) {
         let Some(text) = self.read(file) else {
             self.incomplete |= file.exists();
@@ -783,7 +715,6 @@ impl Walk {
     }
 }
 
-/// `plugin` with forbidden characters read as `-`; `None` when nothing is left.
 fn plugin_name(raw: &str) -> Option<String> {
     let name: String = raw
         .trim()
@@ -799,8 +730,6 @@ fn plugin_name(raw: &str) -> Option<String> {
     (name.chars().any(|c| c != '-') && skill::valid_name(&name)).then_some(name)
 }
 
-/// The skill named `<plugin>:<name>`, `name: <plugin>:x` kept as is, and the
-/// bare names it also answers to.
 fn namespaced(mut s: Skill, plugin: &str) -> (Skill, Vec<String>) {
     let local = |n: &str| match n.get(..plugin.len() + 1) {
         Some(h) if h.ends_with(':') && h[..plugin.len()].eq_ignore_ascii_case(plugin) => {
@@ -817,7 +746,6 @@ fn namespaced(mut s: Skill, plugin: &str) -> (Skill, Vec<String>) {
     (s, bare)
 }
 
-/// The `` !`cmd` `` lines `name` runs, in order, arguments substituted.
 pub fn commands(
     name: &str,
     args: &str,
@@ -832,8 +760,6 @@ pub fn commands(
     Ok(out)
 }
 
-/// Expands `name` with each command replaced by its output from `outs`, in
-/// the order [`commands`] listed them.
 pub fn fill(
     name: &str,
     args: &str,
@@ -854,12 +780,6 @@ fn collapse(s: &str) -> String {
         .join(" ")
 }
 
-/// The `skill` tool: its description is a short instruction and the listing
-/// of the skills the model may load, one line each, all within `budget`
-/// characters. Names come first, in order; past the budget the rest is
-/// counted (`…and N more`). Descriptions (with `when_to_use`, capped at 1,536
-/// characters) are kept in order while the budget lasts; later skills keep
-/// only their names.
 pub fn spec<'a>(
     skills: impl Iterator<Item = &'a Skill>,
     budget: usize,

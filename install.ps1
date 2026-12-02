@@ -8,8 +8,6 @@ cargo build --release --locked -p plasma-cli --bin plasma
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $dst = if ($env:PLASMA_INSTALL_DIR) { $env:PLASMA_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'plasma\bin' }
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-# A running exe cannot be overwritten but can be renamed: move it aside, then
-# put the new one in its place.
 $exe = Join-Path $dst 'plasma.exe'
 $new = Join-Path $dst 'plasma.exe.new'
 $old = Join-Path $dst 'plasma.exe.old'

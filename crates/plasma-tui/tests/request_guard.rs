@@ -1,5 +1,3 @@
-//! Keys typed ahead of a request edit the draft and never answer it.
-
 mod common;
 
 use common as fixture;

@@ -1,5 +1,3 @@
-//! Task completion lines: one row, result behind a click, every tier.
-
 use plasma_protocol::TaskStatus;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{Fold, Renderer};

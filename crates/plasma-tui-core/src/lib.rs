@@ -1,14 +1,3 @@
-//! Client state, messages and the pure reducer behind the Rust TUI.
-//!
-//! [`AppState`] is a plain, cloneable value. [`update`] is the only writer: it
-//! takes one [`Msg`] and returns the [`Effect`] values the I/O edge must run.
-//! There is no clock, randomness, filesystem or network access in this crate,
-//! so a recorded event stream replays to byte-identical state.
-//!
-//! The wire is treated as volatile. Streaming events mutate only sessions the
-//! transcript already follows; a reconnect refetches session, form and
-//! task state instead of replaying a missed event.
-
 pub mod app;
 pub mod commands;
 pub mod composer;

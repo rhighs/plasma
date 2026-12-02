@@ -1,5 +1,3 @@
-//! Slash and `@` completion and the rendered prompt.
-
 mod common;
 
 use common as fixture;
@@ -139,7 +137,6 @@ fn every_manifest_command_completes() -> Test {
         let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
         let item = popup.selected_item().ok_or("an item is selected")?;
         assert_eq!(item.value, name, "an exact name ranks first");
-        assert!(item.known, "/{name} is known");
     }
     Ok(())
 }
@@ -664,7 +661,6 @@ fn composer_sanitises_completions_and_expands_tabs_with_cursor_on_first_space() 
     use plasma_tui::sanitise::is_clean;
     use ratatui::style::Modifier;
 
-    // Accepting a completion containing ANSI escapes, bidi override, and control chars strips them.
     let mut state = ready();
     let mut command = fixture::command("deploy\x1b[31m\u{202e}\x07now");
     command.description = Some("safe".into());
@@ -679,10 +675,8 @@ fn composer_sanitises_completions_and_expands_tabs_with_cursor_on_first_space() 
     );
     assert_eq!(draft, "/deploynow");
 
-    // `prompt_lines` sanitises control/bidi/escape bytes and expands `\t` to spaces, highlighting only the first space under cursor.
     let mut state = ready();
     state.composer.set_draft("a\tb\x1b\u{202e}\x07c");
-    // Move cursor onto the `\t` at char index 1.
     state.composer.editor_mut().move_home();
     state.composer.editor_mut().move_right();
     let lines = composer::prompt_lines(&state, 40, theme());

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Opaque-box 4-tier E2E test runner for Plasma TUI (Python 3.11+ stdlib only)."""
 
 from __future__ import annotations
 
@@ -30,7 +29,6 @@ from e2e.test_tier4_scenarios import TESTS as TIER4_TESTS
 
 ALL_TESTS: list[TestCase] = TIER1_TESTS + TIER2_TESTS + TIER3_TESTS + TIER4_TESTS
 
-
 @dataclass
 class TestResult:
     case: TestCase
@@ -38,7 +36,6 @@ class TestResult:
     duration_s: float
     error: str = ""
     kept_dir: Path | None = None
-
 
 def select_tests(tiers: list[int], pattern: str | None) -> list[TestCase]:
     tier_set = set(tiers) if tiers else {1, 2, 3, 4}
@@ -57,7 +54,6 @@ def select_tests(tiers: list[int], pattern: str | None) -> list[TestCase]:
                 if pat_l in f"tier{c.tier} {c.id} {c.feature} {c.title}".lower()
             ]
     return cases
-
 
 def run_one(
     case: TestCase,
@@ -93,7 +89,6 @@ def run_one(
     dt = time.monotonic() - t0
     kept = test_drive_dir if (not passed and keep_on_fail and test_drive_dir.exists()) else None
     return TestResult(case=case, passed=passed, duration_s=dt, error=err_msg, kept_dir=kept)
-
 
 def main() -> int:
     ap = argparse.ArgumentParser(
@@ -273,7 +268,6 @@ def main() -> int:
 
     print(f"\nTOTAL: {passed_n}/{len(results)} passed, {failed_n} failed in {total_dt:.2f}s")
     return 0 if failed_n == 0 else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

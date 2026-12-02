@@ -1,5 +1,3 @@
-"""Reusable replay.py --scenario plan(req) dispatcher for E2E tests."""
-
 from __future__ import annotations
 
 import json
@@ -7,16 +5,13 @@ import re
 
 SC_RE = re.compile(r"\[SC:([A-Za-z0-9_.-]+)(?:\s+([^\]]*))?\]")
 
-
 def _extract_sc(text: str) -> tuple[str | None, str]:
     m = SC_RE.search(text or "")
     if not m:
         return None, ""
     return m.group(1), (m.group(2) or "").strip()
 
-
-def plan(req):  # noqa: C901
-    """replay.py entrypoint: ops is injected into module globals by replay.py."""
+def plan(req):
     sc, arg = _extract_sc(req.last_user)
     if sc is None:
         return None

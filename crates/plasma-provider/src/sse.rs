@@ -8,8 +8,6 @@ pub(crate) struct Frame {
     pub data: String,
 }
 
-/// Normalizes `\r\n` and standalone `\r` to `\n`, strips a leading UTF-8 BOM
-/// once at stream start, and splits SSE frames on blank lines.
 #[derive(Debug, Default)]
 pub(crate) struct Decoder {
     buf: Vec<u8>,
@@ -115,7 +113,6 @@ mod tests {
 
     #[test]
     fn strips_leading_utf8_bom_and_normalizes_standalone_cr() -> Result<(), Error> {
-        // Whole BOM + standalone CR line endings.
         let mut d = Decoder::default();
         let frames = d.push(b"\xEF\xBB\xBFevent: msg\rdata: one\rdata: two\r\rdata: three\r\r")?;
         assert_eq!(
@@ -133,7 +130,6 @@ mod tests {
         );
         assert_eq!(d.finish(), None);
 
-        // BOM split across chunks + CRLF split across chunks (must not split frame).
         let mut d = Decoder::default();
         assert!(d.push(b"\xEF")?.is_empty());
         assert!(d.push(b"\xBB\xBFdata: part1\r")?.is_empty());

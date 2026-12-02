@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use crate::provider::Price;
 
-/// Server-side clearing of old tool results for wires that support it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clear {
     pub keep: u32,
@@ -23,23 +22,16 @@ pub struct ModelRequest {
     pub effort: Option<Effort>,
     pub budget: Option<u32>,
     pub clear: Option<Clear>,
-    /// Stable per-session prompt cache routing key for wires that support it
-    /// (OpenAI Responses and first-party OpenAI Chat Completions).
     pub cache_key: Option<String>,
 }
 
-/// How an OpenAI-compatible chat provider spells its reasoning and output cap.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
-    /// `reasoning_effort: <label>`.
     #[default]
     Default,
-    /// `reasoning: { effort: <label> }`.
     Openrouter,
-    /// First-party Chat Completions: `reasoning_effort` and `max_completion_tokens`.
     Openai,
-    /// DeepSeek: `thinking: { type: "enabled"|"disabled" }` and `reasoning_effort`.
     Deepseek,
 }
 
@@ -60,8 +52,6 @@ pub enum Role {
     Assistant,
 }
 
-/// Tool results travel in `User` messages; wires that need a separate tool
-/// role split them out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
     pub role: Role,
@@ -80,8 +70,6 @@ pub enum Part {
         id: String,
         name: String,
         input: Value,
-        /// What a chat provider attached to the call, sent back as it came:
-        /// Gemini's `extra_content` with the call's `thought_signature`.
         extra: Option<Value>,
     },
     ToolResult {
@@ -98,8 +86,6 @@ pub struct Tool {
     pub schema: Value,
 }
 
-/// A reasoning effort label as one provider names it (`low`, `xhigh`, `none`,
-/// or a value plasma has never seen). `off` is read as `none`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Effort(Cow<'static, str>);
@@ -115,8 +101,6 @@ impl Effort {
         &self.0
     }
 
-    /// Position on the usual ladder, for clamping a label a model does not
-    /// list; unknown labels have none.
     pub fn rank(&self) -> Option<u8> {
         LADDER
             .iter()
@@ -182,9 +166,6 @@ impl TryFrom<String> for Effort {
     }
 }
 
-/// `idx` is the tool call's ordinal within one response, starting at 0, on
-/// every wire. A `Signature` arrives whole and closes the reasoning block
-/// before it; later `Reasoning` starts a new block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Delta {
     Text(String),
@@ -199,8 +180,6 @@ pub enum Delta {
     Finish(Finish),
 }
 
-/// `input` excludes cached tokens on every wire; `reasoning` is a subset of
-/// `output`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input: u64,

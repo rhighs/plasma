@@ -7,9 +7,6 @@ use crate::error::{Error, retryable_status};
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, ModelRequest, Part, Role, Style, Usage};
 
-/// Whether assistant messages in the current turn keep `reasoning_content`:
-/// keeping every step's reasoning append-only preserves the prompt KV cache
-/// across tool-call loops until the next user prompt starts a new turn.
 fn carries_reasoning(style: Style) -> bool {
     style != Style::Openrouter
 }
@@ -211,9 +208,6 @@ fn details(choice: &Value) -> String {
         .collect()
 }
 
-/// An error frame in an open stream. A gateway that already answered 200
-/// reports an upstream rate limit, overload or server error here, so those
-/// stay retryable.
 pub(super) fn stream_error(e: &Value) -> Error {
     let msg = e
         .get("message")

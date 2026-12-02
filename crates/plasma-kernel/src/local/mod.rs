@@ -1,5 +1,3 @@
-//! Local adapter from Plasma operations and events to a foreground kernel.
-
 mod events;
 mod login;
 mod mcp;
@@ -10,7 +8,7 @@ pub mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -37,14 +35,12 @@ const MAX_PAGE: usize = 100_000;
 
 #[derive(Debug, Clone)]
 pub struct Opts {
-    /// The location used when a request names none.
     pub dir: String,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
     pub oauth: plasma_provider::OAuth,
 }
 
-/// Shared local operations and event subscriptions for one kernel.
 #[derive(Clone)]
 pub struct Local(Arc<App>);
 
@@ -425,7 +421,9 @@ impl Backend for Local {
                 let suffix = format!(":{rid}");
                 let owner = self
                     .0
-                    .blocking(move |r| Ok(r.owner("prompt:", &suffix)?))
+                    .blocking(move |r| {
+                        Ok(r.owner_of_kind(crate::kind::PROMPT_QUEUED, "prompt:", &suffix)?)
+                    })
                     .await?;
                 if owner.as_deref().is_some_and(|o| o != session_id) {
                     return Err(ProtocolError::Conflict(format!(
@@ -1236,9 +1234,27 @@ async fn git(dir: &str, args: &[&str]) -> Option<String> {
 }
 
 async fn vcs_status(dir: &str) -> Vec<Value> {
-    let mut files: Vec<Value> = git(dir, &["diff", "--numstat", "HEAD"])
+    let diff = match git(
+        dir,
+        &["-c", "core.quotepath=false", "diff", "--numstat", "HEAD"],
+    )
+    .await
+    {
+        Some(out) => out,
+        None => git(
+            dir,
+            &[
+                "-c",
+                "core.quotepath=false",
+                "diff",
+                "--numstat",
+                "--cached",
+            ],
+        )
         .await
-        .unwrap_or_default()
+        .unwrap_or_default(),
+    };
+    let mut files: Vec<Value> = diff
         .lines()
         .filter_map(|l| {
             let mut it = l.splitn(3, '\t');
@@ -1247,18 +1263,31 @@ async fn vcs_status(dir: &str) -> Vec<Value> {
             Some(json!({ "file": it.next()?, "additions": add, "deletions": del, "status": "modified" }))
         })
         .collect();
-    for l in git(dir, &["status", "--porcelain=v1"])
-        .await
-        .unwrap_or_default()
-        .lines()
+    for l in git(
+        dir,
+        &["-c", "core.quotepath=false", "status", "--porcelain=v1"],
+    )
+    .await
+    .unwrap_or_default()
+    .lines()
     {
-        let (Some(code), Some(file)) = (l.get(..3), l.get(3..)) else {
+        let (Some(code), Some(raw_file)) = (l.get(..2), l.get(3..)) else {
             continue;
         };
-        let state = match code.trim() {
-            "??" | "A" => "added",
-            "D" => "deleted",
+        let bytes = code.as_bytes();
+        let (x, y) = (bytes[0], bytes[1]);
+        let state = match (x, y) {
+            (b'?', b'?') | (b'A', b' ' | b'M' | b'T') => "added",
+            (b'D', _) | (_, b'D') => "deleted",
+            (b'R' | b'C' | b'M' | b'T', _) | (_, b'M' | b'T') => "modified",
             _ => continue,
+        };
+        let file = if matches!(x, b'R' | b'C') {
+            raw_file
+                .rsplit_once(" -> ")
+                .map_or(raw_file, |(_, dst)| dst)
+        } else {
+            raw_file
         };
         match files.iter_mut().find(|f| f["file"] == file) {
             Some(f) => f["status"] = json!(state),
@@ -1353,14 +1382,8 @@ async fn find(root: PathBuf, query: String, limit: usize, home: Option<PathBuf>)
         .collect()
 }
 
-/// Unique within the process and ordered by creation.
 fn id(prefix: &str) -> String {
-    static N: AtomicU64 = AtomicU64::new(0);
-    format!(
-        "{prefix}_{:011x}{:06x}",
-        events::now(),
-        N.fetch_add(1, Ordering::Relaxed) & 0xff_ffff
-    )
+    crate::id(prefix)
 }
 
 #[cfg(test)]

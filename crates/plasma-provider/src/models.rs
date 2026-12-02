@@ -1,6 +1,3 @@
-//! Each provider's documented list-models API. Every listing keeps only
-//! models that chat, and tool use where the provider says so.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -10,29 +7,23 @@ use serde_json::{Value, json};
 use crate::effort::{self, Levels};
 use crate::error::Error;
 use crate::provider::{Auth, Key, Provider, Wire};
-use crate::stream::{AnthropicEndpoint, anthropic_headers, authorize};
+use crate::stream::{
+    AnthropicEndpoint, anthropic_headers, authorize, endpoint_url, endpoint_url_with_query,
+    read_capped_text, root_url,
+};
 
-/// Per-request deadline for model listing HTTP calls.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-/// Upper bound on paginated `/models` requests so a misbehaving server cannot
-/// loop forever.
 const MAX_PAGES: usize = 50;
-/// Maximum concurrent `/api/show` probes against a local Ollama server.
 const OLLAMA_CONCURRENCY: usize = 8;
 
-/// A model a provider lists, with the limits it reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listed {
     pub id: String,
     pub context: Option<u32>,
     pub output: Option<u32>,
-    /// The reasoning levels the provider's own list reports for the model.
     pub levels: Option<Levels>,
 }
 
-/// `models`, and what its answers say about each model's reasoning levels, plus
-/// a LiteLLM gateway's `/model/info`. The levels are kept for the life of the
-/// process (`Provider::levels` reads them) and, with `dir`, on disk for a day.
 pub async fn discover(
     http: &reqwest::Client,
     provider: &Provider,
@@ -47,21 +38,16 @@ pub async fn discover(
     Ok(listed)
 }
 
-/// Loads the levels saved under `dir`; false when they are missing or older
-/// than a day, so the caller should discover again.
 pub fn saved(dir: &Path, provider: &Provider) -> bool {
     effort::load(dir, provider)
 }
 
-/// Drops what is known about `provider`'s levels, in memory and under `dir`.
 pub fn forget(dir: &Path, provider: &Provider) {
     effort::forget(provider);
     effort::drop_saved(dir, provider);
     provider.forget_responses();
 }
 
-/// Parses `base_url` with `url::Url` and returns its lowercase host, plus
-/// `:port` when a non-default port is specified.
 pub(crate) fn normalized_host(base_url: &str) -> String {
     let Ok(url) = url::Url::parse(base_url) else {
         return String::new();
@@ -75,7 +61,6 @@ pub(crate) fn normalized_host(base_url: &str) -> String {
     }
 }
 
-/// The provider's chat models, in the order it lists them.
 pub async fn models(
     http: &reqwest::Client,
     provider: &Provider,
@@ -85,14 +70,13 @@ pub async fn models(
     fetch(http, provider, key, &host).await
 }
 
-/// `host` picks the provider's API; tests point it at a local server.
 async fn fetch(
     http: &reqwest::Client,
     provider: &Provider,
     key: Option<&Key>,
     host: &str,
 ) -> Result<Vec<Listed>, Error> {
-    let base = provider.base_url.trim_end_matches('/');
+    let base = provider.base_url.as_str();
     let get = |url: String| async move {
         let rb = http.get(url).timeout(REQUEST_TIMEOUT);
         let rb = if provider.wire == Wire::Anthropic {
@@ -107,15 +91,10 @@ async fn fetch(
         };
         let res = rb.send().await?;
         if !res.status().is_success() {
+            let status = res.status().as_u16();
             return Err(Error::Http {
-                status: res.status().as_u16(),
-                body: res
-                    .text()
-                    .await
-                    .unwrap_or_default()
-                    .chars()
-                    .take(500)
-                    .collect(),
+                status,
+                body: read_capped_text(res, 4096, 500, REQUEST_TIMEOUT).await,
                 retry_after: None,
             });
         }
@@ -123,9 +102,12 @@ async fn fetch(
     };
     let mut out = match host {
         _ if provider.auth == Auth::ChatGpt => {
-            // codex-rs `codex-api/src/endpoint/models.rs`; the backend has no
-            // public docs. The version only has to pass a minimum check.
-            let v = get(format!("{base}/models?client_version=99.0.0")).await?;
+            let v = get(endpoint_url_with_query(
+                base,
+                "/models",
+                &[("client_version", "99.0.0")],
+            ))
+            .await?;
             let mut all: Vec<&Value> = list(&v, "models")
                 .filter(|m| m["visibility"].as_str().is_none_or(|s| s == "list"))
                 .collect();
@@ -141,7 +123,13 @@ async fn fetch(
         "openrouter.ai" => {
             let (mut out, mut offset) = (Vec::new(), 0usize);
             for _ in 0..MAX_PAGES {
-                let v = get(format!("{base}/models?limit=1000&offset={offset}")).await?;
+                let offset_s = offset.to_string();
+                let v = get(endpoint_url_with_query(
+                    base,
+                    "/models",
+                    &[("limit", "1000"), ("offset", &offset_s)],
+                ))
+                .await?;
                 let n = list(&v, "data").count();
                 offset = offset.saturating_add(n);
                 out.extend(
@@ -169,9 +157,7 @@ async fn fetch(
             out
         }
         "api.together.xyz" => {
-            // Together's `/v1/models` returns a top-level JSON array rather
-            // than `{ "data": [...] }`.
-            let v = get(format!("{base}/models")).await?;
+            let v = get(endpoint_url(base, "/models")).await?;
             let items = v
                 .as_array()
                 .or_else(|| v["data"].as_array())
@@ -182,28 +168,23 @@ async fn fetch(
                 .filter_map(|m| listed(&m["id"], &m["context_length"], &Value::Null))
                 .collect()
         }
-        "api.fireworks.ai" => list(&get(format!("{base}/models")).await?, "data")
+        "api.fireworks.ai" => list(&get(endpoint_url(base, "/models")).await?, "data")
             .filter(|m| m["supports_tools"].as_bool() != Some(false) && chat_id(&m["id"]))
             .filter_map(|m| listed(&m["id"], &m["context_length"], &m["max_output_tokens"]))
             .collect(),
-        "api.groq.com" => list(&get(format!("{base}/models")).await?, "data")
+        "api.groq.com" => list(&get(endpoint_url(base, "/models")).await?, "data")
             .filter(|m| m["active"].as_bool() != Some(false) && chat_id(&m["id"]))
             .filter_map(|m| listed(&m["id"], &m["context_window"], &m["max_completion_tokens"]))
             .collect(),
-        "api.deepseek.com" => {
-            let root = base.trim_end_matches("/v1");
-            list(&get(format!("{root}/models")).await?, "data")
-                .filter(|m| {
-                    m["output_modalities"].is_null() || has(&m["output_modalities"], "text")
-                })
-                .filter_map(|m| {
-                    let mut l = listed(&m["id"], &m["context_window"], &m["max_output_tokens"])?;
-                    l.levels = effort::deepseek(m);
-                    Some(l)
-                })
-                .collect()
-        }
-        "api.mistral.ai" => list(&get(format!("{base}/models")).await?, "data")
+        "api.deepseek.com" => list(&get(root_url(base, &["/v1"], "/models")).await?, "data")
+            .filter(|m| m["output_modalities"].is_null() || has(&m["output_modalities"], "text"))
+            .filter_map(|m| {
+                let mut l = listed(&m["id"], &m["context_window"], &m["max_output_tokens"])?;
+                l.levels = effort::deepseek(m);
+                Some(l)
+            })
+            .collect(),
+        "api.mistral.ai" => list(&get(endpoint_url(base, "/models")).await?, "data")
             .filter(|m| {
                 m["capabilities"]["completion_chat"].as_bool() == Some(true)
                     && m["capabilities"]["function_calling"].as_bool() == Some(true)
@@ -212,10 +193,10 @@ async fn fetch(
             .filter_map(|m| listed(&m["id"], &m["max_context_length"], &Value::Null))
             .collect(),
         "api.x.ai" => {
-            // `/language-models` holds only chat models; `/models` adds the
-            // context length.
-            let all = get(format!("{base}/models")).await.unwrap_or(Value::Null);
-            let v = get(format!("{base}/language-models")).await?;
+            let all = get(endpoint_url(base, "/models"))
+                .await
+                .unwrap_or(Value::Null);
+            let v = get(endpoint_url(base, "/language-models")).await?;
             list(&v, "models")
                 .filter(|m| {
                     m["output_modalities"].is_null() || has(&m["output_modalities"], "text")
@@ -230,56 +211,49 @@ async fn fetch(
                 })
                 .collect()
         }
-        "opencode.ai" => {
-            // Each model names the protocols it serves; an `openai-chat`
-            // provider takes the chat-completions ones.
-            let root = base.trim_end_matches("/v1").trim_end_matches("/openai");
-            list(&get(format!("{root}/v1/models")).await?, "data")
-                .filter(|m| {
-                    m["type"].as_str().is_none_or(|t| t == "chat")
-                        && m["capabilities"]["tools"]["supported"].as_bool() != Some(false)
-                        && match provider.wire {
-                            Wire::OpenaiChat => {
-                                m["api"].is_null() || !m["api"]["chat-completions"].is_null()
-                            }
-                            Wire::OpenaiResponses => {
-                                m["api"].is_null() || !m["api"]["responses"].is_null()
-                            }
-                            Wire::Anthropic => {
-                                m["api"].is_null() || !m["api"]["messages"].is_null()
-                            }
-                        }
-                })
-                .filter_map(|m| listed(&m["id"], &m["limit"]["context"], &m["limit"]["output"]))
-                .collect()
-        }
+        "opencode.ai" => list(
+            &get(root_url(base, &["/v1", "/openai"], "/v1/models")).await?,
+            "data",
+        )
+        .filter(|m| {
+            m["type"].as_str().is_none_or(|t| t == "chat")
+                && m["capabilities"]["tools"]["supported"].as_bool() != Some(false)
+                && match provider.wire {
+                    Wire::OpenaiChat => {
+                        m["api"].is_null() || !m["api"]["chat-completions"].is_null()
+                    }
+                    Wire::OpenaiResponses => m["api"].is_null() || !m["api"]["responses"].is_null(),
+                    Wire::Anthropic => m["api"].is_null() || !m["api"]["messages"].is_null(),
+                }
+        })
+        .filter_map(|m| listed(&m["id"], &m["limit"]["context"], &m["limit"]["output"]))
+        .collect(),
         _ if host.ends_with(":11434") => {
-            // `/api/show` is the only place Ollama names capabilities. Bound
-            // concurrent probes so large local libraries do not open hundreds
-            // of sockets at once.
-            let root = base.trim_end_matches("/v1");
-            let tags = get(format!("{root}/api/tags")).await?;
+            let tags = get(root_url(base, &["/v1"], "/api/tags")).await?;
+            let show_url = root_url(base, &["/v1"], "/api/show");
             let names: Vec<String> = list(&tags, "models")
                 .filter_map(|m| m["name"].as_str().map(str::to_owned))
                 .collect();
             let shown: Vec<(String, Option<Value>)> = stream::iter(names)
-                .map(|name| async move {
-                    let res = authorize(
-                        http.post(format!("{root}/api/show"))
-                            .timeout(REQUEST_TIMEOUT),
-                        provider,
-                        key,
-                        provider.wire,
-                    )
-                    .json(&json!({ "model": name }))
-                    .send()
-                    .await
-                    .ok();
-                    let body = match res {
-                        Some(r) => r.json::<Value>().await.ok(),
-                        None => None,
-                    };
-                    (name, body)
+                .map(|name| {
+                    let show_url = show_url.clone();
+                    async move {
+                        let res = authorize(
+                            http.post(&show_url).timeout(REQUEST_TIMEOUT),
+                            provider,
+                            key,
+                            provider.wire,
+                        )
+                        .json(&json!({ "model": name }))
+                        .send()
+                        .await
+                        .ok();
+                        let body = match res {
+                            Some(r) => r.json::<Value>().await.ok(),
+                            None => None,
+                        };
+                        (name, body)
+                    }
                 })
                 .buffered(OLLAMA_CONCURRENCY)
                 .collect()
@@ -307,23 +281,27 @@ async fn fetch(
                 })
                 .collect()
         }
-        _ if host.ends_with(":1234") => {
-            let root = base.trim_end_matches("/v1");
-            list(&get(format!("{root}/api/v1/models")).await?, "models")
-                .filter(|m| m["type"].as_str() == Some("llm"))
-                .filter_map(|m| {
-                    let mut l = listed(&m["key"], &m["max_context_length"], &Value::Null)?;
-                    l.levels = effort::lmstudio(m);
-                    Some(l)
-                })
-                .collect()
-        }
+        _ if host.ends_with(":1234") => list(
+            &get(root_url(base, &["/v1"], "/api/v1/models")).await?,
+            "models",
+        )
+        .filter(|m| m["type"].as_str() == Some("llm"))
+        .filter_map(|m| {
+            let mut l = listed(&m["key"], &m["max_context_length"], &Value::Null)?;
+            l.levels = effort::lmstudio(m);
+            Some(l)
+        })
+        .collect(),
         _ if provider.wire == Wire::Anthropic => {
             let mut out = Vec::new();
-            let mut after = String::new();
+            let mut after: Option<String> = None;
             let mut prev_last = String::new();
             for _ in 0..MAX_PAGES {
-                let v = get(format!("{base}/models?limit=1000{after}")).await?;
+                let mut query = vec![("limit", "1000")];
+                if let Some(a) = after.as_deref() {
+                    query.push(("after_id", a));
+                }
+                let v = get(endpoint_url_with_query(base, "/models", &query)).await?;
                 out.extend(list(&v, "data").filter_map(|m| {
                     let mut l = listed(&m["id"], &m["max_input_tokens"], &m["max_tokens"])?;
                     l.levels = effort::anthropic(m);
@@ -336,21 +314,14 @@ async fn fetch(
                             && last != prev_last =>
                     {
                         prev_last = last.to_owned();
-                        let encoded = url::form_urlencoded::Serializer::new(String::new())
-                            .append_pair("after_id", last)
-                            .finish();
-                        after = format!("&{encoded}");
+                        after = Some(last.to_owned());
                     }
                     _ => break,
                 }
             }
             out
         }
-        // OpenAI and every OpenAI-compatible server: `data[].id` and nothing
-        // that tells a chat model from an embedding, audio or image one.
-        // Gateways (LiteLLM, vLLM, OpenRouter clones) add a size under one of
-        // several names.
-        _ => list(&get(format!("{base}/models")).await?, "data")
+        _ => list(&get(endpoint_url(base, "/models")).await?, "data")
             .filter(|m| chat_id(&m["id"]))
             .filter_map(|m| {
                 let first = |keys: &[&str]| {
@@ -396,9 +367,6 @@ fn listed(id: &Value, context: &Value, output: &Value) -> Option<Listed> {
     })
 }
 
-/// For a list without capability fields: drops the model families OpenAI
-/// documents for embeddings, speech, transcription, images, video and
-/// moderation, none of which take a chat request.
 fn chat_id(id: &Value) -> bool {
     const NOT_CHAT: &[&str] = &[
         "embed",
@@ -426,8 +394,6 @@ mod tests {
     use super::fetch;
     use crate::provider::{Auth, Provider, Wire};
 
-    /// Answers each request with the body of the first route whose prefix
-    /// matches `METHOD path?query`.
     async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
@@ -516,7 +482,6 @@ mod tests {
             got.iter().map(|m| (m.id.as_str(), m.context)).collect();
         assert_eq!(ids, [("meta-llama/Llama-3.3-70B", Some(131_072))]);
 
-        // Anthropic pagination stops cleanly if a server repeats `last_id`.
         let ant_url = serve(vec![(
             "GET /v1/models",
             json!({

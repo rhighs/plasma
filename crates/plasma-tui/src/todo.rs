@@ -1,10 +1,3 @@
-//! Live checklist panel above the composer (`session.todo`).
-//!
-//! Renders the shared root-session checklist across single-agent and multi-agent
-//! runs. When parallel subagents own steps, `@owner` badges identify who holds
-//! each slice; once every step settles and the run goes idle, the panel folds
-//! to one quiet summary line.
-
 use crate::layout::{clip_line, measure};
 use crate::sanitise::one_line;
 use crate::theme::{TextRole, Theme};

@@ -1,33 +1,16 @@
-//! The multiline prompt editor and its per-session drafts.
-//!
-//! The editor is char-indexed, and cursor movement and deletion step by
-//! grapheme cluster so they never cut one. It keeps a selection anchor beside
-//! the cursor. History is appended only when a prompt is submitted, so an
-//! abandoned draft never pollutes it.
-//!
-//! Paste cleaning lives here rather than in the renderer: the core owns what a
-//! prompt may contain, and the terminal layer only forwards a bracketed paste.
-
 use crate::prompt::Outbox;
 use plasma_protocol::{CommandInfo, SkillInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// The largest paste the editor accepts, in characters. Longer pastes are cut
-/// instead of being allowed to grow the viewport without bound.
 pub const PASTE_LIMIT: usize = 64 * 1024;
-/// How many submitted prompts are remembered.
 pub const HISTORY_LIMIT: usize = 100;
-/// A paste longer than this many characters, or with more lines than
-/// [`PASTE_LINES`], shows as one `[pasted text #N ...]` placeholder.
 pub const PASTE_CHARS: usize = 800;
 pub const PASTE_LINES: usize = 10;
 
 const PLACEHOLDER: &str = "[pasted text #";
 
-/// The char ranges of the paste placeholders in `text`, in order, each with
-/// its paste number.
 pub fn placeholders(text: &str) -> Vec<(usize, usize, u64)> {
     let chars: Vec<char> = text.chars().collect();
     let head: Vec<char> = PLACEHOLDER.chars().collect();
@@ -60,7 +43,6 @@ pub fn placeholders(text: &str) -> Vec<(usize, usize, u64)> {
     out
 }
 
-/// ` +42 lines`, ` +1200 chars` or nothing.
 fn valid_tail(tail: &str) -> bool {
     if tail.is_empty() {
         return true;
@@ -83,7 +65,6 @@ fn placeholder(id: u64, text: &str) -> String {
     }
 }
 
-/// Whether the editor submits a prompt or a shell command.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     #[default]
@@ -91,7 +72,6 @@ pub enum Mode {
     Shell,
 }
 
-/// A submitted prompt, and which surface it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Submitted {
     pub client_id: String,
@@ -103,8 +83,6 @@ pub struct Submitted {
     pub files: Vec<AttachedFile>,
 }
 
-/// A file picked from the `@` popup whose `@path` mention is in the prompt.
-/// `start` and `end` are char offsets of the mention, `@` included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachedFile {
     pub path: String,
@@ -113,12 +91,6 @@ pub struct AttachedFile {
     pub end: usize,
 }
 
-/// Clean bracketed-paste content.
-///
-/// The bracketed-paste start and end markers are removed, carriage returns
-/// normalise to newlines, every other control byte and escape sequence is
-/// stripped, and the result is capped at [`PASTE_LIMIT`] characters. A paste can
-/// therefore never submit, approve or launch anything.
 pub fn prepare_paste(input: &str) -> String {
     let mut out = String::with_capacity(input.len().min(PASTE_LIMIT));
     let mut chars = input.chars().peekable();
@@ -150,9 +122,6 @@ pub fn prepare_paste(input: &str) -> String {
     out
 }
 
-/// Strip escape sequences, control characters (including newline, carriage
-/// return and tab), Unicode bidi controls and Unicode Tag characters from a
-/// single-line external token before inserting it into the composer draft.
 pub fn sanitize_token(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -167,10 +136,6 @@ pub fn sanitize_token(input: &str) -> String {
     out
 }
 
-/// Split a leading slash command into its name and arguments.
-///
-/// `None` for text that does not start a command, including `//path` and a bare
-/// slash. The name never contains whitespace.
 pub fn slash_command(text: &str) -> Option<(&str, &str)> {
     let rest = text.trim_start().strip_prefix('/')?;
     if rest.is_empty() || rest.starts_with('/') {
@@ -183,33 +148,26 @@ pub fn slash_command(text: &str) -> Option<(&str, &str)> {
     Some((name, arguments))
 }
 
-/// Whether a command name is one the server advertised, ignoring case.
 pub fn is_known_command(commands: &[CommandInfo], name: &str) -> bool {
     commands
         .iter()
         .any(|command| command.name.to_lowercase() == name.to_lowercase())
 }
 
-/// Whether `name` is a skill `/name` runs: one a user may invoke.
 pub fn is_known_skill(skills: &[SkillInfo], name: &str) -> bool {
     skills
         .iter()
         .any(|skill| skill.user_invocable && skill.name.to_lowercase() == name.to_lowercase())
 }
 
-/// One editing cursor over the prompt text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Editor {
     text: String,
     text_revision: u64,
-    /// Cursor position in characters.
     cursor: usize,
-    /// The fixed end of a selection, when one is active.
     anchor: Option<usize>,
     history: Vec<String>,
-    /// The history entry currently shown, newest is `len - 1`.
     history_at: Option<usize>,
-    /// The draft restored when history navigation moves back past the newest.
     before_history: Option<String>,
     mode: Mode,
 }
@@ -238,7 +196,6 @@ impl Editor {
         self.cursor
     }
 
-    /// Whether the editor is currently displaying a recalled history entry.
     pub fn browsing_history(&self) -> bool {
         self.history_at.is_some()
     }
@@ -247,7 +204,6 @@ impl Editor {
         self.text.is_empty()
     }
 
-    /// The sorted selection, or `None` when nothing is selected.
     pub fn selection(&self) -> Option<(usize, usize)> {
         let anchor = self.anchor?;
         let start = anchor.min(self.cursor);
@@ -255,7 +211,6 @@ impl Editor {
         (start != end).then_some((start, end))
     }
 
-    /// Replace the text and put the cursor at the end.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.replace_text(text.into());
         self.cursor = self.char_len();
@@ -263,14 +218,12 @@ impl Editor {
         self.reset_history_nav();
     }
 
-    /// Put the cursor at a character index, clamped to the text.
     pub fn set_cursor(&mut self, cursor: usize) {
         self.cursor = cursor.min(self.char_len());
         self.anchor = None;
         self.snap(true);
     }
 
-    /// Replace everything with empty text. History is kept.
     pub fn clear(&mut self) {
         if !self.text.is_empty() {
             self.text_revision += 1;
@@ -282,7 +235,6 @@ impl Editor {
         self.reset_history_nav();
     }
 
-    /// Take the text out of the editor, leaving it empty.
     pub fn take(&mut self) -> String {
         let text = std::mem::take(&mut self.text);
         if !text.is_empty() {
@@ -369,19 +321,16 @@ impl Editor {
         self.snap(true);
     }
 
-    /// Move to the start of the cursor's logical line.
     pub fn move_home(&mut self) {
         self.anchor = None;
         self.cursor = self.line_bounds().0;
     }
 
-    /// Move to the end of the cursor's logical line.
     pub fn move_end(&mut self) {
         self.anchor = None;
         self.cursor = self.line_bounds().1;
     }
 
-    /// Move one logical line up, keeping the column where possible.
     pub fn move_up(&mut self) {
         self.anchor = None;
         let (start, _) = self.line_bounds();
@@ -398,7 +347,6 @@ impl Editor {
         self.snap(false);
     }
 
-    /// Move one logical line down, keeping the column where possible.
     pub fn move_down(&mut self) {
         self.anchor = None;
         let (start, end) = self.line_bounds();
@@ -415,36 +363,30 @@ impl Editor {
         self.snap(true);
     }
 
-    /// Extend the selection one character left.
     pub fn select_left(&mut self) {
         self.start_selection();
         self.cursor = self.prev_boundary(self.cursor);
         self.snap(false);
     }
 
-    /// Extend the selection one character right.
     pub fn select_right(&mut self) {
         self.start_selection();
         self.cursor = self.next_boundary(self.cursor);
         self.snap(true);
     }
 
-    /// Extend the selection one line up.
     pub fn select_up(&mut self) {
         self.select_move(Self::move_up);
     }
 
-    /// Extend the selection one line down.
     pub fn select_down(&mut self) {
         self.select_move(Self::move_down);
     }
 
-    /// Extend the selection to the start of the line.
     pub fn select_home(&mut self) {
         self.select_move(Self::move_home);
     }
 
-    /// Extend the selection to the end of the line.
     pub fn select_end(&mut self) {
         self.select_move(Self::move_end);
     }
@@ -454,7 +396,6 @@ impl Editor {
         self.cursor = self.char_len();
     }
 
-    /// Delete the active selection and return whether anything was removed.
     pub fn delete_selection(&mut self) -> bool {
         let selection = self.selection();
         self.anchor = None;
@@ -469,7 +410,6 @@ impl Editor {
         true
     }
 
-    /// Append a submitted prompt to history, skipping an immediate repeat.
     pub fn record_history(&mut self, text: &str) {
         if text.trim().is_empty() {
             return;
@@ -488,8 +428,6 @@ impl Editor {
         &self.history
     }
 
-    /// Step to the previous submitted prompt. The draft being edited is
-    /// restored when navigation returns past the newest entry.
     pub fn history_previous(&mut self) {
         if self.history.is_empty() {
             return;
@@ -507,10 +445,6 @@ impl Editor {
         self.anchor = None;
     }
 
-    /// Up recalls history on the first line of the draft; on any lower line it
-    /// moves the cursor. A single-line prompt is always the first line, so it
-    /// behaves like a shell prompt, and a multi-line draft keeps its cursor
-    /// movement until the caret reaches the top.
     pub fn move_up_or_history(&mut self) {
         if self.history_at.is_some() || self.line_bounds().0 == 0 {
             self.history_previous();
@@ -519,9 +453,6 @@ impl Editor {
         }
     }
 
-    /// Down steps forward through history on the last line of the draft; on any
-    /// higher line it moves the cursor. Past the newest entry it restores the
-    /// draft that was being edited.
     pub fn move_down_or_history(&mut self) {
         if self.history_at.is_some() || self.line_bounds().1 >= self.char_len() {
             self.history_next();
@@ -530,7 +461,6 @@ impl Editor {
         }
     }
 
-    /// Step to the next submitted prompt.
     pub fn history_next(&mut self) {
         let Some(index) = self.history_at else {
             return;
@@ -550,7 +480,6 @@ impl Editor {
         self.anchor = None;
     }
 
-    /// The draft this editor can restore for another session.
     pub fn draft(&self) -> Draft {
         Draft {
             text: self.text.clone(),
@@ -560,7 +489,6 @@ impl Editor {
         }
     }
 
-    /// Restore a draft without touching history.
     pub fn restore(&mut self, draft: Draft) {
         self.replace_text(draft.text);
         self.cursor = draft.cursor.min(self.char_len());
@@ -569,7 +497,6 @@ impl Editor {
         self.reset_history_nav();
     }
 
-    /// The char ranges of the paste placeholders in the text.
     fn spans(&self) -> Vec<(usize, usize)> {
         placeholders(&self.text)
             .into_iter()
@@ -577,8 +504,6 @@ impl Editor {
             .collect()
     }
 
-    /// Move a cursor that sits inside a placeholder to its end, or to its
-    /// start when moving back, so a placeholder edits as one unit.
     fn snap(&mut self, forward: bool) {
         if let Some((start, end)) = self
             .spans()
@@ -663,7 +588,6 @@ impl Editor {
             .map_or(self.text.len(), |(byte, _)| byte)
     }
 
-    /// The char range of the logical line the cursor sits on.
     fn line_bounds(&self) -> (usize, usize) {
         let chars = self.chars();
         let start = chars[..self.cursor.min(chars.len())]
@@ -678,7 +602,6 @@ impl Editor {
     }
 }
 
-/// One restorable prompt.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub text: String,
@@ -710,23 +633,17 @@ pub struct Snapshot {
     pub pastes: BTreeMap<u64, String>,
 }
 
-/// The prompt surface: the editor, per-session drafts and the outbox.
 #[derive(Debug, Clone, Default)]
 pub struct Composer {
     editor: Editor,
     drafts: BTreeMap<String, (Snapshot, Option<String>)>,
     revision: u64,
-    /// The rejected prompt ID and editor text revision of its restored draft.
     rollback: Option<(String, u64)>,
     histories: BTreeMap<String, Vec<String>>,
     session: Option<String>,
     outbox: Outbox,
     delivery: Option<plasma_protocol::InputIntent>,
-    /// Files picked from the `@` popup: relative and absolute path. Only the
-    /// ones still mentioned in the text are attached on submit.
     picked: Vec<(String, String)>,
-    /// The text behind each `[pasted text #N ...]` placeholder, kept while a
-    /// draft or a history entry still shows it.
     pastes: BTreeMap<u64, String>,
     next_paste: u64,
 }
@@ -750,7 +667,6 @@ impl Composer {
         self.revision
     }
 
-    /// The rejection that installed this draft, until it is edited or replaced.
     pub fn draft_rollback(&self, session: &str) -> Option<&str> {
         if self.session.as_deref() == Some(session) {
             self.rollback
@@ -827,8 +743,6 @@ impl Composer {
         &mut self.editor
     }
 
-    /// Insert a cleaned paste. A long one goes in as a placeholder that
-    /// expands back to the paste when the prompt is sent.
     pub fn paste(&mut self, text: &str) {
         self.revision += 1;
         if text.chars().count() <= PASTE_CHARS && text.lines().count() <= PASTE_LINES {
@@ -842,7 +756,6 @@ impl Composer {
         self.pastes.insert(id, text.to_string());
     }
 
-    /// `text` with every known placeholder replaced by its paste.
     pub fn expand(&self, text: &str) -> String {
         let marks = placeholders(text);
         if marks.is_empty() {
@@ -863,7 +776,6 @@ impl Composer {
         out
     }
 
-    /// Drop pastes no draft or history entry shows any more.
     fn prune_pastes(&mut self) {
         if self.pastes.is_empty() {
             return;
@@ -889,8 +801,6 @@ impl Composer {
         self.editor.set_mode(mode);
     }
 
-    /// Show another session's draft. The draft being edited is saved first, so
-    /// switching away and back never loses typed text.
     pub fn select_session(&mut self, session_id: &str) {
         if self.session.as_deref() == Some(session_id) {
             return;
@@ -908,8 +818,6 @@ impl Composer {
         }
     }
 
-    /// Leave the current session for a fresh one. Its draft is kept for when
-    /// the operator returns, and the editor starts empty.
     pub fn deselect(&mut self) {
         let Some(current) = self.session.take() else {
             return;
@@ -920,8 +828,6 @@ impl Composer {
             .filter(|(_, revision)| *revision == self.editor.text_revision)
             .map(|(id, _)| id);
         self.revision += 1;
-        // If the operator was browsing prompt history, preserve their original
-        // unsent draft instead of overwriting it with the recalled history line.
         if let Some(original) = self.editor.before_history.take() {
             self.editor.set_text(original);
         }
@@ -940,7 +846,6 @@ impl Composer {
         self.prune_pastes();
     }
 
-    /// Record a file picked from the `@` popup.
     pub fn attach_file(&mut self, path: String, absolute: String) {
         if !self.picked.iter().any(|(picked, _)| *picked == path) {
             self.revision += 1;
@@ -949,8 +854,6 @@ impl Composer {
         }
     }
 
-    /// Submit the draft, returning `None` for an empty prompt. History records
-    /// exactly what was submitted, and the editor is cleared synchronously.
     pub fn submit(&mut self, session_id: &str) -> Option<Submitted> {
         if self.editor.text().trim().is_empty() {
             return None;
@@ -965,8 +868,6 @@ impl Composer {
         Some(self.enqueue(session_id, text, shell, files))
     }
 
-    /// Take the draft for a shell command or a slash command, which are not
-    /// admitted through the prompt outbox. History records the text.
     pub fn take_for_command(&mut self) -> Option<String> {
         if self.editor.text().trim().is_empty() {
             return None;
@@ -979,7 +880,6 @@ impl Composer {
         Some(text)
     }
 
-    /// Submit the first prompt of a created session. Picked files it mentions go with it.
     pub fn submit_text(&mut self, session_id: &str, text: String) -> Submitted {
         let files = mentioned(&self.picked, &text);
         if !files.is_empty() {
@@ -1045,13 +945,10 @@ impl Composer {
         }
     }
 
-    /// Acknowledge one admission. Returns `None` for an unknown (stale) ID.
     pub fn admit(&mut self, client_id: &str) -> Option<crate::prompt::OutboxEntry> {
         self.outbox.admit(client_id)
     }
 
-    /// Roll back one admission. The draft is restored only when nothing new was
-    /// typed after submission.
     pub fn reject(&mut self, client_id: &str) -> Option<crate::prompt::OutboxEntry> {
         let entry = self.outbox.reject(client_id)?;
         if self.session.as_deref() == Some(&entry.session_id) {
@@ -1091,7 +988,6 @@ impl Composer {
         Some(entry)
     }
 
-    /// Set the tag that makes this process's prompt ids unique.
     pub fn set_process(&mut self, process: String) {
         self.outbox.set_process(process);
     }
@@ -1108,8 +1004,6 @@ impl Composer {
     }
 }
 
-/// The picked files whose `@path` token is in `text`, with its char offsets.
-/// A token ends at whitespace, so `@src/a.rs` does not match `@src/a.rsx`.
 fn mentioned(picked: &[(String, String)], text: &str) -> Vec<AttachedFile> {
     picked
         .iter()
@@ -1135,8 +1029,6 @@ fn mentioned(picked: &[(String, String)], text: &str) -> Vec<AttachedFile> {
         .collect()
 }
 
-/// C0 (except newline and tab), DEL, C1, Unicode bidi controls and Unicode Tag
-/// characters, which could reorder or spoof pasted text on a terminal.
 pub fn is_control(value: char) -> bool {
     let code = u32::from(value);
     (code < 0x20 && value != '\n' && value != '\t')
@@ -1149,9 +1041,6 @@ pub fn is_control(value: char) -> bool {
         || ('\u{e0000}'..='\u{e007f}').contains(&value)
 }
 
-/// Consume one escape sequence, leaving the iterator after it. OSC, DCS, SOS,
-/// PM and APC end at BEL or ST; CSI ends at its final byte. Any other escape is
-/// dropped.
 pub fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
     let Some(kind) = chars.peek().copied() else {
         return;

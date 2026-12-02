@@ -1,5 +1,3 @@
-//! Reducer behaviour: duplicates, tool grouping, the window, rejection.
-
 mod common;
 
 use common::{
@@ -258,7 +256,6 @@ fn reasoning_end_updates_history_with_a_sparse_ordinal() -> Test {
     let snapshot = serde_json::from_value(json!({
         "id": "msg_a", "time": { "created": 1000.0 }, "type": "assistant",
         "agent": "build", "model": { "id": "m", "providerID": "p" },
-        // Reasoning A (ordinal 0) was hidden and is absent from history.
         "content": [{ "type": "reasoning", "ordinal": 1, "text": "B" }]
     }))?;
     load_messages(&mut state, "ses_1", vec![snapshot]);
@@ -1985,7 +1982,6 @@ fn stale_history_keeps_tool_identity_and_live_result() -> Test {
         Ok(())
     };
 
-    // The stale page is accepted (its answer appears), but its tool result is not.
     load_page(&mut state, stale_generation, true)?;
     assert_tool(&state, "done")?;
 
@@ -2069,7 +2065,6 @@ fn stale_history_merges_consumed_receipt_live_tool_and_assistant_text() -> Test 
     assert_eq!(text, "ok");
     let live = live.clone();
 
-    // The in-flight page can supply the answer, but not replace the live tool result.
     let snapshot = serde_json::from_value(json!({
         "id": "msg_a", "sessionID": SESSION, "type": "assistant",
         "time": { "created": 1000.0 }, "agent": "build",
@@ -2388,7 +2383,6 @@ fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> 
     let mut state = ready();
     update(&mut state, Msg::Tick { now: 10_000.0 });
 
-    // Background child session receives retry status even before SessionLoaded.
     send_json(
         &mut state,
         "evt_child_retry",
@@ -2419,7 +2413,6 @@ fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> 
     );
     assert!(state.sessions.get("ses_child").is_some_and(|s| s.retrying));
 
-    // Leaving retry back to busy clears retry_status and records progress.
     send_json(
         &mut state,
         "evt_child_busy",
@@ -2431,7 +2424,6 @@ fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> 
     assert!(state.sessions.get("ses_child").is_some_and(|s| !s.retrying));
     assert_eq!(state.last_progress("ses_child"), Some(12_000.0));
 
-    // Meaningful progress events advance last_progress monotonically.
     for (id, kind, ts, data) in [
         (
             "evt_text",
@@ -2483,7 +2475,6 @@ fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> 
     }
     assert_eq!(state.last_progress("ses_child"), Some(16_000.0));
 
-    // Step streaming clears matching retry_status, and idle/turn-end/terminal task clear both.
     for (label, end_kind, end_data) in [
         (
             "idle",
@@ -2559,7 +2550,6 @@ fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> 
         );
     }
 
-    // session.execution.started clears any lingering retry_status and stamps last_progress.
     let mut s = ready();
     send_json(
         &mut s,

@@ -4,8 +4,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-/// One-shot HTTP/1.1 server: captures the request, then writes `head` and each
-/// chunk, sleeping `gap` between chunks, and closes.
 pub async fn serve(
     head: &str,
     chunks: Vec<Vec<u8>>,

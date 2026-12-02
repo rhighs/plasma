@@ -1,5 +1,3 @@
-//! The recent session tree. Fixed columns keep scan targets aligned.
-
 use super::{marker, state_label};
 use crate::layout::{clip_line, grapheme_width, measure, measured};
 use crate::sanitise::one_line;
@@ -143,7 +141,6 @@ fn column(line: &mut Line<'static>, value: Line<'static>, width: u16, theme: The
     line.spans.push(Span::raw(" ".repeat(pad)));
 }
 
-/// A directory with `$HOME` written as `~`, cut in the middle past `max` cells.
 pub fn short_dir(dir: &str, max: usize, ellipsis: &str) -> String {
     let home = std::env::var("HOME")
         .ok()

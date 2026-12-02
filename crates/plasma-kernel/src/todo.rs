@@ -1,10 +1,3 @@
-//! Shared multi-agent task checklist (`todo`), stored on the agent tree's root
-//! session log so every agent in the run sees and updates one live plan.
-//!
-//! Single-agent runs can replace the list wholesale (`steps`), while parallel
-//! teammates can patch individual items (`updates` or `id`/`step` + `status`)
-//! under `todo_lock` without overwriting one another's progress.
-
 use plasma_provider::Tool;
 use plasma_store::Event;
 use serde::{Deserialize, Serialize};
@@ -50,7 +43,6 @@ pub struct TodoItem {
     pub owner: Option<String>,
 }
 
-/// Latest checklist snapshot on a root session's log.
 pub fn items(evs: &[Event]) -> Vec<TodoItem> {
     evs.iter()
         .rev()
@@ -391,9 +383,7 @@ fn apply_patch(
     }
 
     if let Some(k) = key {
-        return Err(plasma_tools::Error::Args(format!(
-            "no step matching `{k}`"
-        )));
+        return Err(plasma_tools::Error::Args(format!("no step matching `{k}`")));
     }
     let title = patch
         .title

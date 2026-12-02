@@ -1,6 +1,3 @@
-//! `plasma config get|set|path`: one scalar setting of `~/.plasma/config.toml`,
-//! written in place and checked by the startup parser before it stays.
-
 use std::path::PathBuf;
 
 use crate::paint::Paint;
@@ -52,16 +49,12 @@ fn aliases_for(table: &str, key: &str) -> &'static [&'static str] {
     }
 }
 
-fn read_opt(path: &PathBuf) -> Result<Option<String>, String> {
+fn read(path: &PathBuf) -> Result<String, String> {
     match std::fs::read_to_string(path) {
-        Ok(t) => Ok(Some(t)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
-}
-
-fn read(path: &PathBuf) -> Result<String, String> {
-    Ok(read_opt(path)?.unwrap_or_default())
 }
 
 pub fn run(args: &[String]) -> Result<u8, String> {
@@ -95,27 +88,13 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         }
         [c, key, val] if c == "set" => {
             let (table, k) = split(key)?;
-            let prev = read_opt(&path)?;
+            let prev = read(&path)?;
             let lit = literal(key, val)?;
-            plasma_kernel::config_edit::persist_with_aliases(
-                &path,
-                table,
-                k,
-                &lit,
-                aliases_for(table, k),
-            )?;
-            if let Err(e) = crate::validate_global_config() {
-                if let Some(old) = prev {
-                    plasma_kernel::mcpcfg::save(&path, &old)?;
-                } else {
-                    match std::fs::remove_file(&path) {
-                        Ok(()) => {}
-                        Err(re) if re.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(re) => return Err(format!("{}: {re}", path.display())),
-                    }
-                }
-                return Err(format!("not set, the startup parser refused it: {e}"));
-            }
+            let next =
+                plasma_kernel::config_edit::assign(&prev, table, k, &lit, aliases_for(table, k));
+            crate::validate_global_config_str(&next)
+                .map_err(|e| format!("not set, the startup parser refused it: {e}"))?;
+            plasma_kernel::mcpcfg::save(&path, &next)?;
             println!(
                 "{}",
                 Paint::stdout().green(&format!("set {key} in {}", path.display()))

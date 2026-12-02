@@ -1,7 +1,3 @@
-//! Status-bar host resource monitor tests: CPU, RAM, and workspace disk
-//! formatting, pressure thresholds, drop priority, Goal alignment, reducer
-//! staleness, and all theme color/glyph tiers.
-
 mod common;
 
 use plasma_tui::layout::{self, SegmentKind, StatusInput, free_text, measured};
@@ -50,7 +46,6 @@ fn status_bar_renders_pressure_colored_system_stats_across_all_tiers_and_widths(
         disk_total: Some(500 * GIB),
     };
 
-    // Semantic pressure roles escalate cleanly: SystemStats -> FeedbackWarning -> FeedbackError.
     for (stats, expected_role) in [
         (normal, TextRole::SystemStats),
         (warning, TextRole::FeedbackWarning),
@@ -78,7 +73,6 @@ fn status_bar_renders_pressure_colored_system_stats_across_all_tiers_and_widths(
         }
     }
 
-    // All 4 color tiers (including NO_COLOR/Mono) and both glyph tiers fit without overflow.
     for color in [
         ColorTier::TrueColor,
         ColorTier::Ansi256,
@@ -117,7 +111,6 @@ fn status_bar_renders_pressure_colored_system_stats_across_all_tiers_and_widths(
                 );
             }
 
-            // Narrow width never overflows and drops disk -> ram -> cpu before primary model.
             for w in [24u16, 36, 48, 59] {
                 let narrow = layout::status_line(&input, w, theme);
                 assert!(measured(&narrow) <= usize::from(w));
@@ -169,7 +162,7 @@ fn reducer_keeps_fresh_directory_stats_and_ignores_stale_or_invalid_samples() {
     );
 
     let first = SystemStats {
-        cpu_percent: Some(140), // invalid >100 clamped to None at boundary
+        cpu_percent: Some(140),
         memory_percent: Some(61),
         disk_available: Some(90 * GIB),
         disk_total: Some(200 * GIB),
@@ -192,7 +185,6 @@ fn reducer_keeps_fresh_directory_stats_and_ignores_stale_or_invalid_samples() {
         })
     );
 
-    // Out-of-order older sample for the same directory is ignored.
     update(
         &mut state,
         Msg::SystemStatsLoaded {
@@ -211,7 +203,6 @@ fn reducer_keeps_fresh_directory_stats_and_ignores_stale_or_invalid_samples() {
         Some(61)
     );
 
-    // Sample for a different directory is not shown under `/work/repo`.
     update(
         &mut state,
         Msg::SystemStatsLoaded {

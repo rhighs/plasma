@@ -1,6 +1,3 @@
-//! `config.toml` stays read-only and every write lands in `state.toml` at
-//! mode 0600.
-
 use plasma_tui::config;
 use plasma_tui::keys::{Chord, KeyMap};
 use plasma_tui::state::{self, Preferences};

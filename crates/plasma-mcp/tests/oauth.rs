@@ -175,7 +175,6 @@ async fn token(st: &Mutex<St>, body: &str, sock: &mut TcpStream) {
         }
         Err(400) => {
             if grant == "refresh_token" {
-                // The winning process saves its tokens before the loser hears.
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
             send(sock, "400 Bad Request", &[], r#"{"error":"invalid_grant"}"#).await;
@@ -595,7 +594,6 @@ async fn relogin_closes_the_previous_http_reader_and_replaces_the_connection() -
         .await?
         .ok_or("missing first GET reader")?;
 
-    // Re-logging in while already connected must close the previous HTTP link & reader.
     login(&o, &s).await?;
     match tokio::time::timeout(Duration::from_secs(2), first_reader).await?? {
         Ok(bytes) => assert_eq!(bytes, 0),
@@ -608,7 +606,6 @@ async fn relogin_closes_the_previous_http_reader_and_replaces_the_connection() -
     until("the server to reconnect", || s.status()[0].state == "ready").await?;
     assert_eq!(echo(&s, "fresh").await?, "echo:fresh");
 
-    // A 401 during a tool call also closes the old HTTP reader when moving to needs_auth.
     o.expire();
     o.st().invalid_grant = true;
     let err = echo(&s, "denied")

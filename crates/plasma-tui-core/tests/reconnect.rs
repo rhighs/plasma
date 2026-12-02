@@ -1,5 +1,3 @@
-//! Stream resync, task tree recovery, and queue read coordination.
-
 mod common;
 
 use common::{Test, event, form, ready, send, session_info};
@@ -290,7 +288,6 @@ fn delayed_tree_cannot_revive_branch_removed_by_empty_listing() -> Test {
     let effects = update(&mut state, Msg::SessionsLoaded(vec![branch.clone()]));
     assert_effects(effects, queue_reads("ses_leaf", generation));
 
-    // Settle the reads so deduplication cannot hide a bad scope restoration.
     update(
         &mut state,
         Msg::FormsLoaded {
@@ -344,7 +341,6 @@ fn stale_leaf_queue_reads(detach: bool) -> Test {
         assert_eq!(state.request_scope(), ["ses_1"]);
     }
 
-    // Make the in-flight read stale without issuing new reads for the leaf.
     send(
         &mut state,
         event(

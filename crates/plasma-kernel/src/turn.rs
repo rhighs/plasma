@@ -18,31 +18,20 @@ use crate::{
     ev, id, kind, prompt, skill, skills,
 };
 
-/// Retries come from [`crate::step::retry_wait`]. Nothing of a failed
-/// attempt is stored or run: its parts are written and its tools called only
-/// after the retry loop, so a stream cut off midway is requested again whole.
 use crate::step::retry_limit;
 
-/// Step cap for a subagent turn so a looping child fails instead of running
-/// forever; top-level sessions are uncapped.
 const MAX_SUBAGENT_STEPS: u32 = 200;
 
-/// Read-only calls and foreground agents running at once within one step.
 const PARALLEL: usize = 10;
 
-/// How long a turn waits for MCP servers still connecting before its first
-/// request; a server that is slower joins a later request.
 const MCP_WAIT: Duration = Duration::from_secs(2);
 const MCP_FIRST_WAIT: Duration = Duration::from_secs(10);
 
-/// Model calls that may continue a response cut off by the output limit.
 const CONTINUATIONS: u32 = 3;
 
 const CONTINUE: &str =
     "Output limit reached. Continue exactly where you stopped; do not repeat or recap.";
 
-/// One task per busy session: runs queued jobs in order and exits when the
-/// queue is empty or the session is deleted.
 pub(crate) async fn drive(k: Kernel, sid: String) {
     let _session_lock = plasma_store::Store::claim_session_at(&k.inner.dir, &sid)
         .ok()
@@ -144,21 +133,14 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
     }
 }
 
-/// What a turn has made durable, so a failure ends only what is still open.
 #[derive(Default)]
 pub(crate) struct Recorded {
     started: bool,
     finished: bool,
 }
 
-/// Live signal: the end of a turn could not be written, so a waiter stops
-/// waiting for a `turn.finished` that will not come.
 pub(crate) const UNRECORDED: &str = "turn.unrecorded";
 
-/// The failure an [`UNRECORDED`] signal reports to a waiter on `child`. The
-/// signal belongs to the waiter's turn when it names that turn, else when it
-/// names the request that started it, so a turn queued ahead of the waiter's
-/// cannot end the wait.
 pub(crate) fn unrecorded(
     sig: &Signal,
     child: &str,
@@ -186,13 +168,9 @@ pub(crate) fn unrecorded(
     })
 }
 
-/// Tries, with doubled waits from [`END_WAIT`], to write the end of a turn
-/// before giving up.
 const END_TRIES: u32 = 6;
 const END_WAIT: Duration = Duration::from_millis(50);
 
-/// How a model turn ended, for the goal loop. `reason` is empty for turns
-/// that ran no model, such as a shell command.
 #[derive(Default)]
 pub(crate) struct Outcome {
     pub reason: &'static str,
@@ -260,7 +238,6 @@ struct ToolCall {
     arguments: Value,
 }
 
-/// The tool call a question request belongs to.
 struct Owner {
     sid: String,
     turn_id: String,
@@ -343,8 +320,6 @@ impl Kernel {
                 "Stopped at the output limit after {CONTINUATIONS} continuations."
             ));
         }
-        // The end is recorded even if inputs cannot settle, or the session
-        // and any task waiting on it stay running.
         if let Err(e) = self.finish_inputs(sid, turn_id).await {
             self.error(sid, &e.to_string());
         }
@@ -361,12 +336,6 @@ impl Kernel {
         Ok(out)
     }
 
-    /// Ends a turn that `turn` could not, so no waiter, task or session stays
-    /// open on it. One that never started is recorded as started and failed,
-    /// with the receipt of the prompt that never got a message. One that
-    /// started already had its end retried by `turn`, and is never rewritten
-    /// here as a failure. An end the store will not take is reported live, so
-    /// waiters give up; a restart recovers from what the log holds.
     async fn end_failed(
         &self,
         sid: &str,
@@ -413,8 +382,7 @@ impl Kernel {
         );
     }
 
-    /// Appends the end of a turn, retrying a store that refuses it.
-    async fn append_ending(&self, evs: Vec<NewEvent>) -> Result<()> {
+    pub(crate) async fn append_ending(&self, evs: Vec<NewEvent>) -> Result<()> {
         let mut wait = END_WAIT;
         let mut tries = 1;
         loop {
@@ -430,7 +398,6 @@ impl Kernel {
         }
     }
 
-    /// The events of the user message a prompt becomes.
     fn user_message(
         &self,
         sid: &str,
@@ -472,7 +439,7 @@ impl Kernel {
                 json!({ "path": f.path, "text": f.text }),
             )
         }));
-        if self.session(sid)?.title.is_empty() {
+        if job.synthetic.is_none() && self.session(sid)?.title.is_empty() {
             let title: String = text
                 .lines()
                 .find(|l| !l.trim().is_empty())
@@ -488,8 +455,6 @@ impl Kernel {
         Ok(evs)
     }
 
-    /// `/name args`: the skill's expansion follows the typed text as a
-    /// message of its own, then the model runs.
     async fn invoke(
         &self,
         sid: &str,
@@ -564,7 +529,6 @@ impl Kernel {
         self.steps(sid, turn_id, cancel, out).await
     }
 
-    /// Whether the session already holds this skill's expansion.
     async fn skill_in_history(&self, sid: &str, name: &str, text: &str) -> Result<bool> {
         let sid = sid.to_owned();
         let name = name.to_owned();
@@ -582,7 +546,6 @@ impl Kernel {
         .await
     }
 
-    /// A tool context that never prompts. Inline commands of a skill run in it.
     fn quiet(&self, root: &Path, cancel: &CancellationToken) -> Ctx {
         Ctx {
             root: root.to_owned(),
@@ -598,8 +561,6 @@ impl Kernel {
         }
     }
 
-    /// The `skill` tool: the named skill expanded; its inline commands run as
-    /// shell calls and never prompt.
     async fn skill_tool(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolRes {
         let name = input.get("name").and_then(Value::as_str).unwrap_or("");
         let args = input.get("arguments").and_then(Value::as_str).unwrap_or("");
@@ -629,8 +590,6 @@ impl Kernel {
         })
     }
 
-    /// Steering prompts queued while the turn ran join it as user messages.
-    /// Returns whether any did.
     async fn steer(&self, sid: &str, turn_id: &str) -> Result<bool> {
         let jobs: VecDeque<Job> = {
             let mut runs = self.runs();
@@ -673,9 +632,6 @@ impl Kernel {
         self.query(move |r| Ok(r.stamps(&sid)?)).await
     }
 
-    /// A file this session read or wrote that has changed on disk since gets
-    /// one reminder before the next model call. The reminder records the
-    /// `mtime` it reports, so it fires once per change.
     async fn remind(&self, sid: &str, turn_id: &str, root: &Path) -> Result<()> {
         let changed: Vec<(PathBuf, u64)> = self
             .stamps(sid)
@@ -714,9 +670,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// Tells the model which MCP tools appeared or left since this session
-    /// last looked, as a synthetic message ahead of the new request; the
-    /// first look in a process only records the baseline.
     async fn mcp_note(&self, sid: &str, turn_id: &str) -> Result<()> {
         let now = self.inner.mcp.catalog();
         let prev = self
@@ -733,8 +686,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// Characters the skill listing may take: 1% of the model's context
-    /// window in tokens, four characters each.
     fn skill_budget(&self, s: &Session) -> usize {
         let window = s
             .model
@@ -745,8 +696,6 @@ impl Kernel {
         usize::try_from(window / 25).unwrap_or(usize::MAX)
     }
 
-    /// The system prompt and tools of a session's requests, which every
-    /// step and its compaction share as the cached prefix.
     pub(crate) fn prefix(&self, s0: &Session) -> Result<(String, Vec<Tool>)> {
         let defs = self.agent_defs(Path::new(&s0.directory));
         let def = self.session_agent(&defs, s0)?;
@@ -1066,9 +1015,6 @@ impl Kernel {
             };
             Ok((input, res))
         };
-        // Publish each parallel result as it arrives. The pending parts
-        // above already set the order used for provider history. Shell
-        // commands and edits still run alone, in order.
         let together = |n: &str| {
             matches!(n, "read" | "glob" | "grep" | "web_fetch" | "web_search")
                 || n == agent::NAME
@@ -1368,8 +1314,6 @@ impl Kernel {
         }
     }
 
-    /// Runs one call with the kernel as the tools' `ask`, streaming shell
-    /// output as live deltas. Cancellation reaches the tool through `ctx`.
     async fn run_tool(
         &self,
         mid: &str,
@@ -1494,8 +1438,6 @@ impl Kernel {
         }
     }
 
-    /// Each question becomes a durable request that stays open until `reply`
-    /// answers it or its call ends.
     async fn ask(self, o: Arc<Owner>, req: Request, cancel: CancellationToken) -> Reply {
         let sid = o.sid.clone();
         let call_id = o.call.id.clone().unwrap_or_default();
@@ -1581,9 +1523,6 @@ impl Kernel {
         reply
     }
 
-    /// A `!command`: one assistant step holding a shell tool part, so the
-    /// output streams like a tool call and the model sees it next turn. The
-    /// user typed it, so it runs without asking.
     async fn run_shell(
         &self,
         sid: &str,
@@ -1669,7 +1608,7 @@ impl Kernel {
         if let Some(run) = self.runs().get_mut(sid) {
             run.cancel = None;
         }
-        self.append(vec![
+        self.append_ending(vec![
             done,
             ev(
                 sid,
@@ -1690,8 +1629,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// Runs the agent type an operator prompt mentions as the turn's one
-    /// `agent` call, with the prompt as its task, instead of a model step.
     async fn mentioned_agent(
         &self,
         sid: &str,
@@ -1761,7 +1698,6 @@ impl Kernel {
         Ok(if interrupted { "interrupted" } else { "stop" })
     }
 
-    /// Requests a cancelled tool left open are resolved as cancelled.
     async fn close_asks(&self, sid: &str, call_id: &str) -> Result<()> {
         let ids: Vec<String> = {
             let mut asks = self.asks();
@@ -1793,8 +1729,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// `usage` is what the provider reported before the step failed, so
-    /// usage totals count the tokens a failed step spent.
     async fn fail(
         &self,
         sid: &str,
@@ -1813,7 +1747,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// The step an interrupt cut short ends as failed, so it never stays open.
     async fn aborted(
         &self,
         sid: &str,
@@ -1860,8 +1793,6 @@ impl Kernel {
             let data = match d {
                 Delta::Text(t) => json!({ "message_id": mid, "part_id": "text", "delta": t }),
                 Delta::Reasoning(t) if !t.is_empty() => {
-                    // Step::push appends only to the last unsigned reasoning part.
-                    // An empty unsigned part has not yet used a visible ordinal.
                     if !matches!(
                         acc.thoughts.last(),
                         Some(Part::Reasoning { text, signature: None }) if !text.is_empty()
@@ -1901,7 +1832,6 @@ impl Kernel {
 }
 
 impl Kernel {
-    /// One inline command of a skill, as a shell call.
     async fn skill_shell(&self, ctx: &Ctx, cmd: &str) -> std::result::Result<String, String> {
         let res = plasma_tools::run("shell", json!({ "command": cmd }), ctx).await;
         skill_output(cmd, res)
@@ -1909,10 +1839,6 @@ impl Kernel {
 }
 
 impl Kernel {
-    /// The definition a subagent session runs under. An agent type that is no
-    /// longer defined is an error: running it would drop its tool limits. When
-    /// a plugin list could not be read the type may only be missing for now,
-    /// and the error is one to retry.
     fn session_agent<'a>(
         &self,
         defs: &'a [agent::Def],
@@ -1935,10 +1861,6 @@ impl Kernel {
     }
 }
 
-/// The output of an inline command of a skill. It must exit 0, or 1 for a
-/// command that uses 1 for "nothing found"; anything else, a refusal or a
-/// timeout fails the whole skill. The failure is public, so it names the exit
-/// status and never the command's output.
 fn skill_output(cmd: &str, res: ToolRes) -> std::result::Result<String, String> {
     let failed = |why: &str| format!("Shell command failed for pattern !`{cmd}`: {why}");
     let o = res.map_err(|e| match e {
@@ -1960,7 +1882,6 @@ fn skill_output(cmd: &str, res: ToolRes) -> std::result::Result<String, String> 
     }
 }
 
-/// A shell call's text without its closing `Exit code:` line.
 fn command_output(text: &str) -> String {
     let (body, last) = text.rsplit_once('\n').unwrap_or(("", text));
     if last.starts_with("Exit code: ") {
@@ -1970,8 +1891,6 @@ fn command_output(text: &str) -> String {
     }
 }
 
-/// Whether the last command of `cmd` is one that exits 1 when it finds
-/// nothing or a difference: `grep`, `find`, `diff` and `git diff`.
 fn finds_nothing(cmd: &str) -> bool {
     let last = cmd
         .rsplit(['|', ';', '&', '\n'])
@@ -1988,7 +1907,6 @@ fn finds_nothing(cmd: &str) -> bool {
     }
 }
 
-/// Arguments that are not a JSON object fail the call instead of running it.
 fn reply_json(r: &Reply) -> Value {
     match r {
         Reply::Deny(m) => json!({ "type": "deny", "message": m }),
@@ -2082,8 +2000,6 @@ fn tool_output_part(sid: &str, mid: &str, c: &Call, input: &Value, o: &Output) -
     done
 }
 
-/// A failed call. The tool's own typed facts, a timeout or a cancel, ride in
-/// `metadata` so no client has to read them from the message text.
 fn tool_error_part(
     sid: &str,
     mid: &str,

@@ -1,5 +1,3 @@
-//! Grapheme-safe wrapping: every line fits, no grapheme splits, code never wraps.
-
 use plasma_tui::layout::{blank, clip_line, expand_tabs, measure, measured, shorten, wrap_text};
 use plasma_tui::sanitise::{is_clean, sanitise};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};

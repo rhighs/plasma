@@ -1,12 +1,4 @@
-//! Live scrollable output stream viewer for a background shell command.
-//!
-//! Entering a background command from the anchored panel (click or Enter) or
-//! `/tasks` opens this view over the session transcript so the operator can
-//! read the full command, follow live output as it writes to the task log,
-//! scroll through earlier output, stop the command, and press Esc (or click
-//! the header) to return.
-
-use crate::layout::{clip_line, duration, expand_tabs, wrap_text};
+use crate::layout::{clip_line, duration, expand_tabs, wrap_spans, wrap_text};
 use crate::overlays;
 use crate::sanitise::{one_line, sanitise};
 use crate::theme::{TextRole, Theme};
@@ -18,9 +10,7 @@ use ratatui::text::{Line, Span};
 use std::io::{Read, Seek, SeekFrom};
 use std::time::SystemTime;
 
-/// Maximum trailing bytes kept in memory from a background shell log file.
 const MAX_LOG_BYTES: u64 = 512 * 1024;
-/// Minimum interval between periodic stat/read checks on tick (~5 Hz).
 const STAT_INTERVAL_MS: f64 = 200.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +26,6 @@ struct WrappedKey {
     theme: Theme,
 }
 
-/// State of an active background-shell output stream viewer.
 #[derive(Debug, Clone)]
 pub struct ShellView {
     pub task_id: String,
@@ -69,8 +58,6 @@ impl ShellView {
         }
     }
 
-    /// Re-read the log tail at most once every `STAT_INTERVAL_MS` during 30 Hz
-    /// spinner ticks. Returns `true` when the displayed output changed.
     pub fn refresh_throttled(&mut self, log_path: Option<&str>, now_ms: f64) -> bool {
         if now_ms >= self.last_stat_ms && (now_ms - self.last_stat_ms) < STAT_INTERVAL_MS {
             return false;
@@ -79,8 +66,6 @@ impl ShellView {
         self.refresh(log_path)
     }
 
-    /// Re-read the log tail only when the file path, size, or mtime changed.
-    /// Returns `true` when the displayed output changed.
     pub fn refresh(&mut self, log_path: Option<&str>) -> bool {
         let Some(path) = log_path.filter(|p| !p.trim().is_empty()) else {
             let changed = !self.output.is_empty() || self.truncated_bytes > 0;
@@ -134,8 +119,6 @@ impl ShellView {
         self.truncated_bytes
     }
 
-    /// Render the scrollable body using this viewer's cached wrapped lines and
-    /// scroll state, avoiding re-wrapping up to 512 KB on every spinner tick.
     pub fn render_body(
         &mut self,
         task: Option<&TaskInfo>,
@@ -182,8 +165,6 @@ impl ShellView {
     }
 }
 
-/// Read up to the final `max_bytes` of `path`, discarding any partial first
-/// line when reading from the middle of a large log.
 pub fn read_log_tail(path: &str, max_bytes: u64) -> (String, u64) {
     let Ok(mut file) = std::fs::File::open(path) else {
         return (String::new(), 0);
@@ -210,8 +191,6 @@ pub fn read_log_tail(path: &str, max_bytes: u64) -> (String, u64) {
     (String::from_utf8_lossy(&buf).into_owned(), start)
 }
 
-/// The full command text of a background shell task, preferring untruncated
-/// `description` over the 60-char `title`.
 pub fn command_text(task: Option<&TaskInfo>, task_id: &str) -> String {
     if let Some(task) = task {
         if let Some(desc) = task
@@ -229,7 +208,6 @@ pub fn command_text(task: Option<&TaskInfo>, task_id: &str) -> String {
     task_id.to_owned()
 }
 
-/// Whether the viewed background shell task can currently be stopped.
 pub fn stoppable(task: Option<&TaskInfo>) -> bool {
     task.is_some_and(|t| !finished(t.status))
 }
@@ -253,7 +231,6 @@ fn status_parts(
     }
 }
 
-/// Clickable top breadcrumb header bar for the command stream view.
 pub fn header_line(
     task: Option<&TaskInfo>,
     task_id: &str,
@@ -301,8 +278,6 @@ pub fn header_line(
     clip_line(Line::from(spans), width, theme)
 }
 
-/// Render the scrollable body (full command + metadata + live output stream)
-/// and slice it to `height` rows according to `scroll`.
 #[expect(
     clippy::too_many_arguments,
     reason = "render helper takes explicit read-only inputs plus mutable scroll state"
@@ -342,22 +317,22 @@ fn build_body_rows(
 
     let cmd = command_text(task, task_id);
     let cmd_width = inner.saturating_sub(2).max(1);
-    for (idx, logical) in sanitise(&cmd).split('\n').enumerate() {
-        let wrapped = wrap_text(logical, cmd_width, theme.style(TextRole::InlineCode));
-        for (w_idx, mut line) in wrapped.into_iter().enumerate() {
-            let lead = if idx == 0 && w_idx == 0 {
-                Span::styled(
-                    " $ ",
-                    theme
-                        .style(TextRole::CommandPrompt)
-                        .add_modifier(Modifier::BOLD),
-                )
-            } else {
-                Span::raw("   ")
-            };
-            line.spans.insert(0, lead);
-            rows.push(clip_line(line, width, theme));
-        }
+    for (idx, mut line) in wrap_text(&cmd, cmd_width, theme.style(TextRole::InlineCode))
+        .into_iter()
+        .enumerate()
+    {
+        let lead = if idx == 0 {
+            Span::styled(
+                " $ ",
+                theme
+                    .style(TextRole::CommandPrompt)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::raw("   ")
+        };
+        line.spans.insert(0, lead);
+        rows.push(clip_line(line, width, theme));
     }
 
     let mut meta: Vec<Span<'static>> = vec![Span::raw(" ")];
@@ -430,7 +405,7 @@ fn build_body_rows(
                 rows.push(Line::default());
                 continue;
             }
-            for mut line in wrap_text(logical, inner, style) {
+            for mut line in wrap_spans(&[Span::styled(logical.to_string(), style)], inner) {
                 line.spans.insert(0, Span::raw(" "));
                 rows.push(clip_line(line, width, theme));
             }
@@ -455,7 +430,6 @@ fn build_body_rows(
     rows
 }
 
-/// Bottom key-hint bar for the background command stream viewer.
 pub fn footer_line(running: bool, following: bool, width: u16, theme: Theme) -> Line<'static> {
     let mut pairs = vec![
         (format!("{}{}", theme.up(), theme.down()), "scroll"),

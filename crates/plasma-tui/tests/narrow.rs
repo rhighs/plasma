@@ -1,5 +1,3 @@
-//! Narrow mobile widths, short terminal heights, and Termux environment checks.
-
 mod common;
 
 use common as fixture;
@@ -90,7 +88,6 @@ fn working_line_keeps_time_and_interrupt_hint_at_mobile_widths() -> Test {
                 }
             }
 
-            // Retry notice also clips before the elapsed time and interrupt hint.
             update(
                 &mut state,
                 Msg::Event(Box::new(fixture::event(
@@ -341,7 +338,6 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
         for glyph in GLYPHS {
             let theme = Theme::new(color, glyph);
 
-            // 1. Every overlay footer fits and retains enter + esc at 32-col terminal (inner=28).
             for kind in [
                 Overlay::Sessions,
                 Overlay::Models,
@@ -378,7 +374,6 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                 }
             }
 
-            // 2. /settings keeps labels and active values readable at 32-40 cols (inner=28..36).
             let mut settings_state = fixture::ready();
             update(
                 &mut settings_state,
@@ -406,11 +401,9 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                 }
             }
 
-            // 3. /connect custom choice row keeps the active protocol visible at 32 cols.
             let mut custom_state = fixture::ready();
             custom_state.composer.set_draft("/connect custom");
             update(&mut custom_state, Msg::SubmitPrompt);
-            // Move down to the wire field (index 1) and cycle to "anthropic".
             update(&mut custom_state, Msg::OverlayMove { delta: 1 });
             update(&mut custom_state, Msg::FormInsert { value: ' ' });
             update(&mut custom_state, Msg::FormInsert { value: ' ' });
@@ -425,7 +418,6 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                 assert!(measured(line) <= 28, "{:?}", line_text(line));
             }
 
-            // 4. /help adapts column width so descriptions survive narrow terminals.
             let mut help_state = fixture::ready();
             update(
                 &mut help_state,
@@ -439,7 +431,6 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                 assert!(measured(line) <= 32, "{:?}", line_text(line));
             }
 
-            // 5. /models preserves state badge with long model IDs and details at 32 cols.
             let mut m_state = fixture::ready();
             let mut m = fixture::model("claude-opus-4-6-extended-context-preview");
             m.name = "anthropic/claude-opus-4-6-extended-context-preview".to_string();
@@ -460,7 +451,6 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                 assert!(measured(line) <= 28, "{:?}", line_text(line));
             }
 
-            // 6. /questions preserves waiting badge with long titles at 32 cols (inner=28).
             let mut q_state = fixture::ready();
             let q: plasma_protocol::FormInfo = serde_json::from_value(json!({
                 "id": "q_long",
@@ -495,7 +485,6 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                 assert!(measured(line) <= 28, "{:?}", line_text(line));
             }
 
-            // 6. /goal scrolls through all wrapped lines in a short 3-row viewport.
             let mut goal_state = fixture::ready();
             goal_state.sessions.set_metadata(
                 "ses_1",
@@ -536,7 +525,6 @@ fn multitab_form_stays_actionable_at_short_heights_and_narrow_widths() -> Test {
             let theme = Theme::new(color, glyph);
             let scope = ["ses_1".to_string()];
 
-            // Multi-tab form focused on the last tab keeps active tab & enter/esc hints at 28-36 cols.
             let mut form_reqs = plasma_tui_core::Requests::default();
             form_reqs.queue_form(serde_json::from_value(json!({
                 "id": "frm_tabs",

@@ -1,5 +1,3 @@
-//! The `/mcp` list and the failed-server line.
-
 use plasma_tui::layout::measure;
 use plasma_tui::overlays::view;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};

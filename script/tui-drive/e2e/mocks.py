@@ -1,5 +1,3 @@
-"""Pure-stdlib mock servers (local HTTP server for web_fetch, stdio MCP server)."""
-
 from __future__ import annotations
 
 import json
@@ -7,9 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-
 class LocalHttpServer:
-    """Loopback HTTP server on 127.0.0.1:0 for web_fetch E2E tests."""
 
     def __init__(self, routes: dict[str, tuple[int, str, str]] | None = None):
         self.routes: dict[str, tuple[int, str, str]] = routes or {
@@ -74,17 +70,14 @@ class LocalHttpServer:
     def __exit__(self, *exc) -> None:
         self.close()
 
-
 MOCK_MCP_SERVER_CODE = '''#!/usr/bin/env python3
 """Stdlib newline-delimited JSON-RPC 2.0 mock MCP server."""
 import json
 import sys
 
-
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\\n")
     sys.stdout.flush()
-
 
 def main():
     for raw in sys.stdin:
@@ -163,22 +156,17 @@ def main():
                 "error": {"code": -32601, "message": f"Method not found: {method}"},
             })
 
-
 if __name__ == "__main__":
     main()
 '''
 
-
 def write_mock_mcp_server(path: Path) -> Path:
-    """Write executable stdio mock MCP server script and return its path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(MOCK_MCP_SERVER_CODE, encoding="utf-8")
     path.chmod(0o755)
     return path
 
-
 def mcp_config_toml(server_script: Path, name: str = "mock") -> str:
-    """Return TOML config fragment enabling the stdio mock MCP server."""
     import sys
 
     py = sys.executable.replace("\\", "\\\\").replace('"', '\\"')

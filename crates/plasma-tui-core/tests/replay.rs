@@ -1,5 +1,3 @@
-//! Recorded event streams replay to the same transcript, block order and IDs.
-
 mod common;
 
 use common::{Test, admitted_item, ready, replay, submitted};

@@ -1,7 +1,3 @@
-//! `plasma update`: explicit foreground self-update from release channels
-//! (`stable` semver tags or rolling `dev` builds from `main`) or a local git
-//! checkout (`--source <dir>`).
-
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -45,9 +41,6 @@ impl Channel {
         }
     }
 
-    /// Infer the channel from the running binary's version string.
-    /// Builds from `main` carry `-dev.<count>+<sha>` and track `dev`;
-    /// tagged releases (`X.Y.Z`) track `stable`.
     pub fn default_for_version(version: &str) -> Self {
         if version.contains("-dev.") {
             Self::Dev
@@ -212,16 +205,21 @@ fn binary_name() -> String {
     format!("plasma{}", std::env::consts::EXE_SUFFIX)
 }
 
+fn is_github_https_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    host == "github.com" || host == "api.github.com" || host.ends_with(".githubusercontent.com")
+}
+
 fn github_token_for(url: &str) -> Option<String> {
-    let host = url
-        .strip_prefix("https://")
-        .and_then(|rest| rest.split('/').next())
-        .map(|h| h.split(':').next().unwrap_or(h))
-        .map(str::to_ascii_lowercase);
-    let is_github = host.as_deref().is_some_and(|h| {
-        h == "github.com" || h == "api.github.com" || h.ends_with(".githubusercontent.com")
-    });
-    if !is_github {
+    if !is_github_https_url(url) {
         return None;
     }
     std::env::var("GITHUB_TOKEN")
@@ -578,14 +576,26 @@ async fn update_from_source(
     let target_ref = match channel {
         Channel::Dev => "origin/main".to_owned(),
         Channel::Stable => {
-            let tags = run_cmd(&repo, "git", &["tag", "--list", "v*", "--sort=-v:refname"]).await?;
+            let tags = run_cmd(
+                &repo,
+                "git",
+                &[
+                    "-c",
+                    "versionsort.suffix=-",
+                    "tag",
+                    "--list",
+                    "v*",
+                    "--sort=-v:refname",
+                ],
+            )
+            .await?;
             tags.lines()
                 .map(str::trim)
-                .find(|t| !t.is_empty())
+                .find(|t| !t.is_empty() && !t.contains('-'))
                 .map(str::to_owned)
                 .ok_or_else(|| {
                     format!(
-                        "{} has no `v*` release tags; try --channel dev",
+                        "{} has no stable `v*` release tags; try --channel dev",
                         repo.display()
                     )
                 })?
@@ -645,7 +655,8 @@ async fn update_from_source(
     .await?;
 
     let bin_name = binary_name();
-    let built = repo.join("target/release").join(&bin_name);
+    let target_dir = resolve_target_dir(&repo).await;
+    let built = target_dir.join("release").join(&bin_name);
     if !built.is_file() {
         return Err(format!("expected built binary at {}", built.display()));
     }
@@ -662,6 +673,28 @@ async fn update_from_source(
         ))
     );
     Ok(0)
+}
+
+async fn resolve_target_dir(repo: &Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(dir);
+        return if p.is_absolute() { p } else { repo.join(p) };
+    }
+    if let Ok(out) = run_cmd(
+        repo,
+        "cargo",
+        &["metadata", "--format-version", "1", "--no-deps"],
+    )
+    .await
+        && let Ok(meta) = serde_json::from_str::<serde_json::Value>(&out)
+        && let Some(dir) = meta
+            .get("target_directory")
+            .and_then(serde_json::Value::as_str)
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
+    }
+    repo.join("target")
 }
 
 fn install_dirs() -> Result<(PathBuf, PathBuf), String> {
@@ -746,8 +779,6 @@ async fn install_binary(
             .map_err(|e| format!("{}: {e}", install_dir.display()))?;
         std::fs::create_dir_all(&bin_dir).map_err(|e| format!("{}: {e}", bin_dir.display()))?;
 
-        // Stage beside the target, then rename over it so a running binary is
-        // never overwritten in place (avoids ETXTBSY and macOS code-signature corruption).
         let staged = install_dir.join(format!(".plasma.new.{}", std::process::id()));
         if let Err(e) = std::fs::copy(&src, &staged) {
             let _ = std::fs::remove_file(&staged);
@@ -777,8 +808,6 @@ async fn install_binary(
         let dst = install_dir.join(&bin_name);
         #[cfg(windows)]
         let moved_old = {
-            // Clean up leftovers from prior self-updates, then rename any
-            // running `.exe` aside because Windows refuses in-place overwrites.
             if let Ok(rd) = std::fs::read_dir(&install_dir) {
                 for entry in rd.flatten() {
                     if entry
@@ -1026,7 +1055,6 @@ mod tests {
         let body = b"#!/bin/sh\necho plasma-ok\n";
         std::fs::write(&src, body)?;
 
-        // Same directory: must keep the installed regular file instead of replacing it with a self-symlink.
         let same = tmp.path().join("same");
         install_binary(&src, &same, &same, CodesignPolicy::Skip).await?;
         let installed = same.join("plasma");
@@ -1037,7 +1065,6 @@ mod tests {
         );
         assert_eq!(std::fs::read(&installed)?, body);
 
-        // Distinct directory: creates symlink in bin_dir pointing to install_dir/plasma.
         let install_dir = tmp.path().join("install");
         let bin_dir = tmp.path().join("bin");
         install_binary(&src, &install_dir, &bin_dir, CodesignPolicy::Skip).await?;
@@ -1051,7 +1078,6 @@ mod tests {
                     .is_symlink()
             );
 
-            // Symlinked alias pointing to install_dir: canonicalize detects same dir and skips symlink.
             let alias = tmp.path().join("alias");
             std::os::unix::fs::symlink(&same, &alias)?;
             install_binary(&src, &same, &alias, CodesignPolicy::Skip).await?;
@@ -1063,5 +1089,28 @@ mod tests {
             assert_eq!(std::fs::read(&installed)?, body);
         }
         Ok(())
+    }
+
+    #[test]
+    fn github_url_check_rejects_spoofed_hosts_and_userinfo() {
+        for ok in [
+            "https://github.com/rhighs/plasma/releases/latest",
+            "https://api.github.com/repos/rhighs/plasma/releases",
+            "https://objects.githubusercontent.com/bucket/file",
+            "https://API.GITHUB.COM/repos/x/y",
+        ] {
+            assert!(is_github_https_url(ok), "expected allowed: {ok}");
+        }
+        for bad in [
+            "http://github.com/rhighs/plasma",
+            "https://github.com:pass@evil.example/x",
+            "https://github.com@evil.example/x",
+            "https://evil.example?.githubusercontent.com",
+            "https://evil.example/.githubusercontent.com",
+            "https://notgithub.com/rhighs/plasma",
+            "https://evilgithubusercontent.com/x",
+        ] {
+            assert!(!is_github_https_url(bad), "expected rejected: {bad}");
+        }
     }
 }

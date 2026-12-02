@@ -1,11 +1,3 @@
-//! Transcript messages, the retained window and stable render blocks.
-//!
-//! A message is kept in the order the server and the live stream produced it.
-//! Blocks are derived on demand: a text part is one block, a reasoning part is
-//! one block of its own, and adjacent tool parts collapse into one tool run.
-//! Every block ID is `(messageID, partIndex)`, so a redraw at the same width
-//! addresses the same block and nothing shifts when earlier messages trim.
-
 use plasma_protocol::{
     AssistantMessage, CompactionMessage, CompactionReason, CompactionState, FinishReason, ModelRef,
     RetryInfo, SessionMessage, SessionOutcome, StructuredError, TaskStatus, TokenUsage,
@@ -15,13 +7,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-/// Messages requested when opening a session; large enough that a session
-/// loads in full instead of truncating older messages.
 pub const MESSAGE_WINDOW: usize = 100_000;
-/// Messages requested per older-page read.
 pub const PAGE_SIZE: usize = 20;
 
-/// One ordered part of an assistant message.
 #[derive(Debug, Clone)]
 pub enum AssistantPart {
     Text(TextPart),
@@ -29,14 +17,12 @@ pub enum AssistantPart {
     Tool(Box<ToolPart>),
 }
 
-/// A streamed assistant text fragment.
 #[derive(Debug, Clone)]
 pub struct TextPart {
     pub ordinal: u64,
     pub text: String,
 }
 
-/// A streamed reasoning fragment. Reasoning is a block of its own.
 #[derive(Debug, Clone)]
 pub struct ReasoningPart {
     pub ordinal: u64,
@@ -45,7 +31,6 @@ pub struct ReasoningPart {
     pub completed: Option<f64>,
 }
 
-/// A tool call's lifecycle state in the transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
     Streaming,
@@ -54,14 +39,12 @@ pub enum ToolStatus {
     Error,
 }
 
-/// A tool's input, either still arriving as JSON text or parsed.
 #[derive(Debug, Clone)]
 pub enum ToolInput {
     Streaming(String),
     Ready(serde_json::Value),
 }
 
-/// One assistant tool call.
 #[derive(Debug, Clone)]
 pub struct ToolPart {
     pub id: String,
@@ -77,7 +60,6 @@ pub struct ToolPart {
     pub completed: Option<f64>,
 }
 
-/// One assistant turn or step, split into ordered parts.
 #[derive(Debug, Clone)]
 pub struct Assistant {
     pub model: Option<ModelRef>,
@@ -269,13 +251,9 @@ pub enum MessageKind {
     Synthetic {
         text: String,
         description: Option<String>,
-        /// `metadata.source` of the message, such as `task` for the
-        /// completion notice core sends a parent when a background task ends.
         source: Option<String>,
-        /// How the tasks of a `task` message ended, when known.
         status: Option<TaskStatus>,
     },
-    /// The expansion of a `/name args` skill, which the typed text precedes.
     Skill {
         name: String,
         text: String,
@@ -302,7 +280,6 @@ pub enum MessageKind {
         reason: CompactionReason,
         summary: Option<String>,
     },
-    /// An MCP server that did not start, once per server and session.
     McpFailed {
         server: String,
         reason: String,
@@ -320,22 +297,16 @@ pub enum SkillLoadStatus {
     Canceled,
 }
 
-/// One retained message.
 #[derive(Debug, Clone)]
 pub struct TranscriptMessage {
     pub id: String,
     pub created: f64,
     pub kind: MessageKind,
-    /// A client-only row: an optimistic prompt, a connection notice or a
-    /// rejection line. Refetches keep these rows.
     pub local: bool,
-    /// Bumped by the transcript on every change, so a renderer can keep the
-    /// wrapped rows of an unchanged message.
     pub revision: u64,
 }
 
 impl TranscriptMessage {
-    /// Convert one projected wire message into the client's transcript form.
     pub fn from_wire(message: &SessionMessage) -> Self {
         match message {
             SessionMessage::User(user) => Self {
@@ -593,8 +564,6 @@ fn tool_from_wire(
     }
 }
 
-/// A stable block identity: the assistant or user message plus the index of
-/// the part inside it. A tool run uses the index of its first call.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockId {
     pub message_id: String,
@@ -616,7 +585,6 @@ impl fmt::Display for BlockId {
     }
 }
 
-/// One tool call inside a collapsed run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
     pub id: String,
@@ -626,20 +594,13 @@ pub struct ToolCall {
     pub executed: bool,
     pub started: Option<f64>,
     pub completed: Option<f64>,
-    /// The key argument the call row shows, such as a path or a command.
     pub detail: Option<String>,
-    /// The files a write, edit or patch changed.
     pub files: Vec<FileChange>,
-    /// The call's text output, collapsed to its first lines by the renderer.
     pub output: Option<String>,
-    /// The failure message of a call that errored.
     pub error: Option<String>,
-    /// What the tool reported about its result. A fact it did not report, as
-    /// in an old event, stays unknown.
     pub facts: plasma_protocol::ToolOutputMetadata,
 }
 
-/// Adjacent tool calls, rendered as one line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolRunBlock {
     pub calls: Vec<ToolCall>,
@@ -654,7 +615,6 @@ impl ToolRunBlock {
         self.calls.len()
     }
 
-    /// Unique call names in first-seen order.
     pub fn kinds(&self) -> Vec<&str> {
         let mut kinds: Vec<&str> = Vec::new();
         for call in &self.calls {
@@ -691,17 +651,12 @@ pub enum BlockKind {
     Notice {
         text: String,
     },
-    /// A turn that ended in a provider or runtime error: the message the user has to read to
-    /// know why no answer arrived. Rendered in the failed tone, never as a quiet notice.
     Failed {
         text: String,
     },
-    /// A system or synthetic message the model also reads: markdown.
     System {
         text: String,
     },
-    /// A background task's completion: one line, with its result behind a
-    /// click.
     TaskNote {
         text: String,
         status: TaskStatus,
@@ -716,14 +671,10 @@ pub enum BlockKind {
         status: CompactionState,
         summary: Option<String>,
     },
-    /// Text plasma added to the conversation on its own, such as a reminder
-    /// that a file changed on disk: one line, its text behind a click.
     Injection {
         text: String,
         body: String,
     },
-    /// A skill's expansion: `skill(name)` on one line, its text behind a
-    /// click.
     Skill {
         name: String,
         body: String,
@@ -737,17 +688,14 @@ pub enum BlockKind {
     },
 }
 
-/// One stable unit of transcript output.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
     pub id: BlockId,
     pub kind: BlockKind,
     pub complete: bool,
-    /// The revision of the message the block came from.
     pub version: u64,
 }
 
-/// The recent history a startup or session switch writes to scrollback.
 #[derive(Debug, Clone)]
 pub struct Emission {
     pub session_id: String,
@@ -772,17 +720,10 @@ impl SessionBlockCache {
 struct SessionTranscript {
     messages: Vec<TranscriptMessage>,
     holds: u32,
-    /// Whether a full message page has arrived for this session.
     loaded: bool,
-    /// The server cursor for the next older page, when one is known.
     cursor: Option<String>,
-    /// Prompts this client admitted that no message page has shown yet. A page
-    /// read before the delivery must not drop them.
     admitted: BTreeSet<String>,
-    /// Admitted prompts the kernel has not delivered yet. They stay below every
-    /// other new message so a queued prompt is never buried by agent notices.
     undelivered: BTreeSet<String>,
-    /// Deliveries that arrived before this client's admission was recorded.
     delivered: BTreeSet<String>,
     hidden: BTreeSet<String>,
     cache: Arc<SessionBlockCache>,
@@ -802,8 +743,6 @@ impl SessionTranscript {
         }
     }
 
-    /// Incrementally update cached block projections when only the last
-    /// message changed, avoiding a full-session rebuild on every streamed delta.
     fn update_tail_cache(&mut self, tail_index: usize) {
         if tail_index + 1 != self.messages.len() {
             self.invalidate_cache();
@@ -882,7 +821,6 @@ impl SessionTranscript {
     }
 }
 
-/// Every retained session transcript.
 #[derive(Debug, Clone)]
 pub struct Transcript {
     sessions: BTreeMap<String, SessionTranscript>,
@@ -893,23 +831,15 @@ pub struct Transcript {
     blocks: BlockCache,
 }
 
-/// The blocks each message projected to, by session, then by whether
-/// reasoning shows, then by message ID, with the revision they were built
-/// at. Only changed messages are projected again when a session's cache
-/// invalidates, so tool output is not joined and parsed per frame.
 #[derive(Default)]
 struct BlockCache(std::sync::Mutex<BlockMap>);
 
 type BlockMap = HashMap<String, [HashMap<String, (u64, Vec<Arc<Block>>)>; 2]>;
 
-/// How a view reshapes the cached blocks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shape {
-    /// Tool runs of one answer joined into one.
     Grouped,
-    /// Every block incomplete, so none is committed yet.
     Held,
-    /// Tool runs joined and every block held incomplete.
     GroupedHeld,
 }
 
@@ -943,13 +873,10 @@ impl Transcript {
         }
     }
 
-    /// Start keeping this session's transcript.
     pub fn ensure(&mut self, session_id: &str) {
         self.sessions.entry(session_id.to_string()).or_default();
     }
 
-    /// Drop every session transcript, and its cached blocks, that `keep`
-    /// rejects.
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.sessions.retain(|session_id, _| keep(session_id));
         let mut cache = match self.blocks.0.lock() {
@@ -959,13 +886,10 @@ impl Transcript {
         cache.retain(|session_id, _| keep(session_id));
     }
 
-    /// Whether live events for this session have a transcript to target.
     pub fn has_session(&self, session_id: &str) -> bool {
         self.sessions.contains_key(session_id)
     }
 
-    /// Whether a full message page has arrived for this session. The initial
-    /// scrollback emission waits for this so it never prints a partial list.
     pub fn is_loaded(&self, session_id: &str) -> bool {
         self.sessions
             .get(session_id)
@@ -998,21 +922,17 @@ impl Transcript {
             .map_or(0, |session| session.holds)
     }
 
-    /// Hold the retained range, for example while the operator reads an older
-    /// page.
     pub(crate) fn hold(&mut self, session_id: &str) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
         session.holds = session.holds.saturating_add(1);
     }
 
-    /// Release one hold.
     pub(crate) fn release(&mut self, session_id: &str) {
         if let Some(session) = self.sessions.get_mut(session_id) {
             session.holds = session.holds.saturating_sub(1);
         }
     }
 
-    /// Insert a message, replacing one with the same ID.
     pub fn upsert(&mut self, session_id: &str, mut message: TranscriptMessage) {
         message.revision = self.bump();
         let session = self.sessions.entry(session_id.to_string()).or_default();
@@ -1037,8 +957,6 @@ impl Transcript {
         session.invalidate_cache();
     }
 
-    /// Insert a prompt this client admitted. It is kept across page reloads
-    /// until a page contains it.
     pub fn admit(&mut self, session_id: &str, message: TranscriptMessage) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
         session.admitted.insert(message.id.clone());
@@ -1048,7 +966,6 @@ impl Transcript {
         self.upsert(session_id, message);
     }
 
-    /// Keep a pending prompt's history slot without projecting it yet.
     pub(crate) fn hide(&mut self, session_id: &str, message_id: &str) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
         if session.hidden.insert(message_id.to_string()) {
@@ -1056,7 +973,6 @@ impl Transcript {
         }
     }
 
-    /// The kernel delivered a prompt: it stops being pinned below new messages.
     pub fn delivered(&mut self, session_id: &str, message_id: &str) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
         if session.hidden.remove(message_id) {
@@ -1071,8 +987,6 @@ impl Transcript {
         }
     }
 
-    /// Move a delivered prompt in front of the message it was delivered to, so
-    /// a steer that arrives after its answer began still reads before it.
     pub fn place_before(&mut self, session_id: &str, message_id: &str, anchor: &str) {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return;
@@ -1089,16 +1003,12 @@ impl Transcript {
         session.invalidate_cache();
     }
 
-    /// Stop keeping an admitted prompt that will never be delivered.
     pub fn forget_admitted(&mut self, session_id: &str, message_id: &str) {
         if let Some(session) = self.sessions.get_mut(session_id) {
             session.admitted.remove(message_id);
         }
     }
 
-    /// Replace the projected server range, keeping live assistants, client-only
-    /// rows and admitted prompts the page does not contain yet, each placed by
-    /// its `created` time.
     pub fn replace_messages(
         &mut self,
         session_id: &str,
@@ -1160,7 +1070,7 @@ impl Transcript {
                                             && existing.revision > position)
                                 }
                                 (AssistantPart::Reasoning(_), AssistantPart::Reasoning(loaded)) => {
-                                    !loaded.text.is_empty()
+                                    !(loaded.completed.is_some() && loaded.text.is_empty())
                                 }
                                 _ => true,
                             };
@@ -1234,7 +1144,6 @@ impl Transcript {
         }
     }
 
-    /// Prepend one older page, keeping message order and client-only rows.
     pub fn prepend_messages(
         &mut self,
         session_id: &str,
@@ -1262,7 +1171,6 @@ impl Transcript {
         }
     }
 
-    /// The cursor for the next older page, if the server supplied one.
     pub fn cursor(&self, session_id: &str) -> Option<&str> {
         self.sessions
             .get(session_id)
@@ -1294,8 +1202,6 @@ impl Transcript {
         name: &str,
         status: SkillLoadStatus,
     ) {
-        // A session runs one slash command at a time. Update only the pending
-        // row, so another invocation of the same skill gets its own row.
         let pending = (status != SkillLoadStatus::Loading)
             .then(|| {
                 self.messages(session_id).iter().rev().find(|message| {
@@ -1321,8 +1227,6 @@ impl Transcript {
         );
     }
 
-    /// An idle session loads no skill: a row still `Loading` lost its end
-    /// event (a restart or a dropped stream) and shows as failed.
     pub(crate) fn settle_skill_loads(&mut self, session_id: &str) {
         let stale: Vec<(String, f64, String)> = self
             .messages(session_id)
@@ -1352,7 +1256,6 @@ impl Transcript {
         }
     }
 
-    /// Append a client notice and return its stable local ID.
     pub fn append_notice(&mut self, session_id: &str, created: f64, text: &str) -> String {
         let id = self.local_id("notice");
         self.upsert(
@@ -1370,8 +1273,6 @@ impl Transcript {
         id
     }
 
-    /// Notes that an MCP server failed to start; a server already noted in
-    /// this session is not noted again.
     pub fn mcp_failed(&mut self, session_id: &str, created: f64, server: &str, reason: &str) {
         if let Some(session) = self.sessions.get(session_id)
             && session
@@ -1397,7 +1298,6 @@ impl Transcript {
         );
     }
 
-    /// Append a rejection line and return its stable local ID.
     pub fn append_rejection(
         &mut self,
         session_id: &str,
@@ -1441,7 +1341,6 @@ impl Transcript {
         format!("{prefix}-{}", self.next_local)
     }
 
-    /// Apply an update to an assistant message, creating it on first sight.
     pub fn with_assistant<F>(&mut self, session_id: &str, message_id: &str, created: f64, apply: F)
     where
         F: FnOnce(&mut Assistant),
@@ -1497,9 +1396,6 @@ impl Transcript {
         }
     }
 
-    /// Apply an update only when the assistant message is already retained.
-    /// Late or stale streaming events that target a trimmed or unknown message
-    /// are dropped instead of creating a phantom turn.
     pub fn edit_assistant<F>(&mut self, session_id: &str, message_id: &str, apply: F)
     where
         F: FnOnce(&mut Assistant),
@@ -1522,7 +1418,6 @@ impl Transcript {
         }
     }
 
-    /// Close the previous open assistant when a new step starts.
     pub fn close_active_assistant(&mut self, session_id: &str, except_id: &str, created: f64) {
         let revision = self.bump();
         let Some(session) = self.sessions.get_mut(session_id) else {
@@ -1542,7 +1437,6 @@ impl Transcript {
         }
     }
 
-    /// Drop a scheduled retry once the execution settles.
     pub fn clear_active_retry(&mut self, session_id: &str) {
         let revision = self.bump();
         let Some(session) = self.sessions.get_mut(session_id) else {
@@ -1563,8 +1457,6 @@ impl Transcript {
         }
     }
 
-    /// Settle any open streaming or running tools when a step fails or an
-    /// execution terminates without individual `session.tool.failed` events.
     pub fn settle_open_tools(&mut self, session_id: &str, completed: f64, error: &StructuredError) {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return;
@@ -1586,8 +1478,6 @@ impl Transcript {
         }
     }
 
-    /// A 20-message page counted from the newest retained message: index `0`
-    /// is the newest page, index `1` the page before it.
     pub fn page(&self, session_id: &str, index: usize) -> Vec<&TranscriptMessage> {
         let Some(session) = self.sessions.get(session_id) else {
             return Vec::new();
@@ -1653,9 +1543,6 @@ impl Transcript {
         })
     }
 
-    /// Render blocks for a retained range. Each block is shared with the
-    /// per-session cache, so repeated reads copy only pointers when nothing
-    /// in the session changed.
     pub fn blocks(&self, session_id: &str, reasoning_visible: bool) -> Vec<Arc<Block>> {
         let Some(session) = self.sessions.get(session_id) else {
             return Vec::new();
@@ -1664,8 +1551,6 @@ impl Transcript {
             .clone()
     }
 
-    /// [`Self::blocks`] reshaped. Memoized per session and shape until that
-    /// session mutates, so a frame does not re-scan or re-group blocks.
     pub(crate) fn shaped_blocks(
         &self,
         session_id: &str,
@@ -1694,7 +1579,6 @@ impl Transcript {
         .clone()
     }
 
-    /// The startup/session-switch page: every retained message.
     pub fn emit_recent(&self, session_id: &str, reasoning_visible: bool) -> Emission {
         let Some(session) = self.sessions.get(session_id) else {
             return Emission {
@@ -1718,9 +1602,6 @@ fn is_user_shell_run(run: &ToolRunBlock) -> bool {
     run.calls.iter().any(|call| call.id.starts_with("shell_"))
 }
 
-/// Joins tool runs that follow each other across the steps of one answer,
-/// with nothing shown between them, into one run under the first one's id.
-/// Operator `!` shell commands (`shell_*`) always stay separate runs.
 pub fn group_tools(blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
     let mut out: Vec<Arc<Block>> = Vec::with_capacity(blocks.len());
     let mut run: Option<Block> = None;
@@ -1741,9 +1622,7 @@ pub fn group_tools(blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
             continue;
         }
         match out.pop() {
-            Some(prev)
-                if matches!(&prev.kind, BlockKind::ToolRun(p) if !is_user_shell_run(p)) =>
-            {
+            Some(prev) if matches!(&prev.kind, BlockKind::ToolRun(p) if !is_user_shell_run(p)) => {
                 let mut first = Arc::unwrap_or_clone(prev);
                 join(&mut first, &block, next);
                 run = Some(first);
@@ -1795,7 +1674,6 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             complete: !message.local,
             version: message.revision,
         }),
-        // The subagent block already owns a finished child's result.
         MessageKind::Synthetic {
             source: Some(source),
             ..
@@ -1894,8 +1772,6 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
                 version: message.revision,
             });
         }
-        // A notice carries no interactive affordance: a rejected prompt, a
-        // a shell echo or a connection line is final as soon as it exists.
         MessageKind::Notice { text } => blocks.push(Block {
             id: BlockId::new(message.id.clone(), 0),
             kind: BlockKind::Notice { text: text.clone() },
@@ -1951,16 +1827,13 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
     blocks
 }
 
-/// Prefix/suffix for wait-only shell tool details (no `command`, only `wait`).
 const SHELL_WAIT_PREFIX: &str = "waiting up to ";
 const SHELL_WAIT_SUFFIX: &str = "s for a background task";
 
-/// Format a wait-only shell detail, e.g. `waiting up to 30s for a background task`.
 pub fn shell_wait_detail(secs: u64) -> String {
     format!("{SHELL_WAIT_PREFIX}{secs}{SHELL_WAIT_SUFFIX}")
 }
 
-/// Whether `detail` is a formatted wait-only shell status rather than a command.
 pub fn is_shell_wait_detail(detail: &str) -> bool {
     detail
         .strip_prefix(SHELL_WAIT_PREFIX)
@@ -1968,9 +1841,6 @@ pub fn is_shell_wait_detail(detail: &str) -> bool {
         .is_some_and(|num| !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// The detail cell of a tool call: the key argument the header shows, such as
-/// the file path, the command or the pattern. Input still streaming as JSON
-/// text is scanned for the key so the row names its target before it parses.
 pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     if tool.name == "question" {
         return question_detail(tool);
@@ -2025,7 +1895,6 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     Some(value)
 }
 
-/// An input object as one line of JSON; `None` when it carries nothing.
 fn json_summary(value: &serde_json::Value) -> Option<String> {
     let empty = match value {
         serde_json::Value::Null => true,
@@ -2124,8 +1993,6 @@ fn span_detail(tool: &ToolPart) -> Option<String> {
     }
 }
 
-/// A question call's answers by header, such as `Plan: Large; Scope: All`;
-/// the questions it asks while no answer has arrived.
 fn question_detail(tool: &ToolPart) -> Option<String> {
     let ToolInput::Ready(input) = &tool.input else {
         return None;
@@ -2168,8 +2035,6 @@ fn question_detail(tool: &ToolPart) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-/// What a code-mode script calls, such as `git.status, fs.read`; its
-/// first line when it calls no tool.
 fn code_calls(code: &str) -> String {
     let ident = |text: &str| -> String {
         text.chars()
@@ -2208,10 +2073,6 @@ fn code_calls(code: &str) -> String {
     calls.join(", ")
 }
 
-/// A background agent's completion arrives as a `<task-notification>` user
-/// prompt; it shows as its one-line summary, not as something the user typed.
-/// How the tasks a `task` message covers ended: failed if any failed, timed
-/// out if any did, cancelled if all were, otherwise completed.
 pub(crate) fn task_status(metadata: &serde_json::Value) -> Option<TaskStatus> {
     let list = metadata.get("tasks")?.as_array()?;
     let has = |s: &str| {
@@ -2244,9 +2105,6 @@ const STATES: [&str; 6] = [
     "paused",
 ];
 
-/// A task note's one row as `label · state`, from its description
-/// (`task <title> finished`) or the model-facing text (`task <id> "<title>"
-/// completed`); anything else is left as it is.
 pub(crate) fn task_row(text: &str) -> String {
     let text = text.trim();
     let first = text
@@ -2278,7 +2136,6 @@ pub(crate) fn task_row(text: &str) -> String {
     format!("{label} \u{b7} {state}")
 }
 
-/// What a note the model reads says, as the row a user reads.
 pub(crate) fn human_note(text: &str) -> String {
     let t = text.trim();
     let running = |title: &str| format!("{title} \u{b7} running in background");
@@ -2308,8 +2165,6 @@ pub fn task_notification(text: &str) -> Option<String> {
     Some(summary.to_string())
 }
 
-/// A team board call as one line: `→ @lead #api  text` for a post, `read
-/// #api` for a read. Streaming input shows the text as it arrives.
 fn board_detail(tool: &ToolPart) -> Option<String> {
     let input = match &tool.input {
         ToolInput::Ready(v) => v.clone(),
@@ -2511,7 +2366,6 @@ fn detail_key(name: &str) -> &'static str {
     }
 }
 
-/// The first file a patch touches, from its `*** Update File: path` lines.
 fn patch_target(patch: &str) -> Option<String> {
     patch.lines().find_map(|line| {
         ["*** Update File:", "*** Add File:", "*** Delete File:"]
@@ -2522,8 +2376,6 @@ fn patch_target(patch: &str) -> Option<String> {
     })
 }
 
-/// The string value of `key` in JSON text that may stop anywhere, decoded as
-/// far as it arrived. `None` until the value's opening quote is in.
 fn partial_string(text: &str, key: &str) -> Option<String> {
     let needle = format!("\"{key}\"");
     let mut offset = 0;
@@ -2567,7 +2419,6 @@ fn partial_string(text: &str, key: &str) -> Option<String> {
     None
 }
 
-/// The non-negative integer value of `key` in partial JSON text.
 fn partial_u64(text: &str, key: &str) -> Option<u64> {
     let needle = format!("\"{key}\"");
     let mut offset = 0;
@@ -2588,7 +2439,6 @@ fn partial_u64(text: &str, key: &str) -> Option<u64> {
     None
 }
 
-/// One file a write, edit or patch changed, from the call's `metadata.files`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct FileChange {
     pub file: String,
@@ -2600,16 +2450,12 @@ pub struct FileChange {
     pub deletions: u64,
     #[serde(default)]
     pub patch: Option<String>,
-    /// The patch's size when it is too large to keep and show.
     #[serde(default)]
     pub omitted: Option<u64>,
 }
 
 const PATCH_CAP: usize = 1 << 20;
 
-/// The file changes a call's metadata reports: its `files`, else the unified
-/// `patch` the server stores for every write and edit. Metadata of any other
-/// shape carries none.
 pub fn file_changes(tool: &ToolPart) -> Vec<FileChange> {
     #[derive(serde::Deserialize)]
     struct Files {
@@ -2668,7 +2514,6 @@ pub fn file_changes(tool: &ToolPart) -> Vec<FileChange> {
     }]
 }
 
-/// The call's text output joined, or `None` when it returned no text.
 fn tool_output(tool: &ToolPart) -> Option<String> {
     let text = tool
         .content
@@ -2780,9 +2625,6 @@ fn assistant_blocks(
             }
         }
     }
-    // A failed step carries the only explanation the user gets, so it becomes a block even when
-    // the turn produced no text or tool output. Without this the transcript shows an empty answer
-    // and the reason dies with the event.
     if let Some(error) = &assistant.error {
         blocks.push(Block {
             id: BlockId::new(message.id.clone(), assistant.content.len()),
@@ -2911,14 +2753,12 @@ mod tests {
             None
         );
 
-        // Escapes (\n, \t, \\, \", incomplete \u) and earlier mention of "command" in another field.
         let escaped = r#"{"description":"mentions \"command\" here","command":"echo \"ok\"\\path\tcol\nline2\u00"#;
         assert_eq!(
             tool_detail(&tool("shell", ToolInput::Streaming(escaped.to_string()))).as_deref(),
             Some("echo \"ok\"\\path\tcol\nline2")
         );
 
-        // Wait-only shell calls (ready and streaming, including empty command).
         assert_eq!(
             tool_detail(&tool("shell", ToolInput::Ready(json!({ "wait": 30 })))).as_deref(),
             Some("waiting up to 30s for a background task")

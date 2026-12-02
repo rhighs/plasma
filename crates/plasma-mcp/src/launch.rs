@@ -50,12 +50,7 @@ pub(crate) fn resolve(prog: &str, path: &OsStr, pathext: &str) -> Option<Resolve
 }
 
 #[cfg(windows)]
-fn resolve_in(
-    prog: &str,
-    path: &std::ffi::OsStr,
-    pathext: &str,
-    cwd: &Path,
-) -> Option<Resolved> {
+fn resolve_in(prog: &str, path: &std::ffi::OsStr, pathext: &str, cwd: &Path) -> Option<Resolved> {
     if prog.contains(['/', '\\']) && !Path::new(prog).is_absolute() {
         let joined = cwd.join(prog);
         if let Some(found) = resolve(&joined.to_string_lossy(), path, pathext) {

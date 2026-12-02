@@ -7,14 +7,12 @@ const NAME_MAX: usize = 64;
 const DESC_MAX: usize = 400;
 pub const RESULT_MAX: usize = 25_000;
 
-/// A parameter a Streamable HTTP request mirrors into `Mcp-Param-<name>`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Mirror {
     pub(crate) name: String,
     pub(crate) path: Vec<String>,
 }
 
-/// A server tool as the model sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
     pub name: String,
@@ -27,8 +25,6 @@ pub struct Tool {
 }
 
 impl Tool {
-    /// The `Mcp-Param-*` headers of a call: each annotated argument that is
-    /// present and a string, integer or boolean.
     pub(crate) fn param_headers(&self, args: &Value) -> Vec<(String, String)> {
         self.mirrors
             .iter()
@@ -48,7 +44,6 @@ impl Tool {
             .collect()
     }
 
-    /// A rough prompt cost, counted like the rest of the first request.
     pub fn tokens(&self) -> usize {
         let json = json!({
             "name": self.name,
@@ -65,8 +60,6 @@ fn fnv(s: &str) -> u32 {
     })
 }
 
-/// `mcp__<server>__<tool>` limited to letters, digits, `_` and `-`, and to 64
-/// characters; a longer name keeps its start and ends in a hash of the whole.
 pub(crate) fn full_name(server: &str, tool: &str) -> String {
     let clean: String = tool
         .chars()
@@ -154,9 +147,6 @@ fn walk(node: &Value, path: &mut Vec<String>, out: &mut Vec<Mirror>, stray: &mut
     ok
 }
 
-/// The `x-mcp-header` parameters of an input schema, or why the tool is invalid:
-/// a header name that is empty, not a token, repeated, on a parameter that is
-/// not a string, integer or boolean, or on one not reached through `properties`.
 fn mirrors(schema: &Value) -> Result<Vec<Mirror>, ()> {
     let (mut out, mut stray) = (Vec::new(), 0);
     if walk(schema, &mut Vec::new(), &mut out, &mut stray) && stray == 0 {
@@ -166,9 +156,6 @@ fn mirrors(schema: &Value) -> Result<Vec<Mirror>, ()> {
     }
 }
 
-/// Builds the model-facing tools of one server's `tools/list` entries. With
-/// `mirror` (Streamable HTTP, 2026-07-28) a tool whose `x-mcp-header`
-/// annotations are invalid is left out.
 pub(crate) fn build(
     server: &str,
     raw: &[Value],
@@ -203,6 +190,12 @@ pub(crate) fn build(
             .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
         if let Some(o) = schema.as_object_mut() {
             o.remove("$schema");
+            if o.get("type").and_then(Value::as_str) != Some("object") {
+                o.insert("type".to_owned(), json!("object"));
+            }
+            if !o.get("properties").is_some_and(Value::is_object) {
+                o.insert("properties".to_owned(), json!({}));
+            }
         }
         out.push(Tool {
             name: full,
@@ -223,7 +216,6 @@ pub(crate) fn build(
     Ok(out)
 }
 
-/// What an `input_required` result asks for, as the model reads it.
 fn input_wanted(res: &Value) -> String {
     let mut kinds: Vec<&str> = res
         .get("inputRequests")
@@ -247,7 +239,6 @@ fn input_wanted(res: &Value) -> String {
     }
 }
 
-/// A `tools/call` result as text. `Err` is an `isError` result.
 pub(crate) fn render(res: &Value) -> Result<String, String> {
     if res.get("resultType").and_then(Value::as_str) == Some("input_required") {
         return Err(input_wanted(res));
@@ -316,7 +307,6 @@ fn truncate(text: String) -> String {
     head
 }
 
-/// Each ready server's model-facing tool names.
 pub type Catalog = BTreeMap<String, Vec<String>>;
 
 const NOTE_NAMES: usize = 8;
@@ -333,8 +323,6 @@ fn names(sign: char, v: &[&String]) -> String {
     out.join(", ")
 }
 
-/// What changed between two catalogs, as one line for the model; `None`
-/// when nothing did.
 pub fn changes(prev: &Catalog, now: &Catalog) -> Option<String> {
     let mut parts = Vec::new();
     for (server, tools) in now {

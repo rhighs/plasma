@@ -1,6 +1,3 @@
-//! The inline runtime surface: terminal setup, viewport layout, status fitting
-//! and the screen renderer.
-
 mod common;
 
 use plasma_tui::agents;
@@ -774,8 +771,6 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
             );
         }
 
-        // 12 agents (hidden = 4) focused at narrow widths 39 and 40 keeps all hints intact,
-        // and tabbed fields never emit raw '\t' into rendered spans.
         let many = AgentPanel {
             agents: (0..12)
                 .map(|i| AgentRow {
@@ -850,7 +845,6 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
         }
     }
 
-    // Multi-line + tab inputs in working strip and agent panel preserve word separation.
     let t = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let mut nl_state = common::ready();
     nl_state
@@ -1048,9 +1042,6 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
         let tail = transcript::tail_lines(&plan);
         let tail_text: Vec<String> = tail.iter().map(text).collect();
 
-        // Because this run contains a user-typed `shell_*` command, it is NOT
-        // collapsed into a summary row; its calls render directly and user
-        // stdout, diffs, and errors stay visible.
         assert!(
             !tail_text.iter().any(|l| l.contains(t.chevron(false))),
             "{tail_text:#?}"
@@ -1078,7 +1069,6 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
             "{tail_text:#?}"
         );
 
-        // Viewport::Inline draw remains bounded.
         let screen = Screen {
             tail,
             prompt: vec![Line::from(" > ")],
@@ -1095,7 +1085,6 @@ fn inline_compact_stacks_quiet_calls_tightly_and_preserves_diffs_errors_and_user
             assert!(measure(row) <= 80, "{glyphs:?} inline overflow: {row:?}");
         }
 
-        // Ctrl+O (`set_expand_all(true)`) expands uncommitted inline tail calls.
         let mut open_renderer = Renderer::new(t);
         open_renderer.set_compact(true);
         open_renderer.set_expand_all(true);
@@ -1121,8 +1110,6 @@ fn working_strip_spinner_and_shimmer_sweep_plasma_hues_and_stay_bold_mono_withou
 
     let epoch_now = 1_795_800_000_000.0_f64;
 
-    // 1. Color tiers (TrueColor dark/light, Ansi256, Ansi16 dark/light) × Blocks/Ascii:
-    //    real Unix epoch ms must sweep spinner & shimmer hues without quantizing to 0.
     for (color, light) in [
         (ColorTier::TrueColor, false),
         (ColorTier::TrueColor, true),
@@ -1204,7 +1191,6 @@ fn working_strip_spinner_and_shimmer_sweep_plasma_hues_and_stay_bold_mono_withou
         }
     }
 
-    // 2. Mono & NO_COLOR: bold emphasis preserved, zero fg/bg color emitted, lead advances.
     let no_color_env: BTreeMap<String, String> = [
         ("NO_COLOR".to_string(), "1".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
@@ -1254,7 +1240,6 @@ fn working_strip_spinner_and_shimmer_sweep_plasma_hues_and_stay_bold_mono_withou
         }
     }
 
-    // 3. Waiting (`retry_notice`) uses TextRole::Waiting instead of plasma shimmer.
     let mut waiting_state = common::ready();
     update(
         &mut waiting_state,
@@ -1301,7 +1286,6 @@ fn tail_from_top_preserves_orb_top_and_wordmark_on_short_viewport() -> Test {
         "expected wordmark on row 1: {expected_row1:?}"
     );
 
-    // A short 80x9 terminal leaves only 5 tail rows (< 7 welcome rows).
     let mut term = Terminal::with_options(
         TestBackend::new(80, 9),
         TerminalOptions {

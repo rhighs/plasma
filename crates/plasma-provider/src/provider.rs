@@ -10,15 +10,10 @@ use crate::effort::{self, Levels, Source, Think};
 use crate::error::Error;
 use crate::types::{Effort, ModelRequest, Style};
 
-/// The output cap sent to an Anthropic model plasma has no limits for; the
-/// wire requires one.
 pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
 
-/// Providers whose `/responses` answered as missing, by `(name, base_url)`.
 static NO_RESPONSES: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
 
-/// An OpenAI `gpt-*` or `o1`, `o3`, `o4` model, with or without a gateway
-/// prefix such as `openai/`. The open-weight gpt-oss is served on chat.
 fn openai_model(model: &str) -> bool {
     let id = model.rsplit('/').next().unwrap_or(model);
     !id.starts_with("gpt-oss")
@@ -46,17 +41,11 @@ impl Wire {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Auth {
     None,
-    /// `header` overrides the default bearer header.
-    Key {
-        env: String,
-        header: Option<String>,
-    },
+    Key { env: String, header: Option<String> },
     ChatGpt,
-    /// Anthropic: supports both Claude Pro/Max OAuth (`anthropic.toml`) and API keys (`ANTHROPIC_API_KEY` or `anthropic`).
     Anthropic,
 }
 
-/// USD per million tokens.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Price {
@@ -75,30 +64,18 @@ pub struct Price {
 pub struct Model {
     pub id: String,
     pub price: Option<Price>,
-    /// Output token cap; the request field depends on the wire and provider style.
     pub max_output: Option<u32>,
-    /// Context window in tokens.
     pub context: Option<u32>,
-    /// The highest reasoning effort the model takes, on the usual ladder.
-    /// `efforts` says exactly which.
     pub effort: Option<Effort>,
-    /// Every reasoning effort the model takes, lowest to highest, as the
-    /// provider spells them. Overrides what the provider reports.
     pub efforts: Option<Vec<Effort>>,
-    /// The effort the model uses when none is sent.
     pub default: Option<Effort>,
-    /// The model cannot switch reasoning off.
     #[serde(default)]
     pub mandatory: bool,
-    /// `false` says the model takes no reasoning effort.
     pub reasoning: Option<bool>,
-    /// Sends this model over the other OpenAI wire than the provider's, for a
-    /// gateway that serves it better there.
     pub wire: Option<Wire>,
 }
 
 impl Model {
-    /// What the provider file says about this model's reasoning, if anything.
     fn declared(&self) -> Option<Levels> {
         let efforts = match (&self.efforts, &self.effort, self.reasoning) {
             (_, _, Some(false)) => Vec::new(),
@@ -116,8 +93,6 @@ impl Model {
     }
 }
 
-/// `low`, `medium`, `high` and then `top` itself, for a provider that names only
-/// the highest effort its model takes.
 fn ladder(top: &Effort) -> Vec<Effort> {
     let mut out: Vec<Effort> = [Effort::LOW, Effort::MEDIUM, Effort::HIGH]
         .into_iter()
@@ -127,8 +102,6 @@ fn ladder(top: &Effort) -> Vec<Effort> {
     out
 }
 
-/// What plasma knows about one model: a provider's `[[models]]` entry, what the
-/// provider reports, else the built-in table.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Spec {
     pub output: Option<u32>,
@@ -138,9 +111,6 @@ pub struct Spec {
 
 struct Known(&'static str, u32, u32);
 
-/// Prefix-matched, most specific first. Anthropic: platform.claude.com
-/// models overview; OpenAI: developers.openai.com/api/docs/models, read
-/// 2026-11-21. Reasoning levels are in `effort::FAMILIES`.
 const ANTHROPIC: &[Known] = &[
     Known("claude-opus-4-5", 64_000, 200_000),
     Known("claude-sonnet-4-5", 64_000, 200_000),
@@ -173,17 +143,12 @@ const OPENAI: &[Known] = &[
     Known("gpt-5", 128_000, 400_000),
 ];
 
-/// Where plasma learns reasoning levels not declared in the provider's config.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Discovery {
-    /// The provider's own model list, and a LiteLLM gateway's `/model/info`
-    /// for a provider on a host plasma does not know.
     #[default]
     Auto,
-    /// Always read `/model/info` too.
     Litellm,
-    /// Only the provider file and the built-in table.
     None,
 }
 
@@ -197,7 +162,6 @@ impl Discovery {
     }
 }
 
-/// How a provider discovers and sends reasoning options, plus its chat wire style.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Reasoning {
     pub style: Style,
@@ -221,7 +185,6 @@ enum CredentialKind {
     AnthropicOAuth,
 }
 
-/// A credential. `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Key {
     pub(crate) secret: String,
@@ -254,8 +217,6 @@ impl Key {
         }
     }
 
-    /// Whether this credential uses Anthropic OAuth Bearer authentication
-    /// (from an OAuth login or an `sk-ant-oat` setup token).
     pub(crate) fn is_anthropic_oauth(&self) -> bool {
         self.kind == CredentialKind::AnthropicOAuth || self.secret.starts_with("sk-ant-oat")
     }
@@ -268,7 +229,6 @@ impl fmt::Debug for Key {
 }
 
 impl Provider {
-    /// Whether synchronous credentials (or `Auth::None`) are available for this provider.
     pub fn has_credentials(&self, cred_dir: &Path) -> bool {
         match &self.auth {
             Auth::None => true,
@@ -280,8 +240,6 @@ impl Provider {
         }
     }
 
-    /// A non-empty env var wins; otherwise `<cred_dir>/<provider name>` holds the
-    /// key. Subscription OAuth tokens resolve through `crate::key`.
     pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
         let secret = |s: String| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         let env = match &self.auth {
@@ -304,8 +262,6 @@ impl Provider {
             })
     }
 
-    /// The wire `model` goes over: its own `wire`, else `/responses` for an
-    /// OpenAI model on a plain chat provider, else the provider's.
     pub fn wire_of(&self, model: &str) -> Wire {
         match self
             .models
@@ -326,9 +282,6 @@ impl Provider {
         )
     }
 
-    /// Whether `model` takes `/responses` only because it is an OpenAI model
-    /// on a chat provider that has not turned out to lack the endpoint. Not for
-    /// Openrouter or Deepseek providers, nor a model with its own `wire`.
     pub(crate) fn defaults_to_responses(&self, model: &str) -> bool {
         self.wire == Wire::OpenaiChat
             && matches!(self.reasoning.style, Style::Default | Style::Openai)
@@ -343,7 +296,6 @@ impl Provider {
                 .contains(&self.responses_key())
     }
 
-    /// Sends this provider's models to chat for the rest of the process.
     pub(crate) fn lacks_responses(&self) {
         NO_RESPONSES
             .lock()
@@ -351,7 +303,6 @@ impl Provider {
             .insert(self.responses_key());
     }
 
-    /// Clears any remembered `/responses` fallback for this provider.
     pub(crate) fn forget_responses(&self) {
         NO_RESPONSES
             .lock()
@@ -377,8 +328,6 @@ impl Provider {
         }
     }
 
-    /// The reasoning levels of `model`: the provider file, else what the provider
-    /// reported, else the built-in table; a model in none of them takes none.
     pub fn levels(&self, model: &str) -> Levels {
         if let Some(mut l) = self
             .models
@@ -398,10 +347,6 @@ impl Provider {
             .unwrap_or_else(|| Levels::none(Source::Table))
     }
 
-    /// A chat-wire provider is often a gateway that maps `reasoning_effort` onto
-    /// its own scale, so the built-in levels of Claude and GPT models stop at
-    /// `high` there until the gateway reports its own, also when a GPT model
-    /// goes to its `/responses` by default.
     fn capped(&self, model: &str, mut l: Levels) -> Levels {
         let id = model.rsplit('/').next().unwrap_or(model);
         if (self.wire_of(model) == Wire::OpenaiChat || self.defaults_to_responses(model))
@@ -414,8 +359,6 @@ impl Provider {
         l
     }
 
-    /// Sets the output cap and reasoning for `req.model` at `want`, clamped
-    /// to what the model takes.
     pub fn tune(&self, req: &mut ModelRequest, want: &Effort) {
         let s = self.spec(&req.model);
         let anthropic = self.wire_of(&req.model) == Wire::Anthropic;
@@ -442,8 +385,6 @@ impl Provider {
     }
 }
 
-/// The thinking token budget an Anthropic model without adaptive thinking
-/// gets for `effort`; none switches thinking off.
 fn budget(effort: &Effort) -> Option<u32> {
     match effort.as_str() {
         "none" => None,
@@ -592,8 +533,6 @@ pub fn builtins() -> Vec<Provider> {
         .collect()
 }
 
-/// A `[providers.<name>]` table from the user's `config.toml`. Every field is
-/// optional: a table with a preset's name overrides that preset field by field.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Patch {
@@ -606,11 +545,9 @@ pub struct Patch {
     pub discovery: Option<Discovery>,
 }
 
-/// The `[providers]` tables of one `config.toml`, by name.
 pub type Patches = BTreeMap<String, Patch>;
 
 impl Patch {
-    /// Overlays every set field of `over` on top of `self`.
     #[must_use]
     pub fn merge(&self, over: &Self) -> Self {
         Self {
@@ -624,9 +561,6 @@ impl Patch {
         }
     }
 
-    /// Applies this table on top of the preset of the same name, field by
-    /// field. A new name needs the fields a preset would supply: `wire` and
-    /// `base_url`.
     pub fn apply(
         &self,
         name: &str,
@@ -678,8 +612,6 @@ impl Patch {
     }
 }
 
-/// Built-in providers with the `[providers.*]` tables from `file` applied on
-/// top field by field, sorted by name.
 pub fn catalog(patches: &Patches, file: &Path) -> Result<Vec<Provider>, Error> {
     let mut providers: BTreeMap<String, Provider> = builtins()
         .into_iter()
@@ -692,8 +624,6 @@ pub fn catalog(patches: &Patches, file: &Path) -> Result<Vec<Provider>, Error> {
     Ok(providers.into_values().collect())
 }
 
-/// API key authentication declared in configuration: an env var name and an
-/// optional header override. Never holds a secret value.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthSpec {
@@ -725,7 +655,6 @@ fn check_url(base_url: &str, fail: &dyn Fn(String) -> Error) -> Result<(), Error
     Ok(())
 }
 
-/// How a provider's fields are resolved and validated.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal constructor validates all provider config fields in one pass"
@@ -775,6 +704,21 @@ fn build(
 }
 
 fn check_model(m: &Model, fail: &dyn Fn(String) -> Error) -> Result<(), Error> {
+    if let Some(p) = &m.price {
+        for (field, rate) in [
+            ("input", p.input),
+            ("output", p.output),
+            ("cache_read", p.cache_read),
+            ("cache_write", p.cache_write),
+        ] {
+            if !rate.is_finite() || rate < 0.0 {
+                return Err(fail(format!(
+                    "model `{}`: price.{field} must be a non-negative finite number",
+                    m.id
+                )));
+            }
+        }
+    }
     match (&m.default, &m.efforts) {
         (Some(d), Some(list)) if !list.contains(d) => Err(fail(format!(
             "model `{}`: default `{d}` is not one of its efforts",

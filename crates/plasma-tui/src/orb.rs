@@ -1,8 +1,3 @@
-//! Animated 3D plasma orb for the TUI header.
-//!
-//! Renders half-blocks (`▀`/`▄`/`█`) in color block mode, shaded blocks
-//! (`░▒▓█`) in mono/`NO_COLOR`, and ASCII density ramps in ASCII glyph mode.
-
 use crate::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -24,21 +19,17 @@ fn phase_rad(sec: f64, rad_per_sec: f64) -> f32 {
     (sec * rad_per_sec).rem_euclid(TAU) as f32
 }
 
-/// Standard header orb dimensions in terminal cells (14 cols x 7 rows = 14x14 subpixels).
 pub const ORB_WIDTH: usize = 14;
 pub const ORB_HEIGHT: usize = 7;
 
-/// Render the morphing plasma orb at timestamp `now_ms` (milliseconds).
 pub fn orb_lines(now_ms: f64, theme: Theme) -> Vec<Line<'static>> {
     render_orb(ORB_WIDTH, ORB_HEIGHT, now_ms, theme)
 }
 
-/// Render a smaller morphing orb for compact/narrow terminals.
 pub fn mini_orb_lines(now_ms: f64, theme: Theme) -> Vec<Line<'static>> {
     render_orb(8, 4, now_ms, theme)
 }
 
-/// Render the `"plasma"` wordmark with a smooth animated plasma hue sweep.
 pub fn wordmark(now_ms: f64, theme: Theme) -> Vec<Span<'static>> {
     let letters = "plasma";
     if theme.color_tier() == ColorTier::Mono {
@@ -66,8 +57,6 @@ pub fn wordmark(now_ms: f64, theme: Theme) -> Vec<Span<'static>> {
         .collect()
 }
 
-/// Precomputed oscillator phases reduced in `f64` per cycle period before
-/// casting to `f32`, avoiding Unix-epoch `f32` quantization freezes.
 #[derive(Clone, Copy)]
 struct OrbPhase {
     hot_x: f32,
@@ -102,7 +91,6 @@ impl OrbPhase {
     }
 }
 
-/// One sampled sub-pixel of the 3D plasma sphere.
 #[derive(Clone, Copy)]
 struct Sample {
     inside: bool,
@@ -183,8 +171,6 @@ fn render_orb(cols: usize, rows: usize, now_ms: f64, theme: Theme) -> Vec<Line<'
     out
 }
 
-/// Combine the upper and lower sub-rows of a terminal cell for density modes so
-/// `Ascii` and `Mono` match half-block vertical coverage.
 fn combine_subpixels(top: Sample, bot: Sample) -> Sample {
     match (top.inside, bot.inside) {
         (true, true) => Sample {
@@ -291,7 +277,6 @@ fn push_merged(spans: &mut Vec<Span<'static>>, ch: &'static str, style: Style) {
     spans.push(Span::styled(ch.to_string(), style));
 }
 
-/// Small 1-line animated plasma glyph for ultra-narrow terminals.
 pub fn inline_mark(now_ms: f64, theme: Theme) -> Span<'static> {
     const FRAMES_BLOCKS: [&str; 4] = ["◈", "◉", "◎", "◉"];
     const FRAMES_ASCII: [&str; 4] = ["*", "o", "O", "o"];

@@ -1,11 +1,3 @@
-//! Streaming markdown with a frozen prefix and an open tail.
-//!
-//! A completed block is parsed once. While a block streams, everything up to
-//! the last paragraph break is parsed once and frozen; only the tail after it is
-//! parsed again. A table that has not been closed is held back entirely so the
-//! reader never sees half a table, and a streaming code fence renders plain
-//! until it closes.
-
 use crate::highlight::Highlighter;
 use crate::layout::{blank, clip_line, expand_tabs, measure, measured, wrap_spans};
 use crate::link;
@@ -20,10 +12,8 @@ use ratatui::text::{Line, Span};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-/// Prose wraps at this column on wide terminals; code and tables use full width.
 pub(crate) const PROSE_WIDTH: u16 = 120;
 
-/// A layout width within a few columns of this keeps prose on one row per paragraph.
 pub const UNWRAPPED: u16 = 4_000;
 
 #[derive(Clone, Copy)]
@@ -40,12 +30,9 @@ fn clean_source(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// The frozen prefix for one streaming block.
 #[derive(Debug)]
 struct Frozen {
-    /// Byte offset in the sanitised source where the frozen prefix ends.
     boundary: usize,
-    /// Exact clean prefix `&text[..boundary]` so appends avoid rescanning it.
     prefix: String,
     width: u16,
     theme: Theme,
@@ -77,7 +64,6 @@ fn starts_indented(text: &str) -> bool {
     false
 }
 
-/// The streaming markdown renderer.
 pub struct Markdown {
     highlighter: Highlighter,
     frozen: HashMap<BlockId, Frozen>,
@@ -99,8 +85,6 @@ impl Markdown {
         }
     }
 
-    /// How many markdown segments were parsed. Tests use this to prove the
-    /// frozen prefix is not parsed again.
     pub fn parses(&self) -> u64 {
         self.parses
     }
@@ -109,7 +93,6 @@ impl Markdown {
         &self.highlighter
     }
 
-    /// Drop the frozen prefix for one block, for example after a revert.
     pub fn forget(&mut self, block: &BlockId) {
         self.frozen.remove(block);
     }
@@ -118,7 +101,6 @@ impl Markdown {
         self.frozen.clear();
     }
 
-    /// Prune frozen streaming prefixes for blocks no longer live.
     pub fn retain(&mut self, mut keep: impl FnMut(&BlockId) -> bool) {
         self.frozen.retain(|id, _| keep(id));
     }
@@ -127,10 +109,6 @@ impl Markdown {
         self.frozen.len()
     }
 
-    /// Render one markdown block.
-    ///
-    /// `closed` means the block can no longer change. `visible` is false only
-    /// for a block that is not drawn, which skips highlighting work.
     pub fn render(
         &mut self,
         block: &BlockId,
@@ -154,8 +132,6 @@ impl Markdown {
             return self.parse(block, &text, widths, theme, visible, true);
         }
 
-        // Fast path for pure appends onto an already-frozen clean prefix: avoid
-        // rescanning or re-sanitising the prefix.
         if let Some(mut frozen) = self.frozen.remove(block)
             && frozen.width == width
             && frozen.theme == theme
@@ -168,16 +144,21 @@ impl Markdown {
             let rest = clean_source(&text[frozen.boundary..]);
             if !starts_indented(&rest) {
                 let advance = stable_boundary(&rest);
+                let mut extra_lines = Vec::new();
                 if advance > 0 {
                     let segment = &rest[..advance];
                     let mut seg_lines = self.parse(block, segment, widths, theme, visible, false);
                     trim_trailing_blank(&mut seg_lines);
-                    if !frozen.lines.is_empty() && !seg_lines.is_empty() {
-                        frozen.lines.push(Line::default());
+                    if matches!(rest, Cow::Borrowed(_)) {
+                        if !frozen.lines.is_empty() && !seg_lines.is_empty() {
+                            frozen.lines.push(Line::default());
+                        }
+                        frozen.lines.extend(seg_lines);
+                        frozen.boundary += advance;
+                        frozen.prefix.push_str(segment);
+                    } else {
+                        extra_lines = seg_lines;
                     }
-                    frozen.lines.extend(seg_lines);
-                    frozen.boundary += advance;
-                    frozen.prefix.push_str(segment);
                 }
                 let tail = held_tail(&rest[advance..]);
                 let tail_lines = if tail.is_empty() {
@@ -185,8 +166,16 @@ impl Markdown {
                 } else {
                     self.parse(block, tail, widths, theme, visible, false)
                 };
-                let mut lines = Vec::with_capacity(frozen.lines.len() + tail_lines.len() + 1);
+                let mut lines = Vec::with_capacity(
+                    frozen.lines.len() + extra_lines.len() + tail_lines.len() + 2,
+                );
                 lines.extend(frozen.lines.iter().cloned());
+                if !extra_lines.is_empty() {
+                    if !lines.is_empty() {
+                        lines.push(Line::default());
+                    }
+                    lines.extend(extra_lines);
+                }
                 if !lines.is_empty() && !tail_lines.is_empty() {
                     lines.push(Line::default());
                 }
@@ -197,45 +186,43 @@ impl Markdown {
             }
         }
 
-        let text = clean_source(text);
-        let boundary = stable_boundary(&text);
+        let clean = clean_source(text);
+        let can_cache = matches!(clean, Cow::Borrowed(_));
+        let boundary = stable_boundary(&clean);
         if boundary == 0 {
-            let tail = held_tail(&text);
+            let tail = held_tail(&clean);
             return self.parse(block, tail, widths, theme, visible, false);
         }
 
         let mut frozen = Frozen::new(width, theme, visible);
-        let segment = &text[..boundary];
+        let segment = &clean[..boundary];
         let mut seg_lines = self.parse(block, segment, widths, theme, visible, false);
         trim_trailing_blank(&mut seg_lines);
         frozen.lines = seg_lines;
         frozen.boundary = boundary;
-        frozen.prefix.push_str(segment);
+        if can_cache {
+            frozen.prefix.push_str(segment);
+        }
 
-        let tail = held_tail(&text[frozen.boundary..]);
+        let tail = held_tail(&clean[frozen.boundary..]);
         let tail_lines = if tail.is_empty() {
             Vec::new()
         } else {
             self.parse(block, tail, widths, theme, visible, false)
         };
-        // The frozen prefix ends at a blank line, but a parse never emits a
-        // leading or trailing gap, so the break the source carries between the
-        // prefix and the live tail has to be put back here. Without it the tail
-        // sits directly under the last frozen line until the block closes and
-        // is parsed in one piece.
         let mut lines = Vec::with_capacity(frozen.lines.len() + tail_lines.len() + 1);
         lines.extend(frozen.lines.iter().cloned());
         if !lines.is_empty() && !tail_lines.is_empty() {
             lines.push(Line::default());
         }
         append_lines(&mut lines, tail_lines);
-        self.frozen.insert(block.clone(), frozen);
+        if can_cache {
+            self.frozen.insert(block.clone(), frozen);
+        }
         trim_trailing_blank(&mut lines);
         lines
     }
 
-    /// Number of leading rendered rows in `text` that lie before
-    /// [`committed_boundary`] and will not change as more streaming tokens arrive.
     pub fn committed_prefix_rows(
         &mut self,
         block: &BlockId,
@@ -248,7 +235,6 @@ impl Markdown {
         self.prefix_rows(block, &text, boundary, width, theme)
     }
 
-    /// Number of rendered rows produced by `&text[..boundary]` at `width`.
     pub(crate) fn prefix_rows(
         &mut self,
         block: &BlockId,
@@ -281,7 +267,6 @@ impl Markdown {
         lines.len()
     }
 
-    /// Render a finished tool result without the conversation's prose ruler.
     pub(crate) fn render_full_width(
         &mut self,
         block: &BlockId,
@@ -353,8 +338,6 @@ impl Markdown {
 }
 
 enum Raw {
-    /// Prose with a lead (list marker, quote bar) on its first line and a
-    /// hang (blank under the marker, the bar again) on the lines after.
     Wrap {
         lead: Vec<Span<'static>>,
         hang: Vec<Span<'static>>,
@@ -368,12 +351,10 @@ enum Raw {
         heavy: bool,
     },
     CalloutTop(Callout),
-    /// The space between paragraphs inside a callout: the bar alone.
     CalloutGap(Callout),
     CalloutBottom(Callout),
 }
 
-/// A quote that opens with a kind (`> [!NOTE]` or `> **Note**`), drawn as a box.
 #[derive(Debug, Clone, Copy)]
 struct Callout {
     label: &'static str,
@@ -416,9 +397,7 @@ enum Container {
     List {
         ordered: bool,
         next: u64,
-        /// True from `Tag::Item` until the item's first content line emits its marker.
         marker_pending: bool,
-        /// Display width of the current item's marker (used for hanging lines).
         marker_width: usize,
     },
 }
@@ -444,12 +423,10 @@ struct Emitter<'a> {
     modifiers: Modifier,
     strong: usize,
     heading_bold: bool,
-    /// Stack of open links/images `(url, inline_start)` so nested `[![img](a)](b)` preserves outer URL.
     links: Vec<(String, usize)>,
     containers: Vec<Container>,
     quote: usize,
     callout: Option<Callout>,
-    /// The outermost quote has started and nothing in it was emitted yet.
     quote_fresh: bool,
     code: Option<(Option<String>, String)>,
     code_start: usize,
@@ -831,7 +808,7 @@ impl Emitter<'_> {
                             || source.ends_with('\n')
                             || self.source[range.end..].starts_with('\n')
                             || self.source[range.end..].starts_with("\r\n"))
-                        && ui_fence_closed(source)
+                        && fence_closed(source)
                         && let Some(lines) = crate::cards::fence(&code, block_width, self.theme)
                     {
                         let lines = self.wrap_fixed_block(lines);
@@ -1022,8 +999,6 @@ impl Emitter<'_> {
         self.inline.push(Span::styled(text.into_owned(), style));
     }
 
-    /// Make a link's text clickable where the terminal allows it, and show
-    /// where it goes: the host beside clickable text, the full URL otherwise.
     fn close_link(&mut self, url: &str, start: usize) {
         if url.is_empty() || url == "#" {
             return;
@@ -1049,7 +1024,6 @@ impl Emitter<'_> {
         ));
     }
 
-    /// The quote bar, in the callout's colour on the outermost bar of a callout.
     fn bar(&self, outer: bool) -> Span<'static> {
         let role = if outer {
             self.callout.map_or(TextRole::Faint, |callout| callout.role)
@@ -1059,8 +1033,6 @@ impl Emitter<'_> {
         Span::styled(format!("{} ", self.theme.pipe()), self.theme.style(role))
     }
 
-    /// A plain quote whose first words are `**Note**` (or Tip, Warning, …)
-    /// becomes a callout: the label moves into the box's top edge.
     fn open_named_callout(&mut self) {
         self.quote_fresh = false;
         let Some(first) = self.inline.first() else {
@@ -1139,7 +1111,6 @@ impl Emitter<'_> {
                     .max(1)
             })
             .collect();
-        // Protect narrow label/value columns while shrinking long prose columns first.
         for floor in [12usize, 3usize, 1usize] {
             while widths.iter().sum::<usize>() > budget && widths.iter().any(|w| *w > floor) {
                 if let Some(widest) = widths
@@ -1239,8 +1210,6 @@ impl Emitter<'_> {
     fn finish(self) -> Vec<Line<'static>> {
         let prose = self.prose_width;
         let mut lines: Vec<Line<'static>> = Vec::new();
-        // Gaps collapse to one and never lead or trail; rows of a code panel
-        // or a table are kept whole even where they are only spaces.
         let mut gap = true;
         let mut kept = 0;
         for raw in self.raw {
@@ -1285,9 +1254,6 @@ impl Emitter<'_> {
     }
 }
 
-/// A code block on the code surface: a top row with the language at its
-/// right, the code one column in from either edge, and a closing row. With
-/// no background to draw (mono), a faint bar marks the block instead.
 fn panel(
     lines: Vec<Line<'static>>,
     language: Option<&str>,
@@ -1407,8 +1373,6 @@ fn hanging(
         .collect()
 }
 
-/// A top-level heading, left-aligned on the prose rail with a trailing rule.
-/// A title too long for one line wraps left-aligned and ends with a rule.
 fn heading(spans: Vec<Span<'static>>, heavy: bool, width: u16, theme: Theme) -> Vec<Line<'static>> {
     let rule = |cells: usize| {
         let cells = u16::try_from(cells).unwrap_or(u16::MAX);
@@ -1513,8 +1477,6 @@ fn is_html_break(raw: &str) -> bool {
     inner.eq_ignore_ascii_case("br")
 }
 
-/// Keep non-HTML angle-bracket tokens like `<String>` or `<path>` visible in prose
-/// instead of silently dropping them as inline HTML.
 fn is_literal_angle_token(raw: &str) -> bool {
     let trimmed = raw.trim();
     let Some(inner) = trimmed.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
@@ -1596,17 +1558,30 @@ fn is_literal_angle_token(raw: &str) -> bool {
     )
 }
 
-fn strip_quote_markers(mut line: &str) -> &str {
+fn strip_up_to_3_spaces(line: &str) -> Option<&str> {
+    let spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if spaces > 3 || line.as_bytes().get(spaces) == Some(&b'\t') {
+        return None;
+    }
+    Some(&line[spaces..])
+}
+
+fn quote_prefix(mut line: &str) -> (usize, &str) {
+    let mut depth = 0usize;
     loop {
-        let trimmed = line.trim_start();
-        let Some(rest) = trimmed.strip_prefix('>') else {
-            return trimmed;
+        let Some(after_spaces) = strip_up_to_3_spaces(line) else {
+            return (depth, line);
         };
+        let Some(rest) = after_spaces.strip_prefix('>') else {
+            return (depth, line);
+        };
+        depth += 1;
         line = rest.strip_prefix(' ').unwrap_or(rest);
     }
 }
 
-fn parse_fence_open(trimmed: &str) -> Option<(u8, usize)> {
+fn parse_fence_open(line: &str) -> Option<(u8, usize)> {
+    let trimmed = strip_up_to_3_spaces(line)?;
     let first = *trimmed.as_bytes().first()?;
     if first != b'`' && first != b'~' {
         return None;
@@ -1621,30 +1596,37 @@ fn parse_fence_open(trimmed: &str) -> Option<(u8, usize)> {
     Some((first, count))
 }
 
-fn is_fence_close(trimmed: &str, ch: u8, count: usize) -> bool {
+fn is_fence_close(line: &str, ch: u8, count: usize) -> bool {
+    let Some(trimmed) = strip_up_to_3_spaces(line) else {
+        return false;
+    };
     let run = trimmed.bytes().take_while(|byte| *byte == ch).count();
     run >= count && trimmed[run..].trim().is_empty()
 }
 
-fn update_fence_state(fence: &mut Option<(u8, usize)>, trimmed: &str) {
-    match *fence {
-        Some((ch, count)) => {
-            if is_fence_close(trimmed, ch, count) {
-                *fence = None;
+fn update_fence_state(fence: &mut Option<(usize, u8, usize)>, line: &str) {
+    let (depth, body) = quote_prefix(line);
+    if let Some((open_depth, ch, count)) = *fence {
+        if depth < open_depth {
+            *fence = None;
+            if let Some((new_ch, new_count)) = parse_fence_open(body) {
+                *fence = Some((depth, new_ch, new_count));
             }
+            return;
         }
-        None => {
-            *fence = parse_fence_open(trimmed);
+        if depth == open_depth && is_fence_close(body, ch, count) {
+            *fence = None;
         }
+    } else if let Some((ch, count)) = parse_fence_open(body) {
+        *fence = Some((depth, ch, count));
     }
 }
 
-/// Whether a code block's source range ended with its closing fence.
 fn fence_closed(source: &str) -> bool {
     let mut lines = source
         .lines()
-        .map(strip_quote_markers)
-        .filter(|line| !line.is_empty());
+        .map(|line| quote_prefix(line).1)
+        .filter(|line| !line.trim().is_empty());
     let Some(open) = lines.next() else {
         return false;
     };
@@ -1656,13 +1638,6 @@ fn fence_closed(source: &str) -> bool {
         .is_some_and(|line| is_fence_close(line, ch, count))
 }
 
-fn ui_fence_closed(source: &str) -> bool {
-    fence_closed(source)
-}
-
-/// Scans fence and paragraph breaks in `text`, returning `(last, pending)`:
-/// `last` is the last blank-line break already followed by a non-indented
-/// non-empty line; `pending` is any trailing blank-line break after it.
 fn paragraph_boundaries(text: &str) -> (usize, Option<usize>) {
     let mut fence = None;
     let mut last = 0usize;
@@ -1670,7 +1645,7 @@ fn paragraph_boundaries(text: &str) -> (usize, Option<usize>) {
     let mut pending = None;
     for line in text.split_inclusive('\n') {
         let content = line.trim_end_matches(['\n', '\r']);
-        update_fence_state(&mut fence, strip_quote_markers(content));
+        update_fence_state(&mut fence, content);
         offset = offset.saturating_add(line.len());
         if content.trim().is_empty() {
             if fence.is_none() {
@@ -1686,22 +1661,15 @@ fn paragraph_boundaries(text: &str) -> (usize, Option<usize>) {
     (last, pending)
 }
 
-/// The last paragraph break outside a code fence that is already followed by a
-/// non-indented non-empty line, guaranteeing preceding paragraphs will not be
-/// pulled into a later list item or block continuation.
 pub fn committed_boundary(text: &str) -> usize {
     paragraph_boundaries(text).0
 }
 
-/// The last paragraph break outside a code fence that is not followed by an
-/// indented continuation line (such as a second paragraph inside a list item).
 fn stable_boundary(text: &str) -> usize {
     let (last, pending) = paragraph_boundaries(text);
     pending.unwrap_or(last)
 }
 
-/// Whether `line` looks like a GFM table separator row (or partial one still
-/// being streamed), e.g. `| --- | :---: |` or `---|---`.
 fn looks_like_table_delimiter(line: &str) -> bool {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -1714,9 +1682,6 @@ fn looks_like_table_delimiter(line: &str) -> bool {
             .all(|ch| matches!(ch, '|' | '-' | ':' | ' ' | '\t'))
 }
 
-/// Hold back a table that is still open so the reader never sees half a table,
-/// while letting normal streaming prose that happens to contain `|` render
-/// immediately without getting cut off.
 fn held_tail(text: &str) -> &str {
     if text.is_empty() {
         return text;
@@ -1726,8 +1691,7 @@ fn held_tail(text: &str) -> &str {
     let mut offset = 0usize;
     for line in text.split_inclusive('\n') {
         let content = line.trim_end_matches(['\n', '\r']);
-        let stripped = strip_quote_markers(content);
-        update_fence_state(&mut fence, stripped);
+        update_fence_state(&mut fence, content);
         offset = offset.saturating_add(line.len());
         if fence.is_none() && content.trim().is_empty() {
             block_start = offset;
@@ -1739,7 +1703,7 @@ fn held_tail(text: &str) -> &str {
     let candidate = &text[block_start..];
     let mut non_empty = candidate
         .lines()
-        .map(strip_quote_markers)
+        .map(|line| quote_prefix(line).1)
         .filter(|line| !line.trim().is_empty());
     let Some(first) = non_empty.next() else {
         return text;

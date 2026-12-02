@@ -1,6 +1,3 @@
-//! Screen composition and frame rendering: dialog chrome, composer box
-//! contents, fullscreen transcript windowing and the single ratatui draw pass.
-
 use crate::composer;
 use crate::layout;
 use crate::overlays::{self, OverlayView};
@@ -12,32 +9,25 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-/// Everything one draw pass renders. It is built before the terminal is
-/// borrowed, which keeps the borrow of the frame short.
 #[derive(Debug, Clone, Default)]
 pub struct Screen {
     pub breadcrumb: Option<Line<'static>>,
     pub tail: Vec<Line<'static>>,
-    /// Anchor `tail` at the top row (for welcome orb / `/home`) instead of the bottom.
     pub tail_from_top: bool,
     pub todos: Vec<Line<'static>>,
     pub request: Vec<Line<'static>>,
     pub popup: Vec<Line<'static>>,
     pub live: Option<Line<'static>>,
     pub pending: Vec<Line<'static>>,
-    /// The running-agents panel below the composer.
     pub agents: Vec<Line<'static>>,
     pub rule: Option<Line<'static>>,
-    /// The pending retry, set into the right end of the top border.
     pub retry: Option<Line<'static>>,
-    /// The client notice, set into the right end of the bottom border.
     pub notice: Option<Line<'static>>,
     pub prompt: Vec<Line<'static>>,
+    pub prompt_cursor: Option<usize>,
     pub status: Line<'static>,
 }
 
-/// A dialog drawn in the composer box: the filter being typed when the list
-/// takes one, the rows, then the key hint pinned last. At most `rows` rows.
 pub fn dialog_contents(
     view: &OverlayView,
     filter: Option<&str>,
@@ -82,8 +72,6 @@ pub(crate) fn dialog_chrome(rows: usize, filter: bool, footer: bool) -> (usize, 
     (head * (1 + gap), tail * (1 + gap))
 }
 
-/// The rows a dialog in the composer box may take in a view `height` rows
-/// tall: all of it but the box's frame, the status and two transcript rows.
 pub fn dialog_rows(height: u16) -> usize {
     usize::from(height.saturating_sub(5)).max(4)
 }
@@ -109,9 +97,6 @@ pub(crate) fn dialog_height(
     )
 }
 
-/// What the composer box holds: a pending form in the active
-/// session's scope takes the draft's place, so the question sits where the
-/// answer is typed. The rows are wrapped to the box's inner width.
 pub fn composer_contents(
     state: &AppState,
     width: u16,
@@ -129,15 +114,25 @@ pub(crate) fn composer_contents_focused(
     focused: bool,
     caret: bool,
 ) -> Vec<Line<'static>> {
+    composer_contents_with_cursor(state, width, rows, theme, focused, caret).0
+}
+
+pub(crate) fn composer_contents_with_cursor(
+    state: &AppState,
+    width: u16,
+    rows: usize,
+    theme: Theme,
+    focused: bool,
+    caret: bool,
+) -> (Vec<Line<'static>>, Option<usize>) {
     let inner = width.saturating_sub(layout::COMPOSER_INSET);
     let request = overlays::request_zone_for_state(state, inner, rows, theme);
     if request.is_empty() {
-        return composer::prompt_lines_focused(state, inner, theme, focused, caret);
+        return composer::prompt_lines_with_cursor(state, inner, theme, focused, caret);
     }
-    request
+    (request, None)
 }
 
-/// Draw a prepared screen. Commits are written before this runs.
 pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
     let area = frame.area();
     if let Some(background) = theme.background() {
@@ -229,7 +224,11 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
         render_border(frame, rule, screen.retry.as_ref(), corner, view.rule, theme);
     }
     if view.prompt.height > 0 {
-        let rows: Vec<Line<'static>> = tail_rows(&screen.prompt, view.prompt.height)
+        let visible = match screen.prompt_cursor {
+            Some(cursor_row) => window_rows(&screen.prompt, cursor_row, view.prompt.height),
+            None => tail_rows(&screen.prompt, view.prompt.height),
+        };
+        let rows: Vec<Line<'static>> = visible
             .iter()
             .map(|line| layout::composer_row(line, area.width, theme))
             .collect();
@@ -287,6 +286,17 @@ fn render_border(
     );
 }
 
+fn window_rows(lines: &[Line<'static>], cursor: usize, height: u16) -> Vec<Line<'static>> {
+    let height = usize::from(height);
+    if lines.len() <= height || height == 0 {
+        return lines[..lines.len().min(height)].to_vec();
+    }
+    let cursor = cursor.min(lines.len() - 1);
+    let end = (cursor + 1).max(height).min(lines.len());
+    let start = end.saturating_sub(height);
+    lines[start..end].to_vec()
+}
+
 fn tail_rows(lines: &[Line<'static>], height: u16) -> Vec<Line<'static>> {
     let height = usize::from(height);
     let start = lines.len().saturating_sub(height);
@@ -308,19 +318,13 @@ fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
     Some(Rect::new(area.x, y, area.width, height))
 }
 
-/// The rows a fullscreen view shows, and what a click on each toggles.
 #[derive(Debug, Clone, Default)]
 pub struct FullscreenTail {
     pub lines: Vec<Line<'static>>,
     pub targets: Vec<Option<Fold>>,
-    /// The rendered row count, so a caller can tell output growth from a redraw.
     pub rows: usize,
 }
 
-/// The fullscreen transcript rows a view of `height` rows shows: the omission
-/// line of a truncated session, then every retained item joined by a blank
-/// row, scrolled by `state.scroll`. Measuring here also pins a scrolled view
-/// while new rows arrive below it.
 pub fn fullscreen_tail(
     renderer: &mut Renderer,
     state: &mut AppState,

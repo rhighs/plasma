@@ -1,12 +1,6 @@
-//! Client-owned settings the `/settings` and `/theme` overlays change.
-//!
-//! The runtime stores them in `state.toml`; `[tui]` stays
-//! read-only. An unset field leaves the `[tui]` value or detection in force.
-
 use crate::config::ScreenMode;
 use serde::{Deserialize, Serialize};
 
-/// Color tiers `/theme` offers, `auto` first.
 pub const THEMES: &[(&str, &str)] = &[
     (
         "auto",
@@ -18,19 +12,14 @@ pub const THEMES: &[(&str, &str)] = &[
     ("mono", "no colour; bold and italic stay"),
 ];
 
-/// The persisted settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
-    /// `fullscreen` or `inline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,
-    /// Whether reasoning shows by default in a newly opened session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<bool>,
-    /// One of the [`THEMES`] names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
-    /// `compact` (the default) or `full`: how an answer's tool calls show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<String>,
 }
@@ -40,12 +29,10 @@ impl Settings {
         self.screen.as_deref().and_then(ScreenMode::parse)
     }
 
-    /// Compact MCP and shell rows, and group consecutive tool runs.
     pub fn compact_tools(&self) -> bool {
         self.tools.as_deref() != Some("full")
     }
 
-    /// The theme name, `auto` when unset or unknown.
     pub fn theme_name(&self) -> &str {
         self.theme
             .as_deref()
@@ -54,7 +41,6 @@ impl Settings {
     }
 }
 
-/// One row of the settings overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
     Screen,
@@ -93,7 +79,6 @@ impl Setting {
         }
     }
 
-    /// Every value the setting takes, in the order `←` `→` step through.
     pub fn choices(self) -> Vec<&'static str> {
         match self {
             Self::Screen => vec!["fullscreen", "inline"],
@@ -111,7 +96,6 @@ pub fn screen_label(mode: ScreenMode) -> &'static str {
     }
 }
 
-/// The theme `delta` steps from `current` in [`THEMES`], wrapping.
 pub fn step_theme(current: &str, delta: isize) -> &'static str {
     let len = THEMES.len() as isize;
     let index = THEMES
@@ -121,11 +105,8 @@ pub fn step_theme(current: &str, delta: isize) -> &'static str {
     THEMES[index].0
 }
 
-/// The fills `/settings` offers for `[compaction] at`, in percent.
 pub const COMPACT_AT: [u8; 6] = [60, 70, 80, 85, 90, 95];
 
-/// The value `delta` steps from `cur` in [`COMPACT_AT`], wrapping; an unset or
-/// unlisted `cur` steps from 80.
 pub fn step_compact_at(cur: Option<u8>, delta: isize) -> u8 {
     let len = COMPACT_AT.len() as isize;
     let i = COMPACT_AT.iter().position(|p| Some(*p) == cur).unwrap_or(2) as isize;

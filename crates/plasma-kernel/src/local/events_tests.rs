@@ -148,7 +148,6 @@ fn legacy_reasoning_replay_skips_redacted_part() -> plasma_store::Result<()> {
             kind::SESSION_CREATED,
             json!({"directory": dir.path(), "title": "Legacy reasoning"}),
         ),
-        // Legacy writers could persist a visible part before creating its message.
         part(
             "reasoning",
             "reasoning",
@@ -194,8 +193,6 @@ fn legacy_reasoning_replay_skips_redacted_part() -> plasma_store::Result<()> {
             .with_input(&reader, redacted)?
             .is_empty()
     );
-    // At the second part's cursor, the only visible predecessor was written
-    // before message creation. The later amendment cannot repair the rank.
     let Tail::Events(resumed) = reader.events_after(redacted.stream_seq, 1)? else {
         return Err(invalid("expected a backlog after the redacted part").into());
     };
@@ -447,7 +444,6 @@ fn live_tool_input_delta_emits_step_streamed_and_tool_input_started_once() {
     assert_eq!(frames[1].event.data["name"], "read");
     assert_eq!(frames[1].event.data["assistantMessageID"], "m");
 
-    // Duplicate ToolStart or subsequent ToolArgs deltas do not re-emit started.
     let args = Signal::Live {
         after: 0,
         session_id: "s".into(),
@@ -462,7 +458,6 @@ fn live_tool_input_delta_emits_step_streamed_and_tool_input_started_once() {
     assert!(translator.signal(&args).is_empty());
     assert!(translator.signal(&start).is_empty());
 
-    // Step retry clears started tracking so a retry attempt can emit again.
     translator.durable(&Event {
         stream_seq: 1,
         id: "retry".into(),
@@ -510,7 +505,6 @@ fn durable_error_tool_without_prior_start_emits_input_started_and_tool_failed() 
         }),
     };
 
-    // Standalone durable error part (e.g. replay / catch_up / retry-cancel) emits started + failed, never called.
     let standalone = translator.durable(&error_part("e1", "c1"));
     let standalone_types: Vec<&str> = standalone
         .iter()
@@ -525,7 +519,6 @@ fn durable_error_tool_without_prior_start_emits_input_started_and_tool_failed() 
     assert_eq!(standalone[1].event.data["id"], "c1");
     assert_eq!(standalone[1].event.data["metadata"]["cancelled"], true);
 
-    // After live tool_input:c2 PART_DELTA, durable error part emits only session.tool.failed.
     let live_start = Signal::Live {
         after: 0,
         session_id: "s".into(),

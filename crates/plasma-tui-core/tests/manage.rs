@@ -1,5 +1,3 @@
-//! Adding, editing, deleting and importing MCP servers from their lists.
-
 mod common;
 
 use common::{Test, ready};

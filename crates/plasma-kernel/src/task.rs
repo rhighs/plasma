@@ -1,7 +1,3 @@
-//! Subagent tasks: a child session run on behalf of a parent. Each change is
-//! a full `task.updated` snapshot on the parent's log, so replay and a
-//! reconnecting client never need earlier events to render a task.
-
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::{Component, Path, PathBuf};
@@ -37,19 +33,16 @@ pub struct Task {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
-    /// `agent`, `shell` or `resumed`.
     #[serde(default = "agent_kind")]
     pub kind: String,
     pub title: String,
     pub prompt: String,
     pub model: Option<String>,
     pub background: bool,
-    /// `pending`, `running`, `waiting`, `completed`, `failed` or `cancelled`.
     pub status: String,
     pub attempt: u32,
     pub result: Option<String>,
     pub error: Option<String>,
-    /// The output file of a `shell` task.
     #[serde(default)]
     pub log: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,7 +72,6 @@ impl Task {
         matches!(self.status.as_str(), "completed" | "failed" | "cancelled")
     }
 
-    /// What the parent's tool call reads while the task runs detached.
     pub(crate) fn background_note(&self) -> String {
         let slug = self
             .slug
@@ -95,15 +87,12 @@ impl Task {
 
 #[derive(Debug, Clone, Default)]
 pub struct AgentSpec {
-    /// An agent type the operator picked; `None` runs a plain subagent.
     pub agent: Option<String>,
     pub description: String,
     pub prompt: String,
     pub model: Option<String>,
     pub call_id: Option<String>,
-    /// The child's working directory; the parent's when `None`.
     pub dir: Option<String>,
-    /// The name teammates address on the board; the session slug otherwise.
     pub name: Option<String>,
 }
 
@@ -112,7 +101,6 @@ pub struct AgentResult {
     pub task_id: String,
     pub session_id: String,
     pub attempt: u32,
-    /// `completed`, `failed` or `cancelled`.
     pub status: String,
     pub text: String,
     pub error: Option<String>,
@@ -126,18 +114,12 @@ pub(crate) struct Live {
     pub(crate) bg: Option<JoinHandle<()>>,
 }
 
-/// A git worktree a writing subagent works in, so parallel writers never
-/// touch the same checkout.
 #[derive(Debug, Clone)]
 pub(crate) struct Worktree {
-    /// The parent repository root where `git worktree` commands run.
     pub repo: String,
-    /// The worktree's root.
     pub root: String,
-    /// Where the child starts: the parent's directory mapped into the worktree.
     pub dir: String,
     pub branch: String,
-    /// The commit the branch starts from.
     pub base: String,
 }
 
@@ -160,17 +142,23 @@ async fn git(dir: &str, args: &[&str]) -> std::result::Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Adds a worktree of the checkout holding `dir` under `<data>/worktrees`, on
-/// a new branch `plasma/<name>-<id>` from the current `HEAD`.
-pub(crate) async fn worktree(
+pub(crate) struct WorktreePlan {
+    repo: String,
+    dir: String,
+    root: String,
+    branch: String,
+    base: String,
+}
+
+async fn plan_worktree(
     data: &Path,
     dir: &str,
     name: Option<&str>,
-) -> std::result::Result<Worktree, String> {
+) -> std::result::Result<WorktreePlan, String> {
     let top = git(dir, &["rev-parse", "--show-toplevel"])
         .await
         .map_err(|_| format!("workspace worktree needs a git checkout; {dir} is not in one"))?;
-    let base = git(&top, &["rev-parse", "--short", "HEAD"]).await?;
+    let base = git(&top, &["rev-parse", "HEAD"]).await?;
     let tag = id("wt");
     let tag = tag.get(tag.len().saturating_sub(6)..).unwrap_or(&tag);
     let stem = name.unwrap_or("agent");
@@ -180,11 +168,6 @@ pub(crate) async fn worktree(
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let root_s = root.to_string_lossy().into_owned();
-    git(
-        &top,
-        &["worktree", "add", "-q", "-b", &branch, &root_s, "HEAD"],
-    )
-    .await?;
     let rel = Path::new(dir)
         .canonicalize()
         .ok()
@@ -192,32 +175,79 @@ pub(crate) async fn worktree(
         .and_then(|(d, t)| d.strip_prefix(&t).ok().map(Path::to_path_buf))
         .unwrap_or_default();
     let start = root.join(rel);
-    Ok(Worktree {
+    Ok(WorktreePlan {
         repo: top,
-        dir: if start.is_dir() {
-            start.to_string_lossy().into_owned()
-        } else {
-            root_s.clone()
-        },
+        dir: start.to_string_lossy().into_owned(),
         root: root_s,
         branch,
         base,
     })
 }
 
+async fn create_worktree(plan: WorktreePlan) -> std::result::Result<Worktree, String> {
+    git(
+        &plan.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &plan.branch,
+            &plan.root,
+            &plan.base,
+        ],
+    )
+    .await?;
+    let start = Path::new(&plan.dir);
+    Ok(Worktree {
+        repo: plan.repo,
+        dir: if start.is_dir() {
+            plan.dir
+        } else {
+            plan.root.clone()
+        },
+        root: plan.root,
+        branch: plan.branch,
+        base: plan.base,
+    })
+}
+
+#[cfg(test)]
+pub(crate) async fn worktree(
+    data: &Path,
+    dir: &str,
+    name: Option<&str>,
+) -> std::result::Result<Worktree, String> {
+    let plan = plan_worktree(data, dir, name).await?;
+    create_worktree(plan).await
+}
+
 async fn remove_worktree(repo: &str, root: &str, branch: &str) {
     let _ = git(repo, &["worktree", "remove", "--force", root]).await;
+    let _ = git(repo, &["worktree", "prune"]).await;
     let _ = git(repo, &["branch", "-D", branch]).await;
 }
 
-/// True when a task's isolated worktree has no commits beyond `base` and no
-/// uncommitted changes, so it is safe to delete automatically after a failed
-/// or cancelled task.
 async fn worktree_is_unmodified(w: &TaskWorktree) -> bool {
     let Ok(status) = git(&w.root, &["status", "--porcelain"]).await else {
         return false;
     };
     if !status.is_empty() {
+        return false;
+    }
+    let Ok(head_ref) = git(&w.root, &["symbolic-ref", "-q", "HEAD"]).await else {
+        return false;
+    };
+    if head_ref.trim() != format!("refs/heads/{}", w.branch) {
+        return false;
+    }
+    let Ok(head_sha) = git(&w.root, &["rev-parse", "HEAD"]).await else {
+        return false;
+    };
+    let Ok(base_sha) = git(&w.root, &["rev-parse", &w.base]).await else {
+        return false;
+    };
+    if head_sha.trim() != base_sha.trim() {
         return false;
     }
     let range = format!("{}..{}", w.base, w.branch);
@@ -227,8 +257,6 @@ async fn worktree_is_unmodified(w: &TaskWorktree) -> bool {
     count.trim() == "0"
 }
 
-/// Resolves as much of `path` as exists on disk via `canonicalize`, keeping
-/// missing trailing components so a deleted worktree is still recognized.
 fn canonicalize_loose(path: &Path) -> PathBuf {
     let mut tail = Vec::new();
     let mut cur = path;
@@ -251,7 +279,6 @@ fn canonicalize_loose(path: &Path) -> PathBuf {
     }
 }
 
-/// The newest snapshot of each task in `evs`, oldest task first.
 pub fn fold(evs: &[Event]) -> Vec<Task> {
     let mut out: Vec<Task> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
@@ -271,8 +298,6 @@ pub fn fold(evs: &[Event]) -> Vec<Task> {
     out
 }
 
-/// The resumed tasks not yet done, across every live parent. Only the snapshots of
-/// resumed tasks are decoded.
 pub fn attached(r: &Reader) -> plasma_store::Result<Vec<Task>> {
     let evs = r.events_where(kind::TASK_UPDATED, "$.task.kind", "resumed")?;
     let mut out = Vec::new();
@@ -284,7 +309,7 @@ pub fn attached(r: &Reader) -> plasma_store::Result<Vec<Task>> {
     Ok(out)
 }
 
-fn agent_completion_note(t: &Task) -> Note {
+pub(crate) fn agent_completion_note(t: &Task) -> Note {
     let mut body = if t.status == "completed" {
         t.result.clone().unwrap_or_default()
     } else {
@@ -316,8 +341,6 @@ pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
 }
 
 impl Kernel {
-    /// If `dir` lives inside a Plasma-managed worktree (`<data>/worktrees/<name>`),
-    /// returns that worktree's canonical root directory.
     pub(crate) fn worktree_root(&self, dir: &Path) -> Option<PathBuf> {
         let base = canonicalize_loose(&self.inner.dir.join("worktrees"));
         let real = canonicalize_loose(dir);
@@ -346,7 +369,6 @@ impl Kernel {
         .await
     }
 
-    /// Returns false when the task is not running.
     pub fn cancel_task(&self, task_id: &str) -> bool {
         let child = {
             let live = self.live_tasks();
@@ -362,7 +384,6 @@ impl Kernel {
         true
     }
 
-    /// Runs a finished task again in its child session, in the background.
     pub async fn restart_task(&self, task_id: &str) -> Result<Task> {
         let mut t = self
             .task(task_id)
@@ -419,8 +440,6 @@ impl Kernel {
         Ok(t)
     }
 
-    /// The `agent` tool: spawn a subagent (default), list models, switch self/subagent
-    /// model, or request self-compaction after this step.
     pub(crate) async fn agent_tool(
         &self,
         parent: &str,
@@ -467,10 +486,6 @@ impl Kernel {
         }
     }
 
-    /// Resolves a model string passed to `agent(action=spawn|set_model)`:
-    /// - `"fast"` / `"strong"` / `"inherit"` tiers
-    /// - `<provider>/<model>[#<effort>]` (validating provider exists; allows custom/unlisted models)
-    /// - bare `<model>[#<effort>]` when it uniquely matches a configured provider's model
     fn resolve_agent_model(
         &self,
         requested: &str,
@@ -749,7 +764,6 @@ impl Kernel {
         let resolved = match self.resolve_agent_model(requested, !is_self)? {
             Some(m) => m,
             None => {
-                // `inherit` on a subagent target resolves to the parent's current model.
                 let p = self
                     .session(parent)
                     .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
@@ -763,7 +777,6 @@ impl Kernel {
                     })?
             }
         };
-        // Verify the provider's credentials are available before switching.
         self.resolve(&resolved)
             .await
             .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
@@ -903,8 +916,6 @@ impl Kernel {
         Ok(tasks.into_iter().rev().find(|t| matches(t, false)))
     }
 
-    /// Runs a subagent as a tool call. A failed or cancelled child is the
-    /// call's error.
     pub(crate) async fn delegate(
         &self,
         parent: &str,
@@ -959,6 +970,32 @@ impl Kernel {
                 Error::Agent(ref m) if m == "cancelled" => plasma_tools::Error::Cancelled,
                 other => fail(other),
             })?;
+        struct DelegateGuard {
+            k: Kernel,
+            task_id: String,
+            parent_id: String,
+            child_id: String,
+            token: CancellationToken,
+            armed: bool,
+        }
+        impl Drop for DelegateGuard {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.token.cancel();
+                    self.k.live_tasks().remove(&self.task_id);
+                    self.k.sync_task_lock(&self.parent_id);
+                    self.k.sync_task_lock(&self.child_id);
+                }
+            }
+        }
+        let mut guard = DelegateGuard {
+            k: self.clone(),
+            task_id: t.id.clone(),
+            parent_id: t.parent_id.clone(),
+            child_id: t.session_id.clone(),
+            token: token.clone(),
+            armed: true,
+        };
         let k = self.clone();
         let child = t.clone();
         let child_token = token.clone();
@@ -975,20 +1012,38 @@ impl Kernel {
                     if cancel.is_cancelled() {
                         token.cancel();
                         let _ = run.await;
+                        guard.armed = false;
                         return Err(plasma_tools::Error::Cancelled);
                     }
                     let text = t.background_note();
                     if saved.is_err() {
                         token.cancel();
                     }
+                    guard.armed = false;
                     self.finish_background(t, run);
                     saved.map_err(fail)?;
                     return Ok(with_wt(text, wt.as_ref()));
                 }
-                run.await
+                if cancel.is_cancelled() {
+                    token.cancel();
+                    run.await
+                } else {
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => {
+                            token.cancel();
+                            run.await
+                        }
+                        r = &mut run => r,
+                    }
+                }
             }
         }
-        .map_err(fail)?;
+        .map_err(|e| {
+            guard.armed = false;
+            fail(e)
+        })?;
+        guard.armed = false;
         match r.status.as_str() {
             "completed" => Ok(with_wt(r.text, wt.as_ref())),
             "cancelled" => Err(plasma_tools::Error::Cancelled),
@@ -996,8 +1051,6 @@ impl Kernel {
         }
     }
 
-    /// Turns a running foreground task into a background one and records it,
-    /// unless it settled or `cancel` fired first.
     async fn detach(&self, id: &str, cancel: &CancellationToken) -> Option<(Task, Result<()>)> {
         let _snap = self.inner.snap.lock().await;
         if cancel.is_cancelled() {
@@ -1018,8 +1071,6 @@ impl Kernel {
         Some((detached, saved))
     }
 
-    /// Marks the task running in `child` as waiting on the operator, or back
-    /// to running.
     pub(crate) async fn task_waiting(&self, child: &str, waiting: bool) {
         let _snap = self.inner.snap.lock().await;
         if !waiting && self.asks().values().any(|p| p.sid == child) {
@@ -1043,8 +1094,6 @@ impl Kernel {
         }
     }
 
-    /// Cancels any live task whose child session is `sid` (for example a
-    /// `pending` subagent waiting on a concurrency slot before its turn starts).
     pub(crate) fn cancel_session_task(&self, sid: &str) -> bool {
         let live = self.live_tasks();
         let mut hit = false;
@@ -1055,8 +1104,6 @@ impl Kernel {
         hit
     }
 
-    /// Cancels every running task under `parent`, foreground or background,
-    /// including nested tasks (such as background shells) owned by child sessions.
     pub(crate) fn cancel_children(&self, parent: &str) {
         let live = self.live_tasks();
         let mut queue = VecDeque::new();
@@ -1073,9 +1120,6 @@ impl Kernel {
         }
     }
 
-    /// Stops background waiters without recording an outcome, so the next
-    /// start marks their tasks interrupted, and awaits their cancellation so
-    /// child shell process groups are reaped before shutdown returns.
     pub(crate) async fn abort_tasks(&self) {
         let handles: Vec<_> = {
             let mut live = self.live_tasks();
@@ -1149,7 +1193,8 @@ impl Kernel {
             let selected = self.describe_model(model)?;
             let levels = selected.provider.levels(&selected.id);
             let listed = selected.provider.models.iter().any(|m| m.id == selected.id);
-            if (!levels.efforts.is_empty() || listed) && !levels.efforts.contains(&selected.effort) {
+            if (!levels.efforts.is_empty() || listed) && !levels.efforts.contains(&selected.effort)
+            {
                 return Err(Error::NoModel(format!(
                     "{} does not support effort `{}`",
                     selected.full, selected.effort
@@ -1157,20 +1202,47 @@ impl Kernel {
             }
         }
         let wt = if isolate {
-            let create = worktree(&self.inner.dir, &p.directory, spec.name.as_deref());
-            let w = if let Some(cancel) = cancel {
+            let plan = if let Some(cancel) = cancel {
                 tokio::select! {
                     biased;
                     () = cancel.cancelled() => return Err(Error::Agent("cancelled".into())),
-                    res = create => res.map_err(Error::Agent)?,
+                    res = plan_worktree(&self.inner.dir, &p.directory, spec.name.as_deref()) => {
+                        res.map_err(Error::Agent)?
+                    }
                 }
             } else {
-                create.await.map_err(Error::Agent)?
+                plan_worktree(&self.inner.dir, &p.directory, spec.name.as_deref())
+                    .await
+                    .map_err(Error::Agent)?
             };
-            if cancel.is_some_and(CancellationToken::is_cancelled) {
-                remove_worktree(&w.repo, &w.root, &w.branch).await;
-                return Err(Error::Agent("cancelled".into()));
-            }
+            let cleanup = (plan.repo.clone(), plan.root.clone(), plan.branch.clone());
+            let created = {
+                let create = create_worktree(plan);
+                if let Some(cancel) = cancel {
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => None,
+                        res = create => Some(res),
+                    }
+                } else {
+                    Some(create.await)
+                }
+            };
+            let w = match created {
+                Some(Ok(w)) if !cancel.is_some_and(CancellationToken::is_cancelled) => w,
+                Some(Ok(w)) => {
+                    remove_worktree(&w.repo, &w.root, &w.branch).await;
+                    return Err(Error::Agent("cancelled".into()));
+                }
+                Some(Err(e)) => {
+                    remove_worktree(&cleanup.0, &cleanup.1, &cleanup.2).await;
+                    return Err(Error::Agent(e));
+                }
+                None => {
+                    remove_worktree(&cleanup.0, &cleanup.1, &cleanup.2).await;
+                    return Err(Error::Agent("cancelled".into()));
+                }
+            };
             Some(w)
         } else {
             None
@@ -1321,8 +1393,6 @@ impl Kernel {
         self.in_slot(t, &token, permit, turn).await
     }
 
-    /// Runs `turn`, the child's turn, once a place is free, and settles the
-    /// task before the place is given up.
     async fn in_slot(
         &self,
         t: Task,
@@ -1349,8 +1419,6 @@ impl Kernel {
         self.settle(t, res).await
     }
 
-    /// A place among the children that run at once, `None` when `token` is
-    /// cancelled first. The task reads `pending` until it has one.
     async fn slot(
         &self,
         task_id: &str,
@@ -1375,8 +1443,6 @@ impl Kernel {
         Ok(Some(slot))
     }
 
-    /// Records `status` on the live task, keeping what the parent's call set
-    /// on it meanwhile. Nothing is written when it already reads so.
     async fn mark(&self, task_id: &str, status: &str) -> Result<()> {
         let _snap = self.inner.snap.lock().await;
         let updated = now();
@@ -1402,8 +1468,6 @@ impl Kernel {
         Ok(())
     }
 
-    /// Carries on, in the background, a task a restart interrupted: its child
-    /// continues the interrupted turn and the parent is notified at the end.
     pub(crate) fn resume_task(&self, mut t: Task) {
         let at = now();
         t.status = "running".into();
@@ -1508,11 +1572,6 @@ impl Kernel {
         })
     }
 
-    /// Waits for the child's turn to end and returns its reason. `end` was
-    /// registered before the turn was admitted, so it follows the child's
-    /// first turn end after that. A cancel stops the child and still waits for
-    /// a running turn to record its end. A turn the store could not record
-    /// fails the wait only when the request `end` follows started it.
     async fn wait_turn(
         &self,
         child: &str,
@@ -1540,8 +1599,6 @@ impl Kernel {
         }
     }
 
-    /// Drops the child's queue and cancels its turn and any nested tasks.
-    /// True when the awaited turn is running and will still record its end.
     async fn stop(&self, child: &str, rid: Option<&str>) -> bool {
         let (running, dropped) = {
             let mut runs = self.runs();
@@ -1568,8 +1625,6 @@ impl Kernel {
             };
             (running, dropped)
         };
-        // Close the turn token under `runs` before sweeping nested live tasks
-        // so a background shell handoff cannot slip past cancellation.
         self.cancel_children(child);
         if !dropped.is_empty() {
             let evs = dropped
@@ -1598,9 +1653,6 @@ impl Kernel {
             let res = run.await;
             match res {
                 Ok(r) => {
-                    // `settle` already notified atomically before removing from
-                    // `live_tasks`; only direct futures that bypass `settle`
-                    // (such as unit tests) still have an entry here.
                     let had_live = k.live_tasks().contains_key(&t.id);
                     if had_live {
                         if t.kind != "resumed" {
@@ -1676,14 +1728,10 @@ impl Kernel {
         self.sync_task_lock(&t.session_id);
     }
 
-    /// Appends the snapshot; a finished task leaves the running set.
     pub(crate) async fn save(&self, t: &Task) -> Result<()> {
         self.save_and_notify(t, |_| None).await.map(|_| ())
     }
 
-    /// Appends the snapshot; for a finished task, queues any completion note
-    /// BEFORE removing the task from `live_tasks` so `shell(wait)` can never
-    /// observe `!has_bg(sid)` before the note is available.
     pub(crate) async fn save_and_notify(
         &self,
         t: &Task,
@@ -1780,10 +1828,6 @@ pub(crate) fn reason(e: &Event) -> String {
         .to_owned()
 }
 
-/// Cancels the unfinished tasks a restart cannot carry on and returns the
-/// subagents to resume. A shell's process is gone. Each resumed task answers its
-/// parent's still-running `agent` call, so the retried parent turn does not
-/// dispatch a duplicate.
 pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     let read = store.reader()?;
     let now = now();
@@ -1822,11 +1866,6 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     Ok(resume)
 }
 
-/// Completes the parent's `agent` tool parts a restart left running with the
-/// resumed tasks, so the retried parent turn reads an answer instead of an
-/// interruption and does not start the subagents again. A task answers the
-/// call that spawned it; one recorded without a call (before tasks carried
-/// it) answers a pending call with its prompt.
 fn answer_pending_calls(store: &mut plasma_store::Store, resume: &[Task]) -> Result<()> {
     let mut by_parent: BTreeMap<&str, Vec<&Task>> = BTreeMap::new();
     for t in resume {
@@ -2098,7 +2137,6 @@ mod worktree_tests {
             Some("waiting")
         );
 
-        // Resolving only the first ask must keep the task waiting.
         k.asks().remove("ask1");
         k.task_waiting(&child, false).await;
         assert_eq!(
@@ -2106,7 +2144,6 @@ mod worktree_tests {
             Some("waiting")
         );
 
-        // Resolving the last ask flips it back to running.
         k.asks().remove("ask2");
         k.task_waiting(&child, false).await;
         assert_eq!(
@@ -2274,7 +2311,6 @@ mod worktree_tests {
         k1.track(&shell_task, &CancellationToken::new());
         k1.save(&shell_task).await?;
 
-        // Parent has no active turn lock, only k1's task-owner advisory lock.
         let k2 = Kernel::open(
             dir.path(),
             crate::Config::new(Vec::new(), dir.path().join("cred")),
@@ -2336,7 +2372,6 @@ mod worktree_tests {
         };
         k.save(&t).await?;
 
-        // Mark child as running an active turn: restart_task must refuse with Busy.
         k.runs().insert(
             child.clone(),
             crate::Run {
@@ -2352,19 +2387,31 @@ mod worktree_tests {
             h.abort();
         }
 
-        // Attempt 1 failed with "rate limit", attempt 2 failed without error text:
-        // last_error must NOT leak attempt 1's error into attempt 2.
         k.append(vec![
-            crate::ev(&child, crate::kind::TURN_STARTED, serde_json::json!({ "turn_id": "t1" })),
-            crate::ev(&child, crate::kind::STEP_FAILED, serde_json::json!({ "turn_id": "t1", "error": "rate limit" })),
-            crate::ev(&child, crate::kind::TURN_STARTED, serde_json::json!({ "turn_id": "t2" })),
-            crate::ev(&child, crate::kind::TURN_FINISHED, serde_json::json!({ "turn_id": "t2", "reason": "denied" })),
+            crate::ev(
+                &child,
+                crate::kind::TURN_STARTED,
+                serde_json::json!({ "turn_id": "t1" }),
+            ),
+            crate::ev(
+                &child,
+                crate::kind::STEP_FAILED,
+                serde_json::json!({ "turn_id": "t1", "error": "rate limit" }),
+            ),
+            crate::ev(
+                &child,
+                crate::kind::TURN_STARTED,
+                serde_json::json!({ "turn_id": "t2" }),
+            ),
+            crate::ev(
+                &child,
+                crate::kind::TURN_FINISHED,
+                serde_json::json!({ "turn_id": "t2", "reason": "denied" }),
+            ),
         ])
         .await?;
         assert_eq!(k.last_error(&child).await?, "the agent failed");
 
-        // todo(action="update") with an unknown step rejects instead of inserting a bogus row,
-        // and todo(action="set") rejects duplicate ids.
         k.todo_tool(
             &parent,
             serde_json::json!({ "steps": [{ "id": "1", "title": "First" }] }),

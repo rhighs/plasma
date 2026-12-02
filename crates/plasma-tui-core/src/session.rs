@@ -1,20 +1,12 @@
-//! Session summaries and their running state.
-//!
-//! Streaming transcripts are kept per session in [`crate::transcript`]; this
-//! module holds the small facts the switcher and status line need even for
-//! sessions whose transcript is not loaded.
-
 use plasma_protocol::{ModelRef, SessionInfo, TokenUsage};
 use std::collections::BTreeMap;
 
-/// Whether a session has local execution in flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStatus {
     Idle,
     Running,
 }
 
-/// The read model for one session.
 #[derive(Debug, Clone)]
 pub struct SessionSummary {
     pub id: String,
@@ -27,18 +19,12 @@ pub struct SessionSummary {
     pub tokens: TokenUsage,
     pub updated: f64,
     pub status: SessionStatus,
-    /// When the current run started, as far as the client knows.
     pub running_since: Option<f64>,
-    /// The provider call is being retried.
     pub retrying: bool,
-    /// The session metadata, where `/goal` keeps the goal.
     pub metadata: Option<serde_json::Value>,
     metadata_event_time: Option<f64>,
-    /// The model the session runs, as the server reported it.
     pub model_ref: Option<ModelRef>,
-    /// The directory the session works in.
     pub directory: Option<String>,
-    /// That directory no longer exists.
     pub missing: bool,
 }
 
@@ -88,11 +74,9 @@ impl SessionSummary {
     }
 }
 
-/// Every session summary the client has seen.
 #[derive(Debug, Clone, Default)]
 pub struct Sessions {
     entries: BTreeMap<String, SessionSummary>,
-    /// The switcher lists only the current directory's sessions.
     pub here_only: bool,
     loaded: bool,
     loading: bool,
@@ -104,20 +88,17 @@ impl Sessions {
         self.entries.get(session_id)
     }
 
-    /// Mark a list read as in flight.
     pub fn begin(&mut self) {
         self.loading = true;
         self.error = None;
     }
 
-    /// Apply a successful list read and record that a read has completed.
     pub fn succeed(&mut self) {
         self.loaded = true;
         self.loading = false;
         self.error = None;
     }
 
-    /// Record a failed list read without dropping known summaries.
     pub fn fail(&mut self, error: String) {
         self.loading = false;
         self.error = Some(error);
@@ -135,7 +116,6 @@ impl Sessions {
         self.error.as_deref()
     }
 
-    /// Show an optimistic model switch until the next session read confirms it.
     pub fn set_model(&mut self, session_id: &str, model: ModelRef) {
         let entry = self
             .entries
@@ -145,7 +125,6 @@ impl Sessions {
         entry.model_ref = Some(model);
     }
 
-    /// Show an optimistic metadata change until the next session read.
     pub fn set_metadata(&mut self, session_id: &str, metadata: serde_json::Value) {
         let entry = self
             .entries
@@ -169,7 +148,6 @@ impl Sessions {
         entry.metadata_event_time = Some(time);
     }
 
-    /// Insert or refresh a summary without dropping the local running state.
     pub fn insert(&mut self, info: &SessionInfo) {
         let mut summary = SessionSummary::from_info(info);
         if let Some(existing) = self.entries.get(&info.id) {
@@ -178,7 +156,6 @@ impl Sessions {
             summary.retrying = existing.retrying;
             summary.resumed_parent_id = existing.resumed_parent_id.clone();
             summary.metadata_event_time = existing.metadata_event_time;
-            // An equal millisecond cannot establish that the read includes the event.
             if existing
                 .metadata_event_time
                 .is_some_and(|time| time >= info.time.updated)
@@ -195,8 +172,6 @@ impl Sessions {
         }
     }
 
-    /// Add one finished step to a known session's totals, so the footer moves
-    /// during a turn. The next session read replaces them with the server's.
     pub fn add_usage(&mut self, session_id: &str, cost: f64, tokens: &TokenUsage) {
         let Some(entry) = self.entries.get_mut(session_id) else {
             return;
@@ -217,9 +192,6 @@ impl Sessions {
         entry.status = status;
     }
 
-    /// Stamp the run clock after a status change: a run starts at `at`, or at
-    /// the session's last write when the start was not seen, and idle clears
-    /// it with the retry.
     pub fn track_run(&mut self, session_id: &str, at: Option<f64>) {
         let Some(entry) = self.entries.get_mut(session_id) else {
             return;
@@ -251,7 +223,6 @@ impl Sessions {
         self.status(session_id) == Some(SessionStatus::Running)
     }
 
-    /// Summaries newest first, with the ID as a deterministic tie-breaker.
     pub fn summaries(&self) -> Vec<&SessionSummary> {
         let mut summaries: Vec<&SessionSummary> = self.entries.values().collect();
         summaries.sort_by(|left, right| {
@@ -272,7 +243,6 @@ impl Sessions {
     }
 }
 
-/// `provider/model#variant` back into a model reference.
 pub fn parse_model_slug(slug: &str) -> Option<ModelRef> {
     let (provider, rest) = slug.split_once('/')?;
     let (id, variant) = match rest.rsplit_once('#') {

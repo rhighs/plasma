@@ -1,5 +1,3 @@
-"""Opaque-box E2E harness wrapping drive.py, tmux, PTYs, ANSI SGR parsing, and geometry helpers."""
-
 from __future__ import annotations
 
 import atexit
@@ -42,10 +40,8 @@ ASCII_ORB_CHARS = set(".:+*#@")
 _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_SESSIONS: set[DriverSession] = set()
 
-
 class TestFailure(AssertionError):
-    """Assertion failure with rich TUI screen diagnostics."""
-
+    pass
 
 @dataclass
 class TestCase:
@@ -54,7 +50,6 @@ class TestCase:
     feature: str
     title: str
     fn: Callable[[TestContext], None]
-
 
 @dataclass
 class SgrSpan:
@@ -66,7 +61,6 @@ class SgrSpan:
     italic: bool = False
     underline: bool = False
     reverse: bool = False
-
 
 @dataclass
 class SgrReport:
@@ -100,21 +94,16 @@ class SgrReport:
     def italic_texts(self) -> list[str]:
         return [s.text for s in self.spans if s.italic and s.text]
 
-
 def strip_ansi(s: str) -> str:
     s = ANSI_OSC_RE.sub("", s)
     s = ANSI_CSI_RE.sub("", s)
     s = ANSI_ESC2_RE.sub("", s)
     return s
 
-
 def normalize_caret(raw: str) -> str:
-    """Normalize blinking composer caret ('█' vs ' ') across Block and ASCII tiers."""
     return re.sub(r"([›>]\s)[█ ]", r"\1_", raw)
 
-
 def welcome_orb_region(snap: ScreenSnapshot) -> str:
-    """Return raw ANSI rows of the welcome orb/wordmark region, excluding composer & status rows."""
     plain = snap.plain_rows()
     cut = len(plain)
     for i, ln in enumerate(plain):
@@ -125,7 +114,6 @@ def welcome_orb_region(snap: ScreenSnapshot) -> str:
     else:
         cut = max(1, len(plain) - 4)
     return "\n".join(snap.rows[:cut])
-
 
 def char_width(ch: str) -> int:
     if not ch:
@@ -139,11 +127,9 @@ def char_width(ch: str) -> int:
     eaw = unicodedata.east_asian_width(ch)
     return 2 if eaw in ("W", "F") else 1
 
-
 def display_width(s: str) -> int:
     plain = strip_ansi(s)
     return sum(char_width(ch) for ch in plain)
-
 
 def first_nonspace_col(s: str) -> int | None:
     plain = strip_ansi(s)
@@ -154,7 +140,6 @@ def first_nonspace_col(s: str) -> int | None:
         col += 1
     return None
 
-
 def substring_col(line: str, needle: str) -> int | None:
     plain = strip_ansi(line)
     idx = plain.find(needle)
@@ -162,9 +147,7 @@ def substring_col(line: str, needle: str) -> int | None:
         return None
     return display_width(plain[:idx])
 
-
 def _parse_sgr_params(param_str: str) -> list[list[int]]:
-    """Parse SGR parameter string supporting both `;` and `:` subparameters."""
     if not param_str:
         return [[0]]
     groups: list[list[int]] = []
@@ -176,9 +159,7 @@ def _parse_sgr_params(param_str: str) -> list[list[int]]:
             groups.append([int(part) if part else 0])
     return groups
 
-
 def parse_ansi_lines(ansi_text: str) -> list[list[SgrSpan]]:
-    """Parse ANSI SGR text into lines of SgrSpan objects."""
     clean = ANSI_OSC_RE.sub("", ansi_text)
     lines: list[list[SgrSpan]] = []
     for raw_line in clean.split("\n"):
@@ -218,7 +199,6 @@ def parse_ansi_lines(ansi_text: str) -> list[list[SgrSpan]]:
                 g = groups[i]
                 code = g[0]
                 if len(g) >= 5 and code in (38, 48) and g[1] == 2:
-                    # Colon-separated 38:2:CS:R:G:B or 38:2:R:G:B
                     if len(g) >= 6:
                         rgb = (g[3], g[4], g[5])
                     else:
@@ -315,9 +295,7 @@ def parse_ansi_lines(ansi_text: str) -> list[list[SgrSpan]]:
         lines.append(spans)
     return lines
 
-
 def line_sets_bg(raw_line: str) -> bool:
-    """True if raw ANSI line sets a non-default background SGR (even on trailing spaces)."""
     clean = ANSI_OSC_RE.sub("", raw_line)
     for m in ANSI_CSI_RE.finditer(clean):
         seq = m.group(0)
@@ -334,7 +312,6 @@ def line_sets_bg(raw_line: str) -> bool:
                 return True
             i += 1
     return False
-
 
 def inspect_sgr(ansi_text: str) -> SgrReport:
     report = SgrReport()
@@ -361,25 +338,20 @@ def inspect_sgr(ansi_text: str) -> SgrReport:
                     report.c16_bgs.append(sp.bg[1])
     return report
 
-
 def srgb_channel(c: int) -> float:
     s = c / 255.0
     return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
 
-
 def rel_luminance(rgb: tuple[int, int, int]) -> float:
     r, g, b = rgb
     return 0.2126 * srgb_channel(r) + 0.7152 * srgb_channel(g) + 0.0722 * srgb_channel(b)
-
 
 def contrast_ratio(rgb1: tuple[int, int, int], rgb2: tuple[int, int, int]) -> float:
     l1, l2 = rel_luminance(rgb1), rel_luminance(rgb2)
     hi, lo = max(l1, l2), min(l1, l2)
     return (hi + 0.05) / (lo + 0.05)
 
-
 def classify_plasma_hue(rgb: tuple[int, int, int]) -> str | None:
-    """Classify an RGB color into green, purple, orange, or core plasma emission."""
     r, g, b = rgb
     if r >= 200 and g >= 180 and b >= 110 and (r + g) > 2 * b:
         return "core"
@@ -391,7 +363,6 @@ def classify_plasma_hue(rgb: tuple[int, int, int]) -> str | None:
         return "orange"
     return None
 
-
 def assert_no_color(ansi_text: str, context: str = "NO_COLOR") -> SgrReport:
     rep = inspect_sgr(ansi_text)
     if rep.has_any_color():
@@ -401,7 +372,6 @@ def assert_no_color(ansi_text: str, context: str = "NO_COLOR") -> SgrReport:
             f"256_fg={rep.c256_fgs[:5]} 16_fg={rep.c16_fgs[:5]}"
         )
     return rep
-
 
 @dataclass
 class ScreenSnapshot:
@@ -442,9 +412,7 @@ class ScreenSnapshot:
             lines.append(f"{i:2d}|{r}" if numbered else r)
         return "\n".join(lines)
 
-
 class DriverSession:
-    """Isolated driver wrapping script/tui-drive/drive.py and direct fast tmux capture."""
 
     def __init__(
         self,
@@ -563,7 +531,6 @@ class DriverSession:
         ]
         if inline:
             args.append("--inline")
-        # `yolo` is accepted for caller compatibility; Plasma has no permission prompts.
         _ = yolo
         if first_run:
             args.append("--first-run")
@@ -636,7 +603,6 @@ class DriverSession:
             self._run_drive(*args)
             return
 
-        # Fast non-settling key dispatch (mirrors drive.py send_tokens)
         key_rx = re.compile(
             r"(?:[CMS]-)*(?:Enter|Escape|Tab|BTab|Space|BSpace|DC|IC|Up|Down|Left|Right|Home|End"
             r"|PageUp|PageDown|F\d\d?|\S)"
@@ -679,7 +645,6 @@ class DriverSession:
         self.tmux("send-keys", "-t", self.pane, "Enter")
 
     def paste(self, text: str) -> None:
-        # Use literal newline replacement carefully via temporary file to avoid escaping bugs
         pfile = self.session_dir / "tmp/paste_payload.txt"
         pfile.parent.mkdir(parents=True, exist_ok=True)
         pfile.write_text(text, encoding="utf-8")
@@ -887,7 +852,6 @@ class DriverSession:
         p = self._run_drive("logs", "--tail", str(tail), check=False)
         return p.stdout + p.stderr
 
-
 def run_pty_dumb(
     bin_dir: Path,
     scratch_root: Path,
@@ -895,7 +859,6 @@ def run_pty_dumb(
     env_extra: dict[str, str] | None = None,
     timeout: float = 10.0,
 ) -> tuple[int, bytes]:
-    """Launch plasma directly in an isolated PTY with TERM=dumb to test refusal."""
     tmp_home = Path(tempfile.mkdtemp(prefix="dumb-pty-", dir=str(scratch_root)))
     try:
         for sub in ("home/.plasma", "config/plasma", "data", "state", "cache", "runtime", "tmp", "work"):
@@ -949,7 +912,6 @@ def run_pty_dumb(
                         break
                     chunks.append(data)
                 elif proc.poll() is not None:
-                    # Drain any remaining bytes
                     while True:
                         r2, _, _ = select.select([master_fd], [], [], 0.02)
                         if not r2:
@@ -975,9 +937,7 @@ def run_pty_dumb(
     finally:
         shutil.rmtree(tmp_home, ignore_errors=True)
 
-
 class TestContext:
-    """Per-test isolated resources and cleanup tracker."""
 
     def __init__(self, test_id: str, drive_dir: Path, bin_dir: Path, keep_on_fail: bool = False):
         self.test_id = test_id
@@ -1016,7 +976,6 @@ class TestContext:
         if not keep and self.drive_dir.exists():
             shutil.rmtree(self.drive_dir, ignore_errors=True)
 
-
 def cleanup_all_active_sessions() -> None:
     with _ACTIVE_LOCK:
         sessions = list(_ACTIVE_SESSIONS)
@@ -1025,6 +984,5 @@ def cleanup_all_active_sessions() -> None:
             s.stop(keep=False)
         except Exception:
             pass
-
 
 atexit.register(cleanup_all_active_sessions)

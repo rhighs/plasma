@@ -1,7 +1,3 @@
-//! Image generation over the OpenAI images endpoint:
-//! `POST {base}/images/generations` (`gpt-image-*`, `dall-e-*`).
-//! https://platform.openai.com/docs/api-reference/images/create
-
 use std::time::Duration;
 
 use base64::Engine;
@@ -10,9 +6,8 @@ use serde_json::{Value, json};
 
 use crate::error::Error;
 use crate::provider::{Auth, Key, Provider};
-use crate::stream::authorize;
+use crate::stream::{authorize, endpoint_url, read_capped_text};
 
-/// The shape asked for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Aspect {
     #[default]
@@ -43,14 +38,11 @@ impl Aspect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
     pub bytes: Vec<u8>,
-    /// `image/png` unless the provider said otherwise.
     pub mime: String,
-    /// Text the model returned with the image, such as a revised prompt.
     pub note: Option<String>,
 }
 
 impl Image {
-    /// The file extension for `mime`.
     pub fn extension(&self) -> &'static str {
         match self.mime.as_str() {
             "image/jpeg" | "image/jpg" => "jpg",
@@ -62,7 +54,6 @@ impl Image {
 
 const TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Generates one image of `prompt` with `model` on `provider`.
 pub async fn generate_image(
     http: &reqwest::Client,
     provider: &Provider,
@@ -76,8 +67,7 @@ pub async fn generate_image(
             "the ChatGPT subscription has no image endpoint; use an `openai` API key".into(),
         ));
     }
-    let base = provider.base_url.trim_end_matches('/');
-    let (url, body) = request(base, model, prompt, aspect);
+    let (url, body) = request(&provider.base_url, model, prompt, aspect);
     let rb = authorize(
         http.post(url).timeout(TIMEOUT).json(&body),
         provider,
@@ -87,13 +77,7 @@ pub async fn generate_image(
     let res = rb.send().await?;
     let status = res.status().as_u16();
     if !res.status().is_success() {
-        let body: String = res
-            .text()
-            .await
-            .unwrap_or_default()
-            .chars()
-            .take(2000)
-            .collect();
+        let body = read_capped_text(res, 8000, 2000, TIMEOUT).await;
         return Err(Error::Http {
             status,
             body,
@@ -106,7 +90,6 @@ pub async fn generate_image(
 
 fn request(base: &str, id: &str, prompt: &str, aspect: Aspect) -> (String, Value) {
     let mut body = json!({ "model": id, "prompt": prompt, "n": 1, "size": aspect.openai() });
-    // dall-e answers with a URL unless asked; gpt-image always sends base64.
     if id.starts_with("dall-e") {
         body["response_format"] = json!("b64_json");
         if aspect != Aspect::Square {
@@ -116,7 +99,7 @@ fn request(base: &str, id: &str, prompt: &str, aspect: Aspect) -> (String, Value
             });
         }
     }
-    (format!("{base}/images/generations"), body)
+    (endpoint_url(base, "/images/generations"), body)
 }
 
 fn decode(b64: &str) -> Result<Vec<u8>, Error> {

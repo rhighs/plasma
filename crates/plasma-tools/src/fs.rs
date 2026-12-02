@@ -15,7 +15,6 @@ const READ_BYTES: usize = 50 * 1024;
 const PAST_END: usize = 20;
 const NEAR_LINES: usize = 6;
 
-/// A file write, kept so the caller can project a diff or undo it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub path: PathBuf,
@@ -57,23 +56,28 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
                 .await?
                 .1
                 .unwrap_or(0);
-            (total + 1).saturating_sub(o.unsigned_abs() as usize).max(1)
+            let back = usize::try_from(o.unsigned_abs()).unwrap_or(usize::MAX);
+            (total + 1).saturating_sub(back).max(1)
         }
         o => usize::try_from(o).unwrap_or(1).max(1),
     };
     let (mut out, total, mut truncated) =
         window(&t, ctx, start, start.saturating_add(limit)).await?;
     if let (true, Some(n)) = (out.is_empty() && start > 1, total) {
-        let tail = n.saturating_sub(PAST_END - 1).max(1);
-        let window = window(&t, ctx, tail, tail + PAST_END).await?;
-        out = window.0;
-        truncated = window.2;
-        out.insert_str(
-            0,
-            &format!(
-                "(offset {start} is past the end; the file has {n} lines; showing {tail}-{n})\n"
-            ),
-        );
+        if n == 0 {
+            out = format!("(offset {start} is past the end; the file is empty)");
+        } else {
+            let tail = n.saturating_sub(PAST_END - 1).max(1);
+            let window = window(&t, ctx, tail, tail + PAST_END).await?;
+            out = window.0;
+            truncated = window.2;
+            out.insert_str(
+                0,
+                &format!(
+                    "(offset {start} is past the end; the file has {n} lines; showing {tail}-{n})\n"
+                ),
+            );
+        }
     }
     if out.is_empty() {
         out.push_str("(no lines in range)");
@@ -331,9 +335,6 @@ fn stage_write(
                     std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported
                 ) && !path.exists() =>
             {
-                // Filesystems without hardlink support (FAT32, exFAT, Android
-                // `/sdcard`, some BSD/FUSE mounts) fail `persist_noclobber`'s
-                // `hard_link` fallback; fall back to `persist` when absent.
                 err.file.persist(path).map_err(|error| error.error)?;
             }
             Err(err) => return Err(err.error),
@@ -392,17 +393,21 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
     let before = tokio::fs::read_to_string(&t.path)
         .await
         .map_err(|err| io(&t.subject, err))?;
-    let (old, new): (Cow<'_, str>, Cow<'_, str>) = if before.contains("\r\n")
+    let has_crlf = before.contains("\r\n");
+    let pure_crlf = has_crlf && !before.split("\r\n").any(|s| s.contains('\n'));
+    let rewrite_old = has_crlf
         && !args.old.contains("\r\n")
         && args.old.contains('\n')
-        && !before.contains(&args.old)
-    {
-        (
-            Cow::Owned(args.old.replace('\n', "\r\n")),
-            Cow::Owned(args.new.replace("\r\n", "\n").replace('\n', "\r\n")),
-        )
+        && !before.contains(&args.old);
+    let old: Cow<'_, str> = if rewrite_old {
+        Cow::Owned(args.old.replace('\n', "\r\n"))
     } else {
-        (Cow::Borrowed(&args.old), Cow::Borrowed(&args.new))
+        Cow::Borrowed(&args.old)
+    };
+    let new: Cow<'_, str> = if (rewrite_old || pure_crlf) && args.new.contains('\n') {
+        Cow::Owned(args.new.replace("\r\n", "\n").replace('\n', "\r\n"))
+    } else {
+        Cow::Borrowed(&args.new)
     };
     let n = std::iter::successors(before.find(&*old), |&i| {
         let next = i + before[i..].chars().next().map_or(1, char::len_utf8);
@@ -482,9 +487,6 @@ fn near(file: &str, old: &str, new: &str) -> String {
     format!("; closest lines:\n{}", shown.join("\n"))
 }
 
-/// Resolves a path for `write` or `edit`. When `ctx.confine_writes` is set,
-/// refuses targets that resolve outside `ctx.root` (after following symlinks
-/// and `..` components, including across missing ancestors).
 fn resolve_write(ctx: &Ctx, path: &str) -> Result<Target, Error> {
     let t = resolve(ctx, path);
     if ctx.confine_writes {
@@ -504,8 +506,6 @@ fn resolve_write(ctx: &Ctx, path: &str) -> Result<Target, Error> {
     Ok(t)
 }
 
-/// With `ctx.read` set, an existing file must have been read first, so a
-/// change is never made blind.
 fn unread(ctx: &Ctx, t: &Target) -> Result<(), Error> {
     match &ctx.read {
         Some(r) if !r.contains(&t.path) && t.path.exists() => Err(Error::Failed(format!(
@@ -522,9 +522,6 @@ pub(crate) struct Target {
     pub outside: bool,
 }
 
-/// Resolves `p` against the cwd, following symlinks, so a link that leaves
-/// the root is reported as outside. `subject` is relative to the root when
-/// inside, absolute otherwise.
 pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Target {
     let path = real(&ctx.cwd.join(p));
     let root = real(&ctx.root);
@@ -547,8 +544,6 @@ pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Target {
     }
 }
 
-/// Strips a Windows `\\?\` verbatim prefix when the path fits standard Win32
-/// limits so `cmd.exe` and other Windows tools accept it as a working directory.
 pub(crate) fn simplify_path(p: &Path) -> PathBuf {
     #[cfg(windows)]
     {
@@ -566,7 +561,6 @@ pub(crate) fn simplify_path(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// The path as rules see it: on Windows with `/` separators and no `\\?\` prefix.
 fn subject(p: &Path) -> String {
     let s = p.display().to_string();
     if cfg!(windows) {
@@ -584,8 +578,6 @@ fn real(abs: &Path) -> PathBuf {
     follow(abs, 40)
 }
 
-/// Like `canonicalize`, but a missing tail is kept and a dangling symlink is
-/// resolved to its target, so writing through it lands where the link points.
 fn follow(abs: &Path, hops: u8) -> PathBuf {
     let mut path = PathBuf::new();
     let mut parts = abs.components();

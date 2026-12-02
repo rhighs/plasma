@@ -65,8 +65,6 @@ fn why(reason: &str) -> &str {
 }
 
 impl Kernel {
-    /// Replaces a session's metadata. A goal that becomes active, or changes
-    /// its text while active, starts work toward it.
     pub async fn set_metadata(&self, sid: &str, mut meta: Value) -> Result<()> {
         let s = self.session(sid)?;
         let before = goal(s.metadata.as_ref());
@@ -111,7 +109,6 @@ impl Kernel {
         self.enqueue(sid, &rid, &text, job, false).await.map(|_| ())
     }
 
-    /// A line in the transcript that no turn follows.
     async fn goal_note(&self, sid: &str, text: &str) -> Result<()> {
         let meta = json!({ KEY: "end", "source": KEY });
         self.append(crate::notify::note_events(sid, text, text, &meta))
@@ -140,8 +137,6 @@ impl Kernel {
         self.goal_note(sid, &format!("Goal paused: {reason}")).await
     }
 
-    /// Runs after each model turn: ends the goal on the completion line,
-    /// otherwise asks for one more turn.
     pub(crate) async fn goal_step(&self, sid: &str, out: &Outcome) -> Result<()> {
         let s = self.session(sid)?;
         if s.parent_id.is_some() {

@@ -1,5 +1,3 @@
-//! Custom OpenAI-compatible provider persistence (`/connect custom`).
-
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -23,8 +21,6 @@ fn builtin_of(name: &str) -> Option<Provider> {
     builtins().into_iter().find(|b| b.name == name)
 }
 
-/// Writes `[providers.<name>]` to user `config.toml`, saves any optional API
-/// key to `credentials/<name>`, and hot-swaps the provider in memory.
 pub(crate) fn upsert_custom(
     app: &App,
     name: &str,

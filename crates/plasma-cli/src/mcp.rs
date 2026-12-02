@@ -1,6 +1,3 @@
-//! `plasma mcp`: list, add, remove, enable, disable, test and import.
-//! Writes go through `plasma_kernel::mcpcfg`.
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -284,6 +281,7 @@ async fn run_login(servers: &plasma_mcp::Servers, name: &str) -> Result<u8, Stri
 
 async fn logout(args: &[String]) -> Result<u8, String> {
     let name = one(args)?;
+    plasma_mcp::check_name(name)?;
     plasma_mcp::forget_login(&creds()?, name);
     println!(
         "{}",
@@ -441,9 +439,6 @@ mod tests {
             .ok_or("expected login to fail for stdio server")?;
         assert!(err.contains("HTTP"), "{err}");
 
-        // Immediately after `login_with` returns on this current_thread runtime,
-        // without yielding, the spawned subprocess must already be dead and reaped.
-        // Omitting `servers.shutdown().await` in `login_with` leaves the child alive here.
         assert!(
             !alive(&pid),
             "login failure leaked live stdio subprocess {pid}"

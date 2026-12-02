@@ -229,7 +229,7 @@ Template expansion runs in a single pass on the raw file so user arguments never
 - `$ARGUMENTS` (full text), `$ARGUMENTS[N]` / `$N` (0-indexed shell-split words), and named entries from `arguments` (`\$1` escapes literally). If no placeholder consumes arguments, `ARGUMENTS: <text>` appends at the end.
 - `${CLAUDE_SKILL_DIR}` / `${PLASMA_SKILL_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_PROJECT_DIR}`, and `${CLAUDE_PLUGIN_ROOT}` (plugins).
 - `@./file` inlines local files inside the skill directory; `@other-skill` inlines another skill.
-- `` !`cmd` `` and fenced ```` ```! ```` blocks run non-interactively in the session directory (merged stderr, 2-minute timeout) and substitute stdout. Arguments are shell-quoted for their context; commands with unparseable quoting, `#`, `$'...'`, `$(...)`, backticks, heredocs, `${...}`, or secondary parsers (`eval`, `sh -c`, `ssh`) restrict arguments to plain safe characters (`[A-Za-z0-9_.:/@%+=,-~]`). Exit `1` counts as success for `grep`, `find`, `diff`, and `git diff`.
+- `` !`cmd` `` and fenced ```` ```! ```` blocks run non-interactively in the session directory (merged stderr, 2-minute timeout) and substitute stdout. Arguments are shell-quoted for their context; commands with unparsable quoting, `#`, `$'...'`, `$(...)`, backticks, heredocs, `${...}`, or secondary parsers (`eval`, `sh -c`, `ssh`) restrict arguments to plain safe characters (`[A-Za-z0-9_.:/@%+=,-~]`). Exit `1` counts as success for `grep`, `find`, `diff`, and `git diff`.
 
 ```toml
 [skills]

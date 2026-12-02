@@ -1,6 +1,3 @@
-//! The default transcript shows labels and states, never ids, data-dir paths
-//! or the model's own notes about them.
-
 mod common;
 
 use common as fixture;

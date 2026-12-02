@@ -56,8 +56,6 @@ fn mcp_login_failure_cleans_up_spawned_stdio_subprocess() -> R {
     std::fs::write(&script, LIVE_STDIO_MCP)?;
     let pidfile = work.join("dummy.pid");
 
-    // Local HTTP server that returns 401 on /mcp and 500 on OAuth metadata
-    // discovery so `plasma mcp login bad_oauth` fails cleanly.
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
     std::thread::spawn(move || {
@@ -98,7 +96,6 @@ fn mcp_login_failure_cleans_up_spawned_stdio_subprocess() -> R {
         ),
     )?;
 
-    // 1. Failing login against a stdio server starts it and must kill & reap it.
     let out = plasma_raw(&root, &work, &["mcp", "login", "dummy"])?;
     assert!(!out.status.success(), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -110,8 +107,6 @@ fn mcp_login_failure_cleans_up_spawned_stdio_subprocess() -> R {
         "dummy stdio MCP subprocess {pid} leaked after `plasma mcp login` failed"
     );
 
-    // 2. Failing OAuth login against an HTTP target alongside the stdio server
-    // must fail cleanly and never spawn or leak the sibling stdio server.
     std::fs::remove_file(&pidfile)?;
     let out = plasma_raw(&root, &work, &["mcp", "login", "bad_oauth"])?;
     assert!(!out.status.success(), "{out:?}");

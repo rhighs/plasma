@@ -38,14 +38,11 @@ pub struct Env {
     pub platform: String,
     pub date: String,
     pub git: bool,
-    /// `SYSTEM.md` text that replaces the built-in prompt.
     pub base: Option<(PathBuf, String)>,
     pub instructions: Vec<(PathBuf, String)>,
 }
 
 impl Env {
-    /// The innermost `SYSTEM.md` wins; `APPEND.md` from every layer follows
-    /// the global and project `AGENTS.md` files, outermost first.
     pub fn detect(cwd: &Path) -> Result<Self, String> {
         let root = root(cwd);
         let layers = layers(cwd);
@@ -72,13 +69,10 @@ impl Env {
     }
 }
 
-/// `~/.plasma`, the layer that applies everywhere.
 pub fn global() -> Option<PathBuf> {
     plasma_store::home_dir().map(|h| h.join(".plasma"))
 }
 
-/// Every `.plasma` folder that applies to `cwd`, outermost first: `~/.plasma`,
-/// then each one between the home directory and `cwd`.
 pub fn layers(cwd: &Path) -> Vec<PathBuf> {
     let nested = projects(cwd, &homes(), owner())
         .into_iter()
@@ -91,9 +85,6 @@ pub fn layers(cwd: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Directories at or above `cwd`, below the home directory, holding a
-/// `.plasma` folder owned by `uid`; innermost first. A folder another user
-/// owns (`/tmp/.plasma`) is skipped.
 fn projects<'a>(cwd: &'a Path, home: &[PathBuf], uid: Option<u32>) -> Vec<&'a Path> {
     cwd.ancestors()
         .take_while(|d| !home.iter().any(|h| h == d))
@@ -112,7 +103,6 @@ fn owned(p: &Path, _: Option<u32>) -> bool {
     p.is_dir()
 }
 
-/// The effective UID of the running process.
 #[cfg(unix)]
 fn owner() -> Option<u32> {
     Some(rustix::process::geteuid().as_raw())
@@ -123,8 +113,6 @@ fn owner() -> Option<u32> {
     None
 }
 
-/// `$HOME` as set and as resolved, since a working directory reached through a
-/// symlinked home (macOS `/var` -> `/private/var`) never equals the unresolved one.
 fn homes() -> Vec<PathBuf> {
     let Some(h) = plasma_store::home_dir() else {
         return Vec::new();
@@ -133,8 +121,6 @@ fn homes() -> Vec<PathBuf> {
     std::iter::once(h).chain(resolved).collect()
 }
 
-/// The nearest directory at or above `cwd` holding a `.plasma` folder, else
-/// `cwd`. The home directory is never a project root.
 pub fn root(cwd: &Path) -> PathBuf {
     projects(cwd, &homes(), owner())
         .first()
@@ -179,7 +165,6 @@ fn agents(
         load(&dir, &scope, &scope);
     }
 
-    // The checkout bounds AGENTS.md discovery, not settings.
     if let (Some(dir), Some(repo)) = (resolved, repo) {
         let chain: Vec<_> = dir
             .ancestors()
@@ -226,8 +211,6 @@ fn open_beneath(mut dir: File, path: &Path, directory: bool) -> Option<File> {
             return None;
         };
         let is_dir = directory || parts.peek().is_some();
-        // On Linux/Android, execute-only ancestors (e.g. Android `/data` 0771
-        // or shared `/home` 0711) forbid O_RDONLY; O_PATH traverses them safely.
         #[cfg(any(target_os = "linux", target_os = "android"))]
         let flags = if is_dir {
             OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
@@ -253,7 +236,6 @@ fn bounded_text(file: File, limit: u64) -> Option<String> {
     if !meta.is_file() || meta.len() > limit {
         return None;
     }
-    // Read one extra byte to detect growth after the size check.
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > limit {
@@ -262,8 +244,6 @@ fn bounded_text(file: File, limit: u64) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The date goes last: it is the only part that changes from day to day, so
-/// everything before it stays a byte-stable, cacheable prefix.
 pub fn build(env: &Env) -> String {
     let mut s = format!(
         "{}\n\n<env>\ncwd: {}\nplatform: {}\ngit: {}\n</env>",
@@ -283,7 +263,6 @@ pub fn build(env: &Env) -> String {
     s
 }
 
-/// `p` relative to `cwd` when inside it, else under `~`, else as is.
 fn short(p: &Path, cwd: &Path) -> String {
     if let Ok(r) = p.strip_prefix(cwd) {
         return r.display().to_string();
@@ -295,8 +274,6 @@ fn short(p: &Path, cwd: &Path) -> String {
     }
 }
 
-/// The first request's fixed prefix: the system prompt, every tool spec
-/// the web settings enable and the `agent` tool.
 pub fn prefix(system: &str, web: &plasma_tools::Web) -> String {
     let tools: Vec<serde_json::Value> = plasma_tools::all_with(web)
         .into_iter()
@@ -369,9 +346,11 @@ fn git_text(path: &Path) -> Option<String> {
 
 #[cfg(windows)]
 fn git_text(path: &Path) -> Option<String> {
-    // std::fs::FileType::is_symlink inspects reparse tags on Windows, so it
-    // rejects symlinks/junctions while still permitting OneDrive cloud files.
-    if std::fs::symlink_metadata(path).ok()?.file_type().is_symlink() {
+    if std::fs::symlink_metadata(path)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
         return None;
     }
     let file = File::open(path).ok()?;
@@ -383,9 +362,6 @@ fn git_text(_: &Path) -> Option<String> {
     None
 }
 
-/// Reads `relative` inside a `.plasma` layer. Non-global layers reject
-/// symlinked `.plasma` dirs, canonical escapes outside the layer, non-regular
-/// files, and files over `LAYER_FILE_BYTES`.
 pub(crate) fn read_layer_file(layer: &Path, relative: &Path, is_global: bool) -> Option<String> {
     if is_global {
         return std::fs::read_to_string(layer.join(relative)).ok();
@@ -408,7 +384,11 @@ fn read_confined(scope: &Path, relative: &Path, limit: u64) -> Option<String> {
 #[cfg(windows)]
 fn read_confined(scope: &Path, relative: &Path, limit: u64) -> Option<String> {
     let path = scope.join(relative);
-    if std::fs::symlink_metadata(&path).ok()?.file_type().is_symlink() {
+    if std::fs::symlink_metadata(&path)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
         return None;
     }
     let file = File::open(path).ok()?;
@@ -565,7 +545,6 @@ mod tests {
         assert!(defs.iter().any(|d| d.name == "good"));
         assert!(!defs.iter().any(|d| d.name == "leak"));
 
-        // Symlinked .plasma directory itself is rejected for non-global layers.
         let linked = root.join("linked_proj");
         fs::create_dir_all(&linked)?;
         symlink(&outside, linked.join(".plasma"))?;

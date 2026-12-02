@@ -1,7 +1,3 @@
-//! Reasoning effort levels per model. A config file declares them, the provider's
-//! model listing reports them, or plasma knows them by model family, in that
-//! order. Labels are opaque: each provider names its own.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{OnceLock, RwLock};
@@ -12,7 +8,7 @@ use serde_json::Value;
 
 use crate::models::Listed;
 use crate::provider::{Auth, Discovery, Key, Provider};
-use crate::stream::authorize;
+use crate::stream::{authorize, root_url};
 use crate::types::Effort;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,8 +30,6 @@ impl Source {
     }
 }
 
-/// How an Anthropic model takes reasoning: adaptive thinking with an effort,
-/// a thinking token budget, or both.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Think {
@@ -45,14 +39,11 @@ pub enum Think {
     Both,
 }
 
-/// What one model takes. No `efforts` means it takes none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Levels {
-    /// Lowest to highest.
     pub efforts: Vec<Effort>,
     pub default: Option<Effort>,
-    /// Reasoning cannot be switched off.
     pub mandatory: bool,
     pub think: Option<Think>,
     pub source: Source,
@@ -66,8 +57,6 @@ impl Levels {
         }
     }
 
-    /// `want` if the model lists it, else the highest listed level at or
-    /// below it on the usual ladder, else the model's default or lowest.
     pub fn resolve(&self, want: &Effort) -> Option<Effort> {
         if self.efforts.is_empty() {
             return None;
@@ -88,7 +77,6 @@ impl Levels {
     }
 }
 
-/// Ordered, deduplicated; unknown labels keep their place after the known.
 fn levels(
     labels: Vec<Effort>,
     default: Option<&str>,
@@ -138,8 +126,6 @@ const GPT6: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const GPT5: &[&str] = &["minimal", "low", "medium", "high"];
 const DEEPSEEK: &[&str] = &["none", "low", "high", "max"];
 
-/// Prefix-matched, most specific first, on the last path segment of the id so
-/// a gateway's `anthropic/claude-sonnet-5-5` matches.
 const FAMILIES: &[Fam] = &[
     Fam("claude-opus-4-5", LMH, Some("high"), Think::Both),
     Fam("claude-opus-4-1", LMH, Some("high"), Think::Budget),
@@ -305,7 +291,6 @@ pub(crate) fn lmstudio(m: &Value) -> Option<Levels> {
     ))
 }
 
-/// A LiteLLM `/model/info` entry's `model_info`.
 pub(crate) fn litellm(mi: &Value) -> Option<Levels> {
     match mi["supports_reasoning"].as_bool() {
         Some(true) => {}
@@ -354,7 +339,6 @@ fn key(provider: &Provider) -> String {
     format!("{} {}", provider.name, provider.base_url)
 }
 
-/// What the provider reported for `model`, kept for the life of the process.
 pub(crate) fn reported(provider: &Provider, model: &str) -> Option<Levels> {
     store()
         .read()
@@ -375,7 +359,6 @@ pub(crate) fn limits(provider: &Provider, model: &str) -> (Option<u32>, Option<u
         .unwrap_or_default()
 }
 
-/// Adds `found` to what is known about `provider`, replacing what is there.
 pub(crate) fn merge(provider: &Provider, found: Table) {
     if found.is_empty() {
         return;
@@ -405,7 +388,6 @@ fn known(provider: &Provider) -> Known {
         .unwrap_or_default()
 }
 
-/// How long a discovery result stays good.
 pub const TTL: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Serialize, Deserialize)]
@@ -426,7 +408,6 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Loads the saved result into the process; true while it is fresh.
 pub(crate) fn load(dir: &Path, provider: &Provider) -> bool {
     let Some(s) = std::fs::read_to_string(file(dir, provider))
         .ok()
@@ -467,8 +448,6 @@ pub(crate) fn drop_saved(dir: &Path, provider: &Provider) {
     let _ = std::fs::remove_file(file(dir, provider));
 }
 
-/// Hosts whose own model list says what reasoning each model takes; a provider on
-/// any other host may be a LiteLLM gateway.
 const KNOWN: &[&str] = &[
     "api.anthropic.com",
     "api.openai.com",
@@ -495,7 +474,6 @@ fn probes_gateway(provider: &Provider) -> bool {
     }
 }
 
-/// Whether `/model/info` said only that the model reasons, not at what levels.
 fn bare(mi: &Value) -> bool {
     ["reasoning_effort_levels", "supported_reasoning_efforts"]
         .iter()
@@ -506,12 +484,10 @@ fn bare(mi: &Value) -> bool {
 }
 
 async fn gateway(http: &reqwest::Client, provider: &Provider, key: Option<&Key>) -> Table {
-    let base = provider.base_url.trim_end_matches('/');
-    let root = base.strip_suffix("/v1").unwrap_or(base);
     for url in [
-        format!("{root}/model/info"),
-        format!("{root}/v1/model/info"),
-        format!("{root}/model_group/info"),
+        root_url(&provider.base_url, &["/v1"], "/model/info"),
+        root_url(&provider.base_url, &["/v1"], "/v1/model/info"),
+        root_url(&provider.base_url, &["/v1"], "/model_group/info"),
     ] {
         let Ok(res) = authorize(
             http.get(url).timeout(Duration::from_secs(5)),
@@ -532,7 +508,6 @@ async fn gateway(http: &reqwest::Client, provider: &Provider, key: Option<&Key>)
         };
         let mut out = Table::new();
         for e in v["data"].as_array().into_iter().flatten() {
-            // `/model_group/info` names the group and keeps its fields flat.
             let (name, mi) = match (e["model_name"].as_str(), e["model_group"].as_str()) {
                 (Some(name), _) => (name, &e["model_info"]),
                 (None, Some(name)) => (name, e),
@@ -563,9 +538,6 @@ async fn gateway(http: &reqwest::Client, provider: &Provider, key: Option<&Key>)
     Table::new()
 }
 
-/// Keeps what `listed` says about reasoning and, for a gateway, what its
-/// `/model/info` says. Nothing here can fail a request: no answer means the
-/// built-in table decides.
 pub(crate) async fn learn(
     http: &reqwest::Client,
     provider: &Provider,

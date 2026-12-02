@@ -1,5 +1,3 @@
-//! Stream collection and retry backoff for one model step.
-
 use std::time::{Duration, Instant};
 
 use futures_util::{Stream, StreamExt};
@@ -7,20 +5,16 @@ use plasma_provider::{Delta, Error, Finish, Part, Usage};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-/// Retries of a step that failed with a retryable error.
 pub(crate) const RETRIES: u32 = 8;
 
-/// Maximum retries allowed for `error`.
 pub(crate) fn retry_limit(_error: &Error) -> u32 {
     RETRIES
 }
 
 const FIRST_WAIT: Duration = Duration::from_secs(2);
 const MAX_WAIT: Duration = Duration::from_secs(30);
-/// A `Retry-After` longer than this is a quota window, not a blip.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
 
-/// One tool call the model asked for, with its raw argument JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Call {
     pub id: String,
@@ -30,8 +24,6 @@ pub(crate) struct Call {
 }
 
 impl Call {
-    /// The arguments as JSON; text that is not JSON stays a string so the
-    /// tool can report it.
     pub fn input(&self) -> Value {
         if self.args.trim().is_empty() {
             return json!({});
@@ -40,7 +32,6 @@ impl Call {
     }
 }
 
-/// What one model step produced.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Step {
     pub text: String,
@@ -112,7 +103,6 @@ impl Step {
     }
 }
 
-/// How a step's stream ended.
 #[derive(Debug)]
 pub(crate) enum End {
     Done(Finish),
@@ -120,8 +110,6 @@ pub(crate) enum End {
     Cancelled,
 }
 
-/// Drains a delta stream into a [`Step`], handing the step-so-far and each
-/// delta to `on_delta` before folding it in.
 pub(crate) async fn collect_with_step<S>(
     mut stream: S,
     cancel: &CancellationToken,
@@ -156,8 +144,6 @@ where
     }
 }
 
-/// How long to wait before retry number `tries + 1`, or `None` when the
-/// failure should end the step.
 pub(crate) fn retry_wait(error: &Error, tries: u32) -> Option<Duration> {
     if tries >= retry_limit(error) || !error.retryable() {
         return None;

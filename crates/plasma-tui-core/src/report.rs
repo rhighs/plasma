@@ -1,8 +1,5 @@
-//! One-off server reads shown as transcript notices: `/diff`.
-
 use plasma_protocol::FileDiff;
 
-/// `/diff`: one row per changed file with its line counts.
 pub fn diff(files: &[FileDiff]) -> String {
     if files.is_empty() {
         return "the session changed no files".to_string();

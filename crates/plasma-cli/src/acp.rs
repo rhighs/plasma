@@ -1,8 +1,3 @@
-//! Foreground ACP v2 server (`plasma acp`).
-//!
-//! Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout; diagnostics and errors
-//! go only to stderr so stdout remains a valid ACP v2 stream.
-
 use std::path::PathBuf;
 
 use tokio_util::sync::CancellationToken;
@@ -50,15 +45,17 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
     let opts = parse(args)?;
     let mut loaded = match &opts.dir {
         Some(dir) => {
-            let abs = std::fs::canonicalize(dir)
-                .map_err(|e| format!("{}: {e}", dir.display()))?;
+            let abs = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             if !abs.is_dir() {
                 return Err(format!("{} is not a directory", abs.display()));
             }
+            std::env::set_current_dir(&abs)
+                .map_err(|e| format!("cannot enter {}: {e}", abs.display()))?;
             crate::load_in(&abs)?
         }
         None => crate::load()?,
     };
+    loaded.activity = false;
     let default_model = if let Some(model) = opts.model {
         validate_model(&model, &loaded.providers)?;
         loaded.model = Some(model.clone());
@@ -84,10 +81,7 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
     res.map(|()| 0)
 }
 
-fn validate_model(
-    model: &str,
-    providers: &[plasma_provider::Provider],
-) -> Result<(), String> {
+fn validate_model(model: &str, providers: &[plasma_provider::Provider]) -> Result<(), String> {
     let (base, effort) = match model.split_once('#') {
         Some((b, e)) => (b, Some(e)),
         None => (model, None),
@@ -103,7 +97,9 @@ fn validate_model(
         ));
     }
     let Some(provider) = providers.iter().find(|p| p.name == provider_name) else {
-        return Err(format!("unknown provider `{provider_name}` in --model `{model}`"));
+        return Err(format!(
+            "unknown provider `{provider_name}` in --model `{model}`"
+        ));
     };
     if let Some(raw_effort) = effort {
         let parsed: plasma_provider::Effort = raw_effort

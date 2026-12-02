@@ -96,8 +96,6 @@ fn fixture_for(wire: Wire) -> &'static str {
 
 type Sent = (Vec<Result<Delta, Error>>, String);
 
-/// Streams `req` through `wire` against a server replaying `chunks`, and
-/// returns the deltas and the raw request.
 async fn replay(
     wire: Wire,
     chunks: Vec<Vec<u8>>,
@@ -494,7 +492,6 @@ async fn error_frames_and_truncation_are_classified() -> Test {
     let (out, _) = replay(Wire::OpenaiResponses, vec![cut], &request()).await?;
     assert!(matches!(out.last(), Some(Err(Error::Truncated))), "{out:?}");
 
-    // Cut inside the last frame's JSON, so the final `data:` line does not parse.
     let mut cut = fixture("openai_responses.sse")?.concat();
     let end = String::from_utf8_lossy(&cut)
         .find("event: response.completed")
@@ -908,7 +905,6 @@ async fn current_turn_reasoning_stays_append_only_for_a_chat_model() -> Test {
         .collect();
     assert_eq!(carried, [&json!("plan one"), &json!("plan two")], "{body}");
 
-    // OpenRouter still omits `reasoning_content`.
     let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
     let mut or = provider(Wire::OpenaiChat, &format!("{url}/v1"));
     or.reasoning.style = Style::Openrouter;
@@ -1537,8 +1533,6 @@ async fn a_provider_is_not_marked_when_chat_fails_too() -> Test {
 #[tokio::test]
 async fn anthropic_prompt_cache_breakpoints_stay_stable_and_bounded_at_four() -> Test {
     let mut step1 = request();
-    // Include an empty text block and an unsigned-reasoning-only message to verify
-    // empty blocks/messages are stripped before sending to Anthropic.
     step1.messages.push(Message {
         role: Role::Assistant,
         parts: vec![Part::Reasoning {
@@ -1552,7 +1546,6 @@ async fn anthropic_prompt_cache_breakpoints_stay_stable_and_bounded_at_four() ->
     });
     let b1 = sent(Wire::Anthropic, &step1).await?;
 
-    // Count total `cache_control` markers across tools, system, and messages: must be <= 4.
     let count_cache = |v: &Value| -> usize {
         let mut n = 0;
         if let Some(tools) = v["tools"].as_array() {
@@ -1599,8 +1592,6 @@ async fn anthropic_prompt_cache_breakpoints_stay_stable_and_bounded_at_four() ->
         "no empty message content sent to Anthropic: {b1}"
     );
 
-    // Step 2 appends an assistant tool call + tool result; tools, system, and
-    // the previous step's last user breakpoint must remain byte-stable.
     let mut step2 = step1.clone();
     step2.messages.extend(step("think", Some("sig-1"), "c2"));
     let b2 = sent(Wire::Anthropic, &step2).await?;
@@ -1660,11 +1651,9 @@ async fn prompt_cache_key_is_sent_on_responses_and_first_party_openai_chat_only(
     let resp_body = sent(Wire::OpenaiResponses, &req).await?;
     assert_eq!(resp_body["prompt_cache_key"], "ses_cache_1");
 
-    // Default third-party chat must not send unknown OpenAI-specific fields.
     let chat_default = sent(Wire::OpenaiChat, &req).await?;
     assert!(chat_default.get("prompt_cache_key").is_none());
 
-    // First-party OpenAI chat style does send prompt_cache_key.
     let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
     let mut p = provider(Wire::OpenaiChat, &format!("{url}/v1"));
     p.reasoning.style = Style::Openai;
@@ -1712,8 +1701,6 @@ async fn deepseek_carries_all_current_turn_reasoning_and_drops_prior_turn() -> T
 async fn model_wire_override_governs_tune_and_authorize_headers() -> Test {
     let key = Key::new("sk-test");
 
-    // Chat provider with a model pinned to Anthropic wire must tune as Anthropic
-    // and send `x-api-key` instead of `Authorization: Bearer`.
     let (url, server) = serve(SSE_HEAD, fixture("anthropic.sse")?, Duration::ZERO).await?;
     let mut p = provider(Wire::OpenaiChat, &format!("{url}/v1"));
     p.models.push(plasma_provider::Model {
@@ -1739,8 +1726,6 @@ async fn model_wire_override_governs_tune_and_authorize_headers() -> Test {
     assert!(lower.contains("x-api-key: sk-test"), "{raw}");
     assert!(!lower.contains("authorization: bearer"), "{raw}");
 
-    // Anthropic provider with a model pinned to OpenaiChat wire must tune as chat
-    // and send `Authorization: Bearer` instead of `x-api-key`.
     let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
     let mut p = provider(Wire::Anthropic, &format!("{url}/v1"));
     p.models.push(plasma_provider::Model {
@@ -1838,7 +1823,6 @@ async fn chat_omits_empty_assistant_messages() -> Test {
 
 #[tokio::test]
 async fn chat_tool_call_deltas_handle_reused_ids_missing_ids_and_split_names() -> Test {
-    // 1. Re-referenced id on shared index 0 routes back to original call instead of duplicating.
     let data = concat!(
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"A1\"}}]}}]}\n\n",
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"b\",\"function\":{\"name\":\"glob\",\"arguments\":\"B1\"}}]}}]}\n\n",
@@ -1865,7 +1849,6 @@ async fn chat_tool_call_deltas_handle_reused_ids_missing_ids_and_split_names() -
         .collect();
     assert_eq!(args, vec![(0, "A1"), (1, "B1"), (0, "A2")]);
 
-    // 2. id-less tool calls synthesize a fallback id and assemble split name deltas.
     let data = concat!(
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"re\"}}]}}]}\n\n",
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"ad\"}}]}}]}\n\n",
@@ -1904,7 +1887,6 @@ async fn chat_tool_call_deltas_handle_reused_ids_missing_ids_and_split_names() -
 
 #[tokio::test]
 async fn responses_preserve_multiple_reasoning_items_and_handle_cancelled() -> Test {
-    // Receive: two reasoning items in one response must emit both signatures.
     let data = concat!(
         "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"encrypted_content\":\"enc-1\"}}\n\n",
         "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"reasoning\",\"encrypted_content\":\"enc-2\"}}\n\n",
@@ -1933,7 +1915,6 @@ async fn responses_preserve_multiple_reasoning_items_and_handle_cancelled() -> T
         ]
     );
 
-    // Send: multiple signed reasoning parts in one assistant message must all be sent.
     let req = ModelRequest {
         messages: vec![
             said("start"),
@@ -2042,12 +2023,10 @@ async fn no_responses_cache_is_keyed_by_base_url_and_cleared_by_forget() -> Test
     ok(ask(&pa, "gpt-6").await?)?;
     assert_eq!(pa.wire_of("gpt-6"), Wire::OpenaiChat);
 
-    // Same provider name with a different base_url is NOT poisoned.
     let mut pb = provider(Wire::OpenaiChat, &url_b);
     pb.name = "wire-keyed".into();
     assert_eq!(pb.wire_of("gpt-6"), Wire::OpenaiResponses);
 
-    // Calling `forget` clears the remembered fallback for `pa`.
     let dir = std::env::temp_dir().join(format!("plasma-forget-{}", std::process::id()));
     plasma_provider::forget(&dir, &pa);
     assert_eq!(pa.wire_of("gpt-6"), Wire::OpenaiResponses);

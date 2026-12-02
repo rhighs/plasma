@@ -1,7 +1,3 @@
-//! Agent types: built-ins plus markdown files with frontmatter in `.plasma/agents`.
-//! Only the operator picks one, by mentioning `@name` in a prompt; the model's
-//! `agent` tool runs plain subagents.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -38,11 +34,8 @@ pub(crate) fn slug(name: &str, sid: &str) -> String {
 pub struct Def {
     pub name: String,
     pub description: String,
-    /// Plasma tool names; `None` means every tool.
     pub tools: Option<Vec<String>>,
-    /// Tools taken away from `tools`, or from every tool when that is `None`.
     pub deny: Vec<String>,
-    /// `<provider>/<model>`; anything else inherits the parent's model.
     pub model: Option<String>,
     pub prompt: String,
 }
@@ -65,7 +58,6 @@ pub fn builtins() -> Vec<Def> {
 }
 
 impl Def {
-    /// Whether the agent may use `tool`.
     pub fn allows(&self, tool: &str) -> bool {
         self.tools
             .as_ref()
@@ -73,8 +65,6 @@ impl Def {
             && !self.denies(tool)
     }
 
-    /// Whether `tool` is taken away: named in `deny`, or an MCP tool of a
-    /// server that `mcp__<server>` in `deny` names.
     pub fn denies(&self, tool: &str) -> bool {
         self.deny.iter().any(|d| {
             d.eq_ignore_ascii_case(tool)
@@ -98,8 +88,6 @@ const OPTIMIZER: &str = "You cut the tokens Plasma wastes, using its own session
 4. Propose concrete edits ranked by estimated tokens saved per session: file, exact text to remove, add or replace, and the session numbers behind the estimate. Never invent numbers. Prefer removing text to adding it: prompt tokens are paid on every step. Harness changes such as output limits or truncation count too.
 5. Apply only the edits the user approved. After changing prompt.rs or a tool description, run `cargo test -p plasma-kernel --test prompt`.";
 
-/// Built-ins, then `agents/` in every `.plasma` layer, outermost first;
-/// a later definition replaces an earlier one with the same name.
 pub fn defs(dir: &Path) -> Vec<Def> {
     let global = crate::prompt::global();
     let mut out = builtins();
@@ -133,11 +121,25 @@ pub fn defs(dir: &Path) -> Vec<Def> {
     out
 }
 
-/// Frontmatter keys are `name`, `description`, `tools` and `disallowedTools`
-/// (comma list or YAML list) and `model`; the body is the agent's prompt.
 pub fn parse(src: &str) -> Option<Def> {
-    let rest = src.strip_prefix("---")?;
-    let (head, body) = rest.split_once("\n---")?;
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let mut lines = src.split_inclusive('\n');
+    let first = lines.next()?;
+    if first.trim() != "---" {
+        return None;
+    }
+    let mut head_end = None;
+    let mut offset = first.len();
+    for raw in lines {
+        if raw.trim() == "---" {
+            head_end = Some((offset, offset + raw.len()));
+            break;
+        }
+        offset += raw.len();
+    }
+    let (head_stop, body_start) = head_end?;
+    let head = &src[first.len()..head_stop];
+    let body = &src[body_start..];
     let mut name = None;
     let mut description = String::new();
     let mut tools: Option<Vec<String>> = None;
@@ -145,6 +147,9 @@ pub fn parse(src: &str) -> Option<Def> {
     let mut model = None;
     let mut list = "";
     for line in head.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
         if let Some(item) = line.trim().strip_prefix("- ")
             && !list.is_empty()
         {
@@ -185,12 +190,11 @@ pub fn parse(src: &str) -> Option<Def> {
         tools,
         deny,
         model,
-        prompt: body.trim_start_matches(|c| c != '\n').trim().to_owned(),
+        prompt: body.trim().to_owned(),
     })
 }
 
-/// The plasma tool a Claude Code tool name stands for.
-pub(crate) fn claude_tool(name: &str) -> String {
+fn claude_tool(name: &str) -> String {
     match name {
         "bash" => "shell",
         "webfetch" => "web_fetch",
@@ -201,7 +205,6 @@ pub(crate) fn claude_tool(name: &str) -> String {
     .to_owned()
 }
 
-/// The entries of a comma list; a comma inside parentheses stays in its entry.
 fn items(v: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut depth = 0u32;
@@ -222,8 +225,6 @@ fn items(v: &str) -> Vec<String> {
     out
 }
 
-/// A `disallowedTools` entry takes a whole tool away: a scoped one such as
-/// `Bash(rm *)` names the tool, and `mcp__srv`, `mcp__srv__*`, or `mcp__*` an MCP server or all MCP tools.
 fn denied(item: &str) -> Option<String> {
     let name = tool(item.split('(').next().unwrap_or(item))?;
     if !name.starts_with(plasma_mcp::PREFIX) {
@@ -247,14 +248,12 @@ pub fn find<'a>(defs: &'a [Def], name: &str) -> Option<&'a Def> {
     defs.iter().find(|d| d.name == name)
 }
 
-/// The first agent type `text` mentions as `@name`.
 pub fn mentioned<'a>(defs: &'a [Def], text: &str) -> Option<&'a Def> {
     text.split_whitespace()
         .filter_map(|w| w.strip_prefix('@'))
         .find_map(|n| find(defs, n.trim_end_matches([',', '.', ':', ';', '!', '?'])))
 }
 
-/// The model-visible `agent` tool.
 pub fn spec() -> (String, Value) {
     let desc =
         "Spawn a subagent (default), list models, switch self/subagent model, or compact context.";

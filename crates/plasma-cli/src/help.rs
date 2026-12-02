@@ -33,7 +33,10 @@ const TOP: &[(&str, Rows)] = &[
         &[
             ("run", "Run one prompt without the TUI"),
             ("ask", "Print only the final reply to one prompt"),
-            ("acp", "Run an Agent Client Protocol (ACP v2) server on stdio"),
+            (
+                "acp",
+                "Run an Agent Client Protocol (ACP v2) server on stdio",
+            ),
         ],
     ),
     (
@@ -54,7 +57,10 @@ const TOP: &[(&str, Rows)] = &[
     (
         "Options",
         &[
-            ("--model <provider>/<model>", "Pick the model (run, ask, acp)"),
+            (
+                "--model <provider>/<model>",
+                "Pick the model (run, ask, acp)",
+            ),
             HELP,
             ("-V, --version", "Print the version"),
         ],
@@ -152,7 +158,10 @@ fn page(name: &str) -> Option<Page> {
         "login" => Page {
             usage: vec!["plasma login chatgpt|anthropic|<provider> [--key]"],
             about: "Log in with a ChatGPT or Claude subscription (OAuth), or store an API key for a provider (use --key to store an API key for anthropic).",
-            sections: &[("Options", &[("--key", "Store an API key instead of OAuth"), HELP])],
+            sections: &[(
+                "Options",
+                &[("--key", "Store an API key instead of OAuth"), HELP],
+            )],
             example: Some("plasma login openrouter"),
         },
         "logout" => Page {
@@ -274,6 +283,56 @@ fn command(p: Paint, pg: &Page) -> String {
     out
 }
 
+fn takes_value(cmd: Option<&str>, flag: &str) -> bool {
+    match cmd {
+        Some("run" | "ask") => matches!(
+            flag,
+            "--model" | "--dir" | "-s" | "--session" | "--max-chars" | "--json-schema"
+        ),
+        Some("acp") => matches!(flag, "--dir" | "--model"),
+        Some("update") => matches!(flag, "--channel" | "--source"),
+        Some("mcp") => matches!(
+            flag,
+            "--url"
+                | "--command"
+                | "--tools"
+                | "--timeout-s"
+                | "--header"
+                | "--env"
+                | "--cwd"
+                | "--from"
+        ),
+        None => matches!(flag, "-s" | "--session"),
+        _ => false,
+    }
+}
+
+fn has_help_flag(cmd: Option<&str>, args: &[String]) -> bool {
+    let stop_at_positional = matches!(cmd, Some("run" | "ask"));
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        let s = arg.as_str();
+        if s == "--" {
+            break;
+        }
+        if matches!(s, "--help" | "-h") {
+            return true;
+        }
+        if !s.contains('=') && takes_value(cmd, s) {
+            skip_next = true;
+            continue;
+        }
+        if stop_at_positional && (s == "-" || !s.starts_with('-')) {
+            break;
+        }
+    }
+    false
+}
+
 pub fn request(args: &[String], ver: &str) -> Option<String> {
     let p = Paint::stdout();
     let a = |i: usize| args.get(i).map(String::as_str);
@@ -284,24 +343,33 @@ pub fn request(args: &[String], ver: &str) -> Option<String> {
         }
         _ => {}
     }
-    let before_dash = args
-        .iter()
-        .position(|arg| arg == "--")
-        .map_or(args, |i| &args[..i]);
-    if let Some(first) = before_dash.first().map(String::as_str) {
+    if let Some(first) = args.first().map(String::as_str) {
         if let Some(pg) = page(first) {
-            if before_dash[1..]
-                .iter()
-                .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
-            {
+            if has_help_flag(Some(first), &args[1..]) {
                 return Some(command(p, &pg));
             }
-        } else if before_dash
-            .iter()
-            .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
-        {
+        } else if has_help_flag(None, args) {
             return Some(top(p, ver));
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::request;
+
+    fn a(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn help_does_not_hijack_prompts_or_flag_values() {
+        assert!(request(&a(&["run", "--help"]), "0.2.0").is_some());
+        assert!(request(&a(&["run", "-h"]), "0.2.0").is_some());
+        assert!(request(&a(&["run", "explain", "-h", "flag"]), "0.2.0").is_none());
+        assert!(request(&a(&["ask", "what", "does", "--help", "do"]), "0.2.0").is_none());
+        assert!(request(&a(&["run", "--dir", "-h", "prompt"]), "0.2.0").is_none());
+        assert!(request(&a(&["-s", "-h"]), "0.2.0").is_none());
+    }
 }

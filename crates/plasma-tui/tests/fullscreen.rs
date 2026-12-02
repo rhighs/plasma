@@ -1,6 +1,3 @@
-//! The fullscreen transcript view: tail following, scroll pinning, the
-//! wrapped-row cache, and the footer's live agent count.
-
 mod common;
 
 use common as fixture;
@@ -83,7 +80,6 @@ fn the_view_follows_the_newest_rows() -> Test {
 #[test]
 fn a_scrolled_view_stays_put_when_the_window_would_trim_above_it() -> Test {
     let mut state = fixture::ready();
-    // 400 messages: the most the window keeps before it trims.
     fixture::load(&mut state, conversation(200));
     let mut renderer = Renderer::new(theme());
     view(&mut renderer, &mut state);

@@ -1,12 +1,9 @@
-//! Store projections rendered in the shapes `plasma-protocol` decodes.
-
 use std::collections::HashMap;
 
 use crate::{Message, Part, Session, Task, kind};
 use plasma_store::Event;
 use serde_json::{Value, json};
 
-/// `<provider>/<model>#<effort>`; the effort is the TUI's variant.
 pub fn model_ref(model: &str) -> Value {
     let (model, variant) = model
         .split_once('#')
@@ -79,7 +76,6 @@ impl Tokens {
     }
 }
 
-/// Usage and the last outcome, folded from the session's events.
 pub fn totals(evs: &[Event]) -> Totals {
     let mut t = Totals::default();
     for e in evs {
@@ -137,7 +133,6 @@ pub fn session(s: &Session, t: &Totals) -> Value {
     v
 }
 
-/// Messages newest first, with step results joined from the event log.
 pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
     let steps: HashMap<&str, &Event> = evs
         .iter()
@@ -174,9 +169,6 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
     all.into_iter().map(|(_, _, _, v)| v).collect()
 }
 
-/// A turn that failed before its first message, as a durable row the client
-/// renders in the failed tone; the transcript would otherwise end without
-/// saying why no answer arrived.
 fn turn_failure(e: &Event) -> Value {
     json!({
         "type": "synthetic",
@@ -195,8 +187,6 @@ pub fn message_id(m: &Message) -> &str {
         .unwrap_or(&m.id)
 }
 
-/// What the kernel added on its own, from the ids of a message's parts, and a
-/// one-line summary of it.
 fn injection(parts: &[&plasma_store::Part]) -> (&'static str, String) {
     let n = parts.len();
     match parts.first().map(|p| p.id.split(':').next().unwrap_or("")) {
@@ -355,7 +345,6 @@ fn assistant(m: &Message, step: Option<&Event>) -> Value {
     v
 }
 
-// Keep this visibility predicate in sync with Reader::reasoning_ordinal.
 pub(crate) fn visible_reasoning(data: &Value) -> Option<&str> {
     if data.get("redacted").is_some() {
         return None;
@@ -438,7 +427,6 @@ pub fn error(kind: &str, msg: Option<&Value>) -> Value {
 
 pub const USAGE_KINDS: [&str; 3] = [kind::STEP_FINISHED, kind::STEP_FAILED, kind::TURN_FINISHED];
 
-/// A question tool call as a form: one field per question.
 pub fn form(sid: &str, d: &Value, asked: i64) -> Value {
     let fields: Vec<Value> = d
         .get("questions")
@@ -497,7 +485,6 @@ pub fn question(a: &crate::Asked) -> Value {
     f
 }
 
-/// A task as `TaskInfo`; `usage` is the child session's spend when known.
 pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
     json!({
         "id": t.id,

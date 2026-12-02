@@ -1,9 +1,8 @@
 #!/bin/sh
-# usage: script/affected [test|clippy|list] [--base <ref>|--staged|--worktree] [-- <cargo args>]
 set -eu
 cd "$(dirname "$0")/.."
 
-mode=test
+mode='test'
 base=origin/main
 src=base
 while [ $# -gt 0 ]; do
@@ -64,11 +63,10 @@ fi
 
 [ "$mode" = list ] && exit 0
 
-args=""
-for c in $set_; do args="$args -p $c"; done
-
 if [ "$mode" = clippy ]; then
-  exec cargo clippy $args --all-targets "$@" -- -D warnings
+  set -- --all-targets "$@" -- -D warnings
+  for c in $set_; do set -- -p "$c" "$@"; done
+  exec cargo clippy "$@"
 fi
 test_home=$(mktemp -d)
 trap 'rm -rf "$test_home"' EXIT
@@ -77,4 +75,5 @@ export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export HOME="$test_home"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
-cargo test $args "$@"
+for c in $set_; do set -- -p "$c" "$@"; done
+cargo test "$@"

@@ -80,7 +80,6 @@ fn project_layers_apply_mcp_web_and_skills_without_trust_file() -> R {
     assert_eq!(state_of("c"), Some("enabled"), "{list}");
     assert!(!list.contains("untrusted"), "{list}");
 
-    // Legacy ~/.plasma/trusted is ignored and `plasma trust` is no longer a command.
     std::fs::write(
         home.path().join(".plasma/trusted"),
         format!("{}\n", repo.display()),
@@ -222,7 +221,6 @@ fn config_set_handles_rollback_reasoning_alias_and_commented_headers() -> R {
     let home = tempfile::tempdir()?;
     let cfg = home.path().join(".plasma/config.toml");
 
-    // Rollback when config.toml did not exist must delete the file rather than leaving an empty one.
     let bad = plasma_raw(
         home.path(),
         home.path(),
@@ -264,7 +262,6 @@ fn config_set_handles_rollback_reasoning_alias_and_commented_headers() -> R {
     assert!(!saved.contains("reasoning"), "{saved}");
     assert_eq!(saved.matches("[web]").count(), 1, "{saved}");
 
-    // Rollback when config.toml existed restores prior contents intact.
     let bad = plasma_raw(
         home.path(),
         home.path(),

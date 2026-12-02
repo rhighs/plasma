@@ -1,7 +1,3 @@
-//! Inference providers: one request shape, one delta stream, wire adapters
-//! for Anthropic Messages and OpenAI (Chat Completions and Responses). A
-//! provider names a wire, a base URL and how to authenticate.
-
 mod auth;
 mod config_file;
 mod effort;

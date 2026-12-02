@@ -1,13 +1,3 @@
-//! Load test, ignored by default: a parent starts a swarm of background
-//! subagents against a local provider that answers them all at once, so their
-//! reads burst together. Run it under a low descriptor limit (the provider
-//! lives in the same process, so it needs about two per child):
-//! `cargo test -p plasma-kernel --test swarm --no-run`, then
-//! `sh -c 'ulimit -n 700 && exec <test binary> --ignored --nocapture'`.
-//! `PLASMA_SWARM` sets the number of children (default 200). The report
-//! includes the process CPU time per child, read from `ps`, so run it at two
-//! sizes to see whether the cost per child grows with the swarm.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;

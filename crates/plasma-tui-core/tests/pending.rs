@@ -32,7 +32,6 @@ fn receipt(id: &str, state: InputState, revision: u64) -> InputReceipt {
     }
 }
 
-/// A session mid-turn, where new prompts wait in the pending stack.
 fn busy() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Error>> {
     let mut state = ready();
     send_json(
@@ -742,7 +741,6 @@ fn inline_compact_groups_consecutive_tool_runs_and_still_holds_when_awaiting_inp
         "ses_1",
         vec![tool_msg("a1", "c1", 1000.0)?, tool_msg("a2", "c2", 1100.0)?],
     );
-    // Compact tools (default) groups consecutive tool runs in inline mode too.
     let blocks = state.blocks();
     assert_eq!(blocks.len(), 1);
     assert!(blocks[0].complete);
@@ -751,7 +749,6 @@ fn inline_compact_groups_consecutive_tool_runs_and_still_holds_when_awaiting_inp
         plasma_tui_core::BlockKind::ToolRun(run) if run.calls.len() == 2
     ));
 
-    // When awaiting_input in inline mode, blocks stay grouped AND held incomplete.
     let effects = submitted(&mut state, "pending prompt");
     let [Effect::AdmitPrompt { .. }] = effects.as_slice() else {
         return Err("missing admission".into());

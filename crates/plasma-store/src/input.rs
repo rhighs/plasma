@@ -25,8 +25,6 @@ impl Reader {
         })
     }
 
-    /// The requests whose receipt says `delivered` with a turn, whichever turn
-    /// delivered them, in delivery order.
     pub fn delivered(&self, sid: &str) -> Result<Vec<String>> {
         self.with_aggregate(sid, |s| {
             let mut by_request = HashMap::<&str, Vec<&Event>>::new();
@@ -60,8 +58,6 @@ impl Reader {
     }
 }
 
-/// What `receipt` would say after `after`: the sequence of the update that
-/// first named a turn, when the last state is `delivered` and a turn was named.
 fn delivered_after(events: &[&Event], after: i64) -> Option<i64> {
     let mut delivered = false;
     let mut first = None;

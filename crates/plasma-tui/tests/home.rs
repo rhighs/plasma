@@ -1,6 +1,3 @@
-//! The home: its layout at three sizes, empty and busy, in every colour and
-//! glyph tier, and the keys that move its selection.
-
 use plasma_tui::composer::prompt_lines;
 use plasma_tui::home;
 use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
@@ -508,7 +505,6 @@ fn home_and_welcome_align_to_gutter_across_narrow_and_wide_widths() -> Test {
                 "w={width} welcome orb leftmost edge must align to col 1 rail: {welcome:?}"
             );
             if width == 40 {
-                // At 40 cols, meta_line fits model cleanly without overflowing into mid-token overflow clip.
                 let meta_row = text(&welcome[1]);
                 assert!(
                     meta_row.contains("claude-opus-4#high"),
@@ -520,7 +516,6 @@ fn home_and_welcome_align_to_gutter_across_narrow_and_wide_widths() -> Test {
                 );
             }
 
-            // Busy /home view with item 0 selected: header/hint/arrow at col 1, panel titles/names at col 3.
             let mut home_state = busy()?;
             update(&mut home_state, Msg::HomeMove { delta: 1 });
             let lines = home::lines(&home_state, VERSION, width, 24, theme);
@@ -722,7 +717,6 @@ fn welcome_retains_truncated_long_cjk_directory_at_80x24() -> Test {
             }))?)),
         );
 
-        // Before models/config report no model, welcome omits the warning.
         let before_load = home::welcome_lines(&state, "0.2.0", 1000.0, 80, theme);
         assert!(
             !text(&before_load[2]).contains("no model selected"),
@@ -730,7 +724,6 @@ fn welcome_retains_truncated_long_cjk_directory_at_80x24() -> Test {
             text(&before_load[2])
         );
 
-        // Once models load with none configured, footer.no_model is true and the warning appears.
         state.catalog.models.loaded = true;
         let welcome = home::welcome_lines(&state, "0.2.0", 1000.0, 80, theme);
         let rows: Vec<String> = welcome.iter().map(text).collect();

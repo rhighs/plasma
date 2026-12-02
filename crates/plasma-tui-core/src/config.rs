@@ -1,23 +1,14 @@
-//! Configuration the client reads.
-//!
-//! [`Config`] is the kernel's location-scoped configuration. [`CliConfig`] is
-//! `[tui]` in `config.toml`, parsed read-only; unrecognized keys are ignored so
-//! older config files always load.
-
 use plasma_protocol::{CompactionInfo, ConfigEntry, ModelSelector};
 use std::collections::BTreeMap;
 
-/// The subset of `config` the TUI uses.
 #[derive(Debug, Clone, Default)]
 pub struct Config {
-    /// Whether a read has completed at least once.
     pub loaded: bool,
     pub model: Option<String>,
     pub compaction: Option<CompactionInfo>,
 }
 
 impl Config {
-    /// Apply one successful `config.get` response. The last document wins.
     pub fn apply(&mut self, entries: &[ConfigEntry]) {
         self.loaded = true;
         for entry in entries {
@@ -48,18 +39,13 @@ fn selector_slug(selector: &ModelSelector) -> String {
     }
 }
 
-/// One key binding from `[tui]`, reduced to the chord spellings the client
-/// can parse. `Disabled` is what `false`, `"none"` and an unparsable value
-/// become: the id stays reserved, the key stays unbound.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeybindValue {
     Disabled,
-    /// Alternative chords, in the order the CLI wrote them.
     Chords(Vec<String>),
 }
 
 impl KeybindValue {
-    /// The first chord, which is the one the client binds.
     pub fn chord(&self) -> Option<&str> {
         match self {
             Self::Disabled => None,
@@ -68,31 +54,22 @@ impl KeybindValue {
     }
 }
 
-/// Transcript preferences carried by `session` in `[tui]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionPreferences {
-    /// `session.thinking`: show or hide reasoning by default.
     pub thinking: Option<bool>,
 }
 
-/// Terminal integration preferences carried by `terminal` in `[tui]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalPreferences {
-    /// `terminal.title`: update the window title.
     pub title: Option<bool>,
-    /// `terminal.kitty_keyboard`: request the Kitty keyboard protocol.
     pub kitty_keyboard: Option<bool>,
-    /// `terminal.screen`: the alternate screen or the inline viewport.
     pub screen: Option<ScreenMode>,
 }
 
-/// Where the client draws.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ScreenMode {
-    /// The alternate screen, with a scrollable transcript above the composer.
     #[default]
     Fullscreen,
-    /// An inline viewport under the native scrollback.
     Inline,
 }
 
@@ -106,7 +83,6 @@ impl ScreenMode {
     }
 }
 
-/// The subset of `[tui]` in `config.toml` the client honors.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfig {
     pub keybinds: BTreeMap<String, KeybindValue>,
@@ -115,7 +91,6 @@ pub struct CliConfig {
 }
 
 impl CliConfig {
-    /// Parse the `[tui]` table of a `config.toml` document.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut doc: toml::Table = toml::from_str(text).map_err(|error| error.to_string())?;
         let value = match doc.remove("tui") {
@@ -147,7 +122,6 @@ impl CliConfig {
         self.keybinds.get(id)
     }
 
-    /// The first chord of one id, for the keymap.
     pub fn chord(&self, id: &str) -> Option<&str> {
         self.keybind(id).and_then(KeybindValue::chord)
     }
@@ -215,7 +189,6 @@ fn keybind_text(text: &str) -> KeybindValue {
     KeybindValue::Chords(chords)
 }
 
-/// One binding item: a chord string or a structured key stroke.
 fn binding_item(value: &serde_json::Value) -> Option<String> {
     match value {
         serde_json::Value::String(text) => {

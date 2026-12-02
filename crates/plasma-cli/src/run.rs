@@ -50,14 +50,14 @@ fn val(
     Ok(v)
 }
 
-fn no_val(key: &str, inline: Option<String>) -> Result<(), String> {
+fn no_val(key: &str, inline: Option<String>, usage: &str) -> Result<(), String> {
     if inline.is_some() {
-        return Err(format!("{key} does not take a value\n{USAGE}"));
+        return Err(format!("{key} does not take a value\n{usage}"));
     }
     Ok(())
 }
 
-fn parse(args: &[String]) -> Result<Opts, String> {
+fn parse(args: &[String], usage: &str) -> Result<Opts, String> {
     let mut o = Opts::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -73,19 +73,19 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "-s" | "--session" => o.session = Some(val(k, inline, &mut it)?),
             "-w" | "--worktree" => o.worktree = Some(inline),
             "--archived" => {
-                no_val(k, inline)?;
+                no_val(k, inline, usage)?;
                 o.archived = true;
             }
             "-c" | "--continue" => {
-                no_val(k, inline)?;
+                no_val(k, inline, usage)?;
                 o.cont = true;
             }
             "--json" => {
-                no_val(k, inline)?;
+                no_val(k, inline, usage)?;
                 o.json = true;
             }
             "--mcp" => {
-                no_val(k, inline)?;
+                no_val(k, inline, usage)?;
                 o.mcp = true;
             }
             "--max-chars" => {
@@ -103,7 +103,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             }
             "-" => o.prompt.push(a.clone()),
             f if f.starts_with('-') => {
-                return Err(format!("unknown argument `{f}`\n{USAGE}"));
+                return Err(format!("unknown argument `{f}`\n{usage}"));
             }
             _ => {
                 o.prompt.push(a.clone());
@@ -120,10 +120,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
-fn prompt_text(words: &[String]) -> Result<String, String> {
+fn prompt_text(words: &[String], usage: &str) -> Result<String, String> {
     let text = if words.is_empty() || words == ["-"] {
         if std::io::stdin().is_terminal() {
-            return Err(USAGE.into());
+            return Err(usage.into());
         }
         let mut s = String::new();
         std::io::stdin()
@@ -142,8 +142,11 @@ fn prompt_text(words: &[String]) -> Result<String, String> {
 
 fn model_ref(s: &str) -> Result<ModelRef, String> {
     let (m, variant) = match s.rsplit_once('#') {
-        Some((m, v)) if !v.is_empty() => (m, Some(v.to_owned())),
-        _ => (s, None),
+        Some((_, "")) => {
+            return Err("--model effort after `#` cannot be empty".into());
+        }
+        Some((m, v)) => (m, Some(v.to_owned())),
+        None => (s, None),
     };
     let (provider, id) = m
         .split_once('/')
@@ -164,9 +167,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("cannot run git: {e}"))?;
+    let out = cmd.output().map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
@@ -177,7 +178,10 @@ fn worktree(dir: &Path, name: Option<&str>) -> Result<PathBuf, String> {
     let top_raw = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?);
     let top = std::fs::canonicalize(&top_raw).unwrap_or(top_raw);
     let dir_real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let rel = dir_real.strip_prefix(&top).unwrap_or(Path::new("")).to_owned();
+    let rel = dir_real
+        .strip_prefix(&top)
+        .unwrap_or(Path::new(""))
+        .to_owned();
     let name = name
         .map(str::to_owned)
         .unwrap_or_else(|| format!("run-{}", crate::now_ms()));
@@ -515,8 +519,6 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
         None => cwd,
     };
     if let Some(name) = &o.worktree {
-        // Validate config before creating a git worktree so invalid config
-        // never leaks a detached checkout.
         let _ = crate::load_in(&dir)?;
         dir = worktree(&dir, name.as_deref())?;
         eprintln!("plasma: worktree {}", dir.display());
@@ -527,7 +529,6 @@ fn runtime(o: &Opts) -> Result<crate::Running, String> {
         l.mcp.clear();
         l.mcp_off.clear();
     }
-    // Headless runs have no TUI activity strip, so skip extra status calls.
     l.activity = false;
     let recover = o.session.is_some() || o.cont;
     crate::start_with_recovery(&l, recover)
@@ -591,8 +592,6 @@ async fn open(
     Ok((st, rx))
 }
 
-/// Sends `text` and waits until the session settles; `Some(code)` when the
-/// user interrupted it.
 async fn drive(
     st: &mut Run,
     rx: &mut mpsc::Receiver<Event>,
@@ -648,11 +647,14 @@ async fn drive(
 }
 
 pub async fn exec(args: &[String]) -> Result<u8, String> {
-    let o = parse(args)?;
+    let o = parse(args, USAGE)?;
     if o.max_chars.is_some() || o.schema.is_some() || o.mcp {
         return Err("--max-chars, --json-schema and --mcp belong to plasma ask".into());
     }
-    let text = prompt_text(&o.prompt)?;
+    if let Some(m) = o.model.as_deref() {
+        let _ = model_ref(m)?;
+    }
+    let text = prompt_text(&o.prompt, USAGE)?;
     let runtime = runtime(&o)?;
     let result = run_exec(&runtime, &o, text).await;
     runtime.stop().await;
@@ -690,14 +692,21 @@ pub const ASK_USAGE: &str = "usage: plasma ask [--model <m>] [--max-chars <n>] [
 const CORRECTIONS: usize = 2;
 
 pub async fn ask(args: &[String]) -> Result<u8, String> {
-    let mut o = parse(args)?;
+    let mut o = parse(args, ASK_USAGE)?;
     if o.json || o.cont || o.session.is_some() || o.worktree.is_some() {
         return Err(format!("plasma ask takes a fresh prompt only\n{ASK_USAGE}"));
+    }
+    if let Some(m) = o.model.as_deref() {
+        let _ = model_ref(m)?;
     }
     o.archived = true;
     o.ask = true;
     let schema = o.schema.as_deref().map(load_schema).transpose()?;
-    let text = ask_prompt(&prompt_text(&o.prompt)?, o.max_chars, schema.as_ref());
+    let text = ask_prompt(
+        &prompt_text(&o.prompt, ASK_USAGE)?,
+        o.max_chars,
+        schema.as_ref(),
+    );
     let runtime = runtime(&o)?;
     let result = run_ask(&runtime, &o, text, schema.as_ref()).await;
     runtime.stop().await;
@@ -746,7 +755,12 @@ fn load_schema(s: &str) -> Result<Value, String> {
     } else {
         std::fs::read_to_string(s).map_err(|e| format!("cannot read --json-schema {s}: {e}"))?
     };
-    serde_json::from_str(&src).map_err(|e| format!("--json-schema is not JSON: {e}"))
+    let v: Value =
+        serde_json::from_str(&src).map_err(|e| format!("--json-schema is not JSON: {e}"))?;
+    if !v.is_object() && !v.is_boolean() {
+        return Err("--json-schema must be a JSON object or boolean".into());
+    }
+    Ok(v)
 }
 
 fn ask_prompt(text: &str, max: Option<usize>, schema: Option<&Value>) -> String {
@@ -762,8 +776,6 @@ fn ask_prompt(text: &str, max: Option<usize>, schema: Option<&Value>) -> String 
     out
 }
 
-/// The reply to print, or why it is not acceptable. Prose over the limit is
-/// cut; JSON over it is rejected, since a cut would break it.
 fn check(reply: &str, max: Option<usize>, schema: Option<&Value>) -> Result<String, String> {
     if reply.is_empty() {
         return Err("the reply was empty".into());
@@ -796,19 +808,22 @@ mod tests {
 
     #[test]
     fn flags_and_prompt_words_split_at_the_first_word() -> Result<(), String> {
-        let o = parse(&a(&[
-            "--model=x/y#high",
-            "-w",
-            "--archived",
-            "fix",
-            "--json",
-            "now",
-        ]))?;
+        let o = parse(
+            &a(&[
+                "--model=x/y#high",
+                "-w",
+                "--archived",
+                "fix",
+                "--json",
+                "now",
+            ]),
+            USAGE,
+        )?;
         assert_eq!(o.model.as_deref(), Some("x/y#high"));
         assert_eq!(o.worktree, Some(None));
         assert!(o.archived && !o.json);
         assert_eq!(o.prompt, ["fix", "--json", "now"]);
-        let o = parse(&a(&["--worktree=feat", "-"]))?;
+        let o = parse(&a(&["--worktree=feat", "-"]), USAGE)?;
         assert_eq!(o.worktree, Some(Some("feat".to_owned())));
         assert_eq!(o.prompt, ["-"]);
         Ok(())
@@ -816,10 +831,11 @@ mod tests {
 
     #[test]
     fn a_worktree_does_not_mix_with_resuming() {
-        assert!(parse(&a(&["-w", "-c", "x"])).is_err());
-        assert!(parse(&a(&["--worktree", "-s", "id", "x"])).is_err());
-        assert!(parse(&a(&["-c", "-s", "id", "x"])).is_err());
-        assert!(parse(&a(&["--nope"])).is_err());
+        assert!(parse(&a(&["-w", "-c", "x"]), USAGE).is_err());
+        assert!(parse(&a(&["--worktree", "-s", "id", "x"]), USAGE).is_err());
+        assert!(parse(&a(&["-c", "-s", "id", "x"]), USAGE).is_err());
+        assert!(parse(&a(&["--nope"]), USAGE).is_err());
+        assert!(model_ref("openai/gpt-5#").is_err());
     }
 
     #[test]
@@ -831,10 +847,14 @@ mod tests {
             check("```json\n{ \"n\": 3 }\n```", None, Some(&schema)),
             Ok("{\"n\":3}".into())
         );
+        assert_eq!(
+            check("```JSON\n{ \"n\": 3 }\n```", None, Some(&schema)),
+            Ok("{\"n\":3}".into())
+        );
         assert!(check("{\"n\":\"x\"}", None, Some(&schema)).is_err());
         assert!(check("{\"n\":12345}", Some(5), Some(&schema)).is_err());
-        assert!(parse(&a(&["--max-chars", "0", "hi"])).is_err());
-        assert!(parse(&a(&["--mcp", "hi"])).is_ok_and(|o| o.mcp));
+        assert!(parse(&a(&["--max-chars", "0", "hi"]), ASK_USAGE).is_err());
+        assert!(parse(&a(&["--mcp", "hi"]), ASK_USAGE).is_ok_and(|o| o.mcp));
     }
 
     #[test]
@@ -848,18 +868,21 @@ mod tests {
             "--dir=",
             "--=foo",
         ] {
-            assert!(parse(&a(&[bad, "hi"])).is_err(), "{bad} should be rejected");
+            assert!(
+                parse(&a(&[bad, "hi"]), USAGE).is_err(),
+                "{bad} should be rejected"
+            );
         }
-        let o = parse(&a(&["-w=feat", "hi"])).expect("-w=feat");
+        let o = parse(&a(&["-w=feat", "hi"]), USAGE).expect("-w=feat");
         assert_eq!(o.worktree, Some(Some("feat".to_owned())));
     }
 
     #[test]
     fn double_dash_passes_remaining_args_verbatim_to_prompt() -> Result<(), String> {
-        let o = parse(&a(&["--", "-5", "+", "3"]))?;
+        let o = parse(&a(&["--", "-5", "+", "3"]), USAGE)?;
         assert_eq!(o.prompt, ["-5", "+", "3"]);
 
-        let o = parse(&a(&["--model=x/y", "--", "--json", "hello"]))?;
+        let o = parse(&a(&["--model=x/y", "--", "--json", "hello"]), USAGE)?;
         assert_eq!(o.model.as_deref(), Some("x/y"));
         assert_eq!(o.prompt, ["--json", "hello"]);
         Ok(())

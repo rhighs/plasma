@@ -1,19 +1,3 @@
-//! The event loop: input, the event stream, the reducer and the one draw pass.
-//!
-//! There is exactly one writer: the reducer. Tokio tasks live at the I/O edge
-//! and send messages back. Tokio never mutates `AppState`.
-//!
-//! Fullscreen mode draws the whole retained transcript on the alternate
-//! screen from cached wrapped rows and prints it to the main screen on quit.
-//! Inline mode commits finished blocks to native scrollback: session switches
-//! clear the viewport and re-emit the recent page once the message read
-//! settles, and committed rows are never repainted, so the omission line and
-//! the page it introduces are written exactly once.
-//!
-//! Stream messages only mark the screen dirty; a frame is drawn at once when
-//! the last one is older than `DRAW_GAP`, else at the end of that gap, so a
-//! burst of deltas costs one frame per gap and a lone message waits for none.
-
 use crate::agents;
 use crate::composer::{self, Popup};
 use crate::keys::{Action, KeyContext, KeyMap, KeyState};
@@ -26,7 +10,7 @@ pub use crate::screen::{
     render_screen,
 };
 use crate::screen::{
-    composer_contents_focused, dialog_chrome, dialog_height, fullscreen_tail_with_banner,
+    composer_contents_with_cursor, dialog_chrome, dialog_height, fullscreen_tail_with_banner,
 };
 use crate::terminal::{self, TerminalSession};
 use crate::theme::{ColorTier, TextRole, Theme};
@@ -48,35 +32,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-/// The tick that keeps elapsed timers moving while a turn is live. It also
-/// bounds how often stream messages can redraw.
 const TICK: Duration = Duration::from_millis(33);
-/// Throttled live tick over SSH/mosh to avoid saturating remote links.
 const REMOTE_TICK: Duration = Duration::from_millis(100);
-/// The least time between a frame and the next one a stream message asks for.
 const DRAW_GAP: Duration = Duration::from_millis(16);
-/// The tick while nothing moves on screen. It only advances the clock and
-/// notices a stop signal, well inside the signal thread's grace period.
 const IDLE_TICK: Duration = Duration::from_millis(250);
-/// The frame cadence (~15 FPS) for the morphing plasma orb on the welcome intro.
 const WELCOME_TICK: Duration = Duration::from_millis(66);
-/// Throttled orb animation cadence (~4 FPS) over SSH/mosh.
 const REMOTE_WELCOME_TICK: Duration = Duration::from_millis(250);
-/// How long the composer cursor stays shown, then hidden, while idle.
 const BLINK: Duration = Duration::from_millis(530);
-/// Maximum length of an overlay filter string after a bracketed paste.
 const MAX_OVERLAY_FILTER_CHARS: usize = 256;
-/// How long after a request appears, or after the last typed-ahead key, the
-/// keys that would answer it are held back.
 const REQUEST_GUARD: Duration = Duration::from_millis(500);
-/// How often host CPU, RAM, and disk space refresh while the terminal is focused.
 const STATS_POLL: Duration = Duration::from_secs(5);
-/// Maximum additional queued events drained after the initial event in one
-/// `Runtime::run` iteration (64 events total per batch).
 const MAX_COALESCE_EXTRA: usize = 63;
 
-/// Pop one queued item from `rx` while `remaining > 0`, decrementing
-/// `remaining` on success so a loop iteration processes at most a bounded batch.
 fn take_queued<T>(rx: &mut UnboundedReceiver<T>, remaining: &mut usize) -> Option<T> {
     if *remaining == 0 {
         return None;
@@ -90,26 +57,17 @@ fn is_interactive_input(input: &Input) -> bool {
     !matches!(input, Input::Resize)
 }
 
-/// True for explicit operator interaction (key, paste) that proves the terminal
-/// window is active even if a prior `FocusIn` event was dropped by tmux, SSH,
-/// or a mobile terminal.
 fn is_user_action(input: &Input) -> bool {
     matches!(input, Input::Key(_) | Input::Paste(_))
 }
 
-/// Who owns the next key press, from the state and the runtime's own view.
 pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     let active = state.active_session();
     let scope = state.request_scope();
     let form = state.requests.form_in(&scope).is_some();
-    // An overlay can cover the request zone, so it keeps the keys: a filter
-    // typed there must never answer a request the operator cannot see. The
-    // request owns the keys again once it is closed.
     let overlay = !state.overlays.is_empty();
     KeyContext {
-        // A request drawn in the draft's place owns the keys; the popup of the
-        // hidden draft waits until it is answered.
-        popup: popup && !form,
+        popup: popup && !form && !overlay,
         slash_popup: false,
         overlay,
         sideways: state.overlays.top() == Some(Overlay::Settings),
@@ -128,8 +86,6 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     }
 }
 
-/// The request that owns the keys: the head form of the active scope, and none
-/// while an overlay covers the request zone.
 pub fn request_head(state: &AppState) -> Option<String> {
     if state.requests.forms().is_empty() {
         return None;
@@ -141,10 +97,6 @@ pub fn request_head(state: &AppState) -> Option<String> {
     state.requests.form_in(&scope).map(|form| form.id.clone())
 }
 
-/// Keeps keys typed ahead of a request from answering it. A key typed
-/// within [`REQUEST_GUARD`] of the request appearing is held back, and each
-/// held key restarts the wait, so a burst of typing stays held until the
-/// operator pauses. The first key after a pause answers.
 #[derive(Debug, Clone, Default)]
 pub struct RequestGuard {
     head: Option<String>,
@@ -152,7 +104,6 @@ pub struct RequestGuard {
 }
 
 impl RequestGuard {
-    /// Record the request that owns the keys at `now`; a new one arms the guard.
     pub fn watch(&mut self, head: Option<String>, now: Instant) {
         if head == self.head {
             return;
@@ -161,7 +112,6 @@ impl RequestGuard {
         self.head = head;
     }
 
-    /// Whether a key pressed at `now` is held back.
     pub fn holds(&mut self, now: Instant) -> bool {
         let Some(until) = self.until else {
             return false;
@@ -175,7 +125,6 @@ impl RequestGuard {
     }
 }
 
-/// One input event from the terminal thread.
 #[derive(Debug, Clone)]
 enum Input {
     Key(KeyEvent),
@@ -184,7 +133,6 @@ enum Input {
     Focus(bool),
 }
 
-/// The page a switch or a re-emit writes to scrollback.
 #[derive(Debug, Clone, Default)]
 pub struct HistoryEmission {
     pub rows: Vec<Line<'static>>,
@@ -192,8 +140,6 @@ pub struct HistoryEmission {
     pub runs: Vec<(BlockId, usize)>,
 }
 
-/// Render every retained block for the active session. `ctrl+l` uses this so a
-/// deliberate re-emit keeps the whole retained window at the new width.
 pub fn reemit(
     renderer: &mut Renderer,
     state: &AppState,
@@ -220,8 +166,6 @@ pub fn reemit(
     Some(output)
 }
 
-/// Render every completed block for one session, with one blank row between
-/// blocks. `None` when there is no session.
 pub fn emission(
     renderer: &mut Renderer,
     state: &AppState,
@@ -234,16 +178,12 @@ pub fn emission(
     reemit(renderer, state, now, width)
 }
 
-/// The sessions a child was opened from, innermost last, for breadcrumbs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Trail {
     parents: Vec<String>,
 }
 
 impl Trail {
-    /// Record `current` before opening `child`. Opening the shown session again
-    /// adds nothing; navigating to a session already in the trail unwinds back
-    /// to that entry instead of accumulating duplicates.
     pub fn enter(&mut self, current: Option<&str>, child: &str) {
         if current == Some(child) {
             return;
@@ -261,8 +201,6 @@ impl Trail {
         }
     }
 
-    /// Rebuild the breadcrumb trail from `session_id`'s parent chain (empty for
-    /// a root session), used when jumping directly via `/sessions`.
     pub fn for_session(state: &AppState, session_id: &str) -> Self {
         let mut parents = Vec::new();
         let mut seen = BTreeSet::from([session_id.to_owned()]);
@@ -278,7 +216,6 @@ impl Trail {
         Self { parents }
     }
 
-    /// Pop the most recent parent from the trail.
     pub fn back(&mut self) -> Option<String> {
         self.parents.pop()
     }
@@ -292,7 +229,6 @@ impl Trail {
     }
 }
 
-/// The single atomic effect of `Action::Back`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BackOutcome {
     DismissedPopup,
@@ -302,24 +238,15 @@ enum BackOutcome {
     Nothing,
 }
 
-/// Inline display state that is not part of the core model.
 #[derive(Debug, Clone, Default)]
 struct View {
     popup: Option<Popup>,
-    /// Escape closed the popup; editing opens it again.
     popup_dismissed: bool,
-    /// The sessions a child was opened from, for breadcrumbs.
     trail: Trail,
-    /// The `@` query the last file lookup was sent for.
     file_query: Option<String>,
-    /// The agent identity the arrows moved to, even if the row has disappeared.
     agent_focus: Option<AgentFocus>,
-    /// Composer revision when `agent_focus` was set, so any edit drops focus.
     agent_focus_rev: u64,
-    /// Stateful top row index of the agents panel window while navigating.
     agent_scroll: usize,
-    /// Timestamp of the last `Action::Interrupt` so a double-Esc while
-    /// interrupting a running child does not immediately leave the child.
     last_interrupt: Option<Instant>,
 }
 
@@ -404,11 +331,10 @@ impl View {
         true
     }
 
-    /// Perform at most one atomic back step: dismiss popup, leave agents panel,
-    /// pop top overlay, or (when idle and not right after an interrupt) return
-    /// from a child session to its parent.
     fn back(&mut self, state: &AppState) -> BackOutcome {
-        if self.popup.take().is_some() {
+        let overlay = !state.overlays.is_empty();
+        let form = state.requests.form_in(&state.request_scope()).is_some();
+        if !overlay && !form && self.popup.take().is_some() {
             self.popup_dismissed = true;
             return BackOutcome::DismissedPopup;
         }
@@ -418,7 +344,7 @@ impl View {
             return BackOutcome::LeftAgents;
         }
         self.clear_agent_focus();
-        if !state.overlays.is_empty() {
+        if overlay {
             return BackOutcome::PopOverlay;
         }
         let cooled = self
@@ -446,7 +372,6 @@ impl View {
             .as_deref()
     }
 
-    /// Outer `Some` owns the action, even when there is no session to open.
     fn agent_open_target(&self, state: &AppState, action: &Action) -> Option<Option<String>> {
         match action {
             Action::OpenChild => Some(if self.agent_focus_active(state) {
@@ -500,14 +425,12 @@ fn update_preserving_agent_selection(state: &mut AppState, msg: Msg) -> Vec<Effe
                 surface.move_selection(delta, rows.items().len());
             }
         } else if let Some(surface) = state.overlays.surface_mut(Overlay::Agents) {
-            // Keep the picker owning Enter, but don't select the row now at that index.
             surface.clear_selection();
         }
     }
     effects
 }
 
-/// The running client.
 pub(crate) struct Runtime {
     state: AppState,
     renderer: Renderer,
@@ -520,10 +443,7 @@ pub(crate) struct Runtime {
     input_stop: Arc<std::sync::atomic::AtomicBool>,
     input_thread: Option<std::thread::JoinHandle<()>>,
     effect_tx: UnboundedSender<Msg>,
-    /// Mutating effects run one at a time, in the order the reducer emitted
-    /// them, so two prompts reach the kernel inbox in submission order.
     ordered_tx: UnboundedSender<(Effect, Option<LocationQuery>)>,
-    /// Coalesced reads in flight; true when another was asked for meanwhile.
     inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
     stats_task: Option<tokio::task::JoinHandle<()>>,
@@ -537,38 +457,23 @@ pub(crate) struct Runtime {
     view: View,
     mode: ScreenMode,
     remote: bool,
-    /// Transcript rows the last fullscreen frame showed, for paging.
     page_rows: usize,
     quit: bool,
     dirty: bool,
     drawn: tokio::time::Instant,
     focused: bool,
-    /// Whether the blinking cursor is in its shown phase, and since when.
     caret: (bool, tokio::time::Instant),
     attention: bool,
-    /// The transcript rows and width of the last draw, so a row growth at the
-    /// same width says new output arrived.
     tail_rows: (u16, usize),
-    /// The session whose recent page was already written.
     emitted: Option<String>,
-    /// Whether the top orb banner has been committed into inline scrollback
-    /// since launch or the last screen/session reset.
     banner_committed: bool,
-    /// Whether the live morphing Plasma orb header was on screen in the last frame.
     banner_visible: bool,
-    /// Rewrite every retained block on the next draw (`ctrl+l`).
     reemit_all: bool,
     history_view: bool,
-    /// Active live output stream viewer for an anchored background shell command.
     shell_view: Option<crate::shell_view::ShellView>,
-    /// The width of the last draw, used for request-zone scrolling.
     last_width: u16,
-    /// The height of the last draw, used to seed inline history paging.
     last_height: u16,
-    /// `terminal.title` from `[tui]`.
     terminal_title: bool,
-    /// `session.thinking` from `[tui]`, applied to a session the first time
-    /// it is shown unless the operator toggled it in this process.
     reasoning_default: bool,
     reasoning_touched: BTreeSet<String>,
     log: Logger,
@@ -620,8 +525,6 @@ impl Runtime {
             mode,
         )
         .map_err(|error| format!("could not start the terminal: {error}"))?;
-        // The terminal's hook restores first; this one writes the report and
-        // prints the final line naming the log file.
         crate::logging::install_panic_hook(log.clone());
         log.event(&format!(
             "start plasma {} built={} pid={} session={}",
@@ -712,7 +615,6 @@ impl Runtime {
         })
     }
 
-    /// Run until the operator quits or the local event stream closes.
     pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
         terminal::record_tmux_session(self.state.active_session());
         let welcome_step = welcome_tick_for(self.remote);
@@ -721,9 +623,6 @@ impl Runtime {
         let mut was_animating = false;
         self.spawn_effects();
         let result = loop {
-            // A stream message only marks the screen dirty; the next input or
-            // tick draws it, so a burst of deltas costs one frame.
-            // Suppress WELCOME_TICK when the main live tick is already active.
             let animate_welcome = self.focused
                 && self.banner_visible
                 && crate::home::welcome_visible(&self.state)
@@ -810,9 +709,6 @@ impl Runtime {
                     (true, None)
                 }
             };
-            // The fast tick runs only while a clock moves on screen or a
-            // message left the screen dirty; an idle client wakes four times
-            // a second instead of thirty.
             let now = tokio::time::Instant::now();
             if let Some(redraws) = ticked {
                 next_tick = now + tick_period_for(redraws, self.remote);
@@ -848,8 +744,6 @@ impl Runtime {
         if let Some(task) = self.stats_task.take() {
             task.abort();
         }
-        // Stop the stdin reader thread before restoring terminal mode so
-        // disable_raw_mode never races with event::poll/read.
         self.input_stop
             .store(true, std::sync::atomic::Ordering::Release);
         self.inputs.close();
@@ -870,8 +764,6 @@ impl Runtime {
         result
     }
 
-    /// The top-level session the operator was in, once it holds a message:
-    /// a child session resumes through its parent.
     fn resumable_session(&self) -> Option<String> {
         let mut id = self.state.active_session()?.to_string();
         while let Some(parent) = self
@@ -1172,6 +1064,7 @@ impl Runtime {
                 self.state.home_return = None;
                 self.state.home_return_rev = None;
                 self.state.composer.editor_mut().toggle_shell();
+                self.refresh_popup();
                 self.dirty = true;
             }
             Action::OpenAgents => self.push(Overlay::Agents),
@@ -1302,8 +1195,6 @@ impl Runtime {
             }
             Action::FormNext => self.focus_form(1),
             Action::FormPrevious => self.focus_form(-1),
-            // Enter answers the focused question and moves to the next one;
-            // on the last it submits the form.
             Action::FormSubmit => {
                 if let Some(form_id) = self.form_id() {
                     self.state.requests.pick_form_option(&form_id);
@@ -1337,8 +1228,6 @@ impl Runtime {
                         .requests
                         .choose_form(&form_id, usize::from(digit))
                     {
-                        // One question answered by one pick needs no enter;
-                        // a pick on an earlier question moves to the next.
                         let multi = matches!(
                             self.state.requests.focused_field(&form_id),
                             Some(plasma_protocol::FormField::Multiselect { .. })
@@ -1376,7 +1265,6 @@ impl Runtime {
                         return;
                     }
                 }
-                // The runtime owns these drill-downs to keep the session breadcrumb trail updated.
                 if let Some(target) = self.view.agent_open_target(&self.state, &action) {
                     if let Some(id) = target {
                         if let Some(task_id) = id.strip_prefix("task:") {
@@ -1391,8 +1279,6 @@ impl Runtime {
                     }
                     return;
                 }
-                // Record the session left behind in the breadcrumb trail when a list opens a new one.
-                // Jumping between unrelated roots via `/sessions` rebuilds the trail from the target's lineage.
                 let overlay_kind = self.state.overlays.top_surface().map(|s| s.kind());
                 let prev = self.state.active_session().map(str::to_owned);
                 self.send(Msg::OverlayAccept);
@@ -1534,11 +1420,9 @@ impl Runtime {
             .overlays
             .top_surface()
             .map_or(String::new(), |surface| surface.filter().to_string());
-        if let Some((idx, _)) = unicode_segmentation::UnicodeSegmentation::grapheme_indices(
-            filter.as_str(),
-            true,
-        )
-        .next_back()
+        if let Some((idx, _)) =
+            unicode_segmentation::UnicodeSegmentation::grapheme_indices(filter.as_str(), true)
+                .next_back()
         {
             filter.truncate(idx);
         }
@@ -1554,8 +1438,6 @@ impl Runtime {
             self.move_agent(delta);
             return;
         }
-        // Down from the last line of the draft (when not browsing history)
-        // moves focus into the agents panel while preserving the draft.
         if delta > 0 && self.view.step_down_into_agents(&self.state) {
             self.dirty = true;
             return;
@@ -1631,7 +1513,6 @@ impl Runtime {
     }
 
     fn refresh_popup(&mut self) {
-        // Ask for files once per `@` query; the answer refreshes the popup.
         let query = composer::mention_query(&self.state);
         if query != self.view.file_query {
             if let Some(query) = &query {
@@ -1703,9 +1584,6 @@ impl Runtime {
         self.send(Msg::SelectSession { session_id });
     }
 
-    /// Apply one reducer message and react to the transitions it implies.
-    /// Sessions, request queues and the title marker all move through here, so
-    /// an overlay selection behaves exactly like a direct switch.
     fn reduce(&mut self, msg: Msg) -> Vec<Effect> {
         let pending_before = pending(&self.state);
         let active_before = self.state.active_session().map(str::to_string);
@@ -1730,14 +1608,10 @@ impl Runtime {
             _ => BTreeSet::new(),
         };
         let had_invalid_payload = self.state.connection.invalid_known_payload();
-        let refresh_shell = matches!(
-            &msg,
-            Msg::TasksLoaded { .. }
-        ) || matches!(&msg, Msg::Event(e) if e.event_type == "task.updated");
+        let refresh_shell = matches!(&msg, Msg::TasksLoaded { .. })
+            || matches!(&msg, Msg::Event(e) if e.event_type == "task.updated");
         let effects = update_preserving_agent_selection(&mut self.state, msg);
-        if refresh_shell
-            && let Some(view) = self.shell_view.as_mut()
-        {
+        if refresh_shell && let Some(view) = self.shell_view.as_mut() {
             let log = self
                 .state
                 .tasks
@@ -1774,8 +1648,6 @@ impl Runtime {
             if reasoning_after != reasoning_before {
                 self.reasoning_touched.insert(session_id.to_string());
                 if reasoning_after {
-                    // Reasoning that finished while hidden is history: it is never
-                    // written below newer output. Only reasoning from now on shows.
                     self.renderer
                         .mark_committed(&transcript::revealed_reasoning(&self.state));
                 }
@@ -1799,9 +1671,6 @@ impl Runtime {
             self.emitted = None;
             self.reemit_all = false;
             self.view.popup = None;
-            // `session.thinking` from `[tui]` is the default for a session
-            // this process has not toggled yet. An explicit toggle wins and is
-            // never overwritten by a later switch.
             if let Some(session_id) = &active_after
                 && !self.reasoning_touched.contains(session_id)
             {
@@ -1809,8 +1678,6 @@ impl Runtime {
                     .overlays
                     .set_reasoning_visible(session_id, self.reasoning_default);
             }
-            // A deliberate switch clears the old transcript. The first session
-            // of a launch never does: the operator's shell history stays.
             if active_before.is_some() && self.mode == ScreenMode::Inline {
                 let _ = self.terminal.clear_scrollback();
             }
@@ -1838,8 +1705,6 @@ impl Runtime {
         let effects = self.reduce(msg);
         self.effects.extend(effects);
         if location_loaded {
-            // Catalogue reads use the resolved directory, so they start after
-            // the first location read rather than racing it.
             self.start_catalog();
             self.poll_system_stats();
         }
@@ -1892,7 +1757,6 @@ impl Runtime {
         }));
     }
 
-    /// Start catalogue reads once the location resolves.
     fn start_catalog(&mut self) {
         if !self.state.catalog.models.loaded {
             self.state.catalog.models.begin();
@@ -1916,7 +1780,6 @@ impl Runtime {
         }
     }
 
-    /// Advance the clock. Returns whether a clock moves on screen.
     fn on_tick(&mut self) -> bool {
         if terminal::stop_requested() {
             self.quit = true;
@@ -1958,10 +1821,6 @@ impl Runtime {
                 }
                 Effect::Quit => {
                     self.quit = true;
-                    continue;
-                }
-                Effect::ClearScreen => {
-                    self.clear_screen();
                     continue;
                 }
                 Effect::PersistSettings(settings) => {
@@ -2007,9 +1866,6 @@ impl Runtime {
         }
     }
 
-    /// Leave the current screen and enter `mode`; `None` toggles. Leaving
-    /// fullscreen prints nothing: the inline view writes the recent page to
-    /// scrollback itself.
     fn set_screen(&mut self, mode: Option<ScreenMode>) {
         let next = mode.unwrap_or(match self.mode {
             ScreenMode::Fullscreen => ScreenMode::Inline,
@@ -2042,8 +1898,6 @@ impl Runtime {
             }
         }
         drop(guard);
-        // The main screen still holds the page the first inline phase
-        // committed; clear it so the re-emitted page is not a second copy.
         if next == ScreenMode::Inline && self.mode == next {
             let _ = self.terminal.clear_scrollback();
         }
@@ -2057,19 +1911,6 @@ impl Runtime {
         self.dirty = true;
     }
 
-    /// Clear the terminal and its scrollback for `/clear`.
-    fn clear_screen(&mut self) {
-        let _ = self.terminal.clear_scrollback();
-        self.renderer.reset();
-        self.page_rows = 0;
-        self.emitted = None;
-        self.banner_committed = false;
-        self.banner_visible = true;
-        self.dirty = true;
-    }
-
-    /// Apply stored settings that take effect without a restart: the theme
-    /// and the reasoning default for sessions opened from now on.
     fn apply_settings(&mut self, settings: &plasma_tui_core::Settings) {
         let theme = themed(self.theme, settings);
         if theme != self.theme {
@@ -2086,6 +1927,7 @@ impl Runtime {
     fn draw(&mut self, size: ratatui::layout::Size) -> io::Result<()> {
         self.renderer
             .set_compact(self.state.settings.compact_tools());
+        self.terminal.set_inline_bg(self.theme.background());
         let drawn = self
             .terminal
             .begin_frame(size)
@@ -2097,9 +1939,6 @@ impl Runtime {
         drawn
     }
 
-    /// Drives the footer's `new output` marker: it turns on when output
-    /// arrived while the view could not show it, and turns off once the view
-    /// is caught up again.
     fn note_output(&mut self, grew: bool, caught_up: bool) {
         if caught_up {
             self.attention = false;
@@ -2294,11 +2133,13 @@ impl Runtime {
         let now = self.state.connection.now();
         if self.shell_view.is_some() {
             self.terminal.clear_top()?;
+            self.terminal.clear_live_above()?;
             return self.draw_shell_view(size);
         }
         if self.history_view {
             self.banner_visible = false;
             self.terminal.clear_top()?;
+            self.terminal.clear_live_above()?;
             let height = layout::inline_height(size.height);
             self.page_rows = usize::from(height.saturating_sub(1));
             let tail = fullscreen_tail(
@@ -2349,8 +2190,6 @@ impl Runtime {
             return Ok(());
         }
 
-        // A DEC scrolling region needs two rows above the viewport.
-        // Keep blocks in the live tail until there is room to commit them.
         let inline = layout::inline_height(size.height);
         let above = size.height.saturating_sub(inline);
         let can_commit = above >= 2;
@@ -2399,7 +2238,7 @@ impl Runtime {
                         size,
                         self.theme.background(),
                     )?;
-                    self.banner_committed = !banner.is_empty();
+                    self.banner_committed = true;
                 } else {
                     self.terminal.clear_top()?;
                     self.terminal
@@ -2412,15 +2251,40 @@ impl Runtime {
             self.emitted = active;
         }
 
-        let plan = self.renderer.plan_inline(
-            &self.state.blocks(),
+        let pre_above_free = if !can_commit || self.state.home_visible() {
+            0
+        } else if self.banner_committed || self.terminal.inserted() > 0 {
+            usize::from(above.saturating_sub(self.terminal.top_filled()))
+        } else {
+            let banner_rows =
+                u16::try_from(self.welcome_banner(width, above.max(1)).len()).unwrap_or(u16::MAX);
+            let origin = if banner_rows == 0 {
+                0
+            } else if above >= banner_rows {
+                banner_rows.saturating_add(1)
+            } else {
+                above
+            };
+            usize::from(above.saturating_sub(origin))
+        };
+        let plan_budget = if preview.breadcrumb.is_some() {
+            pre_above_free.max(tail_budget)
+        } else {
+            tail_budget.saturating_add(pre_above_free)
+        };
+        let hold_commits = !can_commit || holds_commits(&self.state, self.emitted.as_deref());
+        let blocks = self.state.blocks();
+
+        let mut plan = self.renderer.plan_inline(
+            &blocks,
             &transcript::subagents(&self.state.tasks, self.state.active_session()),
-            !can_commit || holds_commits(&self.state, self.emitted.as_deref()),
+            hold_commits,
             now,
             width,
-            tail_budget,
+            plan_budget,
         );
-        if !plan.commit.is_empty() || !plan.stream_commit.is_empty() {
+        let did_commit = !plan.commit.is_empty() || !plan.stream_commit.is_empty();
+        if did_commit {
             let committed = transcript::commit_lines(&plan);
             if !committed.is_empty() {
                 if !self.banner_committed && !self.state.home_visible() {
@@ -2436,7 +2300,7 @@ impl Runtime {
                         size,
                         self.theme.background(),
                     )?;
-                    self.banner_committed = !banner.is_empty();
+                    self.banner_committed = true;
                 } else {
                     self.terminal.clear_top()?;
                     self.terminal
@@ -2448,15 +2312,49 @@ impl Runtime {
             self.renderer.mark_committed_runs(&plan.commit_runs);
             self.renderer.mark_streamed(&plan.stream_advances);
         }
+
+        let mut tail_lines = transcript::tail_lines(&plan);
+        if did_commit && !hold_commits && !self.state.home_visible() {
+            let post_above_free = usize::from(above.saturating_sub(self.terminal.top_filled()));
+            let post_budget = if preview.breadcrumb.is_some() {
+                post_above_free.max(tail_budget)
+            } else {
+                tail_budget.saturating_add(post_above_free)
+            };
+            if tail_lines.len() > post_budget {
+                plan = self.renderer.plan_inline(
+                    &blocks,
+                    &transcript::subagents(&self.state.tasks, self.state.active_session()),
+                    false,
+                    now,
+                    width,
+                    post_budget,
+                );
+                if !plan.commit.is_empty() || !plan.stream_commit.is_empty() {
+                    let committed = transcript::commit_lines(&plan);
+                    if !committed.is_empty() {
+                        self.terminal.clear_top()?;
+                        self.terminal
+                            .insert_with_bg(&committed, self.theme.background())?;
+                        self.note_output(true, self.focused);
+                    }
+                    self.renderer.mark_committed(&plan.commit_ids());
+                    self.renderer.mark_committed_runs(&plan.commit_runs);
+                    self.renderer.mark_streamed(&plan.stream_advances);
+                }
+                tail_lines = transcript::tail_lines(&plan);
+            }
+        }
         if self.focused {
             self.note_output(false, true);
         }
 
-        let mut tail_lines = transcript::tail_lines(&plan);
         let mut painted_top = false;
         let mut tail_from_top = false;
+        let mut live_origin: Option<u16> = None;
         if self.state.home_visible() {
             self.terminal.clear_top()?;
+            self.terminal.clear_live_above()?;
             self.banner_visible = false;
         } else if !self.banner_committed {
             let welcome = self.welcome_banner(width, above.max(1));
@@ -2467,9 +2365,15 @@ impl Runtime {
                 self.terminal
                     .paint_top(&welcome, size, self.theme.background())?;
                 painted_top = true;
-            } else if tail_lines.is_empty() && !welcome.is_empty() {
+                if can_commit {
+                    live_origin = Some(self.terminal.welcome_rows().saturating_add(1));
+                }
+            } else if tail_lines.is_empty() && !welcome.is_empty() && self.terminal.inserted() == 0
+            {
                 tail_lines = welcome;
                 tail_from_top = true;
+            } else if can_commit {
+                live_origin = Some(self.terminal.top_filled());
             }
             self.banner_visible = painted_top || tail_from_top;
             if !painted_top {
@@ -2480,6 +2384,29 @@ impl Runtime {
             self.banner_visible =
                 self.terminal
                     .repaint_committed_banner(&banner, size, self.theme.background())?;
+            if can_commit {
+                live_origin = Some(self.terminal.top_filled());
+            }
+        }
+        if !self.state.home_visible() {
+            if let Some(origin) = live_origin.filter(|&origin| origin < above) {
+                let above_free = usize::from(above - origin);
+                let (above_lines, viewport_lines) = split_inline_tail(
+                    tail_lines,
+                    above_free,
+                    tail_budget,
+                    preview.breadcrumb.is_some(),
+                );
+                self.terminal.paint_live_above(
+                    &above_lines,
+                    origin,
+                    size,
+                    self.theme.background(),
+                )?;
+                tail_lines = viewport_lines;
+            } else {
+                self.terminal.clear_live_above()?;
+            }
         }
         let mut screen = self.screen(tail_lines, width, inline, &panel);
         screen.tail_from_top = tail_from_top;
@@ -2494,9 +2421,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// The screen for a view `height` rows tall: a request in the composer
-    /// may use all of it but the box's frame, the status and two transcript
-    /// rows.
     fn screen(
         &self,
         tail: Vec<Line<'static>>,
@@ -2525,32 +2449,36 @@ impl Runtime {
         let filter = self.dialog_filter();
         let (head_rows, tail_rows) = dialog_chrome(rows, filter.is_some(), true);
         let overlay = self.overlay(width, rows.saturating_sub(head_rows + tail_rows));
-        // Every dialog opens in the composer box, titled on its top edge.
-        let (prompt, rule) = match &overlay {
+        let (prompt, prompt_cursor, rule) = match &overlay {
             Some(view) => (
                 dialog_contents(view, filter, rows, self.theme),
+                None,
                 layout::titled_rule(&view.title, width, self.theme),
             ),
-            None => (
-                composer_contents_focused(
+            None => {
+                let (prompt, cursor) = composer_contents_with_cursor(
                     &self.state,
                     width,
                     rows,
                     self.theme,
                     agent_index.is_none(),
                     self.caret.0,
-                ),
-                composer::delivery_rule(
-                    &self.state,
-                    width,
-                    self.theme,
-                    !requested
-                        && self.state.overlays.is_empty()
-                        && !self.history_view
-                        && self.view.popup.is_none()
-                        && agent_index.is_none(),
-                ),
-            ),
+                );
+                (
+                    prompt,
+                    cursor,
+                    composer::delivery_rule(
+                        &self.state,
+                        width,
+                        self.theme,
+                        !requested
+                            && self.state.overlays.is_empty()
+                            && !self.history_view
+                            && self.view.popup.is_none()
+                            && agent_index.is_none(),
+                    ),
+                )
+            }
         };
         let view = layout::viewport_with_pending(
             Rect::new(0, 0, width, height),
@@ -2586,11 +2514,11 @@ impl Runtime {
                 layout::border_notice(notice, width.saturating_sub(4), self.theme)
             }),
             prompt,
+            prompt_cursor,
             status: self.status_line(pending_requests, width, panel),
         }
     }
 
-    /// The home's rows for the tail the composer leaves free in `area`.
     fn home_tail(&self, screen: &Screen, area: Rect) -> Vec<Line<'static>> {
         let view = layout::viewport_with_pending(
             area,
@@ -2620,7 +2548,6 @@ impl Runtime {
         layout::border_notice(notice, width.saturating_sub(4) / 2, self.theme)
     }
 
-    /// The filter typed into the top filterable list dialog.
     fn dialog_filter(&self) -> Option<&str> {
         let surface = self.state.overlays.top_surface()?;
         surface.kind().filterable().then(|| surface.filter())
@@ -2714,17 +2641,14 @@ impl Runtime {
     }
 }
 
-/// How long a stream message waits for its frame, `since_draw` after the last.
 pub fn draw_wait(since_draw: Duration) -> Duration {
     DRAW_GAP.saturating_sub(since_draw)
 }
 
-/// How long the loop sleeps before the next tick (local terminal).
 pub fn tick_period(redraws: bool) -> Duration {
     tick_period_for(redraws, false)
 }
 
-/// How long the loop sleeps before the next tick, throttled over SSH/mosh.
 pub fn tick_period_for(redraws: bool, remote: bool) -> Duration {
     if !redraws {
         IDLE_TICK
@@ -2735,7 +2659,6 @@ pub fn tick_period_for(redraws: bool, remote: bool) -> Duration {
     }
 }
 
-/// Cadence for welcome orb frames, throttled over SSH/mosh.
 pub fn welcome_tick_for(remote: bool) -> Duration {
     if remote {
         REMOTE_WELCOME_TICK
@@ -2744,7 +2667,6 @@ pub fn welcome_tick_for(remote: bool) -> Duration {
     }
 }
 
-/// Whether the editor's cursor sits on the last logical line of the draft.
 fn editor_at_last_line(editor: &plasma_tui_core::Editor) -> bool {
     !editor
         .text()
@@ -2765,15 +2687,40 @@ fn tail_height_after_todos(avail_tail: u16, todo_lines: usize) -> usize {
     usize::from(avail_tail.saturating_sub(todo_take))
 }
 
-/// Whether pressing `Down` from the composer should focus the agents panel.
+fn split_inline_tail(
+    tail_lines: Vec<Line<'static>>,
+    above_free: usize,
+    viewport_budget: usize,
+    has_breadcrumb: bool,
+) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+    if above_free == 0 || tail_lines.is_empty() {
+        return (Vec::new(), tail_lines);
+    }
+    if has_breadcrumb && tail_lines.len() > above_free {
+        return (Vec::new(), tail_lines);
+    }
+    let total_room = above_free.saturating_add(viewport_budget);
+    let visible = if total_room > 0 && tail_lines.len() > total_room {
+        let skip = tail_lines.len() - total_room;
+        tail_lines.into_iter().skip(skip).collect()
+    } else {
+        tail_lines
+    };
+    if visible.len() <= above_free {
+        (visible, Vec::new())
+    } else {
+        let mut above = visible;
+        let rest = above.split_off(above_free);
+        (above, rest)
+    }
+}
+
 fn down_reaches_agents(state: &AppState, panel: &agents::AgentPanel) -> bool {
     panel.agents.len() > 1
         && editor_at_last_line(state.composer.editor())
         && !state.composer.editor().browsing_history()
 }
 
-/// Which row in the agents panel `Down` from the composer should focus:
-/// the first child when `main` is row 0 and already open, else row 0.
 fn initial_agent_focus(panel: &agents::AgentPanel) -> Option<usize> {
     if panel.agents.len() <= 1 {
         return None;
@@ -2785,11 +2732,6 @@ fn initial_agent_focus(panel: &agents::AgentPanel) -> Option<usize> {
     }
 }
 
-/// Handle a prepared bracketed paste while an overlay is open.
-///
-/// Ignores action/read-only overlays, appends directly to text fields in
-/// `Overlay::Form`, and emits one capped `Msg::OverlayFilter` on filterable
-/// pickers.
 fn paste_into_overlay(state: &mut AppState, text: &str) -> Option<Msg> {
     let single: String = text.chars().filter(|&c| c != '\n' && c != '\r').collect();
     if single.is_empty() {
@@ -2831,9 +2773,6 @@ fn paste_into_overlay(state: &mut AppState, text: &str) -> Option<Msg> {
     }
 }
 
-/// Whether a timer tick must repaint: only a moving clock (a running turn, a
-/// running agent or a pending request) is worth a frame.
-/// An idle, connected client renders nothing between inputs.
 pub fn tick_redraws(state: &AppState) -> bool {
     let running = state
         .active_session()
@@ -2892,8 +2831,6 @@ fn fullscreen_banner_rows(state: &AppState, width: u16, height: usize, theme: Th
     .len()
 }
 
-/// Expand or collapse `fold` in the fullscreen view and keep the rows above
-/// it where they were.
 pub fn toggle_fold(
     renderer: &mut Renderer,
     state: &mut AppState,
@@ -2908,8 +2845,6 @@ pub fn toggle_fold(
     });
 }
 
-/// Expand every tool call in the fullscreen view, or fold them back, keeping
-/// the rows above where they were.
 pub fn toggle_expand_all(
     renderer: &mut Renderer,
     state: &mut AppState,
@@ -2946,7 +2881,6 @@ fn refold_with_banner(
     let banner_gap = usize::from(banner_rows > 0 && after > 0);
     let head = banner_rows + banner_gap;
     let following = state.scroll.following();
-    // A scrolled view already keeps its top row when the transcript grows.
     state.scroll.measure(head + after, height);
     let delta = isize::try_from(after).unwrap_or(isize::MAX)
         - isize::try_from(before).unwrap_or(isize::MAX);
@@ -2955,17 +2889,10 @@ fn refold_with_banner(
     }
 }
 
-/// Rows one page key scrolls: the view less two rows of overlap.
 fn page(rows: usize) -> isize {
     isize::try_from(rows.saturating_sub(2).max(1)).unwrap_or(isize::MAX)
 }
 
-/// Whether this draw may commit nothing to scrollback.
-///
-/// Only a request the view shows and can answer, one owned by the active
-/// session, holds the transcript. Until the active session's page is written
-/// (`emitted`), nothing of it commits either: the page write would otherwise
-/// repeat a block committed before the first load.
 pub fn holds_commits(state: &AppState, emitted: Option<&str>) -> bool {
     let Some(active) = state.active_session() else {
         return false;
@@ -2978,7 +2905,6 @@ fn pending(state: &AppState) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
-/// Clears `k`'s rerun mark and reports whether it was set; drops `k` when not.
 fn rerun(inflight: &Mutex<HashMap<String, bool>>, k: &str) -> bool {
     let mut busy = inflight.lock().unwrap_or_else(PoisonError::into_inner);
     if busy.get(k) == Some(&true) {
@@ -2989,7 +2915,6 @@ fn rerun(inflight: &Mutex<HashMap<String, bool>>, k: &str) -> bool {
     false
 }
 
-/// The single worker for ordered effects.
 fn spawn_ordered(
     client: Arc<Client>,
     tx: UnboundedSender<Msg>,
@@ -3021,8 +2946,6 @@ fn spawn_input(
                 continue;
             }
             let ready = {
-                // Keep terminal query replies out of both poll and read.
-                // 50ms poll timeout (~20 Hz idle) wakes immediately on input.
                 let _guard = terminal::lock_io();
                 match event::poll(Duration::from_millis(50)) {
                     Ok(true) => Some(event::read()),
@@ -3073,7 +2996,6 @@ fn now_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// The theme with the colour tier `/theme` stored; `auto` keeps detection.
 fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
     let detected = Theme::detect(terminal::environment);
     let color = match settings.theme_name() {
@@ -3359,7 +3281,6 @@ mod runtime_tests {
                 .any(|span| span.content.contains("enter open"))
         );
 
-        // Make the fallback a different child from the disappearing session.
         let mut waiting = agent_task("other", TaskStatus::Running, 1.0)?;
         waiting.status = TaskStatus::Waiting;
         waiting.time.updated = 4.0;
@@ -3437,7 +3358,6 @@ mod runtime_tests {
         assert_eq!(drained[0], 0);
         assert_eq!(drained[MAX_COALESCE_EXTRA], MAX_COALESCE_EXTRA);
 
-        // Remaining 16 items stay queued for the next iteration; draining empties cleanly.
         let mut remaining = MAX_COALESCE_EXTRA;
         let mut second_batch = Vec::new();
         while let Some(item) = take_queued(&mut rx, &mut remaining) {
@@ -3485,7 +3405,6 @@ mod runtime_tests {
     #[test]
     fn paste_into_overlay_ignores_action_overlays_appends_form_text_and_caps_filter()
     -> Result<(), Box<dyn std::error::Error>> {
-        // Action/read-only overlays ignore bracketed pastes.
         for overlay in [
             Overlay::Mcp,
             Overlay::Import,
@@ -3501,17 +3420,14 @@ mod runtime_tests {
             );
         }
 
-        // Overlay::Form appends single-line text directly to unlocked text fields and ignores choice fields.
         let mut state = AppState::default();
         state.composer.set_draft("/connect custom");
         update(&mut state, Msg::SubmitPrompt);
         assert_eq!(state.overlays.top(), Some(Overlay::Form));
-        // Field 0 is Provider ID (unlocked text field).
         assert!(paste_into_overlay(&mut state, "my-\nprovider\r").is_none());
         let form = state.manage.form.as_ref().ok_or("missing custom form")?;
         assert_eq!(form.fields[0].value, "my-provider");
 
-        // Filterable pickers emit ONE capped Msg::OverlayFilter.
         let mut state = AppState::default();
         state.overlays.push(Overlay::Sessions);
         let huge = "a\n".repeat(300);
@@ -3555,7 +3471,6 @@ mod runtime_tests {
         view.focus_agent(&panel, Some(1), rev);
         assert_eq!(view.agent_scroll, 0);
 
-        // Moving down past the visible window advances scroll minimally.
         view.focus_agent(&panel, Some(room + 1), rev);
         let after_down = view.agent_scroll;
         assert_eq!(
@@ -3565,11 +3480,9 @@ mod runtime_tests {
             room + 1
         );
 
-        // Moving up by 1 within the visible window keeps scroll steady (no snap-back).
         view.focus_agent(&panel, Some(room), rev);
         assert_eq!(view.agent_scroll, after_down);
 
-        // Moving back to row 0 pulls scroll to 0, and stepping above 0 releases focus to composer.
         view.focus_agent(&panel, Some(0), rev);
         assert_eq!(view.agent_scroll, 0);
         assert_eq!(view.agent_index(&panel), Some(0));
@@ -3582,29 +3495,23 @@ mod runtime_tests {
     fn trail_enter_deduplicates_and_unwinds_existing_sessions() {
         let mut trail = Trail::default();
 
-        // Opening the currently shown session adds nothing.
         trail.enter(Some("ses_a"), "ses_a");
         assert!(trail.is_empty());
 
-        // Drilling down builds a clean breadcrumb chain: A -> B -> C.
         trail.enter(Some("ses_a"), "ses_b");
         assert_eq!(trail.parents(), ["ses_a"]);
         trail.enter(Some("ses_b"), "ses_c");
         assert_eq!(trail.parents(), ["ses_a", "ses_b"]);
 
-        // Navigating back to an earlier session unwinds instead of appending duplicates.
         trail.enter(Some("ses_c"), "ses_b");
         assert_eq!(trail.parents(), ["ses_a"]);
 
-        // Navigating forward to a new session from B keeps A > B > D.
         trail.enter(Some("ses_b"), "ses_d");
         assert_eq!(trail.parents(), ["ses_a", "ses_b"]);
 
-        // Jumping all the way back to root A clears the trail cleanly.
         trail.enter(Some("ses_d"), "ses_a");
         assert!(trail.is_empty());
 
-        // Repeated hops between A and B never grow the trail past 1 parent.
         for _ in 0..4 {
             trail.enter(Some("ses_a"), "ses_b");
             assert_eq!(trail.parents(), ["ses_a"]);
@@ -3642,7 +3549,6 @@ mod runtime_tests {
         );
         assert_eq!(state.active_session(), Some("child"));
 
-        // Right after an interrupt, an immediate accidental double-Esc stays in child.
         view.last_interrupt = Some(Instant::now());
         state.sessions.set_status("child", SessionStatus::Idle);
         assert_eq!(
@@ -3652,15 +3558,9 @@ mod runtime_tests {
         assert_eq!(view.back(&state), BackOutcome::Nothing);
         assert_eq!(view.trail.parents(), ["parent"]);
 
-        // Once idle (no recent interrupt), Esc pops the trail back to the parent.
         view.last_interrupt = None;
-        assert_eq!(
-            view.back(&state),
-            BackOutcome::LeaveChild("parent".into())
-        );
+        assert_eq!(view.back(&state), BackOutcome::LeaveChild("parent".into()));
 
-        // Switching to an unrelated root via `/sessions` rebuilds an empty trail,
-        // while switching directly to a child builds `[root]`.
         let root_a: plasma_protocol::SessionInfo = serde_json::from_value(serde_json::json!({
             "id": "root_a",
             "title": "root a",
@@ -3718,18 +3618,6 @@ mod runtime_tests {
         let map = KeyMap::default();
         let mut keys = KeyState::default();
 
-        // 1st Esc: dismisses completion popup only.
-        assert_eq!(
-            keys.dispatch(esc, &map, &view.key_context(&state)),
-            Some(Action::PopupDismiss)
-        );
-        view.popup = None;
-        view.popup_dismissed = true;
-        assert!(view.active_agent_index(&state, &panel).is_some());
-        assert!(!state.overlays.is_empty());
-        assert_eq!(state.composer.draft(), "/he");
-
-        // 2nd Esc: leaves focused agents panel only (overlay and draft intact).
         assert_eq!(
             keys.dispatch(esc, &map, &view.key_context(&state)),
             Some(Action::Back)
@@ -3737,9 +3625,9 @@ mod runtime_tests {
         assert_eq!(view.back(&state), BackOutcome::LeftAgents);
         assert_eq!(view.active_agent_index(&state, &panel), None);
         assert!(!state.overlays.is_empty());
+        assert!(view.popup.is_some());
         assert_eq!(state.composer.draft(), "/he");
 
-        // 3rd Esc: closes top overlay only (running session and draft intact).
         assert_eq!(
             keys.dispatch(esc, &map, &view.key_context(&state)),
             Some(Action::Back)
@@ -3747,9 +3635,17 @@ mod runtime_tests {
         assert_eq!(view.back(&state), BackOutcome::PopOverlay);
         update(&mut state, Msg::PopOverlay);
         assert!(state.overlays.is_empty());
+        assert!(view.popup.is_some());
         assert_eq!(state.composer.draft(), "/he");
 
-        // 4th Esc: interrupts the running session.
+        assert_eq!(
+            keys.dispatch(esc, &map, &view.key_context(&state)),
+            Some(Action::PopupDismiss)
+        );
+        view.popup = None;
+        view.popup_dismissed = true;
+        assert_eq!(state.composer.draft(), "/he");
+
         assert_eq!(
             keys.dispatch(esc, &map, &view.key_context(&state)),
             Some(Action::Interrupt)
@@ -3771,7 +3667,6 @@ mod runtime_tests {
             .tasks
             .apply_task(&agent_task("scout", TaskStatus::Running, 1.0)?);
 
-        // Single-line non-empty draft: Down focuses agents while keeping the draft intact.
         state.composer.set_draft("ship the fix");
         let mut view = View::default();
         assert!(view.step_down_into_agents(&state));
@@ -3780,7 +3675,6 @@ mod runtime_tests {
         assert_eq!(state.composer.draft(), "ship the fix");
         assert!(view.key_context(&state).agents);
 
-        // Multi-line draft with cursor on line 1: Down moves to line 2, not agents.
         view.clear_agent_focus();
         state.composer.set_draft("line one\nline two");
         state.composer.editor_mut().set_cursor(4);
@@ -3789,13 +3683,11 @@ mod runtime_tests {
         state.composer.editor_mut().move_down_or_history();
         assert_eq!(state.composer.editor().cursor(), 13);
 
-        // Now on line 2 (last line): Down focuses agents and preserves draft + cursor.
         assert!(view.step_down_into_agents(&state));
         assert_eq!(view.active_agent_index(&state, &panel), Some(1));
         assert_eq!(state.composer.draft(), "line one\nline two");
         assert_eq!(state.composer.editor().cursor(), 13);
 
-        // Browsing prompt history: Down steps forward through history instead of jumping to agents.
         view.clear_agent_focus();
         state.composer.editor_mut().record_history("older prompt");
         state.composer.set_draft("current draft");
@@ -3832,26 +3724,21 @@ mod runtime_tests {
         assert!(view.step_down_into_agents(&state));
         assert_eq!(view.active_agent_index(&state, &panel), Some(1));
 
-        // Up from row 1 -> row 0 (main), draft untouched.
         view.move_agent(&state, -1);
         assert_eq!(view.active_agent_index(&state, &panel), Some(0));
         assert_eq!(state.composer.draft(), "hello");
 
-        // Up from row 0 -> returns focus to prompt, draft untouched.
         view.move_agent(&state, -1);
         assert_eq!(view.active_agent_index(&state, &panel), None);
         assert!(!view.key_context(&state).agents);
         assert_eq!(state.composer.draft(), "hello");
 
-        // Re-focus agents, then Esc returns focus to prompt without clearing draft.
         assert!(view.step_down_into_agents(&state));
         assert_eq!(view.active_agent_index(&state, &panel), Some(1));
         assert_eq!(view.back(&state), BackOutcome::LeftAgents);
         assert_eq!(view.active_agent_index(&state, &panel), None);
         assert_eq!(state.composer.draft(), "hello");
 
-        // Re-focus agents: x/X trigger stop confirm, Enter opens focused row,
-        // and typing a regular char returns focus to prompt and appends to draft.
         assert!(view.step_down_into_agents(&state));
         let map = KeyMap::default();
         let mut keys = KeyState::default();
@@ -3905,5 +3792,43 @@ mod runtime_tests {
             Some(Action::Insert('x'))
         );
         Ok(())
+    }
+
+    #[test]
+    fn split_inline_tail_routes_live_rows_to_top_space_before_viewport() {
+        let lines = |n: usize| -> Vec<Line<'static>> {
+            (0..n).map(|i| Line::from(format!("row {i}"))).collect()
+        };
+        let text = |rows: &[Line<'static>]| -> Vec<String> {
+            rows.iter().map(ToString::to_string).collect()
+        };
+
+        assert_eq!(
+            split_inline_tail(Vec::new(), 10, 6, false),
+            (vec![], vec![])
+        );
+        let (above, view) = split_inline_tail(lines(3), 0, 6, false);
+        assert!(above.is_empty());
+        assert_eq!(text(&view), ["row 0", "row 1", "row 2"]);
+
+        let (above, view) = split_inline_tail(lines(3), 14, 6, false);
+        assert_eq!(text(&above), ["row 0", "row 1", "row 2"]);
+        assert!(view.is_empty());
+
+        let (above, view) = split_inline_tail(lines(6), 4, 3, false);
+        assert_eq!(text(&above), ["row 0", "row 1", "row 2", "row 3"]);
+        assert_eq!(text(&view), ["row 4", "row 5"]);
+
+        let (above, view) = split_inline_tail(lines(10), 4, 3, false);
+        assert_eq!(text(&above), ["row 3", "row 4", "row 5", "row 6"]);
+        assert_eq!(text(&view), ["row 7", "row 8", "row 9"]);
+
+        let (above, view) = split_inline_tail(lines(4), 4, 3, true);
+        assert_eq!(text(&above), ["row 0", "row 1", "row 2", "row 3"]);
+        assert!(view.is_empty());
+
+        let (above, view) = split_inline_tail(lines(5), 4, 3, true);
+        assert!(above.is_empty());
+        assert_eq!(text(&view), ["row 0", "row 1", "row 2", "row 3", "row 4"]);
     }
 }

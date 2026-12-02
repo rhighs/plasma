@@ -1,9 +1,3 @@
-//! Summoned surfaces and the request zone.
-//!
-//! Every overlay paints a fixed number of rows so the prompt never jumps when a
-//! list is empty, still loading, failed or filtered to nothing. Only the top of
-//! the stack is built, matching the input rule in [`crate::keys`].
-
 pub mod agents;
 pub mod answer;
 pub mod form;
@@ -20,25 +14,19 @@ use plasma_tui_core::{AppState, Requests, Row, RowState, Rows, surface_rows};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The number of content rows every overlay reserves.
 pub const OVERLAY_ROWS: u16 = 12;
 
-/// One summoned surface drawn over the viewport.
 #[derive(Debug, Clone, Default)]
 pub struct OverlayView {
     pub title: String,
     pub lines: Vec<Line<'static>>,
-    /// The key hint, pinned to the last row so a clipped body never hides
-    /// the keys that answer the dialog.
     pub footer: Option<Line<'static>>,
 }
 
-/// Build the top overlay. `None` when nothing is summoned.
 pub fn view(state: &AppState, now: f64, width: u16, theme: Theme) -> Option<OverlayView> {
     view_in(state, now, width, usize::from(OVERLAY_ROWS), theme)
 }
 
-/// Build the top overlay for a dialog body of `rows`.
 pub fn view_in(
     state: &AppState,
     now: f64,
@@ -132,12 +120,10 @@ pub fn view_in(
     })
 }
 
-/// The one format of every key hint row: `key action` parts spaced cleanly.
 pub(crate) fn key_hints(parts: &[String], _theme: Theme) -> String {
     parts.join("   ")
 }
 
-/// Two-tone key hint row with a chosen gap between pairs.
 fn styled_key_hints_sep(pairs: &[(String, &str)], sep: &str, theme: Theme) -> Line<'static> {
     let mut spans = Vec::with_capacity(pairs.len() * 3);
     for (idx, (key, action)) in pairs.iter().enumerate() {
@@ -155,8 +141,6 @@ fn styled_key_hints_sep(pairs: &[(String, &str)], sep: &str, theme: Theme) -> Li
     Line::from(spans)
 }
 
-/// Fit key hints to `width`: tighten gaps first, then drop secondary hints
-/// while preserving `enter` and `esc` (primary action and exit).
 pub(crate) fn fit_key_hints(pairs: &[(String, &str)], width: u16, theme: Theme) -> Line<'static> {
     if width == 0 || pairs.is_empty() {
         return Line::default();
@@ -232,16 +216,10 @@ fn footer_pairs(kind: plasma_tui_core::Overlay, theme: Theme) -> Vec<(String, &'
     pairs
 }
 
-/// The key hint under a list overlay, fitted to `width` so `enter` and `esc`
-/// survive narrow mobile viewports.
 pub fn footer_for_width(kind: plasma_tui_core::Overlay, width: u16, theme: Theme) -> Line<'static> {
     fit_key_hints(&footer_pairs(kind, theme), width, theme)
 }
 
-/// The request zone: the head form raised in `scope` (the active session and
-/// active session, then its descendants), capped at
-/// [`crate::layout::REQUEST_ROWS`] and scrolled by the stored offset. A request
-/// raised by a descendant names the session it came from.
 pub fn request_zone(
     requests: &Requests,
     scope: &[String],
@@ -257,8 +235,6 @@ pub fn request_zone(
     )
 }
 
-/// The request zone in at most `rows` rows, resolving descendant session ids
-/// to human-readable agent names from `state` when available.
 pub fn request_zone_for_state(
     state: &AppState,
     width: u16,
@@ -279,22 +255,12 @@ pub fn request_zone_for_state(
             });
         let name = task
             .and_then(|t| t.slug.as_deref().or(t.agent.as_deref()))
-            .or_else(|| {
-                state
-                    .sessions
-                    .get(sid)
-                    .and_then(|s| s.agent.as_deref())
-            })
+            .or_else(|| state.sessions.get(sid).and_then(|s| s.agent.as_deref()))
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let title = task
             .map(|t| t.title.as_str())
-            .or_else(|| {
-                state
-                    .sessions
-                    .get(sid)
-                    .and_then(|s| s.title.as_deref())
-            })
+            .or_else(|| state.sessions.get(sid).and_then(|s| s.title.as_deref()))
             .map(str::trim)
             .filter(|s| !s.is_empty());
         match (name, title) {
@@ -308,7 +274,6 @@ pub fn request_zone_for_state(
     })
 }
 
-/// The request zone in at most `rows` rows.
 pub fn request_zone_in(
     requests: &Requests,
     scope: &[String],
@@ -360,8 +325,6 @@ fn request_zone_with_origin(
         )
     };
     let form = requests.form_in(scope);
-    // The zone shows at most one form of this scope, and counts only the
-    // waiting requests this composer can reach.
     let shown = usize::from(form.is_some());
     let in_scope = |session_id: &String| scope.contains(session_id);
     let hidden = requests
@@ -399,8 +362,6 @@ fn request_zone_with_origin(
         return lines;
     }
     let mut shown = match form_rows {
-        // Keep the tabs, the question and the hints pinned, and window the
-        // choices around the highlighted one.
         Some((head, focus, tail)) if lines.len() > max_rows => {
             let hints = lines.split_off(lines.len() - tail);
             let rest = lines.split_off(head.min(lines.len()));
@@ -434,7 +395,6 @@ fn request_zone_with_origin(
     shown
 }
 
-/// Columns reserved for the selected-row margin so rows never shift sideways.
 pub fn marker(selected: bool, theme: Theme) -> String {
     if selected {
         format!("{} ", theme.arrow())
@@ -443,7 +403,6 @@ pub fn marker(selected: bool, theme: Theme) -> String {
     }
 }
 
-/// The label and hue for one row state.
 pub fn state_label(state: RowState) -> (&'static str, TextRole) {
     match state {
         RowState::Idle => ("idle", TextRole::Faint),
@@ -459,8 +418,6 @@ pub fn state_label(state: RowState) -> (&'static str, TextRole) {
     }
 }
 
-/// Fixed column tracks so state and detail stay aligned across every row
-/// regardless of title width.
 pub fn row_line(
     row: &Row,
     selected: bool,
@@ -500,7 +457,9 @@ pub fn row_line(
         spans.push(Span::raw(" ".repeat(pad_state + 2)));
         if let Some(detail) = &row.detail {
             spans.push(Span::styled(
-                crate::sanitise::one_line(detail).replace('\t', " "),
+                theme
+                    .chrome_text(&crate::sanitise::one_line(detail).replace('\t', " "))
+                    .into_owned(),
                 theme.style(TextRole::Faint),
             ));
         }
@@ -522,7 +481,10 @@ pub fn row_line(
         if let Some(detail) = &row.detail
             && used + 3 <= usize::from(width)
         {
-            let text = format!("  {}", crate::sanitise::one_line(detail).replace('\t', " "));
+            let text = format!(
+                "  {}",
+                theme.chrome_text(&crate::sanitise::one_line(detail).replace('\t', " "))
+            );
             used += crate::layout::measure(&text);
             spans.push(Span::styled(text, theme.style(TextRole::Faint)));
         }
@@ -565,7 +527,9 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
                 spans.push(Span::raw(" ".repeat(pad + 2)));
                 if let Some(detail) = &row.detail {
                     spans.push(Span::styled(
-                        crate::sanitise::one_line(detail).replace('\t', " "),
+                        theme
+                            .chrome_text(&crate::sanitise::one_line(detail).replace('\t', " "))
+                            .into_owned(),
                         theme.style(TextRole::Faint),
                     ));
                 }
@@ -573,7 +537,11 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
                 spans.push(Span::styled(title, title_style));
                 if let Some(detail) = &row.detail {
                     spans.push(Span::styled(
-                        format!("  {}", crate::sanitise::one_line(detail).replace('\t', " ")),
+                        format!(
+                            "  {}",
+                            theme
+                                .chrome_text(&crate::sanitise::one_line(detail).replace('\t', " "))
+                        ),
                         theme.style(TextRole::Faint),
                     ));
                 }
@@ -583,7 +551,6 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
         .collect()
 }
 
-/// The visible slice of a list and the selection index inside it.
 fn window(rows: &[Row], selected: usize, height: usize) -> (&[Row], usize) {
     let height = height.min(usize::from(OVERLAY_ROWS));
     if selected == usize::MAX {
@@ -608,20 +575,17 @@ fn status(message: &str, role: TextRole, width: u16, theme: Theme) -> Vec<Line<'
     )]
 }
 
-/// The page of a scrollable body at `scroll` within `rows`, clamped so the last
-/// page stays full, and whether rows lie beyond it on either side.
 pub(crate) fn scrolled_in(
     lines: Vec<Line<'static>>,
     scroll: usize,
     rows: usize,
-) -> (Vec<Line<'static>>, bool) {
+) -> Vec<Line<'static>> {
     let rows = rows.min(usize::from(OVERLAY_ROWS));
     if rows == 0 {
-        return (Vec::new(), !lines.is_empty());
+        return Vec::new();
     }
-    let overflow = lines.len() > rows;
     let start = scroll.min(lines.len().saturating_sub(rows));
-    (lines.into_iter().skip(start).take(rows).collect(), overflow)
+    lines.into_iter().skip(start).take(rows).collect()
 }
 
 trait SkipLines {

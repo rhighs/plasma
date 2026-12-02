@@ -1,4 +1,3 @@
-//! Shared fixture and message builders for the core tests.
 #![allow(
     dead_code,
     reason = "shared test fixture module; each integration test uses a subset of helpers"
@@ -25,7 +24,6 @@ pub fn fixture_events(name: &str) -> Result<Vec<Event>, Box<dyn Error>> {
         .collect()
 }
 
-/// A session is selected and the stream is live at `now`.
 pub fn ready() -> AppState {
     let mut state = AppState::default();
     update(

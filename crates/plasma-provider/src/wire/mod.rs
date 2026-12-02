@@ -35,7 +35,6 @@ impl State {
         }
     }
 
-    /// Returns true once the response is finished.
     pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
         match self {
             Self::Anthropic(s) => s.frame(f, out),
@@ -85,8 +84,6 @@ fn obj(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Map<String, Va
     pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
 }
 
-/// A tool schema OpenAI accepts: its validator rejects regex lookaround, so a
-/// `pattern` using one is dropped rather than failing every request.
 fn portable(schema: &Value) -> Value {
     match schema {
         Value::Object(m) => Value::Object(

@@ -1,7 +1,3 @@
-//! `state.toml`: client preferences, always written with
-//! mode 0600. `config.toml` stays read-only: anything the client must
-//! remember lives here instead.
-
 use plasma_tui_core::Settings;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -9,16 +5,12 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// Preferences the client owns.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
-    /// What `/settings` changed.
     #[serde(default)]
     pub settings: Settings,
 }
 
-/// The on-disk envelope. `version` lets a later unit add fields without
-/// guessing what an older file meant.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StateFile {
     #[serde(default = "version")]
@@ -40,14 +32,11 @@ impl Default for StateFile {
     }
 }
 
-/// `$XDG_STATE_HOME/plasma/state.toml`, else `%LOCALAPPDATA%` on Windows, else
-/// `<home>/.local/state/plasma/state.toml`.
 pub fn path() -> Option<PathBuf> {
     crate::config::data_root("XDG_STATE_HOME", ".local/state")
         .map(|root| root.join("plasma").join("state.toml"))
 }
 
-/// Read the preferences. A missing file yields defaults.
 pub fn load_preferences() -> Preferences {
     path().map_or_else(Preferences::default, |path| {
         load_preferences_from(&path).unwrap_or_default()
@@ -58,7 +47,6 @@ pub fn load_preferences_from(path: &Path) -> Result<Preferences, String> {
     Ok(read_document(path)?.preferences)
 }
 
-/// Write the settings, preserving every other preference.
 pub fn save_settings(settings: &Settings) -> Result<(), String> {
     let path = path().ok_or_else(|| "no state directory is known".to_string())?;
     save_settings_to(&path, settings)
@@ -85,8 +73,6 @@ fn write_document(path: &Path, document: &StateFile) -> Result<(), String> {
         .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
     std::fs::create_dir_all(parent)
         .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
-    // A fresh name plus `create_new` means the write can never follow a
-    // pre-existing symlink at the temporary path.
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
@@ -104,9 +90,6 @@ fn write_document(path: &Path, document: &StateFile) -> Result<(), String> {
         Ok(())
     };
     write().map_err(|error| format!("could not write {}: {error}", temporary.display()))?;
-    // `mode` above only applies when the file is created; enforce it again so
-    // a reused temporary can never keep wider permissions. Windows has no mode
-    // bits: the profile directory's ACL is the boundary.
     #[cfg(unix)]
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("could not restrict {}: {error}", temporary.display()))?;

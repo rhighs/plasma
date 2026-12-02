@@ -1,6 +1,3 @@
-//! Background shell distinct visuals, live output stream viewer, and
-//! multi-line shell command readability tests across all theme tiers.
-
 mod common;
 
 use common as fixture;
@@ -135,7 +132,6 @@ fn shell_view_streams_growing_log_shows_full_multiline_command_and_pins_scroll()
     );
     assert!(view.output().contains("boot line 1"));
 
-    // Append more output while running and confirm refresh picks it up.
     {
         let mut f = std::fs::OpenOptions::new().append(true).open(&log_path)?;
         for i in 3..=24 {
@@ -145,7 +141,6 @@ fn shell_view_streams_growing_log_shows_full_multiline_command_and_pins_scroll()
     assert!(view.refresh(task.log.as_deref()));
     assert!(view.output().contains("streamed output line 24"));
 
-    // Render across all 4 color tiers & both glyph tiers at narrow + desktop widths.
     for color in [
         ColorTier::TrueColor,
         ColorTier::Ansi256,
@@ -160,7 +155,6 @@ fn shell_view_streams_growing_log_shows_full_multiline_command_and_pins_scroll()
                 assert!(row_text(&header).contains("back"));
 
                 let mut scroll = TranscriptScroll::default();
-                // Tall view shows full untruncated multi-line command AND streamed tail.
                 let body = shell_view::body_lines(
                     Some(&task),
                     &task.id,
@@ -181,7 +175,6 @@ fn shell_view_streams_growing_log_shows_full_multiline_command_and_pins_scroll()
                 assert!(joined.contains("echo COMPLETE_MARKER"), "{joined}");
                 assert!(joined.contains("streamed output line 24"), "{joined}");
 
-                // Short view starts following the newest output, then scrolls up to top command.
                 let mut short_scroll = TranscriptScroll::default();
                 let tail_view = shell_view::body_lines(
                     Some(&task),
@@ -222,7 +215,6 @@ fn shell_view_streams_growing_log_shows_full_multiline_command_and_pins_scroll()
         }
     }
 
-    // Large log tail truncation skips partial leading line cleanly.
     let big_path = dir.path().join("big.log");
     let big_str = big_path.to_str().ok_or("utf8 path")?.to_owned();
     let payload: String = (0..200)
@@ -267,7 +259,6 @@ fn multiline_shell_commands_stay_readable_in_compact_default_and_expanded_modes(
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyphs);
 
-            // Compact mode summarizes the tool run to a single crisp line.
             let mut compact = Renderer::new(theme);
             compact.set_compact(true);
             let n = compact.measure(&items, 5_000.0, 100);
@@ -279,7 +270,6 @@ fn multiline_shell_commands_stay_readable_in_compact_default_and_expanded_modes(
                 "{compact_rows:?}"
             );
 
-            // Full (non-compact) mode shows EVERY line of the multi-line command AND the output.
             let mut full = Renderer::new(theme);
             full.set_compact(false);
             let exp_n = full.measure(&items, 5_000.0, 100);

@@ -1,5 +1,3 @@
-//! Overlay surfaces, the request zone and the switch page.
-
 mod common;
 
 use common as fixture;
@@ -815,7 +813,6 @@ fn single_line_overlays_and_permission_preserve_word_separation_on_newlines_and_
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
         let t = Theme::new(ColorTier::TrueColor, glyphs);
 
-        // Questions inbox: row.title and detail with \n / \t preserve space separation.
         let mut q_state = fixture::ready();
         let q: plasma_protocol::FormInfo = serde_json::from_value(serde_json::json!({
             "id": "q_nl",
@@ -854,7 +851,6 @@ fn single_line_overlays_and_permission_preserve_word_separation_on_newlines_and_
             assert!(!s.contains('\t') && !s.contains('\n'), "{s:?}");
         }
 
-        // Row-based overlays (Models -> row_line, Palette -> palette_lines).
         let mut m_state = fixture::ready();
         let mut m = fixture::model("model\nname\tv2");
         m.name = "first_word\nsecond_word\tthird".to_string();

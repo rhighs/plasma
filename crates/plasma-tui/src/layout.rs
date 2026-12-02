@@ -1,10 +1,3 @@
-//! Viewport layout, wrapping and the one-line status surfaces.
-//!
-//! The viewport is a fixed stack: transcript tail, request zone, live line,
-//! pending prompts, boxed prompt, agents and status. Wrapping is grapheme based
-//! so a CJK character or an emoji cluster never splits across lines, and a code
-//! line is clipped with an overflow marker instead of wrapped.
-
 use crate::sanitise::{is_clean, one_line, sanitise};
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::goal::{GoalFooter, GoalState};
@@ -14,22 +7,12 @@ use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-/// The fewest viewport rows the live tail gets before chrome starts dropping.
 pub const MIN_VIEWPORT: u16 = 6;
-/// The most rows the inline viewport takes, so scrollback keeps most of the screen.
 pub const MAX_VIEWPORT: u16 = 22;
-/// Below this width the status row uses compact labels and fewer fields.
 pub const NARROW_WIDTH: u16 = 60;
-/// Rows a pending request may occupy in the composer box before it scrolls.
 pub const REQUEST_ROWS: u16 = 10;
-/// Rows the agents panel may occupy: the
-/// agents and the hint row.
 pub const AGENT_ROWS: u16 = 10;
-/// Columns the composer box takes from each prompt row: a border and a
-/// padding cell on both sides.
 pub const COMPOSER_INSET: u16 = 4;
-/// Blank rows between the transcript and the zone above the composer, given
-/// up before the transcript's last row.
 pub const TAIL_GAP: u16 = 1;
 
 pub fn inline_height(total: u16) -> u16 {
@@ -37,7 +20,6 @@ pub fn inline_height(total: u16) -> u16 {
     preferred.min(total.saturating_sub(1).max(1))
 }
 
-/// The rows of one inline viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Viewport {
     pub tail: Rect,
@@ -45,16 +27,12 @@ pub struct Viewport {
     pub live: Rect,
     pub pending: Rect,
     pub agents: Rect,
-    /// The composer box's top border.
     pub rule: Rect,
     pub prompt: Rect,
-    /// The composer box's bottom border.
     pub bottom: Rect,
     pub status: Rect,
 }
 
-/// Keep the agents below the boxed prompt and above the status row.
-/// Reserve a transcript row and the live line before extra prompt and agent rows.
 pub fn viewport_layout(
     area: Rect,
     prompt_lines: u16,
@@ -103,8 +81,6 @@ pub fn viewport_with_pending(
     let pending_y = rule_y - pending_height;
     let live_y = pending_y - live_height;
     let request_y = live_y - live_gap - request_height;
-    // The live line's own gap already counts when nothing sits between it
-    // and the transcript.
     let tail_height = request_y - area.y;
     let gap = TAIL_GAP
         .saturating_sub(if request_height == 0 { live_gap } else { 0 })
@@ -122,7 +98,6 @@ pub fn viewport_with_pending(
     }
 }
 
-/// Expand tabs to four-column stops. Call after sanitising and before wrapping.
 pub fn expand_tabs(input: &str) -> String {
     if !input.contains('\t') {
         return input.to_owned();
@@ -130,8 +105,6 @@ pub fn expand_tabs(input: &str) -> String {
     expand_tabs_from(input, &mut 0)
 }
 
-/// [`expand_tabs`] for text that continues a line already `column` cells wide;
-/// `column` is left at the end of `input`.
 pub fn expand_tabs_from(input: &str, column: &mut usize) -> String {
     let mut out = String::with_capacity(input.len());
     for grapheme in input.graphemes(true) {
@@ -152,7 +125,6 @@ pub fn expand_tabs_from(input: &str, column: &mut usize) -> String {
     out
 }
 
-/// Display width of one grapheme cluster (control characters take 0 cells).
 pub fn grapheme_width(grapheme: &str) -> usize {
     if grapheme.len() == 1 {
         let b = grapheme.as_bytes()[0];
@@ -164,10 +136,7 @@ pub fn grapheme_width(grapheme: &str) -> usize {
     UnicodeWidthStr::width(grapheme)
 }
 
-/// Display width of sanitized text, excluding escape sequences.
 pub fn measure(input: &str) -> usize {
-    // Without an escape byte, ASCII sanitises to its printable bytes, each one
-    // cell wide; controls are stripped or take no cells.
     if input.is_ascii() && !input.contains('\u{1b}') {
         return input
             .bytes()
@@ -180,9 +149,15 @@ pub fn measure(input: &str) -> usize {
     sanitise(input).graphemes(true).map(grapheme_width).sum()
 }
 
-/// Wrap styled text at a grapheme boundary. A line never exceeds `width`
-/// unless one grapheme is wider than the whole line.
 pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
+    wrap_spans_cursor(spans, width, None).0
+}
+
+pub(crate) fn wrap_spans_cursor(
+    spans: &[Span<'static>],
+    width: u16,
+    cursor_span: Option<usize>,
+) -> (Vec<Line<'static>>, Option<usize>) {
     let limit = usize::from(width.max(1));
     let total_bytes: usize = spans.iter().map(|span| span.content.len()).sum();
     if total_bytes <= limit
@@ -191,9 +166,13 @@ pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
             .all(|span| span.content.bytes().all(|b| (0x20..0x7f).contains(&b)))
     {
         let mut merged: Vec<Span<'static>> = Vec::with_capacity(spans.len());
-        for span in spans {
+        let mut has_cursor = false;
+        for (idx, span) in spans.iter().enumerate() {
             if span.content.is_empty() {
                 continue;
+            }
+            if cursor_span == Some(idx) {
+                has_cursor = true;
             }
             if let Some(last) = merged.last_mut()
                 && last.style == span.style
@@ -214,16 +193,18 @@ pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
                 merged.pop();
             }
         }
-        return vec![Line::from(merged)];
+        return (vec![Line::from(merged)], has_cursor.then_some(0));
     }
     let mut clusters: Vec<Cluster<'_>> = Vec::with_capacity(total_bytes);
-    for span in spans {
+    for (idx, span) in spans.iter().enumerate() {
+        let is_cursor = cursor_span == Some(idx);
         for grapheme in span.content.graphemes(true) {
             clusters.push(Cluster {
                 text: grapheme,
                 style: span.style,
                 width: grapheme_width(grapheme),
                 whitespace: grapheme.chars().all(char::is_whitespace),
+                cursor: is_cursor,
             });
         }
     }
@@ -231,10 +212,11 @@ pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut current: Vec<Cluster<'_>> = Vec::new();
     let mut current_width = 0usize;
+    let mut cursor_row: Option<usize> = None;
 
     for cluster in clusters {
         if cluster.text == "\n" {
-            push_line(&mut lines, std::mem::take(&mut current));
+            push_line(&mut lines, std::mem::take(&mut current), &mut cursor_row);
             current_width = 0;
             continue;
         }
@@ -253,7 +235,7 @@ pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
                 break;
             }
             let Some(index) = current.iter().rposition(|item| item.whitespace) else {
-                push_line(&mut lines, std::mem::take(&mut current));
+                push_line(&mut lines, std::mem::take(&mut current), &mut cursor_row);
                 current_width = 0;
                 continue;
             };
@@ -262,7 +244,7 @@ pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
             if current.is_empty() {
                 current.clear();
             } else {
-                push_line(&mut lines, std::mem::take(&mut current));
+                push_line(&mut lines, std::mem::take(&mut current), &mut cursor_row);
             }
             trim_leading(&mut remainder);
             current = remainder;
@@ -270,12 +252,11 @@ pub fn wrap_spans(spans: &[Span<'static>], width: u16) -> Vec<Line<'static>> {
         }
     }
     if !current.is_empty() || lines.is_empty() {
-        push_line(&mut lines, current);
+        push_line(&mut lines, current, &mut cursor_row);
     }
-    lines
+    (lines, cursor_row)
 }
 
-/// Wrap one unstyled paragraph, preserving explicit newlines and blank lines.
 pub fn wrap_text(input: &str, width: u16, style: Style) -> Vec<Line<'static>> {
     let text = expand_tabs(&sanitise(input));
     let mut lines = Vec::new();
@@ -295,8 +276,6 @@ pub fn wrap_text(input: &str, width: u16, style: Style) -> Vec<Line<'static>> {
     lines
 }
 
-/// Clip one line to the width, ending it with the overflow marker. Used for
-/// code, which does not wrap.
 pub fn clip_line(line: Line<'static>, width: u16, theme: Theme) -> Line<'static> {
     let limit = usize::from(width.max(1));
     if measured(&line) <= limit {
@@ -334,7 +313,6 @@ pub fn clip_line(line: Line<'static>, width: u16, theme: Theme) -> Line<'static>
     Line::from(spans)
 }
 
-/// The display width of a styled line.
 pub fn measured(line: &Line<'_>) -> usize {
     line.spans
         .iter()
@@ -342,8 +320,6 @@ pub fn measured(line: &Line<'_>) -> usize {
         .sum()
 }
 
-/// Whether a styled line takes no cells: `measured(line) == 0`, stopping at
-/// the first visible grapheme.
 pub fn blank(line: &Line<'_>) -> bool {
     line.spans.iter().all(|span| {
         let text = span.content.as_ref();
@@ -364,13 +340,16 @@ struct Cluster<'a> {
     style: Style,
     width: usize,
     whitespace: bool,
+    cursor: bool,
 }
 
 fn trim_leading(clusters: &mut Vec<Cluster<'_>>) {
     let leading = clusters
         .iter()
         .take_while(|cluster| {
-            cluster.whitespace && !cluster.style.add_modifier.contains(Modifier::REVERSED)
+            cluster.whitespace
+                && !cluster.cursor
+                && !cluster.style.add_modifier.contains(Modifier::REVERSED)
         })
         .count();
     clusters.drain(..leading);
@@ -378,13 +357,22 @@ fn trim_leading(clusters: &mut Vec<Cluster<'_>>) {
 
 fn trim_trailing(clusters: &mut Vec<Cluster<'_>>) {
     while clusters.last().is_some_and(|cluster| {
-        cluster.whitespace && !cluster.style.add_modifier.contains(Modifier::REVERSED)
+        cluster.whitespace
+            && !cluster.cursor
+            && !cluster.style.add_modifier.contains(Modifier::REVERSED)
     }) {
         clusters.pop();
     }
 }
 
-fn push_line(lines: &mut Vec<Line<'static>>, clusters: Vec<Cluster<'_>>) {
+fn push_line(
+    lines: &mut Vec<Line<'static>>,
+    clusters: Vec<Cluster<'_>>,
+    cursor_row: &mut Option<usize>,
+) {
+    if clusters.iter().any(|cluster| cluster.cursor) {
+        *cursor_row = Some(lines.len());
+    }
     let mut spans: Vec<Span<'static>> = Vec::new();
     for cluster in clusters {
         if let Some(last) = spans.last_mut()
@@ -409,7 +397,6 @@ fn push_line(lines: &mut Vec<Line<'static>>, clusters: Vec<Cluster<'_>>) {
     lines.push(Line::from(spans));
 }
 
-/// One status segment and the order it drops in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentKind {
     Model,
@@ -430,8 +417,6 @@ pub enum SegmentKind {
 }
 
 impl SegmentKind {
-    /// Primary segments survive a narrow terminal; the model and a state
-    /// warning always stay.
     pub fn is_primary(self) -> bool {
         matches!(
             self,
@@ -445,7 +430,6 @@ impl SegmentKind {
         )
     }
 
-    /// Lower ranks drop first.
     fn drop_rank(self) -> u8 {
         match self {
             Self::SystemDisk => 0,
@@ -467,7 +451,6 @@ impl SegmentKind {
     }
 }
 
-/// The facts the status line renders.
 #[derive(Debug, Clone, Default)]
 pub struct StatusInput<'a> {
     pub model: Option<&'a str>,
@@ -481,27 +464,19 @@ pub struct StatusInput<'a> {
     pub questions: u32,
     pub subagents: usize,
     pub bg_shells: usize,
-    /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
-    /// The footer's `new output` marker: output arrived while the view was
-    /// scrolled away from the tail or the terminal was unfocused, and the
-    /// view has not caught up yet.
     pub attention: bool,
     pub focused: bool,
-    /// Every tool call is shown expanded.
     pub expanded: bool,
-    /// Host CPU%, RAM%, and workspace disk free space, when sampled.
     pub system_stats: Option<plasma_tui_core::SystemStats>,
 }
 
-/// One piece of a segment. A measured bar needs two roles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SegmentPart {
     pub text: String,
     pub role: TextRole,
 }
 
-/// One rendered status segment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
     pub kind: SegmentKind,
@@ -519,13 +494,11 @@ impl Segment {
         }
     }
 
-    /// The plain text of the whole segment.
     pub fn text(&self) -> String {
         self.parts.iter().map(|part| part.text.as_str()).collect()
     }
 }
 
-/// Build the full status line, before width fitting.
 pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
     status_segments_for_width(input, false, Theme::default())
 }
@@ -761,7 +734,6 @@ fn append_system_stats(
     }
 }
 
-/// Free disk space formatted cleanly for the status bar (`1.4T free`, `142G free`, `4.2G free`, `512M free`).
 pub fn free_text(bytes: u64) -> String {
     if bytes >= 10 * TIB {
         format!("{}T free", bytes >> 40)
@@ -780,7 +752,6 @@ pub fn free_text(bytes: u64) -> String {
     }
 }
 
-/// Fit the status segments to the width without wrapping.
 pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec<Segment> {
     let narrow = width < NARROW_WIDTH;
     let mut segments = status_segments_for_width(input, narrow, theme);
@@ -837,7 +808,6 @@ fn goal_segment(goal: &GoalFooter) -> Segment {
     Segment::plain(SegmentKind::Goal, label, role)
 }
 
-/// The badge occupies the right edge, including when the rest of the footer clips.
 pub fn goal_area(status: Rect, goal: Option<&GoalFooter>) -> Rect {
     let width = goal
         .map_or(0, |goal| {
@@ -847,8 +817,6 @@ pub fn goal_area(status: Rect, goal: Option<&GoalFooter>) -> Rect {
     Rect::new(status.right() - width, status.y, width, status.height)
 }
 
-/// `text` cut at a grapheme boundary to `room` cells, ending in `overflow`
-/// when it had to be cut.
 pub(crate) fn fit_end(text: &str, room: usize, overflow: &str) -> String {
     if measure(text) <= room {
         return text.to_string();
@@ -930,7 +898,6 @@ fn render_segments(segments: &[Segment], theme: Theme) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Compact a count: `999`, `1.2k`, `41.2k`, `1.1M`.
 pub fn compact(value: u64) -> String {
     if value < 1_000 {
         return value.to_string();
@@ -941,7 +908,6 @@ pub fn compact(value: u64) -> String {
     format!("{:.1}M", value as f64 / 1_000_000.0).replace(".0M", "M")
 }
 
-/// Shorten a directory for the status line, keeping the last components.
 pub fn shorten(directory: &str, room: usize) -> String {
     shorten_with(directory, room, "…")
 }
@@ -983,7 +949,6 @@ fn shorten_with(directory: &str, room: usize, overflow: &str) -> String {
     best
 }
 
-/// Format a duration from milliseconds.
 pub fn duration(milliseconds: f64) -> String {
     if !milliseconds.is_finite() || milliseconds < 0.0 {
         return "0s".to_string();
@@ -1006,7 +971,6 @@ pub fn duration(milliseconds: f64) -> String {
     format!("{}h{:02}m", minutes / 60, minutes % 60)
 }
 
-/// The prompt line: one marker cell, the draft at column two, and the cursor.
 pub fn prompt_lines(draft: &str, width: u16, theme: Theme) -> Vec<Line<'static>> {
     let marker = format!("{} ", theme.arrow());
     let available = width.saturating_sub(u16::try_from(measure(&marker)).unwrap_or(1));
@@ -1055,14 +1019,14 @@ pub fn prompt_lines(draft: &str, width: u16, theme: Theme) -> Vec<Line<'static>>
     lines
 }
 
-/// A notice for the right end of a composer border, at most `room` columns
-/// of text. A retry takes half the top border so the border's title survives.
 pub fn border_notice(
     notice: &plasma_tui_core::Notice,
     room: u16,
     theme: Theme,
 ) -> Option<Line<'static>> {
-    let text = crate::sanitise::one_line(&notice.text).replace('\t', " ");
+    let text = theme
+        .chrome_text(&crate::sanitise::one_line(&notice.text).replace('\t', " "))
+        .into_owned();
     if room == 0 || text.is_empty() {
         return None;
     }
@@ -1081,7 +1045,6 @@ pub fn border_notice(
     Some(line)
 }
 
-/// The composer box's top border. Exactly one per screen.
 pub fn rule_line(width: u16, theme: Theme) -> Line<'static> {
     if width == 0 {
         return Line::default();
@@ -1097,7 +1060,6 @@ pub fn rule_line(width: u16, theme: Theme) -> Line<'static> {
     ))
 }
 
-/// The composer box's top border with a dialog's title set into it.
 pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
     if width < 6 {
         return rule_line(width, theme);
@@ -1124,7 +1086,6 @@ pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
     ])
 }
 
-/// The composer box's bottom border.
 pub fn composer_bottom(width: u16, theme: Theme) -> Line<'static> {
     if width == 0 {
         return Line::default();
@@ -1140,8 +1101,6 @@ pub fn composer_bottom(width: u16, theme: Theme) -> Line<'static> {
     ))
 }
 
-/// One prompt row inside the composer box. The row was wrapped to
-/// `width - COMPOSER_INSET` columns; the side borders close it.
 pub fn composer_row(line: &Line<'static>, width: u16, theme: Theme) -> Line<'static> {
     if width == 0 {
         return Line::default();
@@ -1166,7 +1125,6 @@ pub fn composer_row(line: &Line<'static>, width: u16, theme: Theme) -> Line<'sta
     Line::from(spans)
 }
 
-/// The composer's top border while the fullscreen transcript is scrolled up.
 pub fn latest_rule(below: usize, width: u16, theme: Theme) -> Line<'static> {
     if width == 0 {
         return Line::default();
@@ -1184,7 +1142,6 @@ pub fn latest_rule(below: usize, width: u16, theme: Theme) -> Line<'static> {
     ])
 }
 
-/// The visible latest label, excluding the surrounding rule cells.
 pub fn latest_area(rule: Rect, below: usize, theme: Theme) -> Option<Rect> {
     if rule.height == 0 || below == 0 {
         return None;

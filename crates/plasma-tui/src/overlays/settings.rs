@@ -1,8 +1,3 @@
-//! `/settings`: each setting with all its values and the current one marked,
-//! then what this session and the server run with and the command keys, in
-//! two columns under section titles. A value `enter` can change is in the
-//! value hue; one set elsewhere is faint.
-
 use crate::layout::{clip_line, fit_end, measure};
 use crate::overlays::marker;
 use crate::sanitise::one_line;
@@ -13,7 +8,6 @@ use plasma_tui_core::{Row, RowKind};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The width of the label column on standard widths.
 const COLUMN: usize = 20;
 
 pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
@@ -120,7 +114,6 @@ fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
     clip_line(Line::from(spans), width, theme)
 }
 
-/// Rows `enter` only explains: the branch, the agent type, the config and the keys.
 fn read_only(id: &str) -> bool {
     matches!(id, "info:branch" | "info:agent" | "info:configured model") || id.starts_with("key:")
 }

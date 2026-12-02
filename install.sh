@@ -53,10 +53,10 @@ install_binary() {
   fi
   mv -f "$staged" "$dst/plasma"
   staged=""
-  dst_real=$(CDPATH= cd -- "$dst" && pwd -P)
-  bin_real=$(CDPATH= cd -- "$bin" && pwd -P)
+  dst_real=$(CDPATH='' cd -- "$dst" && pwd -P)
+  bin_real=$(CDPATH='' cd -- "$bin" && pwd -P)
   if [ "$dst_real" != "$bin_real" ]; then
-    ln -sf "$dst/plasma" "$bin/plasma"
+    ln -sf "$dst_real/plasma" "$bin/plasma"
     echo "Installed plasma in $dst and linked $bin/plasma"
   else
     echo "Installed plasma in $dst"
@@ -94,10 +94,34 @@ fetch() {
   url=$1
   out=$2
   token=${GITHUB_TOKEN:-${GH_TOKEN:-}}
-  case "$url" in
-    https://github.com/*|https://api.github.com/*|https://*.githubusercontent.com/*) ;;
-    *) token="" ;;
-  esac
+  if [ -n "$token" ]; then
+    case "$url" in
+      https://*)
+        rest=${url#https://}
+        authority=${rest%%/*}
+        authority=${authority%%\?*}
+        authority=${authority%%#*}
+        case "$authority" in
+          *@*) token="" ;;
+          *)
+            host=${authority%:443}
+            host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+            case "$host" in
+              github.com|api.github.com) ;;
+              *.githubusercontent.com)
+                sub=${host%.githubusercontent.com}
+                case "$sub" in
+                  ""|*[!a-z0-9.-]*|*..*|.*|*.) token="" ;;
+                esac
+                ;;
+              *) token="" ;;
+            esac
+            ;;
+        esac
+        ;;
+      *) token="" ;;
+    esac
+  fi
   if [ -n "$token" ]; then
     curl -fsSL -H "Authorization: Bearer $token" "$url" -o "$out"
   else
@@ -119,7 +143,8 @@ sha256_file() {
 install_from_source() {
   command -v cargo >/dev/null 2>&1 || { echo "cargo is required: https://rustup.rs" >&2; exit 1; }
   cargo build --release --locked -p plasma-cli --bin plasma
-  install_binary "target/release/plasma"
+  target_dir=${CARGO_TARGET_DIR:-target}
+  install_binary "$target_dir/release/plasma"
 }
 
 install_from_release() {
@@ -157,7 +182,7 @@ install_from_release() {
 
   fetch "${base}/${asset}" "$tmp/${asset}"
 
-  expected=$(awk -v f="$asset" '{ file=$2; sub(/^\*/, "", file); sub(/^\.\//, "", file); if (file == f) { print tolower($1); exit } }' "$tmp/checksums.txt")
+  expected=$(awk -v f="$asset" '{ sub(/\r$/, ""); file=$2; sub(/^\*/, "", file); sub(/^\.\//, "", file); if (file == f) { print tolower($1); exit } }' "$tmp/checksums.txt")
   if [ -z "$expected" ]; then
     echo "checksum for ${asset} not found in checksums.txt" >&2
     exit 1
@@ -176,7 +201,7 @@ install_from_release() {
 
 script_dir=""
 if [ -n "${0:-}" ] && [ -f "$0" ]; then
-  script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+  script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 fi
 
 if [ -z "${PLASMA_FROM_RELEASE:-}" ] && [ -n "$script_dir" ] && [ -f "$script_dir/Cargo.toml" ] && [ -d "$script_dir/crates/plasma-cli" ]; then

@@ -76,8 +76,6 @@ impl Kernel {
         (long || polls).then(|| ToolError::Failed(SLEEP_MSG.into()))
     }
 
-    /// Blocks until a background task of the session ends or `wait` seconds
-    /// pass. A finished task's note is returned and not sent again.
     pub(crate) async fn shell_wait(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolResult {
         let secs = input
             .get("wait")
@@ -135,7 +133,10 @@ impl Kernel {
                 Some(slug) if !slug.is_empty() => format!(" (@{slug})"),
                 _ => String::new(),
             };
-            out.push_str(&format!("\ntask {}{label} \"{}\" {}", t.id, t.title, t.status));
+            out.push_str(&format!(
+                "\ntask {}{label} \"{}\" {}",
+                t.id, t.title, t.status
+            ));
             if t.status == "waiting" {
                 out.push_str(" (waiting for operator input)");
             } else if t.status == "pending" {
@@ -163,9 +164,6 @@ impl Kernel {
         self.start_shell_bg(sid, input, ctx, Launch::Handoff).await
     }
 
-    /// Registers the task, then launches under the runs lock, so a delete or
-    /// interrupt either sweeps the task or stops the launch. An operator
-    /// command ends its turn, so it also takes the turn's token.
     async fn start_shell_bg(&self, sid: &str, input: Value, ctx: &Ctx, mode: Launch) -> ToolResult {
         let token = CancellationToken::new();
         let mut task = self.shell_task(sid, &input);
@@ -224,7 +222,6 @@ impl Kernel {
         mode: Launch,
         launch: impl FnOnce() -> Result<T, ToolError>,
     ) -> Result<T, ToolError> {
-        // Interrupt and delete take this same lock to remove the turn token.
         let mut runs = self.runs();
         let run = runs.get_mut(sid).ok_or(ToolError::Cancelled)?;
         if run.deleting || run.cancel.as_ref().is_none_or(|c| c.is_cancelled()) {
@@ -428,8 +425,6 @@ mod tests {
                 assert!(k.detach_shell(&sid, Launch::Handoff, || Ok(())).is_ok());
             })
         };
-        // Complete registration and handoff at the point where deletion used to
-        // have already swept live tasks, without relying on thread scheduling.
         BEFORE_DELETE_RUN.scope(register, k.delete(&sid)).await?;
         assert!(!turn.is_cancelled(), "handoff consumes the turn token");
         assert!(
@@ -473,8 +468,6 @@ mod tests {
         let detached = CancellationToken::new();
         let deletion = k.delete(&sid);
         tokio::pin!(deletion);
-        // Poll deletion through its task sweep, but hold the turn open so
-        // detach must reject the existing run with its turn token removed.
         tokio::select! {
             biased;
             result = &mut deletion => panic!("deletion finished before the turn: {result:?}"),
@@ -578,7 +571,6 @@ mod tests {
             },
         );
 
-        // A failed launch must not consume the turn's ability to interrupt.
         let failure = k.detach_shell::<()>(sid, Launch::Handoff, || {
             Err(ToolError::Failed("spawn failed".into()))
         });
@@ -612,7 +604,6 @@ mod tests {
             })
             .await?;
 
-        // Case 1: parent turn has no active cancel token (deleted/interrupted).
         let task = k.shell_task(&sid, &json!({"command": "sleep 10"}));
         let log = std::path::PathBuf::from(task.log.as_deref().unwrap_or_default());
         if let Some(p) = log.parent() {
@@ -636,7 +627,6 @@ mod tests {
         assert!(!log.exists(), "log file must be removed on handoff cancel");
         assert!(k.live_tasks().is_empty());
 
-        // Case 2: active parent, but store is shut down so save() errors -> rollback live_tasks + log.
         let turn = CancellationToken::new();
         k.runs().insert(
             sid.clone(),
@@ -650,7 +640,6 @@ mod tests {
         std::fs::write(&log2, "out2")?;
         let token2 = CancellationToken::new();
         k.shutdown().await;
-        // Re-insert active run so detach_shell succeeds and save() fails with Stopped.
         k.runs().insert(
             sid.clone(),
             Run {

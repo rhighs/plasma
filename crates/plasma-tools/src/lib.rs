@@ -1,6 +1,3 @@
-//! The v1 tool surface: files, search, shell and questions, behind one
-//! execution path. No kernel, store or PTY; MCP tools live in `plasma-mcp`.
-
 mod flavor;
 mod form;
 mod fs;
@@ -31,8 +28,6 @@ pub use scope::{home, walk_allows};
 pub use web::Web;
 pub use websearch::{Provider, Search};
 
-/// What a tool needs from its caller. `ask` turns a question into an inline
-/// request; the caller resolves it.
 #[derive(Clone)]
 pub struct Ctx {
     pub root: PathBuf,
@@ -40,10 +35,7 @@ pub struct Ctx {
     pub cancel: CancellationToken,
     pub ask: Ask,
     pub out: Option<mpsc::Sender<Chunk>>,
-    /// Resolved paths the session has read or written. When set, edit and
-    /// write refuse an existing file outside it.
     pub read: Option<HashSet<PathBuf>>,
-    /// When true, `write` and `edit` refuse paths that resolve outside `root`.
     pub confine_writes: bool,
     pub web: Arc<Web>,
 }
@@ -75,25 +67,21 @@ pub struct Chunk {
     pub data: String,
 }
 
-/// A finished call. `text` is what the model sees.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Output {
     pub text: String,
     pub change: Option<Change>,
     pub exit: Option<i32>,
     pub metadata: Value,
-    /// The resolved file a read, write or edit acted on and its `mtime` then.
     pub file: Option<(PathBuf, u64)>,
 }
 
-/// A failed call. `Display` is the message the model receives.
 #[derive(Debug)]
 pub enum Error {
     Unknown(String),
     Args(String),
     Denied(String),
     Cancelled,
-    /// Carries the command's kept output tail.
     Timeout(Duration, String),
     Failed(String),
 }
@@ -216,7 +204,6 @@ pub fn all() -> Vec<ToolSpec> {
     ]
 }
 
-/// `all`, plus `web_search` when a search backend is configured.
 pub fn all_with(web: &Web) -> Vec<ToolSpec> {
     let mut tools = all();
     if web.search.is_some() {
@@ -246,8 +233,6 @@ pub fn shell_is_background(args: &Value) -> bool {
     args.get("run_in_background").and_then(Value::as_bool) == Some(true)
 }
 
-/// Opens the background log without spawning the command. The caller decides
-/// when to launch, after recording the task and checking for interruption.
 pub async fn shell_prepare_bg(
     args: Value,
     ctx: &Ctx,
@@ -262,9 +247,6 @@ pub async fn shell_prepare_bg(
     })
 }
 
-/// Starts a foreground shell with a log, so its completion can be moved to a task.
-/// Cancelling `detach` promotes the running shell to background, clearing any
-/// implicit foreground timeout and dropping the foreground output stream.
 pub async fn shell_start_logged(
     args: Value,
     ctx: &Ctx,
@@ -275,8 +257,6 @@ pub async fn shell_start_logged(
     shell::start_logged(parse(args)?, ctx, log, cancel, true, Some(detach)).await
 }
 
-/// The seconds `command` only sleeps, alone or ahead of `&&` or `;` and
-/// another command.
 pub fn sleep_secs(command: &str) -> Option<f64> {
     shell::sleep_secs(command)
 }
@@ -288,7 +268,6 @@ pub(crate) async fn ask(ctx: &Ctx, req: Request) -> Result<Reply, Error> {
     Ok((ctx.ask)(req).await)
 }
 
-/// Modification time in nanoseconds since the epoch.
 pub fn mtime(p: &Path) -> Option<u64> {
     let t = std::fs::metadata(p).ok()?.modified().ok()?;
     u64::try_from(t.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()

@@ -1,11 +1,3 @@
-//! The agents panel below the prompt, and the working line: the
-//! agents of the active session that still run, as a tree with nested agents
-//! under the agent that spawned them. A finished agent leaves the panel.
-//!
-//! Progress comes from what the parent stream already carries: the task
-//! record for name, description and timing, and the child session's own
-//! transcript for the newest activity.
-
 use crate::layout::{AGENT_ROWS, clip_line, compact, duration, grapheme_width, measure};
 use crate::sanitise::{one_line, sanitise};
 use crate::theme::{TextRole, Theme};
@@ -20,62 +12,43 @@ use std::ops::Range;
 
 const MARGIN: u16 = 2;
 
-/// Milliseconds without progress before a running agent is shown as stalled.
 pub const STALL_THRESHOLD_MS: f64 = 120_000.0;
 
-/// Whether a row in the anchored session panel represents a subagent session
-/// or a background shell command anchored to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
     Agent,
     Shell,
 }
 
-/// One agent or background command of the tree, placed under the session that spawned it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {
     pub kind: RowKind,
     pub name: String,
     pub resumed: bool,
     pub title: String,
-    /// Model slug the agent runs on (e.g. `"anthropic/claude-sonnet-4-5#high"`);
-    /// `None` for background shell commands or when unreported.
     pub model: Option<String>,
     pub status: TaskStatus,
     pub started: Option<f64>,
     pub completed: Option<f64>,
-    /// The newest step's prompt, cached input included; `None` when unreported.
     pub input: Option<u64>,
-    /// Output across every step so far.
     pub output: Option<u64>,
-    /// A running agent's newest visible activity, such as the tool it calls.
     pub activity: Option<String>,
-    /// Retry details when the session is backing off for a provider retry.
     pub retry: Option<RetryStatus>,
-    /// Newest meaningful progress timestamp (epoch ms) observed for this session.
     pub last_progress: Option<f64>,
-    /// The child session the agent runs in; `None` for background shell commands.
     pub session_id: Option<String>,
     pub task_id: Option<String>,
-    /// Log file path for background shell commands.
     pub log: Option<String>,
-    /// The tree drawn before a nested agent, such as `│  └─ `.
     pub branch: String,
     pub current: bool,
 }
 
 impl AgentRow {
-    /// The task a stop acts on: a subagent or background shell command that has
-    /// not ended. An attached session is not one; cancelling its task only
-    /// stops following it.
     pub fn stoppable(&self) -> Option<&str> {
         let id = self.task_id.as_deref()?;
         (!self.resumed && !finished(self.status)).then_some(id)
     }
 }
 
-/// The agents and background shell commands of the active session that still
-/// run, as a tree in start order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentPanel {
     pub agents: Vec<AgentRow>,
@@ -134,8 +107,6 @@ pub(crate) fn with_short_id(name: &str, id: &str) -> String {
     format!("{name} ({})", short_id(id))
 }
 
-/// Strip a leading `<provider>/` prefix from a model slug, trimming whitespace.
-/// Returns `""` when the input (or model portion) is empty.
 pub fn short_model(raw: &str) -> &str {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -178,7 +149,6 @@ fn live(status: TaskStatus) -> bool {
     matches!(status, TaskStatus::Running | TaskStatus::Waiting)
 }
 
-/// Waiting for a place or for the session's current work, not yet running.
 fn queued(status: TaskStatus) -> bool {
     matches!(
         status,
@@ -190,7 +160,6 @@ fn visible(task: &TaskInfo) -> bool {
     live(task.status) || queued(task.status)
 }
 
-/// Collect the main session and its tree, even when viewing a child.
 pub fn panel(state: &AppState) -> AgentPanel {
     let Some(active) = state.active_session() else {
         return AgentPanel::default();
@@ -318,10 +287,6 @@ pub fn panel(state: &AppState) -> AgentPanel {
     AgentPanel { agents }
 }
 
-/// Push the children of `parent`, each followed by its own. `indent` is the
-/// tree drawn before a nested level; `None` at the top. A child session
-/// already in the tree is not expanded again, so cyclic task links from the
-/// server cannot recurse forever.
 fn collect(
     state: &AppState,
     parent: &str,
@@ -452,8 +417,6 @@ fn task_usage(state: &AppState, task: &TaskInfo) -> (Option<u64>, Option<u64>) {
     let snapshot = task.usage.as_ref();
     let reported = snapshot.filter(|usage| plasma_tui_core::tasks::task_usage_reported(usage));
     if let Some((step, output)) = state.tasks.step_usage(session_id) {
-        // Without a checkpoint the totals may overlap. Keep the larger
-        // observed subtotal instead of adding them.
         let output = output
             .into_iter()
             .chain(
@@ -485,8 +448,6 @@ fn transcript_step_usage<'a>(state: &'a AppState, session_id: &str) -> Option<&'
         .and_then(Option::as_ref)
 }
 
-/// The rows of the tree on screen: the newest active rows when nothing is
-/// focused, scrolled minimally to keep a focused row in view.
 pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -> Range<usize> {
     let count = panel.agents.len();
     let room = usize::from(AGENT_ROWS) - 2;
@@ -516,8 +477,6 @@ pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -
     }
 }
 
-/// The panel rows: shown while an agent runs or a row is focused, at most
-/// [`AGENT_ROWS`] tall: the agents, then the key hints and a blank row.
 pub fn panel_lines(
     panel: &AgentPanel,
     focus: Option<usize>,
@@ -851,10 +810,6 @@ pub fn spinner(now: f64, theme: Theme) -> &'static str {
     theme.spinner(now)
 }
 
-/// The line above the composer while the active session works: a spinner, a
-/// shimmering strip of model-written words on what it is doing, how long the
-/// turn has run and how to stop it. Before the first words arrive, or with
-/// `activity = false`, the strip is empty: the line never names a phase.
 pub fn working(
     state: &AppState,
     now: f64,
@@ -933,7 +888,6 @@ pub fn working(
     Some(clip_line(Line::from(spans), width, theme))
 }
 
-/// Dim text with a bright sweeping highlight (bold in mono).
 pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> {
     use unicode_segmentation::UnicodeSegmentation;
 
@@ -975,9 +929,6 @@ pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> 
     spans
 }
 
-/// The child's newest activity: the model's words on it, else the tool it
-/// is calling. `None` while it only thinks or writes, and before the child's
-/// first step reaches the stream.
 fn activity(state: &AppState, session_id: &str) -> Option<String> {
     if let Some(words) = state.activity.get(session_id) {
         return Some(words.clone());

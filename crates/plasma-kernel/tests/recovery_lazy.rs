@@ -1,6 +1,3 @@
-//! Regression tests verifying `Kernel::open` recovery does not load completed
-//! idle session logs while still recovering unfinished work identically.
-
 use plasma_kernel::{Config, Kernel, NewSession, kind};
 use plasma_provider::{Auth, Discovery, Model, Provider, Reasoning, Wire};
 use plasma_store::{NewEvent, Store, input};
@@ -98,7 +95,6 @@ fn seed_completed_idle_sessions(
                 "turnID": format!("t-{i}"),
             }),
         ));
-        // Also exercise cancelled + cleared prompts so idle sessions with queue history stay lazy.
         events.push(ev(
             &format!("q-cancel-{i}"),
             &sid,
@@ -123,7 +119,6 @@ fn seed_completed_idle_sessions(
             kind::QUEUE_CLEARED,
             json!({}),
         ));
-        // Completed foreground + notified background tasks.
         if i % 2 == 0 {
             events.push(ev(
                 &format!("task-done-{i}"),
@@ -237,13 +232,9 @@ fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() 
     let mut store = Store::open(&db)?;
     seed_completed_idle_sessions(&mut store, &workdir, 60)?;
 
-    // 1. Interrupted running session with pending tool call, open step, and delivered input.
     let running_sid = "cand-running";
-    // 2. Idle session with a pending queued prompt (never delivered).
     let queued_sid = "cand-queued";
-    // 3. Idle session with an open shell task (cancelled by task::recover).
     let open_task_sid = "cand-open-task";
-    // 4. Idle session with an unnotified cancelled background task (notified by notify::recover).
     let unnotified_sid = "cand-unnotified";
 
     let session_create = |sid: &str| {
@@ -264,7 +255,6 @@ fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() 
     };
 
     store.append(vec![
-        // Running session
         session_create(running_sid),
         ev(
             "run-q",
@@ -314,7 +304,6 @@ fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() 
             kind::SESSION_UPDATED,
             json!({ "status": "running", "claim": { "turn_id": "t-run" } }),
         ),
-        // Queued prompt session (wait-gate via unreachable fake provider, or check recovery event/queue)
         session_create(queued_sid),
         ev(
             "q-pend",
@@ -322,7 +311,6 @@ fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() 
             kind::PROMPT_QUEUED,
             json!({ "request_id": "pend-req", "text": "queued prompt", "steer": false }),
         ),
-        // Open shell task session (not background so notify::recover does not run on it)
         session_create(open_task_sid),
         ev(
             "t-open",
@@ -349,7 +337,6 @@ fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() 
                 }
             }),
         ),
-        // Unnotified cancelled background task session
         session_create(unnotified_sid),
         ev(
             "t-unnotified",
@@ -379,13 +366,11 @@ fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() 
     ])?;
     drop(store);
 
-    // Read from the store without driving queued retry jobs on the current-thread runtime.
     let recovered = open()?;
     let reader = runtime.handle().block_on(recovered.reader())?;
     assert_eq!(reader.sessions()?.val.len(), 64);
     assert_eq!(reader.loaded_sessions_count(), 4);
 
-    // Verify running session was interrupted cleanly.
     assert_eq!(
         reader
             .session(running_sid)?
@@ -406,12 +391,10 @@ fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() 
             .any(|e| e.kind == kind::STEP_FAILED && e.data["by"] == "restart")
     );
 
-    // Verify open shell task was cancelled.
     let tasks = runtime.handle().block_on(recovered.tasks(open_task_sid))?;
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].status, "cancelled");
 
-    // Verify unnotified cancelled background task recorded its notification message.
     let note_events = reader.aggregate(unnotified_sid)?;
     assert!(
         note_events
@@ -419,17 +402,13 @@ fn kernel_open_recovers_only_candidate_sessions_and_skips_completed_idle_ones() 
             .any(|e| e.kind == kind::MESSAGE_CREATED && e.data["synthetic"] == true)
     );
 
-    // Verify queued_sid was recovered into the run queue.
     assert!(recovered.running(queued_sid) || reader.recovery()?[queued_sid].has_pending_queue);
 
-    // Reopening again after recovery has settled should not load completed idle sessions.
     runtime.block_on(recovered.shutdown());
     drop(recovered);
 
     let third = open()?;
     let reader3 = runtime.handle().block_on(third.reader())?;
-    // open_task_sid and unnotified_sid are now settled & idle; only running_sid (last_turn_restarted)
-    // and queued_sid (has_pending_queue) remain candidates.
     assert_eq!(reader3.loaded_sessions_count(), 2);
     runtime.block_on(third.shutdown());
     Ok(())

@@ -1,5 +1,3 @@
-"""Tier 3 Cross-Feature Combination tests (10 cases: T3-01 .. T3-10)."""
-
 from __future__ import annotations
 
 import re
@@ -34,7 +32,6 @@ _ASCII_STRIP_WORDS_RX = re.compile(
     r"^\s*[|/\\-]\s+(?!\d+(?:\.\d+)?s\s+esc\b)(.+?)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc to interrupt\s*$"
 )
 
-
 def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, object, str]]:
     out: list[tuple[int, object, str]] = []
     col = 0
@@ -47,9 +44,7 @@ def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, o
         col += w
     return out
 
-
 def _t3_01(ctx: TestContext) -> None:
-    """Inline top-painted orb clears completely on first prompt submit."""
     s = ctx.new_session("t3_01")
     s.start(size="100x30", inline=True, env={"COLORTERM": "truecolor"})
     f1 = s.grab_fast(ansi=True)
@@ -100,9 +95,7 @@ def _t3_01(ctx: TestContext) -> None:
     if any(c in HALF_BLOCKS or c == "∘" for c in rows[status_idx]):
         raise TestFailure(f"Orb debris on status row {status_idx}: {rows[status_idx]!r}.\n{snap.dump()}")
 
-
 def _t3_02(ctx: TestContext) -> None:
-    """Fullscreen /home hides orb, aligns panels left, pauses orb ticks; Esc resumes."""
     s = ctx.new_session("t3_02")
     s.start(size="100x30", env={"COLORTERM": "truecolor"})
     pre = s.sample_frames(count=2, interval_s=0.20, ansi=True)
@@ -155,9 +148,7 @@ def _t3_02(ctx: TestContext) -> None:
     if not any(c in ORB_BLOCKS for c in resumed[0].plain_text()) or len({welcome_orb_region(f) for f in resumed}) < 2:
         raise TestFailure(f"Expected orb restored and animating after Esc from /home.\n{resumed[0].dump()}")
 
-
 def _t3_03(ctx: TestContext) -> None:
-    """Overlays Ctrl+P and Ctrl+S stop orb ticks while open; Esc restores live orb."""
     s = ctx.new_session("t3_03")
     s.start(size="100x30", env={"COLORTERM": "truecolor"})
     for key, title_rx in (("ctrl+p", r"╭─\s*commands\b"), ("ctrl+s", r"╭─\s*sessions\b")):
@@ -181,9 +172,7 @@ def _t3_03(ctx: TestContext) -> None:
         if not any(c in ORB_BLOCKS for c in r1.plain_text()) or welcome_orb_region(r1) == welcome_orb_region(r2):
             raise TestFailure(f"Orb did not resume animating after closing {key} overlay.\n{r1.dump()}")
 
-
 def _t3_04(ctx: TestContext) -> None:
-    """Orb resize ladder 120x36 -> 48x20 -> 28x16 -> 8x12 -> 120x36 in fullscreen & inline."""
     for inline in (False, True):
         s = ctx.new_session("t3_04_" + ("inl" if inline else "fs"))
         s.start(size="120x36", inline=inline, env={"COLORTERM": "truecolor"})
@@ -227,9 +216,7 @@ def _t3_04(ctx: TestContext) -> None:
             raise TestFailure(f"Inline orb resize ladder leaked into scrollback (hist={s.pane_info()['hist']})")
         s.stop()
 
-
 def _t3_05(ctx: TestContext) -> None:
-    """Multi-feature combo: orb -> wrapped prompt + held reads + todo + shimmer -> heading/table -> click/Ctrl+O -> resize -> PageUp/End."""
     s = ctx.new_session("t3_05")
     s.start(
         size="120x36",
@@ -253,7 +240,6 @@ def _t3_05(ctx: TestContext) -> None:
     s.provider("release", "t3_gate", sticky=True)
     s.wait_for("t3-combo-done")
 
-    # Verify live spinners animate on BOTH "Combo step" todo row and working strip
     todo_spinners: list[str] = []
     strip_spinners: list[str] = []
     for f in live:
@@ -280,7 +266,6 @@ def _t3_05(ctx: TestContext) -> None:
     if "│ A │ B │" not in settled_txt or "│ x │ y │" not in settled_txt:
         raise TestFailure(f"Expected markdown table rows in settled output.\n{settled.dump()}")
 
-    # Click grouped summary to expand and back to collapse
     sum_col = max(2, substring_col(line_sum, "called") or 3)
     s.mouse("click", sum_col, r_sum)
     clicked_exp = s.screen(full=True)
@@ -291,7 +276,6 @@ def _t3_05(ctx: TestContext) -> None:
     if "f0.txt" in clicked_col.plain_text():
         raise TestFailure(f"Second click on grouped summary did not collapse f0.txt.\n{clicked_col.dump()}")
 
-    # Toggle Ctrl+O expand and back
     s.keys("ctrl+o")
     exp = s.screen(full=True)
     if "f0.txt" not in exp.plain_text():
@@ -301,7 +285,6 @@ def _t3_05(ctx: TestContext) -> None:
     if "f0.txt" in col_snap.plain_text():
         raise TestFailure(f"Second Ctrl+O did not collapse f0.txt.\n{col_snap.dump()}")
 
-    # Resize 40x16 -> scroll up if needed so wrapped prompt rail is asserted unconditionally -> 160x48
     s.resize("40x16", settle=False)
     time.sleep(0.2)
     s40 = s.grab_fast()
@@ -331,7 +314,6 @@ def _t3_05(ctx: TestContext) -> None:
     s.resize("160x48", settle=False)
     time.sleep(0.2)
 
-    # Short <=6-word turn to verify TrueColor shimmer on activity strip (respecting 4s activity GAP)
     gap_wait = 4.3 - (time.monotonic() - t_combo_start)
     if gap_wait > 0:
         time.sleep(gap_wait)
@@ -374,7 +356,6 @@ def _t3_05(ctx: TestContext) -> None:
     if len(set(hue_sigs)) < 2:
         raise TestFailure(f"Expected shifting TrueColor shimmer positions across frames: {hue_sigs!r}")
 
-    # Scroll up / End
     s.submit("::long 30", settle=False)
     s.wait_for("END-OF-LONG 30")
     s.keys("PageUp", settle=False)
@@ -382,9 +363,7 @@ def _t3_05(ctx: TestContext) -> None:
     s.keys("End", settle=False)
     s.wait_for(r"↓\s+\d+\s+(?:more|rows below)", gone=True)
 
-
 def _t3_06(ctx: TestContext) -> None:
-    """Inline welcome resizes (80x24 -> 44x16 -> 80x24) produce history_size == 0."""
     s = ctx.new_session("t3_06")
     s.start(size="80x24", inline=True, env={"COLORTERM": "truecolor"})
     time.sleep(0.25)
@@ -401,9 +380,7 @@ def _t3_06(ctx: TestContext) -> None:
     if not (4 <= len(orb_rows) <= 7) or "plasma" not in snap.plain_text():
         raise TestFailure(f"Expected 14x7 orb and 'plasma' after final 80x24 resize.\n{snap.dump()}")
 
-
 def _t3_07(ctx: TestContext) -> None:
-    """Light + 256-color + ASCII glyphs + compact reads + live shimmer."""
     s = ctx.new_session("t3_07")
     s.start(
         size="100x32",
@@ -444,7 +421,6 @@ def _t3_07(ctx: TestContext) -> None:
     if not re.search(r"^\s*\+\s+read\s+3\s+files\s+>", settled.plain_text(), re.M) or "f0.txt" in settled.plain_text():
         raise TestFailure(f"Expected collapsed ASCII '+ read 3 files  >' summary without f0.txt.\n{settled.dump()}")
 
-    # Respect 4s activity GAP before submitting ::hold shim256 (avoids [SC:...] SC_RE collision)
     gap_wait = 4.3 - (time.monotonic() - t_act0)
     if gap_wait > 0:
         time.sleep(gap_wait)
@@ -495,9 +471,7 @@ def _t3_07(ctx: TestContext) -> None:
     if len(set(hue_sigs)) < 2:
         raise TestFailure(f"Expected shifting 256-color shimmer positions across frames: {hue_sigs!r}")
 
-
 def _t3_08(ctx: TestContext) -> None:
-    """Inline /settings toggle tools compact -> full + resize 70x26 + Ctrl+L reprints expanded output."""
     s = ctx.new_session("t3_08")
     s.start(size="100x30", inline=True, yolo=True, scenario=SCENARIO_PATH)
     s.submit("[SC:shell_clean_ab]", settle=False)
@@ -509,7 +483,6 @@ def _t3_08(ctx: TestContext) -> None:
 
     s.submit("/settings", settle=False)
     s.wait_for(r"╭─\s*settings\b", timeout=5.0)
-    # Navigate down until the cursor sits specifically on `tool calls`, then press Right
     for _ in range(25):
         snap_set = s.grab_fast()
         if snap_set.find_rows(r"^\s*(?:│\s*)?›\s+tool calls\b"):
@@ -540,9 +513,7 @@ def _t3_08(ctx: TestContext) -> None:
     if "OUT_A" not in post_txt or "OUT_B" not in post_txt or "⎿" not in post_txt:
         raise TestFailure(f"Expected Ctrl+L reprint to reveal OUT_A/OUT_B under '⎿'.\n{post.dump()}")
 
-
 def _t3_09(ctx: TestContext) -> None:
-    """Subagent ::spawn 2 animates live agents panel & transcript, collapses on finish, expands on click."""
     s = ctx.new_session("t3_09")
     s.start(size="120x36", yolo=True, env={"COLORTERM": "truecolor"})
     s.submit('::spawn 2 --child "::hold c{i}"', settle=False)
@@ -618,9 +589,7 @@ def _t3_09(ctx: TestContext) -> None:
     if r_sub + 1 >= len(after_rows) or "⎿" not in after_rows[r_sub + 1]:
         raise TestFailure(f"Expected expanded subagent output '⎿' at row {r_sub + 1}.\n{after_click.dump()}")
 
-
 def _t3_10(ctx: TestContext) -> None:
-    """NO_COLOR=1 + Blocks glyphs: zero color SGR, ░▒▓ orb, ✦ hang, ▸/▾, braille & bold shimmer."""
     s = ctx.new_session("t3_10")
     s.start(
         size="100x32",
@@ -634,8 +603,6 @@ def _t3_10(ctx: TestContext) -> None:
     if not any(c in "░▒▓" for c in welcome_orb_region(w)):
         raise TestFailure(f"Expected shaded mono blocks (░▒▓) orb.\n{w.dump()}")
 
-    # Run ::hold mono-test first so session.activity fires immediately without 4s GAP.
-    # Bold band (from_head <= 1) has a 6*55ms = 330ms off-string gap; interval_s=0.18 guarantees >= 3/5 bold frames.
     s.submit("::hold mono-test", settle=False)
     s.wait_for("holding partial answer")
     s.wait_for(_STRIP_WORDS_RX.pattern)
@@ -707,7 +674,6 @@ def _t3_10(ctx: TestContext) -> None:
     exp_txt = exp.plain_text()
     if "▾" not in exp_txt or "f0.txt" not in exp_txt:
         raise TestFailure(f"Expected Ctrl+O to reveal '▾' and 'f0.txt' under NO_COLOR=1.\n{exp.dump()}")
-
 
 TESTS: list[TestCase] = [
     TestCase("T3-01", 3, "E5+E6", "Inline top orb cleanup on first prompt", _t3_01),

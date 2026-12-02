@@ -1,5 +1,3 @@
-//! Overlays, settings, and MCP/integration management.
-
 use super::session::{fetch_active, open_question, select_session, switch_model};
 use crate::app::{AppState, CatalogPart, Notice};
 use crate::config::ScreenMode;
@@ -228,7 +226,6 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }]
         }
         Msg::IntegrationConnected { integration } => {
-            // However it connected, a code attempt left open for it is spent.
             if state
                 .oauth
                 .as_ref()
@@ -332,15 +329,12 @@ fn mcp_saved(state: &mut AppState, name: &str, edit: bool) -> Vec<Effect> {
     vec![Effect::FetchMcp]
 }
 
-/// Store a theme choice; the runtime applies it with the save.
 pub(crate) fn set_theme(state: &mut AppState, name: &str) -> Vec<Effect> {
     state.settings.theme = Some(name.to_string());
     tell(state, &format!("theme {name}"));
     vec![Effect::PersistSettings(state.settings.clone())]
 }
 
-/// A `/settings` row below the client settings: it opens what changes it,
-/// toggles it in place, or says where it is set.
 fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
     let draft = |state: &mut AppState, text: &str| {
         state.overlays.close(Overlay::Settings);
@@ -407,8 +401,6 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
     }
 }
 
-/// Moves on past a section title of `/settings` or `/help`, which only names
-/// the rows under it.
 fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {
     for _ in 0..rows {
         let title = state
@@ -550,6 +542,13 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
         Overlay::Questions => effects.push(Effect::FetchQuestions),
         Overlay::Goal | Overlay::Form | Overlay::Import => {}
     }
+    if matches!(overlay, Overlay::Help | Overlay::Settings) {
+        let rows = state
+            .overlays
+            .top_surface()
+            .map_or(0, |s| surface_rows(state, s).len());
+        skip_titles(state, 1, rows);
+    }
     effects
 }
 
@@ -627,6 +626,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
         Overlay::Palette => {
             let name = crate::composer::sanitize_token(&row.id);
             if !name.is_empty() {
+                state.composer.editor_mut().set_mode(crate::Mode::Prompt);
                 state.composer.set_draft(format!("/{name} "));
             }
             state.overlays.pop();
@@ -636,6 +636,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             if row.kind == RowKind::Command {
                 let name = crate::composer::sanitize_token(&row.id);
                 if !name.is_empty() {
+                    state.composer.editor_mut().set_mode(crate::Mode::Prompt);
                     state.composer.set_draft(format!("/{name} "));
                 }
                 state.overlays.pop();
@@ -646,6 +647,7 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             state.overlays.pop();
             let name = crate::composer::sanitize_token(&row.id);
             if !name.is_empty() {
+                state.composer.editor_mut().set_mode(crate::Mode::Prompt);
                 state.composer.set_draft(format!("/{name} "));
             }
             Vec::new()

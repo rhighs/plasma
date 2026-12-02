@@ -1,5 +1,3 @@
-//! Colour tiers, glyph tiers and the measured bars.
-
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme, nearest_256};
 use ratatui::style::{Color, Modifier};
 use std::collections::BTreeMap;
@@ -376,8 +374,6 @@ fn inline_code_omits_background_when_non_opaque_and_reads_cleanly_in_all_tiers()
         ("mono", ColorTier::Mono),
     ] {
         for polarity in ["dark", "light"] {
-            // Transparent/SSH terminals (!opaque) must never paint a dark background box
-            // behind InlineCode or pair Color::Reset fg with a forced bg.
             let transparent =
                 detect(&[("PLASMA_COLOR", tier_str), ("PLASMA_BACKGROUND", polarity)]);
             let style = transparent.style(TextRole::InlineCode);
@@ -395,7 +391,6 @@ fn inline_code_omits_background_when_non_opaque_and_reads_cleanly_in_all_tiers()
                 );
             }
 
-            // Opaque mode explicitly owns the terminal background, so code_background applies.
             let opaque = detect(&[
                 ("PLASMA_COLOR", tier_str),
                 ("PLASMA_BACKGROUND", polarity),

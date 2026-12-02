@@ -1,26 +1,6 @@
-//! The fuzzy scorer behind slash, `@` and palette completion, ported from
-//! pi's `fuzzyMatch`.
-//!
-//! A query matches when its characters appear in order in the text, ignoring
-//! case. Lower scores rank first: each consecutive character earns a growing
-//! bonus, each skipped character between matches costs two points, a match
-//! right after a word boundary (start, whitespace, `-`, `_`, `.`, `/`, `:`)
-//! earns ten, and every match costs a tenth of its position. An exact match
-//! beats everything. The greedy left-to-right alignment can miss a better
-//! contiguous one later in the text, so every contiguous occurrence is scored
-//! too and the best alignment wins. A query of letters then digits (or digits
-//! then letters) that does not match is retried swapped, with a small penalty.
-//!
-//! [`filter`] also keeps typos of three or more characters: within one edit
-//! (two above four characters) of the whole text or its same-length prefix.
-//! They rank after every in-order match.
-
-/// The score of an exact, case-insensitive match.
 const EXACT: f64 = -1_000.0;
-/// What a letter/digit swapped match costs over a direct one.
 const SWAP_PENALTY: f64 = 5.0;
 
-/// Score one token against `text`. `None` when it does not match.
 pub fn score(query: &str, text: &str) -> Option<f64> {
     let query: Vec<char> = query.to_lowercase().chars().collect();
     let text: Vec<char> = text.to_lowercase().chars().collect();
@@ -31,8 +11,6 @@ pub fn score(query: &str, text: &str) -> Option<f64> {
     align(&swapped, &text).map(|score| score + SWAP_PENALTY)
 }
 
-/// Score a whole query: whitespace and `/` split it into tokens that must
-/// all match, and their scores add up. An empty query matches with zero.
 pub fn rank(query: &str, text: &str) -> Option<f64> {
     query
         .split(|value: char| value.is_whitespace() || value == '/')
@@ -42,13 +20,6 @@ pub fn rank(query: &str, text: &str) -> Option<f64> {
         })
 }
 
-/// The query to ask the server's file search for: every token of `query`,
-/// separated by spaces. The server's fuzzysort keeps only paths in which each
-/// space-separated word is a subsequence, which every path [`rank`] accepts
-/// directly satisfies, so the server's result limit cuts a set already
-/// narrowed by the whole query rather than by one character. A token that
-/// [`rank`] may also match swapped (`api2` for `2api`) is sent as its letter
-/// and digit runs, which both spellings contain. An empty query stays empty.
 pub fn candidates_query(query: &str) -> String {
     query
         .split(|value: char| value.is_whitespace() || value == '/')
@@ -74,9 +45,6 @@ pub fn candidates_query(query: &str) -> String {
         .join(" ")
 }
 
-/// Keep the items `query` matches, best first: an exact prefix, then letters
-/// in order by score, then typos by edit distance. Ties keep their input
-/// order, and an empty query returns every item unchanged.
 pub fn filter<T>(items: Vec<T>, query: &str, key: impl Fn(&T) -> &str) -> Vec<T> {
     let query = query.trim();
     if query.is_empty() {
@@ -105,9 +73,6 @@ fn has_prefix(query: &[char], text: &str) -> bool {
     query.iter().all(|value| chars.next() == Some(*value))
 }
 
-/// The edits a typo of `query` is from `text`, compared against the whole
-/// text and its same-length prefix. Queries under three characters never
-/// match this way.
 fn typo(query: &[char], text: &str) -> Option<usize> {
     let max = if query.len() <= 4 { 1 } else { 2 };
     if query.len() < 3 {
@@ -127,7 +92,6 @@ fn typo(query: &[char], text: &str) -> Option<usize> {
         .min()
 }
 
-/// Optimal string alignment distance, `None` above `max`.
 fn edits(a: &[char], b: &[char], max: usize) -> Option<usize> {
     if a.len().abs_diff(b.len()) > max {
         return None;
@@ -215,7 +179,6 @@ fn positions_score(positions: &[usize], text: &[char]) -> f64 {
     score
 }
 
-/// `abc12` → `12abc` and `12abc` → `abc12`; `None` for any other shape.
 fn swap(query: &[char]) -> Option<Vec<char>> {
     let split = query.iter().position(|value| !value.is_ascii_lowercase())?;
     let (head, tail) = query.split_at(split);
@@ -237,8 +200,6 @@ mod tests {
         filter(items.to_vec(), query, |item| item)
     }
 
-    /// Whether every space-separated word of `query` is a case-insensitive
-    /// subsequence of `text`: the server's fuzzysort pre-filter.
     fn every_word_is_a_subsequence(query: &str, text: &str) -> bool {
         let text = text.to_lowercase();
         query
@@ -315,8 +276,6 @@ mod tests {
 
     #[test]
     fn the_best_contiguous_alignment_wins_over_the_greedy_one() {
-        // Greedy takes m, a, i, n from `m_a_i_n` and pays three gaps; the
-        // contiguous `main` later in the path is the better alignment.
         let greedy_only = score("main", "m_a_i_n").unwrap_or(0.0);
         let both = score("main", "m_a_i_n/main.rs").unwrap_or(0.0);
         assert!(both < greedy_only);
@@ -331,9 +290,7 @@ mod tests {
         assert!(score("abc12", "12abc").is_some());
         assert!(score("12abc", "abc12").is_some());
         assert!(score("gpt5", "5-gpt").is_some());
-        // A direct match never pays the swap penalty, so it ranks first.
         assert_eq!(order(&["12abc", "abc12"], "abc12"), vec!["abc12", "12abc"]);
-        // Mixed shapes are not swapped.
         assert!(score("a1b2", "b2a1").is_none());
     }
 

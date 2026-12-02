@@ -1,6 +1,3 @@
-//! The I/O edge against the local backend: the first prompt creates a session in
-//! the requested directory, and admission sends a branded, stable prompt id.
-
 use plasma_protocol::{Client, LocationQuery};
 use plasma_tui::wiring::{execute, prompt_id};
 use plasma_tui_core::{Effect, Msg};
@@ -320,7 +317,6 @@ async fn a_picked_question_answer_posts_a_form_reply_with_selected_values() -> T
             session_id: "ses_1".to_string(),
         },
     );
-    // The fields the question tool sends: a choice and a multi.
     let pending = serde_json::from_value(json!({
         "id": "frm_q",
         "sessionID": "ses_1",
@@ -399,7 +395,10 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
             _ => None,
         })
         .collect();
-    assert_eq!(diffs, [("ses_1", "1 file changed, +3 -1\n  M src/lib.rs +3 -1")]);
+    assert_eq!(
+        diffs,
+        [("ses_1", "1 file changed, +3 -1\n  M src/lib.rs +3 -1")]
+    );
     let requests = recording.finish();
     let operations: Vec<_> = requests.iter().map(|call| call.operation).collect();
     assert_eq!(operations, ["session.update", "session.diff"]);
@@ -607,15 +606,11 @@ fn resume_line_sanitises_control_bidi_and_newline_bytes() {
 #[tokio::test]
 async fn grouped_execute_subsystems_dispatch_sessions_config_integrations_and_requests() -> Test {
     let (client, recording) = backend(vec![
-        // Sessions subsystem: FetchSessions
         json!({ "data": [], "cursor": {} }),
-        // Config subsystem: FetchModels, SetCompactionAt
         json!({ "data": [] }),
         json!({ "at": 75 }),
-        // Integrations subsystem: FetchMcp, FetchIntegrations
         json!({ "data": [] }),
         json!({ "data": [] }),
-        // Requests subsystem: FetchQuestions, FetchTasks
         json!({ "data": [] }),
         json!({ "data": [] }),
     ]);

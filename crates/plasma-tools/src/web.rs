@@ -15,15 +15,44 @@ use crate::{Ctx, Error, Output};
 
 const AGENT: &str = concat!("plasma/", env!("CARGO_PKG_VERSION"));
 const ACCEPT_PAGE: &str = "text/markdown, text/plain;q=0.8, text/html;q=0.5";
+const ACCEPT_HTML: &str = "text/html, application/xhtml+xml;q=0.9, text/plain;q=0.5";
+const GITHUB_RESERVED: &[&str] = &[
+    "about",
+    "apps",
+    "codespaces",
+    "collections",
+    "contact",
+    "customer-stories",
+    "enterprise",
+    "events",
+    "explore",
+    "features",
+    "issues",
+    "login",
+    "marketplace",
+    "new",
+    "notifications",
+    "organizations",
+    "orgs",
+    "pricing",
+    "pulls",
+    "search",
+    "security",
+    "settings",
+    "signup",
+    "solutions",
+    "sponsors",
+    "team",
+    "topics",
+    "trending",
+];
 const MAX_HOPS: usize = 10;
 const MAX_ENTRIES: usize = 32;
 const MAX_CACHED: usize = 64 * 1024 * 1024;
 const DEFAULT_CHARS: usize = 20_000;
 const MAX_CHARS: usize = 100_000;
 
-/// Web access settings and the page cache, shared by every session.
 pub struct Web {
-    /// Allow loopback, private and link-local addresses.
     pub allow_private: bool,
     pub search: Option<Search>,
     pub timeout: Duration,
@@ -135,18 +164,36 @@ pub(crate) async fn fetch(args: FetchArgs, ctx: &Ctx) -> Result<Output, Error> {
         .transpose()
         .map_err(|err| Error::Args(err.to_string()))?;
     let web = &ctx.web;
-    let key = url.as_str().to_owned();
-    let page = match web.cached(&key) {
+    let prefer_html = sel.is_some();
+    let base_key = url.as_str().to_owned();
+    let html_key = format!("html:{base_key}");
+    let cached = if prefer_html {
+        web.cached(&base_key)
+            .filter(|p| p.html)
+            .or_else(|| web.cached(&html_key))
+    } else {
+        web.cached(&base_key)
+    };
+    let page = match cached {
         Some(p) => p,
         None => {
             let got = tokio::select! {
-                r = tokio::time::timeout(web.timeout, get(web, url)) => r.map_err(|_| {
+                r = tokio::time::timeout(web.timeout, get(web, url, prefer_html)) => r.map_err(|_| {
                     Error::Failed(format!("timed out after {}ms", web.timeout.as_millis()))
                 })??,
                 () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
             };
+            let store_key = if prefer_html {
+                if got.html && web.cached(&base_key).is_none() {
+                    base_key
+                } else {
+                    html_key
+                }
+            } else {
+                base_key
+            };
             let p = Arc::new(got);
-            web.store(key, Arc::clone(&p));
+            web.store(store_key, Arc::clone(&p));
             p
         }
     };
@@ -158,6 +205,11 @@ pub(crate) async fn fetch(args: FetchArgs, ctx: &Ctx) -> Result<Output, Error> {
             .map_err(|err| Error::Failed(err.to_string()))?
             .map_err(Error::Failed)?;
         (md.text, md.title)
+    } else if sel.is_some() {
+        return Err(Error::Failed(format!(
+            "selector requires HTML, but {} returned {}",
+            page.url, page.ctype
+        )));
     } else {
         (page.text.clone(), String::new())
     };
@@ -185,13 +237,32 @@ fn guard(u: &Url) -> Result<(), Error> {
     Ok(())
 }
 
-async fn get(web: &Web, start: Url) -> Result<Page, Error> {
+async fn get(web: &Web, start: Url, prefer_html: bool) -> Result<Page, Error> {
     let mut url = start;
+    let mut issue = false;
+    let default_accept = if prefer_html {
+        ACCEPT_HTML
+    } else {
+        ACCEPT_PAGE
+    };
     for _ in 0..=MAX_HOPS {
         let rw = rewrite(&url);
-        let (req, accept, issue) = match &rw {
-            Some(r) => (r.url.clone(), r.accept, r.issue),
-            None => (url.clone(), ACCEPT_PAGE, false),
+        let (req, accept) = match &rw {
+            Some(r) => {
+                issue = r.issue;
+                (r.url.clone(), r.accept)
+            }
+            None => {
+                if url.host_str() != Some("api.github.com") {
+                    issue = false;
+                }
+                let acc = if issue {
+                    "application/vnd.github+json"
+                } else {
+                    default_accept
+                };
+                (url.clone(), acc)
+            }
         };
         let pin = resolve(web, &req).await?;
         let mut b = client(pin)?
@@ -456,7 +527,7 @@ pub(crate) fn rewrite(u: &Url) -> Option<Rewrite> {
                 true,
             )
         }
-        [o, r] => (
+        [o, r] if !GITHUB_RESERVED.contains(&o.to_ascii_lowercase().as_str()) => (
             format!("https://api.github.com/repos/{o}/{r}/readme"),
             "application/vnd.github.raw+json",
             false,
@@ -555,7 +626,9 @@ fn outline(md: &str, from: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut off = 0;
     let mut fenced = false;
-    for line in md.lines() {
+    for raw in md.split_inclusive('\n') {
+        let line = raw.strip_suffix('\n').unwrap_or(raw);
+        let line = line.strip_suffix('\r').unwrap_or(line);
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
         } else if !fenced && line.starts_with('#') && off >= from && out.len() < 20 {
@@ -564,7 +637,7 @@ fn outline(md: &str, from: usize) -> Vec<String> {
                 line.chars().take(80).collect::<String>()
             ));
         }
-        off += line.chars().count() + 1;
+        off += raw.chars().count();
     }
     out
 }
