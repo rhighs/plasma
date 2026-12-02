@@ -198,6 +198,7 @@ impl Kernel {
                 json!({ "turn_id": turn_id, "kind": "compact" }),
             )
         };
+        let s = self.session(sid)?;
         self.append(vec![
             started,
             ev(
@@ -207,7 +208,6 @@ impl Kernel {
             ),
         ])
         .await?;
-        let s = self.session(sid)?;
         let res = match self.model_for(&s).await {
             Ok(m) => {
                 async {
@@ -235,7 +235,13 @@ impl Kernel {
         if let Some(run) = self.runs().get_mut(sid) {
             run.cancel = None;
         }
-        let mut done = json!({ "turn_id": turn_id, "reason": if cancel.is_cancelled() { "interrupted" } else { "stop" } });
+        let mut done = json!({
+            "turn_id": turn_id,
+            "reason": if cancel.is_cancelled() { "interrupted" } else { "stop" },
+        });
+        if let Some(rid) = request_id {
+            done["request_id"] = json!(rid);
+        }
         if let Err(e) = &res {
             done["reason"] = json!("failed");
             done["error"] = json!(e.to_string());

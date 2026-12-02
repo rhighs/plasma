@@ -454,6 +454,9 @@ struct Job {
     /// Joins the running turn at its next step boundary instead of waiting
     /// for the turn to end.
     steer: bool,
+    /// Only valid while steering an already-running turn; if popped at the
+    /// start of `drive()`, cancel it rather than starting a new turn.
+    steer_only: bool,
     /// `/compact`: the id of the summary it writes, instead of a model turn.
     compact: Option<String>,
     /// A message a client or the kernel wrote, shown by its description.
@@ -1170,6 +1173,8 @@ impl Kernel {
         };
         job.request_id = Some(request_id.to_owned());
         job.text = Some(text.to_owned());
+        job.steer = true;
+        job.steer_only = true;
         let admission = {
             let mut runs = self.runs();
             if self.inner.stopping.load(Ordering::Acquire) || !active(&runs) {
@@ -1287,26 +1292,26 @@ impl Kernel {
     }
 
     /// Cancels the running turn, drops every queued job on `sid`, and cancels
-    /// any child tasks spawned under `sid`.
+    /// any live task owning `sid` or child tasks spawned under `sid`.
     pub async fn cancel_all(&self, sid: &str) -> Result<bool> {
         self.session(sid)?;
         let (cancelled_active, had_queued, dropped_ids) = {
             let mut runs = self.runs();
-            let Some(r) = runs.get_mut(sid) else {
-                drop(runs);
-                self.cancel_children(sid);
-                return Ok(false);
-            };
-            let had_queued = !r.queue.is_empty();
-            let dropped: Vec<String> = r.queue.drain(..).filter_map(|j| j.request_id).collect();
-            let active = if let Some(c) = r.cancel.take() {
-                c.cancel();
-                true
+            if let Some(r) = runs.get_mut(sid) {
+                let had_queued = !r.queue.is_empty();
+                let dropped: Vec<String> = r.queue.drain(..).filter_map(|j| j.request_id).collect();
+                let active = if let Some(c) = r.cancel.take() {
+                    c.cancel();
+                    true
+                } else {
+                    false
+                };
+                (active, had_queued, dropped)
             } else {
-                false
-            };
-            (active, had_queued, dropped)
+                (false, false, Vec::new())
+            }
         };
+        let cancelled_task = self.cancel_session_task(sid);
         self.cancel_children(sid);
         if !dropped_ids.is_empty() {
             let evs = dropped_ids
@@ -1315,7 +1320,7 @@ impl Kernel {
                 .collect();
             self.append(evs).await?;
         }
-        Ok(cancelled_active || had_queued)
+        Ok(cancelled_active || had_queued || cancelled_task)
     }
 
     /// Drops a prompt still waiting in the queue. False when it already

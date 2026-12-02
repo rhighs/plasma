@@ -146,24 +146,51 @@ pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
             .accept()
             .await
             .map_err(|e| Error::Auth(e.to_string()))?;
-        let mut buf = vec![0u8; 8192];
-        let n = match tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf)).await {
-            Ok(Ok(n)) if n > 0 => n,
+        let mut buf = Vec::with_capacity(1024);
+        let mut tmp = [0u8; 1024];
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() || buf.len() >= 8192 {
+                break;
+            }
+            match tokio::time::timeout(left, sock.read(&mut tmp)).await {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(n)) => {
+                    let take = n.min(8192 - buf.len());
+                    buf.extend_from_slice(&tmp[..take]);
+                    if buf.windows(2).any(|w| w == b"\r\n") {
+                        break;
+                    }
+                }
+                Ok(Err(_)) => {
+                    buf.clear();
+                    break;
+                }
+            }
+        }
+        if buf.is_empty() {
             // Ignore silent browser preconnects or closed probes so they
             // cannot stall the real OAuth redirect.
-            _ => continue,
+            continue;
+        }
+        let head = String::from_utf8_lossy(&buf);
+        let req_line = head.lines().next().unwrap_or("");
+        let path = req_line.split_whitespace().nth(1).unwrap_or("");
+        let parsed = if path.starts_with('/') && !path.starts_with("//") {
+            redirect.join(path).ok()
+        } else {
+            None
         };
-        let head = String::from_utf8_lossy(&buf[..n]);
-        let path = head.split_whitespace().nth(1).unwrap_or("/");
-        let (status, page, done) = match redirect.join(path) {
-            Err(_) => ("400 Bad Request", "Bad request.", None),
-            Ok(url) if url.path() == "/cancel" => (
+        let (status, page, done) = match parsed {
+            None => ("400 Bad Request", "Bad request.", None),
+            Some(url) if url.path() == "/cancel" => (
                 "200 OK",
                 "Login cancelled.",
                 Some(Err(Error::Auth("login cancelled".into()))),
             ),
-            Ok(url) if url.path() != redirect.path() => ("404 Not Found", "Not found.", None),
-            Ok(url) => {
+            Some(url) if url.path() != redirect.path() => ("404 Not Found", "Not found.", None),
+            Some(url) => {
                 let valid_state = url
                     .query_pairs()
                     .any(|(k, v)| k == "state" && v == login.state);

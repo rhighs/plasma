@@ -123,7 +123,9 @@ pub(crate) async fn prepare_logged(
         .open(log)
         .await
         .map_err(|err| Error::Failed(format!("cannot create {}: {err}", log.display())))?;
-    let explicit_timeout = args.timeout.map(Duration::from_millis);
+    let explicit_timeout = args
+        .timeout
+        .map(|ms| Duration::from_millis(ms.min(MAX_TIMEOUT)));
     let initial_timeout = if foreground {
         Some(foreground_timeout(&args))
     } else {
@@ -179,7 +181,7 @@ async fn collect(
 ) -> (Result<Output, Error>, BgEnd) {
     let started = Instant::now();
     let mut timeout = initial_timeout;
-    let mut deadline = timeout.map(|d| started + d);
+    let mut deadline = timeout.and_then(|d| started.checked_add(d));
     let mut detached = detach.is_none();
     let mut kept = String::new();
     let mut total = 0;
@@ -226,7 +228,7 @@ async fn collect(
                 detached = true;
                 out = None;
                 timeout = explicit_timeout;
-                deadline = explicit_timeout.map(|d| started + d);
+                deadline = explicit_timeout.and_then(|d| started.checked_add(d));
             }
             () = async { match deadline {
                 Some(d) => sleep_until(d).await,
@@ -628,6 +630,35 @@ mod tests {
         .await;
         assert!(end.timed_out, "explicit timeout must still apply after detach");
         assert!(matches!(res, Err(Error::Timeout(..))), "{res:?}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn huge_explicit_timeout_is_clamped_and_never_panics_instant_add()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let log = dir.path().join("huge.log");
+        let cancel = CancellationToken::new();
+        let ctx = Ctx {
+            root: dir.path().to_path_buf(),
+            cwd: dir.path().to_path_buf(),
+            cancel: cancel.clone(),
+            ask: std::sync::Arc::new(|_| Box::pin(async { crate::Reply::Cancel })),
+            out: None,
+            read: None,
+            confine_writes: false,
+            web: std::sync::Arc::default(),
+        };
+        let input = serde_json::json!({
+            "command": "echo clamped-ok",
+            "timeout": u64::MAX,
+        });
+        let launch = crate::shell_prepare_bg(input, &ctx, &log, cancel).await?;
+        let end = launch()?.await;
+        assert!(!end.timed_out);
+        assert_eq!(end.exit, Some(0));
+        assert!(end.tail.contains("clamped-ok"), "tail={:?}", end.tail);
         Ok(())
     }
 }

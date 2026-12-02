@@ -68,8 +68,8 @@ impl Ends {
         let mut i = 0;
         while i < ws.len() {
             let matches = match (ws[i].rid.as_deref(), rid) {
-                (Some(expected), Some(actual)) => expected == actual,
-                _ => true,
+                (Some(expected), actual) => actual == Some(expected),
+                (None, _) => true,
             };
             if matches {
                 let _ = ws.swap_remove(i).tx.send(Ok(reason.to_owned()));
@@ -156,6 +156,9 @@ mod tests {
         ends.finished("a", Some("r1"), "stop");
         assert_eq!(r1.rx.try_recv(), Ok(Ok("stop".to_owned())));
         assert_eq!(any.rx.try_recv(), Ok(Ok("stop".to_owned())));
+        assert_eq!(r2.rx.try_recv(), Err(TryRecvError::Empty));
+        // An untagged turn finish (e.g. `/compact` or `!shell`) must not wake a keyed waiter.
+        ends.finished("a", None, "stop");
         assert_eq!(r2.rx.try_recv(), Err(TryRecvError::Empty));
         ends.finished("a", Some("r2"), "failed");
         assert_eq!(r2.rx.try_recv(), Ok(Ok("failed".to_owned())));

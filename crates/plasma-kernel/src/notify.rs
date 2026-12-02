@@ -41,13 +41,41 @@ pub(crate) struct Notes {
     inflight: Option<(String, Vec<Note>)>,
     last: Option<Instant>,
     active: bool,
+    flushing: bool,
     waiters: usize,
     wake: Arc<Notify>,
 }
 
 impl Notes {
     pub(crate) fn idle(&self) -> bool {
-        self.pending.is_empty() && self.inflight.is_none() && !self.active
+        self.pending.is_empty() && self.inflight.is_none() && !self.active && !self.flushing
+    }
+}
+
+/// Ensures `Notes.flushing` is cleared and waiters are woken if `flush_notes`
+/// is cancelled or dropped mid-await.
+struct FlushGuard<'a> {
+    kernel: &'a Kernel,
+    sid: &'a str,
+    armed: bool,
+}
+
+impl Drop for FlushGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let wake = {
+            let mut m = self.kernel.notes();
+            m.get_mut(self.sid).map(|e| {
+                e.flushing = false;
+                Arc::clone(&e.wake)
+            })
+        };
+        if let Some(wake) = wake {
+            wake.notify_waiters();
+        }
+        self.kernel.sync_task_lock(self.sid);
     }
 }
 
@@ -366,9 +394,12 @@ impl Kernel {
                 return Ok(false);
             };
             if e.waiters > 0 {
-                return Ok(true);
+                e.active = false;
+                drop(m);
+                self.sync_task_lock(sid);
+                return Ok(false);
             }
-            if let Some(b) = e.inflight.take() {
+            let next = if let Some(b) = e.inflight.take() {
                 b
             } else if e.pending.is_empty() {
                 e.active = false;
@@ -380,7 +411,14 @@ impl Kernel {
                 (id("inbox"), e.pending.drain(..n).collect())
             } else {
                 return Ok(true);
-            }
+            };
+            e.flushing = true;
+            next
+        };
+        let mut flush_guard = FlushGuard {
+            kernel: self,
+            sid,
+            armed: true,
         };
         let (text, desc, meta) = compose(&batch);
         let running = self.runs().get(sid).is_some_and(|r| r.task.is_some());
@@ -401,11 +439,13 @@ impl Kernel {
         };
         let (more, wake) = {
             let mut m = self.notes();
+            flush_guard.armed = false;
             let Some(e) = m.get_mut(sid) else {
                 drop(m);
                 self.sync_task_lock(sid);
                 return out.map(|()| false);
             };
+            e.flushing = false;
             if let Err(err) = out {
                 e.inflight = Some((rid, batch));
                 let wake = Arc::clone(&e.wake);
@@ -415,7 +455,7 @@ impl Kernel {
             }
             e.last = Some(Instant::now());
             let wake = Arc::clone(&e.wake);
-            if e.pending.is_empty() {
+            if e.pending.is_empty() || e.waiters > 0 {
                 e.active = false;
                 (false, wake)
             } else {
@@ -427,52 +467,56 @@ impl Kernel {
         Ok(more)
     }
 
-    /// Takes the finished-task notes not yet delivered to `sid` (from `pending`,
-    /// `inflight`, or already-flushed steering notes waiting in `run.queue`), as
+    /// Takes the finished-task notes not yet delivered to `sid` (from `inflight`,
+    /// `pending`, or already-flushed steering notes waiting in `run.queue`), as
     /// the model reads them, and durably marks them notified so neither the
     /// current turn nor a restart repeats them.
     pub(crate) async fn take_notes(&self, sid: &str) -> Result<Option<String>> {
-        let taken = {
+        let (inflight, pending) = {
             let mut m = self.notes();
             if let Some(e) = m.get_mut(sid) {
-                let mut taken = std::mem::take(&mut e.pending);
-                if taken.is_empty()
-                    && let Some((_, batch)) = e.inflight.take()
-                {
-                    taken = batch;
-                }
-                if !taken.is_empty() && e.pending.is_empty() && e.inflight.is_none() {
-                    e.active = false;
-                }
-                taken
+                (e.inflight.take(), std::mem::take(&mut e.pending))
             } else {
-                Vec::new()
+                (None, Vec::new())
             }
         };
-        if !taken.is_empty() {
-            let tasks: Vec<Value> = taken
-                .iter()
-                .map(|n| json!({ "id": n.id, "attempt": n.attempt }))
-                .collect();
-            if let Err(err) = self
-                .append(vec![ev(
-                    sid,
-                    kind::TASK_NOTIFIED,
-                    json!({ "tasks": tasks }),
-                )])
-                .await
-            {
+        if inflight.is_some() || !pending.is_empty() {
+            let mut evs = Vec::new();
+            let mut tasks = Vec::new();
+            let mut blocks = Vec::new();
+            if let Some((ref rid, ref batch)) = inflight {
+                let event_id = format!("prompt:{sid}:{rid}");
+                if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
+                    evs.push(ev(sid, kind::PROMPT_CANCELLED, json!({ "request_id": rid })));
+                }
+                for n in batch {
+                    tasks.push(json!({ "id": n.id, "attempt": n.attempt }));
+                    blocks.push(block(n));
+                }
+            }
+            for n in &pending {
+                tasks.push(json!({ "id": n.id, "attempt": n.attempt }));
+                blocks.push(block(n));
+            }
+            evs.push(ev(sid, kind::TASK_NOTIFIED, json!({ "tasks": tasks })));
+            if let Err(err) = self.append(evs).await {
                 let mut m = self.notes();
                 let e = m.entry(sid.to_owned()).or_default();
-                let mut restored = taken;
+                let mut restored = Vec::new();
+                if let Some((rid, batch)) = inflight {
+                    if e.inflight.is_none() {
+                        e.inflight = Some((rid, batch));
+                    } else {
+                        restored.extend(batch);
+                    }
+                }
+                restored.extend(pending);
                 restored.append(&mut e.pending);
                 e.pending = restored;
                 return Err(err);
             }
             self.sync_task_lock(sid);
-            return Ok(Some(
-                taken.iter().map(block).collect::<Vec<_>>().join("\n"),
-            ));
+            return Ok(Some(blocks.join("\n")));
         }
 
         // Also claim any task notifications that the 150ms flusher already moved
@@ -536,6 +580,18 @@ impl Kernel {
         }
         self.sync_task_lock(sid);
         Ok((!texts.is_empty()).then(|| texts.join("\n")))
+    }
+
+    pub(crate) fn notes_flushing(&self, sid: &str) -> bool {
+        self.notes().get(sid).is_some_and(|e| e.flushing)
+    }
+
+    pub(crate) fn active_note_sessions(&self) -> Vec<String> {
+        self.notes()
+            .iter()
+            .filter(|(_, e)| !e.idle())
+            .map(|(sid, _)| sid.clone())
+            .collect()
     }
 
     pub(crate) fn notes(

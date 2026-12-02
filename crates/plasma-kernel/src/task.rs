@@ -146,6 +146,7 @@ async fn git(dir: &str, args: &[&str]) -> std::result::Result<String, String> {
         .arg("-C")
         .arg(dir)
         .args(args)
+        .kill_on_drop(true)
         .output()
         .await
         .map_err(|e| format!("cannot run git: {e}"))?;
@@ -204,14 +205,9 @@ pub(crate) async fn worktree(
     })
 }
 
-async fn remove_worktree(w: &Worktree) {
-    let _ = git(&w.repo, &["worktree", "remove", "--force", &w.root]).await;
-    let _ = git(&w.repo, &["branch", "-D", &w.branch]).await;
-}
-
-async fn remove_task_worktree(w: &TaskWorktree) {
-    let _ = git(&w.repo, &["worktree", "remove", "--force", &w.root]).await;
-    let _ = git(&w.repo, &["branch", "-D", &w.branch]).await;
+async fn remove_worktree(repo: &str, root: &str, branch: &str) {
+    let _ = git(repo, &["worktree", "remove", "--force", root]).await;
+    let _ = git(repo, &["branch", "-D", branch]).await;
 }
 
 /// True when a task's isolated worktree has no commits beyond `base` and no
@@ -275,11 +271,17 @@ pub fn fold(evs: &[Event]) -> Vec<Task> {
     out
 }
 
-/// The resumed tasks not yet done, across every parent. Only the snapshots of
+/// The resumed tasks not yet done, across every live parent. Only the snapshots of
 /// resumed tasks are decoded.
 pub fn attached(r: &Reader) -> plasma_store::Result<Vec<Task>> {
     let evs = r.events_where(kind::TASK_UPDATED, "$.task.kind", "resumed")?;
-    Ok(fold(&evs).into_iter().filter(|t| !t.done()).collect())
+    let mut out = Vec::new();
+    for t in fold(&evs) {
+        if !t.done() && r.session(&t.parent_id)?.val.is_some() {
+            out.push(t);
+        }
+    }
+    Ok(out)
 }
 
 fn agent_completion_note(t: &Task) -> Note {
@@ -413,7 +415,7 @@ impl Kernel {
             self.sync_task_lock(&t.session_id);
             return Err(e);
         }
-        self.background(t.clone(), token);
+        self.background(t.clone(), token, None);
         Ok(t)
     }
 
@@ -775,9 +777,6 @@ impl Kernel {
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| "none".into());
-            if let Some(run) = self.runs().get_mut(parent) {
-                run.model = None;
-            }
             self.append(vec![ev(
                 parent,
                 kind::SESSION_UPDATED,
@@ -785,6 +784,9 @@ impl Kernel {
             )])
             .await
             .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            if let Some(run) = self.runs().get_mut(parent) {
+                run.model = None;
+            }
             return Ok(plasma_tools::Output {
                 text: format!("Switched self model from {old} to {resolved} (active next step)."),
                 ..plasma_tools::Output::default()
@@ -825,24 +827,17 @@ impl Kernel {
             .and_then(|s| self.selected_for(&s).ok().flatten())
             .or_else(|| task.model.clone())
             .unwrap_or_else(|| "none".into());
-        if let Some(run) = self.runs().get_mut(&child_sid) {
-            run.model = None;
-        }
         let label = task.slug.as_deref().unwrap_or(&task.title).to_owned();
         let task_id = task.id.clone();
         {
             let _snap = self.inner.snap.lock().await;
             let now_ms = now();
-            let updated_task = if let Some(l) = self.live_tasks().get_mut(&task_id) {
-                l.task.model = Some(resolved.clone());
-                l.task.updated = now_ms;
-                l.task.clone()
-            } else {
-                let mut t = task;
-                t.model = Some(resolved.clone());
-                t.updated = now_ms;
-                t
-            };
+            let mut updated_task = self
+                .live_tasks()
+                .get(&task_id)
+                .map_or(task, |l| l.task.clone());
+            updated_task.model = Some(resolved.clone());
+            updated_task.updated = now_ms;
             self.append(vec![
                 ev(
                     &child_sid,
@@ -853,6 +848,13 @@ impl Kernel {
             ])
             .await
             .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            if let Some(l) = self.live_tasks().get_mut(&task_id) {
+                l.task.model = Some(resolved.clone());
+                l.task.updated = now_ms;
+            }
+            if let Some(run) = self.runs().get_mut(&child_sid) {
+                run.model = None;
+            }
         }
         Ok(plasma_tools::Output {
             text: format!(
@@ -944,7 +946,7 @@ impl Kernel {
                 "Started \"{}\" in the background as task {}{slug}; you will be notified when it finishes.",
                 t.title, t.id
             );
-            self.background_with_permit(t, token, permit);
+            self.background(t, token, permit);
             return Ok(with_wt(text, wt.as_ref()));
         }
         if cancel.is_cancelled() {
@@ -960,8 +962,7 @@ impl Kernel {
         let k = self.clone();
         let child = t.clone();
         let child_token = token.clone();
-        let mut run =
-            Box::pin(async move { k.finish_task_with_permit(child, child_token, permit).await });
+        let mut run = Box::pin(async move { k.finish_task(child, child_token, permit).await });
         let r = tokio::select! {
             biased;
             () = cancel.cancelled() => {
@@ -970,7 +971,7 @@ impl Kernel {
             }
             r = &mut run => r,
             () = tokio::time::sleep(FOREGROUND_GRACE) => {
-                if let Some((t, saved)) = self.detach(&t.id).await {
+                if let Some((t, saved)) = self.detach(&t.id, cancel).await {
                     if cancel.is_cancelled() {
                         token.cancel();
                         let _ = run.await;
@@ -996,16 +997,25 @@ impl Kernel {
     }
 
     /// Turns a running foreground task into a background one and records it,
-    /// unless it settled first.
-    async fn detach(&self, id: &str) -> Option<(Task, Result<()>)> {
+    /// unless it settled or `cancel` fired first.
+    async fn detach(&self, id: &str, cancel: &CancellationToken) -> Option<(Task, Result<()>)> {
         let _snap = self.inner.snap.lock().await;
-        let t = self.live_tasks().get_mut(id).map(|l| {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let mut detached = self.live_tasks().get(id).map(|l| l.task.clone())?;
+        let updated = now();
+        detached.background = true;
+        detached.updated = updated;
+        let saved = self.append(vec![snapshot(&detached)]).await.map(drop);
+        if saved.is_ok()
+            && !cancel.is_cancelled()
+            && let Some(l) = self.live_tasks().get_mut(id)
+        {
             l.task.background = true;
-            l.task.updated = now();
-            l.task.clone()
-        })?;
-        let saved = self.append(vec![snapshot(&t)]).await.map(drop);
-        Some((t, saved))
+            l.task.updated = updated;
+        }
+        Some((detached, saved))
     }
 
     /// Marks the task running in `child` as waiting on the operator, or back
@@ -1031,6 +1041,18 @@ impl Kernel {
         if !snapshots.is_empty() {
             let _ = self.append(snapshots).await;
         }
+    }
+
+    /// Cancels any live task whose child session is `sid` (for example a
+    /// `pending` subagent waiting on a concurrency slot before its turn starts).
+    pub(crate) fn cancel_session_task(&self, sid: &str) -> bool {
+        let live = self.live_tasks();
+        let mut hit = false;
+        for l in live.values().filter(|l| l.task.session_id == sid) {
+            l.cancel.cancel();
+            hit = true;
+        }
+        hit
     }
 
     /// Cancels every running task under `parent`, foreground or background,
@@ -1146,7 +1168,7 @@ impl Kernel {
                 create.await.map_err(Error::Agent)?
             };
             if cancel.is_some_and(CancellationToken::is_cancelled) {
-                remove_worktree(&w).await;
+                remove_worktree(&w.repo, &w.root, &w.branch).await;
                 return Err(Error::Agent("cancelled".into()));
             }
             Some(w)
@@ -1171,7 +1193,7 @@ impl Kernel {
             Ok(child) => child,
             Err(e) => {
                 if let Some(w) = &wt {
-                    remove_worktree(w).await;
+                    remove_worktree(&w.repo, &w.root, &w.branch).await;
                 }
                 return Err(e);
             }
@@ -1217,13 +1239,36 @@ impl Kernel {
             completed: None,
         };
         let token = CancellationToken::new();
-        if let Err(e) = self.save(&t).await {
+        self.track(&t, &token);
+        let parent_cancelled = cancel.is_some_and(CancellationToken::is_cancelled)
+            || token.is_cancelled()
+            || self.runs().get(parent).is_some_and(|r| {
+                r.deleting
+                    || (cancel.is_some()
+                        && r.cancel
+                            .as_ref()
+                            .is_none_or(CancellationToken::is_cancelled))
+            });
+        if parent_cancelled {
+            token.cancel();
+            self.live_tasks().remove(&t.id);
+            self.sync_task_lock(parent);
+            self.sync_task_lock(&t.session_id);
             if let Some(w) = &wt {
-                remove_worktree(w).await;
+                remove_worktree(&w.repo, &w.root, &w.branch).await;
+            }
+            return Err(Error::Agent("cancelled".into()));
+        }
+        if let Err(e) = self.save(&t).await {
+            token.cancel();
+            self.live_tasks().remove(&t.id);
+            self.sync_task_lock(parent);
+            self.sync_task_lock(&t.session_id);
+            if let Some(w) = &wt {
+                remove_worktree(&w.repo, &w.root, &w.branch).await;
             }
             return Err(e);
         }
-        self.track(&t, &token);
         Ok((t, token, wt, permit))
     }
 
@@ -1246,15 +1291,7 @@ impl Kernel {
         .await
     }
 
-    pub(crate) async fn finish_task(
-        &self,
-        t: Task,
-        token: CancellationToken,
-    ) -> Result<AgentResult> {
-        self.finish_task_with_permit(t, token, None).await
-    }
-
-    async fn finish_task_with_permit(
+    async fn finish_task(
         &self,
         t: Task,
         token: CancellationToken,
@@ -1279,23 +1316,14 @@ impl Kernel {
                     )));
                 }
             }
-            self.wait_turn(&sid, end, &token).await
+            self.wait_turn(&sid, Some(&rid), end, &token).await
         };
-        self.in_slot_with_permit(t, &token, permit, turn).await
+        self.in_slot(t, &token, permit, turn).await
     }
 
     /// Runs `turn`, the child's turn, once a place is free, and settles the
     /// task before the place is given up.
     async fn in_slot(
-        &self,
-        t: Task,
-        token: &CancellationToken,
-        turn: impl Future<Output = Result<String>>,
-    ) -> Result<AgentResult> {
-        self.in_slot_with_permit(t, token, None, turn).await
-    }
-
-    async fn in_slot_with_permit(
         &self,
         t: Task,
         token: &CancellationToken,
@@ -1351,19 +1379,25 @@ impl Kernel {
     /// on it meanwhile. Nothing is written when it already reads so.
     async fn mark(&self, task_id: &str, status: &str) -> Result<()> {
         let _snap = self.inner.snap.lock().await;
-        let snap = self
+        let updated = now();
+        let next = self
             .live_tasks()
-            .get_mut(task_id)
+            .get(task_id)
             .filter(|l| l.task.status != status)
             .map(|l| {
-                let now = now();
-                l.task.status = status.into();
-                l.task.started = (status == "running").then_some(now);
-                l.task.updated = now;
-                snapshot(&l.task)
+                let mut t = l.task.clone();
+                t.status = status.into();
+                t.started = (status == "running").then_some(updated);
+                t.updated = updated;
+                t
             });
-        if let Some(snap) = snap {
-            self.append(vec![snap]).await?;
+        if let Some(t) = next {
+            self.append(vec![snapshot(&t)]).await?;
+            if let Some(l) = self.live_tasks().get_mut(task_id) {
+                l.task.status = t.status;
+                l.task.started = t.started;
+                l.task.updated = t.updated;
+            }
         }
         Ok(())
     }
@@ -1403,7 +1437,7 @@ impl Kernel {
                 t.attempt += 1;
             }
             self.save(&t).await?;
-            return self.finish_task(t, token).await;
+            return self.finish_task(t, token, None).await;
         };
         self.save(&t).await?;
         if last.kind == kind::TURN_FINISHED && last.data["by"] != "restart" {
@@ -1413,9 +1447,9 @@ impl Kernel {
         let turn = async {
             let end = self.inner.ends.wait(&sid, None);
             self.admit(&sid, Job::default())?;
-            self.wait_turn(&sid, end, &token).await
+            self.wait_turn(&sid, None, end, &token).await
         };
-        self.in_slot(t, &token, turn).await
+        self.in_slot(t, &token, None, turn).await
     }
 
     async fn settle(&self, t: Task, res: Result<String>) -> Result<AgentResult> {
@@ -1447,7 +1481,7 @@ impl Kernel {
             && let Some(ref w) = t.worktree
             && worktree_is_unmodified(w).await
         {
-            remove_task_worktree(w).await;
+            remove_worktree(&w.repo, &w.root, &w.branch).await;
             t.worktree = None;
         }
         let now = now();
@@ -1482,6 +1516,7 @@ impl Kernel {
     async fn wait_turn(
         &self,
         child: &str,
+        rid: Option<&str>,
         mut end: Wait,
         token: &CancellationToken,
     ) -> Result<String> {
@@ -1490,7 +1525,7 @@ impl Kernel {
             tokio::select! {
                 () = token.cancelled(), if !stopping => {
                     stopping = true;
-                    if !self.stop(child) {
+                    if !self.stop(child, rid).await {
                         return Ok("interrupted".into());
                     }
                 }
@@ -1506,45 +1541,50 @@ impl Kernel {
     }
 
     /// Drops the child's queue and cancels its turn and any nested tasks.
-    /// True when a turn is running and will still record its end.
-    fn stop(&self, child: &str) -> bool {
-        let running = {
+    /// True when the awaited turn is running and will still record its end.
+    async fn stop(&self, child: &str, rid: Option<&str>) -> bool {
+        let (running, dropped) = {
             let mut runs = self.runs();
             let Some(r) = runs.get_mut(child) else {
                 drop(runs);
                 self.cancel_children(child);
                 return false;
             };
-            let pending = !r.queue.is_empty();
-            r.queue.clear();
-            if let Some(c) = r.cancel.take() {
+            let had_queued = !r.queue.is_empty();
+            let dropped: Vec<String> = r.queue.drain(..).filter_map(|j| j.request_id).collect();
+            let cancelled_active = if let Some(c) = r.cancel.take() {
                 c.cancel();
                 true
             } else {
-                !pending && r.task.is_some()
-            }
+                false
+            };
+            let running = match rid {
+                Some(expected) => {
+                    let our_queued = dropped.iter().any(|id| id == expected);
+                    let our_active = r.active_request_id.as_deref() == Some(expected);
+                    !our_queued && our_active && (cancelled_active || r.task.is_some())
+                }
+                None => cancelled_active || (!had_queued && r.task.is_some()),
+            };
+            (running, dropped)
         };
         // Close the turn token under `runs` before sweeping nested live tasks
         // so a background shell handoff cannot slip past cancellation.
         self.cancel_children(child);
+        if !dropped.is_empty() {
+            let evs = dropped
+                .iter()
+                .map(|id| ev(child, kind::PROMPT_CANCELLED, json!({ "request_id": id })))
+                .collect();
+            let _ = self.append(evs).await;
+        }
         running
     }
 
-    fn background(&self, t: Task, token: CancellationToken) {
-        self.background_with_permit(t, token, None);
-    }
-
-    fn background_with_permit(
-        &self,
-        t: Task,
-        token: CancellationToken,
-        permit: Option<OwnedSemaphorePermit>,
-    ) {
+    fn background(&self, t: Task, token: CancellationToken, permit: Option<OwnedSemaphorePermit>) {
         let k = self.clone();
         let child = t.clone();
-        self.finish_background(t, async move {
-            k.finish_task_with_permit(child, token, permit).await
-        });
+        self.finish_background(t, async move { k.finish_task(child, token, permit).await });
     }
 
     fn finish_background(
@@ -1564,30 +1604,12 @@ impl Kernel {
                     let had_live = k.live_tasks().contains_key(&t.id);
                     if had_live {
                         if t.kind != "resumed" {
-                            let mut body = if r.status == "completed" {
-                                r.text
-                            } else {
-                                r.error.unwrap_or(r.text)
-                            };
-                            if r.status == "completed"
-                                && let Some(ref w) = t.worktree
-                            {
-                                body = format!(
-                                    "[worktree {} on branch {}; review with `git -C {} diff {}...{}`, then merge or `git worktree remove` it]\n\n{}",
-                                    w.root, w.branch, w.root, w.base, w.branch, body
-                                );
-                            }
-                            k.notify(
-                                &t.parent_id,
-                                Note {
-                                    id: t.id.clone(),
-                                    attempt: r.attempt,
-                                    title: t.title.clone(),
-                                    status: r.status,
-                                    body,
-                                    row: None,
-                                },
-                            );
+                            let mut synthetic = t.clone();
+                            synthetic.attempt = r.attempt;
+                            synthetic.status = r.status;
+                            synthetic.result = Some(r.text);
+                            synthetic.error = r.error;
+                            k.notify(&t.parent_id, agent_completion_note(&synthetic));
                         }
                         k.live_tasks().remove(&t.id);
                         k.sync_task_lock(&t.parent_id);
@@ -1925,7 +1947,11 @@ mod tests {
             t.completed = Some(now);
             let (a, b) = (k.clone(), k.clone());
             let (id, done) = (t.id.clone(), t.clone());
-            let detach = tokio::spawn(async move { a.detach(&id).await.map(|(_, r)| r) });
+            let detach = tokio::spawn(async move {
+                a.detach(&id, &CancellationToken::new())
+                    .await
+                    .map(|(_, r)| r)
+            });
             let settle = tokio::spawn(async move { b.save(&done).await });
             settle.await??;
             if let Some(r) = detach.await? {

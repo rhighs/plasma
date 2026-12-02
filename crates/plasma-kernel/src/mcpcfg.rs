@@ -243,20 +243,7 @@ fn build(creds: &Path, d: &Draft) -> Result<plasma_mcp::File, String> {
 }
 
 fn q(s: &str) -> String {
-    let mut o = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '\\' => o.push_str("\\\\"),
-            '"' => o.push_str("\\\""),
-            '\n' => o.push_str("\\n"),
-            '\r' => o.push_str("\\r"),
-            '\t' => o.push_str("\\t"),
-            c if c.is_control() => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
-        }
-    }
-    o.push('"');
-    o
+    crate::config_edit::escape_toml_string(s)
 }
 
 fn key(k: &str) -> String {
@@ -313,27 +300,41 @@ fn render(name: &str, f: &plasma_mcp::File) -> String {
 }
 
 fn header_of(line: &str) -> Option<&str> {
-    let t = line.trim();
-    t.starts_with('[').then(|| {
-        t.trim_start_matches('[')
-            .split(']')
-            .next()
-            .unwrap_or("")
-            .trim()
-    })
+    crate::config_edit::header(line)
 }
 
-fn range(text: &str, name: &str) -> Option<(usize, usize)> {
+fn is_server_header(header: &str, own: &str, sub: &str) -> bool {
+    header == own || header.starts_with(sub)
+}
+
+/// Every `[mcp.<name>]` and `[mcp.<name>.*]` section range in `text`, in order,
+/// so scattered subtables (e.g. `[mcp.foo.env]` separated by another table) are
+/// replaced or removed cleanly without leaving stale subtables behind.
+fn ranges(text: &str, name: &str) -> Vec<(usize, usize)> {
     let own = format!("mcp.{name}");
     let sub = format!("mcp.{name}.");
     let lines: Vec<&str> = text.lines().collect();
-    let a = lines
-        .iter()
-        .position(|l| header_of(l).is_some_and(|h| h == own || h.starts_with(&sub)))?;
-    let b = (a + 1..lines.len())
-        .find(|&i| header_of(lines[i]).is_some_and(|h| h != own && !h.starts_with(&sub)))
-        .unwrap_or(lines.len());
-    Some((a, b))
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if header_of(lines[i]).is_some_and(|h| is_server_header(h, &own, &sub)) {
+            let a = i;
+            i += 1;
+            while i < lines.len()
+                && header_of(lines[i]).is_none_or(|h| is_server_header(h, &own, &sub))
+            {
+                i += 1;
+            }
+            out.push((a, i));
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn range(text: &str, name: &str) -> Option<(usize, usize)> {
+    ranges(text, name).into_iter().next()
 }
 
 fn read(file: &Path) -> Result<String, String> {
@@ -373,23 +374,26 @@ fn put(file: &Path, name: &str, f: &plasma_mcp::File) -> Result<(), String> {
     let text = read(file)?;
     let block = render(name, f);
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    match range(&text, name) {
-        Some((a, b)) => {
-            let mut rep: Vec<String> = block.lines().map(str::to_owned).collect();
-            if b < lines.len() {
-                rep.push(String::new());
-            }
-            lines.splice(a..b, rep);
+    let found = ranges(&text, name);
+    if !found.is_empty() {
+        // Remove any scattered trailing subtables first (in reverse order),
+        // then replace the first section with the complete rendered block.
+        for &(a, b) in found.iter().skip(1).rev() {
+            lines.drain(a..b);
         }
-        None if defines(&text, name) => {
-            return Err(format!("{}: edit mcp.{name} by hand", file.display()));
+        let (a, b) = found[0];
+        let mut rep: Vec<String> = block.lines().map(str::to_owned).collect();
+        if b < lines.len() {
+            rep.push(String::new());
         }
-        None => {
-            if !lines.is_empty() && lines.last().is_some_and(|l| !l.trim().is_empty()) {
-                lines.push(String::new());
-            }
-            lines.extend(block.lines().map(str::to_owned));
+        lines.splice(a..b, rep);
+    } else if defines(&text, name) {
+        return Err(format!("{}: edit mcp.{name} by hand", file.display()));
+    } else {
+        if !lines.is_empty() && lines.last().is_some_and(|l| !l.trim().is_empty()) {
+            lines.push(String::new());
         }
+        lines.extend(block.lines().map(str::to_owned));
     }
     let mut out = lines.join("\n");
     out.push('\n');
@@ -433,16 +437,19 @@ pub fn remove(cwd: &Path, creds: &Path, name: &str) -> Result<Option<PathBuf>, S
         return Ok(None);
     };
     let text = read(&f.file)?;
-    let (a, b) = range(&text, name)
-        .ok_or_else(|| format!("{}: edit mcp.{name} by hand", f.file.display()))?;
-    let lines: Vec<&str> = text.lines().collect();
-    let mut keep: Vec<&str> = lines[..a].to_vec();
-    keep.extend(&lines[b..]);
-    if a > 0
-        && keep.get(a - 1).is_some_and(|l| l.trim().is_empty())
-        && keep.get(a).is_none_or(|l| l.trim().is_empty())
-    {
-        keep.remove(a - 1);
+    let found = ranges(&text, name);
+    if found.is_empty() {
+        return Err(format!("{}: edit mcp.{name} by hand", f.file.display()));
+    }
+    let mut keep: Vec<&str> = text.lines().collect();
+    for &(a, b) in found.iter().rev() {
+        keep.drain(a..b);
+        if a > 0
+            && keep.get(a - 1).is_some_and(|l| l.trim().is_empty())
+            && keep.get(a).is_none_or(|l| l.trim().is_empty())
+        {
+            keep.remove(a - 1);
+        }
     }
     let mut out = keep.join("\n");
     if !out.is_empty() {

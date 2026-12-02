@@ -10,7 +10,7 @@ pub mod types;
 
 pub use client::{
     Backend, BoxFuture, Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptMention,
-    PromptRequest, SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest,
+    PromptRequest, SessionCreateRequest, SessionListQuery, SessionUpdate,
 };
 pub use error::{Error, Result};
 pub use events::EventClient;

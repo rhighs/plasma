@@ -124,17 +124,26 @@ fn failed(e: impl std::fmt::Display) -> plasma_tools::Error {
     plasma_tools::Error::Failed(e.to_string())
 }
 
+/// Walks `parent_id` links in `r` to find the root of `sid`'s agent tree.
+pub(crate) fn tree_root_in(r: &plasma_store::Reader, sid: &str) -> plasma_store::Result<String> {
+    let mut cur = sid.to_owned();
+    for _ in 0..64 {
+        let Some(parent) = r.session(&cur)?.val.and_then(|s| s.parent_id) else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    Ok(cur)
+}
+
 impl Kernel {
     /// The root of `sid`'s agent tree.
     pub(crate) fn tree_root(&self, sid: &str) -> crate::Result<String> {
-        let mut cur = sid.to_owned();
-        for _ in 0..64 {
-            match self.session(&cur)?.parent_id {
-                Some(p) => cur = p,
-                None => return Ok(cur),
-            }
-        }
-        Ok(cur)
+        self.session(sid)?;
+        self.read(|r| Ok(tree_root_in(r, sid)?))
     }
 
     /// Every agent task in the tree under `root`, newest snapshot per child

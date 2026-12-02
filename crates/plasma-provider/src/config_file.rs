@@ -8,7 +8,6 @@ use serde::Deserialize;
 
 use crate::error::Error;
 use crate::provider::{AuthSpec, Model, Patch, Patches, Price};
-use crate::types::Style;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -307,7 +306,7 @@ pub(crate) fn render_patch(name: &str, patch: &Patch) -> String {
         o.push_str(&format!("auth = {}\n", render_auth(auth)));
     }
     if let Some(style) = patch.style {
-        o.push_str(&format!("style = {}\n", toml_str(style_str(style))));
+        o.push_str(&format!("style = {}\n", toml_str(style.as_str())));
     }
     if let Some(discovery) = patch.discovery {
         o.push_str(&format!("discovery = {}\n", toml_str(discovery.as_str())));
@@ -401,10 +400,6 @@ fn toml_float(v: f64) -> String {
     } else {
         format!("{s}.0")
     }
-}
-
-fn style_str(s: Style) -> &'static str {
-    s.as_str()
 }
 
 fn toml_key(k: &str) -> String {

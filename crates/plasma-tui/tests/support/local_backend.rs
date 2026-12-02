@@ -1,6 +1,6 @@
 use plasma_protocol::client::{
     Backend, BoxFuture, CommandRequest, MessageListQuery, PromptRequest, SessionCreateRequest,
-    SessionListQuery, SessionUpdate, SyntheticRequest,
+    SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::{
     AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, CompactionSettings, ConfigEntry, Error,
@@ -383,14 +383,6 @@ impl Backend for RecordingBackend {
     }
     fn move_session<'a>(&'a self, id: &'a str, d: &'a str) -> BoxFuture<'a, Result<()>> {
         self.record_unit("session.move", &[id], vec![], json!({ "directory": d }))
-    }
-    fn synthetic<'a>(&'a self, id: &'a str, r: &'a SyntheticRequest) -> BoxFuture<'a, Result<()>> {
-        self.record_unit(
-            "session.synthetic",
-            &[id],
-            vec![],
-            serde_json::to_value(r).unwrap_or(Value::Null),
-        )
     }
     fn compact<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
         self.record_unit("session.compact", &[id], vec![], Value::Null)

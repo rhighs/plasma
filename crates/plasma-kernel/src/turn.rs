@@ -48,7 +48,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         .ok()
         .flatten();
     loop {
-        let (mut job, cancel) = {
+        let next = {
             let mut runs = k.runs();
             let Some(run) = runs.get_mut(&sid) else {
                 return;
@@ -60,12 +60,31 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
                 k.release(&sid);
                 return;
             };
-            let cancel = CancellationToken::new();
-            run.cancel = Some(cancel.clone());
-            run.model = None;
-            run.compact_requested = false;
-            run.active_request_id = job.request_id.clone();
-            (job, cancel)
+            if job.steer_only {
+                Err(job.request_id)
+            } else {
+                let cancel = CancellationToken::new();
+                run.cancel = Some(cancel.clone());
+                run.model = None;
+                run.compact_requested = false;
+                run.active_request_id = job.request_id.clone();
+                Ok((job, cancel))
+            }
+        };
+        let (mut job, cancel) = match next {
+            Ok(pair) => pair,
+            Err(rid) => {
+                if let Some(rid) = rid {
+                    let _ = k
+                        .append(vec![ev(
+                            &sid,
+                            kind::PROMPT_CANCELLED,
+                            json!({ "request_id": rid }),
+                        )])
+                        .await;
+                }
+                continue;
+            }
         };
         let turn_id = if job.shell.is_none() && job.compact.is_none() {
             id("turn")

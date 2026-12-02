@@ -368,6 +368,17 @@ impl State {
         self.files.remove(sid);
     }
 
+    fn prune_kind_indices(&mut self, indices: &[usize]) {
+        if indices.is_empty() {
+            return;
+        }
+        let dead: HashSet<usize> = indices.iter().copied().collect();
+        for list in self.by_kind.values_mut() {
+            list.retain(|idx| !dead.contains(idx));
+        }
+        self.by_kind.retain(|_, list| !list.is_empty());
+    }
+
     fn evict_session(&mut self, sid: &str) {
         self.evict_session_projections(sid);
         self.agg_kinds.remove(sid);
@@ -375,8 +386,15 @@ impl State {
         self.loaded_aggs.remove(sid);
         self.loaded_agg_max_seq.remove(sid);
         self.file_offsets.remove(sid);
-        self.by_aggregate.remove(sid);
         self.aggregate_seqs.remove(sid);
+        if let Some(indices) = self.by_aggregate.remove(sid) {
+            for &idx in &indices {
+                let ev = &self.events[idx];
+                self.event_ids.remove(&ev.id);
+                self.events_by_seq.remove(&ev.stream_seq);
+            }
+            self.prune_kind_indices(&indices);
+        }
     }
 
     fn apply_index(&mut self, idx: DiskIndex) {
@@ -1050,6 +1068,9 @@ impl Store {
             state.loaded_agg_max_seq.remove(sid);
             state.recovery.remove(sid);
             state.recovery_trackers.remove(sid);
+            // Keep in-memory event indexes intact for the current process so
+            // lagging stream readers can replay events up to `session.deleted`
+            // and closed-question lookups can report that the session ended.
         }
 
         write_index_atomic(&self.store_dir, &state.disk_index())?;
@@ -1742,6 +1763,58 @@ mod tests {
                 .map(|e| e.id.as_str())
                 .collect::<Vec<_>>(),
             ["e1", "e2"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn evict_session_prunes_all_in_memory_event_indexes() -> Result<()> {
+        let mut state = State::new(PathBuf::from("."));
+        state.push_event(Event {
+            stream_seq: 1,
+            id: "ev_create".into(),
+            aggregate_id: "s1".into(),
+            aggregate_seq: 0,
+            kind: kind::SESSION_CREATED.into(),
+            version: 1,
+            data: json!({ "title": "s1", "directory": "/tmp" }),
+            created: 100,
+        })?;
+        state.push_event(Event {
+            stream_seq: 2,
+            id: "ev_task".into(),
+            aggregate_id: "s1".into(),
+            aggregate_seq: 1,
+            kind: "task.updated".into(),
+            version: 1,
+            data: json!({ "task": { "id": "t1", "kind": "resumed" } }),
+            created: 101,
+        })?;
+        state.push_event(Event {
+            stream_seq: 3,
+            id: "ev_other".into(),
+            aggregate_id: "s2".into(),
+            aggregate_seq: 0,
+            kind: kind::SESSION_CREATED.into(),
+            version: 1,
+            data: json!({ "title": "s2", "directory": "/tmp" }),
+            created: 102,
+        })?;
+
+        state.evict_session("s1");
+        assert!(!state.event_ids.contains("ev_create"));
+        assert!(!state.event_ids.contains("ev_task"));
+        assert!(state.event_ids.contains("ev_other"));
+        assert!(!state.events_by_seq.contains_key(&1));
+        assert!(!state.events_by_seq.contains_key(&2));
+        assert!(state.events_by_seq.contains_key(&3));
+        assert!(state.kind_events("task.updated").next().is_none());
+        assert_eq!(
+            state
+                .kind_events(kind::SESSION_CREATED)
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["ev_other"]
         );
         Ok(())
     }

@@ -17,7 +17,7 @@ use std::time::Duration;
 use crate::{Admission, Attachment, Kernel, NewSession};
 use plasma_protocol::client::{
     Backend, BoxFuture, CommandRequest, MessageListQuery, PromptFile, PromptRequest,
-    SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest,
+    SessionCreateRequest, SessionListQuery, SessionUpdate,
 };
 use plasma_protocol::{
     AgentInfo, AttemptStatus, Client, CommandInfo, CompactionSettings, ConfigEntry,
@@ -341,7 +341,7 @@ impl Backend for Local {
 
     fn active_sessions(&self) -> BoxFuture<'_, plasma_protocol::Result<Vec<String>>> {
         Box::pin(async move {
-            let active = self
+            let mut active = self
                 .0
                 .blocking(|r| {
                     Ok(r.sessions()?
@@ -352,6 +352,11 @@ impl Backend for Local {
                         .collect::<Vec<_>>())
                 })
                 .await?;
+            for sid in self.0.k.active_note_sessions() {
+                if !active.contains(&sid) {
+                    active.push(sid);
+                }
+            }
             Ok(active)
         })
     }
@@ -839,29 +844,6 @@ impl Backend for Local {
         })
     }
 
-    fn synthetic<'a>(
-        &'a self,
-        session_id: &'a str,
-        request: &'a SyntheticRequest,
-    ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move {
-            let rid = id("inbox");
-            self.0
-                .k
-                .synthetic(
-                    session_id,
-                    &rid,
-                    &request.text,
-                    request.description.clone(),
-                    request.metadata.clone(),
-                    true,
-                )
-                .await
-                .map_err(kernel_err)?;
-            Ok(())
-        })
-    }
-
     fn compact<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, plasma_protocol::Result<()>> {
         Box::pin(async move {
             self.0.k.compact(session_id).await.map_err(kernel_err)?;
@@ -1046,16 +1028,7 @@ impl App {
                 &s,
                 &view::totals(&r.aggregate_of(&sid, &view::USAGE_KINDS)?),
             );
-            let mut root = sid;
-            for _ in 0..64 {
-                let Some(parent) = r.session(&root)?.val.and_then(|sess| sess.parent_id) else {
-                    break;
-                };
-                if parent == root {
-                    break;
-                }
-                root = parent;
-            }
+            let root = crate::board::tree_root_in(r, &sid)?;
             let todos = crate::todo::items(&r.aggregate_of(&root, &[crate::kind::TODO_UPDATED])?);
             if !todos.is_empty() {
                 row["todos"] = json!(todos);

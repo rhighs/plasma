@@ -15,7 +15,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // when spawned with CREATE_NO_WINDOW and redirected stdio; guard it so stderr
 // stays clean while still configuring UTF-8 whenever a console handle exists.
 const UTF8: &str = "$OutputEncoding=[System.Text.UTF8Encoding]::new($false);try{[Console]::OutputEncoding=$OutputEncoding}catch{};$global:LASTEXITCODE=0;";
-const EXIT_PROPAGATE: &str = ";if($LASTEXITCODE -and $LASTEXITCODE -ne 0){exit $LASTEXITCODE}";
+const EXIT_PROPAGATE: &str = "\nif($LASTEXITCODE -and $LASTEXITCODE -ne 0){exit $LASTEXITCODE}";
 
 impl Flavor {
     pub fn program(self) -> &'static str {
@@ -120,7 +120,9 @@ mod tests {
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
         );
         assert!(ps[4].contains("try{[Console]::OutputEncoding="));
-        assert!(ps[4].contains(" ls;if($LASTEXITCODE"));
+        assert!(ps[4].contains(" ls\nif($LASTEXITCODE"));
+        let commented = Flavor::Pwsh.args("echo hi # trailing comment");
+        assert!(commented[4].contains("# trailing comment\nif($LASTEXITCODE"));
         assert_eq!(
             Flavor::Cmd.args("dir & echo 1"),
             ["/D", "/S", "/C", "\"chcp 65001>nul & dir & echo 1\""]

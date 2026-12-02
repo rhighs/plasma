@@ -198,6 +198,7 @@ impl Kernel {
             None if input.updates.is_some()
                 || input.step.is_some()
                 || input.id.is_some()
+                || input.title.is_some()
                 || input.status.is_some() =>
             {
                 "update"

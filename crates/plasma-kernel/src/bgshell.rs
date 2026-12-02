@@ -95,7 +95,7 @@ impl Kernel {
             {
                 break text;
             }
-            if !self.has_bg(sid) {
+            if !self.has_bg(sid) && !self.notes_flushing(sid) {
                 if let Some(text) = self
                     .take_notes(sid)
                     .await
@@ -195,6 +195,10 @@ impl Kernel {
             Err(err) => {
                 let _ = tokio::fs::remove_file(&path).await;
                 task.log = None;
+                task.background = false;
+                if let Some(l) = self.live_tasks().get_mut(&task.id) {
+                    l.task.background = false;
+                }
                 task.status = if matches!(err, ToolError::Cancelled) {
                     "cancelled"
                 } else {
@@ -204,9 +208,11 @@ impl Kernel {
                 task.error = Some(err.to_string());
                 task.updated = now();
                 task.completed = Some(task.updated);
-                self.save(&task)
-                    .await
-                    .map_err(|e| ToolError::Failed(e.to_string()))?;
+                if let Err(e) = self.save(&task).await {
+                    self.live_tasks().remove(&task.id);
+                    self.sync_task_lock(sid);
+                    return Err(ToolError::Failed(e.to_string()));
+                }
                 Err(err)
             }
         }

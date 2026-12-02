@@ -250,13 +250,6 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         unimplemented("move_session")
     }
-    fn synthetic<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _request: &'a SyntheticRequest,
-    ) -> BoxFuture<'a, Result<()>> {
-        unimplemented("synthetic")
-    }
     fn compact<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<()>> {
         unimplemented("compact")
     }
@@ -553,9 +546,6 @@ impl Client {
     pub async fn move_session(&self, session_id: &str, directory: &str) -> Result<()> {
         self.backend.move_session(session_id, directory).await
     }
-    pub async fn synthetic(&self, session_id: &str, request: &SyntheticRequest) -> Result<()> {
-        self.backend.synthetic(session_id, request).await
-    }
     pub async fn compact(&self, session_id: &str) -> Result<()> {
         self.backend.compact(session_id).await
     }
@@ -778,16 +768,6 @@ pub struct CommandRequest {
 pub struct SessionUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<Value>,
-}
-
-/// The body of `synthetic`.
-#[derive(Debug, Clone, Serialize)]
-pub struct SyntheticRequest {
-    pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
 }
