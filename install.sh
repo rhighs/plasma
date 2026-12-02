@@ -32,8 +32,12 @@ sign_bin() {
 tmp=""
 staged=""
 cleanup() {
-  [ -n "$staged" ] && rm -f "$staged"
-  [ -n "$tmp" ] && rm -rf "$tmp"
+  if [ -n "$staged" ]; then
+    rm -f "$staged"
+  fi
+  if [ -n "$tmp" ]; then
+    rm -rf "$tmp"
+  fi
 }
 trap cleanup EXIT INT TERM
 
