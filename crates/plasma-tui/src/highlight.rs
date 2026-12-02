@@ -231,7 +231,7 @@ fn convert(
     let mut converted = match theme.color_tier() {
         crate::theme::ColorTier::Mono => ratatui::style::Style::default(),
         _ if plain_text == Some(style.foreground) => {
-            ratatui::style::Style::default().fg(ratatui::style::Color::Reset)
+            theme.style(crate::theme::TextRole::Code)
         }
         _ => {
             let (red, green, blue) = (style.foreground.r, style.foreground.g, style.foreground.b);

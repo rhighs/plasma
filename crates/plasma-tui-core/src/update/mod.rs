@@ -26,6 +26,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         state.home_return = None;
         state.home_return_rev = None;
     }
+    let had_form = state.requests.form_in(&state.request_scope()).is_some();
     let mut effects = reduce(state, msg);
     effects.retain(|effect| {
         let Effect::FetchForms {
@@ -43,7 +44,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         true
     });
     hold_while_scrolled(state);
-    if state.stop_ask.is_some() && state.requests.form_in(&state.request_scope()).is_some() {
+    if !had_form
+        && state.overlays.is_empty()
+        && state.stop_ask.is_some()
+        && state.requests.form_in(&state.request_scope()).is_some()
+    {
         state.stop_ask = None;
     }
     effects
@@ -150,10 +155,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.transcript.hold(&session_id);
             Vec::new()
         }
-        Msg::ReleaseTranscript { session_id } => {
-            state.transcript.release(&session_id);
-            Vec::new()
-        }
         Msg::FormsLoaded {
             session_id,
             forms,
@@ -219,10 +220,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             message,
         } => session::action_failed(state, session_id, &message),
         Msg::SelectSession { session_id } => session::select_session(state, &session_id),
-        Msg::ScrollRequests { delta, total_rows } => {
-            state.requests.scroll_by(delta, total_rows);
-            Vec::new()
-        }
         Msg::ScrollTranscript { delta } => {
             state.scroll.scroll(delta);
             if delta > 0 && state.scroll.following() {

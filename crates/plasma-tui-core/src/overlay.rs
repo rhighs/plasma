@@ -660,18 +660,10 @@ pub fn task_tree_root<'a>(state: &'a AppState, start: &'a str) -> &'a str {
     let mut root = start;
     let mut seen = HashSet::new();
     while seen.insert(root) {
-        let parent = state
-            .sessions
-            .get(root)
-            .and_then(|session| session.parent_id.as_deref())
-            .or_else(|| {
-                state.tasks.tasks().find_map(|task| {
-                    (task.session_id.as_deref() == Some(root)
-                        && task.kind.as_deref() != Some("resumed"))
-                    .then_some(task.parent_id.as_str())
-                })
-            });
-        let Some(parent) = parent.filter(|parent| !seen.contains(*parent)) else {
+        let Some(parent) = state
+            .task_parent(root)
+            .filter(|parent| !seen.contains(*parent))
+        else {
             break;
         };
         root = parent;
@@ -679,15 +671,50 @@ pub fn task_tree_root<'a>(state: &'a AppState, start: &'a str) -> &'a str {
     root
 }
 
-/// Resolve the underlying `TaskInfo` for one `/tasks` (`Overlay::Agents`) row id.
+/// Every session id belonging to the task/session tree rooted at `root`.
+fn task_tree_owners(state: &AppState, root: &str) -> HashSet<String> {
+    let mut owners: HashSet<String> = HashSet::from([root.to_owned()]);
+    let mut queue: Vec<String> = vec![root.to_owned()];
+    while let Some(owner) = queue.pop() {
+        for summary in state.sessions.summaries() {
+            let child_of_owner = summary.parent_id.as_deref() == Some(owner.as_str())
+                || state.resumed_parent(&summary.id) == Some(owner.as_str());
+            if child_of_owner && owners.insert(summary.id.clone()) {
+                queue.push(summary.id.clone());
+            }
+        }
+        for task in state.tasks.tasks() {
+            if task.parent_id == owner
+                && task.kind.as_deref() != Some("shell")
+                && let Some(child_id) = &task.session_id
+                && owners.insert(child_id.clone())
+            {
+                queue.push(child_id.clone());
+            }
+        }
+    }
+    owners
+}
+
+/// Resolve the underlying `TaskInfo` for one `/tasks` (`Overlay::Agents`) row id,
+/// scoped to the active session's task tree.
 pub fn agent_row_task<'a>(state: &'a AppState, row_id: &str) -> Option<&'a plasma_protocol::TaskInfo> {
     if let Some(task_id) = row_id.strip_prefix("task:") {
         return state.tasks.task(task_id);
     }
+    let owners = state
+        .active_session()
+        .map(|active| task_tree_owners(state, task_tree_root(state, active)));
     state
         .tasks
         .tasks()
-        .filter(|task| task.session_id.as_deref() == Some(row_id))
+        .filter(|task| {
+            task.kind.as_deref() != Some("shell")
+                && task.session_id.as_deref() == Some(row_id)
+                && owners
+                    .as_ref()
+                    .is_none_or(|set| set.contains(&task.parent_id))
+        })
         .max_by(|a, b| {
             a.time
                 .updated
@@ -741,28 +768,7 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
         return Vec::new();
     };
     let root = task_tree_root(state, active);
-
-    // Collect every session in the tree rooted at `root` (including nested children).
-    let mut owners: HashSet<String> = HashSet::from([root.to_owned()]);
-    let mut queue: Vec<String> = vec![root.to_owned()];
-    while let Some(owner) = queue.pop() {
-        for summary in state.sessions.summaries() {
-            if summary.parent_id.as_deref() == Some(owner.as_str())
-                && owners.insert(summary.id.clone())
-            {
-                queue.push(summary.id.clone());
-            }
-        }
-        for task in state.tasks.tasks() {
-            if task.parent_id == owner
-                && task.kind.as_deref() != Some("shell")
-                && let Some(child_id) = &task.session_id
-                && owners.insert(child_id.clone())
-            {
-                queue.push(child_id.clone());
-            }
-        }
-    }
+    let owners = task_tree_owners(state, root);
 
     // Index newest TaskInfo per child session_id so SessionSummary rows preserve
     // Waiting / Pending / Failed / slug / model / error metadata.

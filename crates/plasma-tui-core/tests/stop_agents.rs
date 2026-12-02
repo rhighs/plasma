@@ -98,3 +98,76 @@ fn switching_session_drops_a_pending_stop_question() {
     );
     assert!(state.stop_ask.is_none());
 }
+
+#[test]
+fn stop_confirmation_survives_an_already_pending_form() -> Result<(), Box<dyn std::error::Error>> {
+    let mut state = ready();
+    common::send_json(
+        &mut state,
+        "evt_form",
+        "form.created",
+        2.0,
+        serde_json::json!({
+            "form": {
+                "id": "frm_1", "sessionID": "ses_1", "title": "Question",
+                "fields": [{ "type": "string", "key": "q0", "title": "Proceed?" }]
+            }
+        }),
+    )?;
+    assert!(state.requests.form_in(&state.request_scope()).is_some());
+
+    // Asking to stop a task (e.g. from `/tasks` or `ShellView`) while a form is
+    // already waiting must keep `stop_ask` intact so `y` cancels the task.
+    ask(&mut state, &["tsk_1"], "scout");
+    assert!(
+        state.stop_ask.is_some(),
+        "pre-existing pending form must not wipe a new stop confirmation"
+    );
+    let effects = update(&mut state, Msg::AnswerStop { yes: true });
+    assert_eq!(
+        effects,
+        vec![Effect::CancelTasks {
+            task_ids: ids(&["tsk_1"])
+        }]
+    );
+    Ok(())
+}
+
+#[test]
+fn clearing_todos_on_root_never_resurrects_stale_child_checklist()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut state = ready();
+    let mut child = common::session_info("ses_child", Some("ses_1"), "worker", 10.0, 0.0)?;
+    child.todos = vec![plasma_protocol::TodoItem {
+        id: "t1".into(),
+        title: "step one".into(),
+        status: plasma_protocol::TodoStatus::InProgress,
+        owner: None,
+    }];
+    update(&mut state, Msg::SessionLoaded(Box::new(child)));
+    assert!(
+        !state.todos.contains_key("ses_child"),
+        "child SessionInfo todos must be stored under the root session"
+    );
+    assert_eq!(state.active_todos().len(), 1);
+
+    // Clearing todos on root clears the checklist for both root and child views.
+    common::send_json(
+        &mut state,
+        "evt_todo_clear",
+        "session.todo",
+        20.0,
+        serde_json::json!({ "sessionID": "ses_1", "todos": [] }),
+    )?;
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_child".into(),
+        },
+    );
+    assert!(
+        state.active_todos().is_empty(),
+        "cleared root checklist must stay empty when viewing a child session"
+    );
+    Ok(())
+}

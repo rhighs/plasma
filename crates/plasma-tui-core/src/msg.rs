@@ -103,10 +103,6 @@ pub enum Msg {
     HoldTranscript {
         session_id: String,
     },
-    /// Release one hold; trimming resumes when none remain.
-    ReleaseTranscript {
-        session_id: String,
-    },
     /// A form list response.
     FormsLoaded {
         generation: u64,
@@ -210,11 +206,6 @@ pub enum Msg {
     ModelSelectionSaved {
         session_id: Option<String>,
         result: Result<plasma_protocol::ModelSelection, String>,
-    },
-    /// Scroll the request zone without changing the answer target.
-    ScrollRequests {
-        delta: isize,
-        total_rows: usize,
     },
     /// Scroll the fullscreen transcript; negative moves toward older rows.
     ScrollTranscript {

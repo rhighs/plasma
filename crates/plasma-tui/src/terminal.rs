@@ -249,12 +249,6 @@ pub fn should_probe_keyboard_with(
     true
 }
 
-/// Probe the keyboard protocol once, before the input thread starts. The probe
-/// enables raw mode itself when it is not already on.
-pub fn probe_keyboard() -> bool {
-    probe_keyboard_with(false)
-}
-
 fn probe_keyboard_with(explicit: bool) -> bool {
     if !should_probe_keyboard_with(&|name| std::env::var(name).ok(), tmux_features, explicit) {
         return false;

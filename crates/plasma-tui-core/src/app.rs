@@ -885,13 +885,6 @@ impl Requests {
         }
         self.generation = generation;
     }
-
-    pub fn clear(&mut self) {
-        self.forms.clear();
-        self.inputs.clear();
-        self.open = None;
-        self.scroll = 0;
-    }
 }
 
 fn typing_custom(input: &FormInput, field: &FormField) -> bool {

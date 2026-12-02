@@ -853,7 +853,21 @@ pub(crate) fn fit_end(text: &str, room: usize, overflow: &str) -> String {
     if measure(text) <= room {
         return text.to_string();
     }
-    let keep = room.saturating_sub(grapheme_width(overflow));
+    let mark_w = grapheme_width(overflow);
+    if room < mark_w {
+        let mut out = String::new();
+        let mut used = 0;
+        for grapheme in text.graphemes(true) {
+            let width = grapheme_width(grapheme);
+            if used + width > room {
+                break;
+            }
+            out.push_str(grapheme);
+            used += width;
+        }
+        return out;
+    }
+    let keep = room - mark_w;
     let mut out = String::new();
     let mut used = 0;
     for grapheme in text.graphemes(true) {

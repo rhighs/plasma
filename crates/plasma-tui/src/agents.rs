@@ -851,25 +851,6 @@ pub fn spinner(now: f64, theme: Theme) -> &'static str {
     theme.spinner(now)
 }
 
-/// Reads at most the final 4 KiB of a background shell log file and returns
-/// its newest non-empty line for quick inspection in the TUI.
-pub fn tail_log(path: &str) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    const MAX_TAIL: u64 = 4096;
-    let mut file = std::fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    let start = len.saturating_sub(MAX_TAIL);
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let mut buf = Vec::new();
-    file.take(MAX_TAIL).read_to_end(&mut buf).ok()?;
-    let text = String::from_utf8_lossy(&buf);
-    text.lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| one_line(line).chars().take(160).collect())
-}
-
 /// The line above the composer while the active session works: a spinner, a
 /// shimmering strip of model-written words on what it is doing, how long the
 /// turn has run and how to stop it. Before the first words arrive, or with

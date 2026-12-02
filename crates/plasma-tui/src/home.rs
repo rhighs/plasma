@@ -5,7 +5,7 @@
 //! Now, then Recent. A short view trims panel rows first, lowest priority
 //! first, and says `+N more`; the header and the hint stay.
 
-use crate::layout::{clip_line, grapheme_width, measure, measured};
+use crate::layout::{clip_line, fit_end, measure, measured};
 use crate::overlays::sessions::short_dir;
 use crate::overlays::{key_hints, state_label};
 use crate::sanitise::one_line;
@@ -14,7 +14,6 @@ use plasma_tui_core::home::{Home, Item, Kind, Panel, PanelId, Selected};
 use plasma_tui_core::{AppState, chord_label};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Width from which the panels sit in two columns.
 pub const TWO_COLUMNS: u16 = 100;
@@ -504,10 +503,10 @@ fn render(
             TextRole::Primary
         };
         let tag = tag(item);
-        let name = fit(
+        let name = fit_end(
             &clean_line(&item.name),
             name_w.saturating_sub(tag.len()),
-            theme,
+            theme.overflow(),
         );
         let mut spans = vec![
             Span::styled(
@@ -537,14 +536,17 @@ fn render(
             };
             spans.push(Span::styled(sep, theme.style(TextRole::Faint)));
             spans.push(Span::styled(
-                pad(&fit(&clean_line(&item.label), label_w, theme), label_w),
+                pad(
+                    &fit_end(&clean_line(&item.label), label_w, theme.overflow()),
+                    label_w,
+                ),
                 theme.style(role),
             ));
         }
         if with_when && !when.is_empty() {
             spans.push(Span::styled(sep, theme.style(TextRole::Faint)));
             spans.push(Span::styled(
-                fit(when, when_w, theme),
+                fit_end(when, when_w, theme.overflow()),
                 theme.style(TextRole::Faint),
             ));
         }
@@ -586,29 +588,6 @@ fn side_by_side(
             Line::from(spans)
         })
         .collect()
-}
-
-/// `text` cut to `width` cells with the theme's overflow mark.
-fn fit(text: &str, width: usize, theme: Theme) -> String {
-    if measure(text) <= width {
-        return text.to_string();
-    }
-    let mark = theme.overflow();
-    let keep = width.saturating_sub(grapheme_width(mark));
-    let mut out = String::new();
-    let mut used = 0;
-    for g in text.graphemes(true) {
-        let w = grapheme_width(g);
-        if used + w > keep {
-            break;
-        }
-        out.push_str(g);
-        used += w;
-    }
-    if width > 0 {
-        out.push_str(mark);
-    }
-    out
 }
 
 fn clean_line(input: &str) -> String {

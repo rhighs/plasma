@@ -557,11 +557,6 @@ fn overlay_key(key: KeyEvent, sideways: bool) -> Option<Action> {
 }
 
 fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Action> {
-    if context.stop_ask {
-        return Some(Action::StopAnswer(
-            key.code == KeyCode::Char('y') && plain(key),
-        ));
-    }
     if is_ctrl(key, KeyCode::Char('c')) {
         return Some(Action::ClearDraft);
     }

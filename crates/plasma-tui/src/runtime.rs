@@ -261,6 +261,23 @@ impl Trail {
         }
     }
 
+    /// Rebuild the breadcrumb trail from `session_id`'s parent chain (empty for
+    /// a root session), used when jumping directly via `/sessions`.
+    pub fn for_session(state: &AppState, session_id: &str) -> Self {
+        let mut parents = Vec::new();
+        let mut seen = BTreeSet::from([session_id.to_owned()]);
+        let mut cur = session_id;
+        while let Some(parent) = state.task_parent(cur) {
+            if !seen.insert(parent.to_owned()) {
+                break;
+            }
+            parents.push(parent.to_owned());
+            cur = parent;
+        }
+        parents.reverse();
+        Self { parents }
+    }
+
     /// Pop the most recent parent from the trail.
     pub fn back(&mut self) -> Option<String> {
         self.parents.pop()
@@ -1021,7 +1038,7 @@ impl Runtime {
                         });
                     }
                 }
-                Action::ClearDraft | Action::Interrupt => {
+                Action::ClearDraft => {
                     let stop = self.shell_view.as_ref().and_then(|v| {
                         let task = self.state.tasks.task(&v.task_id)?;
                         crate::shell_view::stoppable(Some(task))
@@ -1375,12 +1392,18 @@ impl Runtime {
                     return;
                 }
                 // Record the session left behind in the breadcrumb trail when a list opens a new one.
+                // Jumping between unrelated roots via `/sessions` rebuilds the trail from the target's lineage.
+                let overlay_kind = self.state.overlays.top_surface().map(|s| s.kind());
                 let prev = self.state.active_session().map(str::to_owned);
                 self.send(Msg::OverlayAccept);
                 if let Some(cur) = self.state.active_session().map(str::to_owned)
                     && prev.as_deref() != Some(cur.as_str())
                 {
-                    self.view.trail.enter(prev.as_deref(), &cur);
+                    if overlay_kind == Some(Overlay::Sessions) {
+                        self.view.trail = Trail::for_session(&self.state, &cur);
+                    } else {
+                        self.view.trail.enter(prev.as_deref(), &cur);
+                    }
                 }
             }
             Action::Sideways(delta) => self.send(Msg::OverlaySideways { delta }),
@@ -2129,7 +2152,7 @@ impl Runtime {
                 Line::from(vec![
                     Span::raw(" "),
                     Span::styled(
-                        format!("stop {}? y/n", ask.label),
+                        format!("stop {}? y/n", crate::sanitise::one_line(&ask.label)),
                         theme.style(TextRole::Waiting),
                     ),
                 ]),
@@ -3635,6 +3658,30 @@ mod runtime_tests {
             view.back(&state),
             BackOutcome::LeaveChild("parent".into())
         );
+
+        // Switching to an unrelated root via `/sessions` rebuilds an empty trail,
+        // while switching directly to a child builds `[root]`.
+        let root_a: plasma_protocol::SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "root_a",
+            "title": "root a",
+            "cost": 0.0,
+            "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+            "location": { "directory": "/tmp" },
+            "time": { "created": 1.0, "updated": 1.0 }
+        }))?;
+        let child_b: plasma_protocol::SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "child_b",
+            "parentID": "root_a",
+            "title": "child b",
+            "cost": 0.0,
+            "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+            "location": { "directory": "/tmp" },
+            "time": { "created": 2.0, "updated": 2.0 }
+        }))?;
+        state.sessions.insert(&root_a);
+        state.sessions.insert(&child_b);
+        assert!(Trail::for_session(&state, "root_a").is_empty());
+        assert_eq!(Trail::for_session(&state, "child_b").parents(), ["root_a"]);
         assert!(view.trail.is_empty());
         Ok(())
     }

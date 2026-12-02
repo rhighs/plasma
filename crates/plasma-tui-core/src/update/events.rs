@@ -353,10 +353,14 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
         "session.todo" => {
             if let Some(data) = decode::<TodoNote>(state, event) {
                 state.record_progress(&data.session_id, event.created);
-                if data.todos.is_empty() {
+                let root = crate::overlay::task_tree_root(state, &data.session_id).to_owned();
+                if root != data.session_id {
                     state.todos.remove(&data.session_id);
+                }
+                if data.todos.is_empty() {
+                    state.todos.remove(&root);
                 } else {
-                    state.todos.insert(data.session_id, data.todos);
+                    state.todos.insert(root, data.todos);
                 }
             }
             Vec::new()

@@ -169,15 +169,6 @@ impl Sessions {
         entry.metadata_event_time = Some(time);
     }
 
-    /// Show an optimistic title change until the next session read.
-    pub fn set_title(&mut self, session_id: &str, title: String) {
-        let entry = self
-            .entries
-            .entry(session_id.to_string())
-            .or_insert_with(|| SessionSummary::new(session_id));
-        entry.title = Some(title);
-    }
-
     /// Insert or refresh a summary without dropping the local running state.
     pub fn insert(&mut self, info: &SessionInfo) {
         let mut summary = SessionSummary::from_info(info);
@@ -202,16 +193,6 @@ impl Sessions {
         if let Some(entry) = self.entries.get_mut(id) {
             entry.resumed_parent_id = parent;
         }
-    }
-
-    /// Update token and cost accounting from a session fact.
-    pub fn apply_usage(&mut self, session_id: &str, cost: f64, tokens: &TokenUsage) {
-        let entry = self
-            .entries
-            .entry(session_id.to_string())
-            .or_insert_with(|| SessionSummary::new(session_id));
-        entry.cost = cost;
-        entry.tokens = tokens.clone();
     }
 
     /// Add one finished step to a known session's totals, so the footer moves
@@ -288,11 +269,6 @@ impl Sessions {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
-    }
-
-    /// Remove one summary, used when the server reports deletion.
-    pub fn remove(&mut self, session_id: &str) -> Option<SessionSummary> {
-        self.entries.remove(session_id)
     }
 }
 

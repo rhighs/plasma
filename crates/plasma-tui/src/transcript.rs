@@ -1938,6 +1938,7 @@ impl Renderer {
                     style,
                 );
                 let limit = if open { wrapped.len() } else { 2 };
+                let omitted = wrapped.len().saturating_sub(limit);
                 for (idx, mut line) in wrapped.into_iter().take(limit).enumerate() {
                     let prefix = if idx == 0 {
                         Span::styled(elbow.clone(), theme.style(TextRole::Faint))
@@ -1946,6 +1947,13 @@ impl Renderer {
                     };
                     line.spans.insert(0, prefix);
                     lines.push(clip_line(line, width, theme));
+                }
+                if omitted > 0 {
+                    let pad = lead.saturating_sub(INDENT);
+                    lines.extend(indent(
+                        vec![diff::omitted(omitted, width.saturating_sub(pad), theme)],
+                        pad,
+                    ));
                 }
             } else if task.status == TaskStatus::Completed && !resumed {
                 lines.push(clip_line(

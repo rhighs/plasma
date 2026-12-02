@@ -36,10 +36,14 @@ pub(super) fn session_loaded(state: &mut AppState, info: SessionInfo) -> Vec<Eff
     let before: Vec<_> = task_lineage(state).into_iter().map(str::to_owned).collect();
     state.sessions.insert(&info);
     state.tasks.apply_usage(&info.id, info.cost, &info.tokens);
-    if info.todos.is_empty() {
+    let todo_root = crate::overlay::task_tree_root(state, &info.id).to_owned();
+    if todo_root != info.id {
         state.todos.remove(&info.id);
+    }
+    if info.todos.is_empty() {
+        state.todos.remove(&todo_root);
     } else {
-        state.todos.insert(info.id.clone(), info.todos.clone());
+        state.todos.insert(todo_root, info.todos.clone());
     }
     if state.sessions.is_running(&info.id) && info.time.updated > 0.0 {
         state.record_progress(&info.id, info.time.updated);
@@ -180,7 +184,9 @@ pub(super) fn tasks_loaded(
         }
     }
     state.tasks.replace_tasks(&session_id, tasks);
-    settle(state, Overlay::Agents);
+    if !state.sessions.loading() || !crate::overlay::agent_rows(state).is_empty() {
+        settle(state, Overlay::Agents);
+    }
     let attachments: HashSet<_> = state
         .sessions
         .summaries()
@@ -309,6 +315,7 @@ pub(super) fn action_failed(
     session_id: Option<String>,
     message: &str,
 ) -> Vec<Effect> {
+    warn(state, &format!("failed: {message}"));
     let Some(session_id) = session_id.or_else(|| state.active_session.clone()) else {
         return Vec::new();
     };

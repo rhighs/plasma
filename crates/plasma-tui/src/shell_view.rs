@@ -385,10 +385,14 @@ fn build_body_rows(
     }
     rows.push(clip_line(Line::from(meta), width, theme));
 
-    rows.push(Line::from(vec![
-        Span::raw(" "),
-        Span::styled(theme.rule(inner), theme.style(TextRole::Faint)),
-    ]));
+    rows.push(clip_line(
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled(theme.rule(inner), theme.style(TextRole::Faint)),
+        ]),
+        width,
+        theme,
+    ));
 
     if truncated_bytes > 0 {
         let kb = truncated_bytes.div_ceil(1024);

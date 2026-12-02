@@ -155,11 +155,6 @@ fn styled_key_hints_sep(pairs: &[(String, &str)], sep: &str, theme: Theme) -> Li
     Line::from(spans)
 }
 
-/// Two-tone key hint row: keycap in `Dim`, action verb in `Faint`.
-pub(crate) fn styled_key_hints(pairs: &[(String, &str)], theme: Theme) -> Line<'static> {
-    styled_key_hints_sep(pairs, "   ", theme)
-}
-
 /// Fit key hints to `width`: tighten gaps first, then drop secondary hints
 /// while preserving `enter` and `esc` (primary action and exit).
 pub(crate) fn fit_key_hints(pairs: &[(String, &str)], width: u16, theme: Theme) -> Line<'static> {
@@ -237,12 +232,6 @@ fn footer_pairs(kind: plasma_tui_core::Overlay, theme: Theme) -> Vec<(String, &'
     pairs
 }
 
-/// The key hint under a list overlay: concise, key-highlighted actions without
-/// static filler text.
-pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
-    styled_key_hints(&footer_pairs(kind, theme), theme)
-}
-
 /// The key hint under a list overlay, fitted to `width` so `enter` and `esc`
 /// survive narrow mobile viewports.
 pub fn footer_for_width(kind: plasma_tui_core::Overlay, width: u16, theme: Theme) -> Line<'static> {
@@ -309,7 +298,9 @@ pub fn request_zone_for_state(
             .map(str::trim)
             .filter(|s| !s.is_empty());
         match (name, title) {
-            (Some(name), Some(title)) if name != title => Some(format!("{name} · {title}")),
+            (Some(name), Some(title)) if name != title => {
+                Some(format!("{name} {} {title}", theme.separator()))
+            }
             (Some(name), _) => Some(name.to_owned()),
             (None, Some(title)) => Some(title.to_owned()),
             (None, None) => None,
@@ -350,19 +341,23 @@ fn request_zone_with_origin(
                     .is_some_and(|s| !s.trim().is_empty())
         });
         if has_meta_origin {
-            return questions::origin(form, theme);
+            return clip_line(questions::origin(form, theme), width, theme);
         }
         let label = resolve_origin(&form.session_id).unwrap_or_else(|| form.session_id.clone());
-        Line::from(vec![
-            Span::styled(
-                format!("{} ", theme.check()),
-                theme.style(TextRole::Waiting),
-            ),
-            Span::styled(
-                crate::sanitise::one_line(&label),
-                theme.style(TextRole::AgentName),
-            ),
-        ])
+        clip_line(
+            Line::from(vec![
+                Span::styled(
+                    format!("{} ", theme.check()),
+                    theme.style(TextRole::Waiting),
+                ),
+                Span::styled(
+                    crate::sanitise::one_line(&label),
+                    theme.style(TextRole::AgentName),
+                ),
+            ]),
+            width,
+            theme,
+        )
     };
     let form = requests.form_in(scope);
     // The zone shows at most one form of this scope, and counts only the
@@ -381,7 +376,7 @@ fn request_zone_with_origin(
     let mut form_rows = None;
     if let Some(form) = form {
         if plasma_tui_core::is_posted(form) {
-            lines.push(questions::origin(form, theme));
+            lines.push(clip_line(questions::origin(form, theme), width, theme));
         } else if form.session_id != *active && max_rows > 3 {
             lines.push(origin(form));
         }
@@ -427,10 +422,14 @@ fn request_zone_with_origin(
         }
     };
     if hidden_row {
-        shown.push(Line::from(Span::styled(
-            format!("{hidden} more waiting"),
-            theme.style(TextRole::Faint),
-        )));
+        shown.push(clip_line(
+            Line::from(Span::styled(
+                format!("{hidden} more waiting"),
+                theme.style(TextRole::Faint),
+            )),
+            width,
+            theme,
+        ));
     }
     shown
 }
