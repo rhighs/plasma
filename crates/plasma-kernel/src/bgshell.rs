@@ -358,7 +358,10 @@ impl Kernel {
                 (_, true, _) => ("failed", Some("timed out".to_owned())),
                 (_, _, Some(0)) => ("completed", None),
                 (_, _, Some(n)) => ("failed", Some(format!("exit {n}"))),
-                _ => ("failed", Some("killed by a signal".to_owned())),
+                _ => (
+                    "failed",
+                    Some(end.error.unwrap_or_else(|| "killed by a signal".to_owned())),
+                ),
             };
             let code = end
                 .exit
@@ -617,6 +620,7 @@ mod tests {
         let res = k
             .finish_shell(&sid, task.clone(), token.clone(), &ctx_cancel, async {
                 plasma_tools::BgEnd {
+                    error: None,
                     exit: Some(0),
                     tail: String::new(),
                     timed_out: false,
@@ -652,6 +656,7 @@ mod tests {
         let res = k
             .finish_shell(&sid, task2.clone(), token2.clone(), &ctx_cancel, async {
                 plasma_tools::BgEnd {
+                    error: None,
                     exit: Some(0),
                     tail: String::new(),
                     timed_out: false,

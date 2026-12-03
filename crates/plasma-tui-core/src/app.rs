@@ -792,6 +792,18 @@ impl Requests {
         self.generation = generation;
     }
 
+    pub(crate) fn expire_blocking_questions(&mut self, session_id: &str) {
+        let expired: Vec<_> = self
+            .forms
+            .iter()
+            .filter(|form| form.session_id == session_id && is_question(form) && !is_posted(form))
+            .map(|form| form.id.clone())
+            .collect();
+        for id in expired {
+            self.resolve_form(&id);
+        }
+    }
+
     pub fn replace_questions(&mut self, questions: Vec<FormInfo>) {
         let generation = self.generation;
         let keep: Vec<&str> = questions.iter().map(|form| form.id.as_str()).collect();

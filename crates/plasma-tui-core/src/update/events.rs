@@ -593,6 +593,7 @@ fn inbox_enqueued(state: &mut AppState, created: f64, data: InboxEnqueued) {
 }
 
 fn turn_ended(state: &mut AppState, event: &Event, data: TurnEnded) {
+    state.requests.expire_blocking_questions(&data.session_id);
     clear_retry_notice(state, &data.session_id, None);
     live_status(state, &data.session_id, SessionStatus::Idle);
     state.transcript.clear_active_retry(&data.session_id);

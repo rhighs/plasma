@@ -1391,7 +1391,9 @@ impl Kernel {
         let (sid, prompt) = (t.session_id.clone(), t.prompt.clone());
         let turn = async {
             let end = self.inner.ends.wait(&sid, Some(&rid));
-            let admission = self.prompt(&sid, &rid, &prompt).await?;
+            let admission = self
+                .prompt_files(&sid, &rid, &prompt, Vec::new(), false)
+                .await?;
             if admission == Admission::Duplicate {
                 if let Some(reason) = self.recorded_turn_reason(&sid, &rid).await? {
                     return Ok(reason);

@@ -32,6 +32,7 @@ pub(crate) struct ShellArgs {
 }
 
 pub struct BgEnd {
+    pub error: Option<String>,
     pub exit: Option<i32>,
     pub cancelled: bool,
     pub timed_out: bool,
@@ -184,6 +185,8 @@ async fn collect(
     let mut log = file.map(|f| LogWriter::new(f, LOG_CAP));
     let mut status = None;
     let mut closed = false;
+    let mut probe = tokio::time::interval(Duration::from_secs(1));
+    probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let failure = loop {
         if closed && status.is_some() {
             break None;
@@ -202,6 +205,12 @@ async fn collect(
                 }
                 None => closed = true,
             },
+            _ = probe.tick(), if cfg!(any(target_os = "macos", target_os = "linux")) && status.is_none() => {
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                if let Some(reason) = stopped_shell(group.0) {
+                    break Some(Error::Failed(reason));
+                }
+            }
             exit = child.wait(), if status.is_none() => {
                 match exit {
                     Ok(exit) => status = Some(exit),
@@ -237,6 +246,10 @@ async fn collect(
     let exit = status.and_then(|s| s.code());
     let lines: Vec<&str> = kept.lines().collect();
     let end = BgEnd {
+        error: match &failure {
+            Some(Error::Failed(reason)) => Some(reason.clone()),
+            _ => None,
+        },
         exit,
         cancelled: matches!(failure, Some(Error::Cancelled)),
         timed_out: matches!(failure, Some(Error::Timeout(..))),
@@ -453,6 +466,30 @@ fn keep(kept: &mut String, data: &str) {
     if kept.len() > 2 * KEEP {
         trim_kept(kept);
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn stopped_shell(pid: Option<u32>) -> Option<String> {
+    use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, waitid};
+    let pid = Pid::from_raw(i32::try_from(pid?).ok()?)?;
+    let stop = waitid(
+        WaitId::Pid(pid),
+        WaitIdOptions::STOPPED | WaitIdOptions::NOHANG,
+    )
+    .ok()??
+    .stopping_signal()?;
+    let reason = if stop == Signal::TTIN.as_raw() {
+        "SIGTTIN"
+    } else if stop == Signal::TTOU.as_raw() {
+        "SIGTTOU"
+    } else {
+        return Some(format!(
+            "shell stopped by signal {stop}; terminated the stopped job"
+        ));
+    };
+    Some(format!(
+        "shell stopped by {reason} while accessing the terminal; use a noninteractive command or run it in your own terminal"
+    ))
 }
 
 struct Group(Option<u32>);

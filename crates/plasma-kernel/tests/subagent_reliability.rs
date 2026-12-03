@@ -535,6 +535,80 @@ async fn a_subagent_hitting_a_hanging_provider_fails_releases_its_slot_and_notif
 }
 
 #[tokio::test]
+async fn a_pending_task_completes_when_its_child_already_has_a_turn() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let url = serve(Arc::new(|b| {
+        if is_parent(b) && !has_tool_result(b) {
+            return Reply::Calls((1..=2).map(|i| (
+                format!("call_{i}"), "agent".into(),
+                json!({"description": "child", "prompt": "do assigned work", "run_in_background": true}),
+            )).collect());
+        }
+        if is_parent(b) || is_activity_call(b) {
+            return Reply::Text("noted".into());
+        }
+        if !b["messages"].to_string().contains("operator message") {
+            return Reply::Hang;
+        }
+        if !has_tool_result(b) {
+            return Reply::Calls(vec![("q".into(), "question".into(), json!({"questions":[{"question":"continue?"}]}))]);
+        }
+        if b["messages"].to_string().contains("do assigned work") {
+            Reply::Text("task result".into())
+        } else {
+            Reply::Text("operator result".into())
+        }
+    })).await?;
+    let mut c = cfg(tmp.path(), &url);
+    c.max_agents = Some(1);
+    let k = Kernel::open(&tmp.path().join("data"), c)?;
+    let parent = session(&k, tmp.path()).await?;
+    k.prompt(&parent, "spawn", "delegate").await?;
+    let limit = Duration::from_secs(5);
+    until("two tasks", limit, || async {
+        Ok(k.tasks(&parent).await?.len() == 2)
+    })
+    .await?;
+    let tasks = k.tasks(&parent).await?;
+    let active = tasks
+        .iter()
+        .find(|t| t.status == "running")
+        .ok_or("no running task")?;
+    let pending = tasks
+        .iter()
+        .find(|t| t.status == "pending")
+        .ok_or("no pending task")?;
+    let child = &pending.session_id;
+    k.prompt(child, "operator", "operator message").await?;
+    until("operator question", limit, || async {
+        Ok(!k.questions_for(child).await?.is_empty())
+    })
+    .await?;
+    let q = k.questions_for(child).await?.remove(0).question;
+    assert!(k.cancel_task(&active.id));
+    let rid = format!("task:{}:{}", pending.id, pending.attempt);
+    until("task prompt admitted", limit, || async {
+        Ok(k.input(child, &rid)
+            .await?
+            .is_some_and(|r| r["admission"].is_string()))
+    })
+    .await?;
+    assert!(k.reply(&q.id, plasma_kernel::Reply::Answer(json!("yes"))));
+    until("child idle", limit, || async { Ok(!k.running(child)) }).await?;
+    let receipt = k.input(child, &rid).await?.ok_or("missing task input")?;
+    assert_eq!(receipt["state"], "consumed");
+    until("task completion", limit, || async {
+        Ok(k.task(&pending.id).await?.is_some_and(|t| t.done()))
+    })
+    .await?;
+    assert_eq!(receipt["admission"], "queued", "{receipt}");
+    let done = k.task(&pending.id).await?.ok_or("missing task")?;
+    assert_eq!(done.result.as_deref(), Some("task result"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_looping_subagent_fails_at_the_step_limit_and_notifies_parent() -> Test {
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));

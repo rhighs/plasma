@@ -72,6 +72,42 @@ fn a_question_that_holds_its_asker_still_owns_the_request_zone() -> Test {
 }
 
 #[test]
+fn turn_end_expires_only_the_ending_sessions_blocking_questions() -> Test {
+    for event in [
+        "session.execution.succeeded",
+        "session.execution.failed",
+        "session.execution.interrupted",
+    ] {
+        let mut state = ready();
+        for form in [
+            question("q_wait", "ses_2", 1.0, true, "open")?,
+            question("q_post", "ses_2", 2.0, false, "open")?,
+            question("q_other", "ses_1", 3.0, true, "open")?,
+            common::form(
+                "form",
+                "ses_2",
+                "Form",
+                common::required_string("name", true),
+            )?,
+        ] {
+            state.requests.queue_form(form);
+        }
+        assert!(state.requests.open_question("q_wait"));
+        send_json(&mut state, "end", event, 4.0, json!({"sessionID": "ses_2"}))?;
+        let ids: Vec<_> = state
+            .requests
+            .forms()
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(ids, ["q_post", "q_other", "form"], "{event}");
+        assert!(state.requests.form_input("q_wait").is_none());
+        assert_eq!(state.requests.opened(), None);
+    }
+    Ok(())
+}
+
+#[test]
 fn the_inbox_lists_oldest_first_with_who_asked_and_whether_it_is_stale() -> Test {
     let mut state = ready();
     load(

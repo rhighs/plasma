@@ -520,6 +520,24 @@ async fn grep_stops_walking_once_the_result_cap_is_reached() -> R {
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn shell_reports_terminal_job_control_stop() -> R {
+    let dir = tempfile::tempdir()?;
+    let c = ctx(dir.path(), answer(Reply::Deny(None)).0);
+    let err = fail(
+        &c,
+        "shell",
+        json!({"command": "kill -TTOU $$; echo unexpected", "timeout": 3000}),
+    )
+    .await;
+    assert!(
+        err.contains("SIGTTOU") && err.contains("noninteractive"),
+        "{err}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     let dir = tempfile::tempdir()?;

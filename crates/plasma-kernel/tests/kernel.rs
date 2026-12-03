@@ -3806,6 +3806,67 @@ async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn shell_job_control_stop_reaches_the_task_and_notification() -> Test {
+    for background in [true, false] {
+        let e = env()?;
+        let command = "while test ! -f release; do sleep 0.05; done; kill -TTOU $$";
+        let (url, _) = serve(vec![
+            tool(
+                "call_s",
+                "shell",
+                json!({"command": command, "run_in_background": background, "timeout": 8000}),
+            ),
+            text("started"),
+            text("noted"),
+        ])
+        .await?;
+        let mut c = shell_cfg(&e, &url);
+        c.shell_grace = Duration::from_millis(50);
+        let (k, sid, mut rx) = open(&e, c).await?;
+        turn(&k, &mut rx, &sid, "r1", "go").await?;
+        let running = task_status(&k, &sid, "running").await?;
+        assert!(running.background);
+        assert!(tool_results(&k, &sid).await?[0].1.contains(&running.id));
+        std::fs::write(e.work.join("release"), "")?;
+
+        let notes = wait_user(&k, &sid, |u| u.len() > 1).await?;
+        let done = k.task(&running.id).await?.ok_or("no task")?;
+        assert_eq!(done.status, "failed");
+        let reason = done.error.ok_or("no failure reason")?;
+        assert!(
+            reason.contains("SIGTTOU") && reason.contains("noninteractive"),
+            "{reason}"
+        );
+        assert!(
+            notes[1].contains(&done.id) && notes[1].contains(&format!(" failed\n{reason}\n")),
+            "{}",
+            notes[1]
+        );
+        until_idle(&k, &sid).await?;
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_job_control_allows_a_silent_background_command_to_finish() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("noted")]).await?;
+    let (k, sid, _) = open(&e, shell_cfg(&e, &url)).await?;
+    k.user_shell(&sid, "sleep 2", true).await?;
+    let done = task_status(&k, &sid, "completed").await?;
+    assert!(done.error.is_none());
+    assert_eq!(
+        done.result.as_deref().and_then(|s| s.lines().next()),
+        Some("exit 0")
+    );
+    until_idle(&k, &sid).await?;
+    k.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
     let e = env()?;
