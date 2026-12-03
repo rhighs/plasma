@@ -12,7 +12,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 unicode-segmentation = "1.13"
-plasma-protocol = { path = "../plasma-protocol", version = "=0.3.0" }
+plasma-protocol = { path = "../plasma-protocol", version = "=0.3.1" }
 
 [lints]
 workspace = true

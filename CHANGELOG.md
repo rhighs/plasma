@@ -2,6 +2,12 @@
 
 All notable changes to Plasma. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.3.1] - 2026-12-03
+
+### Fixes
+
+- **mcp:** Preserve startup errors when the server exits
+
 ## [0.3.0] - 2026-12-03
 
 ### Features

@@ -1724,7 +1724,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "plasma-acp"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "agent-client-protocol-schema",
  "base64 0.23.1",
@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "crossterm",
  "log",
@@ -1766,7 +1766,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-kernel"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "futures-util",
  "getrandom 0.3.4",
@@ -1791,7 +1791,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-mcp"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-provider"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-store"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rustix",
  "serde",
@@ -1853,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-tools"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "globset",
  "ignore",
@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-tui"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "plasma-kernel",
  "plasma-protocol",
@@ -1896,7 +1896,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-tui-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "plasma-protocol",
  "serde",

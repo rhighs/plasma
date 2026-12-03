@@ -14,13 +14,13 @@ path = "src/main.rs"
 [dependencies]
 log = { version = "0.4", features = ["std"] }
 crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
-plasma-acp = { path = "../plasma-acp", version = "=0.3.0" }
-plasma-kernel = { path = "../plasma-kernel", version = "=0.3.0" }
-plasma-mcp = { path = "../plasma-mcp", version = "=0.3.0" }
-plasma-protocol = { path = "../plasma-protocol", version = "=0.3.0" }
-plasma-provider = { path = "../plasma-provider", version = "=0.3.0" }
-plasma-tui = { path = "../plasma-tui", version = "=0.3.0" }
-plasma-store = { path = "../plasma-store", version = "=0.3.0" }
+plasma-acp = { path = "../plasma-acp", version = "=0.3.1" }
+plasma-kernel = { path = "../plasma-kernel", version = "=0.3.1" }
+plasma-mcp = { path = "../plasma-mcp", version = "=0.3.1" }
+plasma-protocol = { path = "../plasma-protocol", version = "=0.3.1" }
+plasma-provider = { path = "../plasma-provider", version = "=0.3.1" }
+plasma-tui = { path = "../plasma-tui", version = "=0.3.1" }
+plasma-store = { path = "../plasma-store", version = "=0.3.1" }
 reqwest = { version = "0.13", default-features = false, features = [
   "json",
   "rustls-no-provider",
