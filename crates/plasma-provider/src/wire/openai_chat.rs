@@ -195,17 +195,42 @@ fn partial(s: &str, tag: &str) -> usize {
         .unwrap_or(0)
 }
 
+fn reasoning(choice: &Value) -> String {
+    let delta = &choice["delta"];
+    for key in ["reasoning_content", "reasoning_text", "reasoning"] {
+        if let Some(s) = delta[key].as_str().filter(|s| !s.is_empty()) {
+            return s.to_owned();
+        }
+    }
+    let r = &delta["reasoning"];
+    if matches!(
+        r["type"].as_str(),
+        None | Some("text" | "summary" | "reasoning.text" | "reasoning.summary")
+    ) && let Some(s) = ["text", "content", "summary"]
+        .into_iter()
+        .filter_map(|k| r.get(k)?.as_str())
+        .find(|s| !s.is_empty())
+    {
+        return s.to_owned();
+    }
+    details(choice)
+}
+
 fn details(choice: &Value) -> String {
     choice
         .pointer("/delta/reasoning_details")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|d| {
-            let t = text(d, "/text");
-            if t.is_empty() { text(d, "/summary") } else { t }
+        .filter_map(|d| match d.get("type").and_then(Value::as_str) {
+            Some("reasoning.text") => Some(text(d, "/text")),
+            Some("reasoning.summary") => Some(text(d, "/summary")),
+            _ => None,
         })
-        .collect()
+        .fold(String::new(), |mut acc, t| {
+            acc.push_str(t);
+            acc
+        })
 }
 
 pub(super) fn stream_error(e: &Value) -> Error {
@@ -286,11 +311,7 @@ impl State {
         let Some(choice) = v.pointer("/choices/0") else {
             return Ok(false);
         };
-        let reasoning = ["reasoning_content", "reasoning", "reasoning_text"]
-            .iter()
-            .map(|k| text(choice, &format!("/delta/{k}")))
-            .find(|t| !t.is_empty())
-            .map_or_else(|| details(choice), str::to_owned);
+        let reasoning = reasoning(choice);
         if !reasoning.is_empty() {
             self.past = true;
         }

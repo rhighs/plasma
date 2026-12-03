@@ -759,6 +759,18 @@ async fn chat_think_tags_and_reasoning_details_become_reasoning() -> Test {
     assert_eq!(texts(&out), ("Check 17*23.".into(), "It is 391.".into()));
     let (out, _) = run(Wire::OpenaiChat, "openai_chat_details.sse").await?;
     assert_eq!(texts(&out), ("Look closer.".into(), "<think>kept".into()));
+    let (out, _) = run(Wire::OpenaiChat, "openai_chat_opencode_go.sse").await?;
+    assert_eq!(
+        texts(&out),
+        (
+            "Weighing the retry policyIt needs a backoff. Then I will call the tool.".into(),
+            String::new()
+        )
+    );
+    assert!(
+        out.iter().any(|d| matches!(d, Ok(Delta::ToolStart { .. }))),
+        "the tool call in the encrypted-reasoning chunk still starts"
+    );
     Ok(())
 }
 

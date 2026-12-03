@@ -244,6 +244,18 @@ def _t1_e2_03(ctx: TestContext) -> None:
         if nc not in (1, c_u):
             raise TestFailure(f"/compact transcript notice misaligned (col={nc}, expected 1 or {c_u}): {n_line!r}.\n{snap.dump()}")
 
+def _opencode_reasoning(ctx: TestContext) -> None:
+    s = ctx.new_session("opencode")
+    s.start(size="120x36", scenario=SCENARIO_PATH)
+    s.submit("/reasoning")
+    s.submit("[SC:opencode_reasoning]", settle=False)
+    s.wait_for("Fixture replay complete")
+    snap = s.screen(full=True)
+    for visible in ("Weighing the retry policy", "It needs a backoff.", "Then I will call the tool."):
+        snap.find_row(re.escape(visible))
+    if "gAAAA-obfuscation" in snap.plain_text():
+        raise TestFailure(f"Encrypted reasoning appeared in the transcript.\n{snap.dump()}")
+
 def _t1_e2_04(ctx: TestContext) -> None:
     s = ctx.new_session("t1e204")
     s.start(size="100x36", yolo=True, scenario=SCENARIO_PATH, files={"app.rs": "fn f() { old }\n"})
@@ -929,6 +941,7 @@ TESTS: list[TestCase] = [
     TestCase("T1-E2-01", 1, "E2", "Wrapped user prompt hanging indent", _t1_e2_01),
     TestCase("T1-E2-02", 1, "E2", "Left-aligned H1/H2 headings with trailing rule", _t1_e2_02),
     TestCase("T1-E2-03", 1, "E2", "Unified left rail across prompt/reasoning/prose/notice", _t1_e2_03),
+    TestCase("T1-E2-06", 1, "E2", "OpenCode object reasoning reaches transcript", _opencode_reasoning),
     TestCase("T1-E2-04", 1, "E2", "Unified left rail across tool calls and diffs", _t1_e2_04),
     TestCase("T1-E2-05", 1, "E2", "Unified left rail across welcome, todo, activity strip", _t1_e2_05),
     TestCase("T1-E3-01", 1, "E3", "Default compact mode collapses model shell stdout", _t1_e3_01),

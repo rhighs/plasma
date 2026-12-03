@@ -567,6 +567,11 @@ class H(BaseHTTPRequestHandler):
 
         for op in ops:
             k = op[0]
+            if k == "fixture":
+                head()
+                self.wfile.write(op[1].read_bytes())
+                self.wfile.flush()
+                return "complete"
             if k in ("text", "reasoning"):
                 key = "content" if k == "text" else "reasoning_content"
                 for c in chunks(op[1], op[2]):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 SC_RE = re.compile(r"\[SC:([A-Za-z0-9_.-]+)(?:\s+([^\]]*))?\]")
 
@@ -17,6 +18,12 @@ def plan(req):
         return None
 
     k = req.k
+
+    if sc == "opencode_reasoning":
+        if k == 0:
+            fixture = Path(__file__).resolve().parents[3] / "crates/plasma-provider/tests/fixtures/openai_chat_opencode_go.sse"
+            return [("fixture", fixture)]
+        return [ops.text("Fixture replay complete.")]
 
     if sc == "fence_rust":
         return [ops.text("```rust\nfn main() {}\n```\n")]

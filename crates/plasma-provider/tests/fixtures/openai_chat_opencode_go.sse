@@ -1,0 +1,11 @@
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning":{"content":null,"encrypted_content":"gAAAA-obfuscation","summary":null}}}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":null,"reasoning":{"content":"Weighing the retry policy","encrypted_content":null,"summary":null}}}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":null,"reasoning":{"content":null,"encrypted_content":null,"summary":"It needs a backoff."}}}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"","reasoning_details":[{"type":"reasoning.text","text":" Then I will call the tool."},{"type":"reasoning.encrypted","data":"gAAAA-obfuscation","id":"detail-1"}]}}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning":{"content":null,"encrypted_content":"gAAAA-obfuscation","summary":null},"tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{\"q\":1}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
