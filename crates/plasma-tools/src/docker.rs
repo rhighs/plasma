@@ -125,7 +125,7 @@ impl Runner {
         image: Option<&str>,
         network: &str,
     ) -> Result<Self, String> {
-        Self::create_inner(context, image, network, None)
+        Self::create_inner(context, image, network, None, |_| Ok(()))
     }
 
     pub fn create_for(
@@ -134,10 +134,15 @@ impl Runner {
         network: &str,
         id: &str,
     ) -> Result<Self, String> {
-        if !name(id) {
-            return Err("invalid sandbox ID".into());
-        }
-        Self::create_inner(context, image, network, Some(id))
+        Self::create_inner(context, image, network, Some(id), |_| Ok(()))
+    }
+
+    pub fn create_for_recorded(
+        image: Option<&str>,
+        id: &str,
+        record: impl FnMut(&Runner) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::create_inner(None, image, "none", Some(id), record)
     }
 
     fn create_inner(
@@ -145,7 +150,11 @@ impl Runner {
         image: Option<&str>,
         network: &str,
         id: Option<&str>,
+        mut record: impl FnMut(&Runner) -> Result<(), String>,
     ) -> Result<Self, String> {
+        if id.is_some_and(|id| !name(id)) {
+            return Err("invalid sandbox ID".into());
+        }
         let context = match context {
             Some(s) => s.to_owned(),
             None => text(cli().args(["context", "show"]), "context show")?,
@@ -176,6 +185,7 @@ impl Runner {
             }
         };
         r.image_id = inspect_image(&info, image.is_none())?;
+        record(&r)?;
         let mut create = r.cmd();
         create.args([
             "container",
@@ -204,9 +214,11 @@ impl Runner {
             create.args(["--", &r.image_id, "infinity"]),
             "container create",
         )?;
-        let ready = r.start().and_then(|()| r.preflight());
+        let ready = record(&r)
+            .and_then(|()| r.start_for(id))
+            .and_then(|()| r.preflight());
         if let Err(e) = ready {
-            if let Err(cleanup) = r.remove() {
+            if let Err(cleanup) = r.remove_for(id) {
                 return Err(format!(
                     "{e}; could not confirm cleanup of {} on context {}: {cleanup}",
                     r.container, r.context
@@ -446,7 +458,11 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
     }
 
     pub fn start(&self) -> Result<(), String> {
-        if !self.running()? {
+        self.start_for(None)
+    }
+
+    fn start_for(&self, id: Option<&str>) -> Result<(), String> {
+        if !self.state(id)? {
             text(
                 self.cmd()
                     .args(["container", "start", "--", &self.container]),
@@ -467,8 +483,52 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
         Ok(())
     }
 
+    pub fn remove_recorded_worker(&self, id: &str) -> Result<bool, String> {
+        if !name(id) || self.network != "none" {
+            return Err("invalid Docker worker record".into());
+        }
+        self.check_options()?;
+        if self.daemon_id()? != self.daemon {
+            return Err("Docker daemon ID no longer matches worker record".into());
+        }
+        let pending = self.container.is_empty();
+        let filter = if pending {
+            format!("label={PREFIX}id={id}")
+        } else if digest(&self.container) {
+            format!("id={}", self.container)
+        } else {
+            return Err("invalid recorded Docker container ID".into());
+        };
+        let found = text(
+            self.cmd().args([
+                "container",
+                "ls",
+                "--all",
+                "--quiet",
+                "--no-trunc",
+                "--filter",
+                &filter,
+            ]),
+            "locate worker",
+        )?;
+        if found.is_empty() {
+            return Ok(!pending);
+        }
+        if !digest(&found) || (!pending && found != self.container) {
+            return Err("ambiguous or mismatched Docker worker identity".into());
+        }
+        let mut r = self.clone();
+        r.container = found;
+        r.remove_for(Some(id))?;
+        Ok(true)
+    }
+
     pub fn remove(&self) -> Result<(), String> {
-        self.validate()?;
+        self.remove_for(None)
+    }
+
+    fn remove_for(&self, id: Option<&str>) -> Result<(), String> {
+        self.state(id)?;
         text(
             self.cmd()
                 .args(["container", "rm", "--force", "--", &self.container]),

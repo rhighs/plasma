@@ -69,7 +69,41 @@ def wait(s, description, predicate):
     raise RuntimeError(f'{description}:\n{drive.grab(s, scrollback=True).strip()}')
 
 
-def workflow(root, ctx, image, bins):
+def host_agent(s, submit, leave, docker, ids, inspect):
+    marker = s.work / 'host-only'
+    marker.write_text(str(s.work.resolve()) + '\n')
+    drive.start_tui(s, [], respawn=True)
+    drive.first_paint(s, 10)
+    previous = None
+    for gate, prompt in [('finish', 'finish delegation'), ('interrupt', 'interrupt delegation')]:
+        submit(prompt)
+        wait(s, f'child did not reach replay gate {gate}',
+             lambda: gate in s.ctl('GET', '/_ctl/state')['waiting'])
+        containers = ids()
+        require(len(containers) == 1, f'expected one dedicated child container: {containers}')
+        cid, = containers
+        data = inspect(cid)
+        require(cid != previous and data['State']['Running'] and not data['Mounts']
+                and data['HostConfig']['NetworkMode'] == 'none', 'unexpected Docker child configuration')
+        require(docker('exec', cid, 'cat', '/workspace/child-only').stdout == gate,
+                'child write missing in container')
+        require(not (s.work / 'child-only').exists(), 'child wrote into the host cwd')
+        if gate == 'finish':
+            s.ctl('POST', '/_ctl/release', {'gate': gate})
+            wait(s, 'parent did not receive child result and run in its host cwd',
+                 lambda: 'Host received child result.' in drive.grab(s))
+        else:
+            s.tmux('send-keys', '-t', s.pane, 'Escape')
+        wait(s, f'child container {cid} survived {gate}', lambda: not ids())
+        print(f'PASS: {gate}: removed {cid} (network none, no mounts, child-only write)')
+        previous = cid
+    submit('check host after interrupt')
+    wait(s, 'parent did not resume in its host cwd', lambda: 'Host ready after interrupt.' in drive.grab(s))
+    require(not (s.work / 'child-only').exists(), 'child file was copied back on exit')
+    leave()
+
+
+def workflow(root, ctx, image, bins, host=False):
     endpoint = run(['docker', 'context', 'inspect', ctx, '--format',
                     '{{.Endpoints.docker.Host}}']).stdout.strip()
     require(endpoint.startswith('unix:///'), f'refusing non-local Docker endpoint: {endpoint}')
@@ -95,8 +129,9 @@ def workflow(root, ctx, image, bins):
     require(not info['Config'].get('Entrypoint'), 'use a trusted sandbox image without an entrypoint')
     image_id = info['Id']
     os.environ['DRIVE_DIR'] = str(drive.BASE)
+    scenario = 'host_agent_scenario.py' if host else 'sandbox_scenario.py'
     start = [sys.executable, str(HERE / 'tui-drive/drive.py'), 'start', '--name', sid,
-             '--bin-dir', str(bins), '--scenario', str(HERE / 'tui-drive/sandbox_scenario.py'), '-q']
+             '--bin-dir', str(bins), '--scenario', str(HERE / 'tui-drive' / scenario), '-q']
     for k, v in extra.items():
         start.extend(['--env', f'{k}={v}'])
     try:
@@ -124,6 +159,18 @@ def workflow(root, ctx, image, bins):
                 'unverified container: refusing to manage it')
         return data
 
+    tag = f'plasma-agent-smoke:{sid}'
+
+    def child_ids():
+        return docker('ps', '-aq', '--no-trunc', '--filter', f'label=dev.plasma.sandbox.image={tag}').stdout.split()
+
+    def child_data(cid):
+        data = json.loads(docker('inspect', '--type', 'container', cid).stdout)[0]
+        require(data['Id'] == cid and data['Image'] == image_id and
+                data['Config']['Labels'].get('dev.plasma.sandbox.image') == tag,
+                'refusing to manage an unrelated child container')
+        return data
+
     def cli(*args, **kw):
         return run([str(bins / 'plasma'), 'sandbox', *args], cwd=repo, env=env, **kw)
 
@@ -142,10 +189,22 @@ def workflow(root, ctx, image, bins):
 
     try:
         (Path(env['HOME']) / '.docker').symlink_to(client, target_is_directory=True)
+        config = Path(env['HOME']) / '.plasma/config.toml'
+        if host:
+            run(['docker', 'context', 'use', name], env=d_env)
+            docker('tag', image_id, tag)
+            try:
+                config.write_text(config.read_text() + f'\n[sandbox]\nimage = "{tag}"\n')
+                host_agent(s, submit, leave, docker, child_ids, child_data)
+            finally:
+                for cid in child_ids():
+                    child_data(cid)
+                    docker('rm', '-f', cid)
+                docker('image', 'rm', tag)
+            return
         seed(repo, env)
         original = tree(repo)
         index = (repo / '.git/index').read_bytes()
-        config = Path(env['HOME']) / '.plasma/config.toml'
         mcp = """import json, os, sys
 for line in sys.stdin:
     req = json.loads(line)
@@ -282,13 +341,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--image', required=True, help='existing local sandbox image (tag or ID)')
     ap.add_argument('--context', help='local Docker context (default: current)')
+    ap.add_argument('--host-agent', action='store_true', help='test a host session delegating to Docker instead')
     target = Path(os.environ.get('CARGO_TARGET_DIR', HERE.parent / 'target')).expanduser()
     ap.add_argument('--bin-dir', type=Path, default=target / 'debug')
     a = ap.parse_args()
     require((a.bin_dir / 'plasma').is_file(), 'build plasma-cli or pass --bin-dir')
     ctx = a.context or run(['docker', 'context', 'show']).stdout.strip()
     with tempfile.TemporaryDirectory(prefix='plasma-smoke-') as tmp:
-        workflow(Path(tmp), ctx, a.image, a.bin_dir.resolve())
+        workflow(Path(tmp), ctx, a.image, a.bin_dir.resolve(), a.host_agent)
 
 
 if __name__ == '__main__':

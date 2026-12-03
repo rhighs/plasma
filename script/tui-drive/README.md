@@ -52,6 +52,16 @@ Provider `replay` serves models `alpha`, `bravo` and `reasoner` (streams reasoni
 
 For anything else, `start --scenario my.py` loads a file defining `plan(req)`, which returns a list of ops or `None` to fall back to the directives. `ops` is injected (`ops.text("..")`, `ops.tool("shell", {...})`, `ops.hold()`, `ops.http_error(429, "slow", retry_after=2)`, `ops.stall(s)`, `ops.cut()`); `req` has `last_user`, `k` (model steps since the user message), `tool_results`, `model`, `is_child`. `provider reload` re-reads it.
 
+### Docker delegation from a host session
+
+With the debug binary built and a sandbox image already present on a local Docker daemon, run:
+
+```sh
+script/sandbox-smoke --host-agent --image plasma-sandbox:alpine-3.23 --bin-dir "${CARGO_TARGET_DIR:-target}/debug"
+```
+
+This drives a regular TUI against one loopback provider. It pauses each child after a relative write, inspects the dedicated container, then checks removal after completion and after Escape. The test tags the local image temporarily and selects it through the disposable host config. Omit `--host-agent` to test `plasma sandbox` instead.
+
 ## Isolation
 
 - The environment of every process is built from scratch: `HOME`, `XDG_*` and `TMPDIR` are inside the session dir, no API keys or `PLASMA_*` variables are inherited, and `--env` cannot set `HOME` or `XDG_*`.

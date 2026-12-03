@@ -270,6 +270,7 @@ pub fn spec() -> (String, Value) {
             "name": { "type": "string" },
             "agent": s,
             "workspace": { "enum": ["inherit", "worktree"] },
+            "isolation": { "enum": ["inherit", "docker"], "description": "docker: empty, disposable workspace" },
         },
     });
     (desc.to_owned(), schema)

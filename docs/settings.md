@@ -84,7 +84,7 @@ Set `[web] allow_private = true` to let `web_fetch` reach localhost and private 
 
 ### Default Docker image
 
-`plasma config set sandbox.image myorg/dev:1.4` sets the image for new sandboxes. Check it with `plasma config get sandbox.image` or return to Plasma's maintained image with `plasma config unset sandbox.image`. This setting belongs to your global config, not the project. `plasma sandbox --image <ref>` overrides it once. Existing sandboxes resume their recorded container and image. Setting a default does not pull the image; it must be available locally on the selected Docker machine or pullable there.
+`plasma config set sandbox.image myorg/dev:1.4` sets the image for new sandboxes. Check it with `plasma config get sandbox.image` or return to Plasma's maintained image with `plasma config unset sandbox.image`. Foreground `agent` calls with `isolation: "docker"` use this image too. Set `[sandbox].image` in `~/.plasma/config.toml`, not in the project or the tool call. `plasma sandbox --image <ref>` overrides it once. Existing sandboxes resume their recorded container and image. Setting a default does not pull the image; it must be available locally on the selected Docker machine or pullable there.
 
 ### Persistent monitors (macOS)
 

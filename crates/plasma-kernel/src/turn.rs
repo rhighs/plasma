@@ -756,7 +756,7 @@ impl Kernel {
                     schema: t.schema,
                 }),
         );
-        if s0.parent_id.is_none() {
+        if s0.parent_id.is_none() && !self.inner.cfg.docker_child {
             let (description, schema) = agent::spec();
             tools.push(Tool {
                 name: agent::NAME.to_owned(),
@@ -1184,7 +1184,7 @@ impl Kernel {
         out: &mut Outcome,
     ) -> Result<&'static str> {
         let (system, tools, shown) = self.prepare_turn_prefix(sid, turn_id).await?;
-        let is_subagent = self.session(sid)?.parent_id.is_some();
+        let is_subagent = self.inner.cfg.docker_child || self.session(sid)?.parent_id.is_some();
         let (mut last_ctx, mut session_cost) = self.session_stats(sid).await;
         let mut continued = 0;
         let mut step: u32 = 0;

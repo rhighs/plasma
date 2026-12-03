@@ -238,6 +238,7 @@ struct Loaded {
     paths: Paths,
     providers: Vec<Provider>,
     configured_providers: std::collections::HashSet<String>,
+    docker_child_image: Option<String>,
     model: Option<String>,
     effort: Option<Effort>,
     buffer: Buffer,
@@ -314,6 +315,7 @@ fn load_from_with_override(
     let mut buffer = Buffer::default();
     let mut max_agents = None;
     let mut image_model = None;
+    let mut docker_child_image = None;
     let mut activity = true;
     let mut fast_model = None;
     let mut strong_model = None;
@@ -402,6 +404,7 @@ fn load_from_with_override(
                 max_agents = Some(n);
             }
             if global.as_ref() == Some(&dir) {
+                docker_child_image = cfg.sandbox.and_then(|s| s.image);
                 if let Some(p) = cfg.providers {
                     providers = p;
                 }
@@ -453,6 +456,7 @@ fn load_from_with_override(
         paths,
         providers,
         configured_providers,
+        docker_child_image,
         model,
         effort,
         buffer,
@@ -702,6 +706,7 @@ fn kernel_config(l: &Loaded, recover: bool) -> plasma_kernel::Config {
     }
     cfg.buffer = l.buffer;
     cfg.max_agents = l.max_agents;
+    cfg.docker_child_image.clone_from(&l.docker_child_image);
     cfg.fast_model = l.fast_model.clone();
     cfg.strong_model = l.strong_model.clone();
     cfg.image_model = l.image_model.clone();

@@ -460,6 +460,11 @@ impl Kernel {
         input: &Value,
         cancel: &CancellationToken,
     ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
+        if self.inner.cfg.docker_child {
+            return Err(plasma_tools::Error::Denied(
+                "Docker workers cannot delegate".into(),
+            ));
+        }
         let action = match input.get("action") {
             None | Some(Value::Null) => "spawn",
             Some(Value::String(s)) => s.as_str(),
@@ -673,6 +678,25 @@ impl Kernel {
                 )));
             }
         };
+        match input.get("isolation") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(mode)) if mode == "inherit" => {}
+            Some(Value::String(mode)) if mode == "docker" => {
+                self.require_host("dedicated Docker workers")
+                    .map_err(|e| plasma_tools::Error::Args(e.to_string()))?;
+                if bg || isolate || spec.agent.is_some() || spec.name.is_some() {
+                    return Err(plasma_tools::Error::Args("Docker workers run in the foreground without worktrees, names or agent profiles".into()));
+                }
+                return self
+                    .docker_child(parent, &spec.description, &spec.prompt, spec.model, cancel)
+                    .await;
+            }
+            _ => {
+                return Err(plasma_tools::Error::Args(
+                    "isolation must be inherit or docker".into(),
+                ));
+            }
+        }
         self.delegate(parent, spec, bg, isolate, cancel).await
     }
 
@@ -1592,7 +1616,7 @@ impl Kernel {
         })
     }
 
-    async fn wait_turn(
+    pub(super) async fn wait_turn(
         &self,
         child: &str,
         rid: Option<&str>,
@@ -1787,13 +1811,13 @@ impl Kernel {
         Ok(false)
     }
 
-    async fn final_text(&self, sid: &str) -> Result<String> {
+    pub(super) async fn final_text(&self, sid: &str) -> Result<String> {
         let sid = sid.to_owned();
         self.query(move |r| Ok(r.final_text(&sid)?.unwrap_or_default()))
             .await
     }
 
-    async fn last_error(&self, sid: &str) -> Result<String> {
+    pub(super) async fn last_error(&self, sid: &str) -> Result<String> {
         let sid = sid.to_owned();
         self.query(move |r| {
             let evs = r.aggregate_of(
@@ -1962,6 +1986,33 @@ mod tests {
             })
             .await?;
         Ok((k, sid))
+    }
+
+    #[tokio::test]
+    async fn docker_spawn_rejects_conflicting_options_before_provisioning() -> Test {
+        let tmp = tempfile::tempdir()?;
+        let (k, sid) = open(tmp.path()).await?;
+        for extra in [
+            json!({"workspace": "worktree"}),
+            json!({"run_in_background": true}),
+            json!({"agent": "custom"}),
+            json!({"isolation": "host"}),
+            json!({"isolation": false}),
+        ] {
+            let mut input = json!({"isolation": "docker", "prompt": "test"});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert!(matches!(
+                k.agent_tool(&sid, "call", &input, &CancellationToken::new())
+                    .await,
+                Err(plasma_tools::Error::Args(_))
+            ));
+        }
+        assert!(k.tasks(&sid).await?.is_empty());
+        k.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

@@ -6,6 +6,14 @@ Running `plasma` opens the terminal UI in your current directory. `plasma run` a
 
 Plasma, its settings, and provider requests stay on the host. Shell and file tools run in the container; child agents share that workspace. The MCP picker shows your configured servers. Stdio servers run inside the image, so their commands must be installed there. HTTP servers and stdio servers that require a host directory or explicit environment variables are listed but disabled. Cancelling an active Docker tool can stop the shared container. Quitting keeps it for `resume` or `diff`; `discard` removes it.
 
+A regular host session can also use the `agent` tool to delegate one foreground task to Docker:
+
+```json
+{"isolation":"docker","description":"Check the example","prompt":"Write and run the example in /workspace; return the output."}
+```
+
+The parent stays in its current directory. The child starts in an empty `/workspace` with no network or host mounts and uses the parent's provider on the host. The parent receives the child's reply, not its files. Finishing or cancelling the task removes the dedicated container. Set its image in the [host sandbox settings](settings.md#default-docker-image).
+
 ## Interactive sessions
 
 ```sh

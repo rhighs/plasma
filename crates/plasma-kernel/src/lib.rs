@@ -4,6 +4,7 @@ mod bgshell;
 pub mod board;
 mod compact;
 pub mod config_edit;
+mod docker_child;
 mod ends;
 mod goal;
 mod history;
@@ -228,6 +229,8 @@ pub struct Config {
     pub fast_model: Option<String>,
     pub strong_model: Option<String>,
     pub image_model: Option<String>,
+    pub docker_child_image: Option<String>,
+    pub(crate) docker_child: bool,
     pub shell_grace: Duration,
     pub activity: bool,
     pub recover: bool,
@@ -257,6 +260,8 @@ impl Config {
             fast_model: None,
             strong_model: None,
             image_model: None,
+            docker_child_image: None,
+            docker_child: false,
             shell_grace: Duration::from_secs(30),
             activity: false,
             recover: true,
@@ -330,6 +335,7 @@ struct Inner {
     tasks: Mutex<HashMap<String, task::Live>>,
     task_locks: Mutex<HashMap<String, plasma_store::SessionLock>>,
     slots: Arc<Semaphore>,
+    docker_jobs: tokio_util::task::TaskTracker,
     snap: tokio::sync::Mutex<()>,
     question_lock: tokio::sync::Mutex<()>,
     todo_lock: tokio::sync::Mutex<()>,
@@ -536,6 +542,11 @@ impl Kernel {
                 }
             }
         } else {
+            if cfg.recover
+                && let Err(error) = docker_child::recover(dir)
+            {
+                log::warn!("Docker worker cleanup deferred: {error}");
+            }
             pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
         }
         let (resume, queued) = if sandbox.is_some() {
@@ -596,6 +607,7 @@ impl Kernel {
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
                 buffer: std::sync::RwLock::new(cfg.buffer),
                 skill_index: Mutex::default(),
+                docker_jobs: tokio_util::task::TaskTracker::new(),
                 slots: Arc::new(Semaphore::new(
                     cfg.max_agents.map_or(Semaphore::MAX_PERMITS, |n| {
                         n.clamp(1, Semaphore::MAX_PERMITS)
@@ -1454,6 +1466,8 @@ impl Kernel {
             let _ = t.await;
         }
         self.abort_tasks().await;
+        self.inner.docker_jobs.close();
+        self.inner.docker_jobs.wait().await;
         self.clear_task_locks();
         self.inner.mcp.shutdown().await;
         let _ = self.inner.tx.send(Cmd::Stop);
