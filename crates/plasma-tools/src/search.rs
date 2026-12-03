@@ -114,7 +114,12 @@ async fn glob_within(
             if !entry.file_type().is_some_and(|f| f.is_file()) {
                 continue;
             }
-            if matcher.is_match(rel) {
+            let candidate = if rel.as_os_str().is_empty() {
+                Path::new(entry.file_name())
+            } else {
+                rel
+            };
+            if matcher.is_match(candidate) {
                 let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
                 lock(found).record(GlobHit { mtime, path: shown });
             }

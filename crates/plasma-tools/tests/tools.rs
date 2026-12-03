@@ -452,6 +452,12 @@ async fn grep_and_glob_respect_gitignore_and_dotfiles() -> R {
         text("glob", json!({ "pattern": "**/*" })).await,
         [".github/workflows/ci.yml", ".gitignore", "src/kept.rs"]
     );
+    for (pattern, expected) in [("*.rs", "src/kept.rs"), ("*.md", "no files match")] {
+        assert_eq!(
+            text("glob", json!({"pattern": pattern, "path": "src/kept.rs"})).await,
+            [expected]
+        );
+    }
     assert!(asked(&log).is_empty());
     Ok(())
 }
