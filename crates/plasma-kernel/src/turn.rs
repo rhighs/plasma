@@ -42,7 +42,12 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             let Some(run) = runs.get_mut(&sid) else {
                 return;
             };
-            let Some(job) = run.queue.pop_front() else {
+            let monitor = k.monitor_token(&sid);
+            let next = run
+                .queue
+                .iter()
+                .position(|job| !job.is_monitor() || monitor.is_some());
+            let Some(job) = next.and_then(|i| run.queue.remove(i)) else {
                 run.task = None;
                 run.active_request_id = None;
                 drop(runs);
@@ -52,10 +57,18 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             if job.steer_only {
                 Err(job.request_id)
             } else {
-                let cancel = CancellationToken::new();
+                let cancel = if job.is_monitor() {
+                    monitor
+                        .as_ref()
+                        .map(CancellationToken::child_token)
+                        .unwrap_or_default()
+                } else {
+                    CancellationToken::new()
+                };
                 run.cancel = Some(cancel.clone());
                 run.model = None;
                 run.compact_requested = false;
+                run.monitor_turn = job.is_monitor();
                 run.active_request_id = job.request_id.clone();
                 Ok((job, cancel))
             }
@@ -94,6 +107,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             .and_then(|s| s.metadata.as_ref()?.get("goal")?.as_str())
             == Some("continue");
         let rid = job.request_id.clone();
+        let is_monitor = job.is_monitor();
         let mut recorded = Recorded::default();
         let mut out = match k.turn(&sid, &turn_id, job, &cancel, &mut recorded).await {
             Ok(o) => o,
@@ -122,7 +136,8 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.active_request_id = None;
         }
         out.cont = cont;
-        if !out.reason.is_empty()
+        if !is_monitor
+            && !out.reason.is_empty()
             && let Err(e) = k.goal_step(&sid, &out).await
         {
             k.error(&sid, &e.to_string());
@@ -266,11 +281,11 @@ impl Kernel {
                 .map(|()| Outcome::default());
         }
         let mut evs = self.user_message(sid, turn_id, &job, "nextTurn")?;
-        evs.push(ev(
-            sid,
-            kind::TURN_STARTED,
-            json!({ "turn_id": turn_id, "request_id": job.request_id }),
-        ));
+        let mut start = json!({ "turn_id": turn_id, "request_id": job.request_id });
+        if job.is_monitor() {
+            start["kind"] = json!("monitor");
+        }
+        evs.push(ev(sid, kind::TURN_STARTED, start));
         evs.push(ev(
             sid,
             kind::SESSION_UPDATED,
@@ -732,6 +747,10 @@ impl Kernel {
         if allows(crate::board::NAME) {
             tools.push(crate::board::spec());
         }
+        #[cfg(target_os = "macos")]
+        if allows(crate::monitor::tool::NAME) && allows("shell") {
+            tools.push(crate::monitor::tool::spec());
+        }
         if allows(crate::todo::NAME) {
             tools.push(crate::todo::spec());
         }
@@ -1140,7 +1159,12 @@ impl Kernel {
             }
             self.remind(sid, turn_id, &shown).await?;
             let s = self.session(sid)?;
-            let m = match self.model_for(&s).await {
+            let resolved = tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Ok("interrupted"),
+                model = self.model_for(&s) => model,
+            };
+            let m = match resolved {
                 Ok(m) => m,
                 Err(e) => {
                     self.fail(sid, turn_id, step, None, None, &e).await?;
@@ -1389,6 +1413,10 @@ impl Kernel {
         let (sid, _) = (owner.sid.as_str(), owner.turn_id.as_str());
         let name = owner.call.name.as_str();
         let input = owner.call.arguments.clone();
+        #[cfg(target_os = "macos")]
+        if name == crate::monitor::tool::NAME {
+            return self.monitor_tool(sid, &ctx.cwd, &input).await;
+        }
         if name == crate::board::NAME {
             return self.board_tool(sid, input).await;
         }

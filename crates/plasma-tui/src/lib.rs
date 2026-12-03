@@ -11,6 +11,7 @@ pub mod layout;
 pub mod link;
 pub mod logging;
 pub mod markdown;
+mod monitors;
 pub mod orb;
 pub mod overlays;
 pub mod runtime;

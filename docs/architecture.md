@@ -1,6 +1,6 @@
 # Architecture
 
-`plasma` ships as one standalone foreground binary. Whether you open the interactive TUI or run a one-shot command (`plasma run` / `plasma ask`), everything executes in-process against the kernel and persists each session to an append-only JSONL file under `store/sessions/`. There is no background daemon, local HTTP server, or SQLite database, and multiple terminals can run side by side.
+`plasma` ships as one standalone binary. Whether you open the interactive TUI or run a one-shot command (`plasma run` / `plasma ask`), everything executes in-process against the kernel and persists each session to an append-only JSONL file under `store/sessions/`. There is no background daemon, local HTTP server, or SQLite database, and multiple terminals can run side by side.
 
 ```mermaid
 flowchart LR
@@ -103,7 +103,7 @@ Scans inspect regular files up to 1 MiB, deduplicate symlinked directories, sort
 
 ## Process and session lifetime
 
-Configuration loads at startup. The foreground `plasma` process owns the kernel, active turns, subagents, and background shell process groups. Quitting stops all live execution cleanly while leaving append-only JSONL history intact for later resumption via `-c` or `-s <id>`.
+Configuration loads at startup. The foreground `plasma` process owns the kernel, active turns, subagents, and background shell process groups. Quitting stops all live session work while leaving append-only JSONL history intact for later resumption via `-c` or `-s <id>`.
 
 ## Platforms
 
@@ -138,6 +138,10 @@ Top-level sessions expose an `agent` tool supporting `action` = `spawn` (default
 - **Task state, checklists & restart recovery**: Task transitions write full `task.updated` snapshots onto the parent log (`crates/plasma-kernel/src/task.rs`), and the root session log persists checklist updates (`todo.updated`, hydrated via `SessionInfo.todos` on reopen). Per-session advisory task locks (`Store::claim_tasks_at`) prevent concurrent processes from recovering tasks owned by a live session. Pending child forms mark the task `waiting` and can be answered directly from the parent view. Reopening a session automatically resumes interrupted subagent tasks in the background; interrupted shell tasks settle as `cancelled`, and `task.restart` (`r` in `/tasks`) reruns a finished subagent task in its child session. Display slugs derive from `name`, description, or agent `name` and gain a `resumed` badge on resume.
 - **Scalability**: Store read handles are pooled (8 idle, 16 max open) to prevent FD exhaustion during large swarms. Child turn completion wakes waiters via an indexed store registry rather than per-child broadcast receivers; on the ignored `swarm` benchmark across 100, 500, and 1,000 concurrent children, CPU per child stayed flat at 5-6 ms instead of growing linearly (7, 19, and 30 ms).
 - **Concurrency cap**: `[agents] max_concurrent` bounds total active child sessions across the process (unlimited by default). Overflow tasks wait FIFO in `pending` state without failing, and because child sessions cannot spawn children, a full cap never deadlocks.
+
+### Persistent monitors on macOS
+
+The `monitor` agent tool registers a per-user launch agent scoped to the calling session. macOS invokes a private worker in the same Plasma binary for each check; that worker never calls a model. A changed, nonempty result leaves a pending observation under `<data>/monitors/<session>/<name>/`. The attached session delivers it as a synthetic prompt. Closing Plasma stops background shells but leaves monitors running; pending observations can wait until the owner returns.
 
 ### Task notifications and background shells
 

@@ -66,6 +66,12 @@ url = "http://localhost:8080" # required for searxng; optional endpoint override
 - `[compaction] buffer`: context headroom kept free before triggering compaction, specified as a token count (`30000`) or window percentage (`"20%"`, 1% to 90%). Default is `33000` (20,000 output reserve + 13,000 margin).
 - `[compaction] at`: trigger threshold as a percentage of total context window (`"50%"` to `"95%"`). Overrides `buffer` when both are present. Adjusting `compact at` inside `/settings` (60, 70, 80, 85, 90, 95) writes to `config.toml` and takes effect on the next step with no restart.
 
+### Persistent monitors (macOS)
+
+The agent's `monitor` tool runs a program periodically in the session directory. Its arguments are literal, not shell syntax. Checks run with your account's permissions. Nothing is scheduled by default.
+
+A check should print a short observation when it has something to report. Empty or unchanged results do not ping the agent. While the conversation is closed, only the latest pending observation per monitor is kept. Ask Plasma to list or stop its monitors in the same conversation.
+
 ### Updates
 
 `plasma update [--channel stable|dev] [--check] [--source <dir>]` updates the installed binary explicitly in the foreground (Plasma never auto-updates in the background):

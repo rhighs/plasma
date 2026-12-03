@@ -26,6 +26,7 @@ pub struct Screen {
     pub prompt: Vec<Line<'static>>,
     pub prompt_cursor: Option<usize>,
     pub status: Line<'static>,
+    pub status_first: bool,
 }
 
 pub fn dialog_contents(
@@ -140,7 +141,7 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
             .buffer_mut()
             .set_style(area, ratatui::style::Style::default().bg(background));
     }
-    let view = layout::viewport_with_pending(
+    let mut view = layout::viewport_with_pending(
         area,
         u16::try_from(screen.prompt.len()).unwrap_or(1),
         u16::try_from(screen.request.len()).unwrap_or(0),
@@ -148,6 +149,10 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
         u16::try_from(screen.agents.len()).unwrap_or(0),
         u16::try_from(screen.pending.len()).unwrap_or(0),
     );
+    if screen.status_first {
+        view.status.y = view.agents.y;
+        view.agents.y = view.status.bottom();
+    }
     let breadcrumb_height = u16::from(screen.breadcrumb.is_some()).min(view.tail.height);
     if let Some(breadcrumb) = &screen.breadcrumb
         && breadcrumb_height > 0

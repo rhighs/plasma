@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use plasma_kernel::prompt::{Env, build, estimate};
 
-const BUDGET: usize = 1_300;
+const BUDGET: usize = 1_300 + if cfg!(target_os = "macos") { 150 } else { 0 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -54,7 +54,12 @@ fn prefix(env: &Env) -> String {
 fn the_first_request_prefix_stays_within_the_budget() {
     let env = empty(PathBuf::from("/work/project"));
     let system = estimate(&build(&env));
-    let total = estimate(&prefix(&env));
+    let prefix = prefix(&env);
+    assert_eq!(
+        prefix.contains(r#""name":"monitor""#),
+        cfg!(target_os = "macos")
+    );
+    let total = estimate(&prefix);
     println!("prefix: system {system} tokens, system + tools {total} tokens, budget {BUDGET}");
     assert!(system <= 390, "system prompt is {system} tokens");
     assert!(total <= BUDGET, "prefix is {total} tokens");

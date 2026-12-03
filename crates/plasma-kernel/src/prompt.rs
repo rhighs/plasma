@@ -275,11 +275,16 @@ fn short(p: &Path, cwd: &Path) -> String {
 }
 
 pub fn prefix(system: &str, web: &plasma_tools::Web) -> String {
-    let tools: Vec<serde_json::Value> = plasma_tools::all_with(web)
+    let tools = plasma_tools::all_with(web)
         .into_iter()
         .map(|t| serde_json::json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
-        .chain([agent_spec()])
-        .collect();
+        .chain([agent_spec()]);
+    #[cfg(target_os = "macos")]
+    let tools = tools.chain(std::iter::once_with(|| {
+        let t = crate::monitor::tool::spec();
+        serde_json::json!({ "name": t.name, "description": t.description, "input_schema": t.schema })
+    }));
+    let tools = tools.collect();
     format!("{system}{}", serde_json::Value::Array(tools))
 }
 

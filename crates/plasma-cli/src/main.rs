@@ -14,6 +14,7 @@ mod diagnostics;
 mod help;
 mod keys;
 mod mcp;
+mod monitor;
 mod paint;
 mod run;
 mod secret;
@@ -74,6 +75,7 @@ fn main() -> ExitCode {
                 keys::run(&args[1..])
             }
             Some("config") => config(&args[1..]),
+            Some("_monitor-tick") => monitor::exec(&args[1..]).await,
             Some("mcp") => mcp::run(&args[1..]).await,
             Some("update") => update::run(&args[1..], VERSION, configured_update_channel()?).await,
             _ => run(&args).await,
@@ -705,6 +707,7 @@ async fn run(args: &[String]) -> Result<u8, String> {
     }
     let l = load()?;
     launch.directory = Some(l.dir.clone());
+    launch.data_dir = Some(l.paths.data.clone());
     let runtime = start(&l)?;
     let result = plasma_tui::run(runtime.local.client(), runtime.local.events(), launch).await;
     runtime.stop().await;

@@ -27,6 +27,7 @@ fn unimplemented<T: Send + 'static>(op: &'static str) -> BoxFuture<'static, Resu
 }
 
 pub trait Backend: Send + Sync {
+    fn set_monitor_session(&self, _session_id: Option<&str>) {}
     fn model_selection(&self) -> BoxFuture<'_, Result<ModelSelection>> {
         unimplemented("model_selection")
     }
@@ -375,6 +376,10 @@ impl Client {
         Self {
             backend: Arc::new(backend),
         }
+    }
+
+    pub fn set_monitor_session(&self, session_id: Option<&str>) {
+        self.backend.set_monitor_session(session_id);
     }
 
     pub async fn model_selection(&self) -> Result<ModelSelection> {

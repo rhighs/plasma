@@ -286,6 +286,7 @@ impl Kernel {
             Ok::<_, plasma_provider::Error>(())
         };
         let res = tokio::select! {
+            biased;
             () = cancel.cancelled() => Err(None),
             r = call => r.map_err(Some),
         };

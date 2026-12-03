@@ -4511,6 +4511,70 @@ async fn child_with(
     .await?)
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn monitor_lists_only_the_calling_sessions_checks() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool("list", "monitor", json!({"action":"list"})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    for (owner, name) in [(sid.as_str(), "mine"), ("other", "theirs")] {
+        let dir = e.data.join("monitors").join(owner).join(name);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("status.json"), r#"{"detail":"ok"}"#)?;
+    }
+    turn(&k, &mut rx, &sid, "r1", "list").await?;
+    assert!(
+        tool_names(&bodies_of(&bodies)?[0])
+            .iter()
+            .any(|t| t == "monitor")
+    );
+    assert_eq!(tool_data(&k, &sid).await?["output"], "mine\tok");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn monitor_requires_shell_even_when_explicitly_requested() -> Test {
+    let e = env()?;
+    let agents = e.work.join(".plasma/agents");
+    std::fs::create_dir_all(&agents)?;
+    std::fs::write(
+        agents.join("ro.md"),
+        "---\nname: ro\ndescription: Read only\ntools: Read, Monitor\n---\nRead only.",
+    )?;
+    std::fs::write(
+        agents.join("restricted.md"),
+        "---\nname: restricted\ndescription: No shell\ndisallowedTools: Bash(rm *)\n---\nNo shell.",
+    )?;
+    let scripts = ["ro", "restricted"]
+        .into_iter()
+        .flat_map(|id| [tool(id, "monitor", json!({"action":"start"})), text("done")])
+        .collect();
+    let (url, bodies) = serve(scripts).await?;
+    let (k, _, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    for name in ["ro", "restricted"] {
+        let sid = child_with(&k, &e, name).await?;
+        turn(&k, &mut rx, &sid, "r1", "watch").await?;
+        assert_eq!(
+            tool_data(&k, &sid).await?["output"],
+            "unknown tool: monitor"
+        );
+    }
+    for body in bodies_of(&bodies)? {
+        assert!(
+            !tool_names(&body)
+                .iter()
+                .any(|t| t == "monitor" || t == "shell")
+        );
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_plugin_agents_disallowed_tools_are_taken_away_and_a_missing_one_fails_closed() -> Test {
     let e = env()?;

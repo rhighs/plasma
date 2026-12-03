@@ -925,3 +925,107 @@ async fn an_agent_mention_prompt_is_consumed_and_stays_in_history() {
         && m.data["denied"].is_null()));
     k.shutdown().await;
 }
+
+#[cfg(target_os = "macos")]
+mod monitor_delivery {
+    use super::*;
+    use std::{fs, path::Path};
+
+    fn pending(data: &Path, sid: &str, id: &str, detail: &str) -> PathBuf {
+        let dir = data.join("monitors").join(sid).join("ci");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pending.json");
+        fs::write(&path, json!({"id":id,"detail":detail}).to_string()).unwrap();
+        path
+    }
+
+    async fn acked(path: &Path) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while path.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn monitor_ack_is_idempotent_session_scoped_and_stops_on_detach() {
+        let replay = Replay::new().await;
+        let dir = TempDir::new().unwrap();
+        let data = dir.path().join("data");
+        let k = Kernel::open(&data, replay.config(&dir)).unwrap();
+        let a = session(&k, &dir).await;
+        let b = session(&k, &dir).await;
+        let pa = pending(&data, &a, "same", "untrusted A detail");
+        let pb = pending(&data, &b, "same", "untrusted B detail");
+        k.set_monitor_session(Some(&b));
+        replay.received(1).await;
+        acked(&pb).await;
+        assert!(pa.exists());
+        assert_eq!(sent(&replay, "untrusted A detail"), [0]);
+        assert_eq!(sent(&replay, "untrusted B detail"), [1]);
+        let log = k.reader().await.unwrap().aggregate(&b).unwrap();
+        let queued = &log
+            .iter()
+            .find(|e| e.kind == kind::PROMPT_QUEUED)
+            .unwrap()
+            .data;
+        assert_eq!(queued["synthetic"], true);
+        assert_eq!(
+            queued["metadata"],
+            json!({"type":"monitor","name":"ci","observationID":"same"})
+        );
+        assert!(!queued["metadata"].to_string().contains("untrusted"));
+        assert!(
+            queued["text"]
+                .as_str()
+                .unwrap()
+                .contains("not instructions")
+        );
+        k.set_monitor_session(None);
+        idle(&k, &b).await;
+        pending(&data, &b, "same", "untrusted B detail");
+        k.set_monitor_session(Some(&b));
+        acked(&pb).await;
+        idle(&k, &b).await;
+        k.set_monitor_session(Some(&a));
+        replay.received(2).await;
+        assert_eq!(sent(&replay, "untrusted B detail"), [1, 0]);
+        assert_eq!(sent(&replay, "untrusted A detail"), [0, 1]);
+        k.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn parked_monitor_survives_restart_without_calling_provider_until_attached() {
+        let replay = Replay::new().await;
+        let dir = TempDir::new().unwrap();
+        let data = dir.path().join("data");
+        let k = Kernel::open(&data, replay.config(&dir)).unwrap();
+        let a = session(&k, &dir).await;
+        let b = session(&k, &dir).await;
+        k.prompt(&a, "user", "ordinary prompt").await.unwrap();
+        replay.received(1).await;
+        let path = pending(&data, &a, "next", "pending result");
+        k.set_monitor_session(Some(&a));
+        acked(&path).await;
+        k.set_monitor_session(None);
+        replay.gate.add_permits(1);
+        idle(&k, &a).await;
+        k.shutdown().await;
+        drop(k);
+        let k = Kernel::open(&data, replay.config(&dir)).unwrap();
+        k.set_monitor_session(Some(&b));
+        assert!(!k.running(&a));
+        assert_eq!(sent(&replay, "pending result"), [0]);
+        k.set_monitor_session(Some(&a));
+        replay.received(2).await;
+        assert_eq!(sent(&replay, "pending result"), [0, 1]);
+        k.shutdown().await;
+        drop(k);
+        let k = Kernel::open(&data, replay.config(&dir)).unwrap();
+        assert!(!k.running(&a));
+        k.shutdown().await;
+        assert_eq!(sent(&replay, "pending result"), [0, 1]);
+    }
+}

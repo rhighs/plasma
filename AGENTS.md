@@ -4,8 +4,8 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 
 ## Architecture
 
-- Ship one `plasma` binary. It runs the TUI or `plasma run` / `plasma ask` in the foreground with the kernel in the same process. Exiting ends active work; saved sessions can reopen later.
-- Keep the TUI reducer pure. Use in-process calls and events for its runtime integration. Do not add a listener, detached runtime or scheduled jobs.
+- Ship one `plasma` binary. It runs the TUI or `plasma run` / `plasma ask` in the foreground with the kernel in the same process. Exiting ends session work; saved sessions can reopen later.
+- Keep the TUI reducer pure. Use in-process calls and events for its runtime integration. Do not add a listener or detach the session runtime. Session-owned `monitor` tool jobs are the only scheduled work: macOS runs each check without starting a session.
 - Keep tool descriptions short; `crates/plasma-kernel/tests/prompt.rs` checks the prompt budget.
 - Do not call Anomaly/OpenCode-operated services at runtime. Provider integrations require user configuration, except the one default hosted call: `web_search` to Exa (`mcp.exa.ai`), disabled with `[web.search] provider = "none"`. Retain upstream spelling for external identifiers.
 - Persist irreducible facts and derive projections from events. A step is one logical model call; a turn lasts from prompt promotion until the session is idle.

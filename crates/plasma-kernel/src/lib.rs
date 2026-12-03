@@ -12,6 +12,7 @@ mod input;
 pub mod local;
 pub mod mcpcfg;
 pub mod mcpimport;
+pub mod monitor;
 mod notify;
 pub mod prompt;
 mod questions;
@@ -320,6 +321,7 @@ struct Inner {
     mcp: plasma_mcp::Servers,
     mcp_off: std::sync::RwLock<Vec<(String, String)>>,
     mcp_seen: Mutex<HashMap<String, plasma_mcp::Catalog>>,
+    monitor: Mutex<Option<monitor::Watch>>,
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
     task_locks: Mutex<HashMap<String, plasma_store::SessionLock>>,
@@ -356,6 +358,7 @@ struct Run {
     task: Option<JoinHandle<()>>,
     deleting: bool,
     model: Option<String>,
+    monitor_turn: bool,
     activity_busy: bool,
     activity_at: Option<Instant>,
     activity_gen: u64,
@@ -578,6 +581,7 @@ impl Kernel {
                 asks: Mutex::new(HashMap::new()),
                 epoch: id("epoch"),
                 writer: Mutex::new(Some(writer)),
+                monitor: Mutex::default(),
                 stopping: AtomicBool::new(false),
                 tasks: Mutex::new(HashMap::new()),
                 task_locks: Mutex::new(HashMap::new()),
@@ -956,7 +960,16 @@ impl Kernel {
         if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
             return Ok(Admission::Duplicate);
         }
-        self.model_for(&s).await?;
+        if job.is_monitor() {
+            let attached = self.monitor_token(sid).ok_or(Error::Stopped)?;
+            tokio::select! {
+                biased;
+                () = attached.cancelled() => return Err(Error::Stopped),
+                model = self.model_for(&s) => model?,
+            };
+        } else {
+            self.model_for(&s).await?;
+        }
         if bounded
             && self
                 .runs()
@@ -1282,6 +1295,7 @@ impl Kernel {
 
     pub async fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::Release);
+        self.set_monitor_session(None);
         let tasks: Vec<_> = self
             .runs()
             .values_mut()
@@ -1317,8 +1331,9 @@ impl Kernel {
         if run.deleting {
             return Err(Error::UnknownSession(sid.to_owned()));
         }
+        let parked = job.is_monitor() && self.monitor_token(sid).is_none();
         run.queue.push_back(job);
-        if run.task.is_some() {
+        if parked || run.task.is_some() {
             return Ok(Admission::Queued(run.queue.len()));
         }
         run.task = Some(tokio::spawn(turn::drive(self.clone(), sid.to_owned())));
@@ -1734,6 +1749,18 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                 })
                 .unwrap_or(Value::Null);
             let mut out = Vec::new();
+            if let Some(rid) = evs
+                .iter()
+                .find(|e| {
+                    e.kind == kind::TURN_STARTED
+                        && e.data["turn_id"] == turn_id
+                        && e.data["kind"] == "monitor"
+                })
+                .and_then(|e| e.data["request_id"].as_str())
+                && let Some(at) = carried.iter().position(|c| c == rid)
+            {
+                out.push(input::restarted(&s.id, &carried.remove(at)));
+            }
             let expanding = evs
                 .iter()
                 .rev()

@@ -448,6 +448,8 @@ pub(crate) struct Runtime {
     ordered_tx: UnboundedSender<(Effect, Option<LocationQuery>)>,
     inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
+    monitor_dir: Option<std::path::PathBuf>,
+    monitors: crate::monitors::Monitors,
     stats_task: Option<tokio::task::JoinHandle<()>>,
     stats_directory: Option<String>,
     stats_polled: Option<Instant>,
@@ -582,6 +584,8 @@ impl Runtime {
             effect_tx: inbox_tx,
             inflight: Arc::default(),
             effects,
+            monitor_dir: args.data_dir,
+            monitors: Default::default(),
             stats_task: None,
             stats_directory: None,
             stats_polled: None,
@@ -619,12 +623,27 @@ impl Runtime {
 
     pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
         terminal::record_tmux_session(self.state.active_session());
+        let data_dir = self.monitor_dir.take();
+        let mut watching = self.state.active_session().map(str::to_owned);
+        self.client.set_monitor_session(watching.as_deref());
+        let poll = crate::monitors::poll(data_dir.as_deref(), watching.clone(), Duration::ZERO);
+        tokio::pin!(poll);
         let welcome_step = welcome_tick_for(self.remote);
         let mut next_tick = tokio::time::Instant::now() + tick_period_for(true, self.remote);
         let mut next_welcome = tokio::time::Instant::now() + welcome_step;
         let mut was_animating = false;
         self.spawn_effects();
         let result = loop {
+            if self.state.active_session() != watching.as_deref() {
+                watching = self.state.active_session().map(str::to_owned);
+                self.monitors = Default::default();
+                poll.set(crate::monitors::poll(
+                    data_dir.as_deref(),
+                    watching.clone(),
+                    Duration::ZERO,
+                ));
+                self.dirty = true;
+            }
             let animate_welcome = self.focused
                 && self.banner_visible
                 && crate::home::welcome_visible(&self.state)
@@ -691,6 +710,12 @@ impl Runtime {
                     self.watch_request();
                     (draw_wait(self.drawn.elapsed()).is_zero(), None)
                 }
+                monitors = &mut poll => {
+                    self.dirty |= monitors != self.monitors;
+                    self.monitors = monitors;
+                    poll.set(crate::monitors::poll(data_dir.as_deref(), watching.clone(), Duration::from_secs(3)));
+                    (true, None)
+                }
                 event = events.next() => {
                     match event {
                         Ok(event) => self.on_message(Msg::Event(Box::new(event))),
@@ -742,6 +767,7 @@ impl Runtime {
                 break Ok(());
             }
         };
+        self.client.set_monitor_session(None);
         update(&mut self.state, Msg::Shutdown);
         if let Some(task) = self.stats_task.take() {
             task.abort();
@@ -1656,6 +1682,8 @@ impl Runtime {
             }
         }
         if active_after != active_before {
+            self.client.set_monitor_session(active_after.as_deref());
+            self.monitors = Default::default();
             self.view.agent_focus = None;
             self.view.agent_scroll = 0;
             if active_after.is_none() {
@@ -2517,6 +2545,7 @@ impl Runtime {
             }),
             prompt,
             prompt_cursor,
+            status_first: self.monitors.enabled(),
             status: self.status_line(pending_requests, width, panel),
         }
     }
@@ -2619,7 +2648,7 @@ impl Runtime {
             expanded: self.renderer.expand_all(),
             system_stats: footer.system_stats,
         };
-        layout::status_line(&input, width, self.theme)
+        self.monitors.footer(input, width, self.theme)
     }
 
     fn ring_bell(&self) {

@@ -161,7 +161,17 @@ fn model_ref_slug(m: &ModelRef) -> String {
     }
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        self.k.set_monitor_session(None);
+    }
+}
+
 impl Backend for Local {
+    fn set_monitor_session(&self, sid: Option<&str>) {
+        self.0.k.set_monitor_session(sid);
+    }
+
     fn model_selection(&self) -> BoxFuture<'_, plasma_protocol::Result<ModelSelection>> {
         Box::pin(async move {
             let (revision, model) = self.0.k.model_selection().map_err(kernel_err)?;
