@@ -16,6 +16,7 @@ use crate::rpc::{self, Fail, Kind};
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Fail>>>>>;
 
 const STDERR_KEEP: usize = 2048;
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
 const LINE_MAX: usize = 32 * 1024 * 1024;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -152,7 +153,7 @@ impl Link {
             }
         });
         let tail = Arc::new(Mutex::new(String::new()));
-        {
+        let stderr_reader = {
             let tail = Arc::clone(&tail);
             tokio::spawn(async move {
                 let mut buf = [0u8; 1024];
@@ -167,8 +168,8 @@ impl Link {
                         t.drain(..cut);
                     }
                 }
-            });
-        }
+            })
+        };
         {
             let (pending, dead, gone, why, out) = (
                 Arc::clone(&pending),
@@ -213,14 +214,15 @@ impl Link {
                         Ok(LineRead::Eof) | Err(_) => break,
                     }
                 }
-                let stderr = tail.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                let stderr = stderr.trim();
                 let msg = if overflow {
                     "stdout line exceeded size limit".to_owned()
-                } else if stderr.is_empty() {
-                    "the process exited".to_owned()
                 } else {
-                    format!("the process exited: {stderr}")
+                    let _ = tokio::time::timeout(STDERR_DRAIN_TIMEOUT, stderr_reader).await;
+                    let tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
+                    match tail.trim() {
+                        "" => "the process exited".to_owned(),
+                        stderr => format!("the process exited: {stderr}"),
+                    }
                 };
                 *why.lock().unwrap_or_else(PoisonError::into_inner) = msg.clone();
                 let all: Vec<_> = {

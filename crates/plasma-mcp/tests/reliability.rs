@@ -723,6 +723,8 @@ async fn failed_stdio_server_exposes_zero_tools_and_recovers_on_reconnect() -> R
     let gate = dir.path().join("healthy");
     let script = format!(
         r#"if [ ! -f '{}' ]; then
+    exec 1>&-
+    printf '%262144s' '' >&2
     echo "not ready yet" >&2
     exit 1
 fi
