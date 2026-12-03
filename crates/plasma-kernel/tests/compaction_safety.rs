@@ -177,6 +177,12 @@ async fn interrupted_summary_leaves_steering_for_the_next_turn() -> Test {
     assert!(k.interrupt(&sid));
     finished(&mut rx).await?;
     finished(&mut rx).await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while k.running(&sid) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
     let receipt = k.input(&sid, "steer").await?.ok_or("missing receipt")?;
     assert_eq!(receipt["state"], "consumed");
     assert_eq!(receipt["actualDelivery"], "nextTurn");
