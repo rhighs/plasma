@@ -2,7 +2,7 @@ mod common;
 
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui::{home, todo};
-use plasma_tui_core::{SessionStatus, TodoItem, TodoStatus};
+use plasma_tui_core::{Msg, SessionStatus, TodoItem, TodoStatus, update};
 use ratatui::text::Line;
 
 fn plain(lines: &[Line<'_>]) -> Vec<String> {
@@ -60,7 +60,7 @@ fn welcome_shows_morphing_orb_and_persists_once_messages_arrive() {
 }
 
 #[test]
-fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
+fn multi_agent_todos_show_item_status_and_align_owners() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let mut state = common::ready();
     state.sessions.set_status("ses_1", SessionStatus::Running);
@@ -110,15 +110,36 @@ fn multi_agent_todos_resolve_from_child_to_root_and_collapse_when_settled() {
         rows.iter().all(|r| !r.contains('…') && !r.contains('·')),
         "{rows:?}"
     );
+}
 
-    if let Some(list) = state.todos.get_mut("ses_1") {
-        for item in list {
-            item.status = TodoStatus::Done;
-        }
-    }
-    state.sessions.set_status("ses_1", SessionStatus::Idle);
-    let settled = plain(&todo::lines(&state, 0.0, 80, theme));
-    assert_eq!(settled, vec![" ● 3/3 tasks completed"]);
+#[test]
+fn settled_todos_stay_hidden_on_resume_and_in_later_turns() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut state = common::ready();
+    let mut info = common::session("ses_1", None, 100.0);
+    info.todos = [TodoStatus::Done, TodoStatus::Skipped]
+        .into_iter()
+        .enumerate()
+        .map(|(i, status)| TodoItem {
+            id: i.to_string(),
+            title: format!("Step {i}"),
+            status,
+            owner: None,
+        })
+        .collect();
+    update(&mut state, Msg::SessionLoaded(Box::new(info.clone())));
+    assert!(todo::lines(&state, 0.0, 80, theme).is_empty());
+    state.composer.set_draft("follow up");
+    update(&mut state, Msg::SubmitPrompt);
+    assert!(state.starting_turn().is_some());
+    assert!(todo::lines(&state, 0.0, 80, theme).is_empty());
+    state.sessions.set_status("ses_1", SessionStatus::Running);
+    assert!(todo::lines(&state, 0.0, 80, theme).is_empty());
+    info.todos[0].status = TodoStatus::Failed;
+    update(&mut state, Msg::SessionLoaded(Box::new(info)));
+    let rows = plain(&todo::lines(&state, 0.0, 80, theme));
+    assert_eq!(rows[0], " Tasks  1/2");
+    assert!(rows[1].contains("Step 0"));
 }
 
 #[test]
@@ -178,19 +199,6 @@ fn todo_panel_preserves_rails_and_owner_alignment_at_40_and_160_cols() {
                 active[6].starts_with("   +2 more"),
                 "w={width} +N more at col 3: {:?}",
                 active[6]
-            );
-
-            if let Some(list) = state.todos.get_mut("ses_1") {
-                for item in list {
-                    item.status = TodoStatus::Done;
-                }
-            }
-            state.sessions.set_status("ses_1", SessionStatus::Idle);
-            let settled = plain(&todo::lines(&state, 0.0, width, theme));
-            assert_eq!(
-                settled,
-                vec![format!(" {} 7/7 tasks completed", theme.check())],
-                "w={width} settled col 1/3"
             );
         }
     }

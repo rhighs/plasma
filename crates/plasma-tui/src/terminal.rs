@@ -517,6 +517,7 @@ pub type Screen = Terminal<FrameBackend<io::BufWriter<io::Stdout>>>;
 pub struct FrameBackend<W: Write> {
     inner: CrosstermBackend<W>,
     batch: Batch,
+    frame_bytes: Vec<u8>,
     sync_update: bool,
     cursor_hidden: bool,
     restoring: bool,
@@ -536,6 +537,7 @@ impl<W: Write> FrameBackend<W> {
         Self {
             inner: CrosstermBackend::new(writer),
             batch: Batch::Off,
+            frame_bytes: Vec::new(),
             sync_update: true,
             cursor_hidden: false,
             restoring: false,
@@ -558,42 +560,51 @@ impl<W: Write> FrameBackend<W> {
         self.batch = Batch::Off;
         if open {
             if self.sync_update {
-                queue!(self.inner, EndSynchronizedUpdate)?;
+                queue!(self.frame_bytes, EndSynchronizedUpdate)?;
             }
+            self.inner.write_all(&self.frame_bytes)?;
             Backend::flush(&mut self.inner)?;
         }
         Ok(())
     }
 
+    fn output(&mut self) -> CrosstermBackend<&mut dyn Write> {
+        if self.batch == Batch::Open {
+            CrosstermBackend::new(&mut self.frame_bytes)
+        } else {
+            CrosstermBackend::new(&mut self.inner)
+        }
+    }
+
     fn draw_links(&mut self, cells: Vec<(u16, u16, &Cell)>) -> io::Result<()> {
+        let mut output = self.output();
         let mut run: Vec<(u16, u16, Cell)> = Vec::new();
         let mut open: Option<String> = None;
         for (x, y, cell) in cells {
             let (text, url) = link::split(cell.symbol());
             if url != open {
-                self.inner
-                    .draw(run.iter().map(|(x, y, cell)| (*x, *y, cell)))?;
+                output.draw(run.iter().map(|(x, y, cell)| (*x, *y, cell)))?;
                 run.clear();
-                write!(self.inner, "\x1b]8;;{}\x1b\\", url.as_deref().unwrap_or(""))?;
+                write!(output, "\x1b]8;;{}\x1b\\", url.as_deref().unwrap_or(""))?;
                 open = url;
             }
             let mut cell = cell.clone();
             cell.set_symbol(text);
             run.push((x, y, cell));
         }
-        self.inner
-            .draw(run.iter().map(|(x, y, cell)| (*x, *y, cell)))?;
+        output.draw(run.iter().map(|(x, y, cell)| (*x, *y, cell)))?;
         if open.is_some() {
-            write!(self.inner, "\x1b]8;;\x1b\\")?;
+            write!(output, "\x1b]8;;\x1b\\")?;
         }
         Ok(())
     }
 
     fn open(&mut self) -> io::Result<()> {
         if self.batch == Batch::Armed {
+            self.frame_bytes.clear();
             self.batch = Batch::Open;
             if self.sync_update {
-                queue!(self.inner, BeginSynchronizedUpdate)?;
+                queue!(self.frame_bytes, BeginSynchronizedUpdate)?;
             }
         }
         Ok(())
@@ -623,7 +634,7 @@ impl<W: Write> Backend for FrameBackend<W> {
         }
         self.open()?;
         if !cells.iter().any(|(_, _, cell)| link::marked(cell.symbol())) {
-            return self.inner.draw(cells.into_iter());
+            return self.output().draw(cells.into_iter());
         }
         self.draw_links(cells)
     }
@@ -633,8 +644,14 @@ impl<W: Write> Backend for FrameBackend<W> {
             return Ok(());
         }
         self.open()?;
+        let line_feed = if self.batch == Batch::Open {
+            "\x1bD"
+        } else {
+            "\n"
+        };
+        let mut output = self.output();
         for _ in 0..n {
-            queue!(self.inner, Print("\n"))?;
+            queue!(output, Print(line_feed))?;
         }
         self.flush()
     }
@@ -645,7 +662,7 @@ impl<W: Write> Backend for FrameBackend<W> {
         }
         self.open()?;
         if self.batch == Batch::Open {
-            queue!(self.inner, Hide)?;
+            queue!(self.frame_bytes, Hide)?;
         } else {
             self.inner.hide_cursor()?;
         }
@@ -657,7 +674,7 @@ impl<W: Write> Backend for FrameBackend<W> {
         if !self.restoring {
             self.open()?;
             if self.batch == Batch::Open {
-                queue!(self.inner, Show)?;
+                queue!(self.frame_bytes, Show)?;
             } else {
                 self.inner.show_cursor()?;
             }
@@ -670,7 +687,12 @@ impl<W: Write> Backend for FrameBackend<W> {
         if let Some(origin) = self.inline_origin {
             return Ok(origin);
         }
-        Backend::flush(&mut self.inner)?;
+        if self.batch == Batch::Open {
+            self.end_frame()?;
+            self.begin_frame();
+        } else {
+            Backend::flush(&mut self.inner)?;
+        }
         self.inner.get_cursor_position()
     }
 
@@ -678,7 +700,7 @@ impl<W: Write> Backend for FrameBackend<W> {
         self.open()?;
         let position = position.into();
         if self.batch == Batch::Open {
-            queue!(self.inner, MoveTo(position.x, position.y))
+            queue!(self.frame_bytes, MoveTo(position.x, position.y))
         } else {
             self.inner.set_cursor_position(position)
         }
@@ -691,7 +713,7 @@ impl<W: Write> Backend for FrameBackend<W> {
     fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
         self.open()?;
         if self.batch == Batch::Open {
-            return queue!(self.inner, Clear(crossterm_clear_type(clear_type)));
+            return queue!(self.frame_bytes, Clear(crossterm_clear_type(clear_type)));
         }
         self.inner.clear_region(clear_type)
     }
@@ -721,7 +743,7 @@ impl<W: Write> Backend for FrameBackend<W> {
         }
         self.open()?;
         write!(
-            self.inner,
+            self.output(),
             "\x1b[{};{}r\x1b[{}S\x1b[r",
             region.start + 1,
             region.end,
@@ -740,7 +762,7 @@ impl<W: Write> Backend for FrameBackend<W> {
         }
         self.open()?;
         write!(
-            self.inner,
+            self.output(),
             "\x1b[{};{}r\x1b[{}T\x1b[r",
             region.start + 1,
             region.end,
@@ -761,7 +783,6 @@ pub struct TerminalSession {
     terminal: Screen,
     setup: Setup,
     mode: ScreenMode,
-    remote: bool,
     restored: bool,
     welcome_buf: Option<ratatui::buffer::Buffer>,
     welcome_rows: u16,
@@ -819,7 +840,6 @@ impl TerminalSession {
             terminal,
             setup,
             mode,
-            remote: is_remote(),
             restored: false,
             welcome_buf: None,
             welcome_rows: 0,
@@ -831,9 +851,16 @@ impl TerminalSession {
             inline_bg: None,
         };
         if mode == ScreenMode::Inline {
-            let mut stdout = io::stdout();
-            stdout.write_all(b"\x1b[2J\x1b[H")?;
-            stdout.flush()?;
+            let rows = session.terminal.backend_mut().get_cursor_position().map_or(
+                size.height,
+                |cursor| {
+                    cursor
+                        .y
+                        .saturating_add(u16::from(cursor.x != 0))
+                        .min(size.height)
+                },
+            );
+            session.reserve_inline_rows(size.height, rows)?;
             record_viewport(session.viewport_top());
         }
         Ok(session)
@@ -885,27 +912,20 @@ impl TerminalSession {
         }
         self.welcome_buf = None;
         self.committed_banner = None;
-        let old_top_filled = self.top_filled;
-        let old_live_start = self.live_top_origin;
-        let old_live_end = self.live_top_origin.saturating_add(self.live_top_rows);
+        let origin = if self.mode == ScreenMode::Inline {
+            let _guard = lock_io();
+            self.terminal
+                .backend_mut()
+                .get_cursor_position()?
+                .y
+                .min(size.height - 1)
+        } else {
+            0
+        };
         self.live_top_buf = None;
         self.live_top_origin = 0;
         self.live_top_rows = 0;
         record_live_top_end(0);
-        let mut old = self.terminal.get_frame().area();
-        let prev_area_y = old.y;
-        let old_screen = self.terminal.backend().frame_size;
-        let narrowed = old_screen.is_some_and(|prev| size.width < prev.width);
-        let inserted = INSERTED.load(Ordering::Relaxed);
-        if self.mode == ScreenMode::Inline && inserted > 0 {
-            let pos = if self.remote {
-                None
-            } else {
-                let _guard = lock_io();
-                self.terminal.backend_mut().get_cursor_position().ok()
-            };
-            old.y = resolve_inline_origin(pos, old, old_screen, size, inserted);
-        }
         self.rebuild_screen(size)?;
         self.terminal.backend_mut().begin_frame();
         if self.mode == ScreenMode::Fullscreen {
@@ -914,36 +934,16 @@ impl TerminalSession {
 
         self.welcome_rows = 0;
         record_welcome_rows(0);
-        if inserted == 0 {
-            self.top_filled = 0;
-            record_top_filled(0);
-            self.erase_inline_rows(0..size.height)?;
-            record_viewport(self.viewport_top());
-            return Ok(());
-        }
         let new_top = self.terminal.get_frame().area().y;
-        let shift = prev_area_y.saturating_sub(old.y);
-        self.top_filled = if !narrowed && old_top_filled < prev_area_y {
-            old_top_filled.saturating_sub(shift).min(new_top)
+        self.erase_inline_rows(origin..size.height)?;
+        let keep = if self.inserted() == 0 {
+            0
         } else {
-            new_top
+            origin.min(new_top)
         };
+        self.reserve_inline_rows(size.height, origin - keep)?;
+        self.top_filled = keep;
         record_top_filled(self.top_filled);
-
-        if !narrowed {
-            let live_start = old_live_start.saturating_sub(shift);
-            let live_end = old_live_end.saturating_sub(shift);
-            if live_end > live_start {
-                let from = live_start.min(old.y).min(size.height);
-                let to = live_end.min(old.y).min(size.height);
-                if to > from {
-                    self.erase_inline_rows(from..to)?;
-                }
-            }
-        }
-        self.erase_inline_rows(old.y..size.height)?;
-        let needed = inline_height(size.height).saturating_sub(size.height - old.y);
-        self.reserve_inline_rows(size.height, needed)?;
         record_viewport(self.viewport_top());
         Ok(())
     }
@@ -956,17 +956,20 @@ impl TerminalSession {
         if rows.start >= rows.end {
             return Ok(());
         }
-        if let Some(bg) = self.inline_bg {
-            let width = self.terminal.get_frame().area().width;
-            let height = rows.end - rows.start;
-            let buf = render_top_buffer(&[], width, height, Some(bg));
-            let cells = top_draw_cells_at(&buf, rows.start);
-            return self.terminal.backend_mut().draw(cells.into_iter());
-        }
+        use ratatui::backend::IntoCrossterm;
+        use ratatui::crossterm::style::{ResetColor, SetBackgroundColor};
+
         let backend = self.terminal.backend_mut();
+        backend.open()?;
+        if let Some(bg) = self.inline_bg {
+            queue!(backend.output(), SetBackgroundColor(bg.into_crossterm()))?;
+        }
         for row in rows {
             backend.set_cursor_position((0, row))?;
             backend.clear_region(ClearType::CurrentLine)?;
+        }
+        if self.inline_bg.is_some() {
+            queue!(backend.output(), ResetColor)?;
         }
         Ok(())
     }
@@ -985,12 +988,7 @@ impl TerminalSession {
     }
 
     pub fn end_frame(&mut self) -> io::Result<()> {
-        let top = self.terminal.get_frame().area().y;
-        let park_y = if INSERTED.load(Ordering::Relaxed) == 0 {
-            0
-        } else {
-            top
-        };
+        let park_y = self.top_filled;
         let backend = self.terminal.backend_mut();
         let parked = if self.mode == ScreenMode::Inline && backend.batch == Batch::Open {
             backend.set_cursor_position((0, park_y))
@@ -1023,9 +1021,9 @@ impl TerminalSession {
             self.rebuild_screen(size)?;
             return self.terminal.backend_mut().clear();
         }
-        let mut stdout = io::stdout();
-        stdout.write_all(CLEAR_ALL.as_bytes())?;
-        stdout.flush()?;
+        let origin = self.top_filled;
+        self.erase_inline_rows(origin..size.height)?;
+        self.reserve_inline_rows(size.height, origin)?;
         self.rebuild_screen(size)?;
         self.welcome_buf = None;
         self.welcome_rows = 0;
@@ -1273,54 +1271,25 @@ impl TerminalSession {
         }
         self.inline_bg = background;
         self.welcome_buf = None;
-        let area = self.terminal.get_frame().area();
-        let top = area.y;
-        let width = area.width;
-        let mut remaining = lines;
-        if self.mode == ScreenMode::Inline && self.top_filled < top {
-            let direct = usize::from(top - self.top_filled).min(remaining.len());
-            let direct_u16 = u16::try_from(direct).unwrap_or(u16::MAX);
-            let buf = render_top_buffer(&remaining[..direct], width, direct_u16, background);
-            let cells = top_draw_cells_at(&buf, self.top_filled);
-            self.terminal.backend_mut().draw(cells.into_iter())?;
-            self.top_filled = self.top_filled.saturating_add(direct_u16);
-            record_top_filled(self.top_filled);
-            if self.live_top_rows > 0 {
-                let old_end = self.live_top_origin.saturating_add(self.live_top_rows);
-                let new_start = self.live_top_origin.max(self.top_filled);
-                self.live_top_buf = None;
-                if new_start >= old_end {
-                    self.live_top_origin = 0;
-                    self.live_top_rows = 0;
-                    record_live_top_end(0);
-                } else {
-                    self.live_top_origin = new_start;
-                    self.live_top_rows = old_end - new_start;
-                    record_live_top_end(old_end);
-                }
-            }
-            INSERTED.fetch_add(u32::from(direct_u16), Ordering::Relaxed);
-            remaining = &remaining[direct..];
-        }
-        if !remaining.is_empty() {
-            let height = u16::try_from(remaining.len()).unwrap_or(u16::MAX);
-            INSERTED.fetch_add(u32::from(height), Ordering::Relaxed);
-            self.terminal.insert_before(height, |buffer| {
-                if let Some(bg) = background {
-                    buffer.set_style(buffer.area, Style::default().bg(bg));
-                }
-                for (index, line) in remaining.iter().enumerate() {
-                    let Ok(offset) = u16::try_from(index) else {
-                        break;
-                    };
-                    let y = buffer.area.y.saturating_add(offset);
-                    if y >= buffer.area.bottom() {
-                        break;
-                    }
-                    buffer.set_line(buffer.area.x, y, line, buffer.area.width);
-                }
-            })?;
-        }
+        let size = self.terminal.backend().size()?;
+        let origin = self.top_filled;
+        self.erase_inline_rows(origin..size.height)?;
+        let backend = self.terminal.backend_mut();
+        backend.set_cursor_position((0, origin))?;
+        let rows = write_history_lines(&mut backend.output(), lines, size.width, background)?;
+        let end = u32::from(origin)
+            .saturating_add(rows)
+            .min(u32::from(size.height - 1)) as u16;
+        let top = self.terminal.get_frame().area().y;
+        self.reserve_inline_rows(size.height, end.saturating_sub(top))?;
+        self.top_filled = end.min(top);
+        self.live_top_buf = None;
+        self.live_top_origin = 0;
+        self.live_top_rows = 0;
+        record_live_top_end(0);
+        record_top_filled(self.top_filled);
+        INSERTED.fetch_add(rows, Ordering::Relaxed);
+        self.terminal.swap_buffers();
         record_viewport(self.viewport_top());
         Ok(())
     }
@@ -1333,15 +1302,12 @@ impl TerminalSession {
         self.terminal.backend_mut().restoring = true;
         self.welcome_buf = None;
         self.welcome_rows = 0;
-        let had_live_top = self.live_top_rows > 0;
-        self.live_top_buf = None;
-        self.live_top_origin = 0;
-        self.live_top_rows = 0;
-        if self.mode == ScreenMode::Inline && (self.top_filled > 0 || had_live_top) {
-            let top = self.terminal.get_frame().area().y;
-            if self.top_filled < top {
-                INSERTED.store(u32::from(top), Ordering::Relaxed);
-            }
+        if self.mode == ScreenMode::Inline {
+            record_viewport(Some(self.top_filled));
+            record_top_filled(0);
+            record_inserted(0);
+            record_live_top_end(0);
+            record_welcome_rows(0);
         }
         let _ = self.terminal.show_cursor();
         let _ = self.terminal.backend_mut().end_frame();
@@ -1353,6 +1319,55 @@ impl TerminalSession {
     pub fn viewport_top(&mut self) -> Option<u16> {
         (self.mode == ScreenMode::Inline).then(|| self.terminal.get_frame().area().y)
     }
+}
+
+fn write_history_lines(
+    out: &mut impl Write,
+    lines: &[Line<'_>],
+    width: u16,
+    background: Option<Color>,
+) -> io::Result<u32> {
+    use ratatui::backend::IntoCrossterm;
+    use ratatui::crossterm::style::{Attribute, SetAttribute, SetStyle};
+
+    let base = background.map_or_else(Style::default, |bg| Style::default().bg(bg));
+    let mut rows = 0u32;
+    for line in lines {
+        let mut column = 0usize;
+        let mut style = None;
+        let mut link = None;
+        rows = rows.saturating_add(1);
+        for grapheme in line.styled_graphemes(base) {
+            let (symbol, url) = link::split(grapheme.symbol);
+            if symbol.chars().any(char::is_control) {
+                continue;
+            }
+            let cells = crate::layout::grapheme_width(symbol).min(usize::from(width));
+            if column + cells > usize::from(width) {
+                rows = rows.saturating_add(1);
+                column = 0;
+            }
+            column += cells;
+            if style != Some(grapheme.style) {
+                queue!(
+                    out,
+                    SetAttribute(Attribute::Reset),
+                    SetStyle(grapheme.style.into_crossterm())
+                )?;
+                style = Some(grapheme.style);
+            }
+            if url != link {
+                write!(out, "\x1b]8;;{}\x1b\\", url.as_deref().unwrap_or(""))?;
+                link = url;
+            }
+            out.write_all(symbol.as_bytes())?;
+        }
+        if link.is_some() {
+            out.write_all(b"\x1b]8;;\x1b\\")?;
+        }
+        queue!(out, SetAttribute(Attribute::Reset), Print("\r\x1bD"))?;
+    }
+    Ok(rows)
 }
 
 fn render_top_buffer(
@@ -1430,23 +1445,6 @@ fn push_row_cells_at<'a>(
         };
         x = x.saturating_add(width.max(1));
     }
-}
-
-fn resolve_inline_origin(
-    cursor: Option<Position>,
-    old_area: Rect,
-    old_screen: Option<Size>,
-    new_size: Size,
-    inserted: u32,
-) -> u16 {
-    let grew_with_scrollback = old_screen
-        .is_some_and(|prev| new_size.height > prev.height && inserted > u32::from(old_area.y));
-    cursor
-        .filter(|pos| pos.y < new_size.height && !(grew_with_scrollback && pos.y <= old_area.y))
-        .map_or_else(
-            || new_size.height.saturating_sub(old_area.height),
-            |pos| pos.y,
-        )
 }
 
 impl Drop for TerminalSession {
@@ -1614,52 +1612,25 @@ mod tests {
     }
 
     #[test]
-    fn resolve_inline_origin_rejects_stale_cursor_when_growing_with_scrollback() {
-        use ratatui::layout::{Position, Rect, Size};
-        let old_area = Rect::new(0, 20, 60, 10);
-        let old_screen = Some(Size::new(60, 30));
-        let new_size = Size::new(110, 55);
-
+    fn inline_history_uses_native_soft_wraps_and_respects_wide_cells() -> std::io::Result<()> {
+        let mut bytes = Vec::new();
+        let lines = [
+            ratatui::text::Line::from("abc日de"),
+            ratatui::text::Line::from("1234"),
+            ratatui::text::Line::default(),
+        ];
+        let rows = super::write_history_lines(&mut bytes, &lines, 4, None)?;
+        assert_eq!(rows, 4);
         assert_eq!(
-            super::resolve_inline_origin(
-                Some(Position::new(0, 20)),
-                old_area,
-                old_screen,
-                new_size,
-                70
-            ),
-            45
+            bytes.windows(3).filter(|pair| *pair == b"\r\x1bD").count(),
+            3
         );
-        assert_eq!(
-            super::resolve_inline_origin(
-                Some(Position::new(0, 45)),
-                old_area,
-                old_screen,
-                new_size,
-                70
-            ),
-            45
+        assert!(
+            bytes
+                .windows("abc日de".len())
+                .any(|run| run == "abc日de".as_bytes())
         );
-        assert_eq!(
-            super::resolve_inline_origin(
-                Some(Position::new(0, 20)),
-                old_area,
-                old_screen,
-                new_size,
-                0
-            ),
-            20
-        );
-        assert_eq!(
-            super::resolve_inline_origin(
-                Some(Position::new(0, 2)),
-                old_area,
-                old_screen,
-                Size::new(48, 12),
-                70
-            ),
-            2
-        );
+        Ok(())
     }
 
     #[test]

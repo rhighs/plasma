@@ -4376,3 +4376,54 @@ fn mcp_calls_expand_to_input_and_result() {
     assert!(failed.contains("server down"), "{failed}");
     assert!(failed.contains("\"query\": \"x\""), "{failed}");
 }
+
+#[test]
+fn inline_stream_resize_preserves_every_word_once() {
+    let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Ascii));
+    let paragraph = (0..35)
+        .map(|n| format!("At station {n} the observer recorded a steady current near 東京."))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut history = Vec::new();
+    for (width, suffix, complete) in [
+        (31, "", false),
+        (83, "", false),
+        (19, " more", false),
+        (57, " more arrived.", true),
+    ] {
+        let source = format!("{paragraph}{suffix}");
+        let block = std::sync::Arc::new(Block {
+            id: BlockId::new("answer", 0),
+            version: source.len() as u64,
+            kind: BlockKind::Text {
+                text: source.clone(),
+                streaming: !complete,
+            },
+            complete,
+        });
+        let blocks = [block];
+        let plan = renderer.plan_inline(&blocks, &[], false, 1.0, width, 3);
+        if history.is_empty() {
+            let retry = renderer.plan_inline(&blocks, &[], false, 1.0, width, 3);
+            assert_eq!(retry.stream_commit, plan.stream_commit);
+            assert_eq!(retry.stream_advances, plan.stream_advances);
+            assert!(
+                !plan.stream_commit.is_empty(),
+                "exercise an irreversible partial paragraph commit"
+            );
+        }
+        history.extend(transcript::commit_lines(&plan));
+        let all: Vec<_> = history
+            .iter()
+            .chain(transcript::tail_lines(&plan).iter())
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            all.join(" ").split_whitespace().collect::<Vec<_>>(),
+            source.split_whitespace().collect::<Vec<_>>(),
+            "width={width}, complete={complete}"
+        );
+        renderer.mark_streamed(&plan.stream_advances);
+        renderer.mark_committed(&plan.commit_ids());
+    }
+}

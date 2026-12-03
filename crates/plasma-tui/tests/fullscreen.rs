@@ -107,6 +107,64 @@ fn a_scrolled_view_stays_put_when_the_window_would_trim_above_it() -> Test {
 }
 
 #[test]
+fn resizing_history_keeps_the_first_visible_word_in_view() -> Test {
+    let mut state = fixture::ready();
+    let words = (0..160)
+        .map(|n| format!("word{n:03}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::user("before", &words, 1.0),
+            fixture::user("reading", &words.replace("word", "read"), 2.0),
+            fixture::user("after", &words, 3.0),
+        ],
+    );
+    let mut renderer = Renderer::new(theme());
+    let wide = fullscreen_tail(&mut renderer, &mut state, 5_000.0, WIDTH, 200, theme());
+    let row = wide
+        .lines
+        .iter()
+        .position(|l| text(l).contains("read082"))
+        .ok_or("reading row")?;
+    view(&mut renderer, &mut state);
+    state.scroll.jump_to(row);
+    let old_line = view(&mut renderer, &mut state).remove(0);
+    let first = old_line.split_whitespace().next().ok_or("first word")?;
+    assert!(first.starts_with("read"), "{old_line}");
+    for width in [39, 57, 31, WIDTH] {
+        let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, width, ROWS, theme());
+        let line = text(&tail.lines[0]);
+        assert!(
+            line.contains(first),
+            "width {width}: {old_line:?} became {line:?}"
+        );
+        assert!(!state.scroll.following());
+    }
+    state.scroll.scroll(-3);
+    let moved_line = view(&mut renderer, &mut state).remove(0);
+    let moved = moved_line
+        .split_whitespace()
+        .next()
+        .ok_or("new first word")?;
+    assert_ne!(moved, first);
+    let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, 31, ROWS, theme());
+    assert!(text(&tail.lines[0]).contains(moved));
+    state.scroll.follow();
+    for width in [WIDTH, 31] {
+        let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, width, ROWS, theme());
+        assert!(
+            tail.lines
+                .last()
+                .is_some_and(|l| text(l).contains("word159"))
+        );
+        assert!(state.scroll.following());
+    }
+    Ok(())
+}
+
+#[test]
 fn unchanged_items_reuse_their_wrapped_rows() -> Test {
     let mut state = fixture::ready();
     fixture::load(&mut state, conversation(12));

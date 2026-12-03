@@ -10,6 +10,14 @@ impl TranscriptScroll {
         self.offset
     }
 
+    pub fn first_row(&self) -> usize {
+        self.max - self.offset
+    }
+
+    pub fn total_rows(&self) -> usize {
+        self.total
+    }
+
     pub fn following(&self) -> bool {
         self.offset == 0
     }

@@ -303,7 +303,7 @@ fn synchronized_frame_flushes_once_and_unchanged_frame_writes_nothing() -> std::
     screen.backend_mut().end_frame()?;
 
     assert_eq!(sink.flushes(), 1, "first multi-row frame flushes once");
-    assert!(sink.writes() > 0);
+    assert_eq!(sink.writes(), 1, "first multi-row frame writes once");
     let first = String::from_utf8_lossy(&sink.0.borrow()).into_owned();
     assert!(
         first.starts_with("\x1b[?2026h") && first.ends_with("\x1b[?2026l"),
@@ -356,6 +356,59 @@ fn synchronized_frame_flushes_once_and_unchanged_frame_writes_nothing() -> std::
     assert_eq!(buf_sink.flushes(), 1, "buffered frame flushes once");
     let out = String::from_utf8_lossy(&buf_sink.0.borrow()).into_owned();
     assert!(out.starts_with("\x1b[?2026h") && out.ends_with("\x1b[?2026l"));
+    Ok(())
+}
+
+#[test]
+fn appended_lines_do_not_split_a_frame_on_line_buffered_stdout() -> std::io::Result<()> {
+    use ratatui::backend::Backend;
+
+    let sink = Sink::default();
+    let stdout = std::io::LineWriter::new(sink.clone());
+    let mut backend = FrameBackend::new(std::io::BufWriter::with_capacity(64 * 1024, stdout));
+    backend.begin_frame();
+    backend.append_lines(2)?;
+    backend.hide_cursor()?;
+    backend.end_frame()?;
+    assert_eq!((sink.writes(), sink.flushes()), (1, 1));
+    assert!(
+        sink.0
+            .borrow()
+            .windows(4)
+            .any(|bytes| bytes == b"\x1bD\x1bD")
+    );
+    Ok(())
+}
+
+#[test]
+fn frame_larger_than_stdout_buffer_reaches_the_writer_only_at_end() -> std::io::Result<()> {
+    use ratatui::style::Modifier;
+
+    let sink = Sink::default();
+    let mut screen = Terminal::with_options(
+        FrameBackend::new(std::io::BufWriter::with_capacity(64 * 1024, sink.clone())),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 240, 80)),
+        },
+    )?;
+    screen.backend_mut().begin_frame();
+    screen.draw(|frame| {
+        for (i, cell) in frame.buffer_mut().content.iter_mut().enumerate() {
+            cell.set_symbol("x");
+            if i % 2 == 0 {
+                cell.modifier = Modifier::BOLD;
+            }
+        }
+    })?;
+    let before_end = (sink.writes(), sink.flushes());
+    screen.backend_mut().end_frame()?;
+    let bytes = sink.0.borrow();
+    assert!(bytes.len() > 64 * 1024);
+    assert!(bytes.starts_with(b"\x1b[?2026h") && bytes.ends_with(b"\x1b[?2026l"));
+    assert_eq!(
+        (before_end, (sink.writes(), sink.flushes())),
+        ((0, 0), (1, 1))
+    );
     Ok(())
 }
 

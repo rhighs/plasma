@@ -16,27 +16,8 @@ pub fn lines(state: &AppState, now: f64, width: u16, theme: Theme) -> Vec<Line<'
         .iter()
         .filter(|i| matches!(i.status, TodoStatus::Done | TodoStatus::Skipped))
         .count();
-    let running = state.starting_turn().is_some()
-        || state
-            .active_session()
-            .is_some_and(|sid| state.sessions.is_running(sid));
-    let all_settled = done == items.len();
-    if all_settled && !running {
-        return vec![clip_line(
-            Line::from(vec![
-                Span::styled(format!(" {} ", theme.check()), theme.style(TextRole::Done)),
-                Span::styled(
-                    format!(
-                        "{done}/{} task{} completed",
-                        items.len(),
-                        if items.len() == 1 { "" } else { "s" }
-                    ),
-                    theme.style(TextRole::Faint),
-                ),
-            ]),
-            width,
-            theme,
-        )];
+    if done == items.len() {
+        return Vec::new();
     }
 
     let show_owners = items.iter().any(|i| {

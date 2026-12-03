@@ -160,7 +160,9 @@ pub fn reemit(
             output.runs.push((block.id.clone(), run.calls.len()));
         }
         output.ids.push(item.id().clone());
-        output.rows.extend(renderer.render_item(item, now, width));
+        output
+            .rows
+            .extend(renderer.render_inline_history(item, now, width));
         output.rows.push(Line::default());
     }
     Some(output)

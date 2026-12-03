@@ -350,6 +350,8 @@ pub(crate) fn fullscreen_tail_with_banner(
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.tasks, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
+    let first = (!state.scroll.following()).then(|| state.scroll.first_row());
+    let anchor = renderer.reflow_anchor(width, first, state.scroll.total_rows());
     let body_rows = renderer.measure(&items, now, width);
     if !head.is_empty() && body_rows > 0 {
         head.push(Line::default());
@@ -359,6 +361,9 @@ pub(crate) fn fullscreen_tail_with_banner(
         state.scroll.measure_prepend(total, height);
     } else {
         state.scroll.measure(total, height);
+    }
+    if let Some(row) = anchor.and_then(|anchor| renderer.anchor_row(anchor, head.len())) {
+        state.scroll.jump_to(row);
     }
     let (start, end) = if body_rows == 0 {
         (0, total.min(height))

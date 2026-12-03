@@ -28,7 +28,7 @@ pub struct Plan {
     pub commit: Vec<Rendered>,
     pub commit_runs: Vec<(BlockId, usize)>,
     pub stream_commit: Vec<Line<'static>>,
-    pub stream_advances: Vec<(BlockId, u16, usize)>,
+    pub stream_advances: Vec<(BlockId, usize)>,
     pub tail: Vec<Rendered>,
 }
 
@@ -376,6 +376,20 @@ struct Cached {
     targets: Vec<(Range<usize>, Fold)>,
 }
 
+pub(crate) enum HistoryAnchor {
+    Banner(usize),
+    Block(BlockId, usize),
+}
+
+fn history_chars(line: &Line<'_>) -> usize {
+    line.spans
+        .iter()
+        .flat_map(|span| span.content.chars())
+        .filter(|c| !c.is_whitespace())
+        .count()
+        .max(1)
+}
+
 #[derive(Debug, Clone)]
 struct MeasuredItem {
     id: BlockId,
@@ -392,14 +406,13 @@ pub struct Renderer {
     offsets: Vec<usize>,
     measured: Vec<MeasuredItem>,
     measured_width: u16,
+    reading_anchor: Option<(usize, HistoryAnchor)>,
     wraps: u64,
     open_items: BTreeSet<BlockId>,
     open_calls: BTreeSet<String>,
     expand_all: bool,
     folds: u64,
     compact: bool,
-    streamed_text: HashMap<BlockId, (u16, usize)>,
-    streamed_text_len: HashMap<BlockId, usize>,
     streamed_text_bytes: HashMap<BlockId, usize>,
     committed_calls: HashMap<BlockId, usize>,
 }
@@ -414,14 +427,13 @@ impl Renderer {
             offsets: Vec::new(),
             measured: Vec::new(),
             measured_width: 0,
+            reading_anchor: None,
             wraps: 0,
             open_items: BTreeSet::new(),
             open_calls: BTreeSet::new(),
             expand_all: false,
             folds: 0,
             compact: false,
-            streamed_text: HashMap::new(),
-            streamed_text_len: HashMap::new(),
             streamed_text_bytes: HashMap::new(),
             committed_calls: HashMap::new(),
         }
@@ -491,8 +503,6 @@ impl Renderer {
     pub fn reset(&mut self) {
         self.committed.clear();
         self.committed_calls.clear();
-        self.streamed_text.clear();
-        self.streamed_text_len.clear();
         self.streamed_text_bytes.clear();
         self.markdown.clear();
         self.cache.clear();
@@ -508,8 +518,6 @@ impl Renderer {
         for id in ids {
             self.cache.remove(id);
             self.markdown.forget(id);
-            self.streamed_text.remove(id);
-            self.streamed_text_len.remove(id);
             self.streamed_text_bytes.remove(id);
         }
         self.offsets.clear();
@@ -526,9 +534,9 @@ impl Renderer {
         }
     }
 
-    pub fn mark_streamed(&mut self, advances: &[(BlockId, u16, usize)]) {
-        for (id, width, rows) in advances {
-            self.streamed_text.insert(id.clone(), (*width, *rows));
+    pub fn mark_streamed(&mut self, advances: &[(BlockId, usize)]) {
+        for (id, bytes) in advances {
+            self.streamed_text_bytes.insert(id.clone(), *bytes);
         }
     }
 
@@ -582,6 +590,70 @@ impl Renderer {
             self.markdown.retain(|id| live.contains(id));
         }
         rows
+    }
+
+    pub(crate) fn reflow_anchor(
+        &mut self,
+        width: u16,
+        first: Option<usize>,
+        total: usize,
+    ) -> Option<HistoryAnchor> {
+        if self
+            .reading_anchor
+            .as_ref()
+            .is_some_and(|(row, _)| Some(*row) != first)
+            || self.offsets.is_empty()
+        {
+            self.reading_anchor = None;
+        }
+        let first = first?;
+        if self.measured_width == width {
+            return None;
+        }
+        if let Some((_, anchor)) = self.reading_anchor.take() {
+            return Some(anchor);
+        }
+        let body = self.offsets.last()? + self.measured.last()?.lines_len;
+        let head = total.checked_sub(body)?;
+        let Some(row) = first.checked_sub(head) else {
+            return Some(HistoryAnchor::Banner(first));
+        };
+        let index = self
+            .offsets
+            .partition_point(|start| *start <= row)
+            .checked_sub(1)?;
+        let id = &self.measured[index].id;
+        let cached = self.cache.get(id)?;
+        let prefix = cached.lines.get(..row - self.offsets[index])?;
+        Some(HistoryAnchor::Block(
+            id.clone(),
+            prefix.iter().map(history_chars).sum(),
+        ))
+    }
+
+    pub(crate) fn anchor_row(&mut self, anchor: HistoryAnchor, head: usize) -> Option<usize> {
+        let row = match &anchor {
+            HistoryAnchor::Banner(row) => Some((*row).min(head.saturating_sub(1))),
+            HistoryAnchor::Block(id, chars) => {
+                let index = self.measured.iter().position(|item| item.id == *id)?;
+                let lines = &self.cache.get(id)?.lines;
+                let mut remaining = *chars;
+                let row = lines
+                    .iter()
+                    .position(|line| {
+                        let len = history_chars(line);
+                        if remaining < len {
+                            return true;
+                        }
+                        remaining -= len;
+                        false
+                    })
+                    .unwrap_or(lines.len());
+                Some(head + self.offsets[index] + row)
+            }
+        }?;
+        self.reading_anchor = Some((row, anchor));
+        Some(row)
     }
 
     pub fn span(&self, items: &[Item<'_>], id: &BlockId) -> Option<Range<usize>> {
@@ -978,139 +1050,21 @@ impl Renderer {
                     continue;
                 }
             }
-            let lines = self.lines(item, now, width).to_vec();
-            if let Some(tail_budget) = inline_tail_budget
+            if let Some(budget) = inline_tail_budget
                 && let Item::Block(block) = item
                 && let BlockKind::Text { text, .. } = &block.kind
             {
-                let shrank = self
-                    .streamed_text_len
-                    .get(&block.id)
-                    .is_some_and(|&prev_len| text.len() < prev_len);
-                if shrank {
-                    self.streamed_text.remove(&block.id);
-                    self.streamed_text_len.remove(&block.id);
-                    self.streamed_text_bytes.remove(&block.id);
-                }
-                let prose_w = width.saturating_sub(GUTTER + INDENT);
-                let already = match self.streamed_text.get(&block.id).copied() {
-                    Some((stored_width, rows)) if stored_width == width => rows.min(lines.len()),
-                    Some((stored_width, rows)) if rows > 0 => {
-                        let remapped = if let Some(&committed_bytes) =
-                            self.streamed_text_bytes.get(&block.id)
-                            && committed_bytes > 0
-                        {
-                            let clean = crate::sanitise::sanitise(text);
-                            let mut boundary = committed_bytes.min(clean.len());
-                            while boundary > 0 && !clean.is_char_boundary(boundary) {
-                                boundary -= 1;
-                            }
-                            let mut mapped = self
-                                .markdown
-                                .prefix_rows(&block.id, &clean, boundary, prose_w, self.theme)
-                                .min(lines.len());
-                            if mapped > 0
-                                && lines.get(mapped).is_some_and(blank)
-                                && mapped + 1 < lines.len()
-                            {
-                                mapped += 1;
-                            }
-                            mapped
-                        } else {
-                            rows.saturating_mul(usize::from(stored_width))
-                                .div_ceil(usize::from(width.max(1)))
-                                .min(lines.len())
-                        };
-                        self.streamed_text
-                            .insert(block.id.clone(), (width, remapped));
-                        remapped
-                    }
-                    _ => 0,
-                };
-                if already > 0 {
-                    self.streamed_text_len
-                        .entry(block.id.clone())
-                        .and_modify(|len| *len = (*len).max(text.len()))
-                        .or_insert(text.len());
-                }
-                if !blocked && block.complete {
-                    if already > 0 || !lines.is_empty() {
-                        plan.commit.push(Rendered {
-                            id: block.id.clone(),
-                            lines: lines[already..].to_vec(),
-                        });
-                    } else {
-                        self.committed.insert(block.id.clone());
-                    }
-                    continue;
-                }
-                if !blocked && !block.complete {
-                    let mut stable_rows = self
-                        .markdown
-                        .committed_prefix_rows(&block.id, text, prose_w, self.theme)
-                        .min(lines.len());
-                    if stable_rows > 0
-                        && lines.get(stable_rows).is_some_and(blank)
-                        && stable_rows + 1 < lines.len()
-                    {
-                        stable_rows += 1;
-                    }
-                    let budget = tail_budget.max(1);
-                    let keep_live = if budget <= 1 { 1 } else { budget.min(2) };
-                    let open_rows = lines.len().saturating_sub(already);
-                    let overflow_target = if open_rows > budget {
-                        lines.len().saturating_sub(keep_live)
-                    } else {
-                        0
-                    };
-                    let commit_up_to = stable_rows.max(overflow_target).min(lines.len());
-                    if commit_up_to > already {
-                        self.streamed_text_len.insert(block.id.clone(), text.len());
-                        let committed_bytes = if commit_up_to == stable_rows {
-                            let clean = crate::sanitise::sanitise(text);
-                            crate::markdown::committed_boundary(&clean)
-                        } else {
-                            let clean = crate::sanitise::sanitise(text);
-                            let mut approx =
-                                clean.len().saturating_mul(commit_up_to) / lines.len().max(1);
-                            while approx > 0 && !clean.is_char_boundary(approx) {
-                                approx -= 1;
-                            }
-                            approx
-                        };
-                        self.streamed_text_bytes
-                            .entry(block.id.clone())
-                            .and_modify(|prev| *prev = (*prev).max(committed_bytes))
-                            .or_insert(committed_bytes);
-                        plan.stream_commit
-                            .extend(lines[already..commit_up_to].iter().cloned());
-                        plan.stream_advances
-                            .push((block.id.clone(), width, commit_up_to));
-                        let rem = lines[commit_up_to..].to_vec();
-                        if !rem.is_empty() {
-                            plan.tail.push(Rendered {
-                                id: block.id.clone(),
-                                lines: rem,
-                            });
-                        }
-                    } else if already < lines.len() {
-                        plan.tail.push(Rendered {
-                            id: block.id.clone(),
-                            lines: lines[already..].to_vec(),
-                        });
-                    }
-                    blocked = true;
-                    continue;
-                }
-                blocked = true;
-                if already < lines.len() {
-                    plan.tail.push(Rendered {
-                        id: block.id.clone(),
-                        lines: lines[already..].to_vec(),
-                    });
-                }
+                self.plan_inline_text(
+                    &mut plan,
+                    block,
+                    text,
+                    width,
+                    (!blocked).then_some(budget.max(1)),
+                );
+                blocked |= !block.complete;
                 continue;
             }
+            let lines = self.lines(item, now, width).to_vec();
             let rendered = Rendered {
                 id: item.id().clone(),
                 lines,
@@ -1132,6 +1086,113 @@ impl Renderer {
             }
         }
         plan
+    }
+
+    fn plan_inline_text(
+        &mut self,
+        plan: &mut Plan,
+        block: &Block,
+        text: &str,
+        width: u16,
+        budget: Option<usize>,
+    ) {
+        let clean;
+        let source = if crate::sanitise::is_clean(text) {
+            text
+        } else {
+            clean = crate::sanitise::sanitise(text);
+            &clean
+        };
+        let start = self
+            .streamed_text_bytes
+            .get(&block.id)
+            .copied()
+            .unwrap_or(0);
+        let mut rest = source.get(start..).unwrap_or_default();
+        if budget.is_some() && block.complete {
+            plan.commit.push(Rendered {
+                id: block.id.clone(),
+                lines: self.history_text(&block.id, rest, width),
+            });
+            return;
+        }
+        if budget.is_some() {
+            let stable = crate::markdown::committed_boundary(rest);
+            if stable > 0 {
+                plan.stream_commit
+                    .extend(self.history_text(&block.id, &rest[..stable], width));
+                plan.stream_commit.push(Line::default());
+                rest = &rest[stable..];
+            }
+        }
+        let inner = width.saturating_sub(GUTTER + INDENT);
+        let mut tail =
+            self.markdown
+                .render(&block.id, rest, block.complete, inner, self.theme, true);
+        if let Some(budget) = budget
+            && tail.len() > budget
+            && literal_prose(rest)
+        {
+            let mut end = 0;
+            for row in &tail[..tail.len() - budget.min(2)] {
+                let remaining = rest[end..].trim_start_matches(char::is_whitespace);
+                let Some(next) = remaining.strip_prefix(&row.to_string()) else {
+                    break;
+                };
+                end = rest.len() - next.len();
+            }
+            let suffix = rest[end..].trim_start_matches(char::is_whitespace);
+            if end > 0 && literal_prose(&rest[..end]) && literal_prose(suffix) {
+                plan.stream_commit
+                    .extend(self.history_text(&block.id, &rest[..end], width));
+                rest = suffix;
+                tail = self
+                    .markdown
+                    .render(&block.id, rest, false, inner, self.theme, true);
+            }
+        }
+        let end = source.len() - rest.len();
+        if end > start {
+            plan.stream_advances.push((block.id.clone(), end));
+        }
+        if !rest.is_empty() {
+            plan.tail.push(Rendered {
+                id: block.id.clone(),
+                lines: indent(tail, GUTTER + INDENT),
+            });
+        }
+    }
+
+    fn history_text(&mut self, id: &BlockId, text: &str, width: u16) -> Vec<Line<'static>> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let inner = width.saturating_sub(GUTTER + INDENT);
+        let inner = if literal_prose(text) {
+            UNWRAPPED
+        } else {
+            inner
+        };
+        indent(
+            self.markdown
+                .render(id, text, true, inner, self.theme, true),
+            GUTTER + INDENT,
+        )
+    }
+
+    pub fn render_inline_history(
+        &mut self,
+        item: Item<'_>,
+        now: f64,
+        width: u16,
+    ) -> Vec<Line<'static>> {
+        if let Item::Block(block) = &item
+            && let BlockKind::Text { text, .. } = &block.kind
+        {
+            self.history_text(&block.id, text, width)
+        } else {
+            self.render_item(item, now, width)
+        }
     }
 
     pub fn render_item(&mut self, item: Item<'_>, now: f64, width: u16) -> Vec<Line<'static>> {
@@ -1881,6 +1942,17 @@ fn cap_rows(rows: &mut Vec<Line<'static>>, limit: usize, theme: Theme) -> bool {
         theme.style(TextRole::Faint),
     )));
     true
+}
+
+fn literal_prose(text: &str) -> bool {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    Parser::new_ext(text, Options::all())
+        .into_offset_iter()
+        .all(|(event, range)| match event {
+            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) | Event::SoftBreak => true,
+            Event::Text(content) => content.as_ref() == &text[range],
+            _ => false,
+        })
 }
 
 fn indent(lines: Vec<Line<'static>>, columns: u16) -> Vec<Line<'static>> {
