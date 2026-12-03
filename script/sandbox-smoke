@@ -62,6 +62,8 @@ def wait(s, description, predicate):
         if predicate():
             return
         if (drive.pane_info(s) or {}).get('dead'):
+            if predicate():
+                return
             break
         time.sleep(0.1)
     raise RuntimeError(f'{description}:\n{drive.grab(s, scrollback=True).strip()}')
@@ -146,6 +148,15 @@ def workflow(root, ctx, image, bins):
         config = Path(env['HOME']) / '.plasma/config.toml'
         provider_config = config.read_text()
         config.write_text(provider_config + f'\n[sandbox]\nimage = "{image_id}"\n')
+        missing = name + '-missing'
+        drive.start_tui(s, ['sandbox', '--context', missing, '--yes'], respawn=True)
+        wait(s, 'missing context did not fail', lambda: (drive.pane_info(s) or {}).get('dead'))
+        require(drive.pane_info(s)['status'] != '0' and missing in drive.grab(s, scrollback=True),
+                'missing context did not identify the failed destination')
+        row, = records()
+        require(json.loads(row.read_text())['runner'] is None, 'missing context recorded a container')
+        cli('discard', row.parent.name, '--yes')
+        require(not records(), 'discard left the failed reservation behind')
         launch('--context', name, '--network', 'none', '--include', 'selected', '--yes')
         rows = records()
         require(len(rows) == 1, f'expected one local sandbox record: {rows}')
@@ -167,8 +178,15 @@ def workflow(root, ctx, image, bins):
         require(owned(pinned, sandbox)['State']['Running'], 'resume did not restart original container')
         submit('read my sandbox')
         wait(s, 'replayed read did not see the saved file', lambda: 'Resume check passed.' in drive.grab(s))
+        submit('check shell status')
+        wait(s, 'shell exit status missing', lambda: 'Exit status passed.' in drive.grab(s))
+        submit('edit my sandbox')
+        wait(s, 'edit did not complete', lambda: 'Edit returned.' in drive.grab(s))
+        require(docker('exec', pinned, 'cat', '/workspace/new-file').stdout == 'edited after resume\n',
+                'edit did not update the sandbox file')
         leave()
         patch = cli('diff', sandbox).stdout
+        require(cli('diff', sandbox).stdout == patch, 'repeated diff changed the patch')
         for marker in ('-unstaged', '+sandbox', 'deleted file mode', 'old mode 100755',
                        'new mode 100644', 'GIT binary patch', 'new-file'):
             require(marker in patch, f'diff missing {marker!r}:\n{patch}')
@@ -182,7 +200,7 @@ def workflow(root, ctx, image, bins):
         (repo / 'note').write_bytes(original['note'][0])
         cli('apply', sandbox, '--yes')
         expected = {**original, 'note': (b'sandbox\n', False), 'binary': (bytes([0, 128, 2]), False),
-                    'program': (original['program'][0], False), 'new-file': (b'after resume\n', False)}
+                    'program': (original['program'][0], False), 'new-file': (b'edited after resume\n', False)}
         del expected['remove-me']
         require(tree(repo) == expected and (repo / '.git/index').read_bytes() == index,
                 'apply did not produce the exact expected worktree and unchanged index')
@@ -190,6 +208,25 @@ def workflow(root, ctx, image, bins):
         cli('discard', sandbox, '--yes')
         require(not records() and not docker('ps', '-aq', '--no-trunc', '--filter', f'id={pinned}').stdout.strip(),
                 'discard left the local record or container behind')
+        pinned = None
+        config.write_text(provider_config + f'\n[sandbox]\nimage = "{image_id}"\n')
+        home = Path(env['HOME'])
+        (home / 'home-only-marker').write_text('must stay on the host')
+        s.tmux('resize-window', '-t', s.pane, '-x', '44', '-y', '12')
+        cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name, '--yes'])
+        s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(home), cmd)
+        wait(s, 'sandbox from home did not launch', lambda: 'SANDBOX' in drive.grab(s))
+        row, = records()
+        record = json.loads(row.read_text())
+        sandbox, pinned = record['id'], record['runner']['container']
+        owned(pinned, sandbox)
+        require(record['root'] is None, 'home sandbox recorded a host apply target')
+        docker('exec', pinned, 'sh', '-ec', 'test "$(ls -A /workspace)" = .git; echo scratch > /workspace/new-note')
+        leave()
+        require('new-note' in cli('diff', sandbox).stdout, 'home sandbox diff missing new file')
+        require(cli('apply', sandbox, '--yes', check=False).returncode != 0 and not (home / 'new-note').exists(),
+                'home sandbox must not apply back to home')
+        cli('discard', sandbox, '--yes')
         pinned = None
         print('PASS: replay, network none, resume, binary/mode/delete diff, conflict, apply and discard')
     finally:

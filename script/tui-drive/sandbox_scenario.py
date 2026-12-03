@@ -17,6 +17,17 @@ printf 'after resume\n' > new-file
 printf 'changed in container\n' '''})]
     if prompt == "read my sandbox" and req.k == 0:
         return [ops.tool("read", {"path": "new-file"})]
+    if prompt == "check shell status":
+        if req.k == 0:
+            return [ops.tool("shell", {"command": "exit 7"})]
+        if req.tool_results and "Exit code: 7" in req.tool_results[-1]:
+            return [ops.text("Exit status passed.")]
+    if prompt == "edit my sandbox":
+        if req.k == 0:
+            return [ops.tool("read", {"path": "new-file"})]
+        if req.k == 1:
+            return [ops.tool("edit", {"path": "new-file", "old": "after resume", "new": "edited after resume"})]
+        return [ops.text("Edit returned.")]
     if prompt in ("change my sandbox", "read my sandbox"):
         marker, reply = (("changed in container", "Shell check passed.") if prompt == "change my sandbox"
                          else ("after resume", "Resume check passed."))

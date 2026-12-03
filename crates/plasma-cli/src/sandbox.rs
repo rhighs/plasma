@@ -99,7 +99,7 @@ struct Record {
     version: u8,
     id: String,
     phase: Phase,
-    root: PathBuf,
+    root: Option<PathBuf>,
     device: u64,
     inode: u64,
     context: Option<String>,
@@ -211,7 +211,7 @@ fn read_record(dir: &Path, id: &str) -> Result<Record> {
     if r.version != 1
         || r.id != id
         || !valid_id(id)
-        || !r.root.is_absolute()
+        || r.root.as_ref().is_some_and(|p| !p.is_absolute())
         || (r.phase == Phase::Creating) != r.runner.is_none()
     {
         return Err("invalid sandbox record".into());
@@ -366,10 +366,12 @@ async fn launch(
 ) -> Result<()> {
     let paths = super::Paths::get()?;
     let file = paths.file();
-    separate(&file, &record.root)?;
-    separate(&paths.data, &record.root)?;
     let creds = paths.creds();
-    separate(&creds, &record.root)?;
+    if let Some(root) = &record.root {
+        for path in [&file, &paths.data, &creds] {
+            separate(path, root)?;
+        }
+    }
     let cfg: super::FileCfg = match fs::read_to_string(&file) {
         Ok(s) => toml::from_str(&s).map_err(|e| format!("{file:?}: {e}"))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => Default::default(),
@@ -436,13 +438,26 @@ async fn launch(
 async fn create(mut opts: Create, data: &Path) -> Result<()> {
     require_tui()?;
     let interrupt = Interrupt::arm()?;
-    let root = std::env::current_dir()
+    let cwd = std::env::current_dir()
         .and_then(|p| p.canonicalize())
         .map_err(err)?;
-    separate(data, &root)?;
+    let root = if plasma_store::home_dir()
+        .and_then(|p| p.canonicalize().ok())
+        .as_ref()
+        == Some(&cwd)
+    {
+        None
+    } else {
+        Some(cwd)
+    };
+    if let Some(root) = &root {
+        separate(data, root)?;
+    }
     if opts.image.is_none() {
         let path = super::Paths::get()?.file();
-        separate(&path, &root)?;
+        if let Some(root) = &root {
+            separate(&path, root)?;
+        }
         opts.image = match fs::read_to_string(&path) {
             Ok(text) => toml::from_str::<super::FileCfg>(&text)
                 .map_err(|e| format!("{path:?}: {e}"))?
@@ -452,12 +467,21 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
             Err(e) => return Err(format!("{path:?}: {e}")),
         };
     }
-    let manifest = workspace::plan(&root, &opts.includes)?;
+    let manifest = match &root {
+        Some(root) => workspace::plan(root, &opts.includes)?,
+        None if opts.includes.is_empty() => workspace::empty(),
+        None => {
+            return Err(
+                "cannot use --include from home; start in a Git project to import files".into(),
+            );
+        }
+    };
+    let source = source_label(root.as_deref());
     let n = manifest.paths.len();
     let network = opts.network.as_deref().unwrap_or("none");
     confirm(
         &format!(
-            "Create a Docker sandbox for {root:?} ({n} paths; explicit includes {:?})? Context {:?}, image {:?}, network {}. Image setup may use the network; project files are sent only after the destination is shown.",
+            "Create a Docker sandbox for {source} ({n} paths; explicit includes {:?})? Context {:?}, image {:?}, network {}. Image setup may use the network; project files are sent only after the destination is shown.",
             opts.includes,
             opts.context.as_deref().unwrap_or("(current)"),
             opts.image.as_deref().unwrap_or("(maintained)"),
@@ -469,13 +493,13 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     let registry = registry(data, true)?;
     let id = plasma_kernel::session_id().map_err(err)?;
     let dir = registry.join(&id);
-    let m = root.metadata().map_err(err)?;
+    let m = root.as_ref().map(fs::metadata).transpose().map_err(err)?;
     let mut record = Record {
         version: 1,
         id: id.clone(),
         root: root.clone(),
-        device: m.dev(),
-        inode: m.ino(),
+        device: m.as_ref().map_or(0, |m| m.dev()),
+        inode: m.as_ref().map_or(0, |m| m.ino()),
         phase: Phase::Creating,
         context: opts.context.clone(),
         runner: None,
@@ -490,11 +514,11 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         save(&dir, &record)?;
         r.validate_for(&id)?;
         confirm(
-            &format!("Send {n} snapshot paths from {root:?} to {}?", identity(&r)),
+            &format!("Send {n} snapshot paths from {source} to {}?", identity(&r)),
             opts.yes,
             &interrupt,
         )?;
-        workspace::import(&root, &manifest, &r, &dir)?;
+        workspace::import(&manifest, &r, &dir)?;
         interrupt.wait(false)
     })();
     if let Err(e) = imported {
@@ -510,17 +534,26 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     cleanup_result(result, stopped)
 }
 
-fn verify_target(record: &Record) -> Result<()> {
-    let root = &record.root;
+fn source_label(root: Option<&Path>) -> String {
+    root.map_or_else(
+        || "an empty workspace (no host files)".into(),
+        |p| format!("{p:?}"),
+    )
+}
+
+fn verify_target(record: &Record) -> Result<&Path> {
+    let root = record.root.as_deref().ok_or(
+        "this sandbox has no host project; use `plasma sandbox diff <id>` to export changes",
+    )?;
     let m = root.symlink_metadata().map_err(err)?;
     if !m.is_dir()
-        || &root.canonicalize().map_err(err)? != root
+        || root.canonicalize().map_err(err)? != root
         || m.ino() != record.inode
         || m.dev() != record.device
     {
         return Err(format!("original project directory changed: {root:?}"));
     }
-    Ok(())
+    Ok(root)
 }
 
 fn show_patch(bytes: &[u8], mut out: impl Write, terminal: bool) -> Result<()> {
@@ -571,10 +604,10 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
     r.validate_for(id)?;
     if op == "status" {
         println!(
-            "{id} {:?} {}\nsource {:?}\n{}\ncontainer {}",
+            "{id} {:?} {}\nsource {}\n{}\ncontainer {}",
             rec.phase,
             if r.running()? { "running" } else { "stopped" },
-            rec.root,
+            source_label(rec.root.as_deref()),
             identity(r),
             r.container
         );
@@ -608,8 +641,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
         return cleanup_result(result, r.stop());
     }
     if op == "apply" {
-        verify_target(&rec)?;
-        separate(registry, &rec.root)?;
+        separate(registry, verify_target(&rec)?)?;
     }
     r.start()?;
     let patch = cleanup_result(workspace::patch(r, &dir), r.stop())?;
@@ -628,14 +660,14 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
         &format!(
             "Apply {} patch bytes from sandbox {id} to the original host worktree {:?}? The Git index will not be changed.",
             patch.len(),
-            rec.root
+            verify_target(&rec)?
         ),
         yes,
         &interrupt,
     )?;
-    verify_target(&rec)?;
-    workspace::apply(&rec.root, &patch)?;
-    println!("Applied sandbox {id} to {:?}.", rec.root);
+    let target = verify_target(&rec)?;
+    workspace::apply(target, &patch)?;
+    println!("Applied sandbox {id} to {target:?}.");
     Ok(())
 }
 
@@ -659,7 +691,12 @@ pub(super) async fn exec(args: &[String]) -> Result<u8> {
             for id in ids {
                 let r =
                     read_record(&root.join(&id), &id).map_err(|e| format!("sandbox {id}: {e}"))?;
-                println!("{}\t{:?}\t{:?}", r.id, r.phase, r.root);
+                println!(
+                    "{}\t{:?}\t{}",
+                    r.id,
+                    r.phase,
+                    source_label(r.root.as_deref())
+                );
             }
         }
         Command::Manage(op, id, yes) => manage(op, id, yes, &registry(&data, false)?).await?,
@@ -681,7 +718,7 @@ mod tests {
             version: 1,
             id: ID.into(),
             phase: Phase::Creating,
-            root,
+            root: Some(root),
             device: m.dev(),
             inode: m.ino(),
             context: None,
@@ -760,7 +797,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let r = record(&root);
         verify_target(&r).unwrap();
-        assert!(separate(&root.join("store"), &r.root).is_err());
+        assert!(separate(&root.join("store"), verify_target(&r).unwrap()).is_err());
         fs::rename(&root, tmp.path().join("old")).unwrap();
         fs::create_dir(&root).unwrap();
         assert!(verify_target(&r).is_err());

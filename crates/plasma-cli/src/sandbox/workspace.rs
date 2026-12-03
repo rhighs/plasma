@@ -24,7 +24,7 @@ struct Blob {
 }
 
 pub struct Manifest {
-    root: PathBuf,
+    root: Option<PathBuf>,
     pub paths: Vec<String>,
     selected: BTreeSet<String>,
     tree: Tree,
@@ -308,7 +308,7 @@ pub fn plan(root: &Path, includes: &[String]) -> Result<Manifest> {
         }
     }
     Ok(Manifest {
-        root,
+        root: Some(root),
         paths: tree.keys().cloned().collect(),
         selected: paths,
         tree,
@@ -442,15 +442,26 @@ fn helper(r: &Runner, script: &str, input: bool) -> Command {
     c
 }
 
-pub fn import(root: &Path, manifest: &Manifest, runner: &Runner, state_dir: &Path) -> Result<()> {
+pub fn empty() -> Manifest {
+    Manifest {
+        root: None,
+        paths: Vec::new(),
+        selected: BTreeSet::new(),
+        tree: Tree::new(),
+    }
+}
+
+pub fn import(manifest: &Manifest, runner: &Runner, state_dir: &Path) -> Result<()> {
     let state = state_dir.canonicalize().map_err(err)?;
     let m = state.metadata().map_err(err)?;
-    if root.canonicalize().map_err(err)? != manifest.root
-        || state.starts_with(&manifest.root)
-        || manifest.root.starts_with(&state)
-        || m.mode() & 0o077 != 0
-        || m.uid() != rustix::process::geteuid().as_raw()
+    if let Some(root) = &manifest.root
+        && (root.canonicalize().map_err(err)? != *root
+            || state.starts_with(root)
+            || root.starts_with(&state))
     {
+        return Err("invalid private workspace state directory or source root".into());
+    }
+    if m.mode() & 0o077 != 0 || m.uid() != rustix::process::geteuid().as_raw() {
         return Err("invalid private workspace state directory or source root".into());
     }
     runner.validate()?;

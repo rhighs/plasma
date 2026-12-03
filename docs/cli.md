@@ -2,6 +2,8 @@
 
 Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI, and `plasma acp` serves Agent Client Protocol (ACP v2) over stdio. All modes execute inside one foreground process and write session logs locally. Run `plasma --help` or `plasma <command> --help` for full option lists.
 
+From your home directory, `plasma sandbox` starts an empty workspace without importing home files. Use `plasma sandbox diff <id>` to export work from it. To import files and apply changes back, run the command from the root of the Git project instead.
+
 ## Interactive sessions
 
 ```sh
@@ -11,7 +13,7 @@ plasma --continue
 plasma --session <id>
 ```
 
-Open `/sessions` inside the TUI to browse past conversations. `-c` (`--continue`) reopens the newest session, and `-s` (`--session`) loads a specific ID. Quitting ends any running work while keeping the conversation saved on disk; reopening a session loads history rather than reattaching to an earlier process.
+Open `/resume` inside the TUI to browse past conversations. `-c` (`--continue`) reopens the newest session, and `-s` (`--session`) loads a specific ID. Quitting ends any running work while keeping the conversation saved on disk; reopening a session loads history rather than reattaching to an earlier process.
 
 ## One-shot prompts
 
@@ -23,7 +25,7 @@ Open `/sessions` inside the TUI to browse past conversations. `-c` (`--continue`
 
 Both `run` and `ask` read from stdin when `<prompt>` is omitted or `-`. Both accept `--dir <path>` to set the working directory and `--model <provider>/<model>` (optionally `#<effort>`) to override the default model.
 
-With `run`, use `-s <id>` or `-c` to follow up in an existing session, or `-w` / `--worktree[=<name>]` to start in a new detached git worktree. Pass `--archived` to hide the session from the default `/sessions` listing. `ask` always starts a fresh, archived session.
+With `run`, use `-s <id>` or `-c` to follow up in an existing session, or `-w` / `--worktree[=<name>]` to start in a new detached git worktree. Pass `--archived` to hide the session from the default `/resume` listing. `ask` always starts a fresh, archived session.
 
 ```sh
 plasma run --worktree 'Review the latest commit'

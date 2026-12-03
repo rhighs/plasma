@@ -99,7 +99,7 @@ fn page(name: &str) -> Option<Page> {
                 "plasma sandbox list",
                 "plasma sandbox status|resume|diff|apply|discard <id>",
             ],
-            about: "Copy project files to a private Docker workspace. Review its diff before applying changes to your checkout.",
+            about: "Start an empty Docker workspace from home, or copy project files from a Git worktree root. Review its diff before applying changes to your checkout.",
             sections: &[(
                 "Options",
                 &[
