@@ -2,22 +2,588 @@
 
 All notable changes to Plasma. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-03
 
-- **cli/kernel:** Remove `plasma trust` and the project config trust gate; project `.plasma/config.toml` MCP servers, `[web]` settings, and skills now apply automatically, and existing `~/.plasma/trusted` files are ignored.
+### Features
 
-- **store/kernel/cli:** Remove native checkout memory (`local_memory`, `memory` tool, `--private` flag) and leftover `TaskInfo.team_id` field; legacy `memory` keys in `config.toml` are ignored.
-- **tools/kernel/tui/cli:** Remove the permission system (`[[rule]]`, `--ask`/`--yolo`, `/settings` permission mode, permission overlays, and allow/deny/ask evaluation); Plasma executes tool calls directly. Legacy `yolo` and `[[rule]]` keys in `config.toml` are ignored.
-- **tui:** Anchor an animated 3D plasma orb at the top of the viewport in both inline and fullscreen modes.
-- **tui:** Give background shell commands distinct visual treatment (`$` prompt, activity bar, `bg` badge) and a live scrollable output stream viewer (`ShellView`) on click or Enter.
-- **tui:** Stream inline responses progressively without clipping long output and show readable multi-line shell commands.
-- **tui:** Restore and improve the status-bar host resource monitor (`cpu`, `ram`, `disk`) using `statvfs`, `/proc`, and macOS `vm_stat`/`ps` with pressure-colored micro-meters.
-- **cli:** Add explicit foreground `plasma update` with `stable` and `dev` channels, SHA-256 verification, and `--source` local checkout installs.
-- **provider:** List only supported reasoning efforts for GPT-5.2 Pro and its dated snapshot while keeping the built-in Chat fallback cap.
-- **tui:** Distinguish unreported child token usage from zero and preserve newer usage/task status when delayed snapshots arrive.
-- **tui:** Retry rejected prompts with the current delivery mode while preserving edited drafts.
-- **kernel:** Cancel background shell commands when deleting their local session, even if they detach during deletion.
-- **skills:** Load `SKILL.md` directories across personal, command, plugin, and project roots with live transcript loading status.
+- Support Termux on Android
+- **tui:** Blink a full-block composer cursor
+- **skills:** Replace capsules with skill folders
+- **tui:** Render structured transcript cards
+- **tui:** Attach existing sessions as resumed subagents
+- Add prompt suggestions and runtime diagnostics
+- **agents:** Use saved slugs in the TUI
+- **plasma:** Add native Cascade and streamline interactive sessions
+- **cli:** Derive the dev version from the repository
+- **cli:** Add plasma update
+- **tui:** Show subagent trees in the session switcher
+- **tui:** Show a turn starting at once and run shell commands in the background
+- **provider:** Learn reasoning levels from a gateway's model group info
+- **tui:** Show short-lived notices above the status bar and clear resolved retries
+- **cli:** Add plasma profile for local latency measurements
+- **tui:** Recover unsent drafts
+- **tui:** /inspect tools tab and session_inspect agent tool
+- **usage:** Merge usage-wave branch
+- **tui:** Run selected slash commands and retry sessions from the picker
+- **kernel:** Load skills like Claude Code and drop project approval
+- **server:** List plugin skills, aliases and argument hints
+- **tui:** Complete plugin and bare skill names and hide model-only skills
+- **tui:** Reload the slash-command list when /skills opens
+- **tui:** Jump from a search hit, mark hits and return to the reading position
+- **tui:** Add /quiet to hide successful task notes while approvals and failures stay
+- **kernel:** Record a shell timeout, a cancel and a background launch as typed facts
+- **tui:** Show typed tool facts on call rows and add /copy-command
+- **kernel:** Cap concurrent subagents with agents.max_concurrent
+- **tui:** Stop a subagent with x and all with X in the agents panel
+- **kernel:** Warn agents and the status line when disk or memory runs low
+- **cli:** Structured plasma --help
+- **tui:** Complete slash arguments and tolerate command typos
+- **workflow:** Isolate agent() calls in git worktrees
+- **workflow:** Cascade keyword opts a turn in to model-written workflows
+- **tui:** Rainbow cascade keyword, workflow ask, run row and notes
+- **tui:** Show a home with the state of Plasma above a focused composer
+- **platform:** Build and run on Windows
+- **install:** Sign binaries with a stable identity on macOS
+- **compaction:** Set the auto-compaction fill from config and /settings
+- **tui:** Add /copy for the whole transcript
+- **kernel:** Persist questions and route answers by id
+- **tui:** Add the question inbox
+- **provider:** Send OpenAI models to /responses by default on chat cells
+- **config:** Add [providers.<name>] tables in user config.toml
+- **config:** Fold existing cells/ into config.toml on start
+- **server:** Add provider admin API writing config.toml
+- **tui:** Integrate TUI polish, resize safety, scoped rules, and local memory
+- **tui:** Retune palette, add command prompt and team roles, widen prose to 120 cols
+- **provider:** Add native Gemini generateContent wire and switch gemini preset to it
+- **kernel:** Add team board, named agents, model tiers and worktree isolation
+- **tui:** Render board tool calls as one-line posts and reads
+- **image:** Generate images via OpenAI and Gemini with an image tool
+- **tui:** Add multi-agent todo checklist, shimmering activity strip, and clean inline landing
+- **tui:** Merge origin/main, structure tables with fixed columns, and anchor welcome at top
+- **tui:** Overhaul transcript layout and add plasma orb
+- **connect:** Add Anthropic OAuth, provider presets, and interactive /connect forms
+- **tui:** Anchor background commands and add plasma update
+- **tui:** Use pulsing dot transcript icons and clean 3D plasma orb
+- **tui,cli:** Default yolo permission mode, clean TUI copy, upgrade dialogs
+- **tui:** Shimmer all ongoing states and keep inline scrollback step separation
+- **tui:** Improve mobile, narrow-width, and Termux layout
+- **tui:** Animate top orb, add bg shell viewer, fix streaming clip, and restore resource monitor
+- **tui:** Show active model on each subagent panel row
+- **kernel:** Add per-turn runtime stats, live model switching, and self-compaction
+- **cli:** Add ask --mcp opt-in and reject removed legacy config keys
+- **acp:** Implement Agent Client Protocol v2 server and plasma acp
+- **tui:** Overhaul tasks overlay, navigation, todo persistence, and shell viewer
+- **monitor:** Deliver persistent checks to the owning session
+
+### Fixes
+
+- **store:** Lock with flock on Android, where std try_lock is unsupported
+- **tui:** Keep two blank rows between the transcript and the composer
+- **tui:** Drop the included-in-step label and confirm every copy
+- **tui:** Stale workflow reads no longer revive a finished run
+- **tui:** Aclp recent and long strips say what they leave out
+- **tui:** Subagent cards anchor only to their spawning call
+- **cli:** Force stop only signals the pid that wrote the registration
+- **provider:** Replay each Anthropic thinking block with its own signature
+- **kernel:** Bound ACLP context once per boundary and record exactly what is injected
+- **kernel:** Tell ACLP input.submitted hooks when the input is synthetic
+- **kernel:** Count an ACLP notification delivered only when its endpoint accepts it
+- **tui:** Pause caret blink when unfocused and drop the You prompt label
+- Finish Plasma transcript, prompt history and service handoff
+- **skills:** Enforce project approval boundaries
+- **kernel:** Resume turns a restart interrupted
+- **cli:** Run the macOS service as a LaunchDaemon so it starts at boot
+- **cli:** Let the TUI follow a restarted server through the registration file
+- **tui:** Keep a way back when a session list opens a run
+- **tui:** Keep the agents list below the prompt
+- **model:** Share model and effort choices across sessions
+- **plasma:** Finish shared model selection and transcript navigation
+- **tui:** Remove stale model selection comment
+- **tui:** Retain agent titles alongside slugs
+- **cli:** Keep detached server diagnostics structured
+- **cli:** Raise the server open-file limit at startup
+- **tui:** Stop refetching requests after a failed request read
+- **server:** Read only usage events when totalling sessions
+- **server:** Read only request events when listing open requests
+- **tui:** Keep retryable background read failures out of the transcript
+- **kernel:** Read recovery state through the event type index
+- **kernel:** Check the cascade mark without reading session history
+- **kernel:** Read task, workflow and admission state through the event index
+- **cli:** Track git state in linked worktrees for the dev version
+- **store:** Read input receipts through the event type index
+- **store:** Push the input receipt request filter into sql
+- **store:** Probe the type index for aggregate-of reads
+- **tui:** Keep resumed session status visible
+- **tui:** Show blocked children in mixed resume batches
+- **tui:** Coalesce repeated task and workflow reads
+- **kernel:** Keep store reads off async workers and resume subagents on restart
+- **store:** Probe the type index for input receipts and restart recovery
+- **store:** Wait briefly for a store lock held across a fork
+- **kernel:** Read delivered prompts from the message projection on restart
+- **tui:** Show a finished child's task outcome in the tasks overlay
+- **tui:** Resend a prompt the server never received
+- **protocol:** Say why a request got no response instead of echoing its url
+- **tui:** Show no activity for an idle main session
+- **model:** Remember defaults without changing other sessions
+- **kernel:** Answer a resumed subagent's parent call
+- **server:** Surface a message-less turn failure after a reload
+- **kernel:** Retry a task notification the parent cannot queue yet
+- **store:** Derive stamps and final text from projections
+- **tui:** Show new output when the view is not caught up
+- **tui:** Preserve live reply completion across history refresh
+- **tui:** Make terminal teardown tolerate write failures
+- **tui:** Avoid diagnostic log writes on successful turns
+- **tui:** Keep terminal runs on tied snapshots
+- **tui:** Show each resumed session once in the agents list
+- **kernel:** Publish parallel tool results as each one settles
+- **kernel:** Settle unfinished tool calls on recovery
+- **kernel:** Settle orphaned child tasks
+- **tui:** Show pending tool identity and honest elapsed time
+- **kernel:** Answer a mentioned agent's call on restart and keep a settled task's status
+- **usage:** Keep subagent token counts current and count output once
+- **cli:** Replace a gone server while the TUI runs
+- **kernel:** Let a subagent inherit its parent's allow-always grants
+- **tui:** Keep retry feedback above the prompt and nest grouped calls
+- **agent:** Turn focused searches into edits and preserve retry chrome
+- **tui:** Clear manual retry feedback when the attempt resumes
+- **tui:** Keep the goal confirmation compact
+- **provider:** Report a stream cut inside its last frame as truncated
+- **kernel:** Restart recovery ends unfinished tool parts as interrupted
+- **cli:** Plasma serve lifts its soft open-file limit so concurrent agent shells start
+- **kernel:** A turn records its end even when settling inputs fails
+- **kernel:** Merge fix-kernel-bugs branch
+- **cli:** Force stop only signals the pid that wrote the registration
+- **provider:** Replay each Anthropic thinking block with its own signature
+- **kernel:** Bound ACLP context once per boundary and record exactly what is injected
+- **kernel:** Tell ACLP input.submitted hooks when the input is synthetic
+- **kernel:** Count an ACLP notification delivered only when its endpoint accepts it
+- **agent:** Merge fix-edge-bugs branch
+- **tui:** Resync retained history after dropped or invalid SSE events
+- **store:** Page equal-timestamp hook decisions newest first like messages
+- **tui:** Log sanitized connection causes and a per-client id
+- **workflow:** Skip stops one running agent and resolves it to null
+- **workflow:** Restart one running agent as a new attempt through the native driver
+- **sse:** Merge fix-proto-bugs branch
+- **tui:** Merge origin/main inspect tools
+- **tui:** Make terminal teardown tolerate write failures
+- **tui:** Merge terminal-wave branch
+- **tui:** Pin live agents and clarify transcript status
+- **usage:** Keep subagent token counts current and count output once
+- **tui:** Resync retained history after dropped or invalid SSE events
+- **store:** Page equal-timestamp hook decisions newest first like messages
+- **tui:** Log sanitized connection causes and a per-client id
+- **workflow:** Skip stops one running agent and resolves it to null
+- **workflow:** Restart one running agent as a new attempt through the native driver
+- **kernel:** Restart recovery ends unfinished tool parts as interrupted
+- **cli:** Plasma serve lifts its soft open-file limit so concurrent agent shells start
+- **kernel:** A turn records its end even when settling inputs fails
+- **tui:** Keep the goal confirmation compact
+- **tui:** Clear stale retry notices when the session moves on
+- **integration:** Reconcile the merged waves
+- Report shell, provider and doctor outcomes accurately
+- **models:** Refresh provider catalogs when opening the picker
+- **models:** Coalesce overlapping picker refreshes
+- **cli:** Block launchd migration on legacy agents
+- **tui:** Keep agent activation tied to task identity
+- **tui:** Render cleared task selection without a fallback
+- **kernel:** Inherit parent routing for unknown child cells
+- **tui:** Preserve draft ownership through late admission
+- **tui:** Refresh attached swarm requests on reconnect
+- **kernel:** Cancel detached shells during session deletion
+- **kernel:** Keep child routing guidance within prompt budget
+- **tui:** Preserve terminal workflow steps across tied reads
+- **tui:** Clear only the rejected draft on retry
+- **tui:** Preserve child usage across delayed snapshots
+- **provider:** Limit gpt-5.2 pro reasoning to supported efforts
+- **tui:** Reconcile uncertain input without resending on missing sessions
+- **tui:** Skip routine execution diagnostics
+- **tui:** Report event loss on open streams
+- **server:** Preserve reasoning block identity across replay
+- **protocol:** Discard oversized SSE frames through their boundary
+- **tui:** Show prompt delivery intent without hiding suggestions
+- **tui:** Reconcile completed tool history by call identity
+- **protocol:** Count normalized line endings toward the SSE cap
+- **kernel:** Record the spawning tool call on agent tasks
+- **tui:** Settled subagent spawns no longer read as active work
+- **catalog:** Correct gpt-5.4/5.5/5.6 context windows
+- **provider:** Offer the reasoning levels GPT-5.4, 5.5 and 5.6 accept
+- **tools:** Apply deny rules to each chained shell command
+- **tools:** Apply ask rules to each chained shell command
+- **tui:** Hold back answer keys typed ahead of a request
+- **tui:** Keep typed-ahead text in the draft while a request is guarded
+- **tui:** Apply live frames after a server restart
+- **tui:** Retry failed session, message, task and queue reads
+- **tools:** Look through shell wrappers when applying deny and ask rules
+- **kernel:** Settle a task waiter that lags past its turn end
+- **store:** Task results join the chunks of an output-limited answer
+- **store:** Join a continued answer only to the chunk it continues
+- **kernel:** Keep waiting for a task's turn when the lag check cannot read
+- **kernel:** Keep rejected inputs out of model history
+- **kernel:** Rerun carried inputs across restarts and settle unresumed ones
+- **kernel:** Rerun a carried session once and open despite a corrupt input row
+- **kernel:** Answer a restarted agent call with the task that spawned it
+- **kernel:** Start no further calls of a step after an interrupt
+- **kernel:** Deliver every task result in bounded notification batches
+- **kernel:** Queue a failed notification batch once and flush workflow notes at once
+- **kernel:** Give a bare plugin name to the first plugin part that has it
+- **kernel:** Strip a plugin prefix from names without slicing by bytes
+- **kernel:** Keep plugin agents when skills are turned off
+- **kernel:** Bound the skill scan, quote arguments by context and clean hidden characters
+- **kernel:** Fail closed for plugin agents, hook inline commands and fail a restarted expansion
+- **tui:** Settle a skill row left loading when its session is idle
+- **kernel:** Treat comments, $'...', eval and sh -c as tricky and quote paths
+- **kernel:** Scan personal skills first and deny whole tools for scoped disallowedTools
+- **kernel:** Bound the pool of read connections
+- **server:** Back off after accept errors and bound blocking reads
+- **kernel:** End a turn that fails before it starts
+- **kernel:** Read once from a new reader before it serves a read
+- **kernel:** Hand the worker over while a read waits for a reader
+- **server:** Keep a read slot until its read ends
+- **kernel:** Settle waiters of unrecorded turns, skip rejected prompts
+- **aclp:** Report notification queue overflow and keep failures of different methods apart
+- **tui:** Say who hid or cut an injection and how many decisions /aclp recent leaves out
+- **tui:** Log sanitized SSE failure causes instead of error text
+- **trace:** Record measured tool elapsed time instead of result gaps
+- **store:** Load model history from the latest compaction checkpoint
+- **provider:** Retry 408, 409, 504 and 52x and mid-stream server errors, not builder errors
+- **provider:** Ignore an empty API key env var so the saved credential resolves
+- **provider:** Report a chat stream that ends in [DONE] without a finish reason as truncated
+- **provider:** Give gpt-5 chat-latest, gpt-oss and Claude 4.0/4.1 models their own limits
+- **provider:** Replay a chat tool call's extra_content so Gemini 3 tool loops continue
+- **provider:** Send every earlier reasoning back to DeepSeek thinking mode with tools
+- **store:** Keep the data dir, database and task logs private to the user
+- **cli:** Reset the terminal when the TUI is killed
+- **tools:** Stop reading shell output shortly after the shell exits
+- **mcp:** Give each OAuth redirect connection a read timeout
+- **mcp:** Adopt the tokens another process refreshed first
+- **cli:** Start another server when the first exits on a store still in use
+- **cli:** Confirm the executable of a pid before a forced stop
+- **cli:** Resolve service XDG dirs once and log under the resolved data dir
+- **tools:** Stream grep candidates and stop walking at the result cap
+- **mcp:** Reject trailing-underscore server names and validate at start and apply
+- **cli:** Name the installed plasma-tui when a lone copy cannot find one
+- **cli:** Show measured latency and the failure reason on the doctor server line
+- **tui:** Expand tabs in highlighted and plain code blocks
+- **tui:** Move and delete the composer by grapheme cluster
+- **tui:** Count the retry notice down and show it in the activity row
+- **tui:** Explain a shell command submitted before any session exists
+- **tui:** Drop the connection lost line once the stream is back
+- **tui:** Join tool runs once per transcript change, not once per frame
+- **tui:** Key the render cache on whether a block is complete
+- **tui:** Hold inline blocks for a pending prompt without cloning them per frame
+- **tui:** Escape leaves a focused agent panel instead of interrupting the run
+- **tui:** Keep the first prompt when its session create fails
+- **tui:** Apply --continue on the first connect only
+- **tui:** Release the history holds when a prompt is submitted
+- **kernel:** Do not rerun an interrupted user shell or compaction as a model turn
+- **kernel:** Rerun a restarted task whose crash came before its child turn started
+- **kernel:** Launch a model background shell only while its session lives
+- **kernel:** Drop a subagent's per-session state when its turn ends or it is deleted
+- **kernel:** Restart a tool's running state when its permission is granted
+- **kernel:** Keep a failed skill command's output out of the public turn failure
+- **kernel:** Keep a tool call's provider extra when its permission restarts it
+- **tui:** Place a consumed steer and the shell echo before their results
+- **tui:** Esc in a running child session goes back, /interrupt stops it
+- **tui:** Restore a failed reply to a child session's request in its own session
+- **tui:** A terminal workflow step wins a same-millisecond running task
+- **tui:** Label the agents panel in and out columns by what they count
+- **server:** Read only queued prompts when a prompt retry is a duplicate
+- **store:** Page turn failures without a message as rows of their own
+- **protocol:** Time out an event stream request that gets no response
+- **server:** Read the event stream and workflow runs off the runtime workers
+- **server:** Read only running sessions and the newest workflow runs for the global lists
+- **kernel:** Look tasks up by id and list resumed tasks without decoding every task event
+- **server:** Send a running tool's output at most every 100 ms
+- **server:** Close the connection of an event stream client that stops reading
+- **store:** Reject a newer schema before setting any pragma
+- **kernel:** Wake a child's waiter from the store thread, not a bus receiver
+- **workflow:** Reject a non-string model or effort in agent()
+- **tui:** Show no delivery title for the default steer mode
+- **tui:** Show the subagents list below the composer
+- **tui:** Truncate the pending hint with an ellipsis
+- **tui:** Drop stop question when a permission request arrives
+- **tui:** Keep agent hotkeys off a non-empty draft
+- **tui:** Search the blocks the view draws so grouped runs jump
+- **kernel:** Skip a cancelled task's slot and untrack unsaved tasks
+- **kernel:** Keep a retry queued across a second restart
+- **kernel:** Follow a resumed task after a restart without a slot or note
+- **kernel:** Order task snapshots so a late detach cannot undo a settle
+- **kernel:** Skip symlinked skill files
+- **tools:** See through ANSI-C quotes and case in command names
+- **server:** Reject zero and cap huge message page limits
+- **store:** Hide deleted sessions' runs and backfill rejected inputs
+- **provider:** Do not retry a 429 for an exhausted quota
+- **mcp:** Ignore login callbacks with the wrong state
+- **kernel:** Skip workflow tasks when renotifying after a restart
+- **kernel:** Keep unwritten steer jobs queued after a failed write
+- **kernel:** Count usage from failed attempts in a retried step
+- **cli:** Bound the server stop and keep its registration until it exits
+- **tui:** Say the server is not running when no registration exists
+- **provider:** Yield queued usage before a same-chunk stream error
+- **server:** Bound directory walks against a blocked open()
+- **tui:** Re-exec the client when the server restarts as another build
+- **kernel:** Make the resource check free, survive restarts and require units
+- **tui:** Show each question once in the form and drop the answered notice
+- **effort:** Rank ultra above max so gateway-listed ultra resolves and clamps
+- **workflow:** Bound script_path, hash the ask subject, keep mentions and deliver run notes durably
+- **stems:** Keep quotes in values, validate models, record failed starts, delete broken stems
+- **kernel:** Describe worktree isolation as shipped in cascade guide
+- **stems:** Keep overdue runs across edits and cap concurrent runs
+- **kernel:** Update tests for enum parameters
+- **tui:** Satisfy clippy and keep the run cost non-negative
+- **tui:** Open the workflow run from its row, not from enter
+- **tui:** Draw search hits in the terminal foreground, not a warning hue
+- **tui:** Lowercase notices, name the retry state, clear session-not-found on reconnect
+- **tui:** Show the question text in a single-question form
+- **kernel:** Stop models polling background shells with sleep
+- **tools:** Prune ~/Library from walks that start at home or above
+- **tools:** Match a symlinked home when pruning Library
+- **tools:** Resolve symlinks before pruning Library
+- **cli:** Read login keys without echo and resolve Windows MCP shims
+- **tui:** Open a new conversation by default; home only on /home
+- **tui:** Draw no home lines unless the home is shown
+- **tui:** Keep the picked cell when models share an id
+- **tui:** Hide task ids and data paths from the transcript
+- **kernel:** Run a shell command even when the model also sends wait
+- **provider:** Report openai cache writes apart from uncached input
+- **provider:** Treat anthropic context-window stop as truncation
+- **provider:** Pin anthropic-version 2026-10-21
+- **provider:** Read reasoning levels from xai and deepseek model lists
+- **provider:** Send the new anthropic-version only to anthropic.com
+- **questions:** Confirm blocking dismiss, keep stale questions stale, cap atomically
+- **protocol:** Mark hidden reasoning parts in history
+- **tui:** Bold rather than underline the hovered row
+- **provider:** Let a model take the other OpenAI wire so a gateway returns its reasoning
+- **tui:** Return Enter to the composer when typing
+- **store:** Scan session logs in read-only reader when index.json is absent
+- **tui:** Stabilize the inline viewport
+- **provider:** Harden KV cache stability, provider APIs, and Rust guideline compliance
+- **plasma-store:** Harden event push, lazy sync, locks, and turn failure order
+- **plasma-cli:** Gate project skills and MCP trust, harden CLI flags, update, and config set
+- **provider:** Harden OAuth, config editing, wire adapters, and SSE streaming
+- **plasma-tools:** Harden permissions, web/search bounds, fs edits, and shell streaming
+- **plasma-tui-core:** Harden state cleanup, bounds, sanitization, and inline grouping
+- **plasma-mcp:** Harden OAuth discovery, bound stream buffers, and fix task/stdio leaks
+- **kernel:** Harden skill trust, confinement, task/board races and transcript views
+- **kernel,store:** Wire lazy has_in lookup and track task.notified in SessionTracker
+- **plasma-tui:** Fix ssh rendering, drop mouse capture, refine tools, agents and input
+- **tui:** Start inline layout at top, drop footer meters, animate running calls
+- **provider:** Bound SSE stream idle timeout by delta progress
+- **tui:** Surface retrying/stalled subagents and deduplicate session breadcrumbs
+- **kernel:** Bound subagent timeouts, cap runaway loops, and reap nested tasks
+- **tools,kernel:** Refuse writes outside a worktree subagent directory
+- **tui:** Make Esc atomic to interrupt and allow Down into agents with a draft
+- **mcp,cli:** Harden dead/slow MCP servers and prevent login subprocess leaks
+- **tui:** Use unified circle spinner for running background shells
+- **tui:** Show streaming shell commands immediately and speed up long-session rendering
+- **kernel:** Raise open-file limit, confine shell cwd, bound first MCP wait, and test child reaping
+- **tui:** Keep full transcript, pin inline prompt, and show pretty MCP input on expand
+- **tui:** Restore inline tool grouping and fix scrollback, keys, and terminals
+- **platform:** Improve Windows, Termux, Linux, and store compatibility
+- **backend:** Resolve kernel, store, provider, mcp, tools, and cli bugs
+- **acp:** Harden ACP v2 session lifecycle, subagents, and protocol handling
+- **tui:** Fix composer, inline resize, overlays, diff notice, and cleanup
+- **tasks:** Harden background shells, subagents, notifications, and recovery
+- **kernel:** Harden shell timeouts, task lifecycles, notifications, and store eviction
+- **tui:** Fix task controls, session trail, checklist sync, and prune dead code
+- **acp:** Harden v2 replay, task linkage, exit parsing, and CLI model/update flows
+- **install:** Return zero from empty cleanup trap in install.sh
+- Harden runtime, strip all comments, and enforce comment linters
+- **tui:** Preserve history through resizes and hide settled tasks
+- **plasma:** Correct session delivery, editor replay and terminal behavior
+
+### Performance
+
+- **store:** Add tail reads for recent tool parts, delivered inputs and later messages
+- **kernel:** Stop re-decoding the whole session several times per step
+- **cli:** Poll for a starting server every 10 ms
+- **tui:** Draw a stream message at once after a quiet gap
+- **cli:** Profile the session switch page on a 5000-message history
+- **store:** Page the transcript from an index instead of ranking the session
+- **store:** Per-session lazy JSONL, drop openapi.json, optimize release
+- **tui:** Buffer synchronized frames into one atomic write
+- **mcp:** Lazy-connect MCP servers on demand instead of at Kernel::open
+- **kernel:** Make Kernel::open recovery O(1) using index flags
+- **tui:** Remove blocking tmux, probe, and syntax loads on startup
+- **tui:** Prioritize input, coalesce bursts, and skip non-interactive hover redraws
+- **tui:** Remove system_stats subprocess loop and per-frame redundant work
+- **build:** Shrink release binary and deduplicate workspace dependencies
+
+### Refactors
+
+- Remove unused helpers
+- **tui:** List each slash command once
+- **agent:** Remove agent modes, keep one agent with optional types
+- **tools:** Pass the walk deadline instead of a global
+- **kernel:** Replace bool params with enums, document and expect lints
+- **tui:** One key-hint builder and theme separators in overlays, rows and composer
+- **kernel:** Share the synthetic note message builder
+- **tui:** Drop unused save_model
+- **tools:** Drop the test-only start_bg wrapper
+- **server:** Share session, request and task lookups
+- **workflows:** Remove native workflows and Cascade
+- Remove stems and run single foreground binary
+- **store:** Replace SQLite database with plain JSONL log
+- Remove incident, otlp, profile, update, and mermaid
+- **tui:** Strip dead and redundant slash commands and overlays
+- Remove no-op background and reference stubs and slim CLI
+- **tui:** Simplify drafts store to minimal per-session snapshot saver
+- **tui:** Remove remote reconnect and input-receipt polling, split update module
+- **protocol:** Replace string-dispatched JSON Backend with typed methods
+- Drop plasma-agent, plasma-version, wording, cache warming, cell migration, provider admin API and dead TUI config
+- Remove the resources monitor and stale wording and cache docs
+- Drop aclp, prompt suggestions, insights, inspect, session tools, and draft persistence; simplify goal
+- **provider:** Remove Gemini, Anthropic, and non-OpenAI presets
+- **kernel,tui:** Remove plasma-server, persist 3D orb, style links
+- **core:** Unify TOML config editing, remove dead code, and split turn/event reducers
+- **plasma-tui:** Extract screen module, group wiring effects, prune dead code
+- Remove permission system
+- Remove native memory and BFM leftovers
+- Prune dead legacy protocol fields, docs, and noisy comments
+- **cli,kernel:** Remove plasma trust and project config trust gate
+
+### Documentation
+
+- **tui:** Align the command manifest
+- **tui:** Drop the unregistered context command
+- **tui:** Describe the shared model selection
+- **settings:** Say which output-cap field each wire sends
+- **provider:** Use claude-sonnet-5-5 in config examples
+- **cells:** Describe planned in-process wasm extensions
+- **protocol:** Align input errors with the HTTP contract
+- **protocol:** Align message pagination with opaque continuations
+- **tui:** Clarify draft file preservation
+- Point agents at the isolated TUI driver
+- **skills:** Describe Claude Code compatible skills, plugins and permissions
+- **skills:** Describe scan limits, argument quoting, hooks and restart behavior
+- **skills:** Describe tricky commands, scan order and scoped disallowedTools
+- **aclp:** Show registering a loopback memory server as request and notification entries
+- **tui:** Document /mode instead of the nonexistent /inline and /fullscreen
+- **tui:** List the ProseStrong role in the theme reference
+- **tui:** List /return, /quiet and /copy-command in the v1 surface
+- **kernel:** Say that a foreground subagent detaches after 2 seconds
+- **tools:** Pin that atomic overwrites split hard links
+- **stems:** Note the concurrency cap, restarts and edits
+- Split oversized paragraphs and fix doctor and colour wording
+- Keep platform differences in one page
+- Correct the v1 surface counts
+- **tui:** Describe the stream draw gap
+- **surface:** Remove mermaid, incident, profile, and update
+- Rewrite README and docs, add orb logo, strip internal references
+- Remove extensions concept and point directly to MCP
+- Simplify README commands and add curl release installer
+- Redesign README hero with dark/light SVG visuals
+- Restore logo-only readme
+- Document external MCP-only memory and remove project trust gate notes
+- Update README badges, quickstart, and contributing guide
+- Align docs, install script, and tui-drive with current behavior
+- Align guides and tui-drive harness with current behavior
+
+### Tests
+
+- **kernel:** Wait for both ACLP bindings before reading delivery stats
+- **skills:** Avoid unchecked path conversion
+- **kernel:** Expect provider attempt lifecycle events
+- **cascade:** Allow unwraps in assertions
+- **plasma:** Align fixtures with current layout and reconnect behavior
+- **cli:** Count structured startup records
+- **tui:** Cover manual retry feedback expiry
+- **shell:** Reject missing, ambiguous and invalid shell command bodies
+- Keep regression fixtures lint clean
+- **tools:** Compare numeric macos acl entries
+- **kernel:** Verify unconsumed steering reaches the next turn
+- **cli:** Verify project policy on a shared server
+- **server:** Verify pre-dispatch input rejection
+- **server:** Verify prompt admission rejects invalid targets
+- **kernel:** Preserve rejected inputs across queue recovery
+- **kernel:** Verify detached child queue recovery
+- **kernel:** Recover queued input before durable promotion
+- **kernel:** Verify detached child cancellation isolation
+- **provider:** Verify Responses diagnostics and committed tool replay
+- **server:** Verify provider failure causes across replay
+- **server:** Verify interruption during provider backoff
+- **server:** Verify full queues reject prompts without receipts
+- **kernel:** Verify child settlement notifications occur once
+- **cli:** Verify queued recovery after a hard kill
+- **kernel:** Verify repeated external file reminders
+- **mcp:** Verify disconnect joins a pre-header reader
+- **mcp:** Verify disconnect joins a pending body reader
+- **kernel:** Verify resumed batch cancellation settlement
+- **tui:** Isolate stale permission and form snapshots
+- **tui:** Characterize interleaved history reconciliation
+- **tui:** Restore answered requests after a failed action
+- Wait for provider requests instead of racing them
+- **kernel:** A skill cut off by a restart fails once, is rejected and never reruns
+- **kernel:** Add an ignored swarm load test for descriptor pressure
+- **kernel:** Complete a burst of reads with almost no descriptors left
+- **kernel:** Release the swarm's children together and report peak descriptors
+- **server:** Compile the read slot test without warnings
+- **kernel:** Build the swarm load test against the current skill scan
+- **kernel:** Cover the ACLP context bound at 65 items, multibyte cuts and model requests
+- **aclp:** Prove a prompt hook past its deadline fails open
+- **kernel:** Assert steering kept past a cancelled compaction is consumed once
+- **kernel:** Assert a denied input's hook context stays out of provider history
+- **tui:** Cover a fresh fetch omitting a hook and live versus history decoding
+- **tui:** A fresh completion without a retained spawn shows once as its task note
+- **tui:** Cover -c, order, child results and no resend when history resumes
+- **tui:** Late cancelled, failed and timed-out children stay one ordinary row
+- **kernel:** A null, slash, prose or empty model result emits no prompt suggestion
+- **tui:** Drop an unused alias from the tool facts test
+- **tui:** Elide a lifetime in the search test helper
+- **tui:** Pin queue strip and notice rows in short viewports
+- **cli:** Read the OTLP collector connection in blocking mode
+- **agent:** Update tests for the removed agent modes
+- **agent:** Fix fixtures and cheatsheet for the removed agent modes
+- **tui:** Find the plasma binary under CARGO_TARGET_DIR in history_resume
+- **workflow:** Fix fixtures that relied on the cascade session flag
+- **server:** Bound stream-backlog latency relative to idle
+- **kernel:** Make restart and absence tests deterministic
+- **cli:** Keep the concurrent shells past the foreground grace on fast hosts
+- **tools:** Cover a missing home in the Library prune
+- **mcp:** Check the resolved exe path so non-Windows builds read it
+- **tui:** Build home test states with struct init
+- **tui:** Task notes read as label and state
+- **kernel:** Wait on workflow state in worktree tests
+- **tui:** Bound the wraps a streamed delta costs on a long transcript
+- **tui:** Turn off resource warnings in the history resume server
+- Prune tests that guard no behavior
+- Prune tests and test-only seams that guard no behavior
+- **mcp:** Wait for reconnect readiness after relogin reader opens
+
+### Chores
+
+- Add CI workflow and cargo-deny config
+- **merge:** Integrate the session-list back path fix
+- **merge:** Integrate Cascade with agent slugs
+- **merge:** Integrate shared model selection
+- **repo:** Apply rustfmt across the workspace
+- **kernel:** Remove a stray backup file
+- **tui:** Remove unused retry layout import
+- **integration:** Merge compact-goal-notice
+- **integration:** Merge max-output-docs
+- **integration:** Merge retire-sonnet-4-5
+- **integration:** Merge sse-cut-frame
+- **integration:** Merge inspect-tools-snapshot
+- **integration:** Merge tui-recovery
+- **integration:** Sync recovered fixes with main
+- **integration:** Sync resumed-session changes from main
+- **integration:** Merge session navigation from main
+- **integration:** Sync agents footer from main
+- **integration:** Merge land-fixes branch
+- **integration:** Reconcile shell regressions with main
+- **integration:** Reconcile provider fixes with main
+- **integration:** Merge model refresh from main
+- **script:** Add an isolated TUI driver for agents and developers
+- **deps:** Drop the stale bincode advisory ignore
+- **stems:** Format
+- **script:** Add linux-test to run the workspace tests in Docker
+- **tui:** Format
+- Remove cells directory, code and wording
+- **merge:** Integrate origin/main viewport stability and top-anchored welcome
+- **deps:** Replace nix with rustix, strip unused features, and clean stale docs
+- **protocol,tui:** Drop unused Backend methods, refresh Cargo.lock, update shimmer test
+- Update repository URLs to rhighs/plasma
+- Enforce guidelines across security, lints, CI, and docs
 
 ## [0.2.0] - 2026-11-16
 

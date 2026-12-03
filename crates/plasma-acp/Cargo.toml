@@ -11,10 +11,10 @@ description = "Agent Client Protocol (ACP) v2 stdio server for Plasma."
 agent-client-protocol-schema = { version = "1.22", default-features = false, features = ["unstable_protocol_v2"] }
 base64 = "0.23"
 log = "0.4"
-plasma-kernel = { path = "../plasma-kernel", version = "=0.2.0" }
-plasma-mcp = { path = "../plasma-mcp", version = "=0.2.0" }
-plasma-provider = { path = "../plasma-provider", version = "=0.2.0" }
-plasma-store = { path = "../plasma-store", version = "=0.2.0" }
+plasma-kernel = { path = "../plasma-kernel", version = "=0.3.0" }
+plasma-mcp = { path = "../plasma-mcp", version = "=0.3.0" }
+plasma-provider = { path = "../plasma-provider", version = "=0.3.0" }
+plasma-store = { path = "../plasma-store", version = "=0.3.0" }
 serde = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "rt", "sync", "time"] }
