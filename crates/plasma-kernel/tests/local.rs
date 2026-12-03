@@ -2630,6 +2630,26 @@ async fn message_list_rejects_a_zero_limit_and_caps_a_huge_one() -> Test {
 }
 
 #[tokio::test]
+async fn resume_lists_older_sessions_without_loading_usage_for_all_of_them() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    for _ in 0..55 {
+        h.session().await?;
+    }
+    let page = h
+        .client
+        .sessions(&plasma_protocol::SessionListQuery {
+            tree: true,
+            usage_limit: Some(50),
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(page.data.len(), 55);
+    assert!(page.data[..50].iter().all(|s| !s.usage_omitted));
+    assert!(page.data[50..].iter().all(|s| s.usage_omitted));
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_tree_keeps_ancestors_outside_the_result_limit()
 -> Result<(), Box<dyn std::error::Error>> {
     use plasma_kernel::NewSession;

@@ -151,6 +151,9 @@ impl Backend for RecordingBackend {
     }
     fn sessions<'a>(&'a self, q: &'a SessionListQuery) -> BoxFuture<'a, Result<SessionPage>> {
         let mut query = Vec::new();
+        if let Some(limit) = q.usage_limit {
+            query.push(("usageLimit", limit.to_string()));
+        }
         if let Some(l) = q.limit {
             query.push(("limit", l.to_string()));
         }

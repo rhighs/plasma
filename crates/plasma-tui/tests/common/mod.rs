@@ -212,6 +212,7 @@ pub fn tool_running(id: &str, name: &str, input: Value, created: f64) -> Assista
 
 pub fn session(id: &str, parent: Option<&str>, updated: f64) -> SessionInfo {
     SessionInfo {
+        usage_omitted: false,
         id: id.to_string(),
         parent_id: parent.map(ToString::to_string),
         resumed_parent_id: None,

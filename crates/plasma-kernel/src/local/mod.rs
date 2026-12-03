@@ -264,6 +264,7 @@ impl Backend for Local {
     ) -> BoxFuture<'a, plasma_protocol::Result<SessionPage>> {
         Box::pin(async move {
             let asc = matches!(query.order, Some(plasma_protocol::Order::Asc));
+            let usage_limit = query.usage_limit.map_or(usize::MAX, |n| n as usize);
             let limit = query.limit.map(|n| n as usize);
             let archived = query.archived;
             let tree = query.tree;
@@ -310,11 +311,17 @@ impl Backend for Local {
                         all.iter().take(limit).collect()
                     }
                     .into_iter()
-                    .map(|s| {
-                        let mut row = view::session(
-                            s,
-                            &view::totals(&r.aggregate_of(&s.id, &view::USAGE_KINDS)?),
-                        );
+                    .enumerate()
+                    .map(|(index, s)| {
+                        let totals = if index < usage_limit {
+                            view::totals(&r.aggregate_of(&s.id, &view::USAGE_KINDS)?)
+                        } else {
+                            Default::default()
+                        };
+                        let mut row = view::session(s, &totals);
+                        if index >= usage_limit {
+                            row["usageOmitted"] = json!(true);
+                        }
                         if let Some(parent) = resumed.get(&s.id) {
                             row["resumedParentID"] = json!(parent);
                         }

@@ -616,7 +616,7 @@ async fn grouped_execute_subsystems_dispatch_sessions_config_integrations_and_re
     ]);
 
     assert!(matches!(
-        execute(&client, None, Effect::FetchSessions { limit: 10 }).await,
+        execute(&client, None, Effect::FetchSessions { usage_limit: 10 }).await,
         Msg::SessionsLoaded(sessions) if sessions.is_empty()
     ));
     assert!(matches!(
@@ -651,11 +651,10 @@ async fn grouped_execute_subsystems_dispatch_sessions_config_integrations_and_re
         Msg::TasksLoaded { session_id, tasks } if session_id == "ses_1" && tasks.is_empty()
     ));
 
-    let ops: Vec<&str> = recording
-        .finish()
-        .into_iter()
-        .map(|call| call.operation)
-        .collect();
+    let calls = recording.finish();
+    assert!(calls[0].query.contains(&("usageLimit".into(), "10".into())));
+    assert!(!calls[0].query.iter().any(|(key, _)| key == "limit"));
+    let ops: Vec<&str> = calls.into_iter().map(|call| call.operation).collect();
     assert_eq!(
         ops,
         [

@@ -226,7 +226,7 @@ pub enum Effect {
         model: Option<ModelRef>,
     },
     FetchSessions {
-        limit: u32,
+        usage_limit: u32,
     },
     FetchSession {
         session_id: String,

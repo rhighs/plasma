@@ -151,6 +151,10 @@ impl Sessions {
     pub fn insert(&mut self, info: &SessionInfo) {
         let mut summary = SessionSummary::from_info(info);
         if let Some(existing) = self.entries.get(&info.id) {
+            if info.usage_omitted {
+                summary.cost = existing.cost;
+                summary.tokens = existing.tokens.clone();
+            }
             summary.status = existing.status;
             summary.running_since = existing.running_since;
             summary.retrying = existing.retrying;

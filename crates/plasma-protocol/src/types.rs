@@ -154,6 +154,8 @@ pub struct TodoItem {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
+    #[serde(default)]
+    pub usage_omitted: bool,
     pub id: String,
     #[serde(rename = "parentID", default)]
     pub parent_id: Option<String>,

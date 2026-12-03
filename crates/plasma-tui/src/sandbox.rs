@@ -177,7 +177,7 @@ mod tests {
             files,
         };
         assert!(intercept(&prompt(vec![])).is_none());
-        assert!(intercept(&Effect::FetchSessions { limit: 50 }).is_none());
+        assert!(intercept(&Effect::FetchSessions { usage_limit: 50 }).is_none());
         let file = AttachedFile {
             path: "example".into(),
             absolute: "/example".into(),

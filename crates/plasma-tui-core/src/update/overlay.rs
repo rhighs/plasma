@@ -469,7 +469,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                     surface.begin();
                 }
                 state.sessions.begin();
-                effects.push(Effect::FetchSessions { limit: 50 });
+                effects.push(Effect::FetchSessions { usage_limit: 50 });
                 effects.push(fetch_active(state));
             }
         }
@@ -492,7 +492,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 {
                     surface.begin();
                 }
-                effects.push(Effect::FetchSessions { limit: 50 });
+                effects.push(Effect::FetchSessions { usage_limit: 50 });
             }
             if let Some(active) = state.active_session() {
                 let root = crate::overlay::task_tree_root(state, active).to_owned();

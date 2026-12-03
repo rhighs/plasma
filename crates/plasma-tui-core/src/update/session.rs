@@ -266,7 +266,9 @@ pub(super) fn sessions_loaded(state: &mut AppState, sessions: &[SessionInfo]) ->
             .attachment_hint(&info.id, info.resumed_parent_id.as_deref())
             .map(str::to_owned);
         state.sessions.set_attachment(&info.id, parent);
-        state.tasks.apply_usage(&info.id, info.cost, &info.tokens);
+        if !info.usage_omitted {
+            state.tasks.apply_usage(&info.id, info.cost, &info.tokens);
+        }
     }
     state.sessions.succeed();
     settle(state, Overlay::Sessions);

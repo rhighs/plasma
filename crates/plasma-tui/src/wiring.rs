@@ -141,9 +141,9 @@ async fn execute_session(client: &Client, location: Option<&LocationQuery>, effe
                 },
             }
         }
-        Effect::FetchSessions { limit } => match client
+        Effect::FetchSessions { usage_limit } => match client
             .sessions(&SessionListQuery {
-                limit: Some(limit),
+                usage_limit: Some(usage_limit),
                 order: Some(Order::Desc),
                 tree: true,
                 ..SessionListQuery::default()

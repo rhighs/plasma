@@ -1858,7 +1858,7 @@ impl Runtime {
         }
         if !self.state.sessions.loaded() {
             self.state.sessions.begin();
-            self.effects.push(Effect::FetchSessions { limit: 50 });
+            self.effects.push(Effect::FetchSessions { usage_limit: 50 });
         }
         if self.state.home_visible() {
             let effects = plasma_tui_core::home::effects(&mut self.state);
