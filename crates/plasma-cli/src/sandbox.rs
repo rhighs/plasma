@@ -441,14 +441,15 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     let cwd = std::env::current_dir()
         .and_then(|p| p.canonicalize())
         .map_err(err)?;
-    let root = if plasma_store::home_dir()
-        .and_then(|p| p.canonicalize().ok())
-        .as_ref()
-        == Some(&cwd)
-    {
+    let home = plasma_store::home_dir().and_then(|p| p.canonicalize().ok());
+    let root = if home.as_ref() == Some(&cwd) {
         None
     } else {
-        Some(cwd)
+        match cwd.join(".git").symlink_metadata() {
+            Ok(_) => Some(cwd),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(err(e)),
+        }
     };
     if let Some(root) = &root {
         separate(data, root)?;
@@ -472,7 +473,7 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         None if opts.includes.is_empty() => workspace::empty(),
         None => {
             return Err(
-                "cannot use --include from home; start in a Git project to import files".into(),
+                "--include requires a Git worktree root outside your home directory itself".into(),
             );
         }
     };

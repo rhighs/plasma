@@ -2,7 +2,7 @@
 
 Running `plasma` opens the terminal UI in your current directory. `plasma run` and `plasma ask` execute a single prompt from the shell without launching the UI, and `plasma acp` serves Agent Client Protocol (ACP v2) over stdio. All modes execute inside one foreground process and write session logs locally. Run `plasma --help` or `plasma <command> --help` for full option lists.
 
-From your home directory, `plasma sandbox` starts an empty workspace without importing home files. Use `plasma sandbox diff <id>` to export work from it. To import files and apply changes back, run the command from the root of the Git project instead.
+`plasma sandbox` works in any directory. From home or anywhere other than a Git worktree root, it starts empty and does not import host files. Use `plasma sandbox diff <id>` to export work from it. To import files and apply changes back, run the command from the root of the Git project instead.
 
 ## Interactive sessions
 

@@ -213,21 +213,25 @@ def workflow(root, ctx, image, bins):
         home = Path(env['HOME'])
         (home / 'home-only-marker').write_text('must stay on the host')
         s.tmux('resize-window', '-t', s.pane, '-x', '44', '-y', '12')
-        cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name, '--yes'])
-        s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(home), cmd)
-        wait(s, 'sandbox from home did not launch', lambda: 'SANDBOX' in drive.grab(s))
-        row, = records()
-        record = json.loads(row.read_text())
-        sandbox, pinned = record['id'], record['runner']['container']
-        owned(pinned, sandbox)
-        require(record['root'] is None, 'home sandbox recorded a host apply target')
-        docker('exec', pinned, 'sh', '-ec', 'test "$(ls -A /workspace)" = .git; echo scratch > /workspace/new-note')
-        leave()
-        require('new-note' in cli('diff', sandbox).stdout, 'home sandbox diff missing new file')
-        require(cli('apply', sandbox, '--yes', check=False).returncode != 0 and not (home / 'new-note').exists(),
-                'home sandbox must not apply back to home')
-        cli('discard', sandbox, '--yes')
-        pinned = None
+        plain = home / 'tmp'
+        plain.mkdir()
+        (plain / 'local-note').write_text('must stay on the host')
+        for cwd in (home, plain):
+            cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name, '--yes'])
+            s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(cwd), cmd)
+            wait(s, 'scratch workspace did not launch', lambda: 'SANDBOX' in drive.grab(s))
+            row, = records()
+            record = json.loads(row.read_text())
+            sandbox, pinned = record['id'], record['runner']['container']
+            owned(pinned, sandbox)
+            require(record['root'] is None, 'scratch sandbox recorded a host apply target')
+            docker('exec', pinned, 'sh', '-ec', 'test "$(ls -A /workspace)" = .git; echo scratch > /workspace/new-note')
+            leave()
+            require('new-note' in cli('diff', sandbox).stdout, 'scratch sandbox diff missing new file')
+            require(cli('apply', sandbox, '--yes', check=False).returncode != 0 and not (cwd / 'new-note').exists(),
+                    'scratch sandbox must not apply back to host')
+            cli('discard', sandbox, '--yes')
+            pinned = None
         print('PASS: replay, network none, resume, binary/mode/delete diff, conflict, apply and discard')
     finally:
         stopped = drive.stop(s, keep=True)
