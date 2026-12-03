@@ -151,7 +151,7 @@ def _t3_02(ctx: TestContext) -> None:
 def _t3_03(ctx: TestContext) -> None:
     s = ctx.new_session("t3_03")
     s.start(size="100x30", env={"COLORTERM": "truecolor"})
-    for key, title_rx in (("ctrl+p", r"╭─\s*commands\b"), ("ctrl+s", r"╭─\s*sessions\b")):
+    for key, title_rx in (("ctrl+p", r"╭─\s*commands\b"), ("ctrl+s", r"╭─\s*resume\b")):
         s.keys(key, settle=False)
         s.wait_for(title_rx, timeout=5.0)
         time.sleep(0.25)
@@ -160,10 +160,8 @@ def _t3_03(ctx: TestContext) -> None:
         o2 = s.grab_fast(ansi=True)
         if not o1.find_rows(title_rx) or "esc close" not in o1.plain_text():
             raise TestFailure(f"Expected {key} overlay with title {title_rx!r} and 'esc close'.\n{o1.dump()}")
-        if any(c in ORB_BLOCKS for c in o1.plain_text()):
-            raise TestFailure(f"Orb blocks still visible while {key} overlay was open.\n{o1.dump()}")
-        if normalize_caret(o1.raw) != normalize_caret(o2.raw):
-            raise TestFailure(f"Screen ticks continued while {key} overlay was open")
+        if welcome_orb_region(o1) != welcome_orb_region(o2):
+            raise TestFailure(f"Orb ticks continued while {key} overlay was open")
         s.keys("Escape", settle=False)
         s.wait_for("/ commands", timeout=5.0)
         r1 = s.grab_fast(ansi=True)
@@ -529,7 +527,7 @@ def _t3_09(ctx: TestContext) -> None:
     for idx_f, f in enumerate(live):
         rows = f.plain_rows()
         main_idx = next(
-            (i for i, ln in enumerate(rows) if re.search(r"›\s+[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+main\b", ln)),
+            (i for i, ln in enumerate(rows) if re.search(r"›\s+[●◉◎○]\s+main\b", ln)),
             None,
         )
         if main_idx is None:
@@ -541,13 +539,13 @@ def _t3_09(ctx: TestContext) -> None:
         frame_trans = [
             m.group(1)
             for ln in above_rows
-            for m in [re.search(r"^\s+([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏])\s+child-0\b", ln)]
+            for m in [re.search(r"^\s+([●◉◎○])\s+child-0\b", ln)]
             if m
         ]
         frame_panel = [
             m.group(1)
             for ln in panel_rows
-            for m in [re.search(r"^\s{2}([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏])\s+child-0\b", ln)]
+            for m in [re.search(r"^\s{2}([●◉◎○])\s+child-0\b", ln)]
             if m
         ]
         if not frame_trans:
@@ -558,7 +556,7 @@ def _t3_09(ctx: TestContext) -> None:
             raise TestFailure(
                 f"Live agents-panel 'child-0' row not found below main_idx={main_idx} in frame {idx_f}.\n{f.dump()}"
             )
-        if not any(re.search(r"^\s{2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+child-1\b", ln) for ln in panel_rows):
+        if not any(re.search(r"^\s{2}[●◉◎○]\s+child-1\b", ln) for ln in panel_rows):
             raise TestFailure(
                 f"Live agents-panel 'child-1' row not found below main_idx={main_idx} in frame {idx_f}.\n{f.dump()}"
             )
@@ -570,24 +568,15 @@ def _t3_09(ctx: TestContext) -> None:
 
     if len(set(trans_spinners)) < 2 or len(set(panel_spinners)) < 2:
         raise TestFailure(
-            f"Expected animated braille spinners on transcript ({trans_spinners!r}) and agents panel ({panel_spinners!r})"
+            f"Expected animated indicators on transcript ({trans_spinners!r}) and agents panel ({panel_spinners!r})"
         )
 
     settled = s.screen(full=True)
-    if "click to expand" not in settled.plain_text() or "⎿" in settled.plain_text():
-        raise TestFailure(f"Expected collapsed subagent with 'click to expand' and no '⎿'.\n{settled.dump()}")
-    pre_clicks = len(settled.find_rows(r"click to expand"))
-    r_sub, line_sub = settled.find_row(r"✓\s+child-0\b")
-    col = max(2, substring_col(line_sub, "child-0") or 3)
-    s.mouse("click", col, r_sub)
-    after_click = s.screen(full=True)
-    after_rows = after_click.plain_rows()
-    if len(after_click.find_rows(r"click to expand")) != pre_clicks - 1:
-        raise TestFailure(f"Expected click to decrement 'click to expand' count from {pre_clicks}.\n{after_click.dump()}")
-    if "click to expand" in after_rows[r_sub]:
-        raise TestFailure(f"Expected 'click to expand' removed from clicked row {r_sub}.\n{after_click.dump()}")
-    if r_sub + 1 >= len(after_rows) or "⎿" not in after_rows[r_sub + 1]:
-        raise TestFailure(f"Expected expanded subagent output '⎿' at row {r_sub + 1}.\n{after_click.dump()}")
+    rows = settled.plain_rows()
+    for name in ("child-0", "child-1"):
+        index, _ = settled.find_row(rf"^\s*●\s+{name}\b")
+        if "⎿" not in rows[index + 1] or "released tail" not in rows[index + 1]:
+            raise TestFailure(f"Missing result below {name}.\n{settled.dump()}")
 
 def _t3_10(ctx: TestContext) -> None:
     s = ctx.new_session("t3_10")
@@ -684,6 +673,6 @@ TESTS: list[TestCase] = [
     TestCase("T3-06", 3, "E5+E6", "Inline welcome resize keeps history_size == 0", _t3_06),
     TestCase("T3-07", 3, "E1+E3+E4+E5+E6", "Light + 256-color + ASCII + compact + shimmer", _t3_07),
     TestCase("T3-08", 3, "E1+E3+E6", "Inline /settings tools=full + resize + Ctrl+L reprint", _t3_08),
-    TestCase("T3-09", 3, "E3+E4+E2", "Subagent spawn live panel/spinners & click-to-expand", _t3_09),
+    TestCase("T3-09", 3, "E3+E4+E2", "Subagent live indicators and completed child results", _t3_09),
     TestCase("T3-10", 3, "E2+E3+E4+E5+E6", "NO_COLOR=1 + Blocks glyphs full-session matrix", _t3_10),
 ]

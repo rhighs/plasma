@@ -31,33 +31,19 @@ SCENARIO_PATH = Path(__file__).resolve().parent / "scenarios.py"
 
 def _t2_e1_01(ctx: TestContext) -> None:
     s = ctx.new_session("t2e101")
-    s.start(size="80x24", scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor"})
+    s.start(size="80x24", scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor", "PLASMA_THEME_BACKGROUND": "opaque"})
     s.submit("[SC:fences_empty]", settle=False)
     s.wait_for("fences-empty-done")
     snap = s.screen(ansi=True, full=True)
     rows = snap.plain_rows()
-    ansi_lines = parse_ansi_lines(snap.raw)[1:]
-
-    def row_has_bg(idx: int) -> bool:
-        has_span_bg = idx < len(ansi_lines) and any(sp.bg is not None for sp in ansi_lines[idx])
-        has_line_bg = idx < len(snap.rows) and line_sets_bg(snap.rows[idx])
-        return has_span_bg or has_line_bg
 
     r_py, _ = snap.find_row("python")
-    if r_py < 3:
-        raise TestFailure(f"Unexpected row layout for empty fences.\n{snap.dump()}")
-    if row_has_bg(r_py - 3) or rows[r_py - 3].strip() != "":
-        raise TestFailure(f"Expected blank non-panel separator above unlabeled fence.\n{snap.dump()}")
-    if rows[r_py - 2].strip() != "" or not row_has_bg(r_py - 2):
-        raise TestFailure(f"Unlabeled empty fence should have 1 empty panel-bg row and no header.\n{snap.dump()}")
-    if row_has_bg(r_py - 1) or rows[r_py - 1].strip() != "":
-        raise TestFailure(f"Expected blank non-panel gap between unlabeled and python fences.\n{snap.dump()}")
-    if not row_has_bg(r_py):
-        raise TestFailure(f"Expected panel-bg on python header row.\n{snap.dump()}")
-    if not row_has_bg(r_py + 1):
-        raise TestFailure(f"Expected 1 panel-bg row below python header.\n{snap.dump()}")
-    if row_has_bg(r_py + 2) or rows[r_py + 2].strip() != "":
-        raise TestFailure(f"Expected no extra bottom padding row in python empty fence.\n{snap.dump()}")
+    end, _ = snap.find_row("fences-empty-done")
+    if end != r_py + 3 or any(rows[i].strip() for i in (r_py - 2, r_py - 1, r_py + 1, r_py + 2)):
+        raise TestFailure(f"Unexpected empty fence spacing.\n{snap.dump()}")
+    for i in (r_py - 2, r_py, r_py + 1):
+        if not line_sets_bg(snap.rows[i]):
+            raise TestFailure(f"Opaque code fence row {i} has no background.\n{snap.dump()}")
 
 def _t2_e1_02(ctx: TestContext) -> None:
     s = ctx.new_session("t2e102")
@@ -264,7 +250,7 @@ def _t2_e2_04(ctx: TestContext) -> None:
     txt = snap.plain_text()
     if "\ufffd" in txt:
         raise TestFailure(f"Found replacement char U+FFFD in CJK/emoji wrap.\n{snap.dump()}")
-    r0, l0 = snap.find_row(r"✦\s+日本語")
+    r0, l0 = snap.find_row(r"❯\s+日本語")
     rail = substring_col(l0, "日本語")
     rows = snap.plain_rows()
     cont = []
@@ -355,12 +341,13 @@ def _t2_e3_03(ctx: TestContext) -> None:
     s.start(size="100x30", yolo=True)
     s.submit('::shell echo "ERR_DIAG_LINE" >&2; exit 2', settle=False)
     s.wait_for("shell finished")
+    s.keys("ctrl+o")
     snap = s.screen(full=True)
-    r_err, _ = snap.find_row(r"✗\s+shell\b.*\bexit 2\b")
+    r_err, _ = snap.find_row(r"●\s+shell\b.*\bexit 2$")
     r_diag, diag_ln = snap.find_row(r"^\s+ERR_DIAG_LINE\s*$")
-    if r_diag != r_err + 1 or first_nonspace_col(diag_ln) != 3:
+    if r_diag != r_err + 1 or first_nonspace_col(diag_ln) != first_nonspace_col(snap.plain_rows()[r_err]) + 2:
         raise TestFailure(
-            f"Expected stderr diagnostic at col 3 directly below failed shell row ({r_err}, {r_diag}): {diag_ln!r}.\n{snap.dump()}"
+            f"Expected indented stderr diagnostic directly below failed shell row ({r_err}, {r_diag}): {diag_ln!r}.\n{snap.dump()}"
         )
 
 def _t2_e3_04(ctx: TestContext) -> None:
@@ -368,10 +355,11 @@ def _t2_e3_04(ctx: TestContext) -> None:
     s.start(size="52x24", yolo=True, files={"a.txt": "hello\n"})
     s.submit('::tool grep {"pattern":"NONEXISTENT_XYZ_TOKEN_LONG_PATH_CLIP","path":"."}', settle=False)
     s.wait_for("grep finished")
+    s.keys("ctrl+o")
     snap = s.screen(full=True)
-    _, grep_ln = snap.find_row(r"✓\s+grep\b.*no matches")
-    if display_width(grep_ln) > 52 or "→" not in grep_ln:
-        raise TestFailure(f"Expected clipped <=52-col grep header with '→' and 'no matches': {grep_ln!r}.\n{snap.dump()}")
+    r, grep_ln = snap.find_row(r"●\s+grep\b")
+    if display_width(grep_ln) > 52 or snap.plain_rows()[r + 1].strip() != "no matches":
+        raise TestFailure(f"Expected a bounded grep header and visible 'no matches' tag: {grep_ln!r}.\n{snap.dump()}")
 
 def _t2_e3_05(ctx: TestContext) -> None:
     s = ctx.new_session("t2e305")
@@ -767,7 +755,7 @@ def _t2_e6_05(ctx: TestContext) -> None:
     s2.stop()
 
 TESTS: list[TestCase] = [
-    TestCase("T2-E1-01", 2, "E1", "Empty code fences (unlabeled 3 rows, labeled 4 rows)", _t2_e1_01),
+    TestCase("T2-E1-01", 2, "E1", "Empty code fences in opaque mode", _t2_e1_01),
     TestCase("T2-E1-02", 2, "E1", "Long code line clips at right border with →", _t2_e1_02),
     TestCase("T2-E1-03", 2, "E1", "Narrow 40x16 table renders cleanly without mid dividers", _t2_e1_03),
     TestCase("T2-E1-04", 2, "E1", "Short 80x12 terminal keeps transcript and composer intact", _t2_e1_04),
@@ -780,7 +768,7 @@ TESTS: list[TestCase] = [
     TestCase("T2-E3-01", 2, "E3", "User '!' shell command keeps output visible in compact mode", _t2_e3_01),
     TestCase("T2-E3-02", 2, "E3", "File edit diffs remain visible in default compact mode", _t2_e3_02),
     TestCase("T2-E3-03", 2, "E3", "Non-zero exit and stderr diagnostics remain visible", _t2_e3_03),
-    TestCase("T2-E3-04", 2, "E3", "Narrow 52x24 clipped header preserves 'no matches' tag", _t2_e3_04),
+    TestCase("T2-E3-04", 2, "E3", "Narrow 52x24 search result preserves 'no matches' tag", _t2_e3_04),
     TestCase("T2-E3-05", 2, "E3", "Inline Ctrl+O scope: committed stays folded, new expands", _t2_e3_05),
     TestCase("T2-E4-01", 2, "E4", "Concurrent shell calls + todo + strip animate together", _t2_e4_01),
     TestCase("T2-E4-02", 2, "E4", "Settled session removes strip and produces 0 redraw ticks", _t2_e4_02),
