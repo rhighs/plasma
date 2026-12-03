@@ -11,6 +11,12 @@ plasma acp [--dir <path>] [--model <provider>/<model>[#<effort>]]
 - `--dir <path>`: load `.plasma` configuration layers from `<path>` instead of the current directory.
 - `--model <provider>/<model>[#<effort>]`: override the default model (and optional reasoning effort) for new sessions.
 
+## T3 Code configuration
+
+In T3 Code, open **Settings → Providers → Add provider → Show more → Local ACP command**. Name the provider `Plasma`, set **Executable** to the absolute path printed by `command -v plasma` on the T3 server machine, and add `acp` as a single **Argument**. Select Plasma when starting a thread. No registry entry or wrapper is needed.
+
+Tested with T3 Code v0.1.13. Plasma runs file and shell tools without asking T3 for approval; use an isolated workspace for untrusted tasks. See the [T3 Code provider guide](https://github.com/pingdotgg/t3code/blob/v0.1.13/docs/user/providers-acp.md).
+
 ## Zed configuration
 
 Add Plasma as a custom ACP agent in Zed's `settings.json`:
