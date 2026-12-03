@@ -69,7 +69,7 @@ fn background_shell_rows_have_distinct_graphics_from_subagent_rows_across_all_ti
     ] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let theme = Theme::new(color, glyphs);
-            let lines = agents::panel_lines(&panel, None, None, 5_000.0, 96, theme);
+            let lines = agents::panel_lines(&panel, None, None, 10, 5_000.0, 96, theme);
             let sub_line = lines
                 .iter()
                 .find(|l| row_text(l).contains("inspect tests"))

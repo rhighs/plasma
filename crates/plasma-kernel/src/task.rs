@@ -397,6 +397,7 @@ impl Kernel {
     }
 
     pub async fn restart_task(&self, task_id: &str) -> Result<Task> {
+        self.require_host("subagents")?;
         let mut t = self
             .task(task_id)
             .await?
@@ -1166,6 +1167,7 @@ impl Kernel {
         Option<Worktree>,
         Option<OwnedSemaphorePermit>,
     )> {
+        self.require_host("subagents")?;
         let p = self.session(parent)?;
         let defs = self.agent_defs(Path::new(&p.directory));
         let def = spec

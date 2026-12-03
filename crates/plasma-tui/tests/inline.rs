@@ -88,9 +88,9 @@ fn every_restore_erases_the_inline_viewport_first() {
 }
 
 #[test]
-fn the_agents_panel_caps_at_ten_rows() {
+fn the_agents_panel_uses_its_requested_rows_when_the_terminal_has_room() {
     let view = viewport_layout(Rect::new(0, 0, 80, 40), 1, 0, false, 20);
-    assert_eq!(view.agents.height, 10);
+    assert_eq!(view.agents.height, 20);
 }
 
 #[test]
@@ -727,7 +727,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 "w={width} working spinner at col 1 and text at col 3: {work_text:?}"
             );
 
-            let unfocused = agents::panel_lines(&panel, None, None, 2_000.0, width, t);
+            let unfocused = agents::panel_lines(&panel, None, None, 10, 2_000.0, width, t);
             let unfocused_rows: Vec<String> = unfocused.iter().map(text).collect();
             for row in &unfocused_rows {
                 assert!(
@@ -746,7 +746,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 unfocused_rows[2]
             );
 
-            let focused = agents::panel_lines(&panel, Some(1), None, 2_000.0, width, t);
+            let focused = agents::panel_lines(&panel, Some(1), None, 10, 2_000.0, width, t);
             let focused_rows: Vec<String> = focused.iter().map(text).collect();
             for row in &focused_rows {
                 assert!(
@@ -819,7 +819,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 "w={width} working leaked raw tab: {work_text:?}"
             );
 
-            let focused = agents::panel_lines(&many, Some(1), None, 2_000.0, width, t);
+            let focused = agents::panel_lines(&many, Some(1), None, 10, 2_000.0, width, t);
             let rows: Vec<String> = focused.iter().map(text).collect();
             for row in &rows {
                 assert!(
@@ -836,7 +836,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
                 .find(|r| r.contains("esc back"))
                 .ok_or("summary hint line missing esc back")?;
             let move_hint = format!("{}{} move", t.up(), t.down());
-            for expected in ["+4 more", move_hint.as_str(), "enter open", "esc back"] {
+            for expected in ["+3 more", move_hint.as_str(), "enter open", "esc back"] {
                 assert!(
                     summary.contains(expected),
                     "w={width} {glyphs:?} missing {expected:?} in {summary:?}"
@@ -883,7 +883,7 @@ fn agents_panel_and_working_preserve_rails_and_hints_at_40_and_160_cols() -> Tes
             current: false,
         }],
     };
-    let nl_rows: Vec<String> = agents::panel_lines(&nl_panel, None, None, 2_000.0, 120, t)
+    let nl_rows: Vec<String> = agents::panel_lines(&nl_panel, None, None, 10, 2_000.0, 120, t)
         .iter()
         .map(text)
         .collect();
@@ -1310,5 +1310,83 @@ fn tail_from_top_preserves_orb_top_and_wordmark_on_short_viewport() -> Test {
     };
     assert_eq!(row(0), expected_row0.trim_end());
     assert_eq!(row(1), expected_row1.trim_end());
+    Ok(())
+}
+
+#[test]
+fn configured_panels_keep_the_focused_agent_and_composer_on_screen() -> Test {
+    let mut state = common::ready();
+    for i in 1..=16 {
+        let name = format!("worker-{i:02}");
+        state.tasks.apply_task(&common::task(
+            &name,
+            "ses_1",
+            &name,
+            &name,
+            plasma_protocol::TaskStatus::Running,
+            f64::from(i),
+            f64::from(i),
+        ));
+    }
+    let panel = agents::panel(&state);
+    for (setting, total, expected_agents) in [
+        (None, 48, 9),
+        (Some("fit"), 48, 17),
+        (Some("17"), 48, 17),
+        (Some("1"), 48, 1),
+        (Some("fit"), 10, 2),
+        (Some("fit"), 2, 0),
+    ] {
+        state.settings.subagent_rows = setting.map(str::parse).transpose()?;
+        let wanted = panel.preferred_rows(state.subagent_rows(), 80);
+        let inline = layout::inline_panel_height(total, 1, true, wanted, 0);
+        for (height, viewport) in [
+            (inline, Viewport::Inline(inline)),
+            (total, Viewport::Fullscreen),
+        ] {
+            let budget = viewport_layout(Rect::new(0, 0, 80, height), 1, 0, true, wanted)
+                .agents
+                .height;
+            let lines =
+                agents::panel_lines(&panel, Some(10), Some(0), budget, 5_000.0, 80, theme());
+            assert_eq!(lines.len(), usize::from(budget));
+            assert_eq!(
+                agents::window(&panel, Some(10), Some(0), budget, 80).len(),
+                expected_agents
+            );
+            let rows = draw_viewport(
+                &Screen {
+                    agents: lines,
+                    live: Some("running".into()),
+                    prompt: vec!["draft".into()],
+                    status: "footer".into(),
+                    ..Screen::default()
+                },
+                80,
+                total,
+                viewport,
+                theme(),
+            )?;
+            assert!(rows.iter().any(|r| r.contains("draft")));
+            assert_eq!(rows.last().map(String::as_str), Some("footer"));
+            if expected_agents > 0 {
+                let selected = &panel.agents[10].title;
+                assert!(
+                    rows.iter()
+                        .any(|r| r.contains(theme().arrow()) && r.contains(selected)),
+                    "{rows:?}"
+                );
+            }
+            if expected_agents == panel.agents.len() {
+                for agent in &panel.agents {
+                    assert!(rows.iter().any(|r| r.contains(&agent.title)), "{rows:?}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        layout::inline_panel_height(48, 1, true, 1, 0),
+        inline_height(48)
+    );
     Ok(())
 }

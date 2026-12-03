@@ -69,6 +69,13 @@ impl Env {
     }
 }
 
+pub(crate) fn sandbox() -> String {
+    format!(
+        "{BASE}\n\n<env>\ncwd: /workspace\nplatform: Docker sandbox\n</env>\n\ndate: {}",
+        today()
+    )
+}
+
 pub fn global() -> Option<PathBuf> {
     plasma_store::home_dir().map(|h| h.join(".plasma"))
 }

@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / 'tui-drive'))
+import drive
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def run(args, *, check=True, **kw):
+    p = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       timeout=60, **kw)
+    if check and p.returncode:
+        raise RuntimeError(f'{shlex.join(map(str, args))} (exit {p.returncode}):\n{p.stderr}{p.stdout}')
+    return p
+
+
+def seed(repo, env):
+    def git(*args):
+        run(['git', *args], cwd=repo, env=env)
+    git('init', '-q')
+    for name in ('note', 'host-deleted', 'program', 'remove-me'):
+        (repo / name).write_text('committed\n')
+    (repo / 'binary').write_bytes(bytes([0, 255, 1]))
+    git('add', '.')
+    git('commit', '-qm', 'fixture')
+    (repo / 'note').write_text('staged\n')
+    git('add', 'note')
+    (repo / 'note').write_text('unstaged\n')
+    (repo / 'host-deleted').unlink()
+    (repo / 'program').chmod(0o755)
+    (repo / 'private').write_text('host only\n')
+    (repo / 'selected').write_text('included\n')
+
+
+def tree(repo):
+    return {f.name: (f.read_bytes(), bool(f.stat().st_mode & stat.S_IXUSR))
+            for f in repo.iterdir() if f.name != '.git'}
+
+
+def wait(s, description, predicate):
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        if (drive.pane_info(s) or {}).get('dead'):
+            break
+        time.sleep(0.1)
+    raise RuntimeError(f'{description}:\n{drive.grab(s, scrollback=True).strip()}')
+
+
+def workflow(root, ctx, image, bins):
+    endpoint = run(['docker', 'context', 'inspect', ctx, '--format',
+                    '{{.Endpoints.docker.Host}}']).stdout.strip()
+    require(endpoint.startswith('unix:///'), f'refusing non-local Docker endpoint: {endpoint}')
+    client = root / 'docker'
+    client.mkdir(mode=0o700)
+    drive.BASE = root / 'sessions'
+    sid = 'smoke-' + uuid.uuid4().hex[:16]
+    name = sid
+    for tool in ('docker', 'tmux', 'git'):
+        require(shutil.which(tool), f'missing prerequisite: {tool}')
+    path = os.pathsep.join(dict.fromkeys(str(Path(shutil.which(x)).parent)
+                                        for x in ('docker', 'tmux', 'git')))
+    extra = {'PATH': path + ':/usr/bin:/bin:/usr/sbin:/sbin', 'DOCKER_CONFIG': str(client),
+             'GIT_CONFIG_NOSYSTEM': '1'}
+    d_env = {'PATH': extra['PATH'], 'HOME': str(root), 'DOCKER_CONFIG': str(client)}
+    run(['docker', 'context', 'create', name, '--docker', f'host={endpoint}'], env=d_env)
+
+    def docker(*args, **kw):
+        return run(['docker', '--context', name, *args], env=d_env, **kw)
+
+    info = json.loads(docker('image', 'inspect', '--', image).stdout)[0]
+    require(not info['Config'].get('Volumes'), 'refusing an image with declared volumes')
+    require(not info['Config'].get('Entrypoint'), 'use a trusted sandbox image without an entrypoint')
+    image_id = info['Id']
+    os.environ['DRIVE_DIR'] = str(drive.BASE)
+    start = [sys.executable, str(HERE / 'tui-drive/drive.py'), 'start', '--name', sid,
+             '--bin-dir', str(bins), '--scenario', str(HERE / 'tui-drive/sandbox_scenario.py'), '-q']
+    for k, v in extra.items():
+        start.extend(['--env', f'{k}={v}'])
+    try:
+        run(start + ['--plasma-args', 'help'], env={**d_env, 'DRIVE_DIR': str(drive.BASE),
+                                                   'PYTHONDONTWRITEBYTECODE': '1'})
+    except BaseException:
+        if (drive.BASE / sid / 'meta.json').is_file():
+            drive.stop(drive.Sess(sid), keep=True)
+        raise
+    s = drive.Sess(sid)
+    state = s.dir / 'data/plasma/sandboxes'
+    repo = s.work
+    env = s.env()
+    sandbox = None
+    pinned = None
+
+    def records():
+        return [r for r in state.glob('*/record.json') if re.fullmatch(
+            r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', r.parent.name)]
+
+    def owned(container, box):
+        data = json.loads(docker('inspect', '--type', 'container', container).stdout)[0]
+        require(data['Id'] == container and data['Image'] == image_id and
+                data['Config']['Labels'].get('dev.plasma.sandbox.id') == box,
+                'unverified container: refusing to manage it')
+        return data
+
+    def cli(*args, **kw):
+        return run([str(bins / 'plasma'), 'sandbox', *args], cwd=repo, env=env, **kw)
+
+    def launch(*args):
+        drive.start_tui(s, ['sandbox', *args], respawn=True)
+        wait(s, 'sandbox TUI did not show its isolation banner', lambda: 'SANDBOX' in drive.grab(s))
+
+    def submit(text):
+        drive.send_text(s, text)
+        s.tmux('send-keys', '-t', s.pane, 'Enter')
+
+    def leave():
+        submit('/exit')
+        wait(s, 'TUI did not exit', lambda: (drive.pane_info(s) or {}).get('dead'))
+        require(drive.pane_info(s)['status'] == '0', 'sandbox TUI exited with an error')
+
+    try:
+        (Path(env['HOME']) / '.docker').symlink_to(client, target_is_directory=True)
+        seed(repo, env)
+        original = tree(repo)
+        index = (repo / '.git/index').read_bytes()
+        config = Path(env['HOME']) / '.plasma/config.toml'
+        provider_config = config.read_text()
+        config.write_text(provider_config + f'\n[sandbox]\nimage = "{image_id}"\n')
+        launch('--context', name, '--network', 'none', '--include', 'selected', '--yes')
+        rows = records()
+        require(len(rows) == 1, f'expected one local sandbox record: {rows}')
+        sandbox = rows[0].parent.name
+        pinned = json.loads(rows[0].read_text())['runner']['container']
+        require(re.fullmatch('[a-f0-9]{64}', pinned), 'record did not pin the full container ID')
+        data = owned(pinned, sandbox)
+        require(data['HostConfig']['NetworkMode'] == 'none' and not data['Mounts'],
+                'sandbox must have network none and no mounts')
+        submit('change my sandbox')
+        wait(s, 'replay shell did not return the container marker',
+             lambda: 'Shell check passed.' in drive.grab(s))
+        leave()
+        require(not owned(pinned, sandbox)['State']['Running'], 'container remained running after exit')
+        require(sandbox in cli('list').stdout and sandbox in cli('status', sandbox).stdout,
+                'sandbox missing from list/status')
+        config.write_text(provider_config + '\n[sandbox]\nimage = "invalid image reference"\n')
+        launch('resume', sandbox)
+        require(owned(pinned, sandbox)['State']['Running'], 'resume did not restart original container')
+        submit('read my sandbox')
+        wait(s, 'replayed read did not see the saved file', lambda: 'Resume check passed.' in drive.grab(s))
+        leave()
+        patch = cli('diff', sandbox).stdout
+        for marker in ('-unstaged', '+sandbox', 'deleted file mode', 'old mode 100755',
+                       'new mode 100644', 'GIT binary patch', 'new-file'):
+            require(marker in patch, f'diff missing {marker!r}:\n{patch}')
+        require(tree(repo) == original and (repo / '.git/index').read_bytes() == index,
+                'create/resume/diff changed host worktree or index')
+        (repo / 'note').write_text('host edited after launch\n')
+        conflicting = tree(repo)
+        require(cli('apply', sandbox, '--yes', check=False).returncode != 0, 'apply accepted a conflict')
+        require(tree(repo) == conflicting and (repo / '.git/index').read_bytes() == index,
+                'failed apply partially modified host')
+        (repo / 'note').write_bytes(original['note'][0])
+        cli('apply', sandbox, '--yes')
+        expected = {**original, 'note': (b'sandbox\n', False), 'binary': (bytes([0, 128, 2]), False),
+                    'program': (original['program'][0], False), 'new-file': (b'after resume\n', False)}
+        del expected['remove-me']
+        require(tree(repo) == expected and (repo / '.git/index').read_bytes() == index,
+                'apply did not produce the exact expected worktree and unchanged index')
+        owned(pinned, sandbox)
+        cli('discard', sandbox, '--yes')
+        require(not records() and not docker('ps', '-aq', '--no-trunc', '--filter', f'id={pinned}').stdout.strip(),
+                'discard left the local record or container behind')
+        pinned = None
+        print('PASS: replay, network none, resume, binary/mode/delete diff, conflict, apply and discard')
+    finally:
+        stopped = drive.stop(s, keep=True)
+        for box in {r.parent.name for r in records()} | ({sandbox} if sandbox else set()):
+            ids = docker('ps', '-aq', '--no-trunc', '--filter', f'label=dev.plasma.sandbox.id={box}').stdout.split()
+            for cid in ids:
+                require(re.fullmatch('[a-f0-9]{64}', cid) and (not pinned or cid == pinned),
+                        'refusing to clean up ambiguous container')
+                owned(cid, box)
+                docker('rm', '-f', cid)
+                print(f'Cleaned up disposable container {cid}', file=sys.stderr)
+        require(stopped, 'one or more isolated driver processes did not stop')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--image', required=True, help='existing local sandbox image (tag or ID)')
+    ap.add_argument('--context', help='local Docker context (default: current)')
+    target = Path(os.environ.get('CARGO_TARGET_DIR', HERE.parent / 'target')).expanduser()
+    ap.add_argument('--bin-dir', type=Path, default=target / 'debug')
+    a = ap.parse_args()
+    require((a.bin_dir / 'plasma').is_file(), 'build plasma-cli or pass --bin-dir')
+    ctx = a.context or run(['docker', 'context', 'show']).stdout.strip()
+    with tempfile.TemporaryDirectory(prefix='plasma-smoke-') as tmp:
+        workflow(Path(tmp), ctx, a.image, a.bin_dir.resolve())
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f'FAIL: {error}')

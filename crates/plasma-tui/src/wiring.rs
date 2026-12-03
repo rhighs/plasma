@@ -25,6 +25,7 @@ pub fn prompt_id(client_id: &str) -> String {
 
 #[derive(Debug, Clone, Default)]
 pub struct LaunchArgs {
+    pub sandbox: Option<String>,
     pub data_dir: Option<std::path::PathBuf>,
     pub session_id: Option<String>,
     pub continue_session: bool,

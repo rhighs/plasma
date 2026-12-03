@@ -54,6 +54,7 @@ fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
     ];
     let value = row.detail.as_deref().unwrap_or("");
     let choices: Option<Vec<String>> = match Setting::from_id(&row.id) {
+        Some(Setting::SubagentRows) => None,
         Some(setting) => Some(setting.choices().into_iter().map(str::to_owned).collect()),
         None if row.id == "compact:at" => {
             let mut list: Vec<String> = COMPACT_AT.iter().map(|p| format!("{p}%")).collect();

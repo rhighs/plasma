@@ -83,6 +83,27 @@ pub fn assign(
     Ok(out)
 }
 
+pub fn unset(text: &str, table: &str, key: &str, aliases: &[&str]) -> Result<String, String> {
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| e.to_string())?;
+    let mut item = doc.as_item_mut();
+    for part in table.split('.').filter(|p| !p.is_empty()) {
+        let Some(next) = item.get_mut(part) else {
+            return Ok(text.to_owned());
+        };
+        item = next;
+    }
+    let target = item
+        .as_table_like_mut()
+        .ok_or_else(|| format!("{table} is not a table"))?;
+    target.remove(key);
+    for alias in aliases {
+        target.remove(alias);
+    }
+    Ok(doc.to_string())
+}
+
 pub fn persist(file: &Path, table: &str, key: &str, lit: &str) -> Result<(), String> {
     persist_with_aliases(file, table, key, lit, &[])
 }

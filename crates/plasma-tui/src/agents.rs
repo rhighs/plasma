@@ -1,4 +1,4 @@
-use crate::layout::{AGENT_ROWS, clip_line, compact, duration, grapheme_width, measure};
+use crate::layout::{clip_line, compact, duration, grapheme_width, measure};
 use crate::sanitise::{one_line, sanitise};
 use crate::theme::{TextRole, Theme};
 use crate::transcript::{elapsed_between, finished, pending_tool_label};
@@ -55,6 +55,20 @@ pub struct AgentPanel {
 }
 
 impl AgentPanel {
+    pub fn preferred_rows(&self, limit: Option<usize>, width: u16) -> u16 {
+        if self.agents.is_empty() || width < 2 * MARGIN {
+            return 0;
+        }
+        let count = self.agents.len();
+        u16::try_from(count.saturating_add(1).min(limit.unwrap_or(usize::MAX))).unwrap_or(u16::MAX)
+    }
+
+    fn visible_rows(&self, budget: u16, width: u16) -> usize {
+        let budget = usize::from(budget);
+        let overflow_hint = budget > 1 && self.agents.len() > budget && width >= 2 * MARGIN;
+        budget - usize::from(overflow_hint)
+    }
+
     pub fn running_subs(&self) -> usize {
         self.agents
             .iter()
@@ -448,9 +462,18 @@ fn transcript_step_usage<'a>(state: &'a AppState, session_id: &str) -> Option<&'
         .and_then(Option::as_ref)
 }
 
-pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -> Range<usize> {
+pub fn window(
+    panel: &AgentPanel,
+    focus: Option<usize>,
+    scroll: Option<usize>,
+    budget: u16,
+    width: u16,
+) -> Range<usize> {
     let count = panel.agents.len();
-    let room = usize::from(AGENT_ROWS) - 2;
+    let room = panel.visible_rows(budget, width);
+    if room == 0 {
+        return 0..0;
+    }
     let max_start = count.saturating_sub(room);
     if let Some(scroll) = scroll {
         let mut start = scroll.min(max_start);
@@ -481,15 +504,28 @@ pub fn panel_lines(
     panel: &AgentPanel,
     focus: Option<usize>,
     scroll: Option<usize>,
+    budget: u16,
     now: f64,
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
-    let focus = focus.filter(|focus| *focus < panel.agents.len());
-    if panel.agents.is_empty() {
+    let shown = window(panel, focus, scroll, budget, width);
+    panel_lines_in(panel, focus, shown, budget, now, width, theme)
+}
+
+pub fn panel_lines_in(
+    panel: &AgentPanel,
+    focus: Option<usize>,
+    shown: Range<usize>,
+    budget: u16,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    if shown.is_empty() {
         return Vec::new();
     }
-    let shown = window(panel, focus, scroll);
+    let focus = focus.filter(|focus| shown.contains(focus));
     let hidden = panel.agents.len() - shown.len();
     let panel_focused = focus.is_some();
     let mut lines: Vec<_> = panel.agents[shown.clone()]
@@ -506,6 +542,9 @@ pub fn panel_lines(
             )
         })
         .collect();
+    if lines.len() == usize::from(budget) || width < 2 * MARGIN {
+        return lines;
+    }
     let mut summary = Vec::new();
     if hidden > 0 {
         summary.push(format!("+{hidden} more"));
@@ -551,17 +590,14 @@ pub fn panel_lines(
             summary.remove(0);
         }
     }
-    if width >= 2 * MARGIN {
-        lines.push(clip_line(
-            Line::from(Span::styled(
-                format!("  {}", summary.join(separator)),
-                theme.style(TextRole::Faint),
-            )),
-            width - MARGIN,
-            theme,
-        ));
-    }
-    lines.push(Line::default());
+    lines.push(clip_line(
+        Line::from(Span::styled(
+            format!("  {}", summary.join(separator)),
+            theme.style(TextRole::Faint),
+        )),
+        width - MARGIN,
+        theme,
+    ));
     lines
 }
 

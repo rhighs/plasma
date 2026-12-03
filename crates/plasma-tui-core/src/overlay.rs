@@ -1137,7 +1137,15 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
     let mut rows: Vec<Row> = Setting::ALL
         .into_iter()
         .map(|setting| {
+            let row = Row::new(setting.id(), setting.label()).state(RowState::Ready);
             let value = match setting {
+                Setting::SubagentRows => {
+                    return row.detail(
+                        state
+                            .subagent_rows()
+                            .map_or_else(|| "fit".to_owned(), |n| n.to_string()),
+                    );
+                }
                 Setting::Screen => screen_label(state.screen),
                 Setting::Thinking if state.settings.thinking.unwrap_or(true) => "shown",
                 Setting::Thinking => "hidden",
@@ -1145,9 +1153,7 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 Setting::Tools if state.settings.compact_tools() => "compact",
                 Setting::Tools => "full",
             };
-            Row::new(setting.id(), setting.label())
-                .detail(value)
-                .state(RowState::Ready)
+            row.detail(value)
         })
         .collect();
     rows.extend(skill_rows_for_settings(state));

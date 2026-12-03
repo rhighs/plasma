@@ -1042,6 +1042,7 @@ pub struct AppState {
     pub scroll: TranscriptScroll,
     pub scroll_hold: Option<String>,
     pub settings: crate::settings::Settings,
+    pub configured_subagent_rows: Option<crate::settings::SubagentRows>,
     pub screen: crate::config::ScreenMode,
     pub keybinds: BTreeMap<String, String>,
     pub model_selection: Option<plasma_protocol::ModelSelection>,
@@ -1125,6 +1126,19 @@ pub struct QueuedItem {
 }
 
 impl AppState {
+    pub fn subagent_rows(&self) -> Option<usize> {
+        use crate::settings::SubagentRows;
+        match self
+            .settings
+            .subagent_rows
+            .or(self.configured_subagent_rows)
+        {
+            Some(SubagentRows::Fit) => None,
+            Some(SubagentRows::Limit(rows)) => Some(rows.get() as usize),
+            None => Some(10),
+        }
+    }
+
     pub fn displayed_notice(&self) -> Option<&Notice> {
         self.notice.as_ref()
     }

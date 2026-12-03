@@ -420,6 +420,7 @@ fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {
 
 fn change_setting(state: &mut AppState, setting: Setting, delta: isize) -> Vec<Effect> {
     match setting {
+        Setting::SubagentRows => crate::manage::open_subagent_rows(state),
         Setting::Screen => {
             let next = match state.screen {
                 ScreenMode::Fullscreen => ScreenMode::Inline,

@@ -59,11 +59,16 @@ impl Local {
 
     pub fn with_anthropic_oauth(
         kernel: Kernel,
-        opts: Opts,
+        mut opts: Opts,
         anthropic_oauth: plasma_provider::OAuth,
     ) -> Self {
-        let (k, dir) = (kernel.clone(), opts.dir.clone());
-        tokio::task::spawn_blocking(move || k.skills(Path::new(&dir)));
+        if let Some(stage) = kernel.sandbox_directory() {
+            opts.dir = stage.to_string_lossy().into_owned();
+            opts.config = None;
+        } else {
+            let (k, dir) = (kernel.clone(), opts.dir.clone());
+            tokio::task::spawn_blocking(move || k.skills(Path::new(&dir)));
+        }
         Self(Arc::new(App {
             k: kernel,
             opts,
@@ -143,6 +148,9 @@ fn not_found(msg: &str) -> ProtocolError {
 }
 
 fn dir_of(app: &App, location: Option<&LocationQuery>) -> String {
+    if app.k.sandbox_directory().is_some() {
+        return app.opts.dir.clone();
+    }
     location
         .and_then(LocationQuery::get)
         .unwrap_or(&app.opts.dir)
@@ -235,6 +243,7 @@ impl Backend for Local {
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<VcsInfo>> {
         Box::pin(async move {
+            self.0.k.require_host("host Git").map_err(kernel_err)?;
             let d = dir_of(&self.0, location);
             let current = git(&d, &["rev-parse", "--abbrev-ref", "HEAD"])
                 .await
@@ -329,6 +338,13 @@ impl Backend for Local {
                 .as_ref()
                 .map(|l| l.directory.clone())
                 .unwrap_or_else(|| self.0.opts.dir.clone());
+            if let Some(staging) = self.0.k.sandbox_directory()
+                && Path::new(&directory) != staging
+            {
+                return Err(bad_request(
+                    "sandbox session requires its private staging directory",
+                ));
+            }
             if !Path::new(&directory).is_absolute() || !Path::new(&directory).is_dir() {
                 return Err(bad_request(&format!(
                     "{directory} is not an absolute directory"
@@ -446,6 +462,11 @@ impl Backend for Local {
                 }
             }
             let steer = !matches!(request.delivery, Some(plasma_protocol::InputIntent::Queue));
+            if self.0.k.sandbox_directory().is_some() && !request.files.is_empty() {
+                return Err(bad_request(
+                    "host file attachments disabled in Docker sandbox",
+                ));
+            }
             let files = attachments(&request.files).await?;
             let adm = self
                 .0
@@ -675,7 +696,10 @@ impl Backend for Local {
         name: &'a str,
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<McpConfig>> {
-        Box::pin(async move { mcp::get(name, &dir_of(&self.0, location)) })
+        Box::pin(async move {
+            self.0.k.require_host("MCP").map_err(kernel_err)?;
+            mcp::get(name, &dir_of(&self.0, location))
+        })
     }
 
     fn mcp_set<'a>(
@@ -684,7 +708,10 @@ impl Backend for Local {
         draft: &'a McpDraft,
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<McpSaved>> {
-        Box::pin(async move { mcp::set(&self.0, name, draft, &dir_of(&self.0, location)).await })
+        Box::pin(async move {
+            self.0.k.require_host("MCP").map_err(kernel_err)?;
+            mcp::set(&self.0, name, draft, &dir_of(&self.0, location)).await
+        })
     }
 
     fn mcp_remove<'a>(
@@ -692,7 +719,10 @@ impl Backend for Local {
         name: &'a str,
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move { mcp::remove(&self.0, name, &dir_of(&self.0, location)).await })
+        Box::pin(async move {
+            self.0.k.require_host("MCP").map_err(kernel_err)?;
+            mcp::remove(&self.0, name, &dir_of(&self.0, location)).await
+        })
     }
 
     fn mcp_login<'a>(
@@ -700,7 +730,10 @@ impl Backend for Local {
         name: &'a str,
         _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<McpLogin>> {
-        Box::pin(async move { mcp::login(&self.0, name).await })
+        Box::pin(async move {
+            self.0.k.require_host("MCP").map_err(kernel_err)?;
+            mcp::login(&self.0, name).await
+        })
     }
 
     fn mcp_logout<'a>(
@@ -708,14 +741,20 @@ impl Backend for Local {
         name: &'a str,
         _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move { mcp::logout(&self.0, name).await })
+        Box::pin(async move {
+            self.0.k.require_host("MCP").map_err(kernel_err)?;
+            mcp::logout(&self.0, name).await
+        })
     }
 
     fn mcp_candidates<'a>(
         &'a self,
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpCandidate>>> {
-        Box::pin(async move { mcp::candidates(&dir_of(&self.0, location)) })
+        Box::pin(async move {
+            self.0.k.require_host("MCP").map_err(kernel_err)?;
+            mcp::candidates(&dir_of(&self.0, location))
+        })
     }
 
     fn mcp_import<'a>(
@@ -723,7 +762,10 @@ impl Backend for Local {
         ids: &'a [String],
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<McpImported>>> {
-        Box::pin(async move { mcp::import(&self.0, ids, &dir_of(&self.0, location)).await })
+        Box::pin(async move {
+            self.0.k.require_host("MCP").map_err(kernel_err)?;
+            mcp::import(&self.0, ids, &dir_of(&self.0, location)).await
+        })
     }
 
     fn agents<'a>(
@@ -805,6 +847,10 @@ impl Backend for Local {
         location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<LocationList<FileEntry>>> {
         Box::pin(async move {
+            self.0
+                .k
+                .require_host("host file search")
+                .map_err(kernel_err)?;
             let d = dir_of(&self.0, location);
             let data = find(
                 d.clone().into(),
@@ -919,7 +965,13 @@ impl Backend for Local {
         &'a self,
         patch: &'a SkillSettingsPatch,
     ) -> BoxFuture<'a, plasma_protocol::Result<SkillSettings>> {
-        Box::pin(async move { skills::set_settings(&self.0, patch) })
+        Box::pin(async move {
+            self.0
+                .k
+                .require_host("skill settings")
+                .map_err(kernel_err)?;
+            skills::set_settings(&self.0, patch)
+        })
     }
 
     fn set_compaction_at(
@@ -927,6 +979,10 @@ impl Backend for Local {
         at: u8,
     ) -> BoxFuture<'_, plasma_protocol::Result<CompactionSettings>> {
         Box::pin(async move {
+            self.0
+                .k
+                .require_host("settings changes")
+                .map_err(kernel_err)?;
             let b =
                 crate::Buffer::at(&format!("{at}%")).map_err(|e| bad_request(&e.to_string()))?;
             if let Some(file) = &self.0.opts.config {
@@ -951,14 +1007,23 @@ impl Backend for Local {
         server: &'a str,
         connect: bool,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move { mcp::set_connected(&self.0, server, connect).await })
+        Box::pin(async move {
+            self.0.k.require_host("MCP").map_err(kernel_err)?;
+            mcp::set_connected(&self.0, server, connect).await
+        })
     }
 
     fn integrations<'a>(
         &'a self,
         _location: Option<&'a LocationQuery>,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<IntegrationInfo>>> {
-        Box::pin(async move { Ok(login::list(&self.0)) })
+        Box::pin(async move {
+            self.0
+                .k
+                .require_host("provider setup")
+                .map_err(kernel_err)?;
+            Ok(login::list(&self.0))
+        })
     }
 
     fn connect_key<'a>(
@@ -967,7 +1032,13 @@ impl Backend for Local {
         integration: &'a str,
         key: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move { login::connect_key(&self.0, integration, key) })
+        Box::pin(async move {
+            self.0
+                .k
+                .require_host("provider setup")
+                .map_err(kernel_err)?;
+            login::connect_key(&self.0, integration, key)
+        })
     }
 
     fn connect_custom<'a>(
@@ -978,7 +1049,13 @@ impl Backend for Local {
         key: Option<&'a str>,
         wire: Option<&'a str>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move { login::connect_custom(&self.0, integration, base_url, key, wire) })
+        Box::pin(async move {
+            self.0
+                .k
+                .require_host("provider setup")
+                .map_err(kernel_err)?;
+            login::connect_custom(&self.0, integration, base_url, key, wire)
+        })
     }
 
     fn connect_oauth<'a>(
@@ -987,7 +1064,13 @@ impl Backend for Local {
         integration: &'a str,
         method: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<OAuthAttempt>> {
-        Box::pin(async move { login::connect_oauth(&self.0, integration, method) })
+        Box::pin(async move {
+            self.0
+                .k
+                .require_host("provider setup")
+                .map_err(kernel_err)?;
+            login::connect_oauth(&self.0, integration, method)
+        })
     }
 
     fn oauth_status<'a>(
@@ -996,7 +1079,13 @@ impl Backend for Local {
         integration: &'a str,
         attempt: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<AttemptStatus>> {
-        Box::pin(async move { login::oauth_status(&self.0, integration, attempt) })
+        Box::pin(async move {
+            self.0
+                .k
+                .require_host("provider setup")
+                .map_err(kernel_err)?;
+            login::oauth_status(&self.0, integration, attempt)
+        })
     }
 
     fn complete_oauth<'a>(
@@ -1006,7 +1095,13 @@ impl Backend for Local {
         attempt: &'a str,
         code: Option<&'a str>,
     ) -> BoxFuture<'a, plasma_protocol::Result<()>> {
-        Box::pin(async move { login::complete_oauth(&self.0, integration, attempt, code).await })
+        Box::pin(async move {
+            self.0
+                .k
+                .require_host("provider setup")
+                .map_err(kernel_err)?;
+            login::complete_oauth(&self.0, integration, attempt, code).await
+        })
     }
 
     fn session_diff<'a>(
@@ -1014,6 +1109,7 @@ impl Backend for Local {
         session_id: &'a str,
     ) -> BoxFuture<'a, plasma_protocol::Result<Vec<FileDiff>>> {
         Box::pin(async move {
+            self.0.k.require_host("host Git").map_err(kernel_err)?;
             let d = self.0.session(session_id).await?.directory;
             decode(Value::Array(vcs_status(&d).await))
         })
@@ -1145,7 +1241,10 @@ async fn attachments(files: &[PromptFile]) -> plasma_protocol::Result<Vec<Attach
 
 async fn models(app: &App) -> Vec<Value> {
     let providers = app.k.providers();
-    let want: Vec<&Provider> = providers.iter().filter(|c| c.models.is_empty()).collect();
+    let want: Vec<&Provider> = providers
+        .iter()
+        .filter(|c| app.k.sandbox_directory().is_none() && c.models.is_empty())
+        .collect();
     let http = app.k.http();
     let dir = app.k.discovery_dir();
     let found = futures_util::future::join_all(want.into_iter().map(|c| async {

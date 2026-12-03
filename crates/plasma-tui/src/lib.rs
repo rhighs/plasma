@@ -15,6 +15,7 @@ mod monitors;
 pub mod orb;
 pub mod overlays;
 pub mod runtime;
+mod sandbox;
 pub mod sanitise;
 pub mod screen;
 pub mod shell_view;
@@ -31,8 +32,14 @@ pub async fn run(
     mut events: plasma_protocol::EventClient,
     args: wiring::LaunchArgs,
 ) -> Result<(), String> {
-    runtime::Runtime::start(client, &mut events, args)
-        .await?
-        .run(events)
-        .await
+    let sandbox = args.sandbox.is_some();
+    terminal::set_force_exit(true);
+    let result = match runtime::Runtime::start(client, &mut events, args).await {
+        Ok(runtime) => runtime.run(events).await,
+        Err(error) => Err(error),
+    };
+    if sandbox {
+        terminal::set_force_exit(false);
+    }
+    result
 }

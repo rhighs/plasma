@@ -61,6 +61,39 @@ fn a_config_with_unknown_and_retired_keys_loads() -> R {
 }
 
 #[test]
+fn subagent_rows_uses_saved_preference_then_config_then_ten() -> R {
+    let mut app = plasma_tui_core::AppState::default();
+    for (value, limit) in [
+        ("0", Some(10)),
+        ("-1", Some(10)),
+        ("3.5", Some(10)),
+        (r#""invalid""#, Some(10)),
+        ("16", Some(16)),
+        (r#""fit""#, None),
+    ] {
+        app.configured_subagent_rows =
+            CliConfig::parse(&format!("[tui]\nsubagent_rows = {value}\n"))?.subagent_rows;
+        assert_eq!(app.subagent_rows(), limit, "{value}");
+    }
+
+    let dir = dir("subagent-rows")?;
+    let file = dir.join("state.toml");
+    for (input, expected, limit) in [("1", "1", Some(1)), ("fit", r#""fit""#, None)] {
+        app.settings.subagent_rows = Some(input.parse()?);
+        state::save_settings_to(&file, &app.settings)?;
+        let saved: toml::Value = toml::from_str(&std::fs::read_to_string(&file)?)?;
+        assert_eq!(
+            saved["preferences"]["settings"]["subagent_rows"].to_string(),
+            expected
+        );
+        app.settings = state::load_preferences_from(&file)?.settings;
+        assert_eq!(app.subagent_rows(), limit);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+#[test]
 fn a_missing_or_unreadable_config_yields_defaults() -> R {
     let dir = dir("missing")?;
     let loaded = config::load_from(&dir.join("config.toml"));

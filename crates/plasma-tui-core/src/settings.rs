@@ -12,6 +12,28 @@ pub const THEMES: &[(&str, &str)] = &[
     ("mono", "no colour; bold and italic stay"),
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubagentRows {
+    Fit,
+    #[serde(untagged)]
+    Limit(std::num::NonZeroU32),
+}
+
+impl std::str::FromStr for SubagentRows {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "fit" => Ok(Self::Fit),
+            value => value
+                .parse()
+                .map(Self::Limit)
+                .map_err(|_| "enter fit or a positive row limit"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -22,6 +44,8 @@ pub struct Settings {
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_rows: Option<SubagentRows>,
 }
 
 impl Settings {
@@ -47,14 +71,16 @@ pub enum Setting {
     Thinking,
     Theme,
     Tools,
+    SubagentRows,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 4] = [
+    pub const ALL: [Setting; 5] = [
         Setting::Screen,
         Setting::Thinking,
         Setting::Theme,
         Setting::Tools,
+        Setting::SubagentRows,
     ];
 
     pub fn id(self) -> &'static str {
@@ -63,6 +89,7 @@ impl Setting {
             Self::Thinking => "setting.thinking",
             Self::Theme => "setting.theme",
             Self::Tools => "setting.tools",
+            Self::SubagentRows => "setting.subagent_rows",
         }
     }
 
@@ -76,6 +103,7 @@ impl Setting {
             Self::Thinking => "reasoning",
             Self::Theme => "theme",
             Self::Tools => "tool calls",
+            Self::SubagentRows => "subagent rows",
         }
     }
 
@@ -85,6 +113,7 @@ impl Setting {
             Self::Thinking => vec!["shown", "hidden"],
             Self::Theme => THEMES.iter().map(|(name, _)| *name).collect(),
             Self::Tools => vec!["compact", "full"],
+            Self::SubagentRows => vec![],
         }
     }
 }

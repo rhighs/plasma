@@ -17,6 +17,7 @@ mod notify;
 pub mod prompt;
 mod questions;
 mod runtime_stats;
+mod sandbox;
 pub mod skill;
 pub mod skills;
 mod step;
@@ -304,6 +305,7 @@ impl fmt::Debug for Kernel {
 const DISCOVERY: &str = "discovery";
 
 struct Inner {
+    sandbox: Option<sandbox::Sandbox>,
     cfg: Config,
     providers: std::sync::RwLock<Vec<plasma_provider::Provider>>,
     dir: PathBuf,
@@ -516,13 +518,31 @@ impl Kernel {
     }
 
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
+        sandbox::require_host_store(dir).map_err(|e| Error::Invalid(e.to_string()))?;
+        Self::open_inner(dir, cfg, None)
+    }
+
+    fn open_inner(dir: &Path, cfg: Config, sandbox: Option<sandbox::Sandbox>) -> Result<Self> {
         raise_file_limit();
         let mut store = Store::open(dir)?;
-        pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
-        let (resume, queued) = if cfg.recover {
+        if let Some(sb) = &sandbox {
+            for session in store.reader()?.sessions()?.val {
+                if Path::new(&session.directory) != sb.staging
+                    || session.parent_id.is_some()
+                    || session.agent.is_some()
+                {
+                    return Err(Error::Invalid("foreign session in sandbox store".into()));
+                }
+            }
+        } else {
+            pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
+        }
+        let (resume, queued) = if sandbox.is_some() {
+            (Vec::new(), recover(&mut store, &HashSet::new(), false)?)
+        } else if cfg.recover {
             let resume = task::recover(&mut store)?;
             let resumed: HashSet<String> = resume.iter().map(|t| t.session_id.clone()).collect();
-            let mut queued = recover(&mut store, &resumed)?;
+            let mut queued = recover(&mut store, &resumed, true)?;
             queued.extend(notify::recover(&mut store)?);
             (resume, queued)
         } else {
@@ -549,7 +569,10 @@ impl Kernel {
             .filter(|c| !plasma_provider::saved(&dir.join(DISCOVERY), c))
             .cloned()
             .collect();
-        let cwd = std::env::current_dir().unwrap_or_else(|_| dir.to_owned());
+        let cwd = sandbox.as_ref().map_or_else(
+            || std::env::current_dir().unwrap_or_else(|_| dir.to_owned()),
+            |sb| sb.staging.clone(),
+        );
         let creds = Some(cfg.cred_dir.clone());
         let mcp = if cfg.mcp_lazy {
             plasma_mcp::Servers::start_lazy(cfg.mcp.clone(), &http, cwd, creds)
@@ -558,6 +581,7 @@ impl Kernel {
         };
         let k = Self {
             inner: Arc::new(Inner {
+                sandbox,
                 http,
                 mcp,
                 mcp_off: std::sync::RwLock::new(cfg.mcp_off.clone()),
@@ -614,6 +638,9 @@ impl Kernel {
     }
 
     pub fn mcp_ensure_started(&self) {
+        if self.inner.sandbox.is_some() {
+            return;
+        }
         self.inner.mcp.ensure_started();
     }
 
@@ -637,6 +664,7 @@ impl Kernel {
     }
 
     pub fn mcp_connect(&self, name: &str) -> Result<()> {
+        self.require_host("MCP")?;
         if self.inner.mcp.connect(name) {
             return Ok(());
         }
@@ -644,6 +672,7 @@ impl Kernel {
     }
 
     pub async fn mcp_disconnect(&self, name: &str) -> Result<()> {
+        self.require_host("MCP")?;
         if self.inner.mcp.disconnect(name).await {
             return Ok(());
         }
@@ -651,6 +680,7 @@ impl Kernel {
     }
 
     pub async fn mcp_login(&self, name: &str) -> Result<String> {
+        self.require_host("MCP")?;
         if !self.inner.mcp.status().iter().any(|s| s.name == name) {
             return Err(self.mcp_unavailable(name));
         }
@@ -662,6 +692,7 @@ impl Kernel {
     }
 
     pub async fn mcp_logout(&self, name: &str) -> Result<()> {
+        self.require_host("MCP")?;
         if self.inner.mcp.logout(name).await {
             return Ok(());
         }
@@ -677,6 +708,9 @@ impl Kernel {
     }
 
     pub async fn mcp_apply(&self, r: mcpcfg::Resolved) {
+        if self.inner.sandbox.is_some() {
+            return;
+        }
         *self
             .inner
             .mcp_off
@@ -711,6 +745,18 @@ impl Kernel {
     }
 
     pub async fn create(&self, s: NewSession) -> Result<String> {
+        if let Some(staging) = self.sandbox_directory() {
+            if s.parent_id.is_some() || s.agent.is_some() {
+                return Err(Error::Unavailable(
+                    "subagents disabled in Docker sandbox".into(),
+                ));
+            }
+            if Path::new(&s.directory) != staging {
+                return Err(Error::Invalid(
+                    "sandbox session requires its private staging directory".into(),
+                ));
+            }
+        }
         let model = match &s.model {
             Some(m) => {
                 self.resolve(m).await?;
@@ -736,6 +782,9 @@ impl Kernel {
     }
 
     pub async fn delete(&self, sid: &str) -> Result<()> {
+        if self.inner.sandbox.is_some() {
+            return self.delete_with(sid, |_, _| Ok(())).await;
+        }
         self.delete_with(sid, monitor::jobs_api::remove_session)
             .await
     }
@@ -880,6 +929,7 @@ impl Kernel {
         acp_prompt: Option<Value>,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
+        self.require_host("workspace commands")?;
         self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
         let Some(skill) = idx.find(name).filter(|k| k.user) else {
@@ -911,6 +961,9 @@ impl Kernel {
     }
 
     pub fn set_skill_settings(&self, s: skills::Settings) {
+        if self.inner.sandbox.is_some() {
+            return;
+        }
         *self
             .inner
             .skill_cfg
@@ -937,6 +990,9 @@ impl Kernel {
     }
 
     pub(crate) async fn warm_index(&self, dir: &Path) {
+        if self.inner.sandbox.is_some() {
+            return;
+        }
         if self.fresh_index(dir).is_some() {
             return;
         }
@@ -965,6 +1021,9 @@ impl Kernel {
     }
 
     pub fn agent_defs(&self, dir: &Path) -> Vec<agent::Def> {
+        if self.inner.sandbox.is_some() {
+            return Vec::new();
+        }
         let mut defs = agent::defs(dir);
         for d in &self.index(dir).agents {
             defs.retain(|x| x.name != d.name);
@@ -1020,6 +1079,12 @@ impl Kernel {
         bounded: bool,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
+        if job.is_monitor() {
+            self.require_host("monitors")?;
+        }
+        if !job.files.is_empty() || job.acp_prompt.is_some() {
+            self.require_host("file attachments and ACP blocks")?;
+        }
         let event_id = format!("prompt:{sid}:{request_id}");
         if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
             return Ok(Admission::Duplicate);
@@ -1043,7 +1108,11 @@ impl Kernel {
             return Err(Error::QueueFull(sid.to_owned()));
         }
         let intent = if job.steer { "steer" } else { "queue" };
-        if job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none() {
+        if self.inner.sandbox.is_none()
+            && job.synthetic.is_none()
+            && job.command.is_none()
+            && s.parent_id.is_none()
+        {
             self.warm_index(Path::new(&s.directory)).await;
             job.agent = agent::mentioned(&self.agent_defs(Path::new(&s.directory)), text)
                 .map(|d| d.name.clone());
@@ -1161,6 +1230,9 @@ impl Kernel {
     }
 
     pub async fn user_shell(&self, sid: &str, command: &str, background: bool) -> Result<()> {
+        if background {
+            self.require_host("background shell")?;
+        }
         self.session(sid)?;
         if self
             .runs()
@@ -1289,6 +1361,7 @@ impl Kernel {
     }
 
     pub async fn move_to(&self, sid: &str, directory: &str) -> Result<String> {
+        self.require_host("moving sessions")?;
         let s = self.session(sid)?;
         if self.running(sid) {
             return Err(Error::Busy(sid.to_owned()));
@@ -1820,17 +1893,27 @@ fn write_loop(
     }
 }
 
-fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, Job)>> {
+fn recover(
+    store: &mut Store,
+    resumed: &HashSet<String>,
+    replay: bool,
+) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let recovery = read.recovery()?;
     let mut queued = Vec::new();
     for s in read.sessions()?.val {
         if store.is_session_active(&s.id) {
+            if !replay {
+                return Err(Error::Unavailable(
+                    "sandbox session is already active".into(),
+                ));
+            }
             continue;
         }
         let rec = recovery.get(&s.id).copied().unwrap_or_default();
         if s.status != "running"
             && !rec.last_turn_restarted
+            && (replay || !rec.has_pending_inputs)
             && !(s.parent_id.is_none() && rec.has_pending_queue)
         {
             continue;
@@ -1931,14 +2014,14 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                         "error": "Step interrupted",
                         "aborted": true,
                         "by": "restart",
-                        "retryable": true,
+                        "retryable": replay,
                     }),
                 ));
             }
             out.push(ev(
             &s.id,
             kind::TURN_FINISHED,
-            json!({ "turn_id": turn_id, "reason": "interrupted", "by": "restart", "retryable": true }),
+            json!({ "turn_id": turn_id, "reason": "interrupted", "by": "restart", "retryable": replay }),
         ));
             out.push(ev(
                 &s.id,
@@ -1973,6 +2056,27 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                     .iter()
                     .any(|e| e.kind == "skill.failed" && e.data["turn_id"] == end.data["turn_id"]);
             }
+        }
+        if !replay {
+            if rec.has_pending_queue || rec.has_pending_inputs {
+                let mut out = Vec::new();
+                for e in read.aggregate_of(&s.id, &[kind::PROMPT_QUEUED])? {
+                    if let Some(rid) = e.data["request_id"].as_str()
+                        && read.input(&s.id, rid)?.val.is_some_and(|r| {
+                            matches!(r["state"].as_str(), Some("admitted" | "delivered"))
+                        })
+                    {
+                        out.push(input::restarted(&s.id, rid));
+                    }
+                }
+                if rec.has_pending_queue {
+                    out.push(ev(&s.id, kind::QUEUE_CLEARED, json!({"by": "restart"})));
+                }
+                if !out.is_empty() {
+                    store.append(out)?;
+                }
+            }
+            continue;
         }
         if s.parent_id.is_none()
             && !resumed.contains(&s.id)

@@ -34,6 +34,7 @@ pub struct McpSave {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
+    SubagentRows,
     McpAdd,
     McpEdit,
     ConnectKey {
@@ -314,6 +315,7 @@ impl Form {
 
     pub fn summary(&self) -> String {
         match &self.kind {
+            Kind::SubagentRows => "save subagent rows".to_string(),
             Kind::McpAdd | Kind::McpEdit => {
                 let name = self.val("name");
                 let name = if name.is_empty() { "NAME" } else { name };
@@ -457,6 +459,16 @@ impl Form {
             },
         })
     }
+}
+
+pub(crate) fn open_subagent_rows(state: &mut AppState) -> Vec<Effect> {
+    state.manage.form = Some(Form {
+        kind: Kind::SubagentRows,
+        fields: vec![field("rows", "rows", "fit or a positive number")],
+        error: None,
+        busy: false,
+    });
+    push_overlay(state, Overlay::Form)
 }
 
 pub(crate) fn open_mcp(state: &mut AppState, edit: Option<&McpConfig>) -> Vec<Effect> {
@@ -621,7 +633,7 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
     let rows = form.visible().len();
     let single_submit = matches!(
         form.kind,
-        Kind::ConnectKey { .. } | Kind::ConnectOAuthCode { .. }
+        Kind::ConnectKey { .. } | Kind::ConnectOAuthCode { .. } | Kind::SubagentRows
     );
     if row < rows && !single_submit {
         if let Some(s) = state.overlays.top_surface_mut() {
@@ -630,6 +642,15 @@ pub(crate) fn accept_form(state: &mut AppState, row: usize) -> Vec<Effect> {
         return Vec::new();
     }
     let effect = match &form.kind {
+        Kind::SubagentRows => match form.val("rows").parse() {
+            Ok(rows) => {
+                state.settings.subagent_rows = Some(rows);
+                state.manage.form = None;
+                state.overlays.pop();
+                return vec![Effect::PersistSettings(state.settings.clone())];
+            }
+            Err(message) => Err(String::from(message)),
+        },
         Kind::McpAdd | Kind::McpEdit => form.save_mcp().map(|s| Effect::SaveMcp { save: s }),
         Kind::ConnectKey { integration } => {
             let key = form.val("key").to_owned();

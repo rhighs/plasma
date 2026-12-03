@@ -1,0 +1,28 @@
+
+
+def plan(req):
+    prompt = req.last_user.split("<plasma-state", 1)[0].strip()
+    if prompt == "change my sandbox" and req.k == 0:
+        return [ops.tool("shell", {"command": r'''set -eu
+[ "$PWD" = /workspace ]
+[ "$(cat note)" = unstaged ]
+[ ! -e host-deleted ] && [ ! -e private ] || exit 1
+[ -x program ]
+[ "$(cat selected)" = included ]
+python3 -c 'assert open("binary", "rb").read() == bytes([0,255,1]); open("binary", "wb").write(bytes([0,128,2]))'
+printf 'sandbox\n' > note
+rm remove-me
+chmod -x program
+printf 'after resume\n' > new-file
+printf 'changed in container\n' '''})]
+    if prompt == "read my sandbox" and req.k == 0:
+        return [ops.tool("read", {"path": "new-file"})]
+    if prompt in ("change my sandbox", "read my sandbox"):
+        marker, reply = (("changed in container", "Shell check passed.") if prompt == "change my sandbox"
+                         else ("after resume", "Resume check passed."))
+        if set(req.tools) != {"shell", "read", "edit", "write"}:
+            return [ops.text(f"Unexpected tools: {sorted(req.tools)}")]
+        if not req.tool_results or marker not in req.tool_results[-1]:
+            return [ops.text(f"Tool result did not match: {req.tool_results}")]
+        return [ops.text(reply)]
+    return None

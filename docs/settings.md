@@ -82,6 +82,10 @@ Set `[web] allow_private = true` to let `web_fetch` reach localhost and private 
 - `[compaction] buffer`: context headroom kept free before triggering compaction, specified as a token count (`30000`) or window percentage (`"20%"`, 1% to 90%). Default is `33000` (20,000 output reserve + 13,000 margin).
 - `[compaction] at`: trigger threshold as a percentage of total context window (`"50%"` to `"95%"`). Overrides `buffer` when both are present. Adjusting `compact at` inside `/settings` (60, 70, 80, 85, 90, 95) writes to `config.toml` and takes effect on the next step with no restart.
 
+### Default Docker image
+
+`plasma config set sandbox.image myorg/dev:1.4` sets the image for new sandboxes. Check it with `plasma config get sandbox.image` or return to Plasma's maintained image with `plasma config unset sandbox.image`. This setting belongs to your global config, not the project. `plasma sandbox --image <ref>` overrides it once. Existing sandboxes resume their recorded container and image. Setting a default does not pull the image; it must be available locally on the selected Docker machine or pullable there.
+
 ### Persistent monitors (macOS)
 
 The agent's `monitor` tool runs a program periodically in the session directory. Its arguments are literal, not shell syntax. Checks run with your account's permissions. Nothing is scheduled by default.
@@ -287,6 +291,7 @@ Missing files or tables fall back silently to defaults; unreadable or malformed 
 
 | Key under `[tui]` | Behavior |
 | --- | --- |
+| `subagent_rows` | Maximum height of the subagent list below the prompt, in rows. Defaults to `10`. Use `"fit"` to show the whole list when the terminal has room, or set a positive integer. Also editable in `/settings`. |
 | `keybinds.<id>` | Rebinds any ID in the [cheatsheet](cheatsheet.md#rebindable-keys); `"none"` or `false` unbinds. |
 | `keybinds.leader` | Prefix for `<leader>` sequences. Must be a `ctrl+` chord; defaults to `ctrl+x`. |
 | `theme.name` | Accepted for compatibility and mapped to the single Console palette (see [themes](themes.md)). |
@@ -306,6 +311,7 @@ Its versioned envelope (`version = 1`) stores `preferences.settings`, updated by
 - `screen`: `fullscreen` or `inline` (overrides `[tui.terminal] screen`; CLI flags still win).
 - `thinking`: default reasoning visibility for new sessions (overrides `[tui.session] thinking`).
 - `theme`: color tier (`auto`, `truecolor`, `256`, `16`, or `mono`; `auto` uses [color-tier detection](themes.md#color-tier)).
+- `subagent_rows`: `"fit"` or a positive integer. An edit in `/settings` takes effect immediately and overrides `[tui] subagent_rows` on later starts.
 - `tools`: `compact` (default) or `full`. See [terminal interface](tui-interfaces.md).
 
 `/settings` displays editable preferences first, followed by read-only active session metadata (model, effort, goal, agent, local reasoning toggle, directory, git branch, configured default model, and keybindings).

@@ -309,6 +309,10 @@ impl Kernel {
             let _ = write!(out, " cost=${cost:.4}");
         }
 
+        if self.inner.sandbox.is_some() {
+            out.push_str(" sandbox=\"/workspace\"/>");
+            return out;
+        }
         let host = sample_host(dir).await;
         let mut hparts = Vec::new();
         if let Some(load) = host.load_1m {

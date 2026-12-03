@@ -365,6 +365,11 @@ static WELCOME_ROWS: AtomicU32 = AtomicU32::new(0);
 static LIVE_TOP_END: AtomicU32 = AtomicU32::new(0);
 static ACTIVE: Mutex<Option<Setup>> = Mutex::new(None);
 static STOP: AtomicBool = AtomicBool::new(false);
+static FORCE_EXIT: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn set_force_exit(armed: bool) {
+    FORCE_EXIT.store(armed, Ordering::Release);
+}
 static HOOKS: Once = Once::new();
 #[cfg(unix)]
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -475,10 +480,12 @@ fn watch_signals() -> io::Result<()> {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        if let Some(setup) = active() {
-            restore_now(setup);
+        if FORCE_EXIT.load(Ordering::Acquire) {
+            if let Some(setup) = active() {
+                restore_now(setup);
+            }
+            std::process::exit(130);
         }
-        std::process::exit(130);
     });
     Ok(())
 }
@@ -833,7 +840,7 @@ impl TerminalSession {
         #[cfg(windows)]
         let _ = ratatui::crossterm::ansi_support::supports_ansi();
         enable_raw_mode()?;
-        let terminal = Self::screen(mode, size).inspect_err(|_| {
+        let terminal = Self::screen(mode, size, inline_height(size.height)).inspect_err(|_| {
             let _ = disable_raw_mode();
         })?;
         enter(setup).inspect_err(|_| restore_now(setup))?;
@@ -872,14 +879,13 @@ impl TerminalSession {
         self.mode
     }
 
-    fn screen(mode: ScreenMode, size: Size) -> io::Result<Screen> {
+    fn screen(mode: ScreenMode, size: Size, height: u16) -> io::Result<Screen> {
         let mut backend = FrameBackend::new(io::BufWriter::with_capacity(64 * 1024, io::stdout()))
             .with_sync_update(supports_sync_update(&environment));
         backend.frame_size = Some(size);
         let viewport = match mode {
             ScreenMode::Fullscreen => Viewport::Fullscreen,
             ScreenMode::Inline => {
-                let height = inline_height(size.height);
                 backend.inline_origin = Some(Position::new(0, size.height - height));
                 Viewport::Inline(height)
             }
@@ -898,8 +904,8 @@ impl TerminalSession {
         self.terminal.backend().frame_size != Some(size)
     }
 
-    fn rebuild_screen(&mut self, size: Size) -> io::Result<()> {
-        let mut next = Self::screen(self.mode, size)?;
+    fn rebuild_screen(&mut self, size: Size, height: u16) -> io::Result<()> {
+        let mut next = Self::screen(self.mode, size, height)?;
         let old = self.terminal.backend_mut();
         old.restoring = true;
         next.backend_mut().cursor_hidden = old.cursor_hidden;
@@ -907,15 +913,18 @@ impl TerminalSession {
         Ok(())
     }
 
-    pub(crate) fn begin_frame(&mut self, size: Size) -> io::Result<()> {
-        if !self.size_changed(size) {
+    pub(crate) fn begin_frame(&mut self, size: Size, height: u16) -> io::Result<()> {
+        let same_size = !self.size_changed(size);
+        if same_size && self.terminal.get_frame().area().height == height {
             self.terminal.backend_mut().begin_frame();
             return Ok(());
         }
         self.replayable_history &= self.inserted() == 0;
         self.welcome_buf = None;
         self.committed_banner = None;
-        let cursor = if self.mode == ScreenMode::Inline {
+        let cursor = if same_size {
+            Some(Position::new(0, self.top_filled))
+        } else if self.mode == ScreenMode::Inline {
             let _guard = lock_io();
             self.terminal.backend_mut().get_cursor_position().ok()
         } else {
@@ -925,7 +934,7 @@ impl TerminalSession {
         self.live_top_origin = 0;
         self.live_top_rows = 0;
         record_live_top_end(0);
-        self.rebuild_screen(size)?;
+        self.rebuild_screen(size, height)?;
         self.terminal.backend_mut().begin_frame();
         if self.mode == ScreenMode::Fullscreen {
             return self.terminal.backend_mut().clear();
@@ -1038,7 +1047,7 @@ impl TerminalSession {
     pub fn clear_scrollback(&mut self) -> io::Result<()> {
         let size = self.read_size()?;
         if self.mode == ScreenMode::Fullscreen {
-            self.rebuild_screen(size)?;
+            self.rebuild_screen(size, inline_height(size.height))?;
             return self.terminal.backend_mut().clear();
         }
         let origin = self.top_filled;
@@ -1053,7 +1062,7 @@ impl TerminalSession {
         from: u16,
         reset_history: bool,
     ) -> io::Result<()> {
-        self.rebuild_screen(size)?;
+        self.rebuild_screen(size, inline_height(size.height))?;
         self.welcome_buf = None;
         self.welcome_rows = 0;
         record_welcome_rows(0);

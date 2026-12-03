@@ -249,6 +249,7 @@ struct View {
     agent_focus: Option<AgentFocus>,
     agent_focus_rev: u64,
     agent_scroll: usize,
+    agent_space: Option<(u16, u16)>,
     last_interrupt: Option<Instant>,
 }
 
@@ -290,8 +291,11 @@ impl View {
             }
         });
         self.agent_focus_rev = revision;
-        if let Some(idx) = idx.filter(|idx| *idx < panel.agents.len()) {
-            self.agent_scroll = agents::window(panel, Some(idx), Some(self.agent_scroll)).start;
+        if let Some(idx) = idx.filter(|idx| *idx < panel.agents.len())
+            && let Some((budget, width)) = self.agent_space
+        {
+            self.agent_scroll =
+                agents::window(panel, Some(idx), Some(self.agent_scroll), budget, width).start;
         }
     }
 
@@ -322,7 +326,9 @@ impl View {
 
     fn step_down_into_agents(&mut self, state: &AppState) -> bool {
         let panel = agents::panel(state);
-        if !down_reaches_agents(state, &panel) {
+        if self.agent_space.is_some_and(|(rows, _)| rows == 0)
+            || !down_reaches_agents(state, &panel)
+        {
             return false;
         }
         self.focus_agent(
@@ -448,6 +454,7 @@ pub(crate) struct Runtime {
     ordered_tx: UnboundedSender<(Effect, Option<LocationQuery>)>,
     inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
+    sandbox: Option<crate::sandbox::Sandbox>,
     monitor_dir: Option<std::path::PathBuf>,
     monitors: crate::monitors::Monitors,
     stats_task: Option<tokio::task::JoinHandle<()>>,
@@ -490,11 +497,16 @@ impl Runtime {
         events: &mut EventClient,
         args: LaunchArgs,
     ) -> Result<Self, String> {
+        let sandbox = crate::sandbox::Sandbox::from_args(&args)?;
         let started_at = Instant::now();
         terminal::require_capable(&terminal::environment)?;
         terminal::attach_terminal()?;
         let loaded = crate::config::load();
-        let log = Logger::init();
+        let log = if sandbox.is_some() {
+            Logger::disabled()
+        } else {
+            Logger::init()
+        };
         if let Some(warning) = &loaded.warning {
             eprintln!("plasma-tui: {warning}; using defaults");
             log.event(&format!("config warning: {warning}"));
@@ -502,13 +514,18 @@ impl Runtime {
         let config = loaded.config;
         let theme = Theme::detect(terminal::environment);
         let keymap = KeyMap::from_config(&config).map_err(|error| error.to_string())?;
-        let settings = crate::state::load_preferences().settings;
+        let settings = if sandbox.is_some() {
+            Default::default()
+        } else {
+            crate::state::load_preferences().settings
+        };
         events
             .subscribe()
             .await
             .map_err(|error| format!("could not subscribe to events: {error}"))?;
         let session_id = match wiring::initial_session(&client, &args).await {
             Ok(session_id) => session_id,
+            Err(error) if sandbox.is_some() => return Err(error),
             Err(error) => {
                 log.event(&format!("could not find a session to continue: {error}"));
                 None
@@ -529,19 +546,21 @@ impl Runtime {
             mode,
         )
         .map_err(|error| format!("could not start the terminal: {error}"))?;
-        crate::logging::install_panic_hook(log.clone());
-        log.event(&format!(
-            "start plasma {} built={} pid={} session={}",
-            wiring::VERSION,
-            std::env::current_exe()
-                .and_then(std::fs::metadata)
-                .and_then(|metadata| metadata.modified())
-                .ok()
-                .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |elapsed| elapsed.as_secs()),
-            std::process::id(),
-            session_id.as_deref().unwrap_or("-")
-        ));
+        if sandbox.is_none() {
+            crate::logging::install_panic_hook(log.clone());
+            log.event(&format!(
+                "start plasma {} built={} pid={} session={}",
+                wiring::VERSION,
+                std::env::current_exe()
+                    .and_then(std::fs::metadata)
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |elapsed| elapsed.as_secs()),
+                std::process::id(),
+                session_id.as_deref().unwrap_or("-")
+            ));
+        }
 
         let (inbox_tx, inbox) = tokio::sync::mpsc::unbounded_channel();
         let (input_tx, inputs) = tokio::sync::mpsc::unbounded_channel();
@@ -552,6 +571,7 @@ impl Runtime {
         let mut state = AppState::default();
         state.composer.set_process(wiring::process_tag());
         state.keybinds = keymap.labels();
+        state.configured_subagent_rows = config.subagent_rows;
         state.screen = mode;
         let reasoning_default = settings
             .thinking
@@ -584,7 +604,8 @@ impl Runtime {
             effect_tx: inbox_tx,
             inflight: Arc::default(),
             effects,
-            monitor_dir: args.data_dir,
+            monitor_dir: args.data_dir.filter(|_| sandbox.is_none()),
+            sandbox,
             monitors: Default::default(),
             stats_task: None,
             stats_directory: None,
@@ -622,10 +643,9 @@ impl Runtime {
     }
 
     pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
-        terminal::record_tmux_session(self.state.active_session());
         let data_dir = self.monitor_dir.take();
         let mut watching = self.state.active_session().map(str::to_owned);
-        self.client.set_monitor_session(watching.as_deref());
+        self.track_host_session(watching.as_deref());
         let poll = crate::monitors::poll(data_dir.as_deref(), watching.clone(), Duration::ZERO);
         tokio::pin!(poll);
         let welcome_step = welcome_tick_for(self.remote);
@@ -767,7 +787,9 @@ impl Runtime {
                 break Ok(());
             }
         };
-        self.client.set_monitor_session(None);
+        if self.sandbox.is_none() {
+            self.client.set_monitor_session(None);
+        }
         update(&mut self.state, Msg::Shutdown);
         if let Some(task) = self.stats_task.take() {
             task.abort();
@@ -779,7 +801,8 @@ impl Runtime {
             let _ = handle.join();
         }
         self.terminal.restore();
-        if result.is_ok()
+        if self.sandbox.is_none()
+            && result.is_ok()
             && !terminal::stop_requested()
             && let Some(session_id) = self.resumable_session()
         {
@@ -790,6 +813,13 @@ impl Runtime {
             println!("{}", wiring::resume_line(&session_id, color));
         }
         result
+    }
+
+    fn track_host_session(&self, id: Option<&str>) {
+        if self.sandbox.is_none() {
+            self.client.set_monitor_session(id);
+            terminal::record_tmux_session(id);
+        }
     }
 
     fn resumable_session(&self) -> Option<String> {
@@ -1092,6 +1122,10 @@ impl Runtime {
                 }
                 self.dirty = true;
             }
+            Action::ToggleShell if self.sandbox.is_some() => self.send(Msg::Notice {
+                text: "host shell is unavailable in sandbox mode".into(),
+                error: true,
+            }),
             Action::ToggleShell => {
                 self.view.clear_agent_focus();
                 self.state.home_sel = None;
@@ -1548,7 +1582,11 @@ impl Runtime {
     }
 
     fn refresh_popup(&mut self) {
-        let query = composer::mention_query(&self.state);
+        let query = self
+            .sandbox
+            .is_none()
+            .then(|| composer::mention_query(&self.state))
+            .flatten();
         if query != self.view.file_query {
             if let Some(query) = &query {
                 self.effects.push(Effect::FindFiles {
@@ -1590,6 +1628,13 @@ impl Runtime {
     }
 
     fn open_shell_view(&mut self, task_id: String) {
+        if self.sandbox.is_some() {
+            self.send(Msg::Notice {
+                text: "host task logs are unavailable in sandbox mode".into(),
+                error: true,
+            });
+            return;
+        }
         let mut view = crate::shell_view::ShellView::new(task_id);
         let log = self
             .state
@@ -1689,14 +1734,13 @@ impl Runtime {
             }
         }
         if active_after != active_before {
-            self.client.set_monitor_session(active_after.as_deref());
+            self.track_host_session(active_after.as_deref());
             self.monitors = Default::default();
             self.view.agent_focus = None;
             self.view.agent_scroll = 0;
             if active_after.is_none() {
                 self.view.trail = Trail::default();
             }
-            terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;
             self.shell_view = None;
             if active_before.is_some() {
@@ -1736,7 +1780,9 @@ impl Runtime {
         if let Msg::Event(event) = &msg {
             self.log.session_event(event);
         }
-        if let Msg::LocationLoaded(info) = &msg {
+        if self.sandbox.is_none()
+            && let Msg::LocationLoaded(info) = &msg
+        {
             self.location = Some(LocationQuery::directory(info.directory.clone()));
         }
         let effects = self.reduce(msg);
@@ -1752,6 +1798,9 @@ impl Runtime {
     }
 
     fn poll_system_stats(&mut self) {
+        if self.sandbox.is_some() {
+            return;
+        }
         let Some(directory) = self.state.location.directory().map(str::to_owned) else {
             return;
         };
@@ -1851,6 +1900,12 @@ impl Runtime {
 
     fn spawn_effects(&mut self) {
         for effect in std::mem::take(&mut self.effects) {
+            if self.sandbox.is_some()
+                && let Some(msg) = crate::sandbox::intercept(&effect)
+            {
+                self.on_message(msg);
+                continue;
+            }
             match effect {
                 Effect::SetScreen { mode } => {
                     self.set_screen(mode);
@@ -1862,7 +1917,9 @@ impl Runtime {
                 }
                 Effect::PersistSettings(settings) => {
                     self.apply_settings(&settings);
-                    if let Err(error) = crate::state::save_settings(&settings) {
+                    if self.sandbox.is_none()
+                        && let Err(error) = crate::state::save_settings(&settings)
+                    {
                         self.log.event(&format!("settings not saved: {error}"));
                         self.send(Msg::Notice {
                             text: format!("settings not saved: {error}"),
@@ -1965,13 +2022,10 @@ impl Runtime {
         self.renderer
             .set_compact(self.state.settings.compact_tools());
         self.terminal.set_inline_bg(self.theme.background());
-        let drawn = self
-            .terminal
-            .begin_frame(size)
-            .and_then(|()| match self.mode {
-                ScreenMode::Fullscreen => self.draw_fullscreen(size),
-                ScreenMode::Inline => self.draw_inline(size),
-            });
+        let drawn = match self.mode {
+            ScreenMode::Fullscreen => self.draw_fullscreen(size),
+            ScreenMode::Inline => self.draw_inline(size),
+        };
         self.terminal.end_frame()?;
         drawn
     }
@@ -2100,12 +2154,13 @@ impl Runtime {
         let width = size.width;
         self.last_width = width;
         self.last_height = size.height;
+        self.terminal.begin_frame(size, size.height)?;
         if self.shell_view.is_some() {
             return self.draw_shell_view(size);
         }
         let now = self.state.connection.now();
         let panel = agents::panel(&self.state);
-        let mut screen = self.screen(Vec::new(), width, size.height, &panel);
+        let (_, mut screen) = self.screen(size, &panel);
 
         let area = Rect::new(0, 0, width, size.height);
         let view = layout::viewport_with_pending(
@@ -2168,6 +2223,10 @@ impl Runtime {
         self.last_height = size.height;
         let active = self.state.active_session().map(str::to_string);
         let now = self.state.connection.now();
+        if self.shell_view.is_some() || self.history_view {
+            self.terminal
+                .begin_frame(size, layout::inline_height(size.height))?;
+        }
         if self.shell_view.is_some() {
             self.terminal.clear_top()?;
             self.terminal.clear_live_above()?;
@@ -2190,18 +2249,24 @@ impl Runtime {
             let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
             self.note_output(grew, self.state.scroll.following() && self.focused);
             self.tail_rows = (width, tail.rows);
-            let hint = overlays::fit_key_hints(
-                &[
-                    ("history".to_string(), ""),
-                    (
-                        format!("{}{}", self.theme.up(), self.theme.down()),
-                        "scroll",
-                    ),
-                    ("esc".to_string(), "back"),
-                ],
-                width,
-                self.theme,
-            );
+            let hint = |width| {
+                overlays::fit_key_hints(
+                    &[
+                        ("history".to_string(), ""),
+                        (
+                            format!("{}{}", self.theme.up(), self.theme.down()),
+                            "scroll",
+                        ),
+                        ("esc".to_string(), "back"),
+                    ],
+                    width,
+                    self.theme,
+                )
+            };
+            let hint = self
+                .sandbox
+                .as_ref()
+                .map_or_else(|| hint(width), |s| s.footer(width, self.theme, hint));
             let theme = self.theme;
             self.terminal.terminal_mut().draw(|frame| {
                 let area = frame.area();
@@ -2227,24 +2292,24 @@ impl Runtime {
             return Ok(());
         }
 
-        let inline = layout::inline_height(size.height);
+        let panel = agents::panel(&self.state);
+        let (inline, mut screen) = self.screen(size, &panel);
+        self.terminal.begin_frame(size, inline)?;
         let above = size.height.saturating_sub(inline);
         let can_commit = above >= 2;
-        let panel = agents::panel(&self.state);
-        let preview = self.screen(Vec::new(), width, inline, &panel);
         let preview_view = layout::viewport_with_pending(
             Rect::new(0, 0, width, inline),
-            u16::try_from(preview.prompt.len()).unwrap_or(1),
-            u16::try_from(preview.request.len()).unwrap_or(0),
-            preview.live.is_some(),
-            u16::try_from(preview.agents.len()).unwrap_or(0),
-            u16::try_from(preview.pending.len()).unwrap_or(0),
+            u16::try_from(screen.prompt.len()).unwrap_or(1),
+            u16::try_from(screen.request.len()).unwrap_or(0),
+            screen.live.is_some(),
+            u16::try_from(screen.agents.len()).unwrap_or(0),
+            u16::try_from(screen.pending.len()).unwrap_or(0),
         );
         let avail_tail = preview_view
             .tail
             .height
-            .saturating_sub(u16::from(preview.breadcrumb.is_some()));
-        let tail_budget = tail_height_after_todos(avail_tail, preview.todos.len());
+            .saturating_sub(u16::from(screen.breadcrumb.is_some()));
+        let tail_budget = tail_height_after_todos(avail_tail, screen.todos.len());
         let page = if !can_commit {
             None
         } else if self.reemit_all {
@@ -2304,7 +2369,7 @@ impl Runtime {
             };
             usize::from(above.saturating_sub(origin))
         };
-        let plan_budget = if preview.breadcrumb.is_some() {
+        let plan_budget = if screen.breadcrumb.is_some() {
             pre_above_free.max(tail_budget)
         } else {
             tail_budget.saturating_add(pre_above_free)
@@ -2353,7 +2418,7 @@ impl Runtime {
         let mut tail_lines = transcript::tail_lines(&plan);
         if did_commit && !hold_commits && !self.state.home_visible() {
             let post_above_free = usize::from(above.saturating_sub(self.terminal.top_filled()));
-            let post_budget = if preview.breadcrumb.is_some() {
+            let post_budget = if screen.breadcrumb.is_some() {
                 post_above_free.max(tail_budget)
             } else {
                 tail_budget.saturating_add(post_above_free)
@@ -2432,7 +2497,7 @@ impl Runtime {
                     tail_lines,
                     above_free,
                     tail_budget,
-                    preview.breadcrumb.is_some(),
+                    screen.breadcrumb.is_some(),
                 );
                 self.terminal.paint_live_above(
                     &above_lines,
@@ -2445,7 +2510,8 @@ impl Runtime {
                 self.terminal.clear_live_above()?;
             }
         }
-        let mut screen = self.screen(tail_lines, width, inline, &panel);
+        screen.tail = tail_lines;
+        screen.status = self.status_line(pending(&self.state), width, &panel);
         screen.tail_from_top = tail_from_top;
         if self.state.home_visible() {
             screen.tail = self.home_tail(&screen, Rect::new(0, 0, width, inline));
@@ -2458,31 +2524,29 @@ impl Runtime {
         Ok(())
     }
 
-    fn screen(
-        &self,
-        tail: Vec<Line<'static>>,
-        width: u16,
-        height: u16,
-        panel: &agents::AgentPanel,
-    ) -> Screen {
+    fn screen(&mut self, size: ratatui::layout::Size, panel: &agents::AgentPanel) -> (u16, Screen) {
+        let width = size.width;
+        let height = match self.mode {
+            ScreenMode::Inline => layout::inline_height(size.height),
+            ScreenMode::Fullscreen => size.height,
+        };
         let now = self.state.connection.now();
         let pending_requests = pending(&self.state);
         let interrupt = self.keymap.interrupt.label();
         let live = agents::working(&self.state, now, &interrupt, width, self.theme);
         let agent_index = self.view.active_agent_index(&self.state, panel);
-        let agents = agents::panel_lines(
-            panel,
-            agent_index,
-            agent_index.map(|_| self.view.agent_scroll),
-            now,
-            width,
-            self.theme,
-        );
+        let preferred_rows = panel.preferred_rows(self.state.subagent_rows(), width);
         let scope = self.state.request_scope();
         let requested = self.state.requests.form_in(&scope).is_some();
         let pending = self.state.pending_prompts();
         let pending_rows = u16::try_from(pending.len()).unwrap_or(3).min(3);
-        let rows = dialog_height(width, height, live.is_some(), agents.len(), pending_rows);
+        let rows = dialog_height(
+            width,
+            height,
+            live.is_some(),
+            usize::from(preferred_rows),
+            pending_rows,
+        );
         let filter = self.dialog_filter();
         let (head_rows, tail_rows) = dialog_chrome(rows, filter.is_some(), true);
         let overlay = self.overlay(width, rows.saturating_sub(head_rows + tail_rows));
@@ -2517,14 +2581,41 @@ impl Runtime {
                 )
             }
         };
+        let prompt_rows = u16::try_from(prompt.len()).unwrap_or(u16::MAX);
+        let height = match self.mode {
+            ScreenMode::Inline => layout::inline_panel_height(
+                size.height,
+                prompt_rows,
+                live.is_some(),
+                preferred_rows,
+                pending_rows,
+            ),
+            ScreenMode::Fullscreen => height,
+        };
         let view = layout::viewport_with_pending(
             Rect::new(0, 0, width, height),
-            u16::try_from(prompt.len()).unwrap_or(1),
+            prompt_rows,
             0,
             live.is_some(),
-            u16::try_from(agents.len()).unwrap_or(0),
+            preferred_rows,
             pending_rows,
         );
+        let budget = view.agents.height;
+        self.view.agent_space = Some((budget, width));
+        if budget == 0 && agent_index.is_some() {
+            self.view.clear_agent_focus();
+            return self.screen(size, panel);
+        }
+        let shown = agents::window(
+            panel,
+            agent_index,
+            agent_index.map(|_| self.view.agent_scroll),
+            budget,
+            width,
+        );
+        self.view.agent_scroll = shown.start;
+        let agents =
+            agents::panel_lines_in(panel, agent_index, shown, budget, now, width, self.theme);
         let popup = self
             .view
             .popup
@@ -2535,26 +2626,29 @@ impl Runtime {
             })
             .unwrap_or_default();
         let pending_height = view.pending.height;
-        Screen {
-            breadcrumb: self.breadcrumb(width),
-            tail,
-            tail_from_top: false,
-            todos: crate::todo::lines(&self.state, now, width, self.theme),
-            request: Vec::new(),
-            popup,
-            live,
-            pending: composer::pending_lines(&pending, width, pending_height, now, self.theme),
-            agents,
-            rule: Some(rule),
-            retry: self.retry_line(width),
-            notice: self.state.displayed_notice().and_then(|notice| {
-                layout::border_notice(notice, width.saturating_sub(4), self.theme)
-            }),
-            prompt,
-            prompt_cursor,
-            status_first: self.monitors.enabled(),
-            status: self.status_line(pending_requests, width, panel),
-        }
+        (
+            height,
+            Screen {
+                breadcrumb: self.breadcrumb(width),
+                tail: Vec::new(),
+                tail_from_top: false,
+                todos: crate::todo::lines(&self.state, now, width, self.theme),
+                request: Vec::new(),
+                popup,
+                live,
+                pending: composer::pending_lines(&pending, width, pending_height, now, self.theme),
+                agents,
+                rule: Some(rule),
+                retry: self.retry_line(width),
+                notice: self.state.displayed_notice().and_then(|notice| {
+                    layout::border_notice(notice, width.saturating_sub(4), self.theme)
+                }),
+                prompt,
+                prompt_cursor,
+                status_first: self.monitors.enabled(),
+                status: self.status_line(pending_requests, width, panel),
+            },
+        )
     }
 
     fn home_tail(&self, screen: &Screen, area: Rect) -> Vec<Line<'static>> {
@@ -2655,6 +2749,11 @@ impl Runtime {
             expanded: self.renderer.expand_all(),
             system_stats: footer.system_stats,
         };
+        if let Some(sandbox) = &self.sandbox {
+            return sandbox.footer(width, self.theme, |room| {
+                layout::status_line(&input, room, self.theme)
+            });
+        }
         self.monitors.footer(input, width, self.theme)
     }
 
@@ -3311,7 +3410,7 @@ mod runtime_tests {
         assert!(matches!(&view.agent_focus, Some(AgentFocus::Task(id)) if id == &task_only.id));
         assert_eq!(view.agent_index(&panel), Some(3));
         assert_eq!(view.agent_open_target(&state, &enter), Some(None));
-        let lines = agents::panel_lines(&panel, view.agent_index(&panel), None, 3.0, 80, theme);
+        let lines = agents::panel_lines(&panel, view.agent_index(&panel), None, 10, 3.0, 80, theme);
         assert!(
             !lines
                 .iter()
@@ -3344,7 +3443,7 @@ mod runtime_tests {
             let panel = agents::panel(&state);
             let index = view.agent_index(&panel);
             assert_eq!(index, None);
-            assert!(!agents::panel_lines(&panel, index, None, 4.0, 80, theme).is_empty());
+            assert!(!agents::panel_lines(&panel, index, None, 10, 4.0, 80, theme).is_empty());
             assert_eq!(
                 view.agent_open_target(&state, &enter_action(&state, &view)?),
                 Some(None)
@@ -3503,8 +3602,11 @@ mod runtime_tests {
             "when main is row 0 and current, Down focuses first child"
         );
 
-        let room = usize::from(layout::AGENT_ROWS) - 2;
-        let mut view = View::default();
+        let room = 3;
+        let mut view = View {
+            agent_space: Some((4, 80)),
+            ..View::default()
+        };
         let rev = state.composer.revision();
         view.focus_agent(&panel, Some(1), rev);
         assert_eq!(view.agent_scroll, 0);

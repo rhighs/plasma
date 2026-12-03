@@ -15,7 +15,7 @@ Tool output defaults to `compact` in `/settings` across both modes: finished mod
   - **Grouped runs**: Compact mode collapses consecutive finished calls into one line such as `✓ ran 2 commands, read 3 files · 4.1s`. Press `ctrl+o` to expand individual calls; active calls remain visible underneath.
   - **Tool output & status labels**: In full or expanded view, output hangs under `⎿` (`\` in ASCII), showing three preview lines followed by `… N more lines`. Zero exit status is omitted in previews and shown as `exit 0` when expanded; non-zero exits mark the row failed with `exit N`. Structured tags describe outcomes in plain words (`timed out`, `signal N`, `cancelled`, `truncated`, `no matches`, `started in background`) so color is never required. Expanded calls also note exact byte truncation (`output truncated by the tool (N bytes omitted)`).
   - **Exit**: Leaving Plasma restores the main terminal screen cleanly.
-- **Inline**: Stays on the main terminal screen beneath native scrollback, owning a viewport at the bottom (`layout::inline_height`, one third of terminal height clamped between 6 and 22 rows).
+- **Inline**: Stays on the main terminal screen beneath native scrollback, owning a viewport at the bottom. Its base height is one third of the terminal, bounded to 6–22 rows when space permits. It grows for the subagent list according to the **subagent rows** setting, without hiding the prompt or footer.
   - At the live prompt, your terminal emulator owns scrolling, search, and raw cell selection.
   - Streaming replies commit progressively line by line without clipping long responses.
   - Press `ctrl+o` to expand or fold uncommitted tool calls in place, `ctrl+l` to redraw the live screen, or switch **Screen** to `fullscreen` in `/settings`.

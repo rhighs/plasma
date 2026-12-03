@@ -32,6 +32,7 @@ const TOP: &[(&str, Rows)] = &[
         "Run",
         &[
             ("run", "Run one prompt without the TUI"),
+            ("sandbox", "Open a private Docker workspace"),
             ("ask", "Print only the final reply to one prompt"),
             (
                 "acp",
@@ -92,6 +93,35 @@ fn page(name: &str) -> Option<Page> {
             )],
             example: Some("plasma run --model openai/gpt-5 \"summarize this repo\""),
         },
+        "sandbox" => Page {
+            usage: vec![
+                "plasma sandbox [--context <name>] [--image <ref>] [--network none|default]",
+                "plasma sandbox list",
+                "plasma sandbox status|resume|diff|apply|discard <id>",
+            ],
+            about: "Copy project files to a private Docker workspace. Review its diff before applying changes to your checkout.",
+            sections: &[(
+                "Options",
+                &[
+                    (
+                        "--context <name>",
+                        "Docker context (default: active context)",
+                    ),
+                    (
+                        "--image <ref>",
+                        "Override sandbox.image for this new workspace",
+                    ),
+                    (
+                        "--network none|default",
+                        "Container network; provider calls remain on the host",
+                    ),
+                    ("--include <path>", "Also copy a selected untracked file"),
+                    ("--yes", "Skip confirmation"),
+                    HELP,
+                ],
+            )],
+            example: Some("plasma sandbox --network none"),
+        },
         "ask" => Page {
             usage: vec!["plasma ask [options] <prompt>... | -"],
             about: "Like run in an archived session, but print only the final reply to stdout and nothing else.",
@@ -138,7 +168,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "config" => Page {
             usage: vec!["plasma config [--prompt]", keys::USAGE],
-            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, image_model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel.",
+            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, image_model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel, sandbox.image.",
             sections: &[
                 (
                     "Commands",
@@ -289,6 +319,7 @@ fn takes_value(cmd: Option<&str>, flag: &str) -> bool {
             flag,
             "--model" | "--dir" | "-s" | "--session" | "--max-chars" | "--json-schema"
         ),
+        Some("sandbox") => matches!(flag, "--context" | "--image" | "--network" | "--include"),
         Some("acp") => matches!(flag, "--dir" | "--model"),
         Some("update") => matches!(flag, "--channel" | "--source"),
         Some("mcp") => matches!(

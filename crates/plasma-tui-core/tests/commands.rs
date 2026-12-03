@@ -381,6 +381,57 @@ fn settings_change_and_persist_client_preferences() -> Test {
 }
 
 #[test]
+fn subagent_rows_editor_validates_saves_and_cancels() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "/settings");
+    let rows = plasma_tui_core::overlay::settings_rows(&state);
+    let at = rows
+        .iter()
+        .position(|row| row.id == "setting.subagent_rows")
+        .ok_or("missing subagent rows")?;
+    assert_eq!(rows[at].detail.as_deref(), Some("10"));
+    update(&mut state, Msg::OverlayMove { delta: at as isize });
+    for (input, value) in [("37", json!(37)), ("fit", json!("fit"))] {
+        update(&mut state, Msg::OverlayAccept);
+        assert_eq!(state.overlays.top(), Some(Overlay::Form));
+        update(&mut state, Msg::FormInsert { value: '0' });
+        assert!(update(&mut state, Msg::OverlayAccept).is_empty());
+        assert!(
+            state
+                .manage
+                .form
+                .as_ref()
+                .and_then(|f| f.error.as_ref())
+                .is_some()
+        );
+        update(&mut state, Msg::FormBackspace);
+        for value in input.chars() {
+            update(&mut state, Msg::FormInsert { value });
+        }
+        assert!(
+            matches!(update(&mut state, Msg::OverlayAccept).as_slice(), [Effect::PersistSettings(s)] if serde_json::to_value(s)?["subagent_rows"] == value)
+        );
+        assert_eq!(state.overlays.top(), Some(Overlay::Settings));
+        assert_eq!(
+            plasma_tui_core::overlay::settings_rows(&state)[at]
+                .detail
+                .as_deref(),
+            Some(input)
+        );
+    }
+    update(&mut state, Msg::OverlayAccept);
+    update(&mut state, Msg::FormInsert { value: '7' });
+    update(&mut state, Msg::PopOverlay);
+    assert_eq!(
+        plasma_tui_core::overlay::settings_rows(&state)[at]
+            .detail
+            .as_deref(),
+        Some("fit")
+    );
+    Ok(())
+}
+
+#[test]
 fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
     let mut state = full();
     update(

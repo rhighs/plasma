@@ -85,6 +85,7 @@ pub(super) fn remove_session_with(
 }
 
 pub(super) fn registration_guard(data: &Path, sid: &str) -> io::Result<File> {
+    crate::sandbox::require_host_store(data)?;
     let guard = lifecycle_lock(data)?;
     if plasma_store::Reader::open(data)
         .and_then(|r| r.session(sid))
@@ -132,12 +133,14 @@ pub fn add(
 }
 
 pub fn remove(data: &Path, sid: &str, name: &str) -> io::Result<()> {
+    crate::sandbox::require_host_store(data)?;
     validate("session id", sid)?;
     validate("monitor name", name)?;
     Launchd::user()?.remove(data, sid, name)
 }
 
 pub async fn tick(data: &Path, sid: &str, name: &str) -> io::Result<()> {
+    crate::sandbox::require_host_store(data)?;
     validate("session id", sid)?;
     validate("monitor name", name)?;
     super::check::tick(
@@ -148,6 +151,7 @@ pub async fn tick(data: &Path, sid: &str, name: &str) -> io::Result<()> {
 }
 
 pub fn list(data: &Path, sid: &str) -> io::Result<Vec<(String, String)>> {
+    crate::sandbox::require_host_store(data)?;
     validate("session id", sid)?;
     let root = root(data, sid);
     let entries = match fs::read_dir(root) {
@@ -285,6 +289,7 @@ impl Launchd {
         job: &Job,
         exe: &Path,
     ) -> io::Result<()> {
+        crate::sandbox::require_host_store(data)?;
         let label = label(sid, name);
         let plist = self.agents.join(format!("{label}.plist"));
         let xml = plist_xml(data, exe, sid, name, seconds)?;
@@ -323,6 +328,7 @@ impl Launchd {
     }
 
     pub fn remove(&self, data: &Path, sid: &str, name: &str) -> io::Result<()> {
+        crate::sandbox::require_host_store(data)?;
         let root = root(data, sid);
         let guard = File::open(&root)?;
         guard.lock()?;

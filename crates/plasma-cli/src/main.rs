@@ -17,6 +17,8 @@ mod mcp;
 mod monitor;
 mod paint;
 mod run;
+#[cfg(unix)]
+mod sandbox;
 mod secret;
 mod update;
 
@@ -50,6 +52,10 @@ fn main() -> ExitCode {
                 println!("plasma {VERSION}");
                 Ok(0)
             }
+            #[cfg(unix)]
+            Some("sandbox") => sandbox::exec(&args[1..]).await,
+            #[cfg(not(unix))]
+            Some("sandbox") => Err("sandbox requires Unix ownership and permissions".into()),
             Some("run") => run::exec(&args[1..]).await,
             Some("ask") => run::ask(&args[1..]).await,
             Some("acp") => acp::exec(&args[1..]).await,
@@ -74,7 +80,7 @@ fn main() -> ExitCode {
             Some("config")
                 if matches!(
                     args.get(1).map(String::as_str),
-                    Some("get" | "set" | "path")
+                    Some("get" | "set" | "unset" | "path")
                 ) =>
             {
                 keys::run(&args[1..])
@@ -111,6 +117,7 @@ struct FileCfg {
     web: Option<WebCfg>,
     skills: Option<SkillsCfg>,
     update: Option<UpdateCfg>,
+    sandbox: Option<SandboxCfg>,
     providers: Option<plasma_provider::Patches>,
     #[serde(default, rename = "mcp")]
     _mcp: serde::de::IgnoredAny,
@@ -131,6 +138,12 @@ struct AgentsCfg {
 struct SkillsCfg {
     enabled: Option<bool>,
     model: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SandboxCfg {
+    image: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -395,6 +408,12 @@ fn load_from_with_override(
             } else if cfg.providers.is_some() {
                 return Err(format!(
                     "{}: [providers] is only allowed in {}",
+                    file.display(),
+                    global_file.display()
+                ));
+            } else if cfg.sandbox.is_some() {
+                return Err(format!(
+                    "{}: [sandbox] is only allowed in {}",
                     file.display(),
                     global_file.display()
                 ));

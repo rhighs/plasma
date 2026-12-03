@@ -2,11 +2,12 @@ use std::path::PathBuf;
 
 use crate::paint::Paint;
 
-pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | path";
+pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | unset <key> | path";
 
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 9] = [
     "model",
     "image_model",
+    "sandbox.image",
     "effort",
     "web.allow_private",
     "web.search.provider",
@@ -32,6 +33,9 @@ fn literal(key: &str, val: &str) -> Result<String, String> {
             "true" | "false" => Ok(val.to_owned()),
             _ => Err(format!("{key} is true or false")),
         },
+        "sandbox.image" if !plasma_tools::docker::valid_image_ref(val) => {
+            Err("sandbox.image needs a Docker image reference".into())
+        }
         "update.channel" => match val {
             "stable" | "dev" => Ok(format!("\"{val}\"")),
             _ => Err(format!("{key} is stable or dev")),
@@ -84,6 +88,17 @@ pub fn run(args: &[String]) -> Result<u8, String> {
                 Some(_) => println!("(not a scalar)"),
                 None => println!("(unset)"),
             }
+            Ok(0)
+        }
+        [c, key] if c == "unset" => {
+            let (table, k) = split(key)?;
+            let prev = read(&path)?;
+            let next = plasma_kernel::config_edit::unset(&prev, table, k, aliases_for(table, k))?;
+            if next != prev {
+                crate::validate_global_config_str(&next)?;
+                plasma_kernel::mcpcfg::save(&path, &next)?;
+            }
+            println!("unset {key}");
             Ok(0)
         }
         [c, key, val] if c == "set" => {

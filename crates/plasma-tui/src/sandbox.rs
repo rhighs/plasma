@@ -1,0 +1,209 @@
+use crate::{
+    layout, sanitise,
+    theme::{TextRole, Theme},
+    wiring::LaunchArgs,
+};
+use plasma_tui_core::{CatalogPart, Effect, Msg};
+use ratatui::text::{Line, Span};
+use std::path::Path;
+
+pub(crate) struct Sandbox(String);
+
+impl Sandbox {
+    pub(crate) fn from_args(args: &LaunchArgs) -> Result<Option<Self>, String> {
+        let Some(status) = &args.sandbox else {
+            return Ok(None);
+        };
+        let status = sanitise::one_line(status);
+        if status.is_empty()
+            || !args
+                .directory
+                .as_deref()
+                .is_some_and(|p| Path::new(p).is_absolute())
+            || !args.data_dir.as_deref().is_some_and(Path::is_absolute)
+        {
+            return Err(
+                "sandbox requires a status, staging directory and private data directory".into(),
+            );
+        }
+        Ok(Some(Self(format!("SANDBOX  {status}"))))
+    }
+
+    pub(crate) fn footer(
+        &self,
+        width: u16,
+        theme: Theme,
+        rest: impl FnOnce(u16) -> Line<'static>,
+    ) -> Line<'static> {
+        let mut line = Line::from(Span::styled(
+            layout::fit_end(&self.0, usize::from(width), ""),
+            theme.style(TextRole::ModeOn),
+        ));
+        let used = u16::try_from(layout::measured(&line)).unwrap_or(width);
+        let room = width.saturating_sub(used.saturating_add(2));
+        if room > 0 {
+            line.spans.push(Span::raw("  "));
+            line.spans.extend(rest(room).spans);
+        }
+        line
+    }
+}
+
+pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
+    const DENIED: &str = "unavailable in sandbox mode";
+    let catalog = |part| Msg::CatalogFailed {
+        part,
+        error: DENIED.into(),
+    };
+    let message = match effect {
+        Effect::AdmitPrompt {
+            client_id, files, ..
+        } if !files.is_empty() => Msg::PromptRejected {
+            client_id: client_id.clone(),
+            reason: format!("host attachments are {DENIED}"),
+        },
+        Effect::FetchVcs => Msg::VcsLoaded { branch: None },
+        Effect::FetchAgents => Msg::AgentsLoaded(vec![]),
+        Effect::FetchCommands => Msg::CommandsLoaded(vec![]),
+        Effect::FetchSkills => catalog(CatalogPart::Skills),
+        Effect::FetchMcp => catalog(CatalogPart::Mcp),
+        Effect::FetchIntegrations => catalog(CatalogPart::Integrations),
+        Effect::FetchMcpCandidates => Msg::McpCandidates(vec![]),
+        Effect::FindFiles { .. }
+        | Effect::RunCommand { .. }
+        | Effect::RunShell { .. }
+        | Effect::FetchDiff { .. }
+        | Effect::MoveSession { .. }
+        | Effect::ChangeLocation { .. }
+        | Effect::RestartTask { .. }
+        | Effect::SetSkillSettings(_)
+        | Effect::SetCompactionAt(_) => Msg::Notice {
+            text: DENIED.into(),
+            error: true,
+        },
+        Effect::FetchMcpConfig { .. }
+        | Effect::SaveMcp { .. }
+        | Effect::RemoveMcp { .. }
+        | Effect::LoginMcp { .. }
+        | Effect::LogoutMcp { .. }
+        | Effect::ImportMcp { .. }
+        | Effect::ToggleMcp { .. }
+        | Effect::ConnectKey { .. }
+        | Effect::ConnectCustom { .. }
+        | Effect::ConnectOAuth { .. }
+        | Effect::AwaitOAuth { .. }
+        | Effect::CompleteOAuth { .. }
+        | Effect::ConnectCommand { .. } => Msg::ManageFailed {
+            message: DENIED.into(),
+        },
+        Effect::CreateSession { .. }
+        | Effect::FetchSessions { .. }
+        | Effect::FetchSession { .. }
+        | Effect::FetchMessages { .. }
+        | Effect::FetchActive { .. }
+        | Effect::FetchForms { .. }
+        | Effect::FetchQuestions
+        | Effect::FetchTasks { .. }
+        | Effect::CancelTasks { .. }
+        | Effect::FetchLocation
+        | Effect::FetchConfig
+        | Effect::FetchModels
+        | Effect::AdmitPrompt { .. }
+        | Effect::Interrupt { .. }
+        | Effect::FetchModelSelection
+        | Effect::SelectModel(_)
+        | Effect::ReplyForm { .. }
+        | Effect::CancelForm { .. }
+        | Effect::SetScreen { .. }
+        | Effect::Quit
+        | Effect::PersistSettings(_)
+        | Effect::UpdateSession { .. }
+        | Effect::Compact { .. }
+        | Effect::RetryNow { .. }
+        | Effect::FetchSkillSettings => return None,
+    };
+    Some(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plasma_protocol::InputIntent;
+    use plasma_tui_core::AttachedFile;
+
+    #[test]
+    fn sandbox_launch_has_no_implicit_host_paths() -> Result<(), String> {
+        let mut args = LaunchArgs::default();
+        assert!(Sandbox::from_args(&args)?.is_none());
+        args.sandbox = Some("local image=test network=none".into());
+        assert!(Sandbox::from_args(&args).is_err());
+        let base = std::env::temp_dir();
+        args.directory = Some(base.join("stage").display().to_string());
+        assert!(Sandbox::from_args(&args).is_err());
+        args.data_dir = Some(base.join("data"));
+        let sandbox = Sandbox::from_args(&args)?.ok_or("missing sandbox")?;
+        let footer = |width| {
+            sandbox
+                .footer(width, Theme::default(), |_| Line::from("ready"))
+                .to_string()
+        };
+        assert_eq!(footer(80), "SANDBOX  local image=test network=none  ready");
+        assert_eq!(footer(7), "SANDBOX");
+        args.sandbox = Some("  \n ".into());
+        assert!(Sandbox::from_args(&args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn plain_text_and_private_sessions_are_allowed_but_host_attachments_are_rejected() {
+        let prompt = |files| Effect::AdmitPrompt {
+            client_id: "client".into(),
+            prompt_id: "p".into(),
+            session_id: "s".into(),
+            intent: InputIntent::Queue,
+            text: "look at @example".into(),
+            files,
+        };
+        assert!(intercept(&prompt(vec![])).is_none());
+        assert!(intercept(&Effect::FetchSessions { limit: 50 }).is_none());
+        let file = AttachedFile {
+            path: "example".into(),
+            absolute: "/example".into(),
+            start: 8,
+            end: 16,
+        };
+        assert!(
+            matches!(intercept(&prompt(vec![file])), Some(Msg::PromptRejected { client_id, .. }) if client_id == "client")
+        );
+    }
+
+    #[test]
+    fn host_shell_discovery_and_setup_never_reach_the_client() {
+        for effect in [
+            Effect::RunShell {
+                session_id: "s".into(),
+                command: "echo test".into(),
+                background: false,
+            },
+            Effect::FindFiles {
+                query: "example".into(),
+            },
+            Effect::FetchVcs,
+            Effect::FetchDiff {
+                session_id: "s".into(),
+            },
+            Effect::ChangeLocation {
+                directory: "/other".into(),
+            },
+            Effect::ImportMcp { ids: vec![] },
+            Effect::FetchSkills,
+            Effect::FetchIntegrations,
+            Effect::ConnectCommand {
+                integration: "provider".into(),
+                method: "login".into(),
+            },
+        ] {
+            assert!(intercept(&effect).is_some(), "{effect:?}");
+        }
+    }
+}

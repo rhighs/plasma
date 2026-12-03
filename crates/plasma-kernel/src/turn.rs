@@ -99,10 +99,11 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         let started = Instant::now();
         log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.start", "turn_id": turn_id}));
         let done = job.done.take();
-        let background = job
-            .shell
-            .as_ref()
-            .is_some_and(|(_, background)| *background);
+        let report_shell_error = (k.inner.sandbox.is_some() && job.shell.is_some())
+            || job
+                .shell
+                .as_ref()
+                .is_some_and(|(_, background)| *background);
         let mut ack = Ok(());
         let cont = job
             .synthetic
@@ -114,7 +115,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         let mut recorded = Recorded::default();
         let mut out = match k.turn(&sid, &turn_id, job, &cancel, &mut recorded).await {
             Ok(o) => o,
-            Err(e) if background => {
+            Err(e) if report_shell_error => {
                 ack = Err(e);
                 Outcome::default()
             }
@@ -658,6 +659,9 @@ impl Kernel {
     }
 
     async fn remind(&self, sid: &str, turn_id: &str, root: &Path) -> Result<()> {
+        if self.inner.sandbox.is_some() {
+            return Ok(());
+        }
         let changed: Vec<(PathBuf, u64)> = self
             .stamps(sid)
             .await?
@@ -722,6 +726,17 @@ impl Kernel {
     }
 
     pub(crate) fn prefix(&self, s0: &Session) -> Result<(String, Vec<Tool>)> {
+        if self.inner.sandbox.is_some() {
+            let tools = plasma_tools::docker_tools::specs()
+                .into_iter()
+                .map(|t| Tool {
+                    name: t.name.to_owned(),
+                    description: t.description.to_owned(),
+                    schema: t.schema,
+                })
+                .collect();
+            return Ok((prompt::sandbox(), tools));
+        }
         let defs = self.agent_defs(Path::new(&s0.directory));
         let def = self.session_agent(&defs, s0)?;
         let allows = |n: &str| def.is_none_or(|d| d.allows(n));
@@ -803,6 +818,10 @@ impl Kernel {
         sid: &str,
         turn_id: &str,
     ) -> Result<(String, Vec<Tool>, PathBuf)> {
+        if let Some(staging) = self.sandbox_directory() {
+            let (system, tools) = self.prefix(&self.session(sid)?)?;
+            return Ok((system, tools, staging.to_owned()));
+        }
         let s0 = self.session(sid)?;
         self.inner.mcp.ensure_started();
         let first = !self
@@ -1029,7 +1048,7 @@ impl Kernel {
                         arguments: input.clone(),
                     },
                 };
-                if c.name == agent::NAME {
+                if self.inner.sandbox.is_none() && c.name == agent::NAME {
                     self.agent_tool(sid, &c.id, &input, cancel).await
                 } else {
                     self.run_tool(mid, &root, owner, cancel, None).await
@@ -1070,7 +1089,7 @@ impl Kernel {
             while let Some((c, out, took)) = outs.next().await {
                 let (input, res) = out?;
                 self.close_asks(sid, &c.id).await?;
-                if cancel.is_cancelled() {
+                if cancel.is_cancelled() && !(self.inner.sandbox.is_some() && res.is_err()) {
                     self.append(vec![tool_error_part(
                         sid,
                         mid,
@@ -1370,6 +1389,20 @@ impl Kernel {
         cancel: &CancellationToken,
         operator: Option<bool>,
     ) -> ToolRes {
+        if let Some(sb) = &self.inner.sandbox {
+            if operator == Some(true) {
+                return Err(plasma_tools::Error::Failed(
+                    "background shell disabled in Docker sandbox".into(),
+                ));
+            }
+            return plasma_tools::docker_tools::run(
+                &sb.runner,
+                &owner.call.name,
+                owner.call.arguments,
+                cancel.clone(),
+            )
+            .await;
+        }
         let started = Instant::now();
         log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.start", "turn_id": owner.turn_id}));
         let (tx, mut rx) = mpsc::channel(64);
@@ -1645,7 +1678,9 @@ impl Kernel {
         };
         let done = match &res {
             Ok(o) => tool_output_part(sid, &mid, &call, &input, o),
-            Err(e) if interrupted => tool_error_part(sid, &mid, &call, &input, "interrupted", e),
+            Err(e) if interrupted && self.inner.sandbox.is_none() => {
+                tool_error_part(sid, &mid, &call, &input, "interrupted", e)
+            }
             Err(e) => tool_error_part(sid, &mid, &call, &input, &e.to_string(), e),
         };
         let step = if interrupted {
@@ -1675,7 +1710,9 @@ impl Kernel {
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
         ])
         .await?;
-        if background {
+        if self.inner.sandbox.is_some() {
+            res.map_err(|e| Error::Unavailable(format!("Docker sandbox shell: {e}")))?;
+        } else if background {
             res.map_err(Error::ShellStart)?;
         }
         Ok(())

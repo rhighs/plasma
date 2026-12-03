@@ -226,7 +226,7 @@ fn tasks(session: &str, specs: &[(&str, &str, TaskStatus, f64)]) -> Msg {
 }
 
 fn panel_text(panel: &plasma_tui::agents::AgentPanel, focus: Option<usize>) -> Vec<String> {
-    plasma_tui::agents::panel_lines(panel, focus, None, 5_000.0, 120, theme())
+    plasma_tui::agents::panel_lines(panel, focus, None, 10, 5_000.0, 120, theme())
         .iter()
         .map(text)
         .collect()
@@ -342,7 +342,7 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
             for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
                 let theme = Theme::new(color, glyph);
                 let lines =
-                    plasma_tui::agents::panel_lines(&panel, None, None, 5_000.0, 120, theme);
+                    plasma_tui::agents::panel_lines(&panel, None, None, 10, 5_000.0, 120, theme);
                 let current = &panel
                     .agents
                     .iter()
@@ -377,8 +377,9 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                     .chain((0..panel.agents.len()).map(Some))
                 {
                     let valid_focus = focus.filter(|f| *f < panel.agents.len());
-                    let lines =
-                        plasma_tui::agents::panel_lines(&panel, focus, None, 5_000.0, 120, theme);
+                    let lines = plasma_tui::agents::panel_lines(
+                        &panel, focus, None, 10, 5_000.0, 120, theme,
+                    );
                     for (index, line) in lines.iter().take(panel.agents.len()).enumerate() {
                         let expected_arrow = match valid_focus {
                             Some(f) => index == f,
@@ -398,7 +399,7 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                     let screen = Screen {
                         prompt: vec![Line::from("> prompt")],
                         agents: plasma_tui::agents::panel_lines(
-                            &panel, None, None, 5_000.0, 80, theme,
+                            &panel, None, None, 10, 5_000.0, 80, theme,
                         ),
                         ..Screen::default()
                     };
@@ -495,24 +496,30 @@ fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
         9,
         "main stays and finished job 0 leaves"
     );
-    assert_eq!(plasma_tui::agents::window(&panel, None, None), 1..9);
+    assert_eq!(plasma_tui::agents::window(&panel, None, None, 8, 120), 2..9);
     assert!(
-        panel_text(&panel, None)
+        plasma_tui::agents::panel_lines(&panel, None, None, 8, 5000.0, 120, theme())
             .iter()
-            .any(|line| line.contains("+1 more"))
-    );
-    assert_eq!(plasma_tui::agents::window(&panel, Some(0), None), 0..8);
-    assert_eq!(plasma_tui::agents::window(&panel, None, Some(0)), 0..8);
-    assert_eq!(
-        plasma_tui::agents::window(&panel, None, Some(usize::MAX)),
-        1..9
+            .any(|line| line.to_string().contains("+2 more"))
     );
     assert_eq!(
-        plasma_tui::agents::window(&panel, Some(0), Some(usize::MAX)),
-        0..8,
+        plasma_tui::agents::window(&panel, Some(0), None, 8, 120),
+        0..7
+    );
+    assert_eq!(
+        plasma_tui::agents::window(&panel, None, Some(0), 8, 120),
+        0..7
+    );
+    assert_eq!(
+        plasma_tui::agents::window(&panel, None, Some(usize::MAX), 8, 120),
+        2..9
+    );
+    assert_eq!(
+        plasma_tui::agents::window(&panel, Some(0), Some(usize::MAX), 8, 120),
+        0..7,
         "focused row shifts stateful scroll minimally into view"
     );
-    let lines = plasma_tui::agents::panel_lines(&panel, None, Some(0), 5_000.0, 120, theme());
+    let lines = plasma_tui::agents::panel_lines(&panel, None, Some(0), 10, 5_000.0, 120, theme());
     assert!(lines[0].to_string().contains("main"));
 }
 

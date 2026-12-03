@@ -115,6 +115,8 @@ impl Kernel {
         dir: &Path,
         input: &Value,
     ) -> Result<Output, Error> {
+        self.require_host("monitors")
+            .map_err(|e| Error::Denied(e.to_string()))?;
         let call = Call::parse(input)?;
         let (data, sid, dir) = (self.inner.dir.clone(), sid.to_owned(), dir.to_owned());
         let text = tokio::task::spawn_blocking(move || call.execute(&data, &sid, &dir))

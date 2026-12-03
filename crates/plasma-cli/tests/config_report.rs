@@ -110,3 +110,19 @@ async fn reports_match_the_new_session_model_after_restart() -> R {
     }
     Ok(())
 }
+
+#[test]
+fn sandbox_image_default_can_be_set_and_cleared_without_docker() -> R {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let key = "sandbox.image";
+    let image = "registry.example:5000/dev/rust:1.4";
+    plasma(home, &["config", "set", key, image], &[])?;
+    assert_eq!(plasma(home, &["config", "get", key], &[])?.trim(), image);
+    plasma(home, &["config", "unset", key], &[])?;
+    assert_eq!(
+        plasma(home, &["config", "get", key], &[])?.trim(),
+        "(unset)"
+    );
+    Ok(())
+}

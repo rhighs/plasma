@@ -165,6 +165,8 @@ impl Kernel {
     }
 
     async fn start_shell_bg(&self, sid: &str, input: Value, ctx: &Ctx, mode: Launch) -> ToolResult {
+        self.require_host("background shell")
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
         let token = CancellationToken::new();
         let mut task = self.shell_task(sid, &input);
         let path = std::path::PathBuf::from(task.log.as_deref().unwrap_or_default());

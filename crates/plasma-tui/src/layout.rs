@@ -11,13 +11,37 @@ pub const MIN_VIEWPORT: u16 = 6;
 pub const MAX_VIEWPORT: u16 = 22;
 pub const NARROW_WIDTH: u16 = 60;
 pub const REQUEST_ROWS: u16 = 10;
-pub const AGENT_ROWS: u16 = 10;
 pub const COMPOSER_INSET: u16 = 4;
 pub const TAIL_GAP: u16 = 1;
 
 pub fn inline_height(total: u16) -> u16 {
     let preferred = (total / 3).clamp(MIN_VIEWPORT, MAX_VIEWPORT);
-    preferred.min(total.saturating_sub(1).max(1))
+    preferred.min(total.saturating_sub(1).max(2)).min(total)
+}
+
+pub fn inline_panel_height(total: u16, prompt: u16, live: bool, agents: u16, pending: u16) -> u16 {
+    let base = inline_height(total);
+    if agents == 0 {
+        return base;
+    }
+    let capacity = |height| {
+        viewport_with_pending(
+            Rect::new(0, 0, 1, height),
+            prompt,
+            0,
+            live,
+            u16::MAX,
+            pending,
+        )
+        .agents
+        .height
+    };
+    if capacity(base) >= agents {
+        return base;
+    }
+    total
+        .saturating_sub(capacity(total).saturating_sub(agents))
+        .max(base)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,13 +76,13 @@ pub fn viewport_with_pending(
     pending_rows: u16,
 ) -> Viewport {
     let status_height = area.height.min(1);
-    let bottom_height = u16::from(area.height >= 2 && (pending_rows == 0 || area.height >= 7));
+    let bottom_height = u16::from(area.height >= 3 && (pending_rows == 0 || area.height >= 7));
     let rule_height = area.height.saturating_sub(3).min(1);
     let live_height = u16::from(live && area.height >= MIN_VIEWPORT);
     let tail_min = u16::from(area.height >= 5);
     let live_gap = u16::from(live && area.height >= 7 && pending_rows == 0);
     let chrome = status_height + bottom_height + rule_height + live_height + tail_min + live_gap;
-    let prompt_min = u16::from(area.height >= 3);
+    let prompt_min = u16::from(area.height >= 2);
     let pending_height = pending_rows
         .min(3)
         .min(area.height.saturating_sub(chrome + prompt_min));
@@ -68,7 +92,7 @@ pub fn viewport_with_pending(
     let remaining = area
         .height
         .saturating_sub(chrome + pending_height + prompt_height);
-    let agents_height = agent_rows.min(AGENT_ROWS).min(remaining);
+    let agents_height = agent_rows.min(remaining);
     let request_height = request_rows
         .min(REQUEST_ROWS)
         .min(remaining - agents_height);

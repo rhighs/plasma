@@ -810,7 +810,7 @@ fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
     );
 
     let panel = plasma_tui::agents::panel(&state);
-    let rows = plasma_tui::agents::panel_lines(&panel, None, None, 5_000.0, 80, theme());
+    let rows = plasma_tui::agents::panel_lines(&panel, None, None, 10, 5_000.0, 80, theme());
     let text = all_text(&rows);
     assert!(text.contains("explore  claude  auth routes"), "{text}");
     assert!(text.contains("4.0s"), "{text}");

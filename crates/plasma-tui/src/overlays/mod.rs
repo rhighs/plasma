@@ -98,6 +98,7 @@ pub fn view_in(
         ),
         plasma_tui_core::Overlay::Form => match state.manage.form.as_ref() {
             Some(f) => match &f.kind {
+                plasma_tui_core::manage::Kind::SubagentRows => "edit subagent rows".to_string(),
                 plasma_tui_core::manage::Kind::McpAdd => "add mcp server".to_string(),
                 plasma_tui_core::manage::Kind::McpEdit => "edit mcp server".to_string(),
                 plasma_tui_core::manage::Kind::ConnectKey { integration }
@@ -116,7 +117,23 @@ pub fn view_in(
     Some(OverlayView {
         title,
         lines,
-        footer: Some(footer_for_width(surface.kind(), width, theme)),
+        footer: Some(
+            if surface.kind() == plasma_tui_core::Overlay::Form
+                && state
+                    .manage
+                    .form
+                    .as_ref()
+                    .is_some_and(|form| form.kind == plasma_tui_core::manage::Kind::SubagentRows)
+            {
+                fit_key_hints(
+                    &[("enter".into(), "save"), ("esc".into(), "cancel")],
+                    width,
+                    theme,
+                )
+            } else {
+                footer_for_width(surface.kind(), width, theme)
+            },
+        ),
     })
 }
 

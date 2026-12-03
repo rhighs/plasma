@@ -41,6 +41,9 @@ impl Kernel {
     }
 
     pub fn set_monitor_session(&self, sid: Option<&str>) {
+        if self.inner.sandbox.is_some() {
+            return;
+        }
         let mut watch = self
             .inner
             .monitor

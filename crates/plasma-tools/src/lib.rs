@@ -1,3 +1,5 @@
+pub mod docker;
+pub mod docker_tools;
 mod flavor;
 mod form;
 mod fs;

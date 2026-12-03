@@ -85,6 +85,7 @@ impl ScreenMode {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfig {
+    pub subagent_rows: Option<crate::settings::SubagentRows>,
     pub keybinds: BTreeMap<String, KeybindValue>,
     pub session: SessionPreferences,
     pub terminal: TerminalPreferences,
@@ -101,6 +102,9 @@ impl CliConfig {
             .as_object()
             .ok_or_else(|| "`tui` in config.toml is not a table".to_string())?;
         Ok(Self {
+            subagent_rows: object
+                .get("subagent_rows")
+                .and_then(|value| serde_json::from_value(value.clone()).ok()),
             keybinds: object
                 .get("keybinds")
                 .and_then(serde_json::Value::as_object)
