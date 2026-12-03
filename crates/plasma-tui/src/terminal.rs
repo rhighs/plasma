@@ -942,14 +942,13 @@ impl TerminalSession {
 
         self.welcome_rows = 0;
         record_welcome_rows(0);
-        self.top_filled = if let Some(cursor) = cursor {
+        self.top_filled = if self.inserted() == 0 {
+            self.erase_inline_rows(0..size.height)?;
+            0
+        } else if let Some(cursor) = cursor {
             let origin = cursor.y.min(size.height - 1);
             self.erase_inline_rows(origin..size.height)?;
-            let keep = if self.inserted() == 0 {
-                0
-            } else {
-                origin.min(self.terminal.get_frame().area().y)
-            };
+            let keep = origin.min(self.terminal.get_frame().area().y);
             self.reserve_inline_rows(size.height, origin - keep)?;
             keep
         } else {
