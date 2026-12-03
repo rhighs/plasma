@@ -1800,6 +1800,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "plasma-provider",
+ "plasma-tools",
  "reqwest",
  "rustix",
  "rustls",

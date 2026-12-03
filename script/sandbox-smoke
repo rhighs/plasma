@@ -146,7 +146,21 @@ def workflow(root, ctx, image, bins):
         original = tree(repo)
         index = (repo / '.git/index').read_bytes()
         config = Path(env['HOME']) / '.plasma/config.toml'
-        provider_config = config.read_text()
+        mcp = """import json, os, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if 'id' not in req: continue
+    method = req.get('method')
+    if method == 'initialize':
+        result = {'protocolVersion': '2025-03-26', 'serverInfo': {'name':'smoke','version':'1'}, 'capabilities': {'tools':{}}}
+    elif method == 'tools/list':
+        result = {'tools':[{'name':'pwd','description':'Show cwd','inputSchema':{'type':'object'}}]}
+    elif method == 'tools/call':
+        result = {'content':[{'type':'text','text':os.getcwd()}]}
+    else: result = {}
+    print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':result}), flush=True)
+"""
+        provider_config = config.read_text() + '\n[mcp.smoke]\ncommand = "python3"\nargs = ' + json.dumps(['-u', '-c', mcp]) + '\n'
         config.write_text(provider_config + f'\n[sandbox]\nimage = "{image_id}"\n')
         missing = name + '-missing'
         drive.start_tui(s, ['sandbox', '--context', missing, '--yes'], respawn=True)
@@ -178,6 +192,10 @@ def workflow(root, ctx, image, bins):
         require(owned(pinned, sandbox)['State']['Running'], 'resume did not restart original container')
         submit('read my sandbox')
         wait(s, 'replayed read did not see the saved file', lambda: 'Resume check passed.' in drive.grab(s))
+        submit('check mcp workspace')
+        wait(s, 'MCP tool did not run in Docker', lambda: 'MCP checked workspace.' in drive.grab(s))
+        submit('delegate the check')
+        wait(s, 'child did not read the sandbox workspace', lambda: 'Delegation passed.' in drive.grab(s))
         submit('check shell status')
         wait(s, 'shell exit status missing', lambda: 'Exit status passed.' in drive.grab(s))
         submit('edit my sandbox')

@@ -21,7 +21,7 @@ const PROXIES: &[&str] = &[
     "NO_PROXY",
 ];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Runner {
     pub context: String,
     pub daemon: String,
@@ -215,6 +215,33 @@ impl Runner {
             return Err(e);
         }
         Ok(r)
+    }
+
+    pub fn mcp_command(&self, command: &str, args: &[String]) -> Result<Command, String> {
+        if !self.running()? {
+            return Err("Docker sandbox is stopped".into());
+        }
+        Ok(self.mcp_exec(command, args))
+    }
+
+    fn mcp_exec(&self, command: &str, args: &[String]) -> Command {
+        let mut cmd = self.cmd();
+        cmd.args([
+            "exec",
+            "-i",
+            "-w",
+            "/workspace",
+            "--",
+            &self.container,
+            "/usr/bin/env",
+            "-i",
+            "--",
+            "PATH=/usr/local/bin:/usr/bin:/bin",
+            "HOME=/tmp",
+            command,
+        ])
+        .args(args);
+        cmd
     }
 
     fn check_options(&self) -> Result<(), String> {
@@ -488,6 +515,40 @@ fn inspect_image(v: &Value, maintained: bool) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_mcp_exec_uses_clean_env_and_literal_args() {
+        let r = Runner {
+            context: "local".into(),
+            container: "fixture".into(),
+            daemon: "d".into(),
+            image: "i".into(),
+            image_id: "id".into(),
+            network: "none".into(),
+        };
+        let cmd = r.mcp_exec("server", &["arg with spaces".into()]);
+        assert_eq!(cmd.get_program(), cli().get_program());
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            [
+                "--context",
+                "local",
+                "exec",
+                "-i",
+                "-w",
+                "/workspace",
+                "--",
+                "fixture",
+                "/usr/bin/env",
+                "-i",
+                "--",
+                "PATH=/usr/local/bin:/usr/bin:/bin",
+                "HOME=/tmp",
+                "server",
+                "arg with spaces",
+            ]
+        );
+    }
 
     #[test]
     fn custom_image_cannot_add_mounts_ports_entrypoint_or_ownership() {

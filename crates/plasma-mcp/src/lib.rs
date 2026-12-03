@@ -865,6 +865,21 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
             tx.clone(),
         )
         .map(|l| Wire::Stdio(Box::new(l))),
+        Transport::DockerStdio {
+            runner,
+            command,
+            args,
+        } => {
+            let runner = runner.clone();
+            let command = command.clone();
+            let args = args.clone();
+            tokio::task::spawn_blocking(move || runner.mcp_command(&command, &args))
+                .await
+                .map_err(|e| Fail::Closed(e.to_string()))
+                .and_then(|r| r.map_err(Fail::Closed))
+                .and_then(|cmd| stdio::Link::spawn(cmd.into(), "Docker MCP server", tx.clone()))
+                .map(|l| Wire::Stdio(Box::new(l)))
+        }
         Transport::Http { url, headers } => Ok(Wire::Http(Arc::new(http::Link::open(
             http,
             url,

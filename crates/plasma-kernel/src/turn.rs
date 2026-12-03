@@ -726,21 +726,16 @@ impl Kernel {
     }
 
     pub(crate) fn prefix(&self, s0: &Session) -> Result<(String, Vec<Tool>)> {
-        if self.inner.sandbox.is_some() {
-            let tools = plasma_tools::docker_tools::specs()
-                .into_iter()
-                .map(|t| Tool {
-                    name: t.name.to_owned(),
-                    description: t.description.to_owned(),
-                    schema: t.schema,
-                })
-                .collect();
-            return Ok((prompt::sandbox(), tools));
-        }
+        let sandbox = self.inner.sandbox.is_some();
         let defs = self.agent_defs(Path::new(&s0.directory));
         let def = self.session_agent(&defs, s0)?;
         let allows = |n: &str| def.is_none_or(|d| d.allows(n));
-        let mut tools: Vec<Tool> = plasma_tools::all_with(&self.inner.cfg.web)
+        let specs = if sandbox {
+            plasma_tools::docker_tools::specs()
+        } else {
+            plasma_tools::all_with(&self.inner.cfg.web)
+        };
+        let mut tools: Vec<Tool> = specs
             .into_iter()
             .filter(|t| allows(t.name))
             .map(|t| Tool {
@@ -768,6 +763,9 @@ impl Kernel {
                 description,
                 schema,
             });
+        }
+        if sandbox {
+            return Ok((prompt::sandbox(), tools));
         }
         if allows(crate::board::NAME) {
             tools.push(crate::board::spec());
@@ -818,10 +816,6 @@ impl Kernel {
         sid: &str,
         turn_id: &str,
     ) -> Result<(String, Vec<Tool>, PathBuf)> {
-        if let Some(staging) = self.sandbox_directory() {
-            let (system, tools) = self.prefix(&self.session(sid)?)?;
-            return Ok((system, tools, staging.to_owned()));
-        }
         let s0 = self.session(sid)?;
         self.inner.mcp.ensure_started();
         let first = !self
@@ -841,6 +835,10 @@ impl Kernel {
                 kind::MCP_FAILED,
                 json!({ "server": server, "error": error }),
             );
+        }
+        if let Some(staging) = self.sandbox_directory() {
+            let (system, tools) = self.prefix(&s0)?;
+            return Ok((system, tools, staging.to_owned()));
         }
         self.warm_index(Path::new(&s0.directory)).await;
         let (system, tools) = self.prefix(&s0)?;
@@ -1048,7 +1046,7 @@ impl Kernel {
                         arguments: input.clone(),
                     },
                 };
-                if self.inner.sandbox.is_none() && c.name == agent::NAME {
+                if c.name == agent::NAME {
                     self.agent_tool(sid, &c.id, &input, cancel).await
                 } else {
                     self.run_tool(mid, &root, owner, cancel, None).await
@@ -1395,6 +1393,11 @@ impl Kernel {
                     "background shell disabled in Docker sandbox".into(),
                 ));
             }
+            if owner.call.name.starts_with(plasma_mcp::PREFIX) {
+                return self
+                    .call_mcp(&owner.call.name, owner.call.arguments, cancel)
+                    .await;
+            }
             return plasma_tools::docker_tools::run(
                 &sb.runner,
                 &owner.call.name,
@@ -1512,7 +1515,11 @@ impl Kernel {
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;
         }
-        match self.inner.mcp.call(name, input, &ctx.cancel).await {
+        self.call_mcp(name, input, &ctx.cancel).await
+    }
+
+    async fn call_mcp(&self, name: &str, input: Value, cancel: &CancellationToken) -> ToolRes {
+        match self.inner.mcp.call(name, input, cancel).await {
             Ok(text) => Ok(Output {
                 text,
                 ..Output::default()

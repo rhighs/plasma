@@ -220,6 +220,7 @@ pub struct Config {
     pub mcp_off: Vec<(String, String)>,
     pub web: Arc<plasma_tools::Web>,
     pub discover: bool,
+    pub discovery_dir: Option<PathBuf>,
     pub buffer: Buffer,
     pub skills: skills::Settings,
     pub skill_load: skills::Load,
@@ -248,6 +249,7 @@ impl Config {
             mcp_off: Vec::new(),
             web: Arc::default(),
             discover: false,
+            discovery_dir: None,
             buffer: Buffer::default(),
             skills: skills::Settings::default(),
             skill_load: skills::discover,
@@ -464,7 +466,11 @@ impl Kernel {
     }
 
     pub fn discovery_dir(&self) -> PathBuf {
-        self.inner.dir.join(DISCOVERY)
+        self.inner
+            .cfg
+            .discovery_dir
+            .clone()
+            .unwrap_or_else(|| self.inner.dir.join(DISCOVERY))
     }
 
     pub fn cred_dir(&self) -> &Path {
@@ -525,10 +531,7 @@ impl Kernel {
         let mut store = Store::open(dir)?;
         if let Some(sb) = &sandbox {
             for session in store.reader()?.sessions()?.val {
-                if Path::new(&session.directory) != sb.staging
-                    || session.parent_id.is_some()
-                    || session.agent.is_some()
-                {
+                if Path::new(&session.directory) != sb.staging || session.agent.is_some() {
                     return Err(Error::Invalid("foreign session in sandbox store".into()));
                 }
             }
@@ -536,6 +539,7 @@ impl Kernel {
             pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
         }
         let (resume, queued) = if sandbox.is_some() {
+            task::recover_with(&mut store, false)?;
             (Vec::new(), recover(&mut store, &HashSet::new(), false)?)
         } else if cfg.recover {
             let resume = task::recover(&mut store)?;
@@ -561,10 +565,14 @@ impl Kernel {
                 .map_err(|e| Error::Store(e.into()))?
         };
         let http = plasma_provider::http_client().map_err(Error::Provider)?;
+        let discovery = cfg
+            .discovery_dir
+            .clone()
+            .unwrap_or_else(|| dir.join(DISCOVERY));
         let stale: Vec<plasma_provider::Provider> = cfg
             .providers
             .iter()
-            .filter(|c| !plasma_provider::saved(&dir.join(DISCOVERY), c))
+            .filter(|c| !plasma_provider::saved(&discovery, c))
             .cloned()
             .collect();
         let cwd = sandbox.as_ref().map_or_else(
@@ -636,9 +644,6 @@ impl Kernel {
     }
 
     pub fn mcp_ensure_started(&self) {
-        if self.inner.sandbox.is_some() {
-            return;
-        }
         self.inner.mcp.ensure_started();
     }
 
@@ -744,9 +749,12 @@ impl Kernel {
 
     pub async fn create(&self, s: NewSession) -> Result<String> {
         if let Some(staging) = self.sandbox_directory() {
-            if s.parent_id.is_some() || s.agent.is_some() {
+            if let Some(parent) = &s.parent_id {
+                self.session(parent)?;
+            }
+            if s.agent.is_some() {
                 return Err(Error::Unavailable(
-                    "subagents disabled in Docker sandbox".into(),
+                    "custom agent profiles unavailable in Docker sandbox".into(),
                 ));
             }
             if Path::new(&s.directory) != staging {

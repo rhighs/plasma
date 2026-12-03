@@ -7,8 +7,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Component, Path, PathBuf};
 
+use plasma_kernel::Kernel;
 use plasma_kernel::local::{Local, Opts};
-use plasma_kernel::{Config, Kernel};
 use plasma_tools::docker::Runner;
 use rustix::fs::{Mode, OFlags, open};
 use serde::{Deserialize, Serialize};
@@ -371,18 +371,15 @@ async fn launch(
             separate(path, root)?;
         }
     }
-    let cfg: super::FileCfg = match fs::read_to_string(&file) {
-        Ok(s) => toml::from_str(&s).map_err(|e| format!("{file:?}: {e}"))?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Default::default(),
-        Err(e) => return Err(err(e)),
-    };
-    let providers =
-        plasma_provider::catalog(&cfg.providers.unwrap_or_default(), &file).map_err(err)?;
-    let mut config = Config::new(providers, creds);
-    config.model = cfg.model.clone();
-    if let Some(e) = cfg.effort {
-        config.effort = e;
-    }
+    let host_dir = record
+        .root
+        .clone()
+        .unwrap_or(std::env::current_dir().map_err(err)?);
+    let loaded = super::load_in(&host_dir)?;
+    let mut config = super::kernel_config(&loaded, false);
+    config.model = super::effective_model(&loaded)?;
+    let model = config.model.clone();
+    config.discovery_dir = Some(loaded.paths.data.join("discovery"));
     let store = dir.join("kernel");
     if resume {
         checked_dir(&store, true)?;
@@ -412,7 +409,7 @@ async fn launch(
         kernel.clone(),
         Opts {
             dir: directory.clone(),
-            model: cfg.model,
+            model,
             config: None,
             oauth: plasma_provider::OAuth::default(),
         },

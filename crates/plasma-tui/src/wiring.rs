@@ -1,3 +1,4 @@
+use crate::sandbox::Sandbox;
 use plasma_protocol::client::{
     Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptRequest,
     SessionCreateRequest, SessionListQuery, SessionUpdate,
@@ -40,10 +41,12 @@ pub async fn initial_session(client: &Client, args: &LaunchArgs) -> Result<Optio
     if !args.continue_session {
         return Ok(None);
     }
+    let sandbox = Sandbox::from_args(args)?.is_some();
     let page = client
         .sessions(&SessionListQuery {
             limit: Some(1),
             order: Some(Order::Desc),
+            tree: !sandbox,
             ..SessionListQuery::default()
         })
         .await

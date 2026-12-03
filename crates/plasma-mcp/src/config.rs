@@ -32,6 +32,11 @@ pub enum Transport {
         env: Vec<(String, String)>,
         cwd: Option<PathBuf>,
     },
+    DockerStdio {
+        runner: plasma_tools::docker::Runner,
+        command: String,
+        args: Vec<String>,
+    },
     Http {
         url: String,
         headers: Vec<(String, String)>,
@@ -45,6 +50,7 @@ impl Transport {
                 let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
                 format!("stdio {name}")
             }
+            Self::DockerStdio { .. } => "Docker stdio".into(),
             Self::Http { url, .. } => {
                 let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
                 let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);

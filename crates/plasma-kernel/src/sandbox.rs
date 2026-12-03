@@ -98,6 +98,43 @@ fn bind(_: &Path, _: &Runner) -> io::Result<PathBuf> {
     ))
 }
 
+pub(crate) fn configure_mcp(
+    sandbox: &Sandbox,
+    run: &mut Vec<plasma_mcp::ServerCfg>,
+    off: &mut Vec<(String, String)>,
+) {
+    use plasma_mcp::Transport;
+    run.retain_mut(|cfg| {
+        let reason = match &mut cfg.transport {
+            Transport::Stdio { env, .. } if !env.is_empty() => {
+                "explicit MCP environment is disabled in Docker sandbox"
+            }
+            Transport::Stdio { cwd: Some(dir), .. }
+                if dir != Path::new(".")
+                    && dir != Path::new("/workspace")
+                    && dir != &sandbox.staging =>
+            {
+                "MCP working directory cannot be mapped to /workspace"
+            }
+            Transport::Stdio { command, args, .. } => {
+                cfg.transport = Transport::DockerStdio {
+                    runner: sandbox.runner.clone(),
+                    command: std::mem::take(command),
+                    args: std::mem::take(args),
+                };
+                return true;
+            }
+            Transport::DockerStdio { runner, .. } => {
+                *runner = sandbox.runner.clone();
+                return true;
+            }
+            Transport::Http { .. } => "external HTTP MCP requires explicit sandbox opt-in",
+        };
+        off.push((cfg.name.clone(), reason.into()));
+        false
+    });
+}
+
 impl Kernel {
     pub fn open_sandbox(store: &Path, cfg: Config, runner: Runner) -> Result<Self> {
         if !runner.running().map_err(Error::Unavailable)? {
@@ -108,17 +145,16 @@ impl Kernel {
 
     fn open_validated_sandbox(store: &Path, mut cfg: Config, runner: Runner) -> Result<Self> {
         let staging = bind(store, &runner).map_err(|e| Error::Invalid(e.to_string()))?;
-        cfg.mcp.clear();
-        cfg.mcp_off.clear();
+        let sandbox = Sandbox { runner, staging };
+        configure_mcp(&sandbox, &mut cfg.mcp, &mut cfg.mcp_off);
         cfg.mcp_lazy = true;
         cfg.skills = crate::skills::Settings {
             enabled: false,
             model: false,
         };
         cfg.recover = false;
-        cfg.discover = false;
         cfg.system = None;
-        Self::open_inner(store, cfg, Some(Sandbox { runner, staging }))
+        Self::open_inner(store, cfg, Some(sandbox))
     }
 
     pub fn sandbox_directory(&self) -> Option<&Path> {
@@ -146,7 +182,7 @@ impl Kernel {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::{NewSession, mcpcfg, monitor};
+    use crate::{NewSession, monitor};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
@@ -185,6 +221,69 @@ mod tests {
         cfg
     }
 
+    #[test]
+    fn sandbox_mcp_policy_preserves_disabled_entries_and_reasons() {
+        use plasma_mcp::Transport;
+        let mut cfg = config();
+        let base = cfg.mcp[0].clone();
+        let sandbox = Sandbox {
+            runner: runner("a"),
+            staging: PathBuf::from("/staging"),
+        };
+        for (name, dir) in [
+            ("workspace", "/workspace"),
+            ("stage", "/staging"),
+            ("relative", "."),
+            ("bad-cwd", "/host"),
+        ] {
+            let mut s = base.clone();
+            s.name = name.into();
+            if let Transport::Stdio { cwd, .. } = &mut s.transport {
+                *cwd = Some(dir.into());
+            }
+            cfg.mcp.push(s);
+        }
+        let mut s = base.clone();
+        s.name = "with-env".into();
+        if let Transport::Stdio { env, .. } = &mut s.transport {
+            env.push(("EXAMPLE".into(), "dummy".into()));
+        }
+        cfg.mcp.push(s);
+        cfg.mcp.push(plasma_mcp::ServerCfg {
+            name: "external".into(),
+            transport: Transport::Http {
+                url: "https://example.invalid".into(),
+                headers: Default::default(),
+            },
+            ..base
+        });
+        cfg.mcp_off.push(("already-off".into(), "by config".into()));
+        configure_mcp(&sandbox, &mut cfg.mcp, &mut cfg.mcp_off);
+        assert_eq!(cfg.mcp.len(), 4);
+        assert!(cfg.mcp.iter().all(|s| matches!(&s.transport, Transport::DockerStdio { runner, .. } if runner == &sandbox.runner)));
+        assert_eq!(
+            cfg.mcp_off
+                .iter()
+                .map(|(n, r)| (n.as_str(), r.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("already-off", "by config"),
+                (
+                    "bad-cwd",
+                    "MCP working directory cannot be mapped to /workspace"
+                ),
+                (
+                    "with-env",
+                    "explicit MCP environment is disabled in Docker sandbox"
+                ),
+                (
+                    "external",
+                    "external HTTP MCP requires explicit sandbox opt-in"
+                ),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn policy_precedes_startup_and_ignores_workspace_settings() {
         let d = private_parent().unwrap();
@@ -192,15 +291,12 @@ mod tests {
         let data = d.path().join("kernel");
         let k = Kernel::open_validated_sandbox(&data, config(), runner("a")).unwrap();
         assert!(!k.inner.cfg.recover && !k.inner.cfg.discover);
-        assert!(k.inner.cfg.mcp.is_empty());
-        k.mcp_apply(mcpcfg::Resolved {
-            run: config().mcp,
-            off: vec![],
-        })
-        .await;
-        k.mcp_ensure_started();
-        assert!(k.mcp_status().is_empty());
-        assert!(k.mcp_connect("host-only").is_err());
+        assert!(matches!(
+            &k.inner.cfg.mcp[0].transport,
+            plasma_mcp::Transport::DockerStdio { runner: r, command, .. }
+                if *r == runner("a") && command == "never-start-me"
+        ));
+        assert!(k.mcp_status().iter().any(|s| s.name == "host-only"));
         k.set_skill_settings(crate::skills::Settings {
             enabled: true,
             model: true,
@@ -227,7 +323,16 @@ mod tests {
         assert!(!system.contains("canary") && !system.contains(&stage.display().to_string()));
         let mut names: Vec<_> = tools.into_iter().map(|t| t.name).collect();
         names.sort();
-        assert_eq!(names, ["edit", "read", "shell", "write"]);
+        assert_eq!(names, ["agent", "edit", "read", "shell", "write"]);
+        let child = k
+            .create(NewSession {
+                parent_id: Some(sid.clone()),
+                ..new(&stage)
+            })
+            .await
+            .unwrap();
+        let (_, child_tools) = k.prefix(&k.session(&child).unwrap()).unwrap();
+        assert!(!child_tools.iter().any(|t| t.name == "agent"));
         k.set_monitor_session(Some(&sid));
         assert!(k.monitor_token(&sid).is_none());
         assert!(monitor::jobs_api::tick(&data, &sid, "x").await.is_err());

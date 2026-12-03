@@ -694,8 +694,7 @@ fn start(l: &Loaded) -> Result<Running, String> {
     start_with_recovery(l, true)
 }
 
-fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
-    std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
+fn kernel_config(l: &Loaded, recover: bool) -> plasma_kernel::Config {
     let mut cfg = plasma_kernel::Config::new(l.providers.clone(), l.paths.creds());
     cfg.model = l.model.clone();
     if let Some(e) = &l.effort {
@@ -713,6 +712,12 @@ fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
     cfg.web = Arc::clone(&l.web);
     cfg.mcp = l.mcp.clone();
     cfg.mcp_off = l.mcp_off.clone();
+    cfg
+}
+
+fn start_with_recovery(l: &Loaded, recover: bool) -> Result<Running, String> {
+    std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
+    let cfg = kernel_config(l, recover);
     diagnostics::init();
     let kernel = Kernel::open(&l.paths.data, cfg).map_err(|e| e.to_string())?;
     let local = Local::new(

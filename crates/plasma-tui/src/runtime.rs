@@ -514,11 +514,7 @@ impl Runtime {
         let config = loaded.config;
         let theme = Theme::detect(terminal::environment);
         let keymap = KeyMap::from_config(&config).map_err(|error| error.to_string())?;
-        let settings = if sandbox.is_some() {
-            Default::default()
-        } else {
-            crate::state::load_preferences().settings
-        };
+        let settings = crate::state::load_preferences().settings;
         events
             .subscribe()
             .await
@@ -1917,9 +1913,7 @@ impl Runtime {
                 }
                 Effect::PersistSettings(settings) => {
                     self.apply_settings(&settings);
-                    if self.sandbox.is_none()
-                        && let Err(error) = crate::state::save_settings(&settings)
-                    {
+                    if let Err(error) = crate::state::save_settings(&settings) {
                         self.log.event(&format!("settings not saved: {error}"));
                         self.send(Msg::Notice {
                             text: format!("settings not saved: {error}"),

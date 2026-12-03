@@ -66,7 +66,6 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         Effect::FetchAgents => Msg::AgentsLoaded(vec![]),
         Effect::FetchCommands => Msg::CommandsLoaded(vec![]),
         Effect::FetchSkills => catalog(CatalogPart::Skills),
-        Effect::FetchMcp => catalog(CatalogPart::Mcp),
         Effect::FetchIntegrations => catalog(CatalogPart::Integrations),
         Effect::FetchMcpCandidates => Msg::McpCandidates(vec![]),
         Effect::FindFiles { .. }
@@ -107,6 +106,7 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         | Effect::CancelTasks { .. }
         | Effect::FetchLocation
         | Effect::FetchConfig
+        | Effect::FetchMcp
         | Effect::FetchModels
         | Effect::AdmitPrompt { .. }
         | Effect::Interrupt { .. }

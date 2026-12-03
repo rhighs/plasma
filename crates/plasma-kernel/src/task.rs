@@ -1169,7 +1169,9 @@ impl Kernel {
         Option<Worktree>,
         Option<OwnedSemaphorePermit>,
     )> {
-        self.require_host("subagents")?;
+        if isolate {
+            self.require_host("host worktrees")?;
+        }
         let p = self.session(parent)?;
         let defs = self.agent_defs(Path::new(&p.directory));
         let def = spec
@@ -1847,6 +1849,10 @@ pub(crate) fn reason(e: &Event) -> String {
 }
 
 pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
+    recover_with(store, true)
+}
+
+pub(crate) fn recover_with(store: &mut plasma_store::Store, replay: bool) -> Result<Vec<Task>> {
     let read = store.reader()?;
     let now = now();
     let mut evs = Vec::new();
@@ -1866,7 +1872,7 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
             {
                 continue;
             }
-            if t.kind != "shell" && !t.session_id.is_empty() {
+            if replay && t.kind != "shell" && !t.session_id.is_empty() {
                 resume.push(t);
                 continue;
             }

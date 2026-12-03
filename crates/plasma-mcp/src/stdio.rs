@@ -120,9 +120,16 @@ impl Link {
             c.args(args);
             c
         };
-        cmd.envs(env.iter().map(|(k, v)| (k, v)))
-            .current_dir(cwd)
-            .stdin(Stdio::piped())
+        cmd.envs(env.iter().map(|(k, v)| (k, v))).current_dir(cwd);
+        Self::spawn(cmd, command, changed)
+    }
+
+    pub(crate) fn spawn(
+        mut cmd: tokio::process::Command,
+        command: &str,
+        changed: mpsc::UnboundedSender<()>,
+    ) -> Result<Self, Fail> {
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);

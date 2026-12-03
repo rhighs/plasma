@@ -4,6 +4,8 @@ Running `plasma` opens the terminal UI in your current directory. `plasma run` a
 
 `plasma sandbox` works in any directory. From home or outside a Git worktree, it starts empty and does not import host files. Use `plasma sandbox diff <id>` to export work from it. Inside a Git worktree it imports tracked files under the current directory and can apply changes back there. The sandbox input has a blue outline and the status bar shows its image.
 
+Plasma, its settings, and provider requests stay on the host. Shell and file tools run in the container; child agents share that workspace. The MCP picker shows your configured servers. Stdio servers run inside the image, so their commands must be installed there. HTTP servers and stdio servers that require a host directory or explicit environment variables are listed but disabled. Cancelling an active Docker tool can stop the shared container. Quitting keeps it for `resume` or `diff`; `discard` removes it.
+
 ## Interactive sessions
 
 ```sh
