@@ -306,14 +306,13 @@ impl Drop for Interrupt {
 
 fn confirm(question: &str, yes: bool, interrupt: &Interrupt) -> Result<()> {
     interrupt.wait(false)?;
-    eprintln!("{question}");
     if yes {
         return Ok(());
     }
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err("confirmation needs a terminal or explicit --yes".into());
     }
-    eprint!("Continue? [y/N] ");
+    eprint!("{question} [y/N] ");
     io::stderr().flush().map_err(err)?;
     interrupt.wait(true)?;
     let mut line = String::new();
@@ -422,10 +421,7 @@ async fn launch(
         data_dir: Some(data_dir),
         directory: Some(directory),
         continue_session: resume,
-        sandbox: Some(format!(
-            "{} | {} | network {} | /workspace",
-            r.context, r.image, r.network
-        )),
+        sandbox: Some(r.image.clone()),
         ..Default::default()
     };
     interrupt.wait(false)?;
@@ -442,23 +438,32 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         .and_then(|p| p.canonicalize())
         .map_err(err)?;
     let home = plasma_store::home_dir().and_then(|p| p.canonicalize().ok());
-    let root = if home.as_ref() == Some(&cwd) {
-        None
-    } else {
-        match cwd.join(".git").symlink_metadata() {
-            Ok(_) => Some(cwd),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(err(e)),
+    let paths = super::Paths::get()?;
+    let mut project = false;
+    for dir in cwd
+        .ancestors()
+        .take_while(|dir| Some(*dir) != home.as_deref())
+    {
+        if dir.file_name().is_some_and(|s| s == ".git") {
+            break;
         }
-    };
-    if let Some(root) = &root {
-        separate(data, root)?;
+        if dir.join(".git").try_exists().map_err(err)? {
+            project = true;
+            break;
+        }
     }
-    if opts.image.is_none() {
-        let path = super::Paths::get()?.file();
-        if let Some(root) = &root {
-            separate(&path, root)?;
+    if project {
+        for path in [data, &paths.file(), &paths.creds()] {
+            let private = resolved(path)?;
+            if private.starts_with(&cwd) || cwd.starts_with(&private) {
+                project = false;
+                break;
+            }
         }
+    }
+    let root = project.then_some(cwd);
+    if opts.image.is_none() {
+        let path = paths.file();
         opts.image = match fs::read_to_string(&path) {
             Ok(text) => toml::from_str::<super::FileCfg>(&text)
                 .map_err(|e| format!("{path:?}: {e}"))?
@@ -472,25 +477,28 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         Some(root) => workspace::plan(root, &opts.includes)?,
         None if opts.includes.is_empty() => workspace::empty(),
         None => {
-            return Err(
-                "--include requires a Git worktree root outside your home directory itself".into(),
-            );
+            return Err("--include requires a project directory inside a Git worktree".into());
         }
     };
     let source = source_label(root.as_deref());
     let n = manifest.paths.len();
     let network = opts.network.as_deref().unwrap_or("none");
-    confirm(
-        &format!(
-            "Create a Docker sandbox for {source} ({n} paths; explicit includes {:?})? Context {:?}, image {:?}, network {}. Image setup may use the network; project files are sent only after the destination is shown.",
-            opts.includes,
-            opts.context.as_deref().unwrap_or("(current)"),
-            opts.image.as_deref().unwrap_or("(maintained)"),
-            network
-        ),
-        opts.yes,
-        &interrupt,
-    )?;
+    let mut question = if root.is_none() {
+        "Start an empty sandbox".to_owned()
+    } else {
+        format!("Start a sandbox for {source}")
+    };
+    if let Some(context) = &opts.context {
+        question.push_str(&format!(" on {context:?}"));
+    }
+    if let Some(image) = &opts.image {
+        question.push_str(&format!(" with {image:?}"));
+    }
+    if network != "none" {
+        question.push_str(" with network access");
+    }
+    question.push('?');
+    confirm(&question, opts.yes, &interrupt)?;
     let registry = registry(data, true)?;
     let id = plasma_kernel::session_id().map_err(err)?;
     let dir = registry.join(&id);
@@ -506,7 +514,6 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         runner: None,
     };
     let _lock = reserve(&dir, &record)?;
-    eprintln!("Sandbox {id}");
     let r = Runner::create_for(opts.context.as_deref(), opts.image.as_deref(), network, &id)
         .map_err(|e| format!("{e}; {}", recover(&record)))?;
     record.runner = Some(r.clone());
@@ -514,11 +521,13 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     let imported = (|| {
         save(&dir, &record)?;
         r.validate_for(&id)?;
-        confirm(
-            &format!("Send {n} snapshot paths from {source} to {}?", identity(&r)),
-            opts.yes,
-            &interrupt,
-        )?;
+        if n != 0 {
+            confirm(
+                &format!("Copy {n} files from {source} to {}?", identity(&r)),
+                opts.yes,
+                &interrupt,
+            )?;
+        }
         workspace::import(&manifest, &r, &dir)?;
         interrupt.wait(false)
     })();
@@ -531,7 +540,7 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     }
     let result = launch(&dir, &mut record, &r, false, &interrupt).await;
     let stopped = r.stop();
-    eprintln!("Sandbox {id} retained. No changes applied to the host.");
+    eprintln!("Saved sandbox {id}.");
     cleanup_result(result, stopped)
 }
 
@@ -598,7 +607,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
             &interrupt,
         )?;
         fs::remove_dir_all(&dir).map_err(err)?;
-        println!("Discarded local reservation {id}; no Docker operation was performed.");
+        println!("Discarded reservation {id}.");
         return Ok(());
     };
     let r = &runner;
@@ -617,11 +626,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
     let interrupt = Interrupt::arm()?;
     if op == "discard" {
         confirm(
-            &format!(
-                "Discard sandbox {id}, its private sessions and all unapplied changes?\n{}; container {}",
-                identity(r),
-                r.container
-            ),
+            &format!("Delete sandbox {id} and its unapplied changes?"),
             yes,
             &interrupt,
         )?;
@@ -651,24 +656,19 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
         return show_patch(&patch, io::stdout().lock(), io::stdout().is_terminal());
     }
     if patch.is_empty() {
-        println!("No sandbox changes to apply.");
+        println!("No changes.");
         return Ok(());
     }
     if !yes && io::stderr().is_terminal() {
         show_patch(&patch, io::stderr().lock(), true)?;
     }
     confirm(
-        &format!(
-            "Apply {} patch bytes from sandbox {id} to the original host worktree {:?}? The Git index will not be changed.",
-            patch.len(),
-            verify_target(&rec)?
-        ),
+        &format!("Apply changes to {:?}?", verify_target(&rec)?),
         yes,
         &interrupt,
     )?;
-    let target = verify_target(&rec)?;
-    workspace::apply(target, &patch)?;
-    println!("Applied sandbox {id} to {target:?}.");
+    workspace::apply(verify_target(&rec)?, &patch)?;
+    println!("Applied.");
     Ok(())
 }
 

@@ -29,6 +29,7 @@ Color communicates state rather than identity, with one practical exception: you
 | `FeedbackWarning` | `#e5c07b` | light yellow | Non-fatal warnings, provider retries, and elevated host resource pressure. |
 | `FeedbackError` | `#ef6f6b` | light red | Command failures, rejected prompts, offline state, and critical host resource pressure. |
 | `Attention` | `#5fc8d8` | light cyan | Footer `new output` badge when scrolled back or unfocused. |
+| `SandboxBorder` | `#7aa7ff` | light blue | Input outline and sandbox image in the status bar. In mono, the `SANDBOX` label identifies the mode. |
 | `ComposerCommand` | `#7aa7ff` | light blue | Recognized slash commands inside the composer (bold in mono). |
 | `ComposerPaste` | `#a6adbb` | gray | Collapsed paste pills such as `[Pasted text #1 +42 lines]` (italic in every tier). |
 | `ModeOn` | `#5fd79a` | light green | Enabled toggle states in completions and `/settings` (bold in mono). |

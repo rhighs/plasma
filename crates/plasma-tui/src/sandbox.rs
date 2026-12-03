@@ -37,7 +37,7 @@ impl Sandbox {
     ) -> Line<'static> {
         let mut line = Line::from(Span::styled(
             layout::fit_end(&self.0, usize::from(width), ""),
-            theme.style(TextRole::ModeOn),
+            theme.style(TextRole::SandboxBorder),
         ));
         let used = u16::try_from(layout::measured(&line)).unwrap_or(width);
         let room = width.saturating_sub(used.saturating_add(2));
@@ -135,7 +135,7 @@ mod tests {
     fn sandbox_launch_has_no_implicit_host_paths() -> Result<(), String> {
         let mut args = LaunchArgs::default();
         assert!(Sandbox::from_args(&args)?.is_none());
-        args.sandbox = Some("local image=test network=none".into());
+        args.sandbox = Some("alpine:3.23".into());
         assert!(Sandbox::from_args(&args).is_err());
         let base = std::env::temp_dir();
         args.directory = Some(base.join("stage").display().to_string());
@@ -147,8 +147,20 @@ mod tests {
                 .footer(width, Theme::default(), |_| Line::from("ready"))
                 .to_string()
         };
-        assert_eq!(footer(80), "SANDBOX  local image=test network=none  ready");
+        assert_eq!(footer(80), "SANDBOX  alpine:3.23  ready");
         assert_eq!(footer(7), "SANDBOX");
+        let theme = Theme::new(
+            crate::theme::ColorTier::Ansi16,
+            crate::theme::GlyphTier::Blocks,
+        );
+        assert_eq!(
+            theme.with_sandbox(true).composer_border().fg,
+            Some(ratatui::style::Color::LightBlue)
+        );
+        assert_ne!(
+            theme.composer_border(),
+            theme.with_sandbox(true).composer_border()
+        );
         args.sandbox = Some("  \n ".into());
         assert!(Sandbox::from_args(&args).is_err());
         Ok(())

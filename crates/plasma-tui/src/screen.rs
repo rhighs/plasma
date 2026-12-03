@@ -278,7 +278,7 @@ fn render_border(
     let mut notice = notice.clone();
     notice
         .spans
-        .push(Span::styled(corner, theme.style(TextRole::ComposerBorder)));
+        .push(Span::styled(corner, theme.composer_border()));
     let width = layout::measured(&notice) as u16;
     let x = area.right().saturating_sub(width).max(area.x);
     frame.render_widget(

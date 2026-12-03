@@ -538,7 +538,7 @@ impl Runtime {
             .or(settings.screen_mode())
             .or(config.terminal.screen)
             .unwrap_or_default();
-        let theme = themed(theme, &settings);
+        let theme = themed(theme, &settings).with_sandbox(sandbox.is_some());
         ratatui::crossterm::style::force_color_output(theme.color_tier() != ColorTier::Mono);
         let terminal = TerminalSession::start_with_config(
             config.terminal.kitty_keyboard,

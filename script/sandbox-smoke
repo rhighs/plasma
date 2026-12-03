@@ -209,17 +209,31 @@ def workflow(root, ctx, image, bins):
         require(not records() and not docker('ps', '-aq', '--no-trunc', '--filter', f'id={pinned}').stdout.strip(),
                 'discard left the local record or container behind')
         pinned = None
-        config.write_text(provider_config + f'\n[sandbox]\nimage = "{image_id}"\n')
+        config.write_text(provider_config + f'\n[sandbox]\nimage = "{image}"\n')
         home = Path(env['HOME'])
         (home / 'home-only-marker').write_text('must stay on the host')
         s.tmux('resize-window', '-t', s.pane, '-x', '44', '-y', '12')
         plain = home / 'tmp'
         plain.mkdir()
         (plain / 'local-note').write_text('must stay on the host')
+        nested = repo / 'subdir'
+        nested.mkdir()
+        (nested / 'inside').write_text('tracked')
+        run(['git', 'add', 'subdir/inside'], cwd=repo)
+        cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name, '--yes'])
+        s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(nested), cmd)
+        wait(s, 'nested workspace did not launch', lambda: 'SANDBOX' in drive.grab(s))
+        row, = records()
+        record = json.loads(row.read_text())
+        sandbox, pinned = record['id'], record['runner']['container']
+        docker('exec', pinned, 'sh', '-ec', 'test -f /workspace/inside && test ! -e /workspace/note')
+        leave()
+        cli('discard', sandbox, '--yes')
+        pinned = None
         for cwd in (home, plain):
             cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name, '--yes'])
             s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(cwd), cmd)
-            wait(s, 'scratch workspace did not launch', lambda: 'SANDBOX' in drive.grab(s))
+            wait(s, 'scratch workspace did not launch', lambda: f'SANDBOX  {image[:12]}' in drive.grab(s))
             row, = records()
             record = json.loads(row.read_text())
             sandbox, pinned = record['id'], record['runner']['container']

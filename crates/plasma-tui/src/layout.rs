@@ -1073,7 +1073,7 @@ pub fn rule_line(width: u16, theme: Theme) -> Line<'static> {
     if width == 0 {
         return Line::default();
     }
-    let border = theme.style(TextRole::ComposerBorder);
+    let border = theme.composer_border();
     if width == 1 {
         return Line::from(Span::styled(theme.rule(1), border));
     }
@@ -1096,7 +1096,7 @@ pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
         theme.overflow(),
     );
     let rest = usize::from(width).saturating_sub(measure(&title) + 5);
-    let border = theme.style(TextRole::ComposerBorder);
+    let border = theme.composer_border();
     Line::from(vec![
         Span::styled(format!("{left}{} ", theme.rule(1)), border),
         Span::styled(
@@ -1114,7 +1114,7 @@ pub fn composer_bottom(width: u16, theme: Theme) -> Line<'static> {
     if width == 0 {
         return Line::default();
     }
-    let border = theme.style(TextRole::ComposerBorder);
+    let border = theme.composer_border();
     if width == 1 {
         return Line::from(Span::styled(theme.rule(1), border));
     }
@@ -1132,7 +1132,7 @@ pub fn composer_row(line: &Line<'static>, width: u16, theme: Theme) -> Line<'sta
     if width < COMPOSER_INSET {
         return clip_line(line.clone(), width, theme);
     }
-    let border = theme.style(TextRole::ComposerBorder);
+    let border = theme.composer_border();
     let inner = width - COMPOSER_INSET;
     if inner == 0 {
         return Line::from(Span::styled(
@@ -1158,7 +1158,7 @@ pub fn latest_rule(below: usize, width: u16, theme: Theme) -> Line<'static> {
     };
     let [left, right, _, _] = theme.corners();
     let rest = width.saturating_sub(3 + measure(&label) as u16);
-    let border = theme.style(TextRole::ComposerBorder);
+    let border = theme.composer_border();
     Line::from(vec![
         Span::styled(format!("{left}{}", theme.rule(1)), border),
         Span::styled(label, theme.style(TextRole::ComposerText)),

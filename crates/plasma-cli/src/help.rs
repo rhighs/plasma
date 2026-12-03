@@ -99,7 +99,7 @@ fn page(name: &str) -> Option<Page> {
                 "plasma sandbox list",
                 "plasma sandbox status|resume|diff|apply|discard <id>",
             ],
-            about: "Start a Docker workspace from any directory. At a Git worktree root, copy project files; elsewhere, including home, start empty.",
+            about: "Start a Docker workspace from any directory. Inside a Git worktree, copy tracked files under the current directory; elsewhere, including home, start empty.",
             sections: &[(
                 "Options",
                 &[

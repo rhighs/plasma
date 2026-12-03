@@ -137,6 +137,7 @@ pub enum TextRole {
     ComposerMarker,
     ComposerText,
     ComposerBorder,
+    SandboxBorder,
     ComposerCommand,
     ComposerPaste,
     ModeOn,
@@ -178,7 +179,7 @@ impl TextRole {
             Self::Faint => (0x6d, 0x74, 0x82),
             Self::Running | Self::BarFill => (0xf0, 0xa8, 0x42),
             Self::ResumedRunning => (0xc2, 0xa4, 0xff),
-            Self::Waiting => (0x7a, 0xa7, 0xff),
+            Self::Waiting | Self::SandboxBorder => (0x7a, 0xa7, 0xff),
             Self::Done | Self::ModeOn => (0x5f, 0xd7, 0x9a),
             Self::Failed => (0xf2, 0x6d, 0x6d),
             Self::Queued => (0x8b, 0x90, 0x9c),
@@ -233,9 +234,11 @@ impl TextRole {
             Self::ProseStrong => (0x26, 0x5d, 0x72),
             Self::Link => (0x43, 0x38, 0xca),
             Self::Running | Self::BarFill => (0xa3, 0x5c, 0x00),
-            Self::Waiting | Self::FormSelected | Self::Selected | Self::ComposerCommand => {
-                (0x2f, 0x62, 0xc9)
-            }
+            Self::Waiting
+            | Self::SandboxBorder
+            | Self::FormSelected
+            | Self::Selected
+            | Self::ComposerCommand => (0x2f, 0x62, 0xc9),
             Self::Done | Self::DiffAdded | Self::ModeOn => (0x1a, 0x7f, 0x4b),
             Self::Failed | Self::Error | Self::DiffRemoved | Self::FeedbackError => {
                 (0xc0, 0x36, 0x2f)
@@ -287,7 +290,7 @@ impl TextRole {
             Self::BarTrack => Color::DarkGray,
             Self::Running | Self::BarFill => Color::Yellow,
             Self::ResumedRunning => Color::LightMagenta,
-            Self::Waiting => Color::LightBlue,
+            Self::Waiting | Self::SandboxBorder => Color::LightBlue,
             Self::Done | Self::ModeOn => Color::LightGreen,
             Self::Failed => Color::LightRed,
             Self::FormText | Self::FormOption => Color::Reset,
@@ -324,6 +327,7 @@ pub struct Theme {
     links: bool,
     light: bool,
     opaque: bool,
+    sandbox: bool,
 }
 
 impl Default for Theme {
@@ -334,6 +338,7 @@ impl Default for Theme {
             links: false,
             light: false,
             opaque: false,
+            sandbox: false,
         }
     }
 }
@@ -384,7 +389,20 @@ impl Theme {
             links: false,
             light: false,
             opaque: false,
+            sandbox: false,
         }
+    }
+
+    pub(crate) fn with_sandbox(self, sandbox: bool) -> Self {
+        Self { sandbox, ..self }
+    }
+
+    pub(crate) fn composer_border(self) -> Style {
+        self.style(if self.sandbox {
+            TextRole::SandboxBorder
+        } else {
+            TextRole::ComposerBorder
+        })
     }
 
     pub fn links(self) -> bool {
@@ -401,6 +419,7 @@ impl Theme {
             glyph: GlyphTier::detect(&get),
             links: hyperlinks(&get),
             light: light_background(&get),
+            sandbox: false,
             opaque: get("PLASMA_THEME_BACKGROUND").as_deref() == Some("opaque"),
         }
     }

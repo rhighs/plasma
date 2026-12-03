@@ -60,6 +60,16 @@ fn git(dir: &Path) -> Command {
     c
 }
 
+fn project_git(dir: &Path) -> Result<Command> {
+    let root = dir
+        .ancestors()
+        .find(|p| p.join(".git").exists())
+        .ok_or("Git worktree not found")?;
+    let mut cmd = git(dir);
+    cmd.env("GIT_CEILING_DIRECTORIES", root.parent().unwrap_or(root));
+    Ok(cmd)
+}
+
 fn output(c: &mut Command) -> Result<Vec<u8>> {
     let o = c.output().map_err(err)?;
     if !o.status.success() {
@@ -118,10 +128,8 @@ fn layout<'a>(paths: impl Iterator<Item = &'a String>) -> Result<()> {
 
 fn project(root: &Path) -> Result<PathBuf> {
     let root = root.canonicalize().map_err(err)?;
-    if output(git(&root).args(["rev-parse", "--is-inside-work-tree", "--show-prefix"]))?
-        != b"true\n\n"
-    {
-        return Err("start the sandbox at the Git worktree root".into());
+    if output(project_git(&root)?.args(["rev-parse", "--is-inside-work-tree"]))? != b"true\n" {
+        return Err("workspace source is not in a Git worktree".into());
     }
     Ok(root)
 }
@@ -229,7 +237,7 @@ fn read_blob(root: &File, path: &str, budget: usize) -> Result<Option<(Blob, u32
 }
 
 fn ignored(root: &Path, path: &str) -> Result<bool> {
-    let mut c = git(root);
+    let mut c = project_git(root)?;
     c.env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("GIT_CONFIG_NOSYSTEM");
     for key in [
@@ -261,14 +269,15 @@ fn ignored(root: &Path, path: &str) -> Result<bool> {
 }
 
 fn tracked(root: &Path, path: &str) -> Result<bool> {
-    let out = output(git(root).args(["--literal-pathspecs", "ls-files", "-z", "--", path]))?;
+    let out =
+        output(project_git(root)?.args(["--literal-pathspecs", "ls-files", "-z", "--", path]))?;
     Ok(out.strip_suffix(&[0]) == Some(path.as_bytes()))
 }
 
 pub fn plan(root: &Path, includes: &[String]) -> Result<Manifest> {
     let root = project(root)?;
     let mut paths = BTreeSet::new();
-    for entry in output(git(&root).args(["ls-files", "--stage", "-t", "-z"]))?
+    for entry in output(project_git(&root)?.args(["ls-files", "--stage", "-t", "-z"]))?
         .split(|&b| b == 0)
         .filter(|s| !s.is_empty())
     {
@@ -816,6 +825,22 @@ mod tests {
             exec,
             data: data.into(),
         }
+    }
+
+    #[test]
+    fn nested_workspace_uses_only_files_below_the_launch_directory() {
+        let repo = repo();
+        let dir = repo.path().join("nested");
+        fs::create_dir(&dir).unwrap();
+        fs::write(repo.path().join("outside"), "unchanged").unwrap();
+        fs::write(dir.join("note"), "before").unwrap();
+        add(repo.path());
+        let snapshot = plan(&dir, &[]).unwrap();
+        assert_eq!(snapshot.paths, ["note"]);
+        let after = Tree::from([("note".into(), blob(b"after", false))]);
+        apply(&dir, &diff(&snapshot.tree, &after).unwrap()).unwrap();
+        assert_eq!(fs::read(dir.join("note")).unwrap(), b"after");
+        assert_eq!(fs::read(repo.path().join("outside")).unwrap(), b"unchanged");
     }
 
     #[test]
