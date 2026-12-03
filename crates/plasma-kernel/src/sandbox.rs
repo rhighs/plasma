@@ -162,10 +162,10 @@ mod tests {
         }
     }
 
-    fn private_parent() -> tempfile::TempDir {
-        let d = tempfile::tempdir().unwrap();
-        fs::set_permissions(d.path(), fs::Permissions::from_mode(0o700)).unwrap();
-        d
+    fn private_parent() -> std::io::Result<tempfile::TempDir> {
+        let d = tempfile::tempdir()?;
+        fs::set_permissions(d.path(), fs::Permissions::from_mode(0o700))?;
+        Ok(d)
     }
 
     fn config() -> Config {
@@ -187,7 +187,7 @@ mod tests {
 
     #[tokio::test]
     async fn policy_precedes_startup_and_ignores_workspace_settings() {
-        let d = private_parent();
+        let d = private_parent().unwrap();
         fs::write(d.path().join("AGENTS.md"), "parent-settings-canary").unwrap();
         let data = d.path().join("kernel");
         let k = Kernel::open_validated_sandbox(&data, config(), runner("a")).unwrap();
@@ -269,7 +269,7 @@ mod tests {
 
     #[tokio::test]
     async fn stores_are_private_and_bound_to_one_runner_and_staging_directory() {
-        let d = private_parent();
+        let d = private_parent().unwrap();
         let a = d.path().join("a");
         let b = d.path().join("b");
         let k = Kernel::open_validated_sandbox(&a, config(), runner("a")).unwrap();
