@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="#see-plasma-in-action">Demos</a> |
+  <a href="#screenshots">Screenshots</a> |
   <a href="#install">Install</a> |
   <a href="docs/cheatsheet.md">Keys &amp; commands</a> |
   <a href="docs/settings.md">Settings</a> |
@@ -32,32 +32,23 @@
   </a>
 </p>
 
-## See Plasma in action
+## Screenshots
 
 **Inspect a tool call.** Ask which port the server uses, then press `Ctrl+O` to expand the file read. You can see the exact line behind the answer: `port = 8080`.
 
-![Plasma opens server.toml and shows the port setting before answering](assets/demo/file-read.gif)
-
-[Still screenshot](assets/demo/file-read.png) · [Terminal recording](assets/demo/file-read.cast)
+![Plasma opens server.toml and shows the port setting before answering](assets/demo/file-read.png)
 
 **Follow parallel work.** Open `/tasks` to see one agent reviewing the rollback guide while another checks the smoke tests. Select a task and press `Enter` to inspect it.
 
 ![Plasma's task inspector showing the rollback review and smoke-test check both running](assets/demo/parallel.png)
 
-[Terminal recording](assets/demo/parallel.cast). Both demos use the real Plasma UI with scripted replies from a local replay provider. From a clone, play them in your terminal with [asciinema](https://asciinema.org/):
-
-```sh
-asciinema play assets/demo/file-read.cast
-asciinema play assets/demo/parallel.cast
-```
-
 ## Why Plasma
 
-- **Terminal-first UI.** Run fullscreen or inline with keyboard navigation, live host stats, expandable tool output, and a live viewer for background shell logs.
-- **Bring your own model.** Connect Anthropic, OpenAI, OpenRouter, or any OpenAI-compatible server. Local models over Ollama or LM Studio too.
-- **Parallel subagents.** Delegate tasks to child sessions and inspect or stop them from the prompt.
-- **Local sessions.** Conversations, tool output, and token counts are stored in plain JSONL files on disk so you can reopen any session later.
-- **MCP &amp; ACP v2 native.** Connect stdio/HTTP MCP servers (with OAuth and import from Codex or OpenCode), or run `plasma acp` as a foreground Agent Client Protocol v2 server for editors like Zed.
+- **Stay in the terminal.** Fullscreen or inline. Every tool call has receipts.
+- **Pick your model.** Claude, GPT, or the one on your laptop. Your call.
+- **One agent? Cute.** Run a squad in parallel. Bench anyone mid-task.
+- **Your disk, your history.** Sessions live on your disk as JSONL. `/resume` brings them back.
+- **MCP tools. Zed over ACP v2.** Already built in.
 
 ## Install
 
