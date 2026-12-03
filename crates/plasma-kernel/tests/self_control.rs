@@ -406,6 +406,8 @@ async fn set_model_hot_swaps_running_subagent_and_updates_task_snapshot() -> Tes
                 .as_array()
                 .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"));
             if is_root {
+                assert_eq!(req.route, "POST /alpha/v1/chat/completions HTTP/1.1");
+                assert_eq!(req.body["model"], "m-a");
                 root_step += 1;
                 match root_step {
                     1 => {
@@ -417,7 +419,7 @@ async fn set_model_hot_swaps_running_subagent_and_updates_task_snapshot() -> Tes
                                 "description": "worker",
                                 "prompt": "read note.txt then reply",
                                 "name": "worker",
-                                "model": "alpha/m-a",
+                                "model": "varco/opencode-go-a/glm-5.3-flash",
                                 "run_in_background": true,
                             }),
                         );
@@ -497,12 +499,23 @@ async fn set_model_hot_swaps_running_subagent_and_updates_task_snapshot() -> Tes
     let mut cfg = Config::new(
         vec![
             make_provider("alpha", addr, vec![model_spec("m-a", 200_000, Vec::new())]),
+            make_provider("varco", addr, Vec::new()),
             make_provider("beta", addr, vec![model_spec("m-b", 200_000, Vec::new())]),
         ],
         tmp.path().join("cred"),
     );
     cfg.model = Some("alpha/m-a".into());
-    let k = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let data = tmp.path().join("data");
+    let cache = data.join("discovery");
+    std::fs::create_dir_all(&cache)?;
+    std::fs::write(
+        cache.join("varco.json"),
+        serde_json::to_vec(&json!({
+            "base_url": format!("http://{addr}/varco/v1"), "fetched": 0, "models": {},
+            "limits": { "opencode-go-a/glm-5.3-flash": [null, null] }
+        }))?,
+    )?;
+    let k = Kernel::open(&data, cfg)?;
     let sid = k
         .create(NewSession {
             title: "subagent swap".into(),
@@ -531,8 +544,8 @@ async fn set_model_hot_swaps_running_subagent_and_updates_task_snapshot() -> Tes
 
     let reqs = sub_reqs.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(reqs.len(), 2, "{reqs:?}");
-    assert_eq!(reqs[0].route, "POST /alpha/v1/chat/completions HTTP/1.1");
-    assert_eq!(reqs[0].body["model"], "m-a");
+    assert_eq!(reqs[0].route, "POST /varco/v1/chat/completions HTTP/1.1");
+    assert_eq!(reqs[0].body["model"], "opencode-go-a/glm-5.3-flash");
     assert_eq!(reqs[1].route, "POST /beta/v1/chat/completions HTTP/1.1");
     assert_eq!(reqs[1].body["model"], "m-b");
 
@@ -549,7 +562,8 @@ async fn set_model_hot_swaps_running_subagent_and_updates_task_snapshot() -> Tes
         })
         .collect();
     assert!(
-        models.contains(&Some("alpha/m-a".into())) && models.contains(&Some("beta/m-b".into())),
+        models.contains(&Some("varco/opencode-go-a/glm-5.3-flash".into()))
+            && models.contains(&Some("beta/m-b".into())),
         "expected TASK_UPDATED model transition: {models:?}"
     );
 
@@ -626,6 +640,14 @@ async fn spawn_resolves_full_and_bare_models_and_rejects_unknown_with_list() -> 
                             "model": "ghost/nope",
                         }),
                     ),
+                    tool_call(
+                        3,
+                        "c_ambiguous",
+                        "agent",
+                        &json!({
+                            "description": "ambiguous model", "prompt": "do not start", "model": "shared/id"
+                        }),
+                    ),
                 ];
                 let _ = send_sse(&mut sock, json!({ "tool_calls": calls }), "tool_calls", 50).await;
             } else {
@@ -641,12 +663,18 @@ async fn spawn_resolves_full_and_bare_models_and_rejects_unknown_with_list() -> 
             make_provider(
                 "alpha",
                 addr,
-                vec![model_spec("m-main", 200_000, Vec::new())],
+                vec![
+                    model_spec("m-main", 200_000, Vec::new()),
+                    model_spec("shared/id", 200_000, Vec::new()),
+                ],
             ),
             make_provider(
                 "beta",
                 addr,
-                vec![model_spec("m-unique", 200_000, Vec::new())],
+                vec![
+                    model_spec("m-unique", 200_000, Vec::new()),
+                    model_spec("shared/id", 200_000, Vec::new()),
+                ],
             ),
         ],
         tmp.path().join("cred"),
@@ -685,6 +713,17 @@ async fn spawn_resolves_full_and_bare_models_and_rejects_unknown_with_list() -> 
     assert!(err_out.contains("alpha/m-main"), "{err_out}");
     assert!(err_out.contains("beta/m-unique"), "{err_out}");
 
+    let ambiguous = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find(|p| p.kind == "tool" && p.data["call_id"] == "c_ambiguous")
+        .ok_or("missing ambiguous tool part")?;
+    assert_eq!(ambiguous.data["status"], "error");
+    let choices = ambiguous.data["output"].as_str().unwrap_or_default();
+    assert!(
+        choices.contains("alpha/shared/id") && choices.contains("beta/shared/id"),
+        "{choices}"
+    );
     k.shutdown().await;
     Ok(())
 }

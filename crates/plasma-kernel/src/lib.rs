@@ -441,16 +441,14 @@ impl Kernel {
     }
 
     pub(crate) fn configured_models(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for p in self.providers() {
-            for m in &p.models {
-                let full = format!("{}/{}", p.name, m.id);
-                if !out.contains(&full) {
-                    out.push(full);
-                }
-            }
-        }
-        out
+        self.providers()
+            .into_iter()
+            .flat_map(|p| {
+                p.model_ids()
+                    .into_iter()
+                    .map(move |id| format!("{}/{id}", p.name))
+            })
+            .collect()
     }
 
     pub(crate) fn request_compact(&self, sid: &str) {

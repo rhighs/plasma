@@ -349,6 +349,20 @@ pub(crate) fn reported(provider: &Provider, model: &str) -> Option<Levels> {
         .cloned()
 }
 
+pub(crate) fn model_ids(provider: &Provider) -> Vec<String> {
+    let mut ids: Vec<_> = provider.models.iter().map(|m| m.id.clone()).collect();
+    if let Some(k) = store()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key(provider))
+    {
+        ids.extend(k.models.keys().chain(k.limits.keys()).cloned());
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 pub(crate) fn limits(provider: &Provider, model: &str) -> (Option<u32>, Option<u32>) {
     store()
         .read()

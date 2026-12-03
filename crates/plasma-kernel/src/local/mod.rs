@@ -1263,17 +1263,15 @@ async fn models(app: &App) -> Vec<Value> {
     let mut rows: Vec<(String, Listed)> = providers
         .iter()
         .flat_map(|c| {
-            let models = if c.models.is_empty() {
-                listed.remove(&c.name).unwrap_or_default()
-            } else {
-                c.models
-                    .iter()
-                    .map(|m| Listed {
-                        id: m.id.clone(),
+            let models = listed.remove(&c.name).unwrap_or_else(|| {
+                c.model_ids()
+                    .into_iter()
+                    .map(|id| Listed {
+                        id,
                         ..Listed::default()
                     })
                     .collect()
-            };
+            });
             models.into_iter().map(|m| (c.name.clone(), m))
         })
         .collect();

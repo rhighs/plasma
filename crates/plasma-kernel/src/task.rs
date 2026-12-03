@@ -549,33 +549,34 @@ impl Kernel {
             None => (requested, None),
         };
         let providers = self.providers();
-        let (provider, model_id) = if let Some((pname, mid)) = base.split_once('/') {
-            if pname.is_empty() || mid.is_empty() {
-                return Err(plasma_tools::Error::Args(format!(
-                    "invalid model `{requested}`; available models: {}",
-                    self.available_models_hint()
-                )));
-            }
-            let Some(p) = providers.into_iter().find(|p| p.name == pname) else {
-                return Err(plasma_tools::Error::Args(format!(
-                    "unknown provider `{pname}` in `{requested}`; available models: {}",
-                    self.available_models_hint()
-                )));
-            };
+        let qualified = base.split_once('/');
+        if qualified.is_some_and(|(p, m)| p.is_empty() || m.is_empty()) {
+            return Err(plasma_tools::Error::Args(format!(
+                "invalid model `{requested}`; available models: {}",
+                self.available_models_hint()
+            )));
+        }
+        let (provider, model_id) = if let Some((p, mid)) = qualified.and_then(|(name, mid)| {
+            providers
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| (p.clone(), mid))
+        }) {
             (p, mid.to_owned())
         } else {
-            let mut matches: Vec<(plasma_provider::Provider, String)> = providers
+            let mut matches: Vec<_> = providers
                 .into_iter()
-                .filter_map(|p| {
-                    p.models
-                        .iter()
-                        .find(|m| m.id == base)
-                        .map(|m| (p.clone(), m.id.clone()))
-                })
+                .filter(|p| p.model_ids().iter().any(|id| id == base))
                 .collect();
             match matches.len() {
-                1 => matches.remove(0),
+                1 => (matches.remove(0), base.to_owned()),
                 0 => {
+                    if let Some((name, _)) = qualified {
+                        return Err(plasma_tools::Error::Args(format!(
+                            "unknown provider `{name}` in `{requested}`; available models: {}",
+                            self.available_models_hint()
+                        )));
+                    }
                     return Err(plasma_tools::Error::Args(format!(
                         "unknown model `{requested}`; available models: {}",
                         self.available_models_hint()
@@ -584,7 +585,7 @@ impl Kernel {
                 _ => {
                     let choices: Vec<String> = matches
                         .iter()
-                        .map(|(p, id)| format!("{}/{id}", p.name))
+                        .map(|p| format!("{}/{base}", p.name))
                         .collect();
                     return Err(plasma_tools::Error::Args(format!(
                         "ambiguous model `{base}`; specify one of: {}",
@@ -692,12 +693,13 @@ impl Kernel {
             lines.push("- (none configured)".into());
         } else {
             for p in &providers {
-                if p.models.is_empty() {
+                let ids = p.model_ids();
+                if ids.is_empty() {
                     lines.push(format!("- {}/* (custom models accepted)", p.name));
                     continue;
                 }
-                for m in &p.models {
-                    let spec = p.spec(&m.id);
+                for id in &ids {
+                    let spec = p.spec(id);
                     let mut meta = Vec::new();
                     if let Some(ctx) = spec.context {
                         if ctx >= 1_000_000 && ctx % 1_000_000 == 0 {
@@ -714,9 +716,9 @@ impl Kernel {
                         meta.push(format!("efforts={}", effs.join(",")));
                     }
                     if meta.is_empty() {
-                        lines.push(format!("- {}/{}", p.name, m.id));
+                        lines.push(format!("- {}/{}", p.name, id));
                     } else {
-                        lines.push(format!("- {}/{} ({})", p.name, m.id, meta.join(", ")));
+                        lines.push(format!("- {}/{} ({})", p.name, id, meta.join(", ")));
                     }
                 }
             }
@@ -1954,6 +1956,91 @@ mod tests {
             })
             .await?;
         Ok((k, sid))
+    }
+
+    #[tokio::test]
+    async fn a_discovered_model_is_listed_and_resolvable_for_subagents() -> Test {
+        let tmp = tempfile::tempdir()?;
+        let data = tmp.path().join("data");
+        let mut cfg = Config::new(Vec::new(), data.join("cred"));
+        cfg.providers.push(plasma_provider::Provider {
+            name: "gateway".into(),
+            wire: plasma_provider::Wire::OpenaiChat,
+            base_url: "http://gateway.test/v1".into(),
+            auth: plasma_provider::Auth::Key {
+                env: "PLASMA_TEST_NO_GATEWAY_KEY".into(),
+                header: None,
+            },
+            headers: Vec::new(),
+            models: vec![plasma_provider::Model {
+                id: "static".into(),
+                ..Default::default()
+            }],
+            reasoning: plasma_provider::Reasoning::default(),
+        });
+        cfg.discover = false;
+        let dir = data.join(crate::DISCOVERY);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("gateway.json"),
+            serde_json::to_vec(&json!({
+                "base_url": "http://gateway.test/v1",
+                "fetched": 0,
+                "models": { "opencode-go-a/glm": {
+                    "efforts": ["low", "high"], "default": "high", "mandatory": false, "source": "api"
+                } },
+                "limits": { "plain": [null, null] }
+            }))?,
+        )?;
+        let k = Kernel::open(&data, cfg)?;
+        let sid = k
+            .create(NewSession {
+                directory: data.display().to_string(),
+                ..NewSession::default()
+            })
+            .await?;
+        let text = k.agent_models(&sid).await?.text;
+        assert!(
+            text.contains("- gateway/opencode-go-a/glm (efforts=low,high)"),
+            "{text}"
+        );
+        assert!(text.lines().any(|l| l == "- gateway/plain"), "{text}");
+        let local = crate::local::Local::new(
+            k.clone(),
+            crate::local::Opts {
+                dir: data.display().to_string(),
+                model: None,
+                config: None,
+                oauth: Default::default(),
+            },
+        );
+        let picker = local.client().models(None).await?;
+        let agent_ids: Vec<_> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("- ")?.split_whitespace().next())
+            .collect();
+        assert_eq!(
+            picker
+                .iter()
+                .map(|m| format!("{}/{}", m.provider_id, m.model_id))
+                .collect::<Vec<_>>(),
+            agent_ids
+        );
+        for (requested, full) in [
+            (
+                "gateway/opencode-go-a/glm#high",
+                "gateway/opencode-go-a/glm#high",
+            ),
+            ("opencode-go-a/glm#high", "gateway/opencode-go-a/glm#high"),
+            ("plain", "gateway/plain"),
+        ] {
+            assert_eq!(
+                k.resolve_agent_model(requested, false)?.as_deref(),
+                Some(full)
+            );
+        }
+        k.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

@@ -347,6 +347,10 @@ impl Provider {
             .unwrap_or_else(|| Levels::none(Source::Table))
     }
 
+    pub fn model_ids(&self) -> Vec<String> {
+        effort::model_ids(self)
+    }
+
     fn capped(&self, model: &str, mut l: Levels) -> Levels {
         let id = model.rsplit('/').next().unwrap_or(model);
         if (self.wire_of(model) == Wire::OpenaiChat || self.defaults_to_responses(model))
