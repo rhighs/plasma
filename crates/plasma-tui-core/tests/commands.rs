@@ -116,7 +116,7 @@ fn a_word_without_a_slash_stays_a_prompt() {
 fn unknown_slash_names_and_absolute_paths_are_sent_as_prompts() {
     for text in [
         "/claer",
-        "/sesions",
+        "/resme",
         "/unknown-cmd new",
         "/fast on",
         "/tmp",
@@ -194,7 +194,7 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
     }
     let sessions = rows
         .iter()
-        .find(|row| row.id == "sessions")
+        .find(|row| row.id == "resume")
         .and_then(|row| row.detail.clone())
         .unwrap_or_default();
     assert!(sessions.starts_with("ctrl+s · "), "{sessions}");

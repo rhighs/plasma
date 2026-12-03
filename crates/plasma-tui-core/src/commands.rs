@@ -87,7 +87,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     client("new", Group::Session, "", "start a new session"),
     client("home", Group::Session, "", "recent and active sessions"),
     bound(
-        client("sessions", Group::Session, "", "browse and switch sessions"),
+        client("resume", Group::Session, "", "browse and switch sessions"),
         "session.list",
         "ctrl+s",
     ),

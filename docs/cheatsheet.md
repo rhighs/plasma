@@ -116,7 +116,7 @@ Plasma does not capture mouse events. Your terminal emulator owns scrolling, tex
 
 ## Popups
 
-Typing `/` opens fuzzy slash-command and skill completion (subsequence matching such as `/mdl` -> `/models`, plus typo tolerance ranked afterward). Typing `/<command>` followed by a space completes arguments from local state (capped at 50 items) for `/models`, `/effort`, `/sessions`, `/skills`, `/review`, `/goal`, and `/mcp`. Typing `@` opens agent and workspace-file completion, attaching picked files while leaving `@path` in text.
+Typing `/` opens fuzzy slash-command and skill completion (subsequence matching such as `/mdl` -> `/models`, plus typo tolerance ranked afterward). Typing `/<command>` followed by a space completes arguments from local state (capped at 50 items) for `/models`, `/effort`, `/resume`, `/skills`, `/review`, `/goal`, and `/mcp`. Typing `@` opens agent and workspace-file completion, attaching picked files while leaving `@path` in text.
 
 | Key | Action |
 | --- | --- |
@@ -154,7 +154,7 @@ Applies to sessions, models, tasks, questions, commands, skills, MCP servers, in
 | `↑` / `↓`, `pgup` / `pgdn` | Move selection. |
 | typing, `backspace` | Filter rows (in filterable list overlays). |
 | `x` (`/tasks`, empty filter) | Prompt to stop (`y` confirms) the selected running subagent or background shell. |
-| `r` (`/tasks`, `/sessions`, empty filter) | In `/tasks`: restart a finished subagent task in its child session. In `/sessions`: switch and resume/retry immediately. |
+| `r` (`/tasks`, `/resume`, empty filter) | In `/tasks`: restart a finished subagent task in its child session. In `/resume`: switch and resume/retry immediately. |
 
 ## Slash commands
 
@@ -178,7 +178,7 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 | --- | --- | --- | --- |
 | `/new` | - | client | Start a new session. |
 | `/home` | - | client | Recent and active sessions. |
-| `/sessions` | `ctrl+s` | client | Browse and switch sessions. |
+| `/resume` | `ctrl+s` | client | Browse and switch sessions. |
 | `/cd <directory>` | - | client | Change working directory. |
 | `/tasks` | `ctrl+a` | client | Inspect running tasks and subagents. |
 | `/questions` | - | client | Pending agent questions. |
@@ -214,7 +214,7 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 
 - `/new`: Detaches from the current conversation (keeping it saved); the next prompt opens a fresh session using the active agent and shared model default.
 - `/settings`: Saves preferences under `preferences.settings` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`) without altering `config.toml` (except `compact at` and `[skills]`, which update global config live). CLI `--inline` still wins for that launch.
-- `/sessions`: Shows sessions across all directories newest first; press `tab` to filter to the current directory. Picking a session in another directory moves the client there (missing directories appear dimmed as `(missing)` and cannot be opened).
+- `/resume`: Shows sessions across all directories newest first; press `tab` to filter to the current directory. Picking a session in another directory moves the client there (missing directories appear dimmed as `(missing)` and cannot be opened).
 - `/cd <directory>`: Moves the active session (or next session's launch directory) at the next step boundary, expanding `~`, `$NAME`, and `${NAME}` (unset variables error).
 - `/models` and `/effort`: `/models` refreshes provider catalogs and switches only the active session (fully qualified IDs like `/models provider/model` work even if uncached). A prompt rejected for lacking a model opens `/models` while keeping your draft. `/effort <level>` updates the current session and becomes the default for new sessions.
 - `/goal`: `/goal <text>` activates a kernel-driven goal loop (`metadata.goal`) that instructs the model to end with a standalone `GOAL COMPLETE` line once done and verified. Normal turns without `GOAL COMPLETE` automatically continue (`Goal: continuing (n)`), pausing after two no-tool continuations or on error/interrupt. Manage with `/goal`, `/goal status`, `/goal pause`, `/goal resume`, or `/goal clear`. Unavailable inside child sessions.

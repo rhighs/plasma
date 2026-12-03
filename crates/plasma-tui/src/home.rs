@@ -347,7 +347,7 @@ fn hint(
             parts.push(format!("tab or {}{} select", theme.up(), theme.down()));
         }
         for (id, default, what) in [
-            ("session.list", "ctrl+s", "sessions"),
+            ("session.list", "ctrl+s", "resume"),
             ("help.show", "ctrl+g", "help"),
         ] {
             if let Some(chord) = chord_label(state, id, default) {

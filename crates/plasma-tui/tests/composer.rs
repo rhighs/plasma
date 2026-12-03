@@ -553,7 +553,7 @@ fn argument_lists_are_capped() {
 fn command_typos_find_the_command_and_unrelated_queries_do_not() {
     let mut state = ready();
     for (draft, want) in [
-        ("/sesions", "sessions"),
+        ("/resme", "resume"),
         ("/modles", "models"),
         ("/sttings", "settings"),
     ] {

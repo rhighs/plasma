@@ -76,7 +76,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "settings" => push_overlay(state, Overlay::Settings),
         "new" => new_session(state),
         "home" => crate::home::show(state),
-        "sessions" => open_filtered(state, Overlay::Sessions, arguments),
+        "resume" => open_filtered(state, Overlay::Sessions, arguments),
         "tasks" => push_overlay(state, Overlay::Agents),
         "questions" => push_overlay(state, Overlay::Questions),
         "goal" => goal(state, arguments),
@@ -243,7 +243,7 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
             .into_iter()
             .map(|v| (v, None))
             .collect(),
-        "sessions" => {
+        "resume" => {
             let mut seen = std::collections::BTreeSet::new();
             state
                 .sessions

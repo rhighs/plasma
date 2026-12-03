@@ -41,7 +41,7 @@ pub enum Overlay {
 impl Overlay {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Sessions => "sessions",
+            Self::Sessions => "resume",
             Self::Models => "models",
             Self::Help => "help",
             Self::Agents => "tasks",
