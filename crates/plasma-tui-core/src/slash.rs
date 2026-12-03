@@ -31,7 +31,7 @@ pub fn draft_is_command(state: &AppState) -> bool {
     let head = draft.split_whitespace().next().unwrap_or_default();
     let expanded;
     let draft = if head.contains("[pasted") || head.contains("[Pasted") {
-        expanded = state.composer.expand(draft);
+        expanded = state.composer.expanded();
         &expanded
     } else {
         draft
@@ -40,7 +40,7 @@ pub fn draft_is_command(state: &AppState) -> bool {
 }
 
 pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
-    let draft = state.composer.expand(state.composer.draft());
+    let draft = state.composer.expanded();
     let (name, arguments) = slash_command(&draft)
         .map(|(name, arguments)| (name.to_string(), arguments.trim().to_string()))?;
     let target = command_target(state, &name)?;

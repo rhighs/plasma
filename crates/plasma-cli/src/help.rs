@@ -73,7 +73,7 @@ fn page(name: &str) -> Option<Page> {
     Some(match name {
         "run" => Page {
             usage: vec![run::USAGE, "plasma run -c|-s <id> [<prompt>... | -]"],
-            about: "Run one prompt without the TUI in this process. The answer streams to stdout; the last stderr line is `plasma -s <id>`. Exits 0, or 1 when the last turn failed.",
+            about: "Run one prompt without the TUI in this process. The answer streams to stdout. Look for `plasma -s <id>` on stderr to resume; an error may follow it. Exits 0, or 1 when the last turn failed.",
             sections: &[(
                 "Options",
                 &[
@@ -295,6 +295,7 @@ fn takes_value(cmd: Option<&str>, flag: &str) -> bool {
             flag,
             "--url"
                 | "--command"
+                | "--arg"
                 | "--tools"
                 | "--timeout-s"
                 | "--header"
@@ -333,23 +334,29 @@ fn has_help_flag(cmd: Option<&str>, args: &[String]) -> bool {
     false
 }
 
-pub fn request(args: &[String], ver: &str) -> Option<String> {
+pub fn request(args: &[String], ver: &str) -> Option<Result<String, String>> {
     let p = Paint::stdout();
     let a = |i: usize| args.get(i).map(String::as_str);
     match (a(0), a(1)) {
-        (Some("--help" | "-h"), _) | (Some("help"), None) => return Some(top(p, ver)),
+        (Some("--help" | "-h"), _) | (Some("help"), None | Some("--help" | "-h")) => {
+            return Some(Ok(top(p, ver)));
+        }
         (Some("help"), Some(c)) => {
-            return Some(page(c).map_or_else(|| top(p, ver), |pg| command(p, &pg)));
+            return Some(
+                page(c)
+                    .map(|pg| command(p, &pg))
+                    .ok_or_else(|| format!("unknown help topic `{c}`; see plasma --help")),
+            );
         }
         _ => {}
     }
     if let Some(first) = args.first().map(String::as_str) {
         if let Some(pg) = page(first) {
             if has_help_flag(Some(first), &args[1..]) {
-                return Some(command(p, &pg));
+                return Some(Ok(command(p, &pg)));
             }
         } else if has_help_flag(None, args) {
-            return Some(top(p, ver));
+            return Some(Ok(top(p, ver)));
         }
     }
     None

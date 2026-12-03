@@ -10,6 +10,13 @@ pub enum Chord {
 }
 
 impl Chord {
+    fn with_leader(self, leader: KeyCode) -> Self {
+        match self {
+            Self::Sequence(_, key) => Self::Sequence(leader, key),
+            _ => self,
+        }
+    }
+
     fn starts(self, key: KeyEvent) -> bool {
         match self {
             Self::None | Self::Plain(_) | Self::Ctrl(_) => false,
@@ -137,18 +144,21 @@ impl KeyMap {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeybindError {
-    pub chord: String,
-    pub modifier: String,
+pub enum KeybindError {
+    UnsupportedModifier { chord: String, modifier: String },
+    InvalidLeader(String),
 }
 
 impl std::fmt::Display for KeybindError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "unsupported key modifier {:?} in {:?}",
-            self.modifier, self.chord
-        )
+        match self {
+            Self::UnsupportedModifier { chord, modifier } => {
+                write!(f, "unsupported key modifier {modifier:?} in {chord:?}")
+            }
+            Self::InvalidLeader(chord) => {
+                write!(f, "leader must be a ctrl+key chord, got {chord:?}")
+            }
+        }
     }
 }
 
@@ -157,15 +167,20 @@ impl std::error::Error for KeybindError {}
 impl KeyMap {
     pub fn from_config(config: &CliConfig) -> Result<Self, KeybindError> {
         let mut map = Self::default();
-        let leader = config
-            .chord("leader")
-            .map(parse_single_chord)
-            .transpose()?
-            .flatten()
-            .filter(|chord| !matches!(chord, Chord::None))
-            .unwrap_or(Chord::Ctrl(KeyCode::Char('x')));
+        let mut leader = None;
+        if let Some(KeybindValue::Chords(chords)) = config.keybind("leader") {
+            for chord in chords {
+                let Some(Chord::Ctrl(code)) = parse_single_chord(chord)? else {
+                    return Err(KeybindError::InvalidLeader(chord.clone()));
+                };
+                leader.get_or_insert(code);
+            }
+        }
+        let leader = leader.unwrap_or(KeyCode::Char('x'));
         for &(id, field) in BINDINGS {
             let Some(value) = config.keybind(id) else {
+                let binding = field(&mut map);
+                *binding = binding.with_leader(leader);
                 continue;
             };
             let mut binding = None;
@@ -653,18 +668,14 @@ fn is_ctrl(key: KeyEvent, code: KeyCode) -> bool {
     key.code == code && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
-fn parse_chord(text: &str, leader: Chord) -> Result<Option<Chord>, KeybindError> {
+fn parse_chord(text: &str, leader: KeyCode) -> Result<Option<Chord>, KeybindError> {
     let text = text.trim();
     let Some(rest) = text.strip_prefix("<leader>") else {
         return parse_single_chord(text);
     };
     let second = parse_single_chord(rest)?;
-    let first = match leader {
-        Chord::Ctrl(code) | Chord::Sequence(code, _) => code,
-        Chord::None | Chord::Plain(_) => return Ok(None),
-    };
     Ok(match second {
-        Some(Chord::Plain(code)) => Some(Chord::Sequence(first, code)),
+        Some(Chord::Plain(code)) => Some(Chord::Sequence(leader, code)),
         _ => None,
     })
 }
@@ -684,7 +695,7 @@ fn parse_single_chord(text: &str) -> Result<Option<Chord>, KeybindError> {
             .iter()
             .any(|supported| modifier.eq_ignore_ascii_case(supported))
         {
-            return Err(KeybindError {
+            return Err(KeybindError::UnsupportedModifier {
                 chord: text.to_string(),
                 modifier: (*modifier).to_string(),
             });
@@ -709,7 +720,7 @@ fn parse_single_chord(text: &str) -> Result<Option<Chord>, KeybindError> {
                 code = KeyCode::BackTab;
             }
             _ => {
-                return Err(KeybindError {
+                return Err(KeybindError::UnsupportedModifier {
                     chord: text.to_string(),
                     modifier: "shift".to_string(),
                 });

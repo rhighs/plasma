@@ -292,11 +292,10 @@ impl Kernel {
         };
         let mut data = step_ref;
         data["usage"] = json!(usage.as_ref().map(usage_json));
+        data["cost"] = json!(usage.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p))));
         let summary = text.trim();
         let (evs, err) = match res {
             Ok(()) if finish == Some(Finish::Stop) && !summary.is_empty() => {
-                data["cost"] =
-                    json!(usage.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p))));
                 data["finish"] = json!("stop");
                 (
                     vec![

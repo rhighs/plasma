@@ -851,13 +851,19 @@ async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResu
 }
 
 #[tokio::test]
-async fn resumed_session_across_server_restart_accepts_keyless_prompts() -> TestResult {
+async fn restart_replays_original_blocks_and_accepts_new_keyless_prompts() -> TestResult {
     let data = tempfile::tempdir()?;
     let work1 = tempfile::tempdir()?;
     let work_path = std::fs::canonicalize(work1.path())?;
     let cwd = work_path.to_string_lossy().into_owned();
 
-    let sid = {
+    let prompt = json!([
+        { "type": "text", "text": "Review this note." },
+        { "type": "resource", "resource": { "uri": "untitled:notes", "mimeType": "text/plain", "text": "hello" } },
+        { "type": "text", "text": "End." },
+        { "type": "resource_link", "uri": "untitled:other", "name": "Other note", "_meta": { "editor/line": 7 } }
+    ]);
+    let (sid, live) = {
         let mut h =
             AcpHarness::start_with_dirs(data.path(), work1, vec![script_text("First reply")])
                 .await?;
@@ -867,20 +873,28 @@ async fn resumed_session_across_server_restart_accepts_keyless_prompts() -> Test
             .as_str()
             .ok_or("missing sessionId")?
             .to_owned();
-        let (_, _) = h
+        let (_, updates) = h
             .call(
                 3,
                 "session/prompt",
                 json!({
                     "sessionId": sid,
-                    "prompt": [{ "type": "text", "text": "first prompt" }]
+                    "prompt": prompt
                 }),
             )
             .await?;
         let (_, stop) = h.drain_all_until_idle(&sid).await?;
         assert_eq!(stop, StopReason::EndTurn);
+        let live = updates
+            .into_iter()
+            .find_map(|n| match n.update {
+                SessionUpdate::UserMessage(m) => Some(m),
+                _ => None,
+            })
+            .ok_or("missing live user message")?;
+        assert_eq!(serde_json::to_value(&live)?["content"], prompt);
         h.shutdown().await;
-        sid
+        (sid, live)
     };
 
     let work2 = tempfile::tempdir()?;
@@ -892,7 +906,7 @@ async fn resumed_session_across_server_restart_accepts_keyless_prompts() -> Test
     )
     .await?;
     h.init_v2(1).await?;
-    let (res_resp, _) = h
+    let (res_resp, replay) = h
         .call(
             2,
             "session/resume",
@@ -904,6 +918,15 @@ async fn resumed_session_across_server_restart_accepts_keyless_prompts() -> Test
         )
         .await?;
     assert!(res_resp.get("error").is_none(), "resume failed: {res_resp}");
+
+    let replayed = replay
+        .into_iter()
+        .find_map(|n| match n.update {
+            SessionUpdate::UserMessage(m) if m.message_id == live.message_id => Some(m),
+            _ => None,
+        })
+        .ok_or("missing replayed user message")?;
+    assert_eq!(live, replayed);
 
     let (_, mut upds) = h
         .call(

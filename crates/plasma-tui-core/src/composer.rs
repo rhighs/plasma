@@ -166,9 +166,10 @@ pub struct Editor {
     text_revision: u64,
     cursor: usize,
     anchor: Option<usize>,
-    history: Vec<String>,
+    marks: Vec<(usize, usize, u64)>,
+    history: Vec<Draft>,
     history_at: Option<usize>,
-    before_history: Option<String>,
+    before_history: Option<Draft>,
     mode: Mode,
 }
 
@@ -212,6 +213,7 @@ impl Editor {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
+        self.marks.clear();
         self.replace_text(text.into());
         self.cursor = self.char_len();
         self.anchor = None;
@@ -232,6 +234,7 @@ impl Editor {
         self.cursor = 0;
         self.anchor = None;
         self.mode = Mode::Prompt;
+        self.marks.clear();
         self.reset_history_nav();
     }
 
@@ -243,21 +246,37 @@ impl Editor {
         self.cursor = 0;
         self.anchor = None;
         self.mode = Mode::Prompt;
+        self.marks.clear();
         self.reset_history_nav();
         text
     }
 
     pub fn insert(&mut self, inserted: &str) {
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        self.replace_range(start, end, inserted);
+    }
+
+    pub fn replace_range(&mut self, start: usize, end: usize, inserted: &str) {
+        let len = inserted.chars().count();
         let range = self.byte_index(start)..self.byte_index(end);
+        self.marks.retain_mut(|(left, right, _)| {
+            if *right <= start {
+                true
+            } else if *left >= end {
+                *left = *left - (end - start) + len;
+                *right = *right - (end - start) + len;
+                true
+            } else {
+                false
+            }
+        });
         if &self.text[range.clone()] != inserted {
             self.text_revision += 1;
             self.text.replace_range(range, inserted);
         }
         self.anchor = None;
         self.reset_history_nav();
-        self.cursor = start;
-        self.cursor = self.cursor.saturating_add(inserted.chars().count());
+        self.cursor = start + len;
     }
 
     pub fn insert_char(&mut self, value: char) {
@@ -279,15 +298,10 @@ impl Editor {
             return;
         }
         let from = self
-            .spans()
-            .into_iter()
+            .paste_spans()
             .find(|&(_, end)| end == self.cursor)
             .map_or_else(|| self.prev_boundary(self.cursor), |(start, _)| start);
-        let start = self.byte_index(from);
-        let end = self.byte_index(self.cursor);
-        self.text_revision += 1;
-        self.text.replace_range(start..end, "");
-        self.cursor = from;
+        self.replace_range(from, self.cursor, "");
     }
 
     pub fn delete_forward(&mut self) {
@@ -299,14 +313,10 @@ impl Editor {
             return;
         }
         let to = self
-            .spans()
-            .into_iter()
+            .paste_spans()
             .find(|&(start, _)| start == self.cursor)
             .map_or_else(|| self.next_boundary(self.cursor), |(_, end)| end);
-        let start = self.byte_index(self.cursor);
-        let end = self.byte_index(to);
-        self.text_revision += 1;
-        self.text.replace_range(start..end, "");
+        self.replace_range(self.cursor, to, "");
     }
 
     pub fn move_left(&mut self) {
@@ -402,29 +412,34 @@ impl Editor {
         let Some((start, end)) = selection else {
             return false;
         };
-        let start_byte = self.byte_index(start);
-        let end_byte = self.byte_index(end);
-        self.text_revision += 1;
-        self.text.replace_range(start_byte..end_byte, "");
-        self.cursor = start;
+        self.replace_range(start, end, "");
         true
     }
 
     pub fn record_history(&mut self, text: &str) {
-        if text.trim().is_empty() {
+        self.record_draft(Draft {
+            text: text.to_owned(),
+            ..Draft::default()
+        });
+    }
+
+    fn record_draft(&mut self, draft: Draft) {
+        if draft.text.trim().is_empty()
+            || self
+                .history
+                .last()
+                .is_some_and(|last| last.text == draft.text && last.marks == draft.marks)
+        {
             return;
         }
-        if self.history.last().is_some_and(|last| last == text) {
-            return;
-        }
-        self.history.push(text.to_string());
+        self.history.push(draft);
         if self.history.len() > HISTORY_LIMIT {
             self.history.remove(0);
         }
         self.reset_history_nav();
     }
 
-    pub fn history(&self) -> &[String] {
+    pub fn history(&self) -> &[Draft] {
         &self.history
     }
 
@@ -434,13 +449,18 @@ impl Editor {
         }
         let next = match self.history_at {
             None => {
-                self.before_history = Some(self.text.clone());
+                self.before_history = Some(self.draft());
                 self.history.len().saturating_sub(1)
             }
             Some(index) => index.saturating_sub(1),
         };
-        self.history_at = Some(next);
-        self.replace_text(self.history[next].clone());
+        self.recall(next);
+    }
+
+    fn recall(&mut self, index: usize) {
+        self.history_at = Some(index);
+        self.marks.clone_from(&self.history[index].marks);
+        self.replace_text(self.history[index].text.clone());
         self.cursor = self.char_len();
         self.anchor = None;
     }
@@ -467,22 +487,16 @@ impl Editor {
         };
         let next = index + 1;
         if next < self.history.len() {
-            self.history_at = Some(next);
-            self.replace_text(self.history[next].clone());
-            self.cursor = self.char_len();
-            self.anchor = None;
-            return;
+            self.recall(next);
+        } else if let Some(draft) = self.before_history.take() {
+            self.restore(draft);
         }
-        self.history_at = None;
-        let draft = self.before_history.take().unwrap_or_default();
-        self.replace_text(draft);
-        self.cursor = self.char_len();
-        self.anchor = None;
     }
 
     pub fn draft(&self) -> Draft {
         Draft {
             text: self.text.clone(),
+            marks: self.marks.clone(),
             cursor: self.cursor,
             mode: self.mode,
             anchor: self.anchor,
@@ -490,6 +504,7 @@ impl Editor {
     }
 
     pub fn restore(&mut self, draft: Draft) {
+        self.marks = draft.marks;
         self.replace_text(draft.text);
         self.cursor = draft.cursor.min(self.char_len());
         self.mode = draft.mode;
@@ -497,18 +512,15 @@ impl Editor {
         self.reset_history_nav();
     }
 
-    fn spans(&self) -> Vec<(usize, usize)> {
-        placeholders(&self.text)
-            .into_iter()
-            .map(|(start, end, _)| (start, end))
-            .collect()
+    pub fn paste_spans(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.marks.iter().map(|&(start, end, _)| (start, end))
     }
 
     fn snap(&mut self, forward: bool) {
-        if let Some((start, end)) = self
-            .spans()
-            .into_iter()
-            .find(|&(start, end)| start < self.cursor && self.cursor < end)
+        if let Some(&(start, end, _)) = self
+            .marks
+            .iter()
+            .find(|&&(start, end, _)| start < self.cursor && self.cursor < end)
         {
             self.cursor = if forward { end } else { start };
         }
@@ -604,6 +616,8 @@ impl Editor {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<(usize, usize, u64)>,
     pub text: String,
     pub cursor: usize,
     pub mode: Mode,
@@ -639,7 +653,7 @@ pub struct Composer {
     drafts: BTreeMap<String, (Snapshot, Option<String>)>,
     revision: u64,
     rollback: Option<(String, u64)>,
-    histories: BTreeMap<String, Vec<String>>,
+    histories: BTreeMap<String, Vec<Draft>>,
     session: Option<String>,
     outbox: Outbox,
     delivery: Option<plasma_protocol::InputIntent>,
@@ -696,8 +710,10 @@ impl Composer {
 
     pub fn snapshot(&self) -> Snapshot {
         let editor = self.editor.draft();
-        let pastes = placeholders(&editor.text)
-            .into_iter()
+        let pastes = editor
+            .marks
+            .iter()
+            .copied()
             .filter_map(|(_, _, id)| self.pastes.get(&id).map(|text| (id, text.clone())))
             .collect();
         Snapshot {
@@ -707,9 +723,15 @@ impl Composer {
         }
     }
 
-    pub fn restore_snapshot(&mut self, snapshot: Snapshot) {
+    pub fn restore_snapshot(&mut self, mut snapshot: Snapshot) {
         self.revision += 1;
         self.rollback = None;
+        if snapshot.editor.marks.is_empty() && !snapshot.pastes.is_empty() {
+            snapshot.editor.marks = placeholders(&snapshot.editor.text)
+                .into_iter()
+                .filter(|(_, _, id)| snapshot.pastes.contains_key(id))
+                .collect();
+        }
         self.editor.restore(snapshot.editor);
         self.picked = snapshot.picked;
         for (id, text) in snapshot.pastes {
@@ -752,27 +774,41 @@ impl Composer {
         self.prune_pastes();
         self.next_paste += 1;
         let id = self.next_paste;
-        self.editor.insert(&placeholder(id, text));
+        let label = placeholder(id, text);
+        self.editor.insert(&label);
+        let end = self.editor.cursor();
+        let start = end - label.len();
+        let index = self.editor.marks.partition_point(|mark| mark.0 < start);
+        self.editor.marks.insert(index, (start, end, id));
         self.pastes.insert(id, text.to_string());
     }
 
-    pub fn expand(&self, text: &str) -> String {
-        let marks = placeholders(text);
-        if marks.is_empty() {
-            return text.to_string();
-        }
-        let chars: Vec<char> = text.chars().collect();
-        let mut out = String::with_capacity(text.len());
-        let mut at = 0;
-        for (start, end, id) in marks {
-            out.extend(&chars[at..start]);
-            match self.pastes.get(&id) {
-                Some(paste) => out.push_str(paste),
-                None => out.extend(&chars[start..end]),
+    pub fn expanded(&self) -> String {
+        self.expand_range(0, self.draft().len())
+    }
+
+    pub(crate) fn expanded_trimmed(&self) -> String {
+        let text = self.draft();
+        let start = text.len() - text.trim_start().len();
+        self.expand_range(start, start + text.trim().len())
+    }
+
+    fn expand_range(&self, start: usize, end: usize) -> String {
+        let text = self.draft();
+        let mut out = String::new();
+        let mut at = start;
+        for &(left, right, id) in &self.editor.marks {
+            if let Some(paste) = self.pastes.get(&id) {
+                let left = self.editor.byte_index(left);
+                let right = self.editor.byte_index(right);
+                if at <= left && right <= end {
+                    out.push_str(&text[at..left]);
+                    out.push_str(paste);
+                    at = right;
+                }
             }
-            at = end;
         }
-        out.extend(&chars[at..]);
+        out.push_str(&text[at..end]);
         out
     }
 
@@ -780,15 +816,20 @@ impl Composer {
         if self.pastes.is_empty() {
             return;
         }
-        let mut used = std::collections::BTreeSet::new();
-        let texts = std::iter::once(self.editor.text())
-            .chain(self.editor.before_history.as_deref())
-            .chain(self.editor.history.iter().map(String::as_str))
-            .chain(self.drafts.values().map(|(d, _)| d.editor.text.as_str()))
-            .chain(self.histories.values().flatten().map(String::as_str));
-        for text in texts {
-            used.extend(placeholders(text).into_iter().map(|(_, _, id)| id));
-        }
+        let saved = self
+            .editor
+            .before_history
+            .iter()
+            .chain(&self.editor.history)
+            .chain(self.drafts.values().map(|(d, _)| &d.editor))
+            .chain(self.histories.values().flatten());
+        let used: std::collections::BTreeSet<_> = self
+            .editor
+            .marks
+            .iter()
+            .chain(saved.flat_map(|d| &d.marks))
+            .map(|&(_, _, id)| id)
+            .collect();
         self.pastes.retain(|id, _| used.contains(id));
     }
 
@@ -829,7 +870,7 @@ impl Composer {
             .map(|(id, _)| id);
         self.revision += 1;
         if let Some(original) = self.editor.before_history.take() {
-            self.editor.set_text(original);
+            self.editor.restore(original);
         }
         let draft = self.snapshot();
         if draft.is_empty() {
@@ -855,15 +896,8 @@ impl Composer {
     }
 
     pub fn submit(&mut self, session_id: &str) -> Option<Submitted> {
-        if self.editor.text().trim().is_empty() {
-            return None;
-        }
-        self.revision += 1;
         let shell = self.editor.mode() == Mode::Shell;
-        let shown = self.editor.take();
-        self.editor.record_history(&shown);
-        let text = self.expand(&shown);
-        self.prune_pastes();
+        let text = self.take_for_command()?;
         let files = mentioned(&std::mem::take(&mut self.picked), &text);
         Some(self.enqueue(session_id, text, shell, files))
     }
@@ -873,9 +907,10 @@ impl Composer {
             return None;
         }
         self.revision += 1;
-        let shown = self.editor.take();
-        self.editor.record_history(&shown);
-        let text = self.expand(&shown);
+        let text = self.expanded();
+        let draft = self.editor.draft();
+        self.editor.clear();
+        self.editor.record_draft(draft);
         self.prune_pastes();
         Some(text)
     }

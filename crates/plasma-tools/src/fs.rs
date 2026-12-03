@@ -404,11 +404,6 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
     } else {
         Cow::Borrowed(&args.old)
     };
-    let new: Cow<'_, str> = if (rewrite_old || pure_crlf) && args.new.contains('\n') {
-        Cow::Owned(args.new.replace("\r\n", "\n").replace('\n', "\r\n"))
-    } else {
-        Cow::Borrowed(&args.new)
-    };
     let n = std::iter::successors(before.find(&*old), |&i| {
         let next = i + before[i..].chars().next().map_or(1, char::len_utf8);
         before[next..].find(&*old).map(|j| next + j)
@@ -418,7 +413,7 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
         return Err(Error::Failed(format!(
             "old text not found in {}{}",
             t.subject,
-            near(&before, &old, &new)
+            near(&before, &old, &args.new)
         )));
     }
     if n > 1 && !args.all {
@@ -427,16 +422,31 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
             t.subject
         )));
     }
-    let (after, n) = if args.all {
-        (before.replace(&*old, &new), before.matches(&*old).count())
+    let crlf_new = if has_crlf && args.new.contains('\n') {
+        Cow::Owned(args.new.replace("\r\n", "\n").replace('\n', "\r\n"))
     } else {
-        (before.replacen(&*old, &new, 1), 1)
+        Cow::Borrowed(args.new.as_str())
     };
+    let mut after = String::with_capacity(before.len());
+    let mut end = 0;
+    let mut replaced = 0;
+    for (start, matched) in before.match_indices(&*old) {
+        let split_crlf = matched.starts_with('\n') && before[end..start].ends_with('\r');
+        after.push_str(&before[end..start - usize::from(split_crlf)]);
+        after.push_str(if split_crlf || pure_crlf || rewrite_old {
+            &crlf_new
+        } else {
+            &args.new
+        });
+        end = start + matched.len();
+        replaced += 1;
+    }
+    after.push_str(&before[end..]);
     atomic_write(&t.path, &after)
         .await
         .map_err(|err| io(&t.subject, err))?;
     Ok(Output {
-        text: format!("edited {} ({n} replaced)", t.subject),
+        text: format!("edited {} ({replaced} replaced)", t.subject),
         file: mtime(&t.path).map(|m| (t.path.clone(), m)),
         change: Some(Change {
             path: t.path,

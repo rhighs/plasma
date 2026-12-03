@@ -91,7 +91,8 @@ pub fn run(args: &[String]) -> Result<u8, String> {
             let prev = read(&path)?;
             let lit = literal(key, val)?;
             let next =
-                plasma_kernel::config_edit::assign(&prev, table, k, &lit, aliases_for(table, k));
+                plasma_kernel::config_edit::assign(&prev, table, k, &lit, aliases_for(table, k))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
             crate::validate_global_config_str(&next)
                 .map_err(|e| format!("not set, the startup parser refused it: {e}"))?;
             plasma_kernel::mcpcfg::save(&path, &next)?;
@@ -110,8 +111,8 @@ mod tests {
     use super::{aliases_for, literal};
 
     #[test]
-    fn setting_effort_replaces_existing_reasoning_alias_for_file_cfg() -> Result<(), toml::de::Error>
-    {
+    fn setting_effort_replaces_existing_reasoning_alias_for_file_cfg()
+    -> Result<(), Box<dyn std::error::Error>> {
         let t = "model = \"a/b\"\nreasoning = \"high\" # legacy\n";
         let out = plasma_kernel::config_edit::assign(
             t,
@@ -119,7 +120,7 @@ mod tests {
             "effort",
             "\"low\"",
             aliases_for("", "effort"),
-        );
+        )?;
         assert!(!out.contains("reasoning"), "{out}");
         assert!(out.contains("effort = \"low\""), "{out}");
         let parsed: crate::FileCfg = toml::from_str(&out)?;

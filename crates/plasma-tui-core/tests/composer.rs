@@ -282,14 +282,13 @@ fn a_long_paste_shows_as_one_placeholder_and_sends_in_full() -> Test {
 
 #[test]
 fn a_legacy_paste_placeholder_still_expands_when_a_draft_is_restored() -> Test {
-    let mut composer = Composer::default();
     let pasted = "Keep MiXeD Case\n".repeat(20);
-    composer.paste(&pasted);
-    let mut snapshot = composer.snapshot();
-    snapshot.editor.text = "[Pasted text #1 +20 lines]".into();
-
     let mut restored = Composer::default();
-    restored.restore_snapshot(snapshot);
+    restored.restore_snapshot(serde_json::from_value(json!({
+        "editor": {"text": "[Pasted text #1 +20 lines]", "cursor": 0, "mode": "Prompt"},
+        "picked": [],
+        "pastes": {"1": pasted}
+    }))?);
     let submitted = restored
         .submit("ses_1")
         .ok_or("the restored draft submits")?;
@@ -337,6 +336,45 @@ fn movement_and_deletion_step_over_whole_grapheme_clusters() {
         editor.move_up();
         assert_eq!(editor.cursor(), 0, "never inside a cluster: {cluster:?}");
     }
+}
+
+#[test]
+fn a_typed_paste_label_is_literal_even_next_to_a_matching_paste() -> Test {
+    let mut composer = Composer::default();
+    let pasted = long_paste(20);
+    composer.paste(&pasted);
+    let label = composer.draft().to_owned();
+    composer.editor_mut().insert(&format!(" {label}"));
+    composer.editor_mut().delete_backward();
+    assert_eq!(
+        composer.draft(),
+        format!("{label} {}", label.trim_end_matches(']'))
+    );
+    composer.editor_mut().insert_char(']');
+    assert_eq!(
+        composer.submit("s").ok_or("submit")?.text,
+        format!("{pasted} {label}")
+    );
+    composer.editor_mut().history_previous();
+    composer.editor_mut().delete_backward();
+    assert_eq!(
+        composer.draft(),
+        format!("{label} {}", label.trim_end_matches(']'))
+    );
+    Ok(())
+}
+
+#[test]
+fn returning_from_history_restores_the_draft_insertion_point() {
+    let mut editor = Editor::default();
+    editor.record_history("history-seed");
+    editor.set_text("abcd");
+    editor.set_cursor(2);
+    editor.move_up_or_history();
+    assert_eq!(editor.text(), "history-seed");
+    editor.move_down_or_history();
+    editor.insert_char('X');
+    assert_eq!(editor.text(), "abXcd");
 }
 
 #[test]
@@ -561,10 +599,11 @@ fn clear_draft_and_fresh_session_creation_prune_discarded_pastes() -> Test {
     let mut composer = Composer::default();
     composer.paste(&pasted);
     let marker = composer.draft().to_string();
-    assert_eq!(composer.expand(&marker), pasted);
+    assert_eq!(composer.expanded(), pasted);
     composer.clear_draft();
+    composer.set_draft(&marker);
     assert_eq!(
-        composer.expand(&marker),
+        composer.expanded(),
         marker,
         "clearing the draft prunes unreferenced pastes"
     );
@@ -581,8 +620,9 @@ fn clear_draft_and_fresh_session_creation_prune_discarded_pastes() -> Test {
             model: None,
         }]
     );
+    state.composer.set_draft(&fresh_marker);
     assert_eq!(
-        state.composer.expand(&fresh_marker),
+        state.composer.expanded(),
         fresh_marker,
         "fresh session creation prunes discarded paste after expanding it"
     );

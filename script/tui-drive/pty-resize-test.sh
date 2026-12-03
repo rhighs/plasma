@@ -13,6 +13,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+python3 "$here/resize_no_report.py" "$bin/plasma"
+
 check_survey() {
     if ! pane capture-pane -p -t main:0.0 -S - | python3 "$here/resize_scenario.py" "$@"; then
         drive screen --scrollback --full -n >&2

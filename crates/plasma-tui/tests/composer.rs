@@ -103,6 +103,24 @@ fn a_slash_popup_completes_known_commands_without_submitting() -> Test {
 }
 
 #[test]
+fn accepting_a_slash_completion_replaces_the_whole_token() -> Test {
+    let mut state = ready();
+    for (draft, cursor, expected) in [
+        ("/help", 4, "/help"),
+        ("/he now", 3, "/help now"),
+        ("α /helpp now", 6, "α /help now"),
+    ] {
+        state.composer.set_draft(draft);
+        state.composer.editor_mut().set_cursor(cursor);
+        let popup = composer::popup(&state, 0).ok_or("slash completion")?;
+        assert_eq!(popup.selected_item().ok_or("selected")?.value, "help");
+        assert!(composer::accept(&mut state, &popup));
+        assert_eq!(state.composer.draft(), expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn slash_completion_lists_each_command_once() -> Test {
     let mut state = ready();
     update(

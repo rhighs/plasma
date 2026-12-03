@@ -88,6 +88,84 @@ fn installation_escapes_paths_and_keeps_command_out_of_plist() -> io::Result<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn session_delete_boots_out_only_owned_jobs_and_retries_after_failure()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::{Config, Kernel, NewSession};
+
+    let tmp = tempfile::tempdir()?;
+    let data = tmp.path().join("data");
+    let k = Kernel::open(&data, Config::new(Vec::new(), tmp.path().join("creds")))?;
+    let sid = k
+        .create(NewSession {
+            directory: tmp.path().display().to_string(),
+            ..Default::default()
+        })
+        .await?;
+    let agent = scheduler(tmp.path())?;
+    let check = job(tmp.path(), "/bin/echo", &[]);
+    for (owner, name) in [(sid.as_str(), "a"), (sid.as_str(), "b"), ("other", "a")] {
+        agent.add(&data, owner, name, 5, &check, Path::new("/plasma"))?;
+    }
+    let delete = || {
+        let ctl = agent.ctl.clone();
+        let agents = agent.agents.clone();
+        let domain = agent.domain.clone();
+        k.delete_with(&sid, move |data, owner| {
+            jobs::remove_session_with(data, owner, || {
+                Ok(Launchd {
+                    ctl,
+                    agents,
+                    domain,
+                })
+            })
+        })
+    };
+    k.admit(
+        &sid,
+        crate::Job {
+            request_id: Some("parked".into()),
+            synthetic: Some(crate::Synthetic {
+                description: None,
+                metadata: Some(serde_json::json!({"type":"monitor"})),
+            }),
+            ..Default::default()
+        },
+    )?;
+    fs::write(tmp.path().join("launchctl.fail"), "")?;
+    assert!(delete().await.is_err());
+    assert!(k.session(&sid).is_ok());
+    assert_eq!(
+        k.runs()[&sid]
+            .queue
+            .front()
+            .and_then(|j| j.request_id.as_deref()),
+        Some("parked")
+    );
+    assert_eq!(super::list(&data, &sid)?.len(), 2);
+    fs::remove_file(tmp.path().join("launchctl.fail"))?;
+    delete().await?;
+    assert!(k.session(&sid).is_err());
+    let log = fs::read_to_string(tmp.path().join("launchctl.log"))?;
+    for name in ["a", "b"] {
+        let label = format!("com.plasma.monitor.{sid}.{name}");
+        assert!(log.contains(&format!("bootout\ngui/7777/{label}\n")));
+        assert!(!agent.agents.join(format!("{label}.plist")).exists());
+    }
+    assert!(!data.join("monitors").join(&sid).exists());
+    assert!(!log.contains("bootout\ngui/7777/com.plasma.monitor.other.a\n"));
+    assert!(
+        agent
+            .agents
+            .join("com.plasma.monitor.other.a.plist")
+            .exists()
+    );
+    assert_eq!(super::list(&data, "other")?.len(), 1);
+    assert!(jobs::registration_guard(&data, &sid).is_err());
+    k.shutdown().await;
+    Ok(())
+}
+
 #[test]
 fn names_do_not_allow_paths_or_option_injection() {
     for name in [
@@ -181,5 +259,54 @@ async fn checks_bound_output_and_time_and_report_failure() -> io::Result<()> {
         .args(["-0", pid.trim()])
         .output()?;
     assert!(!alive.status.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn successful_check_terminates_helpers_with_redirected_or_inherited_stdio() -> io::Result<()>
+{
+    use rustix::fs::{Mode, OFlags, open};
+    use std::io::Read;
+
+    let tmp = tempfile::tempdir()?;
+    let fifo = tmp.path().join("helper-output");
+    assert!(
+        std::process::Command::new("/usr/bin/mkfifo")
+            .arg(&fifo)
+            .status()?
+            .success()
+    );
+    let mut reader = fs::File::from(open(
+        &fifo,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let data = tmp.path().join("plasma");
+    let check = job(tmp.path(), "/bin/sh", &["test.sh"]);
+    scheduler(tmp.path())?.add(&data, "sid", "x", 1, &check, Path::new("/plasma"))?;
+    let dir = data.join("monitors/sid/x");
+    for redirects in [">/dev/null 2>&1", ""] {
+        fs::write(
+            tmp.path().join("test.sh"),
+            format!("exec 3>helper-output; printf x >&3; /bin/sleep 30 {redirects} & echo healthy"),
+        )?;
+        check::tick(&dir, Duration::from_secs(5)).await?;
+        assert_eq!(jobs::status(&dir)?.detail, "healthy");
+        let mut byte = [0];
+        reader.read_exact(&mut byte)?;
+        assert_eq!(byte, *b"x");
+        let n = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match reader.read(&mut byte) {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        tokio::time::sleep(Duration::from_millis(10)).await
+                    }
+                    result => return result,
+                }
+            }
+        })
+        .await??;
+        assert_eq!(n, 0);
+    }
     Ok(())
 }

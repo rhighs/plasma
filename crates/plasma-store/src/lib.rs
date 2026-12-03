@@ -1014,6 +1014,14 @@ impl Store {
     }
 
     pub fn append(&mut self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
+        self.append_inner(evs, None)
+    }
+
+    pub fn append_if_queued(&mut self, evs: Vec<NewEvent>, rid: &str) -> Result<Vec<Event>> {
+        self.append_inner(evs, Some(rid))
+    }
+
+    fn append_inner(&mut self, evs: Vec<NewEvent>, queued: Option<&str>) -> Result<Vec<Event>> {
         if evs.is_empty() {
             return Ok(Vec::new());
         }
@@ -1031,6 +1039,17 @@ impl Store {
 
         let created = now();
         let mut next_stream = state.head;
+        if let Some(rid) = queued {
+            let sid = &evs[0].aggregate_id;
+            if !state.sessions.contains_key(sid)
+                || !state
+                    .recovery_trackers
+                    .get(sid)
+                    .is_some_and(|t| t.queued(rid))
+            {
+                return Ok(Vec::new());
+            }
+        }
         let mut batch_ids = HashSet::with_capacity(evs.len());
         let mut agg_seqs: HashMap<String, i64> = HashMap::new();
         let mut prepared = Vec::with_capacity(evs.len());

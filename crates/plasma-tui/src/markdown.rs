@@ -22,6 +22,23 @@ struct Widths {
     prose: u16,
 }
 
+fn trim_url_punctuation(raw: &str) -> &str {
+    let (mut parens, mut brackets) = (0, 0);
+    let mut end = 0;
+    for (i, ch) in raw.char_indices() {
+        match ch {
+            '(' => parens += 1,
+            '[' => brackets += 1,
+            ')' if parens > 0 => parens -= 1,
+            ']' if brackets > 0 => brackets -= 1,
+            '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '\'' => continue,
+            _ => {}
+        }
+        end = i + ch.len_utf8();
+    }
+    &raw[..end]
+}
+
 fn clean_source(text: &str) -> Cow<'_, str> {
     if is_clean(text) {
         Cow::Borrowed(text)
@@ -330,7 +347,8 @@ impl Markdown {
             code: None,
             table: None,
         };
-        for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        let events = Parser::new_ext(text, options).into_offset_iter();
+        for (event, range) in pulldown_cmark::TextMergeWithOffset::new(events) {
             emitter.event(event, range);
         }
         emitter.finish()
@@ -949,7 +967,7 @@ impl Emitter<'_> {
             let end = tail
                 .find(|ch: char| ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '`'))
                 .unwrap_or(tail.len());
-            let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '\'']);
+            let url = trim_url_punctuation(&tail[..end]);
             self.push_plain(before);
             if link::clickable(url) {
                 let style = self

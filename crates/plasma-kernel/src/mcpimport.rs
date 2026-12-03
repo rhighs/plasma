@@ -243,9 +243,10 @@ fn opencode() -> Vec<Cand> {
         .unwrap_or_default()
 }
 
-pub fn candidates(_cwd: &Path, have: &[String]) -> Vec<Cand> {
-    let mut all: Vec<Cand> = codex();
+pub fn candidates(have: &[String], selected: impl Fn(&Cand) -> bool) -> Vec<Cand> {
+    let mut all = codex();
     all.extend(opencode());
+    all.retain(selected);
     let mut seen: Vec<String> = have.to_vec();
     for c in &mut all {
         if c.skip {
@@ -269,9 +270,8 @@ pub fn import(cwd: &Path, creds: &Path, ids: &[String]) -> Result<Vec<Imported>,
         .into_iter()
         .map(|f| f.name)
         .collect();
-    Ok(candidates(cwd, &have)
+    Ok(candidates(&have, |c| ids.is_empty() || ids.contains(&c.id))
         .into_iter()
-        .filter(|c| ids.is_empty() || ids.contains(&c.id))
         .map(|c| {
             let res = match &c.draft {
                 Some(d) => {

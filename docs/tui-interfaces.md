@@ -18,7 +18,7 @@ Tool output defaults to `compact` in `/settings` across both modes: finished mod
 - **Inline**: Stays on the main terminal screen beneath native scrollback, owning a viewport at the bottom (`layout::inline_height`, one third of terminal height clamped between 6 and 22 rows).
   - At the live prompt, your terminal emulator owns scrolling, search, and raw cell selection.
   - Streaming replies commit progressively line by line without clipping long responses.
-  - Press `ctrl+o` to expand or fold uncommitted tool calls in place, `ctrl+l` to re-emit retained history at the current width/display setting, or switch **Screen** to `fullscreen` in `/settings`.
+  - Press `ctrl+o` to expand or fold uncommitted tool calls in place, `ctrl+l` to redraw the live screen, or switch **Screen** to `fullscreen` in `/settings`.
   - Press `pageup` with an open session to inspect retained history inside an interactive scroll view (`pageup`, `pagedown`); press `esc` to return to the live prompt.
   - On exit (including `SIGTERM`, `SIGINT`, `SIGHUP`), Plasma erases its inline viewport and parks the cursor on the top cleared row; rows already pushed into terminal scrollback stay there.
 
@@ -47,10 +47,10 @@ On short terminals, the tasks panel and request zone shrink before the composer.
 3. No earlier block is still held live.
 4. No form or question is currently pending.
 
-Two actions rewrite history:
+Two actions refresh the inline screen:
 
-- **Session switch**: Clears the viewport, sends `CSI 3 J` to clear scrollback where supported, and prints the newest page (last 50 messages plus the latest turn, with an omission banner if older history exists).
-- **`ctrl+l`**: Re-emits all retained blocks at the current terminal width with no omission line (useful after terminal resizes).
+- **Session switch**: Starts a fresh viewport without clearing native scrollback and prints the newest page (last 50 messages plus the latest turn, with an omission banner if older history exists).
+- **`ctrl+l`**: Redraws committed output in place if all its rows are still on screen and the terminal has not resized since they were written. Otherwise, redraws only the live area, leaving shell and transcript history untouched.
 
 During history refreshes, tool calls match by original call ID so fresh reads never overwrite a newer terminal state with a stale one, and rows already written to inline scrollback stay untouched.
 
@@ -114,7 +114,7 @@ Submitting `/name args` keeps your typed command in the transcript with a live `
 
 ## Reasoning toggle
 
-`ctrl+x t` (`session.toggle.thinking`) toggles reasoning visibility for the current session only (kept in memory until exit). `[tui.session] thinking` (`show` or `hide`) sets the initial default for newly opened sessions. When hidden, status shows `reasoning off`. Because the toggle changes rendering only, press `ctrl+l` in inline mode to redraw already-committed blocks.
+`ctrl+x t` (`session.toggle.thinking`) toggles reasoning visibility for the current session only (kept in memory until exit). `[tui.session] thinking` (`show` or `hide`) sets the initial default for newly opened sessions. When hidden, status shows `reasoning off`. In inline mode, `ctrl+l` can redraw committed blocks that still fit on screen; it does not change native scrollback.
 
 ## Narrow terminals
 

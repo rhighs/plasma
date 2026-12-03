@@ -40,7 +40,14 @@ pub struct Tokens {
 
 impl Tokens {
     pub fn reported(data: &Value) -> Option<Self> {
-        let usage = data.get("usage")?;
+        Self::parse(data.get("usage")?)
+    }
+
+    pub fn context(data: &Value) -> Option<Self> {
+        Self::parse(data.get("context_usage").or_else(|| data.get("usage"))?)
+    }
+
+    fn parse(usage: &Value) -> Option<Self> {
         ["input", "output", "cache_read", "cache_write", "reasoning"]
             .iter()
             .any(|key| usage.get(key).and_then(Value::as_u64).is_some())
@@ -92,7 +99,7 @@ pub fn totals(evs: &[Event]) -> Totals {
                     && e.data.get("compaction") != Some(&json!(true))
                     && t.last_step.is_none_or(|(seq, _)| e.aggregate_seq > seq)
                 {
-                    t.last_step = Some((e.aggregate_seq, tokens));
+                    t.last_step = Some((e.aggregate_seq, Tokens::context(&e.data)));
                 }
             }
             kind::TURN_FINISHED => {
@@ -327,7 +334,7 @@ fn assistant(m: &Message, step: Option<&Event>) -> Value {
     let Some(e) = step else {
         return v;
     };
-    if let Some(tokens) = Tokens::reported(&e.data) {
+    if let Some(tokens) = Tokens::context(&e.data) {
         v["tokens"] = tokens.json();
     }
     if e.kind == kind::STEP_FAILED {

@@ -58,7 +58,7 @@ impl Env {
             .current_dir(self.root.join("w"))
             .env("HOME", self.root.join("home"))
             .env_remove("XDG_CONFIG_HOME")
-            .env_remove("XDG_DATA_HOME")
+            .env("XDG_DATA_HOME", self.root.join("home/.local/share"))
             .env_remove("PLASMA_MODEL")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -235,6 +235,40 @@ fn a_prompt_streams_the_answer_and_exits_zero() -> R {
     let last = lines.last().ok_or("no output")?;
     assert_eq!(last["type"], "run.finished");
     assert_eq!(last["outcome"], "succeeded");
+    Ok(())
+}
+
+#[test]
+fn continue_finds_the_project_after_199_and_200_newer_sessions_elsewhere() -> R {
+    let fake = provider(vec![Step::Fail])?;
+    let env = Env::new(&fake)?;
+    std::fs::remove_file(env.root.join("home/.plasma/config.toml"))?;
+    let first = env.run(&["hello"])?;
+    assert!(!first.status.success());
+    let stderr = err(&first);
+    assert!(stderr.contains("no model selected"), "{stderr}");
+    let resume = stderr
+        .lines()
+        .find(|line| line.starts_with("plasma -s "))
+        .ok_or("missing resume command")?;
+    let other = env.root.join("other");
+    std::fs::create_dir(&other)?;
+    for batch in [0..199, 199..200] {
+        let events = batch
+            .map(|n| plasma_store::NewEvent {
+                id: format!("event-{n}"),
+                aggregate_id: format!("other-{n}"),
+                kind: plasma_store::kind::SESSION_CREATED.into(),
+                version: 1,
+                data: json!({"title": "other", "directory": other}),
+            })
+            .collect();
+        plasma_store::Store::open(&env.root.join("home/.local/share/plasma"))?.append(events)?;
+        let continued = env.run(&["-c", "check"])?;
+        let stderr = err(&continued);
+        assert!(stderr.lines().any(|line| line == resume), "{stderr}");
+        assert!(stderr.contains("no model selected"), "{stderr}");
+    }
     Ok(())
 }
 

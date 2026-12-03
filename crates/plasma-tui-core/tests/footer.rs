@@ -86,6 +86,54 @@ fn context_is_the_newest_step_against_the_step_models_window() -> Test {
 }
 
 #[test]
+fn a_summary_usage_update_fetches_the_active_sessions_cost() -> Test {
+    let mut state = ready();
+    default_model_session(&mut state)?;
+    let effects = send_json(
+        &mut state,
+        "summary",
+        "session.usage.updated",
+        1001.0,
+        json!({"sessionID":"ses_1"}),
+    )?;
+    assert!(
+        matches!(effects.as_slice(), [Effect::FetchSession { session_id }] if session_id == "ses_1")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_retried_step_bills_all_attempts_but_only_uses_the_final_context() -> Test {
+    let mut state = ready();
+    default_model_session(&mut state)?;
+    let tokens = |input, output| json!({"input":input,"output":output,"reasoning":0,"cache":{"read":0,"write":0}});
+    send_json(
+        &mut state,
+        "started",
+        "session.step.started",
+        1000.0,
+        json!({
+            "sessionID":"ses_1","assistantMessageID":"msg","model":{"id":"deepseek-v3","providerID":"gateway"},"started":1000
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "ended",
+        "session.step.ended",
+        1001.0,
+        json!({
+            "sessionID":"ses_1","assistantMessageID":"msg","finish":"stop","cost":0.01,
+            "tokens":tokens(20,7),"billedTokens":tokens(30,12)
+        }),
+    )?;
+    let footer = state.footer();
+    assert_eq!(footer.context.used, 27);
+    assert_eq!(footer.input, 300_030);
+    assert_eq!(footer.output, 40_012);
+    Ok(())
+}
+
+#[test]
 fn footer_shows_only_the_model_whatever_the_session_agent() -> Test {
     let mut state = ready();
     let parent = common::session_info("parent", None, "parent", 1.0, 0.0)?;

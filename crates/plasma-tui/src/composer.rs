@@ -313,17 +313,21 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     let chars: Vec<char> = editor.text().chars().collect();
     let start = popup.start.min(chars.len());
     let end = popup.end.min(chars.len()).max(start);
-    let before: String = chars[..start].iter().collect();
-    let after: String = chars[end..].iter().collect();
+    let end = if popup.kind == PopupKind::Slash {
+        end + chars[end..]
+            .iter()
+            .take_while(|ch| !ch.is_whitespace())
+            .count()
+    } else {
+        end
+    };
     let clean = crate::sanitise::sanitise(&item.value).replace(['\n', '\t'], " ");
     let insertion = match popup.kind {
         PopupKind::Slash => format!("/{clean}"),
         PopupKind::Mention => format!("@{clean} "),
         PopupKind::Arg => clean.clone(),
     };
-    let next = format!("{before}{insertion}{after}");
-    editor.set_text(next);
-    editor.set_cursor(start + insertion.chars().count());
+    editor.replace_range(start, end, &insertion);
     if let Some(absolute) = &item.file {
         state.composer.attach_file(clean, absolute.clone());
     }
@@ -367,10 +371,7 @@ fn wrapped_rows(
     };
     let selection = editor.selection().filter(|_| focused);
     let cmds = command_ranges(state, &chars);
-    let pastes: Vec<(usize, usize)> = plasma_tui_core::placeholders(editor.text())
-        .into_iter()
-        .map(|(start, end, _)| (start, end))
-        .collect();
+    let pastes: Vec<_> = editor.paste_spans().collect();
     let mut rows = Vec::new();
     let mut line_start = 0usize;
     let mut cursor_row = None;

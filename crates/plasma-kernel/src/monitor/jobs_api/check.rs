@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -74,6 +75,8 @@ async fn run(job: &Job, limit: Duration) -> io::Result<String> {
     let mut child = cmd.spawn()?;
     let pid = child
         .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(Pid::from_raw)
         .ok_or_else(|| io::Error::other("missing child pid"))?;
     let stdout = child
         .stdout
@@ -83,20 +86,24 @@ async fn run(job: &Job, limit: Duration) -> io::Result<String> {
         .stderr
         .take()
         .ok_or_else(|| io::Error::other("missing stderr"))?;
+    let cleanup_on_exit = async {
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+        while rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), options))?.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = kill_process_group(pid, Signal::KILL);
+        Ok::<_, io::Error>(())
+    };
     let result = timeout(limit, async {
-        let (out, err) = tokio::try_join!(capture(stdout), capture(stderr))?;
-        let exit = child.wait().await?;
-        Ok::<_, io::Error>((exit, out, err))
+        tokio::try_join!(cleanup_on_exit, capture(stdout), capture(stderr))
     })
     .await;
     if !matches!(result, Ok(Ok(_))) {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        if let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
-        let _ = child.kill().await;
+        let _ = kill_process_group(pid, Signal::KILL);
+        child.start_kill()?;
     }
-    let (exit, out, err) = match result {
+    let exit = child.wait().await?;
+    let ((), out, err) = match result {
         Ok(result) => result?,
         Err(_) => return Ok(format!("timed out after {}s", limit.as_secs())),
     };

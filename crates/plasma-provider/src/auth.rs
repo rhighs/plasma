@@ -383,11 +383,21 @@ fn refreshed_by_peer(cur: &Credential, fresh: &Credential) -> bool {
 }
 
 fn stored(p: &Path, name: &str) -> Result<Credential, Error> {
-    let text = std::fs::read_to_string(p).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error::Auth(format!("{name} is not logged in")),
-        _ => io(p, e),
-    })?;
-    toml::from_str(&text).map_err(|_| io(p, "invalid credential TOML"))
+    stored_if_present(p, name)?.ok_or_else(|| Error::Auth(format!("{name} is not logged in")))
+}
+
+fn stored_if_present(p: &Path, name: &str) -> Result<Option<Credential>, Error> {
+    let text = match std::fs::read_to_string(p) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(p, e)),
+    };
+    toml::from_str(&text).map(Some).map_err(|_| {
+        io(
+            p,
+            format!("invalid credential TOML; run `plasma login {name}`"),
+        )
+    })
 }
 
 pub async fn key(
@@ -404,12 +414,14 @@ pub async fn key(
                 .filter(|s| !s.is_empty())
             {
                 Ok(Some(Key::new(secret)))
-            } else if anthropic_credential(cred_dir).is_ok() {
-                anthropic_access(http, &OAuth::anthropic(), cred_dir)
-                    .await
-                    .map(Some)
             } else {
-                provider.api_key(cred_dir)
+                match stored_if_present(&anthropic_path(cred_dir), "anthropic") {
+                    Ok(Some(_)) => anthropic_access(http, &OAuth::anthropic(), cred_dir)
+                        .await
+                        .map(Some),
+                    Ok(None) => provider.api_key(cred_dir),
+                    Err(err) => provider.api_key(cred_dir).or(Err(err)),
+                }
             }
         }
         _ => provider.api_key(cred_dir),

@@ -3039,6 +3039,43 @@ async fn a_step_near_the_window_compacts_and_the_next_request_starts_from_the_su
 }
 
 #[tokio::test]
+async fn a_truncated_summary_is_billed_without_replacing_history() -> Test {
+    let e = env()?;
+    let mut summary = length("partial summary", None);
+    summary.chunks.insert(
+        2,
+        chunk(json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}})),
+    );
+    let (url, _) = serve(vec![text("hi"), summary]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "hello").await?;
+    k.compact(&sid).await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let evs = events(&k, &sid).await?;
+    assert!(of(&evs, kind::SESSION_COMPACTED).is_empty());
+    let summary = of(&evs, kind::STEP_FAILED)
+        .into_iter()
+        .find(|e| e.data["compaction"] == true)
+        .ok_or("no failed summary")?;
+    assert_eq!(summary.data["usage"]["output"], 3);
+    assert_eq!(
+        summary.data["cost"],
+        of(&evs, kind::STEP_FINISHED)[0].data["cost"]
+    );
+    let session = k
+        .reader()
+        .await?
+        .session(&sid)?
+        .val
+        .ok_or("missing session")?;
+    use plasma_kernel::local::view;
+    let totals = view::session(&session, &view::totals(&evs));
+    assert!((totals["cost"].as_f64().ok_or("no cost")? - 32.0 / 1_000_000.0).abs() < 1e-12);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_manual_compaction_runs_as_its_own_turn() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("hi"), text("Goal: greet.")]).await?;
@@ -5485,6 +5522,15 @@ async fn retry_after_usage_keeps_prior_attempt_usage_when_later_attempt_has_none
         .ok_or("missing step.finished")?;
     assert_eq!(step.data["usage"]["input"], 30);
     assert_eq!(step.data["usage"]["output"], 12);
+    let messages = k.reader().await?.messages(&sid)?.val;
+    let history = plasma_kernel::local::view::messages(&messages, &evs);
+    let answer = history
+        .iter()
+        .find(|m| m["type"] == "assistant")
+        .ok_or("missing answer")?;
+    assert_eq!(answer["tokens"]["input"], 20.0);
+    assert_eq!(answer["tokens"]["output"], 7.0);
+    assert!((step.data["cost"].as_f64().ok_or("no cost")? - 54.0 / 1_000_000.0).abs() < 1e-12);
     k.shutdown().await;
     Ok(())
 }

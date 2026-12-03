@@ -21,13 +21,16 @@ fn record_step_usage(
     event: &Event,
     session_id: &str,
     tokens: Option<&TokenUsage>,
+    billed: Option<&TokenUsage>,
 ) {
     if let Some(durable) = event
         .durable
         .as_ref()
         .filter(|d| d.aggregate_id == session_id)
     {
-        state.tasks.record_step(session_id, durable.seq, tokens);
+        state
+            .tasks
+            .record_step(session_id, durable.seq, tokens, billed);
     }
 }
 
@@ -83,12 +86,13 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             if let Some(data) = decode::<StepEnded>(state, event) {
                 state.record_progress(&data.session_id, event.created);
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
-                if let Some(tokens) = &data.tokens {
+                let billed = data.billed_tokens.as_ref().or(data.tokens.as_ref());
+                if let Some(tokens) = billed {
                     state
                         .sessions
                         .add_usage(&data.session_id, data.cost, tokens);
                 }
-                record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
+                record_step_usage(state, event, &data.session_id, data.tokens.as_ref(), billed);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -106,7 +110,15 @@ fn reduce_step_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             if let Some(data) = decode::<StepFailed>(state, event) {
                 state.record_progress(&data.session_id, event.created);
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
-                record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
+                let billed = data.billed_tokens.as_ref().or(data.tokens.as_ref());
+                if let Some(tokens) = billed {
+                    state.sessions.add_usage(
+                        &data.session_id,
+                        data.cost.unwrap_or_default(),
+                        tokens,
+                    );
+                }
+                record_step_usage(state, event, &data.session_id, data.tokens.as_ref(), billed);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -369,14 +381,16 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
             Vec::new()
         }
         "model.selected" => vec![Effect::FetchModelSelection],
-        "session.model.updated" => match decode::<SessionRef>(state, event) {
-            Some(data) if state.active_session() == Some(&data.session_id) => {
-                vec![Effect::FetchSession {
-                    session_id: data.session_id,
-                }]
+        "session.model.updated" | "session.usage.updated" => {
+            match decode::<SessionRef>(state, event) {
+                Some(data) if state.active_session() == Some(&data.session_id) => {
+                    vec![Effect::FetchSession {
+                        session_id: data.session_id,
+                    }]
+                }
+                _ => Vec::new(),
             }
-            _ => Vec::new(),
-        },
+        }
         "session.status" => {
             if let Some(data) = decode::<SessionStatusRef>(state, event) {
                 if let Some(mid) = data.status.message_id.as_deref() {
@@ -992,6 +1006,7 @@ struct StepEnded {
     finish: FinishReason,
     cost: f64,
     tokens: Option<TokenUsage>,
+    billed_tokens: Option<TokenUsage>,
 }
 
 #[derive(Deserialize)]
@@ -1008,6 +1023,7 @@ struct StepFailed {
     cost: Option<f64>,
     #[serde(default)]
     tokens: Option<TokenUsage>,
+    billed_tokens: Option<TokenUsage>,
 }
 
 #[derive(Deserialize)]

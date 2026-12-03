@@ -73,6 +73,17 @@ fn every_command_answers_help() -> R {
 }
 
 #[test]
+fn named_help_rejects_an_unknown_topic() -> R {
+    assert_eq!(text(&["help", "update"])?, text(&["update", "--help"])?);
+    let out = plasma(&["help", "updaet"])?;
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr)?;
+    assert!(stderr.contains("unknown help topic `updaet`"), "{stderr}");
+    Ok(())
+}
+
+#[test]
 fn help_touches_no_state() -> R {
     for &c in COMMANDS {
         text(&[c, "--help"])?;

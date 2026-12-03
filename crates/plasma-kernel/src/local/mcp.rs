@@ -185,7 +185,7 @@ pub(super) fn candidates(dir: &str) -> Result<Vec<McpCandidate>, ProtocolError> 
         .into_iter()
         .map(|f| f.name)
         .collect();
-    Ok(mcpimport::candidates(cwd, &have)
+    Ok(mcpimport::candidates(&have, |_| true)
         .into_iter()
         .map(|c| McpCandidate {
             id: c.id,

@@ -1029,12 +1029,19 @@ impl Runtime {
                 self.scroll_transcript(page(rows));
             }
             Action::Reemit => {
-                let _ = self.terminal.clear_scrollback();
-                self.renderer.reset();
-                self.emitted = None;
-                self.banner_committed = false;
-                self.banner_visible = true;
-                self.reemit_all = true;
+                match self.terminal.prepare_reemit() {
+                    Ok(true) => {
+                        self.renderer.reset();
+                        self.emitted = None;
+                        self.banner_committed = false;
+                        self.banner_visible = true;
+                        self.reemit_all = true;
+                    }
+                    Ok(false) => {}
+                    Err(error) => self
+                        .log
+                        .event(&format!("could not redraw the screen: {error}")),
+                }
                 self.dirty = true;
             }
             Action::RetryRejected => {

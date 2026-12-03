@@ -35,6 +35,10 @@ pub(crate) struct SessionTracker {
 }
 
 impl SessionTracker {
+    pub(crate) fn queued(&self, rid: &str) -> bool {
+        self.queued_pending.contains(rid)
+    }
+
     fn apply(&mut self, ev: &Event) -> bool {
         match ev.kind.as_str() {
             "prompt.queued" => {

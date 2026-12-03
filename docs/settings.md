@@ -49,13 +49,29 @@ Plasma has no tool permission system: built-in file, search, shell, web, and MCP
 
 ```toml
 [web]
-allow_private = false        # allow web_fetch to access localhost and private RFC1918 networks
+allow_private = false
 
 [web.search]
-provider = "exa"             # exa (default), brave, tavily, searxng, or none
-key_env = "BRAVE_API_KEY"    # env var for API key; falls back to credentials/web-search
-url = "http://localhost:8080" # required for searxng; optional endpoint override for others
+provider = "exa"
 ```
+
+To use Brave instead, replace the `[web.search]` table with:
+
+```toml
+[web.search]
+provider = "brave"
+key_env = "BRAVE_API_KEY"
+```
+
+For SearxNG, point `url` at your instance:
+
+```toml
+[web.search]
+provider = "searxng"
+url = "http://localhost:8080"
+```
+
+Set `[web] allow_private = true` to let `web_fetch` reach localhost and private networks. Search providers that take a key fall back to `credentials/web-search` if the configured key variable is empty.
 
 `[web]` loads from `~/.plasma` and project `.plasma/config.toml` layers directly (innermost wins). Startup fails on missing keys (`brave`, `tavily`), unknown providers, or `searxng` without `url`.
 
@@ -272,7 +288,7 @@ Missing files or tables fall back silently to defaults; unreadable or malformed 
 | Key under `[tui]` | Behavior |
 | --- | --- |
 | `keybinds.<id>` | Rebinds any ID in the [cheatsheet](cheatsheet.md#rebindable-keys); `"none"` or `false` unbinds. |
-| `keybinds.leader` | Prefix key for `<leader>` sequences (`session.toggle.thinking`). |
+| `keybinds.leader` | Prefix for `<leader>` sequences. Must be a `ctrl+` chord; defaults to `ctrl+x`. |
 | `theme.name` | Accepted for compatibility and mapped to the single Console palette (see [themes](themes.md)). |
 | `session.thinking` | `show` (default) or `hide` for newly opened sessions (`ctrl+x t` toggles per session). |
 | `terminal.title` | `true` updates terminal title (`plasma`, `plasma · input needed`) for multiplexers like tmux. Default `false`. |

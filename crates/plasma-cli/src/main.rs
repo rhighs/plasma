@@ -24,9 +24,14 @@ const VERSION: &str = env!("PLASMA_VERSION");
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(text) = help::request(&args, VERSION) {
-        print!("{text}");
-        return ExitCode::SUCCESS;
+    if let Some(result) = help::request(&args, VERSION) {
+        return match result {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(&e),
+        };
     }
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -541,10 +546,10 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 
 # [web]
 # allow_private = false               # let web_fetch reach localhost and private networks
-# [web.search]                        # web_search uses Exa with no key unless you set this
+# [web.search]                        # Exa works without a key; set EXA_API_KEY for higher limits
 # provider = "exa"                    # exa, brave, tavily, searxng or none (turns web_search off)
-# key_env = "BRAVE_API_KEY"           # env var holding the key, else credentials/web-search
-# url = "http://localhost:8080"       # searxng instance; optional endpoint override otherwise
+# For brave, set key_env = "BRAVE_API_KEY" or store the key in credentials/web-search.
+# For searxng, set url to your instance, e.g. "http://localhost:8080".
 
 # MCP servers. Their tools are named mcp__<server>__<tool>.
 # [mcp.github]
@@ -574,6 +579,16 @@ fn init() -> Result<u8, String> {
     Ok(0)
 }
 
+fn effective_model(l: &Loaded) -> Result<Option<String>, String> {
+    plasma_kernel::effective_model(
+        &l.paths.data,
+        l.model.as_deref(),
+        &l.providers,
+        l.effort.as_ref().unwrap_or(&Effort::HIGH),
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn config(args: &[String]) -> Result<u8, String> {
     let arg = match args {
         [] => None,
@@ -599,10 +614,11 @@ fn config(args: &[String]) -> Result<u8, String> {
     println!("project    {}", root.display());
     println!(
         "model      {}",
-        l.model
+        effective_model(&l)?
             .as_deref()
             .unwrap_or("none (set `model` in config.toml)")
     );
+    println!("configured {}", l.model.as_deref().unwrap_or("none"));
     if !l.mcp.is_empty() {
         let names: Vec<&str> = l.mcp.iter().map(|s| s.name.as_str()).collect();
         println!("mcp        {}", names.join(", "));
@@ -850,11 +866,18 @@ async fn doctor() -> Result<u8, String> {
     row("plasma", VERSION.to_owned());
     row("data", l.paths.data.display().to_string());
     row("config", l.paths.file().display().to_string());
+    let model = effective_model(&l);
     row(
         "model",
-        l.model
-            .clone()
-            .unwrap_or_else(|| p.yellow("none (set `model` in config.toml or PLASMA_MODEL)")),
+        match &model {
+            Ok(Some(model)) => model.clone(),
+            Ok(None) => p.yellow("none (set `model` in config.toml or PLASMA_MODEL)"),
+            Err(err) => p.red(err),
+        },
+    );
+    row(
+        "configured",
+        l.model.as_deref().unwrap_or("none").to_owned(),
     );
     for d in &l.layers {
         row("layer", d.display().to_string());
@@ -910,20 +933,16 @@ async fn doctor() -> Result<u8, String> {
             ))
         );
     }
-    effort_status(&l).await;
+    effort_status(&l, model.as_ref().ok().and_then(|m| m.as_deref())).await;
     Ok(u8::from(!mcp_ok))
 }
 
-async fn effort_status(l: &Loaded) {
+async fn effort_status(l: &Loaded, model: Option<&str>) {
     let p = paint::Paint::stdout();
     let Ok(http) = plasma_provider::http_client() else {
         return;
     };
-    let Some((name, id)) = l
-        .model
-        .as_deref()
-        .and_then(|m| m.split('#').next()?.split_once('/'))
-    else {
+    let Some((name, id)) = model.and_then(|m| m.split('#').next()?.split_once('/')) else {
         return;
     };
     let Some(provider) = l.providers.iter().find(|c| c.name == name) else {

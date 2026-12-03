@@ -130,6 +130,9 @@ impl Translator {
         let compaction = d.get("compaction") == Some(&json!(true));
         let out: Vec<(&str, Value)> = match e.kind.as_str() {
             plasma_store::kind::MODEL_SELECTED => vec![("model.selected", json!({}))],
+            kind::STEP_FAILED if compaction && view::Tokens::reported(d).is_some() => {
+                vec![("session.usage.updated", json!({ "sessionID": sid }))]
+            }
             kind::STEP_STARTED | kind::STEP_FINISHED | kind::STEP_FAILED if compaction => {
                 Vec::new()
             }
@@ -210,7 +213,8 @@ impl Translator {
                     "assistantMessageID": mid,
                     "finish": view::finish(d.get("finish").and_then(Value::as_str)),
                     "cost": d.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
-                    "tokens": view::Tokens::reported(d).map(view::Tokens::json),
+                    "tokens": view::Tokens::context(d).map(view::Tokens::json),
+                    "billedTokens": d.get("context_usage").and_then(|_| view::Tokens::reported(d)).map(view::Tokens::json),
                 }),
             )],
             kind::STEP_FAILED if !mid.is_empty() => {
@@ -225,7 +229,10 @@ impl Translator {
                     body["recoverable"] = json!(cause.retryable);
                     body["cause"] = json!(cause);
                 }
-                if let Some(tokens) = view::Tokens::reported(d) {
+                if d.get("context_usage").is_some() {
+                    body["billedTokens"] = json!(view::Tokens::reported(d).map(view::Tokens::json));
+                }
+                if let Some(tokens) = view::Tokens::context(d) {
                     body["tokens"] = tokens.json();
                 }
                 vec![("session.step.failed", body)]

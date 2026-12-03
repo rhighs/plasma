@@ -950,6 +950,89 @@ mod monitor_delivery {
     }
 
     #[tokio::test]
+    async fn overlapping_attachment_waits_for_session_owner() {
+        let replay = Replay::new().await;
+        let dir = TempDir::new().unwrap();
+        let data = dir.path().join("data");
+        let a = Kernel::open(&data, replay.config(&dir)).unwrap();
+        let sid = session(&a, &dir).await;
+        let b = Kernel::open(&data, replay.config(&dir)).unwrap();
+        a.prompt(&sid, "busy", "busy").await.unwrap();
+        replay.received(1).await;
+        b.set_monitor_session(Some(&sid));
+        b.synthetic(
+            &sid,
+            "monitor:ci:overlap",
+            "overlap observation",
+            None,
+            Some(json!({"type":"monitor"})),
+            false,
+        )
+        .await
+        .unwrap();
+        idle(&b, &sid).await;
+        assert_eq!(replay.requests.lock().unwrap().len(), 1);
+        replay.gate.add_permits(2);
+        idle(&a, &sid).await;
+        replay.received(2).await;
+        idle(&b, &sid).await;
+        assert_eq!(sent(&replay, "overlap observation"), [0, 1]);
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn recovered_monitor_is_claimed_once_across_attachments() {
+        let replay = Replay::new().await;
+        let dir = TempDir::new().unwrap();
+        let data = dir.path().join("data");
+        let seed = Kernel::open(&data, replay.config(&dir)).unwrap();
+        let sid = session(&seed, &dir).await;
+        seed.shutdown().await;
+        drop(seed);
+        let rid = "monitor:ci:stale";
+        plasma_store::Store::open(&data).unwrap().append(vec![plasma_store::NewEvent {
+            id: format!("prompt:{sid}:{rid}"), aggregate_id: sid.clone(),
+            kind: kind::PROMPT_QUEUED.into(), version: 1,
+            data: json!({"request_id":rid,"text":"recovered observation","synthetic":true,"metadata":{"type":"monitor"}}),
+        }]).unwrap();
+        let a = Kernel::open(&data, replay.config(&dir)).unwrap();
+        let b = Kernel::open(&data, replay.config(&dir)).unwrap();
+        idle(&a, &sid).await;
+        idle(&b, &sid).await;
+        a.set_monitor_session(Some(&sid));
+        replay.received(1).await;
+        replay.gate.add_permits(2);
+        idle(&a, &sid).await;
+        a.set_monitor_session(None);
+        b.set_monitor_session(Some(&sid));
+        idle(&b, &sid).await;
+        assert_eq!(sent(&replay, "recovered observation"), [1]);
+        let events = plasma_store::Reader::open(&data)
+            .unwrap()
+            .aggregate(&sid)
+            .unwrap();
+        for kind in [
+            kind::TURN_STARTED,
+            kind::MESSAGE_CREATED,
+            plasma_store::input::UPDATED,
+        ] {
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| e.kind == kind
+                        && e.data["request_id"] == rid
+                        && (kind != plasma_store::input::UPDATED || e.data["state"] == "delivered"))
+                    .count(),
+                1,
+                "{kind}"
+            );
+        }
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn monitor_ack_is_idempotent_session_scoped_and_stops_on_detach() {
         let replay = Replay::new().await;
         let dir = TempDir::new().unwrap();

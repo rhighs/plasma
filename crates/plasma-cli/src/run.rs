@@ -171,7 +171,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    plasma_kernel::git_stdout(out.stdout)
 }
 
 fn worktree(dir: &Path, name: Option<&str>) -> Result<PathBuf, String> {
@@ -497,7 +497,8 @@ async fn archive(client: &Client, sid: &str) -> Result<(), String> {
 async fn latest(client: &Client, dir: &str) -> Result<String, String> {
     let page = client
         .sessions(&SessionListQuery {
-            limit: Some(200),
+            directory: Some(dir.to_owned()),
+            limit: Some(1),
             order: Some(Order::Desc),
             ..SessionListQuery::default()
         })
@@ -505,7 +506,7 @@ async fn latest(client: &Client, dir: &str) -> Result<String, String> {
         .map_err(err)?;
     page.data
         .into_iter()
-        .find(|s| s.parent_id.is_none() && s.location.directory == dir)
+        .next()
         .map(|s| s.id)
         .ok_or_else(|| format!("no session to continue in {dir}"))
 }
@@ -750,7 +751,7 @@ async fn run_ask(
 }
 
 fn load_schema(s: &str) -> Result<Value, String> {
-    let src = if s.trim_start().starts_with('{') {
+    let src = if s.trim_start().starts_with('{') || matches!(s.trim(), "true" | "false") {
         s.to_owned()
     } else {
         std::fs::read_to_string(s).map_err(|e| format!("cannot read --json-schema {s}: {e}"))?
@@ -836,6 +837,67 @@ mod tests {
         assert!(parse(&a(&["-c", "-s", "id", "x"]), USAGE).is_err());
         assert!(parse(&a(&["--nope"]), USAGE).is_err());
         assert!(model_ref("openai/gpt-5#").is_err());
+    }
+
+    #[test]
+    fn boolean_schemas_load_inline_and_from_a_file() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("bool.json");
+        for (src, value) in [(" true ", true), ("false", false)] {
+            std::fs::write(&path, src)?;
+            assert_eq!(load_schema(src)?, json!(value));
+            assert_eq!(
+                load_schema(path.to_str().ok_or("non-UTF-8 path")?)?,
+                json!(value)
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktree_uses_the_repo_whose_name_ends_in_a_space() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let sibling = root.join("repo");
+        let selected = root.join("repo ");
+        for (repo, message) in [(&sibling, "sibling"), (&selected, "selected")] {
+            std::fs::create_dir(repo)?;
+            git(repo, &["init"])?;
+            git(
+                repo,
+                &[
+                    "-c",
+                    "user.name=test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "commit.gpgSign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    message,
+                ],
+            )?;
+        }
+        let before = git(&sibling, &["worktree", "list", "--porcelain"])?;
+        let path = worktree(&selected, Some("probe"))?;
+        assert_eq!(path, root.join("repo -probe"));
+        assert_eq!(
+            git(&path, &["rev-parse", "HEAD"])?,
+            git(&selected, &["rev-parse", "HEAD"])?
+        );
+        assert!(
+            git(&selected, &["worktree", "list", "--porcelain"])?
+                .lines()
+                .filter_map(|line| line.strip_prefix("worktree "))
+                .any(|entry| Path::new(entry) == path)
+        );
+        assert_eq!(git(&sibling, &["worktree", "list", "--porcelain"])?, before);
+        Ok(())
     }
 
     #[test]

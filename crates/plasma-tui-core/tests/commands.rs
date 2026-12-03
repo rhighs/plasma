@@ -500,7 +500,7 @@ fn connect_sends_a_key_that_never_enters_history() -> Test {
             .editor()
             .history()
             .iter()
-            .all(|entry| !entry.contains("sk-secret")),
+            .all(|entry| !entry.text.contains("sk-secret")),
         "the key is not in the prompt history"
     );
     Ok(())

@@ -42,7 +42,9 @@ fn the_mcp_overlay_lists_state_transport_tools_and_the_failure()
                 "name": "gh", "status": { "status": "failed", "error": "401 unauthorized" },
                 "transport": "api.githubcopilot.com", "tools": 0, "tokens": 0, "toolNames": []
             },
-            { "name": "wip", "status": { "status": "pending" }, "transport": "stdio uvx" }
+            { "name": "wip", "status": { "status": "pending" }, "transport": "stdio uvx" },
+            { "name": "lazy", "status": { "status": "idle" }, "transport": "stdio" },
+            { "name": "other", "status": { "status": "novel" }, "transport": "http" }
         ]))?),
     );
     let shown = view(&state, 5_000.0, 160, theme).ok_or("the overlay is drawn")?;
@@ -51,6 +53,8 @@ fn the_mcp_overlay_lists_state_transport_tools_and_the_failure()
     assert!(body.contains("+11"), "{body}");
     assert!(body.contains("401 unauthorized"), "{body}");
     assert!(body.contains("starting"), "{body}");
+    assert!(body.contains("idle - stdio"), "{body}");
+    assert!(body.contains("unknown - http"), "{body}");
     Ok(())
 }
 

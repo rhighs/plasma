@@ -841,6 +841,30 @@ async fn metadata_copy_failure_preserves_original_and_cleans_up() -> R {
 }
 
 #[tokio::test]
+async fn edit_replaces_the_whole_newline_at_a_match_boundary() -> R {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("boundary");
+    let c = ctx(dir.path(), answer(Reply::Cancel).0);
+    for (before, old, new, after) in [
+        ("a\r\né", "\né", "\nÉ", "a\r\nÉ"),
+        ("a\né", "\né", "\nÉ", "a\nÉ"),
+        ("a\r\né", "\r\né", "\r\nÉ", "a\r\nÉ"),
+        ("a\r\né!", "\né", "É", "aÉ!"),
+        ("a\r\né\né!", "\né", "\nÉ", "a\r\nÉ\nÉ!"),
+    ] {
+        std::fs::write(&path, before)?;
+        run(
+            "edit",
+            json!({ "path": "boundary", "old": old, "new": new, "all": true }),
+            &c,
+        )
+        .await?;
+        assert_eq!(std::fs::read(&path)?, after.as_bytes(), "{before:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn edit_preserves_crlf_and_read_handles_oversized_single_lines() -> R {
     let dir = tempfile::tempdir()?;
     let crlf = dir.path().join("win.txt");

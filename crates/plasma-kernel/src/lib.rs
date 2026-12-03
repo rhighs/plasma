@@ -127,7 +127,7 @@ fn raise_file_limit() {
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Provider, Reply, Search, Web};
 pub use questions::{Asked, Question, Status as QuestionStatus, validate as validate_answer};
-pub use task::{AgentResult, AgentSpec, Task, attached as attached_tasks};
+pub use task::{AgentResult, AgentSpec, Task, attached as attached_tasks, git_stdout};
 
 pub mod kind {
     pub use plasma_store::kind::{
@@ -339,6 +339,7 @@ struct Inner {
 enum Cmd {
     Append(
         Vec<NewEvent>,
+        Option<String>,
         oneshot::Sender<plasma_store::Result<Vec<Event>>>,
     ),
     Reader(oneshot::Sender<plasma_store::Result<Reader>>),
@@ -384,6 +385,7 @@ struct Job {
     request_id: Option<String>,
     text: Option<String>,
     files: Vec<Attachment>,
+    acp_prompt: Option<Value>,
     shell: Option<(String, bool)>,
     steer: bool,
     steer_only: bool,
@@ -734,14 +736,27 @@ impl Kernel {
     }
 
     pub async fn delete(&self, sid: &str) -> Result<()> {
+        self.delete_with(sid, monitor::jobs_api::remove_session)
+            .await
+    }
+
+    async fn delete_with<G: Send + 'static>(
+        &self,
+        sid: &str,
+        cleanup: impl FnOnce(&Path, &str) -> std::io::Result<G> + Send + 'static,
+    ) -> Result<()> {
         self.session(sid)?;
         #[cfg(test)]
         let _ = bgshell::BEFORE_DELETE_RUN.try_with(|f| f());
         let task = {
             let mut runs = self.runs();
             let run = runs.entry(sid.to_owned()).or_default();
+            if run.deleting {
+                return Err(Error::Invalid(
+                    "session deletion already in progress".into(),
+                ));
+            }
             run.deleting = true;
-            run.queue.clear();
             if let Some(c) = run.cancel.take() {
                 c.cancel();
             }
@@ -751,12 +766,34 @@ impl Kernel {
         if let Some(t) = task {
             let _ = t.await;
         }
-        let deleted = self
-            .append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
-            .await;
-        self.runs().remove(sid);
+        let dir = self.inner.dir.clone();
+        let owner = sid.to_owned();
+        let deleted = async {
+            let _guard = tokio::task::spawn_blocking(move || cleanup(&dir, &owner))
+                .await
+                .map_err(|e| Error::Invalid(e.to_string()))?
+                .map_err(|e| Error::Invalid(format!("cannot remove session monitors: {e}")))?;
+            self.append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
+                .await
+        }
+        .await;
+        let mut runs = self.runs();
+        if let Err(e) = deleted {
+            if let Some(run) = runs.get_mut(sid) {
+                run.deleting = false;
+                if run
+                    .queue
+                    .iter()
+                    .any(|j| !j.is_monitor() || self.monitor_token(sid).is_some())
+                {
+                    run.task = Some(tokio::spawn(turn::drive(self.clone(), sid.to_owned())));
+                }
+            }
+            return Err(e);
+        }
+        runs.remove(sid);
+        drop(runs);
         self.forget(sid, Forget::Deleted);
-        deleted?;
         Ok(())
     }
 
@@ -801,7 +838,21 @@ impl Kernel {
         files: Vec<Attachment>,
         steer: bool,
     ) -> Result<Admission> {
+        self.prompt_files_with_blocks(sid, request_id, text, files, steer, None)
+            .await
+    }
+
+    pub async fn prompt_files_with_blocks(
+        &self,
+        sid: &str,
+        request_id: &str,
+        text: &str,
+        files: Vec<Attachment>,
+        steer: bool,
+        acp_prompt: Option<Value>,
+    ) -> Result<Admission> {
         let job = Job {
+            acp_prompt,
             files,
             steer,
             ..Job::default()
@@ -816,6 +867,18 @@ impl Kernel {
         name: &str,
         args: &str,
     ) -> Result<Admission> {
+        self.command_with_blocks(sid, request_id, name, args, None)
+            .await
+    }
+
+    pub async fn command_with_blocks(
+        &self,
+        sid: &str,
+        request_id: &str,
+        name: &str,
+        args: &str,
+        acp_prompt: Option<Value>,
+    ) -> Result<Admission> {
         let s = self.session(sid)?;
         self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
@@ -829,6 +892,7 @@ impl Kernel {
             format!("/{name} {args}")
         };
         let job = Job {
+            acp_prompt,
             command: Some(Invocation {
                 name: skill.name.clone(),
                 args: args.to_owned(),
@@ -989,6 +1053,9 @@ impl Kernel {
             "request_id": request_id, "text": text,
             "files": job.files, "steer": job.steer, "agent": job.agent, "intent": intent,
         });
+        if let Some(blocks) = &job.acp_prompt {
+            data["acp_prompt"] = blocks.clone();
+        }
         if let Some(c) = &job.command {
             data["command"] = json!({ "name": c.name, "args": c.args });
         }
@@ -1351,10 +1418,14 @@ impl Kernel {
     }
 
     async fn append(&self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
+        self.append_if(evs, None).await
+    }
+
+    async fn append_if(&self, evs: Vec<NewEvent>, queued: Option<String>) -> Result<Vec<Event>> {
         let (tx, rx) = oneshot::channel();
         self.inner
             .tx
-            .send(Cmd::Append(evs, tx))
+            .send(Cmd::Append(evs, queued, tx))
             .map_err(|_| Error::Stopped)?;
         Ok(rx.await.map_err(|_| Error::Stopped)??)
     }
@@ -1445,52 +1516,24 @@ impl Kernel {
     }
 
     fn model_choice(&self) -> Result<(i64, Option<String>, Option<String>)> {
-        let event = self.read(|r| Ok(r.model_selection()?))?;
-        let model = event
-            .as_ref()
-            .and_then(|e| e.data["model"].as_str())
-            .map(str::to_owned)
-            .or_else(|| {
-                self.inner
-                    .cfg
-                    .model
-                    .as_deref()
-                    .map(|m| m.split('#').next().unwrap_or(m).to_owned())
-            });
-        let effort = event
-            .as_ref()
-            .and_then(|e| e.data["effort"].as_str())
-            .map(str::to_owned)
-            .or_else(|| {
-                self.inner
-                    .cfg
-                    .model
-                    .as_deref()
-                    .and_then(|m| m.split_once('#'))
-                    .map(|(_, e)| e.to_owned())
-            });
-        Ok((event.map_or(0, |e| e.stream_seq), model, effort))
-    }
-
-    fn resolve_choice(&self, model: &str, effort: Option<&str>) -> Result<String> {
-        let chosen = self.describe_model(model)?;
-        let want = effort
-            .map(str::parse::<Effort>)
-            .transpose()
-            .map_err(Error::NoModel)?;
-        let levels = chosen.provider.levels(&chosen.id);
-        let effective = levels.resolve(want.as_ref().unwrap_or(&chosen.effort));
-        Ok(match effective {
-            Some(effort) => format!("{}#{effort}", chosen.full),
-            None => chosen.full,
-        })
+        Ok(model_choice(
+            self.inner.reader.model_selection()?,
+            self.inner.cfg.model.as_deref(),
+        ))
     }
 
     pub fn model_selection(&self) -> Result<(i64, Option<String>)> {
         let (rev, model, effort) = self.model_choice()?;
         let effective = model
             .as_deref()
-            .map(|m| self.resolve_choice(m, effort.as_deref()))
+            .map(|m| {
+                resolve_choice(
+                    &self.providers(),
+                    &self.inner.cfg.effort,
+                    m,
+                    effort.as_deref(),
+                )
+            })
             .transpose()?;
         Ok((rev, effective))
     }
@@ -1543,7 +1586,12 @@ impl Kernel {
         } else {
             remembered_effort.as_deref()
         });
-        let effective = self.resolve_choice(active, active_effort)?;
+        let effective = resolve_choice(
+            &self.providers(),
+            &self.inner.cfg.effort,
+            active,
+            active_effort,
+        )?;
         let mut events = vec![ev(
             "settings:model",
             plasma_store::kind::MODEL_SELECTED,
@@ -1587,43 +1635,111 @@ impl Kernel {
     }
 
     fn describe_model(&self, model: &str) -> Result<Resolved> {
-        let (model, effort) = match model.split_once('#') {
-            Some((m, e)) => (m, Some(e.parse::<Effort>().map_err(Error::NoModel)?)),
-            None => (model, None),
-        };
-        let (name, id) = model.split_once('/').ok_or_else(|| {
-            Error::NoModel(format!(
-                "model `{model}` must be written `<provider>/<model>`"
-            ))
-        })?;
-        let provider = self
-            .providers()
-            .into_iter()
+        describe_model(&self.providers(), &self.inner.cfg.effort, model)
+    }
+}
+
+pub fn effective_model(
+    dir: &Path,
+    configured: Option<&str>,
+    providers: &[plasma_provider::Provider],
+    default_effort: &Effort,
+) -> Result<Option<String>> {
+    let event = if plasma_store::exists(dir) {
+        Reader::open_read_only(dir)?.model_selection()?
+    } else {
+        None
+    };
+    let (_, model, effort) = model_choice(event, configured);
+    let Some(model) = model else { return Ok(None) };
+    if let Some((name, _)) = model.split_once('/')
+        && let Some(provider) = providers.iter().find(|p| p.name == name)
+    {
+        plasma_provider::saved(&dir.join(DISCOVERY), provider);
+    }
+    resolve_choice(providers, default_effort, &model, effort.as_deref()).map(Some)
+}
+
+fn model_choice(
+    event: Option<Event>,
+    configured: Option<&str>,
+) -> (i64, Option<String>, Option<String>) {
+    let (model, effort) = configured.map_or((None, None), |m| match m.split_once('#') {
+        Some((m, e)) => (Some(m), Some(e)),
+        None => (Some(m), None),
+    });
+    let field = |key: &str, fallback: Option<&str>| {
+        event
+            .as_ref()
+            .and_then(|e| e.data[key].as_str())
+            .or(fallback)
+            .map(str::to_owned)
+    };
+    (
+        event.as_ref().map_or(0, |e| e.stream_seq),
+        field("model", model),
+        field("effort", effort),
+    )
+}
+
+fn resolve_choice(
+    providers: &[plasma_provider::Provider],
+    default_effort: &Effort,
+    model: &str,
+    effort: Option<&str>,
+) -> Result<String> {
+    let chosen = describe_model(providers, default_effort, model)?;
+    let want = effort
+        .map(str::parse::<Effort>)
+        .transpose()
+        .map_err(Error::NoModel)?;
+    let levels = chosen.provider.levels(&chosen.id);
+    let effective = levels.resolve(want.as_ref().unwrap_or(&chosen.effort));
+    Ok(match effective {
+        Some(effort) => format!("{}#{effort}", chosen.full),
+        None => chosen.full,
+    })
+}
+
+fn describe_model(
+    providers: &[plasma_provider::Provider],
+    default_effort: &Effort,
+    model: &str,
+) -> Result<Resolved> {
+    let (model, effort) = match model.split_once('#') {
+        Some((m, e)) => (m, Some(e.parse::<Effort>().map_err(Error::NoModel)?)),
+        None => (model, None),
+    };
+    let (name, id) = model.split_once('/').ok_or_else(|| {
+        Error::NoModel(format!(
+            "model `{model}` must be written `<provider>/<model>`"
+        ))
+    })?;
+    let provider = providers.iter()
             .find(|c| c.name == name)
             .ok_or_else(|| {
                 Error::NoModel(format!(
                     "unknown provider `{name}`: add `[providers.{name}]` in config.toml or pick another model"
                 ))
             })?;
-        if let Some(e) = &effort {
-            let levels = provider.levels(id);
-            let legacy = [Effort::LOW, Effort::MEDIUM, Effort::HIGH, Effort::MAX].contains(e);
-            if !levels.efforts.is_empty() && !levels.efforts.contains(e) && !legacy {
-                let offered: Vec<&str> = levels.efforts.iter().map(Effort::as_str).collect();
-                return Err(Error::NoModel(format!(
-                    "{name}/{id} has no effort `{e}`; it offers {}",
-                    offered.join(", ")
-                )));
-            }
+    if let Some(e) = &effort {
+        let levels = provider.levels(id);
+        let legacy = [Effort::LOW, Effort::MEDIUM, Effort::HIGH, Effort::MAX].contains(e);
+        if !levels.efforts.is_empty() && !levels.efforts.contains(e) && !legacy {
+            let offered: Vec<&str> = levels.efforts.iter().map(Effort::as_str).collect();
+            return Err(Error::NoModel(format!(
+                "{name}/{id} has no effort `{e}`; it offers {}",
+                offered.join(", ")
+            )));
         }
-        Ok(Resolved {
-            full: model.to_owned(),
-            id: id.to_owned(),
-            provider,
-            key: None,
-            effort: effort.unwrap_or_else(|| self.inner.cfg.effort.clone()),
-        })
     }
+    Ok(Resolved {
+        full: model.to_owned(),
+        id: id.to_owned(),
+        provider: provider.clone(),
+        key: None,
+        effort: effort.unwrap_or_else(|| default_effort.clone()),
+    })
 }
 
 #[derive(Clone)]
@@ -1677,8 +1793,11 @@ fn write_loop(
 ) {
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            Cmd::Append(evs, reply) => {
-                let res = store.append(evs);
+            Cmd::Append(evs, queued, reply) => {
+                let res = match queued {
+                    Some(rid) => store.append_if_queued(evs, &rid),
+                    None => store.append(evs),
+                };
                 if let Ok(evs) = &res {
                     if let Some(last) = evs.last() {
                         head.store(last.stream_seq, Ordering::Release);
@@ -1924,6 +2043,7 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                 Job {
                     request_id: Some(r),
                     text: Some(text.to_owned()),
+                    acp_prompt: e.data.get("acp_prompt").cloned(),
                     files: serde_json::from_value(
                         e.data.get("files").cloned().unwrap_or_else(|| json!([])),
                     )

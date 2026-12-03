@@ -64,24 +64,31 @@ impl Kernel {
             cancel: cancel.clone(),
         });
         drop(watch);
-        if let Some(run) = self.runs().get_mut(sid)
-            && run.task.is_none()
-            && !run.queue.is_empty()
-        {
-            run.task = Some(tokio::spawn(turn::drive(self.clone(), sid.into())));
-        }
+        self.wake_monitor_queue(sid);
         let weak = Arc::downgrade(&self.inner);
         let sid = sid.to_owned();
         tokio::spawn(async move {
             while !cancel.is_cancelled() {
                 let Some(inner) = weak.upgrade() else { break };
-                Kernel { inner }.receive_monitors(&sid, &cancel).await;
+                let k = Kernel { inner };
+                k.receive_monitors(&sid, &cancel).await;
+                k.wake_monitor_queue(&sid);
                 tokio::select! {
                     () = cancel.cancelled() => break,
                     () = tokio::time::sleep(Duration::from_secs(1)) => {}
                 }
             }
         });
+    }
+
+    fn wake_monitor_queue(&self, sid: &str) {
+        if let Some(run) = self.runs().get_mut(sid)
+            && !run.deleting
+            && run.task.is_none()
+            && !run.queue.is_empty()
+        {
+            run.task = Some(tokio::spawn(turn::drive(self.clone(), sid.into())));
+        }
     }
 
     async fn receive_monitors(&self, sid: &str, cancel: &CancellationToken) {

@@ -12,7 +12,13 @@ pub struct SessionUsage {
 struct StepUsage {
     seq: Option<u64>,
     totals: Option<TokenUsage>,
-    steps: BTreeMap<u64, Option<TokenUsage>>,
+    steps: BTreeMap<u64, StepTokens>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct StepTokens {
+    context: Option<TokenUsage>,
+    billed_output: Option<f64>,
 }
 
 fn token_counters(tokens: &TokenUsage) -> [f64; 5] {
@@ -180,11 +186,11 @@ impl TaskState {
         for tokens in usage
             .steps
             .range((start, Unbounded))
-            .filter_map(|(_, tokens)| tokens.as_ref())
+            .filter_map(|(_, step)| step.billed_output)
         {
-            *output.get_or_insert(0.0) += tokens.output;
+            *output.get_or_insert(0.0) += tokens;
         }
-        Some((last.as_ref(), output))
+        Some((last.context.as_ref(), output))
     }
 
     fn is_tracked_session(&self, session_id: &str) -> bool {
@@ -193,16 +199,23 @@ impl TaskState {
             .any(|task| task.session_id.as_deref() == Some(session_id))
     }
 
-    pub(crate) fn record_step(&mut self, session_id: &str, seq: u64, tokens: Option<&TokenUsage>) {
+    pub(crate) fn record_step(
+        &mut self,
+        session_id: &str,
+        seq: u64,
+        tokens: Option<&TokenUsage>,
+        billed: Option<&TokenUsage>,
+    ) {
         if !self.is_tracked_session(session_id) {
             return;
         }
         let usage = self.step_usage.entry(session_id.to_owned()).or_default();
         if usage.seq.is_none_or(|checkpoint| seq > checkpoint) {
             let step = usage.steps.entry(seq).or_default();
-            if step.is_none() {
-                *step = tokens.cloned();
+            if step.context.is_none() {
+                step.context = tokens.cloned();
             }
+            step.billed_output = step.billed_output.or_else(|| billed.map(|t| t.output));
         } else if let Some(tokens) = tokens {
             usage.totals.get_or_insert_with(TokenUsage::default);
             if usage.seq == Some(seq) {
@@ -210,6 +223,7 @@ impl TaskState {
                     .steps
                     .entry(seq)
                     .or_default()
+                    .context
                     .get_or_insert_with(|| tokens.clone());
             }
         }
@@ -237,6 +251,7 @@ impl TaskState {
                         .steps
                         .entry(seq)
                         .or_default()
+                        .context
                         .get_or_insert_with(|| tokens.clone());
                 }
                 return;
@@ -247,16 +262,22 @@ impl TaskState {
             || usage
                 .steps
                 .range(..=seq)
-                .any(|(_, tokens)| tokens.is_some());
+                .any(|(_, step)| step.billed_output.is_some());
         let last = total
             .last_step_tokens
             .as_ref()
-            .or_else(|| usage.steps.get(&seq).and_then(Option::as_ref))
+            .or_else(|| usage.steps.get(&seq).and_then(|step| step.context.as_ref()))
             .cloned();
         usage.seq = Some(seq);
         usage.totals = reported.then(|| total.tokens.clone());
         usage.steps.retain(|step, _| *step > seq);
-        usage.steps.insert(seq, last);
+        usage.steps.insert(
+            seq,
+            StepTokens {
+                context: last,
+                billed_output: None,
+            },
+        );
     }
 
     pub fn apply_task(&mut self, task: &TaskInfo) {

@@ -211,6 +211,7 @@ fn binding_item(value: &serde_json::Value) -> Option<String> {
             for (modifier_name, part) in [
                 ("ctrl", "ctrl"),
                 ("shift", "shift"),
+                ("alt", "alt"),
                 ("meta", "alt"),
                 ("super", "super"),
                 ("hyper", "hyper"),

@@ -14,13 +14,13 @@ pub(super) fn session_create_failed(
     state.creating = None;
     state.creating_intent = None;
     state.creating_since = None;
-    let typed = state.composer.draft().to_owned();
-    let restored = if typed.trim().is_empty() {
-        text
+    if state.composer.draft().trim().is_empty() {
+        state.composer.set_draft(text);
     } else {
-        format!("{text}\n{typed}")
-    };
-    state.composer.editor_mut().set_text(restored);
+        let editor = state.composer.editor_mut();
+        editor.replace_range(0, 0, &format!("{text}\n"));
+        editor.set_cursor(editor.text().chars().count());
+    }
     state.set_notice(Notice::error(format!(
         "could not create a session: {message}"
     )));
@@ -44,7 +44,7 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         if state.creating.is_some() {
             return Vec::new();
         }
-        let draft = state.composer.expand(state.composer.draft().trim());
+        let draft = state.composer.expanded_trimmed();
         if draft.is_empty() {
             return Vec::new();
         }

@@ -1,4 +1,4 @@
-use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
+use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState, KeybindError};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -78,11 +78,16 @@ fn unsupported_configured_modifiers_cannot_register_a_bare_key()
             let cfg = plasma_tui_core::CliConfig::parse(&format!(
                 "[tui.keybinds]\n\"session.toggle.thinking\" = {value}"
             ))?;
-            let error: plasma_tui::keys::KeybindError = KeyMap::from_config(&cfg)
+            let error = KeyMap::from_config(&cfg)
                 .err()
                 .ok_or("unsupported modifier accepted")?;
-            assert_eq!(error.modifier, modifier);
-            assert_eq!(error.chord, format!("{modifier}+z"));
+            assert_eq!(
+                error,
+                KeybindError::UnsupportedModifier {
+                    chord: format!("{modifier}+z"),
+                    modifier: modifier.to_string(),
+                }
+            );
             assert!(error.to_string().contains("unsupported key modifier"));
             let mut keys = KeyState::default();
             assert_eq!(
@@ -114,6 +119,45 @@ fn unsupported_configured_modifiers_cannot_register_a_bare_key()
 }
 
 #[test]
+fn alt_bindings_in_tables_report_the_same_error_as_strings()
+-> Result<(), Box<dyn std::error::Error>> {
+    for value in [
+        r#"{ key = "y", alt = true }"#,
+        r#"{ key = { name = "y", alt = true } }"#,
+    ] {
+        let cfg =
+            plasma_tui_core::CliConfig::parse(&format!("[tui.keybinds]\n\"help.show\" = {value}"))?;
+        let error = KeyMap::from_config(&cfg)
+            .err()
+            .ok_or("unsupported Alt modifier was accepted")?;
+        assert_eq!(
+            error,
+            KeybindError::UnsupportedModifier {
+                chord: "alt+y".into(),
+                modifier: "alt".into(),
+            }
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn space_leader_reports_a_config_error_for_default_and_explicit_sequences()
+-> Result<(), Box<dyn std::error::Error>> {
+    for binding in ["", r#""session.toggle.thinking" = "<leader>t""#] {
+        let cfg = plasma_tui_core::CliConfig::parse(&format!(
+            "[tui.keybinds]\nleader = \"space\"\n{binding}"
+        ))?;
+        let error = KeyMap::from_config(&cfg).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            r#"leader must be a ctrl+key chord, got "space""#
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn supported_configured_ctrl_shift_and_sequence_bindings_keep_working()
 -> Result<(), Box<dyn std::error::Error>> {
     for (chord, event) in [
@@ -140,12 +184,20 @@ fn supported_configured_ctrl_shift_and_sequence_bindings_keep_working()
     }
     for text in [
         "",
+        "[tui.keybinds]\nleader = \"ctrl+y\"",
         "[tui.keybinds]\nleader = \"ctrl+y\"\n\"session.toggle.thinking\" = \"<leader>t\"",
     ] {
         let cfg = plasma_tui_core::CliConfig::parse(text)?;
         let map = KeyMap::from_config(&cfg)?;
         let mut keys = KeyState::default();
         let prefix = if text.is_empty() { 'x' } else { 'y' };
+        if prefix != 'x' {
+            assert_eq!(keys.dispatch(ctrl('x'), &map, &drafting()), None);
+            assert_eq!(
+                keys.dispatch(ch('t'), &map, &drafting()),
+                Some(Action::Insert('t'))
+            );
+        }
         assert_eq!(keys.dispatch(ctrl(prefix), &map, &drafting()), None);
         assert!(keys.pending());
         assert_eq!(

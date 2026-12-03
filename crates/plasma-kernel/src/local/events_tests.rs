@@ -121,6 +121,30 @@ fn step_frames_carry_their_log_position_and_only_reported_usage() {
 }
 
 #[test]
+fn retry_frames_separate_billed_tokens_even_when_the_last_attempt_has_no_usage() {
+    for kind in [kind::STEP_FINISHED, kind::STEP_FAILED] {
+        for current in [json!({"input":20,"output":7}), json!(null)] {
+            let frames = Translator::default().durable(&Event {
+                stream_seq: 1,
+                id: "event".into(),
+                aggregate_id: "session".into(),
+                aggregate_seq: 1,
+                kind: kind.into(),
+                version: 1,
+                created: 1,
+                data: json!({"message_id":"message","usage":{"input":30,"output":12},"context_usage":current}),
+            });
+            let data = &frames[0].event.data;
+            assert_eq!(data["billedTokens"]["output"], 12.0);
+            assert_eq!(
+                data["tokens"].get("input").and_then(|v| v.as_f64()),
+                current["input"].as_f64()
+            );
+        }
+    }
+}
+
+#[test]
 fn legacy_reasoning_replay_skips_redacted_part() -> plasma_store::Result<()> {
     use plasma_store::{NewEvent, Store, Tail};
     use std::io::{Error, ErrorKind};
@@ -545,6 +569,25 @@ fn durable_error_tool_without_prior_start_emits_input_started_and_tool_failed() 
         .map(|f| f.event.event_type.as_str())
         .collect();
     assert_eq!(after_live_types, vec!["session.tool.failed"]);
+}
+
+#[test]
+fn a_billed_failed_summary_refreshes_usage_without_an_assistant_step() {
+    let event = Event {
+        stream_seq: 42,
+        id: "summary".into(),
+        aggregate_id: "ses_1".into(),
+        aggregate_seq: 10,
+        kind: kind::STEP_FAILED.into(),
+        version: 1,
+        created: 1000,
+        data: json!({ "compaction": true, "cost": 0.01, "usage": {"input": 10, "output": 3} }),
+    };
+    let frames = Translator::default().durable(&event);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].event.event_type, "session.usage.updated");
+    assert_eq!(frames[0].event.data["sessionID"], "ses_1");
+    assert_eq!(frames[0].seq, Some(42));
 }
 
 #[test]

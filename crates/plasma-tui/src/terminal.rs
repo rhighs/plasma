@@ -787,6 +787,7 @@ pub struct TerminalSession {
     welcome_buf: Option<ratatui::buffer::Buffer>,
     welcome_rows: u16,
     top_filled: u16,
+    replayable_history: bool,
     live_top_buf: Option<ratatui::buffer::Buffer>,
     live_top_origin: u16,
     live_top_rows: u16,
@@ -844,6 +845,7 @@ impl TerminalSession {
             welcome_buf: None,
             welcome_rows: 0,
             top_filled: 0,
+            replayable_history: true,
             live_top_buf: None,
             live_top_origin: 0,
             live_top_rows: 0,
@@ -910,17 +912,14 @@ impl TerminalSession {
             self.terminal.backend_mut().begin_frame();
             return Ok(());
         }
+        self.replayable_history &= self.inserted() == 0;
         self.welcome_buf = None;
         self.committed_banner = None;
-        let origin = if self.mode == ScreenMode::Inline {
+        let cursor = if self.mode == ScreenMode::Inline {
             let _guard = lock_io();
-            self.terminal
-                .backend_mut()
-                .get_cursor_position()?
-                .y
-                .min(size.height - 1)
+            self.terminal.backend_mut().get_cursor_position().ok()
         } else {
-            0
+            None
         };
         self.live_top_buf = None;
         self.live_top_origin = 0;
@@ -934,15 +933,20 @@ impl TerminalSession {
 
         self.welcome_rows = 0;
         record_welcome_rows(0);
-        let new_top = self.terminal.get_frame().area().y;
-        self.erase_inline_rows(origin..size.height)?;
-        let keep = if self.inserted() == 0 {
-            0
+        self.top_filled = if let Some(cursor) = cursor {
+            let origin = cursor.y.min(size.height - 1);
+            self.erase_inline_rows(origin..size.height)?;
+            let keep = if self.inserted() == 0 {
+                0
+            } else {
+                origin.min(self.terminal.get_frame().area().y)
+            };
+            self.reserve_inline_rows(size.height, origin - keep)?;
+            keep
         } else {
-            origin.min(new_top)
+            self.reserve_inline_rows(size.height, size.height)?;
+            0
         };
-        self.reserve_inline_rows(size.height, origin - keep)?;
-        self.top_filled = keep;
         record_top_filled(self.top_filled);
         record_viewport(self.viewport_top());
         Ok(())
@@ -1015,6 +1019,22 @@ impl TerminalSession {
         self.welcome_rows
     }
 
+    pub(crate) fn prepare_reemit(&mut self) -> io::Result<bool> {
+        if self.mode == ScreenMode::Fullscreen {
+            self.clear_scrollback()?;
+            return Ok(true);
+        }
+        let size = self.read_size()?;
+        if self.size_changed(size) {
+            return Ok(false);
+        }
+        let replay = self.replayable_history && self.inserted() == u32::from(self.top_filled);
+        let from = if replay { 0 } else { self.top_filled };
+        self.erase_inline_rows(from..size.height)?;
+        self.reset_inline_screen(size, from, replay)?;
+        Ok(replay)
+    }
+
     pub fn clear_scrollback(&mut self) -> io::Result<()> {
         let size = self.read_size()?;
         if self.mode == ScreenMode::Fullscreen {
@@ -1024,19 +1044,31 @@ impl TerminalSession {
         let origin = self.top_filled;
         self.erase_inline_rows(origin..size.height)?;
         self.reserve_inline_rows(size.height, origin)?;
+        self.reset_inline_screen(size, 0, true)
+    }
+
+    fn reset_inline_screen(
+        &mut self,
+        size: Size,
+        from: u16,
+        reset_history: bool,
+    ) -> io::Result<()> {
         self.rebuild_screen(size)?;
         self.welcome_buf = None;
         self.welcome_rows = 0;
         record_welcome_rows(0);
-        self.top_filled = 0;
-        record_top_filled(0);
+        self.top_filled = from;
+        record_top_filled(from);
         self.live_top_buf = None;
         self.live_top_origin = 0;
         self.live_top_rows = 0;
         record_live_top_end(0);
         self.committed_banner = None;
         self.inline_bg = None;
-        record_inserted(0);
+        if reset_history {
+            self.replayable_history = true;
+            record_inserted(0);
+        }
         record_viewport(self.viewport_top());
         Ok(())
     }

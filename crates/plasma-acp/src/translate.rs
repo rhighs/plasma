@@ -14,6 +14,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use plasma_kernel::todo::{TodoItem, TodoStatus};
 use plasma_kernel::{Attachment, Task};
 use plasma_store::Message;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use url::Url;
@@ -564,6 +565,43 @@ pub(crate) fn completed_tool_updates(
     updates
 }
 
+fn legacy_user_blocks(msg: &Message, cwd: &Path) -> Vec<ContentBlock> {
+    let mut blocks: Vec<ContentBlock> = Vec::new();
+    for part in &msg.parts {
+        if part.data.get("synthetic") == Some(&json!(true)) {
+            continue;
+        }
+        match part.kind.as_str() {
+            "text" => {
+                if let Some(text) = part.data.get("text").and_then(Value::as_str)
+                    && !text.is_empty()
+                {
+                    blocks.push(ContentBlock::from(text));
+                }
+            }
+            "file" => {
+                if let Some(text) = part.data.get("text").and_then(Value::as_str) {
+                    let path_str = part
+                        .data
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .unwrap_or("attachment");
+                    let uri = Url::from_file_path(resolve_abs_path(path_str, cwd))
+                        .map(|u| u.to_string())
+                        .unwrap_or_else(|()| path_str.to_owned());
+                    blocks.push(ContentBlock::Resource(EmbeddedResource::new(
+                        EmbeddedResourceResource::TextResourceContents(TextResourceContents::new(
+                            text, uri,
+                        )),
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
+    blocks
+}
+
 pub(crate) fn replay_message(
     msg: &Message,
     cwd: &Path,
@@ -575,39 +613,11 @@ pub(crate) fn replay_message(
             if msg.data.get("synthetic") == Some(&json!(true)) {
                 return updates;
             }
-            let mut blocks: Vec<ContentBlock> = Vec::new();
-            for part in &msg.parts {
-                if part.data.get("synthetic") == Some(&json!(true)) {
-                    continue;
-                }
-                match part.kind.as_str() {
-                    "text" => {
-                        if let Some(text) = part.data.get("text").and_then(Value::as_str)
-                            && !text.is_empty()
-                        {
-                            blocks.push(ContentBlock::from(text));
-                        }
-                    }
-                    "file" => {
-                        if let Some(text) = part.data.get("text").and_then(Value::as_str) {
-                            let path_str = part
-                                .data
-                                .get("path")
-                                .and_then(Value::as_str)
-                                .unwrap_or("attachment");
-                            let uri = Url::from_file_path(resolve_abs_path(path_str, cwd))
-                                .map(|u| u.to_string())
-                                .unwrap_or_else(|()| path_str.to_owned());
-                            blocks.push(ContentBlock::Resource(EmbeddedResource::new(
-                                EmbeddedResourceResource::TextResourceContents(
-                                    TextResourceContents::new(text, uri),
-                                ),
-                            )));
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            let blocks = msg
+                .data
+                .get("acp_prompt")
+                .and_then(|v| Vec::<ContentBlock>::deserialize(v).ok())
+                .unwrap_or_else(|| legacy_user_blocks(msg, cwd));
             if !blocks.is_empty() {
                 let id = msg
                     .data
@@ -767,6 +777,29 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn replays_legacy_user_message_from_parts() {
+        let msg = Message {
+            id: "msg_1".into(),
+            session_id: "session_1".into(),
+            role: "user".into(),
+            data: json!({ "request_id": "acp:old" }),
+            created: 0,
+            parts: vec![plasma_store::Part {
+                id: "part_1".into(),
+                kind: "text".into(),
+                data: json!({ "text": "old prompt" }),
+            }],
+        };
+        let updates = replay_message(&msg, Path::new("/workspace"), &HashMap::new());
+        assert_eq!(
+            updates,
+            vec![SessionUpdate::UserMessage(
+                UserMessage::new("usr_acp:old").content(vec![ContentBlock::from("old prompt")])
+            )]
+        );
+    }
 
     #[test]
     fn formats_rfc3339_utc_timestamps() {

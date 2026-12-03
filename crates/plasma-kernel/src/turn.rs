@@ -33,7 +33,7 @@ const CONTINUE: &str =
     "Output limit reached. Continue exactly where you stopped; do not repeat or recap.";
 
 pub(crate) async fn drive(k: Kernel, sid: String) {
-    let _session_lock = plasma_store::Store::claim_session_at(&k.inner.dir, &sid)
+    let session_lock = plasma_store::Store::claim_session_at(&k.inner.dir, &sid)
         .ok()
         .flatten();
     loop {
@@ -42,7 +42,10 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             let Some(run) = runs.get_mut(&sid) else {
                 return;
             };
-            let monitor = k.monitor_token(&sid);
+            if run.deleting {
+                return;
+            }
+            let monitor = session_lock.as_ref().and_then(|_| k.monitor_token(&sid));
             let next = run
                 .queue
                 .iter()
@@ -131,6 +134,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         };
         log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.finish", "turn_id": turn_id, "reason": out.reason, "elapsed_ms": started.elapsed().as_millis()}));
         if let Some(run) = k.runs().get_mut(&sid) {
+            run.cancel = None;
             run.model = None;
             run.compact_requested = false;
             run.active_request_id = None;
@@ -291,7 +295,10 @@ impl Kernel {
             kind::SESSION_UPDATED,
             json!({ "status": "running", "claim": { "epoch": self.inner.epoch, "turn_id": turn_id } }),
         ));
-        self.append(evs).await?;
+        let queued = job.request_id.clone().filter(|_| job.is_monitor());
+        if self.append_if(evs, queued).await?.is_empty() {
+            return Ok(Outcome::default());
+        }
         recorded.started = true;
         self.clear_activity(sid);
         if let Some(text) = job.text.as_deref()
@@ -426,6 +433,9 @@ impl Kernel {
         };
         let mid = id("msg");
         let mut created = json!({ "id": mid, "role": "user", "request_id": job.request_id });
+        if let Some(blocks) = &job.acp_prompt {
+            created["acp_prompt"] = blocks.clone();
+        }
         let mut body = json!({ "text": text });
         if let Some(s) = &job.synthetic {
             created["synthetic"] = json!(true);
@@ -833,10 +843,10 @@ impl Kernel {
         m: &Resolved,
         req: &ModelRequest,
         cancel: &CancellationToken,
-    ) -> Result<(Acc, End)> {
+    ) -> Result<(Acc, End, StepUsage)> {
         let mut tries = 0;
         let mut spent: Option<Usage> = None;
-        let (mut acc, end) = loop {
+        let (acc, end) = loop {
             self.append(vec![ev(
                 sid,
                 "step.provider.started",
@@ -900,10 +910,11 @@ impl Kernel {
                 break (Acc::default(), End::Cancelled);
             }
         };
-        if let Some(p) = spent {
-            acc.usage = Some(add_usage(Some(p), acc.usage.unwrap_or_default()));
-        }
-        Ok((acc, end))
+        let usage = StepUsage {
+            current: acc.usage,
+            retried: spent,
+        };
+        Ok((acc, end, usage))
     }
 
     async fn record_step_parts(
@@ -996,7 +1007,7 @@ impl Kernel {
         tools: &[Tool],
         finish: &Finish,
         calls: &[(&Call, Value)],
-        usage: Option<&Usage>,
+        usage: StepUsage,
         cancel: &CancellationToken,
     ) -> Result<bool> {
         let root = PathBuf::from(directory);
@@ -1106,7 +1117,14 @@ impl Kernel {
         let sid = sid.to_owned();
         let Ok(evs) = self
             .query(move |r| {
-                Ok(r.aggregate_of(&sid, &[kind::STEP_FINISHED, kind::SESSION_COMPACTED])?)
+                Ok(r.aggregate_of(
+                    &sid,
+                    &[
+                        kind::STEP_FINISHED,
+                        kind::STEP_FAILED,
+                        kind::SESSION_COMPACTED,
+                    ],
+                )?)
             })
             .await
         else {
@@ -1120,10 +1138,15 @@ impl Kernel {
                 continue;
             }
             cost += e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
-            if e.data.get("compaction") == Some(&json!(true)) {
+            if e.kind == kind::STEP_FAILED || e.data.get("compaction") == Some(&json!(true)) {
                 continue;
             }
-            if let Some(u) = e.data.get("usage").filter(|v| v.is_object()) {
+            if let Some(u) = e
+                .data
+                .get("context_usage")
+                .or_else(|| e.data.get("usage"))
+                .filter(|v| v.is_object())
+            {
                 let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
                 let total = n("input")
                     .saturating_add(n("cache_read"))
@@ -1154,7 +1177,8 @@ impl Kernel {
                 let e = Error::Agent(format!(
                     "subagent stopped after reaching the {MAX_SUBAGENT_STEPS}-step limit"
                 ));
-                self.fail(sid, turn_id, step, None, None, &e).await?;
+                self.fail(sid, turn_id, step, None, StepUsage::default(), &e)
+                    .await?;
                 return Err(e);
             }
             self.remind(sid, turn_id, &shown).await?;
@@ -1167,7 +1191,8 @@ impl Kernel {
             let m = match resolved {
                 Ok(m) => m,
                 Err(e) => {
-                    self.fail(sid, turn_id, step, None, None, &e).await?;
+                    self.fail(sid, turn_id, step, None, StepUsage::default(), &e)
+                        .await?;
                     return Err(e);
                 }
             };
@@ -1217,7 +1242,8 @@ impl Kernel {
             let started = Instant::now();
             log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.start", "turn_id": turn_id, "step": step}));
             if cancel.is_cancelled() {
-                self.aborted(sid, turn_id, step, &mid, None).await?;
+                self.aborted(sid, turn_id, step, &mid, StepUsage::default())
+                    .await?;
                 return Ok("interrupted");
             }
             self.consume_inputs(sid, turn_id, &mid).await?;
@@ -1226,7 +1252,7 @@ impl Kernel {
                 .stream_step_with_retry(sid, turn_id, step, &mid, &m, &req, cancel)
                 .await;
             crate::runtime_stats::detach(&mut req.messages, patch);
-            let (acc, end) = step_res?;
+            let (acc, end, usage) = step_res?;
             let outcome = match &end {
                 End::Done(_) => "completed",
                 End::Failed(_) => "failed",
@@ -1249,13 +1275,12 @@ impl Kernel {
                 .await?;
             let finish = match end {
                 End::Cancelled => {
-                    self.aborted(sid, turn_id, step, &mid, acc.usage.as_ref())
-                        .await?;
+                    self.aborted(sid, turn_id, step, &mid, usage).await?;
                     return Ok("interrupted");
                 }
                 End::Failed(e) => {
                     let error = Error::Provider(e);
-                    self.fail(sid, turn_id, step, Some(&mid), acc.usage.as_ref(), &error)
+                    self.fail(sid, turn_id, step, Some(&mid), usage, &error)
                         .await?;
                     return Err(error);
                 }
@@ -1271,7 +1296,7 @@ impl Kernel {
                     &tools,
                     &finish,
                     &calls,
-                    acc.usage.as_ref(),
+                    usage,
                     cancel,
                 )
                 .await?
@@ -1279,7 +1304,9 @@ impl Kernel {
                 return Ok("interrupted");
             }
             let u = acc.usage;
-            let step_cost = u.and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p)));
+            let step_cost = usage
+                .billed()
+                .and_then(|u| m.provider.price(&m.id).map(|p| u.cost(&p)));
             if let Some(c) = step_cost {
                 session_cost += c;
             }
@@ -1292,21 +1319,18 @@ impl Kernel {
                     last_ctx = Some(used);
                 }
             }
-            self.append(vec![ev(
-                sid,
-                kind::STEP_FINISHED,
-                json!({
-                    "turn_id": turn_id,
-                    "step": step,
-                    "message_id": mid,
-                    "model": m.full,
-                    "usage": u.as_ref().map(usage_json),
-                    "cost": step_cost,
-                    "finish": finish_str(&finish),
-                    "first_token_ms": acc.first.and_then(|t| u64::try_from(t.duration_since(started).as_millis()).ok()),
-                }),
-            )])
-            .await?;
+            let mut data = json!({
+                "turn_id": turn_id,
+                "step": step,
+                "message_id": mid,
+                "model": m.full,
+                "cost": step_cost,
+                "finish": finish_str(&finish),
+                "first_token_ms": acc.first.and_then(|t| u64::try_from(t.duration_since(started).as_millis()).ok()),
+            });
+            usage.record(&mut data);
+            self.append(vec![ev(sid, kind::STEP_FINISHED, data)])
+                .await?;
             let compacted = if self.take_compact_request(sid) {
                 self.compact_now(sid, turn_id, step, &m, &req, cancel)
                     .await?
@@ -1763,14 +1787,12 @@ impl Kernel {
         turn_id: &str,
         step: u32,
         mid: Option<&str>,
-        usage: Option<&Usage>,
+        usage: StepUsage,
         error: &Error,
     ) -> Result<()> {
         let cause = FailureCause::from(error);
         let mut data = json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": cause.message, "retryable": cause.retryable, "cause": cause });
-        if let Some(u) = usage {
-            data["usage"] = usage_json(u);
-        }
+        usage.record(&mut data);
         self.append(vec![ev(sid, kind::STEP_FAILED, data)]).await?;
         Ok(())
     }
@@ -1781,14 +1803,11 @@ impl Kernel {
         turn_id: &str,
         step: u32,
         mid: &str,
-        usage: Option<&Usage>,
+        usage: StepUsage,
     ) -> Result<()> {
-        self.append(vec![ev(
-            sid,
-            kind::STEP_FAILED,
-            json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": true, "usage": usage.map(usage_json) }),
-        )])
-        .await?;
+        let mut data = json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": true });
+        usage.record(&mut data);
+        self.append(vec![ev(sid, kind::STEP_FAILED, data)]).await?;
         Ok(())
     }
 
@@ -1950,6 +1969,28 @@ fn finish_str(f: &Finish) -> &str {
         Finish::Length => "length",
         Finish::ToolUse => "tool_use",
         Finish::Other(s) => s,
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct StepUsage {
+    current: Option<Usage>,
+    retried: Option<Usage>,
+}
+
+impl StepUsage {
+    fn billed(self) -> Option<Usage> {
+        match self.retried {
+            Some(prior) => Some(add_usage(Some(prior), self.current.unwrap_or_default())),
+            None => self.current,
+        }
+    }
+
+    fn record(self, data: &mut Value) {
+        data["usage"] = json!(self.billed().as_ref().map(usage_json));
+        if self.retried.is_some() {
+            data["context_usage"] = json!(self.current.as_ref().map(usage_json));
+        }
     }
 }
 

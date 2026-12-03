@@ -258,10 +258,14 @@ impl Backend for Local {
             let limit = query.limit.map(|n| n as usize);
             let archived = query.archived;
             let tree = query.tree;
+            let directory = query.directory.clone();
             let value = self
                 .0
                 .blocking(move |r| {
                     let mut all = r.sessions()?.val;
+                    if let Some(dir) = directory {
+                        all.retain(|s| s.directory == dir);
+                    }
                     all.retain(|s| tree || s.parent_id.is_none());
                     all.retain(|s| archived || !is_archived(s));
                     all.sort_by_key(|s| std::cmp::Reverse(s.updated));

@@ -123,6 +123,18 @@ pub(crate) struct Worktree {
     pub base: String,
 }
 
+pub fn git_stdout(stdout: Vec<u8>) -> std::result::Result<String, String> {
+    let mut text = String::from_utf8(stdout).map_err(|_| "git output is not UTF-8")?;
+    if text.ends_with('\n') {
+        text.pop();
+        #[cfg(windows)]
+        if text.ends_with('\r') {
+            text.pop();
+        }
+    }
+    Ok(text)
+}
+
 async fn git(dir: &str, args: &[&str]) -> std::result::Result<String, String> {
     let out = tokio::process::Command::new("git")
         .arg("-C")
@@ -139,7 +151,7 @@ async fn git(dir: &str, args: &[&str]) -> std::result::Result<String, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    git_stdout(out.stdout)
 }
 
 pub(crate) struct WorktreePlan {
@@ -2009,6 +2021,19 @@ mod worktree_tests {
     use super::{
         AgentResult, CancellationToken, Error, Kernel, NewSession, Task, Usage, git, now, worktree,
     };
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn git_preserves_a_trailing_space_in_the_repo_root()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let repo = tmp.path().canonicalize()?.join("repo ");
+        std::fs::create_dir(&repo)?;
+        let dir = repo.to_str().ok_or("non-UTF-8 path")?;
+        git(dir, &["init", "-q"]).await?;
+        assert_eq!(git(dir, &["rev-parse", "--show-toplevel"]).await?, dir);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn a_writer_gets_its_own_worktree_and_branch_at_the_parent_subdir()

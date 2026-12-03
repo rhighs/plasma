@@ -31,75 +31,56 @@ pub fn header(line: &str) -> Option<&str> {
     Some(t.strip_prefix('[')?.strip_suffix(']')?.trim())
 }
 
-pub fn assign(text: &str, table: &str, key: &str, lit: &str, aliases: &[&str]) -> String {
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let start = if table.is_empty() {
-        Some(0)
-    } else {
-        lines
-            .iter()
-            .position(|l| header(l) == Some(table))
-            .map(|i| i + 1)
-    };
-    let line = format!("{key} = {lit}");
-    let Some(a) = start else {
-        if lines.last().is_some_and(|l| !l.trim().is_empty()) {
-            lines.push(String::new());
-        }
-        lines.push(format!("[{table}]"));
-        lines.push(line);
-        let mut out = lines.join("\n");
-        out.push('\n');
-        return out;
-    };
-    let b = (a..lines.len())
-        .find(|&i| lines[i].trim_start().starts_with('['))
-        .unwrap_or(lines.len());
-    let matches_key = |t: &str, name: &str| {
-        t.strip_prefix(name)
-            .is_some_and(|r| r.trim_start().starts_with('='))
-    };
-    let hit = (a..b).find(|&i| {
-        let t = lines[i].trim_start();
-        matches_key(t, key) || aliases.iter().any(|alias| matches_key(t, alias))
-    });
-    match hit {
-        Some(i) => lines[i] = line,
-        None => {
-            let at = (a..b)
-                .rev()
-                .find(|&i| !lines[i].trim().is_empty())
-                .map_or(a, |i| i + 1);
-            lines.insert(at, line);
-        }
-    }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
-}
-
-fn validate(file: &Path, text: &str, table: &str, key: &str, lit: &str) -> Result<(), String> {
-    let parsed: toml::Table =
-        toml::from_str(text).map_err(|e| format!("{}: {e}", file.display()))?;
-    let want = toml::from_str::<toml::Table>(&format!("v = {lit}"))
-        .ok()
-        .and_then(|mut t| t.remove("v"));
-    let mut cur = Some(&parsed);
+pub fn assign(
+    text: &str,
+    table: &str,
+    key: &str,
+    lit: &str,
+    aliases: &[&str],
+) -> Result<String, String> {
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| e.to_string())?;
+    let mut value = lit.parse::<toml_edit::Value>().map_err(|e| e.to_string())?;
+    let mut item = doc.as_item_mut();
     for part in table.split('.').filter(|p| !p.is_empty()) {
-        cur = cur
-            .and_then(|t| t.get(part))
-            .and_then(toml::Value::as_table);
+        let inline = item.is_inline_table();
+        item = item
+            .as_table_like_mut()
+            .ok_or_else(|| format!("{table} is not a table"))?
+            .entry(part)
+            .or_insert_with(|| {
+                if inline {
+                    toml_edit::value(toml_edit::InlineTable::new())
+                } else {
+                    let mut t = toml_edit::Table::new();
+                    t.set_implicit(true);
+                    toml_edit::Item::Table(t)
+                }
+            });
     }
-    let actual = cur.and_then(|t| t.get(key));
-    if actual != want.as_ref() {
-        let target = if table.is_empty() {
-            key.to_owned()
-        } else {
-            format!("[{table}]")
-        };
-        return Err(format!("{}: edit {target} by hand", file.display()));
+    let target = item
+        .as_table_like_mut()
+        .ok_or_else(|| format!("{table} is not a table"))?;
+    for alias in aliases {
+        target.remove(alias);
     }
-    Ok(())
+    let slot = target.entry(key).or_insert(toml_edit::Item::None);
+    if let Some(old) = slot.as_value() {
+        *value.decor_mut() = old.decor().clone();
+    }
+    *slot = toml_edit::Item::Value(value);
+    let out = doc.to_string();
+    let parsed: toml::Table = toml::from_str(&out).map_err(|e| e.to_string())?;
+    let want: toml::Table = toml::from_str(&format!("v = {lit}")).map_err(|e| e.to_string())?;
+    let target = table
+        .split('.')
+        .filter(|p| !p.is_empty())
+        .try_fold(&parsed, |t, p| t.get(p)?.as_table());
+    if target.and_then(|t| t.get(key)) != want.get("v") {
+        return Err(format!("could not set {key}"));
+    }
+    Ok(out)
 }
 
 pub fn persist(file: &Path, table: &str, key: &str, lit: &str) -> Result<(), String> {
@@ -118,8 +99,8 @@ pub fn persist_with_aliases(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", file.display())),
     };
-    let out = assign(&text, table, key, lit, aliases);
-    validate(file, &out, table, key, lit)?;
+    let out =
+        assign(&text, table, key, lit, aliases).map_err(|e| format!("{}: {e}", file.display()))?;
     crate::mcpcfg::save(file, &out)
 }
 
@@ -128,27 +109,29 @@ mod tests {
     use super::{assign, escape_toml_string, header, persist, persist_with_aliases};
 
     #[test]
-    fn assign_replaces_inserts_and_keeps_the_rest() {
+    fn assign_replaces_inserts_and_keeps_the_rest() -> Result<(), String> {
         let t =
             "# hi\nmodel = \"a\" # c\n\n[web]\nallow_private = false\n\n[[rule]]\ntool = \"b\"\n";
-        let t = assign(t, "", "model", "\"b\"", &[]);
-        assert!(t.starts_with("# hi\nmodel = \"b\"\n\n[web]"), "{t}");
-        let t = assign(&t, "", "yolo", "true", &[]);
+        let t = assign(t, "", "model", "\"b\"", &[])?;
+        assert!(t.starts_with("# hi\nmodel = \"b\" # c\n\n[web]"), "{t}");
+        let t = assign(&t, "", "yolo", "true", &[])?;
         assert!(
-            t.starts_with("# hi\nmodel = \"b\"\nyolo = true\n\n[web]"),
+            t.starts_with("# hi\nmodel = \"b\" # c\nyolo = true\n\n[web]"),
             "{t}"
         );
-        let t = assign(&t, "web", "allow_private", "true", &[]);
+        let t = assign(&t, "web", "allow_private", "true", &[])?;
         assert!(t.contains("[web]\nallow_private = true\n\n[[rule]]"), "{t}");
-        let t = assign(&t, "web.search", "provider", "\"exa\"", &[]);
+        let t = assign(&t, "web.search", "provider", "\"exa\"", &[])?;
         assert!(
-            t.ends_with("tool = \"b\"\n\n[web.search]\nprovider = \"exa\"\n"),
+            t.contains("[web.search]\nprovider = \"exa\"\n")
+                && t.contains("[[rule]]\ntool = \"b\"\n"),
             "{t}"
         );
+        Ok(())
     }
 
     #[test]
-    fn header_recognizes_tables_with_inline_comments() -> Result<(), toml::de::Error> {
+    fn header_recognizes_tables_with_inline_comments() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(header("[web] # comment"), Some("web"));
         assert_eq!(header("  [ web.search ] # [ignored]"), Some("web.search"));
         assert_eq!(header("[[rule]] # comment"), None);
@@ -156,7 +139,7 @@ mod tests {
         assert_eq!(header("[web] trailing"), None);
 
         let t = "[web] # comment\nallow_private = false\n";
-        let out = assign(t, "web", "allow_private", "true", &[]);
+        let out = assign(t, "web", "allow_private", "true", &[])?;
         assert_eq!(out.matches("[web]").count(), 1, "{out}");
         assert_eq!(out, "[web] # comment\nallow_private = true\n");
         let _: toml::Table = toml::from_str(&out)?;
@@ -226,7 +209,7 @@ mod tests {
         );
 
         std::fs::write(&file, "skills = { model = true }\n").map_err(|e| e.to_string())?;
-        assert!(persist(&file, "skills", "model", "false").is_err());
+        persist(&file, "skills", "model", "false")?;
         Ok(())
     }
 

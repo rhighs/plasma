@@ -666,6 +666,7 @@ impl Client {
 
 #[derive(Debug, Clone, Default)]
 pub struct SessionListQuery {
+    pub directory: Option<String>,
     pub limit: Option<u32>,
     pub order: Option<Order>,
     pub archived: bool,

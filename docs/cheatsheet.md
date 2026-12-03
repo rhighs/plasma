@@ -50,7 +50,7 @@ Fixed keys active whenever no popup, form, or overlay has focus:
 | `ctrl+c` | Clear the draft without interrupting active work or quitting. |
 | `ctrl+u` | Clear the draft. |
 | `ctrl+a` | Select all draft text when non-empty; open tasks overlay when empty. |
-| `ctrl+l` | Redraw/re-emit the transcript at the current terminal width. |
+| `ctrl+l` | Redraw the screen without duplicating native scrollback. |
 | `esc` | Close popups/overlays first. Otherwise interrupt a running turn (with a 400 ms cooldown), exit shell mode on an empty draft, or step back to the parent session when idle (inside a running child session, `esc` interrupts the child first; press `esc` again once idle to return to the parent, or stop child tasks from the tasks panel or `/tasks`). |
 | `!` (empty draft) | Toggle shell mode. Submit normally, or prefix with `& command` to launch a background shell task immediately. |
 | `?` (empty draft), `f1` | Open help overlay. |

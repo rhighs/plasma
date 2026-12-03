@@ -17,18 +17,18 @@ Open `/sessions` inside the TUI to browse past conversations. `-c` (`--continue`
 
 | Command | Behavior |
 | --- | --- |
-| `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, background task transitions (`task <title>: <status>`), and a `plasma -s <id>` resume line to stderr. Pass `--json` to emit newline-delimited JSON events (including owned `task.updated` events and a final `run.finished` frame) instead. |
+| `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, background task transitions (`task <title>: <status>`), and a `plasma -s <id>` resume line to stderr. An error may appear after the resume line. Pass `--json` to emit newline-delimited JSON events (including owned `task.updated` events and a final `run.finished` frame) instead. |
 | `plasma ask <prompt>` | Prints only the final reply to stdout in an archived session. Supports `--max-chars <n>` to cap reply length, `--json-schema <json-or-file>` to validate structured output, and `--mcp` to enable configured MCP servers. |
 | `plasma acp` | Runs a foreground Agent Client Protocol (ACP v2) server over stdin/stdout for editors such as Zed. See [ACP](acp.md). |
 
-Both commands read from stdin when `<prompt>` is omitted or `-`.
+Both `run` and `ask` read from stdin when `<prompt>` is omitted or `-`. Both accept `--dir <path>` to set the working directory and `--model <provider>/<model>` (optionally `#<effort>`) to override the default model.
 
-Useful flags:
+With `run`, use `-s <id>` or `-c` to follow up in an existing session, or `-w` / `--worktree[=<name>]` to start in a new detached git worktree. Pass `--archived` to hide the session from the default `/sessions` listing. `ask` always starts a fresh, archived session.
 
-- `--model <provider>/<model>` (optionally `#<effort>`) overrides the default model.
-- `plasma run -s <id> <prompt>` or `-c` sends a follow-up to an existing session.
-- `--dir <path>` runs inside another directory, and `-w` / `--worktree[=<name>]` launches inside a detached git worktree.
-- `--archived` hides the session from the default `/sessions` listing.
+```sh
+plasma run --worktree 'Review the latest commit'
+plasma ask --dir ./src --max-chars 200 'What does this directory contain?'
+```
 
 Tool calls execute directly without permission prompts.
 

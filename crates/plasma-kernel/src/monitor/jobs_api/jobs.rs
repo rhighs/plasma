@@ -42,6 +42,61 @@ fn root(data: &Path, sid: &str) -> PathBuf {
     data.join("monitors").join(sid)
 }
 
+fn lifecycle_lock(data: &Path) -> io::Result<File> {
+    let guard = File::open(data)?;
+    guard.lock()?;
+    Ok(guard)
+}
+
+pub(crate) fn remove_session(data: &Path, sid: &str) -> io::Result<File> {
+    remove_session_with(data, sid, Launchd::user)
+}
+
+pub(super) fn remove_session_with(
+    data: &Path,
+    sid: &str,
+    scheduler: impl FnOnce() -> io::Result<Launchd>,
+) -> io::Result<File> {
+    validate("session", sid)?;
+    let guard = lifecycle_lock(data)?;
+    let dir = root(data, sid);
+    for path in [data.join("monitors"), dir.clone()] {
+        match path.symlink_metadata() {
+            Ok(m) if m.is_dir() => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(guard),
+            Err(e) => return Err(e),
+            _ => return Err(io::Error::other("not a monitor directory")),
+        }
+    }
+    let mut entries = fs::read_dir(&dir)?.peekable();
+    if entries.peek().is_some() {
+        let launchd = scheduler()?;
+        for entry in entries {
+            let name = entry?.file_name();
+            let name = name
+                .to_str()
+                .ok_or_else(|| io::Error::other("invalid monitor name"))?;
+            validate("monitor name", name)?;
+            launchd.remove(data, sid, name)?;
+        }
+    }
+    fs::remove_dir(dir)?;
+    Ok(guard)
+}
+
+pub(super) fn registration_guard(data: &Path, sid: &str) -> io::Result<File> {
+    let guard = lifecycle_lock(data)?;
+    if plasma_store::Reader::open(data)
+        .and_then(|r| r.session(sid))
+        .map_err(io::Error::other)?
+        .val
+        .is_none()
+    {
+        return Err(io::Error::other("session no longer exists"));
+    }
+    Ok(guard)
+}
+
 pub fn add(
     data: &Path,
     sid: &str,
@@ -65,6 +120,7 @@ pub fn add(
         dir: std::path::absolute(dir)?,
         path: std::env::var_os("PATH").map(Into::into),
     };
+    let _guard = registration_guard(data, sid)?;
     Launchd::user()?.add(
         &std::path::absolute(data)?,
         sid,

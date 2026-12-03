@@ -10,7 +10,7 @@
 - **`TERM=dumb`**: Interactive mode requires cursor addressing. Switch to a capable terminal and set `TERM` accordingly.
 - **Interrupting and clearing input**: `esc` closes popups and overlays first; press it again to interrupt a running turn. `ctrl+c` clears the current draft without stopping the turn or exiting.
 - **`shift+enter` submits instead of inserting a newline**: Your terminal sends the same byte as bare `enter`. Use `ctrl+j` or `alt+enter` instead. Inside tmux 3.2+, enable extended keys with `set -s extended-keys on`.
-- **Clipboard confirmation**: Most terminals apply OSC 52 copies silently without acknowledgment. Under tmux, enable the outer terminal's clipboard feature (`set -as terminal-features '<TERM>:clipboard'`) so Plasma can confirm copies.
+- **Copying text**: Select text and use your terminal's copy command. If you use tmux copy mode, configure clipboard integration in tmux and the outer terminal. Plasma does not send a copy confirmation.
 
 ## Diagnostic logs
 

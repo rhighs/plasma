@@ -362,6 +362,9 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                         "{kind:?} w={inner}: {s:?}"
                     );
                     assert!(s.contains("esc"), "{kind:?} w={inner} dropped esc: {s:?}");
+                    if kind == Overlay::Help {
+                        assert!(s.contains("enter insert"), "{s:?}");
+                    }
                     if kind != Overlay::Goal {
                         assert!(
                             s.contains("enter"),

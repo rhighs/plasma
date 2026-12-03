@@ -345,20 +345,13 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 .into());
         }
 
-        let msg_snap = reader.messages(&sid).map_err(map_store_error)?;
-        let replay_floor = msg_snap.at;
-        let seeded_cost: f64 = reader
-            .aggregate_of(&sid, &[kind::STEP_FINISHED, kind::STEP_FAILED])
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|e| e.data.get("cost").and_then(Value::as_f64))
-            .filter(|c| c.is_finite() && *c > 0.0)
-            .sum();
-        let running = self.kernel.running(&sid);
-        let tasks = self.kernel.tasks(&sid).await.unwrap_or_default();
-
-        {
+        let (msg_snap, running, tasks) = {
             let mut reg = self.registry.lock().await;
+            let msg_snap = reader.messages(&sid).map_err(map_store_error)?;
+            let replay_floor = msg_snap.at;
+            let seeded_cost = replay_cost(&reader, &sid, replay_floor).map_err(map_store_error)?;
+            let running = self.kernel.running(&sid);
+            let tasks = self.kernel.tasks(&sid).await.unwrap_or_default();
             let entry = reg.sessions.entry(sid.clone()).or_insert_with(|| {
                 AttachedSession::new(
                     stored_dir.clone(),
@@ -372,7 +365,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             entry.replay_floor = replay_floor;
             entry.model.clone_from(&sess_info.model);
             entry.running = running;
-            entry.cumulative_cost = entry.cumulative_cost.max(seeded_cost);
+            entry.cumulative_cost = seeded_cost;
             entry.replaying = true;
             entry.pending_updates.clear();
             let mut live_children: Vec<(String, PathBuf, Option<String>)> = Vec::new();
@@ -410,7 +403,8 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                     .entry(child_sid)
                     .or_insert_with(|| AttachedSession::new(child_cwd, 0, child_model, true, 0.0));
             }
-        }
+            (msg_snap, running, tasks)
+        };
         self.set_session_mcp(&sid, extra_mcp).await;
 
         let replay_tool_sessions: HashMap<String, String> = tasks
@@ -616,6 +610,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
 
         let (text, files) = translate::prompt_to_plasma(&req.prompt).await?;
 
+        let blocks = Some(serde_json::to_value(&req.prompt).map_err(Error::from)?);
         let request_id = match req.idempotency_key.as_ref() {
             Some(key) => format!("acp:{}", key.as_str()),
             None => {
@@ -644,11 +639,11 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 .is_some_and(|s| s.user)
         {
             self.kernel
-                .command(&sid, &request_id, cmd_name, cmd_args)
+                .command_with_blocks(&sid, &request_id, cmd_name, cmd_args, blocks)
                 .await
         } else {
             self.kernel
-                .prompt_files(&sid, &request_id, &text, files, true)
+                .prompt_files_with_blocks(&sid, &request_id, &text, files, true, blocks)
                 .await
         };
 
@@ -1007,6 +1002,20 @@ fn validate_mcp_servers(servers: &[McpServer], cwd: &Path) -> Result<Vec<McpServ
     Ok(out)
 }
 
+fn replay_cost(
+    reader: &plasma_store::Reader,
+    sid: &str,
+    through: i64,
+) -> plasma_store::Result<f64> {
+    Ok(reader
+        .aggregate_of(sid, &[kind::STEP_FINISHED, kind::STEP_FAILED])?
+        .iter()
+        .filter(|e| e.stream_seq <= through)
+        .filter_map(|e| e.data.get("cost").and_then(Value::as_f64))
+        .filter(|c| c.is_finite() && *c > 0.0)
+        .sum())
+}
+
 fn map_store_error(err: plasma_store::Error) -> Error {
     Error::internal_error().data(err.to_string())
 }
@@ -1031,5 +1040,35 @@ fn map_session_error(
     match err {
         KernelError::UnknownSession(_) => Error::session_not_found(session_id.clone()),
         other => map_kernel_error(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plasma_store::{NewEvent, Store};
+    use serde_json::json;
+
+    #[test]
+    fn resume_cost_stops_at_message_snapshot() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path())?;
+        let step = |id: &str, kind: &str, cost: f64| NewEvent {
+            id: id.into(),
+            aggregate_id: "s".into(),
+            kind: kind.into(),
+            version: 1,
+            data: json!({"cost": cost}),
+        };
+        store.append(vec![
+            step("first", kind::STEP_FINISHED, 1.0),
+            step("retry", kind::STEP_FAILED, 0.5),
+        ])?;
+        let reader = store.reader()?;
+        let snapshot = reader.messages("s")?;
+        store.append(vec![step("later", kind::STEP_FINISHED, 2.0)])?;
+        assert_eq!(replay_cost(&reader, "s", snapshot.at)?, 1.5);
+        assert_eq!(replay_cost(&reader, "s", reader.head()?)?, 3.5);
+        Ok(())
     }
 }

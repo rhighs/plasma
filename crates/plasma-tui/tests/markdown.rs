@@ -333,6 +333,38 @@ fn streaming_indented_continuation_reopens_the_last_frozen_list_item() {
 }
 
 #[test]
+fn bare_url_marks_balanced_delimiters_but_not_surrounding_punctuation() {
+    use plasma_tui::link;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let theme = Theme::detect(|name| (name == "PLASMA_HYPERLINKS").then(|| "on".into()));
+    let block = BlockId::new("url", 0);
+    for (url, suffix) in [
+        ("https://example.test/wiki/Function_(math)", ""),
+        ("https://example.test/(a_(b))", ")."),
+        ("http://[::1]", "],"),
+        ("https://example.test/plain", ")!"),
+    ] {
+        let source = format!("See ({url}{suffix}");
+        let lines = Markdown::new().render(&block, &source, true, 80, theme, true);
+        let mut visible = String::new();
+        let mut linked = String::new();
+        for span in lines.iter().flat_map(|line| &line.spans) {
+            for cell in span.content.graphemes(true) {
+                let (text, target) = link::split(cell);
+                visible.push_str(text);
+                if let Some(target) = target {
+                    assert_eq!(target, url);
+                    linked.push_str(text);
+                }
+            }
+        }
+        assert_eq!(visible, source);
+        assert_eq!(linked, url);
+    }
+}
+
+#[test]
 fn bare_url_inside_bold_keeps_strong_style() {
     use plasma_tui::link;
     use plasma_tui::theme::TextRole;

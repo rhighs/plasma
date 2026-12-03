@@ -309,10 +309,9 @@ async fn import(args: &[String]) -> Result<u8, String> {
     }
     let cwd = cwd()?;
     let have: Vec<String> = mcpcfg::find(&cwd)?.into_iter().map(|f| f.name).collect();
-    let cands: Vec<_> = mcpimport::candidates(&cwd, &have)
-        .into_iter()
-        .filter(|c| from.as_deref().is_none_or(|f| f == "all" || f == c.source))
-        .collect();
+    let cands = mcpimport::candidates(&have, |c| {
+        from.as_deref().is_none_or(|f| f == "all" || f == c.source)
+    });
     let p = Paint::stdout();
     if cands.is_empty() {
         println!("nothing to import: no MCP servers found in Codex or opencode");

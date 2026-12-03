@@ -4,12 +4,15 @@ use crate::theme::{TextRole, Theme};
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
+const NO_NEWLINE: &str = "\\ No newline at end of file";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffLine {
     Added(String),
     Removed(String),
     Context(String),
     Hunk(String),
+    NoNewline,
 }
 
 pub fn parse(patch: &str) -> Vec<DiffLine> {
@@ -33,6 +36,9 @@ pub fn parse(patch: &str) -> Vec<DiffLine> {
                 started = false;
                 remaining = None;
                 return None;
+            }
+            if started && line == NO_NEWLINE {
+                return Some(DiffLine::NoNewline);
             }
             if !started || line.starts_with('\\') {
                 return None;
@@ -95,7 +101,7 @@ pub fn render(
     let mut rows: Vec<&DiffLine> = Vec::new();
     for line in &parsed {
         match line {
-            DiffLine::Context(_) if compact => {}
+            DiffLine::Context(_) | DiffLine::NoNewline if compact => {}
             DiffLine::Hunk(_)
                 if compact
                     && (rows.is_empty() || matches!(rows.last(), Some(DiffLine::Hunk(_)))) => {}
@@ -137,7 +143,7 @@ fn row_line(
     width: u16,
     theme: Theme,
 ) -> Line<'static> {
-    let (sign, text, role, strong) = match row {
+    let (sign, text, role, strong): (_, &str, _, _) = match row {
         DiffLine::Added(text) => ("+", text, TextRole::DiffAdded, TextRole::DiffAddedEmphasis),
         DiffLine::Removed(text) => (
             "-",
@@ -146,6 +152,12 @@ fn row_line(
             TextRole::DiffRemovedEmphasis,
         ),
         DiffLine::Context(text) => (" ", text, TextRole::Dim, TextRole::Dim),
+        DiffLine::NoNewline => (
+            "\\",
+            "No newline at end of file",
+            TextRole::Dim,
+            TextRole::Dim,
+        ),
         DiffLine::Hunk(text) => {
             let label = if compact {
                 format!("  {}", theme.rule(3))
@@ -186,15 +198,19 @@ fn emphasis(rows: &[&DiffLine]) -> Vec<Option<(usize, usize)>> {
         while matches!(rows.get(index), Some(DiffLine::Removed(_))) {
             index += 1;
         }
+        let removed_count = index - removed_start;
+        if matches!(rows.get(index), Some(DiffLine::NoNewline)) {
+            index += 1;
+        }
         let added_start = index;
         while matches!(rows.get(index), Some(DiffLine::Added(_))) {
             index += 1;
         }
-        if removed_start == added_start || added_start == index {
+        if removed_count == 0 || added_start == index {
             index = index.max(removed_start + 1);
             continue;
         }
-        for offset in 0..(added_start - removed_start).min(index - added_start) {
+        for offset in 0..removed_count.min(index - added_start) {
             let (Some(DiffLine::Removed(old)), Some(DiffLine::Added(new))) = (
                 rows.get(removed_start + offset),
                 rows.get(added_start + offset),
@@ -243,14 +259,34 @@ mod tests {
         assert_eq!(rows[1], DiffLine::Context("fn main() {".to_string()));
         assert_eq!(rows[2], DiffLine::Removed("    let x = 1;".to_string()));
         assert_eq!(rows[3], DiffLine::Added("    let x = 42;".to_string()));
-        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[5], DiffLine::NoNewline);
+        assert_eq!(rows.len(), 8);
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
         let lines: Vec<String> = render(PATCH, false, 100, 80, theme)
             .iter()
             .map(text)
             .collect();
         assert_eq!(lines[0], "  @@ -1,3 +1,3 @@");
-        assert_eq!(lines.len(), 7);
+        assert_eq!(lines[5], "  \\ No newline at end of file");
+        assert_eq!(lines.len(), 8);
+    }
+
+    #[test]
+    fn expanded_diff_marks_the_side_without_a_final_newline() {
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+        let marker = "\\ No newline at end of file";
+        for (body, expected) in [
+            (format!("-é\n{marker}\n+é"), ["- é", marker, "+ é"]),
+            (format!("-é\n+é\n{marker}"), ["- é", "+ é", marker]),
+        ] {
+            let patch = format!("@@ -1 +1 @@\n{body}\n");
+            let rows: Vec<_> = render(&patch, false, 100, 80, theme)
+                .iter()
+                .skip(1)
+                .map(|line| text(line).trim_start().to_owned())
+                .collect();
+            assert_eq!(rows, expected);
+        }
     }
 
     #[test]

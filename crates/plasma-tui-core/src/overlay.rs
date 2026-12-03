@@ -974,6 +974,7 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
                 "pending" => (RowState::Running, "starting"),
                 "failed" => (RowState::Failed, "failed"),
                 "needs_auth" => (RowState::Waiting, "needs auth"),
+                "idle" => (RowState::Idle, "idle"),
                 "disabled" => (RowState::Idle, "disabled"),
                 _ => (RowState::Unknown, "unknown"),
             };

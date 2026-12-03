@@ -8,7 +8,7 @@ Commit titles use `type(scope): summary` (see [AGENTS.md](../AGENTS.md)), and `g
 
 ## Release checklist
 
-1. Update `version` in `[workspace.package]` and all `version = "=X.Y.Z"` internal crate pins in `Cargo.toml`.
+1. Update `[workspace.package].version` in the root `Cargo.toml` and all exact internal dependency pins (`version = "=X.Y.Z"`) in `crates/*/Cargo.toml`.
 2. Regenerate the changelog: `git cliff --tag vX.Y.Z -o CHANGELOG.md`.
 3. Verify tests, lints, and packaging: `script/affected test`, `script/affected clippy`, and `cargo package --workspace`.
 4. Commit with `chore(release): vX.Y.Z`, create tag `vX.Y.Z`, and push both `main` and the tag.

@@ -196,6 +196,13 @@ async fn handle_durable(
 
     let compaction = d.get("compaction") == Some(&json!(true));
 
+    if matches!(e.kind.as_str(), kind::STEP_FINISHED | kind::STEP_FAILED)
+        && let Some(cost) = d.get("cost").and_then(Value::as_f64)
+        && cost.is_finite()
+        && cost > 0.0
+    {
+        sess.cumulative_cost += cost;
+    }
     match e.kind.as_str() {
         kind::MESSAGE_CREATED if d.get("role").and_then(Value::as_str) == Some("user") => {
             if let Some(mid) = d.get("id").and_then(Value::as_str) {
@@ -248,10 +255,6 @@ async fn handle_durable(
                 sess.last_finish = d.get("finish").and_then(Value::as_str).map(str::to_owned);
             }
 
-            let cost = d.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
-            if cost.is_finite() && cost > 0.0 {
-                sess.cumulative_cost += cost;
-            }
             if let Some(used) = extract_used_tokens(d) {
                 let size = config::context_window(kernel, sess.model.as_deref());
                 let mut usage = UsageUpdate::new(used, size);
@@ -805,7 +808,9 @@ fn map_stop_reason(data: &Value, last_finish: Option<&str>) -> StopReason {
 }
 
 fn extract_used_tokens(step_finished: &Value) -> Option<u64> {
-    let usage = step_finished.get("usage")?;
+    let usage = step_finished
+        .get("context_usage")
+        .or_else(|| step_finished.get("usage"))?;
     if usage.is_null() {
         return None;
     }

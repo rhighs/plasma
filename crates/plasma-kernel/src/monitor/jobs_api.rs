@@ -14,7 +14,13 @@ pub fn valid(value: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) use jobs::remove_session;
+#[cfg(target_os = "macos")]
 pub use jobs::{ack, add, list, remove, tick};
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn remove_session(_: &std::path::Path, _: &str) -> std::io::Result<()> {
+    Ok(())
+}
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{ack, add, list, remove, tick};
 
