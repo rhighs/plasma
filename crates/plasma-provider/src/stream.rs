@@ -164,8 +164,13 @@ async fn open(
     {
         b.remove("max_output_tokens");
     }
+    let url = if kind == Wire::Gemini {
+        endpoint_url_with_query(&provider.base_url, &path, &[("alt", "sse")])
+    } else {
+        endpoint_url(&provider.base_url, &path)
+    };
     let mut rb = http
-        .post(endpoint_url(&provider.base_url, &path))
+        .post(url)
         .header("accept", "text/event-stream")
         .json(&body);
     if kind == Wire::Anthropic {
@@ -252,6 +257,9 @@ pub(crate) fn authorize(
                 } else {
                     rb.header("x-api-key", k.secret.as_str())
                 }
+            }
+            Auth::Key { header: None, .. } if wire == Wire::Gemini => {
+                rb.header("x-goog-api-key", k.secret.as_str())
             }
             _ => rb.bearer_auth(&k.secret),
         };

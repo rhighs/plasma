@@ -90,7 +90,7 @@ pub(super) fn list(app: &App) -> Vec<IntegrationInfo> {
     }
     data.push(IntegrationInfo {
         id: CUSTOM.into(),
-        name: "any OpenAI or Anthropic-compatible API: /connect custom <name> <base-url> [key]"
+        name: "any OpenAI, Anthropic, or Gemini-compatible API: /connect custom <name> <base-url> [key]"
             .into(),
         methods: vec![IntegrationMethod {
             kind: "custom".into(),
@@ -136,9 +136,10 @@ pub(super) fn connect_custom(
         None | Some("openai-chat") => Wire::OpenaiChat,
         Some("openai-responses") => Wire::OpenaiResponses,
         Some("anthropic") => Wire::Anthropic,
+        Some("gemini") => Wire::Gemini,
         Some(other) => {
             return Err(bad_request(&format!(
-                "unknown wire `{other}`; use openai-chat, openai-responses, or anthropic"
+                "unknown wire `{other}`; use openai-chat, openai-responses, anthropic, or gemini"
             )));
         }
     };

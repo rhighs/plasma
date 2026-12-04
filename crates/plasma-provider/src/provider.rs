@@ -24,6 +24,7 @@ fn openai_model(model: &str) -> bool {
 #[serde(rename_all = "kebab-case")]
 pub enum Wire {
     Anthropic,
+    Gemini,
     OpenaiChat,
     OpenaiResponses,
 }
@@ -32,6 +33,7 @@ impl Wire {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
             Self::OpenaiChat => "openai-chat",
             Self::OpenaiResponses => "openai-responses",
         }
@@ -127,6 +129,17 @@ const ANTHROPIC: &[Known] = &[
     Known("claude-3-sonnet", 4_096, 200_000),
     Known("claude-3-haiku", 4_096, 200_000),
     Known("claude-", 128_000, 1_000_000),
+];
+
+const GEMINI: &[Known] = &[
+    Known("gemini-4-", 65_536, 1_048_576),
+    Known("gemini-3.", 65_536, 1_048_576),
+    Known("gemini-3-", 65_536, 1_048_576),
+    Known("gemini-2.5-", 65_536, 1_048_576),
+    Known("gemini-2.0-", 8_192, 1_048_576),
+    Known("gemini-1.5-pro", 8_192, 2_097_152),
+    Known("gemini-1.5-", 8_192, 1_048_576),
+    Known("gemini-", 65_536, 1_048_576),
 ];
 
 const OPENAI: &[Known] = &[
@@ -247,9 +260,17 @@ impl Provider {
             Auth::Anthropic => "ANTHROPIC_API_KEY",
             Auth::Key { env, .. } => env.as_str(),
         };
-        std::env::var(env)
-            .ok()
-            .and_then(secret)
+        let envs: &[&str] = if self.name == "google" && env == "GEMINI_API_KEY" {
+            &[
+                "GEMINI_API_KEY",
+                "GOOGLE_GENERATIVE_AI_API_KEY",
+                "GOOGLE_API_KEY",
+            ]
+        } else {
+            &[env]
+        };
+        envs.iter()
+            .find_map(|name| std::env::var(name).ok().and_then(secret))
             .or_else(|| {
                 std::fs::read_to_string(cred_dir.join(&self.name))
                     .ok()
@@ -315,6 +336,7 @@ impl Provider {
         let known = OPENAI
             .iter()
             .chain(ANTHROPIC.iter())
+            .chain(GEMINI.iter())
             .find(|k| id.starts_with(k.0));
         let m = self.models.iter().find(|m| m.id == model);
         let (context, output) = effort::limits(self, model);
@@ -365,20 +387,35 @@ impl Provider {
 
     pub fn tune(&self, req: &mut ModelRequest, want: &Effort) {
         let s = self.spec(&req.model);
-        let anthropic = self.wire_of(&req.model) == Wire::Anthropic;
+        let wire = self.wire_of(&req.model);
+        let anthropic = wire == Wire::Anthropic;
+        let gemini = wire == Wire::Gemini;
         req.max_tokens = s.output.or(anthropic.then_some(DEFAULT_OUTPUT));
         let label = s.levels.resolve(want);
         let think = s.levels.think.unwrap_or_default();
-        req.effort = label
-            .clone()
-            .filter(|l| !(anthropic && (l.is_none() || think == Think::Budget)));
+        req.effort = label.clone().filter(|l| {
+            !((anthropic && (l.is_none() || think == Think::Budget))
+                || (gemini && (l.is_none() || think == Think::Budget)))
+        });
         let cap = req.max_tokens.unwrap_or(DEFAULT_OUTPUT);
-        req.budget = label
-            .as_ref()
-            .filter(|_| anthropic && think != Think::Adaptive)
-            .and_then(budget)
-            .map(|b| b.min(cap.saturating_sub(1024)))
-            .filter(|&b| b >= 1024);
+        req.budget = if gemini && think == Think::Budget {
+            label.as_ref().and_then(|l| {
+                if l.is_none() {
+                    Some(0)
+                } else {
+                    budget(l)
+                        .map(|b| b.min(24_576).min(cap.saturating_sub(1024)))
+                        .filter(|&b| b >= 512)
+                }
+            })
+        } else {
+            label
+                .as_ref()
+                .filter(|_| anthropic && think != Think::Adaptive)
+                .and_then(budget)
+                .map(|b| b.min(cap.saturating_sub(1024)))
+                .filter(|&b| b >= 1024)
+        };
     }
 
     pub fn price(&self, model: &str) -> Option<Price> {
@@ -426,6 +463,12 @@ const PRESETS: &[Preset] = &[
         Wire::OpenaiResponses,
         "https://api.openai.com/v1",
         By::Env("OPENAI_API_KEY"),
+    ),
+    Preset(
+        "google",
+        Wire::Gemini,
+        "https://generativelanguage.googleapis.com/v1beta",
+        By::Env("GEMINI_API_KEY"),
     ),
     Preset(
         "openrouter",

@@ -169,14 +169,14 @@ Stdio memory servers work the same way with `command` and `args`. Inspect a serv
 
 ## Providers
 
-Built-in presets compiled into `plasma`: `anthropic` (Claude Pro/Max OAuth or API key), `chatgpt` (subscription OAuth), `openai`, `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`).
+Built-in presets compiled into `plasma`: `anthropic` (Claude Pro/Max OAuth or API key), `chatgpt` (subscription OAuth), `openai`, `google` (Google Gemini API via `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, or `GOOGLE_API_KEY`), `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama` (`localhost:11434`), `lmstudio` (`localhost:1234`), and `openai-compatible` (`localhost:8000`).
 
-Add custom OpenAI- or Anthropic-compatible gateways or override preset fields under `[providers.<name>]` in `~/.plasma/config.toml` (or interactively with `/connect custom`):
+Add custom OpenAI-, Anthropic-, or Gemini-compatible gateways or override preset fields under `[providers.<name>]` in `~/.plasma/config.toml` (or interactively with `/connect custom`):
 
 ```toml
 # ~/.plasma/config.toml
 [providers.together]
-wire = "openai-chat"                    # "openai-chat", "openai-responses", or "anthropic"
+wire = "openai-chat"                    # "openai-chat", "openai-responses", "anthropic", or "gemini"
 base_url = "https://api.together.xyz/v1"
 auth = { env = "TOGETHER_API_KEY" }     # optional header = "api-key"
 headers = {}
@@ -205,6 +205,7 @@ Preset overrides merge field by field; brand-new provider names require `wire` a
 | `openai-chat` (`style = "openai"`) | `max_completion_tokens` (includes reasoning tokens) |
 | `openai-chat` (`style = "default"` or `"openrouter"`) | `max_tokens` |
 | `openai-responses` | `max_output_tokens` |
+| `gemini` | `generationConfig.maxOutputTokens` |
 
 ### Reasoning levels and automatic Responses routing
 
@@ -212,7 +213,7 @@ Effort labels (`[a-z0-9_-]`, max 32 chars; `off` aliases `none`) resolve in this
 
 1. `[[providers.<name>.models]]` in `~/.plasma/config.toml`.
 2. Background provider discovery cached 24 hours in `~/.local/share/plasma/discovery/<provider>.json` (OpenRouter `reasoning.supported_efforts`, ChatGPT `supported_reasoning_levels`, or LiteLLM `/model/info` auto-detected on custom hosts with a 5 s timeout; cleared on restart; never blocks requests). Set `discovery = "litellm"` or `"none"` to override.
-3. Built-in prefix table (GPT-5/6, o-series, gpt-oss, Claude, Grok 4.6/4.7). Unknown models receive no effort parameter or output cap.
+3. Built-in prefix table (GPT-5/6, o-series, gpt-oss, Claude, Gemini 2.5/3/3.1/3.8/4, Grok 4.6/4.7, DeepSeek V4). Unknown models receive no effort parameter or output cap.
 
 On non-OpenRouter `openai-chat` gateways, models matching `gpt-*`, `o1*`, `o3*`, or `o4*` (excluding `gpt-oss*`) route to `/responses` automatically so reasoning summaries work out of the box. If `/responses` returns `404`, `405`, or an unsupported-endpoint `400`, Plasma retries once on `/chat/completions` and stays on chat for the remainder of the process. Set `wire` on a model entry to pin either endpoint explicitly.
 

@@ -284,6 +284,7 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
                     ("anthropic", "Claude Pro/Max or API key"),
                     ("chatgpt", "ChatGPT subscription"),
                     ("openai", "OpenAI API key"),
+                    ("google", "Google Gemini API key"),
                     ("openrouter", "OpenRouter API key"),
                     ("opencode", "OpenCode Zen API key"),
                     ("opencode-go", "OpenCode Go API key"),
@@ -294,7 +295,7 @@ pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<Strin
                     ("together", "Together API key"),
                     ("cerebras", "Cerebras API key"),
                     ("fireworks", "Fireworks API key"),
-                    ("custom", "any OpenAI or Anthropic endpoint"),
+                    ("custom", "any OpenAI, Anthropic, or Gemini endpoint"),
                 ])
             }
         }

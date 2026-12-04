@@ -33,6 +33,14 @@ impl Aspect {
             Self::Portrait => "1024x1536",
         }
     }
+
+    fn gemini(self) -> &'static str {
+        match self {
+            Self::Square => "1:1",
+            Self::Landscape => "16:9",
+            Self::Portrait => "9:16",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,12 +75,17 @@ pub async fn generate_image(
             "the ChatGPT subscription has no image endpoint; use an `openai` API key".into(),
         ));
     }
-    let (url, body) = request(&provider.base_url, model, prompt, aspect);
+    let wire = provider.wire_of(model);
+    let (url, body) = if wire == crate::provider::Wire::Gemini {
+        gemini_request(&provider.base_url, model, prompt, aspect)
+    } else {
+        request(&provider.base_url, model, prompt, aspect)
+    };
     let rb = authorize(
         http.post(url).timeout(TIMEOUT).json(&body),
         provider,
         key,
-        provider.wire_of(model),
+        wire,
     );
     let res = rb.send().await?;
     let status = res.status().as_u16();
@@ -85,7 +98,63 @@ pub async fn generate_image(
         });
     }
     let v: Value = res.json().await?;
-    parse(&v)
+    if wire == crate::provider::Wire::Gemini {
+        parse_gemini(&v)
+    } else {
+        parse(&v)
+    }
+}
+
+fn gemini_request(base: &str, id: &str, prompt: &str, aspect: Aspect) -> (String, Value) {
+    let model = id.strip_prefix("models/").unwrap_or(id);
+    let body = json!({
+        "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": { "aspectRatio": aspect.gemini() }
+        }
+    });
+    (
+        endpoint_url(base, &format!("/models/{model}:generateContent")),
+        body,
+    )
+}
+
+fn parse_gemini(v: &Value) -> Result<Image, Error> {
+    let parts = v
+        .pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Error::Decode("the response held no image".into()))?;
+    let mut note: Option<String> = None;
+    let mut found: Option<(&str, &str)> = None;
+    for part in parts {
+        if part.get("thought").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        if found.is_none()
+            && let Some(inline) = part.get("inlineData").or_else(|| part.get("inline_data"))
+            && let Some(data) = inline.get("data").and_then(Value::as_str)
+        {
+            let mime = inline
+                .get("mimeType")
+                .or_else(|| inline.get("mime_type"))
+                .and_then(Value::as_str)
+                .unwrap_or("image/png");
+            found = Some((data, mime));
+        }
+        if note.is_none()
+            && let Some(text) = part.get("text").and_then(Value::as_str)
+            && !text.trim().is_empty()
+        {
+            note = Some(text.trim().to_owned());
+        }
+    }
+    let (data, mime) = found.ok_or_else(|| Error::Decode("the response held no image".into()))?;
+    Ok(Image {
+        bytes: decode(data)?,
+        mime: mime.to_owned(),
+        note,
+    })
 }
 
 fn request(base: &str, id: &str, prompt: &str, aspect: Aspect) -> (String, Value) {
@@ -227,6 +296,61 @@ mod tests {
         assert!(raw_openai.contains("authorization: bearer secret-key"));
         assert_eq!(img.bytes, PNG);
         assert_eq!(img.note.as_deref(), Some("a crisp fox"));
+
+        let (gemini_url, gemini_srv) = serve_once(json!({
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        { "text": "thinking", "thought": true },
+                        { "inlineData": { "mimeType": "image/jpeg", "data": b64() } },
+                        { "text": "a sunset fox" }
+                    ]
+                }
+            }]
+        }))
+        .await?;
+        let gemini = Provider {
+            name: "google".into(),
+            wire: Wire::Gemini,
+            base_url: gemini_url,
+            auth: Auth::Key {
+                env: "GEMINI_API_KEY".into(),
+                header: None,
+            },
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::provider::Reasoning::default(),
+        };
+        let img = generate_image(
+            &http,
+            &gemini,
+            Some(&key),
+            "gemini-3.1-flash-image",
+            "fox",
+            Aspect::Landscape,
+        )
+        .await?;
+        let raw_gemini = gemini_srv.await??;
+        let lower = raw_gemini.to_ascii_lowercase();
+        assert!(
+            lower.starts_with("post /v1/models/gemini-3.1-flash-image:generatecontent "),
+            "{raw_gemini}"
+        );
+        assert!(lower.contains("x-goog-api-key: secret-key"), "{raw_gemini}");
+        let body: Value =
+            serde_json::from_str(raw_gemini.split("\r\n\r\n").nth(1).ok_or("missing body")?)?;
+        assert_eq!(
+            body["generationConfig"]["responseModalities"],
+            json!(["IMAGE"])
+        );
+        assert_eq!(
+            body["generationConfig"]["imageConfig"]["aspectRatio"],
+            "16:9"
+        );
+        assert_eq!(img.bytes, PNG);
+        assert_eq!(img.mime, "image/jpeg");
+        assert_eq!(img.extension(), "jpg");
+        assert_eq!(img.note.as_deref(), Some("a sunset fox"));
         Ok(())
     }
 }

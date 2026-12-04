@@ -67,6 +67,86 @@ fn openai_context_windows_follow_the_models_guide() -> Test {
     ] {
         assert_eq!(provider.spec(model).context, Some(context), "{model}");
     }
+    let google = builtins()
+        .into_iter()
+        .find(|c| c.name == "google")
+        .ok_or("google")?;
+    assert_eq!(google.wire, Wire::Gemini);
+    assert_eq!(
+        google.base_url,
+        "https://generativelanguage.googleapis.com/v1beta"
+    );
+    for (model, output, context) in [
+        ("gemini-4-carbon", 65_536, 1_048_576),
+        ("gemini-4-neon", 65_536, 1_048_576),
+        ("gemini-4-hydrogen", 65_536, 1_048_576),
+        ("gemini-3.8-flash", 65_536, 1_048_576),
+        ("gemini-3.1-pro-preview", 65_536, 1_048_576),
+        ("gemini-2.5-pro", 65_536, 1_048_576),
+        ("gemini-2.0-flash", 8_192, 1_048_576),
+    ] {
+        let s = google.spec(model);
+        assert_eq!(s.output, Some(output), "{model}");
+        assert_eq!(s.context, Some(context), "{model}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn google_preset_checks_gemini_and_google_env_vars_before_saved_key() -> Test {
+    const NAME: &str = "google_preset_checks_gemini_and_google_env_vars_before_saved_key";
+    const STAGE: &str = "PLASMA_TEST_GOOGLE_KEY_STAGE";
+    if std::env::var_os(STAGE).is_none() {
+        for (stage, env_pairs, want) in [
+            (
+                "gemini",
+                vec![
+                    ("GEMINI_API_KEY", "k-gemini"),
+                    ("GOOGLE_GENERATIVE_AI_API_KEY", "k-gai"),
+                ],
+                "k-gemini",
+            ),
+            (
+                "gai",
+                vec![
+                    ("GOOGLE_GENERATIVE_AI_API_KEY", "k-gai"),
+                    ("GOOGLE_API_KEY", "k-google"),
+                ],
+                "k-gai",
+            ),
+            ("google", vec![("GOOGLE_API_KEY", "k-google")], "k-google"),
+            ("saved", vec![], "k-saved"),
+        ] {
+            let mut cmd = std::process::Command::new(std::env::current_exe()?);
+            cmd.args(["--exact", NAME])
+                .env_remove("GEMINI_API_KEY")
+                .env_remove("GOOGLE_GENERATIVE_AI_API_KEY")
+                .env_remove("GOOGLE_API_KEY")
+                .env(STAGE, format!("{stage}:{want}"));
+            for (k, v) in env_pairs {
+                cmd.env(k, v);
+            }
+            let out = cmd.output()?;
+            assert!(
+                out.status.success(),
+                "{stage}: {}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+        }
+        return Ok(());
+    }
+    let stage = std::env::var(STAGE)?;
+    let (name, want) = stage.split_once(':').ok_or("stage")?;
+    let dir = tmp(&format!("google-{name}"))?;
+    std::fs::write(dir.join("google"), "k-saved\n")?;
+    let google = builtins()
+        .into_iter()
+        .find(|c| c.name == "google")
+        .ok_or("google")?;
+    assert_eq!(
+        key(&http_client()?, &google, &dir).await?,
+        Some(Key::new(want))
+    );
     Ok(())
 }
 
@@ -301,7 +381,7 @@ fn openai_reasoning_levels_follow_the_models_guide() -> Test {
 fn a_bad_provider_names_the_file_and_the_problem() -> Test {
     let dir = tmp("bad-provider")?;
     let file = dir.join("config.toml");
-    for bad_wire in ["carrier-pigeon", "gemini"] {
+    for bad_wire in ["carrier-pigeon", "bedrock"] {
         assert!(
             patches(&format!(
                 "[providers.c]\nwire = \"{bad_wire}\"\nbase_url = \"http://x/v1\"\n"
@@ -310,6 +390,7 @@ fn a_bad_provider_names_the_file_and_the_problem() -> Test {
             "{bad_wire}"
         );
     }
+    assert!(patches("[providers.c]\nwire = \"gemini\"\nbase_url = \"http://x/v1beta\"\n").is_ok());
     assert!(
         patches(
             "[providers.c]\nwire = \"openai-chat\"\nbase_url = \"http://x/v1\"\n[[providers.c.models]]\nid = \"m\"\nefforts = [\"very high\"]\n"

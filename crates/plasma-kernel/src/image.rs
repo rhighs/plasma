@@ -12,7 +12,7 @@ pub(crate) const NAME: &str = "image";
 pub(crate) fn spec() -> Tool {
     Tool {
         name: NAME.into(),
-        description: "Generate an image via an OpenAI-compatible image endpoint and save it to `path` (relative to the working directory).".into(),
+        description: "Generate an image via OpenAI or Gemini and save it to `path` (relative to the working directory).".into(),
         schema: json!({
             "type": "object",
             "properties": {
@@ -154,7 +154,11 @@ impl Kernel {
             if p.auth == Auth::ChatGpt || !p.has_credentials(cred) {
                 return None;
             }
-            (p.name == "openai").then(|| format!("{}/gpt-image-1", p.name))
+            match p.name.as_str() {
+                "openai" => Some(format!("{}/gpt-image-1", p.name)),
+                "google" => Some(format!("{}/gemini-3.1-flash-image", p.name)),
+                _ => None,
+            }
         };
         if let Some(active_prov) = s0
             .and_then(|s| self.selected_for(s).ok().flatten())
@@ -190,7 +194,7 @@ impl Kernel {
             .or_else(|| self.default_image_model(session.as_ref()))
             .ok_or_else(|| {
                 Error::Denied(
-                    "no image provider configured; set OPENAI_API_KEY or image_model in config.toml".into(),
+                    "no image provider configured; set OPENAI_API_KEY, GEMINI_API_KEY, or image_model in config.toml".into(),
                 )
             })?;
         let (name, id) = model.split_once('/').ok_or_else(|| {
