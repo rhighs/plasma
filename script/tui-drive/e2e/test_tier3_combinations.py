@@ -416,6 +416,11 @@ def _t3_07(ctx: TestContext) -> None:
                 raise TestFailure(f"Found non-ASCII char {ch!r} in {label}.\n{snap.dump()}")
     if not re.search(r"^\s*\*\s+read\s+3\s+files\s+>", settled.plain_text(), re.M) or "f0.txt" in settled.plain_text():
         raise TestFailure(f"Expected collapsed ASCII '* read 3 files  >' summary without f0.txt.\n{settled.dump()}")
+    model_spans = [span for span in inspect_sgr(w.raw).spans if span.text == "alpha"]
+    if not any(span.fg == ("256", 241) for span in model_spans):
+        raise TestFailure(
+            f"Expected light-background dim model label color 256:241, got {model_spans!r}"
+        )
 
     live_frames = _shimmer_frames(s, _ASCII_STRIP_WORDS_RX, 0.12)
 
