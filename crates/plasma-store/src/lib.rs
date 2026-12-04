@@ -2002,7 +2002,10 @@ mod tests {
     fn legacy_jsonl_is_readable_without_writing_or_migrating() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let legacy = dir.path().join(LEGACY_LOG);
-        serde_json::to_writer(File::create(&legacy)?, &legacy_created_event("e1", 1, "s1"))?;
+        let mut out = File::create(&legacy)?;
+        serde_json::to_writer(&mut out, &legacy_created_event("e1", 1, "s1"))?;
+        out.write_all(b"\n")?;
+        drop(out);
 
         let reader = Reader::open_read_only(dir.path())?;
 
