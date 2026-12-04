@@ -191,7 +191,7 @@ context = 131072                        # optional context window
 efforts = ["none", "low", "high", "xhigh"]  # optional supported effort labels
 default = "high"                        # optional default effort (must appear in efforts)
 mandatory = false                       # true if reasoning cannot be disabled
-reasoning = false                       # true if model accepts no reasoning effort
+reasoning = false                       # disable effort (no reasoning effort is sent)
 effort = "high"                         # legacy ladder up to this level
 wire = "openai-responses"               # optional per-model wire override
 ```
@@ -211,7 +211,7 @@ Preset overrides merge field by field; brand-new provider names require `wire` a
 Effort labels (`[a-z0-9_-]`, max 32 chars; `off` aliases `none`) resolve in this order:
 
 1. `[[providers.<name>.models]]` in `~/.plasma/config.toml`.
-2. Background provider discovery cached 24 hours in `~/.local/share/plasma/discovery/<provider>.json` (OpenRouter `reasoning.supported_efforts`, ChatGPT `supported_reasoning_levels`, or LiteLLM `/model/info` auto-detected on custom hosts with a 5 s timeout; cleared on restart; never blocks requests). Set `discovery = "litellm"` or `"none"` to override.
+2. Background provider discovery cached 24 hours in `~/.local/share/plasma/discovery/<provider>.json` (OpenRouter `reasoning.supported_efforts`, ChatGPT `supported_reasoning_levels`, or LiteLLM `/model/info` auto-detected on custom hosts with a 5 s timeout). Startup loads saved discovery data, which remains usable while stale data refreshes in the background; discovery never blocks requests. Set `discovery = "litellm"` or `"none"` to override.
 3. Built-in prefix table (GPT-5/6, o-series, gpt-oss, Claude, Grok 4.6/4.7). Unknown models receive no effort parameter or output cap.
 
 On non-OpenRouter `openai-chat` gateways, models matching `gpt-*`, `o1*`, `o3*`, or `o4*` (excluding `gpt-oss*`) route to `/responses` automatically so reasoning summaries work out of the box. If `/responses` returns `404`, `405`, or an unsupported-endpoint `400`, Plasma retries once on `/chat/completions` and stays on chat for the remainder of the process. Set `wire` on a model entry to pin either endpoint explicitly.
