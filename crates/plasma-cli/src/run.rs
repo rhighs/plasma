@@ -901,6 +901,19 @@ mod tests {
     }
 
     #[test]
+    fn ask_rejects_schema_constraints_it_cannot_validate() {
+        for source in [
+            r#"{"type":"string","minLength":3}"#,
+            r#"{"type":"made-up"}"#,
+            r#"{"type":["string",3]}"#,
+            r#"{"required":["name",3]}"#,
+        ] {
+            assert!(load_schema(source).is_err(), "accepted unsupported schema: {source}");
+        }
+        assert!(load_schema(r#"{"type":"string"}"#).is_ok());
+    }
+
+    #[test]
     fn ask_cuts_prose_and_checks_json_against_schema_and_limit() {
         assert_eq!(check("héllo world", Some(5), None), Ok("héllo".into()));
         assert!(check("", None, None).is_err());
