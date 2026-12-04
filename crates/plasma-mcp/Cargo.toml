@@ -26,13 +26,18 @@ webpki-roots = "1"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "process"] }
 
+[features]
+test-fixtures = []
+
 [[bin]]
 name = "plasma-mcp-fake"
 path = "tests/support/fake.rs"
 test = false
 doc = false
+required-features = ["test-fixtures"]
 
 [dev-dependencies]
+plasma-mcp = { path = ".", version = "=0.3.1", features = ["test-fixtures"] }
 plasma-provider = { path = "../plasma-provider", version = "=0.3.1" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
