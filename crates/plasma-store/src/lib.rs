@@ -2046,7 +2046,7 @@ mod tests {
             out.write_all(b"{incomplete")?;
         }
 
-        let mut store = Store::open(dir.path())?;
+        let store = Store::open(dir.path())?;
         assert_eq!(store.reader()?.aggregate("s1")?.len(), 2);
         assert!(legacy.exists());
         drop(store);
