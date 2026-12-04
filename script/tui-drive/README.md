@@ -33,6 +33,21 @@ Pass `-S ID` to every command (or `export DRIVE_SESSION=ID`; the Bash tool of an
 | `plasma ARGS...`, `events [--type RE] [--tail N]`, `logs` | Run the CLI in the isolated environment, inspect durable events in `store/sessions/*.jsonl`, or read `tui.log`. Close the pane process before running a second command that needs the store lock. |
 | `list`, `stop [--keep] [--all]` | Sessions; kill everything the session started and delete it (`--keep` leaves logs, `store/sessions/*.jsonl` and `provider/provider.jsonl`, `provider/bodies/` for a post-mortem). |
 
+## End-to-end suite
+
+`e2e.py` runs the shared opaque-box TUI suite against the built binary. Build once, list the 77 cases, then run all cases or a focused tier/filter:
+
+```sh
+cargo build -p plasma-cli --bin plasma
+script/tui-drive/e2e.py --list
+script/tui-drive/e2e.py
+script/tui-drive/e2e.py --tier 4 -k inline
+```
+
+Use `--bin-dir DIR` when the binary is outside `target/debug`, `-j N` for parallel isolated sessions, and `--keep-on-fail` to retain logs. Each case uses a private session directory and loopback replay provider; tmux is required. The suite is not part of CI: CI runs unit/workspace tests, while these terminal scenarios require tmux and add substantial runtime. Run it when changing TUI rendering, input, or terminal behavior; use the focused selection while iterating and the full suite before a broad TUI change.
+
+The shell scripts in this directory remain separate because they assert terminal details not represented by the shared harness: hover-plus-Enter while an agent is held (`agent-enter-test.sh`), terminal-native shell history and redraw preservation (`inline-redraw-test.sh`), mouse-mode and wheel behavior plus native history stability (`inline-history-wheel-test.sh`), and PTY resize behavior across modes including streaming and survey reflow (`pty-resize-test.sh`). The shared suite already covers related inline scrolling, resize ladders, and mouse ownership, but those checks do not subsume these script-specific assertions. Run the scripts for their respective behavior changes; ShellCheck checks their syntax, not their scenarios.
+
 ## Replay provider
 
 Provider `replay` serves models `alpha`, `bravo` and `reasoner` (streams reasoning). A `::directive` on the first line of the prompt picks the behaviour; any other prompt is answered with `ok#N [model] <prompt>`.
