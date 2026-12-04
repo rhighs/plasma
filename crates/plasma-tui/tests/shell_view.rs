@@ -221,7 +221,7 @@ fn shell_view_streams_growing_log_shows_full_multiline_command_and_pins_scroll()
         .map(|i| format!("entry-{i:04}-payload\n"))
         .collect();
     std::fs::write(&big_path, &payload)?;
-    let (tail, omitted) = shell_view::read_log_tail(&big_str, 128);
+    let (tail, omitted) = shell_view::read_log_tail(&big_str, 128)?;
     assert!(omitted > 0);
     assert!(
         tail.starts_with("entry-"),
