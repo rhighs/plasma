@@ -1,6 +1,6 @@
 # Plasma
 
-Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and minimal; avoid unnecessary dependencies, tools and system-prompt growth. Do not add web, desktop, remote-control, hosted or npm/Homebrew/Nix surfaces. See `docs/architecture.md` and `docs/upstream.md`.
+Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and minimal; avoid unnecessary dependencies, tools and system-prompt growth. Do not add web, desktop, remote-control, hosted or npm/Homebrew/Nix surfaces. `integrations/` is the one exception: opt-in editor plugins that ship no binary and are built and tested outside the Rust workspace. See `docs/architecture.md` and `docs/upstream.md`.
 
 ## Architecture
 

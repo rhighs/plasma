@@ -1,0 +1,191 @@
+{
+  "name": "plasma-pair",
+  "displayName": "Plasma Pair",
+  "description": "Explore and change code beside a conversation with Plasma.",
+  "version": "0.4.0",
+  "publisher": "local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "categories": [
+    "Chat",
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onChatParticipant:plasma.pair"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "plasma.pair",
+        "name": "plasma",
+        "fullName": "Plasma",
+        "description": "Pair on the code in your editor",
+        "commands": [
+          {
+            "name": "why",
+            "description": "Explain selected code and show the evidence beside it"
+          },
+          {
+            "name": "settings",
+            "description": "Choose model and reasoning effort"
+          },
+          {
+            "name": "actions",
+            "description": "Explore pairing actions"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "plasma.inline",
+        "title": "Plasma: Ask Inline"
+      },
+      {
+        "command": "plasma.dismissInline",
+        "title": "Dismiss Inline Reply",
+        "icon": "$(close)"
+      },
+      {
+        "command": "plasma.actions",
+        "title": "Plasma: Actions"
+      },
+      {
+        "command": "plasma.openChat",
+        "title": "Plasma: Open Chat"
+      },
+      {
+        "command": "plasma.settings",
+        "title": "Plasma: Settings"
+      },
+      {
+        "command": "plasma.showWhy",
+        "title": "Plasma: Show Me Why"
+      },
+      {
+        "command": "plasma.ask",
+        "title": "Plasma: Ask About This Code"
+      },
+      {
+        "command": "plasma.reply",
+        "title": "Plasma: Show Last Reply"
+      },
+      {
+        "command": "plasma.cancel",
+        "title": "Plasma: Stop"
+      },
+      {
+        "command": "plasma.newConversation",
+        "title": "Plasma: New Conversation"
+      },
+      {
+        "command": "plasma.attach",
+        "title": "Plasma: Attach File to Chat"
+      },
+      {
+        "command": "plasma.retry",
+        "title": "Plasma: Retry Last Question"
+      },
+      {
+        "command": "plasma.mode",
+        "title": "Plasma: Choose Mode (Ask, Edit, Explore)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "plasma.inline",
+        "key": "ctrl+k",
+        "mac": "cmd+k",
+        "when": "editorTextFocus && resourceScheme == file && isWorkspaceTrusted && config.plasmaPair.inlineShortcut"
+      },
+      {
+        "command": "plasma.openChat",
+        "key": "ctrl+alt+p",
+        "mac": "cmd+alt+p"
+      },
+      {
+        "command": "plasma.showWhy",
+        "key": "ctrl+alt+w",
+        "mac": "cmd+alt+w",
+        "when": "editorTextFocus && resourceScheme == file && isWorkspaceTrusted"
+      },
+      {
+        "command": "plasma.mode",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m"
+      }
+    ],
+    "menus": {
+      "comments/commentThread/title": [
+        {
+          "command": "plasma.dismissInline",
+          "when": "commentThread == plasmaInline",
+          "group": "inline"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "plasma.dismissInline",
+          "when": "false"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "plasma.inline",
+          "when": "resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@89"
+        },
+        {
+          "command": "plasma.actions",
+          "when": "resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@90"
+        },
+        {
+          "command": "plasma.showWhy",
+          "when": "resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@91"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Plasma Pair",
+      "properties": {
+        "plasmaPair.executable": {
+          "type": "string",
+          "default": "plasma",
+          "scope": "machine",
+          "description": "Plasma CLI program or absolute path."
+        },
+        "plasmaPair.inlineShortcut": {
+          "type": "boolean",
+          "default": true,
+          "description": "Use Cmd+K (Ctrl+K on other platforms) for Ask Inline in project files. Disable to keep VS Code's default chords."
+        },
+        "plasmaPair.models": {
+          "scope": "resource",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "default": [],
+          "description": "Allowed model IDs. Leave empty to show up to four models available from Plasma."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

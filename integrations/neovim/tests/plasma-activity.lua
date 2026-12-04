@@ -1,0 +1,57 @@
+vim.opt.runtimepath:prepend(vim.fs.dirname(vim.fs.dirname(vim.fn.fnamemodify(arg[0], ':p'))))
+local api, fn = vim.api, vim.fn
+local chat = require('plasma.chat')
+local src = api.nvim_get_current_win()
+vim.wo[src][0].winbar = 'Source'
+local job, request
+fn.jobstart = function(_, opts) job = opts; return 42 end
+fn.chanclose, fn.jobstop = function() end, function() end
+api.nvim_chan_send = function(_, line) request = vim.json.decode(line) end
+local function receive(msg) job.on_stdout(42, { vim.json.encode(msg), '' }) end
+local function reply(result) receive({ id = request.id, result = result }) end
+local function update(kind, fields)
+  fields.sessionUpdate = kind
+  receive({ method = 'session/update', params = { sessionId = 's', update = fields } })
+end
+local function tool(id, status, fields)
+  update('tool_call_update', vim.tbl_extend('force', fields or {}, { toolCallId = id, status = status }))
+end
+local function ask() chat.ask({ args = 'test' }) end
+ask()
+local win = assert(vim.iter(api.nvim_list_wins()):find(function(w) return w ~= src end))
+local buf = api.nvim_win_get_buf(win)
+local function expect(label)
+  assert(vim.endswith(vim.wo[win].winbar, '· ' .. label), vim.wo[win].winbar)
+  assert(api.nvim_get_current_win() == src and vim.wo[src].winbar == 'Source')
+end
+local function stopped() assert(#fn.timer_info() == 0, 'timer left running') end
+expect('Connecting')
+reply({ protocolVersion = 2 }); reply({ sessionId = 's' }); reply({})
+update('state_update', { state = 'running' }); expect('Thinking')
+api.nvim_set_current_win(win)
+api.nvim_feedkeys('Aunfinished draft' .. api.nvim_replace_termcodes('<Esc>', true, false, true), 'nx', false)
+api.nvim_set_current_win(src)
+local draft = fn.prompt_getinput(buf)
+assert(draft == 'unfinished draft', vim.inspect(draft))
+local tick, frame = api.nvim_buf_get_changedtick(buf), vim.wo[win].winbar
+assert(vim.wait(1000, function() return vim.wo[win].winbar ~= frame end), 'no animation')
+assert(api.nvim_buf_get_changedtick(buf) == tick)
+tool('r', 'pending', { name = 'mcp__neovim__context', kind = 'other', title = 'Read context' }); expect('Reading')
+tool('e', 'pending', { name = 'mcp__neovim__edit', kind = 'other', title = 'Edit buffer' }); expect('Editing')
+tool('e', 'in_progress', { title = 'Edit buffer' }); expect('Editing')
+tool('e', 'completed'); expect('Reading')
+tool('e', 'completed'); expect('Reading')
+tool('r', 'failed'); expect('Thinking')
+local transcript = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+assert(select(2, transcript:gsub('%[Edit buffer%]', '')) == 1, transcript)
+update('agent_message_chunk', { messageId = 'm', content = { type = 'text', text = 'ok' } }); expect('Replying')
+update('state_update', { state = 'idle', stopReason = 'end_turn' }); expect('Ready'); stopped()
+assert(fn.prompt_getinput(buf) == draft)
+ask(); chat.cancel(); expect('Cancelling')
+update('state_update', { state = 'idle', stopReason = 'cancelled' }); expect('Cancelled'); stopped()
+update('state_update', { state = 'idle' }); expect('Cancelled')
+ask(); update('state_update', { state = 'idle', stopReason = 'error', error = { message = 'oops' } }); expect('Error'); stopped()
+ask(); job.on_exit(42, 1); expect('Error'); stopped()
+ask(); api.nvim_buf_delete(buf, { force = true }); stopped()
+ask(); api.nvim_exec_autocmds('VimLeavePre', {}); stopped()
+print('Plasma chat activity test passed')
