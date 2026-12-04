@@ -224,8 +224,9 @@ for line in sys.stdin:
         missing = name + '-missing'
         drive.start_tui(s, ['sandbox', '--context', missing, '--yes'], respawn=True)
         wait(s, 'missing context did not fail', lambda: (drive.pane_info(s) or {}).get('dead'))
-        require(drive.pane_info(s)['status'] != '0' and missing in drive.grab(s, scrollback=True),
-                'missing context did not identify the failed destination')
+        output = drive.grab(s, scrollback=True)
+        require(drive.pane_info(s)['status'] != '0' and missing in output,
+                f'missing context did not identify {missing}:\n{output.strip()}')
         row, = records()
         require(json.loads(row.read_text())['runner'] is None, 'missing context recorded a container')
         cli('discard', row.parent.name, '--yes')
@@ -347,6 +348,7 @@ def main():
     a = ap.parse_args()
     require((a.bin_dir / 'plasma').is_file(), 'build plasma-cli or pass --bin-dir')
     ctx = a.context or run(['docker', 'context', 'show']).stdout.strip()
+    os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='plasma-smoke-') as tmp:
         workflow(Path(tmp), ctx, a.image, a.bin_dir.resolve(), a.host_agent)
 

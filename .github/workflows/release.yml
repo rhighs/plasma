@@ -101,11 +101,11 @@ jobs:
           set -euo pipefail
           pkg=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
           expected="${pkg}-dev.$(git rev-list --count HEAD)+$(git rev-parse --short=10 HEAD)"
-          tag=$(git describe --tags --exact-match HEAD 2>/dev/null || true)
+          if [[ $(git tag --points-at HEAD --list "v$pkg") == "v$pkg" ]]; then
+            expected=$pkg
+          fi
           if [[ $GITHUB_REF == refs/tags/v* ]]; then
-            expected=${GITHUB_REF_NAME#v}
-          elif [[ ${tag#v} =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-].*)?$ ]]; then
-            expected=${tag#v}
+            test "v$expected" = "$GITHUB_REF_NAME"
           fi
           docker run --rm --network none -v "$PWD/dist:/dist:ro" -e ASSET -e EXPECTED="$expected" \
             debian:bookworm-slim sh -ec '
