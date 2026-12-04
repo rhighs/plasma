@@ -138,5 +138,5 @@ pub(super) async fn tick(dir: &Path, limit: Duration) -> io::Result<()> {
     let detail = run(&job, limit)
         .await
         .unwrap_or_else(|e| line(&format!("check failed: {e}")));
-    publish(dir, detail)
+    publish(dir, detail).and(file.unlock())
 }
