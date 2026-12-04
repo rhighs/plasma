@@ -2051,7 +2051,7 @@ mod tests {
         assert!(legacy.exists());
         drop(store);
 
-        let reopened = Store::open_read_only(dir.path())?;
+        let reopened = Reader::open_read_only(dir.path())?;
         assert_eq!(reopened.aggregate("s1")?.len(), 2);
         Ok(())
     }

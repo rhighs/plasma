@@ -196,33 +196,6 @@ pub fn read_log_tail(path: &str, max_bytes: u64) -> std::io::Result<(String, u64
     Ok((String::from_utf8_lossy(&buf).into_owned(), start))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_log_read_keeps_output_and_allows_retry_with_same_metadata() {
-        let mut view = ShellView::new("task".into());
-        let mtime = Some(SystemTime::UNIX_EPOCH);
-        view.output = "last good output".into();
-        view.cached_path = Some("previous-log".into());
-        view.cached_len = 8;
-        view.cached_mtime = mtime;
-
-        assert!(!view.refresh_from_log("log", 12, mtime, |_, _| {
-            Err(std::io::Error::other("temporary read failure"))
-        }));
-        assert_eq!(view.output(), "last good output");
-        assert_eq!(view.cached_path.as_deref(), Some("previous-log"));
-        assert_eq!(view.cached_len, 8);
-
-        assert!(view.refresh_from_log("log", 12, mtime, |_, _| {
-            Ok(("recovered output".into(), 0))
-        }));
-        assert_eq!(view.output(), "recovered output");
-    }
-}
-
 pub fn command_text(task: Option<&TaskInfo>, task_id: &str) -> String {
     if let Some(task) = task {
         if let Some(desc) = task
@@ -477,4 +450,31 @@ pub fn footer_line(running: bool, following: bool, width: u16, theme: Theme) -> 
     }
     pairs.push(("esc".to_owned(), "back"));
     overlays::fit_key_hints(&pairs, width, theme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_log_read_keeps_output_and_allows_retry_with_same_metadata() {
+        let mut view = ShellView::new("task".into());
+        let mtime = Some(SystemTime::UNIX_EPOCH);
+        view.output = "last good output".into();
+        view.cached_path = Some("previous-log".into());
+        view.cached_len = 8;
+        view.cached_mtime = mtime;
+
+        assert!(!view.refresh_from_log("log", 12, mtime, |_, _| {
+            Err(std::io::Error::other("temporary read failure"))
+        }));
+        assert_eq!(view.output(), "last good output");
+        assert_eq!(view.cached_path.as_deref(), Some("previous-log"));
+        assert_eq!(view.cached_len, 8);
+
+        assert!(view.refresh_from_log("log", 12, mtime, |_, _| {
+            Ok(("recovered output".into(), 0))
+        }));
+        assert_eq!(view.output(), "recovered output");
+    }
 }
