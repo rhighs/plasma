@@ -12,10 +12,13 @@ function modelChoices(options, current, allowed) {
 let last = { model: '', effort: '' };
 
 function remember(options) {
-  for (const opt of options || []) {
-    if (opt.configId === 'model') last.model = opt.currentValue || '';
-    if (opt.configId === 'effort' || opt.configId === 'thought_level') last.effort = opt.currentValue || '';
+  const list = Array.isArray(options) ? options : [];
+  let sawModel = false, sawEffort = false;
+  for (const opt of list) {
+    if (opt.configId === 'model') { last.model = opt.currentValue || ''; sawModel = true; }
+    if (opt.configId === 'effort' || opt.configId === 'thought_level') { last.effort = opt.currentValue || ''; sawEffort = true; }
   }
+  if (sawModel && !sawEffort) last.effort = '';
   return { ...last };
 }
 
@@ -67,4 +70,4 @@ async function configure(vscode, editor, signal) {
   } });
 }
 
-module.exports = { configure, describe };
+module.exports = { configure, describe, remember };

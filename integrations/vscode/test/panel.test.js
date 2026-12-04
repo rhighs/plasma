@@ -1,6 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const { registerPanel } = require('../panel');
 
 const tick = () => new Promise(setImmediate);
@@ -176,4 +179,170 @@ test('restores saved conversation and mode', async () => {
   webview.receive({ type: 'ready' });
   assert.deepEqual(last('restore').turns, [{ role: 'user', content: 'earlier' }]);
   assert.equal(last('state').mode, 'explore');
+});
+
+test('forwards live thoughts, tool updates with confined locations, plans, usage, compaction, notices and context', async () => {
+  const { api, webview, sent, last } = setup(opts => {
+    opts.onThought('analyzing');
+    opts.onToolUpdate({
+      toolCallId: 't1',
+      title: 'Read a.js',
+      name: 'read',
+      kind: 'read',
+      status: 'in_progress',
+      locations: [{ path: '/r/a.js', line: 7 }, { path: '/outside/secret.txt', line: 1 }],
+      hasDiff: true,
+    });
+    opts.onPlan([{ content: 'Inspect', status: 'in_progress' }]);
+    opts.onUsage({ used: 500, size: 10000, cost: { amount: 0.005, currency: 'USD' } });
+    opts.onCompaction('in_progress');
+    opts.onNotice({ title: 'Heads up', description: 'detail', severity: 'warning' });
+    opts.onText('answer');
+  }, editor);
+  webview.receive({ type: 'send', text: 'check' });
+  await tick();
+  assert.deepEqual(last('thought'), { type: 'thought', text: 'analyzing' });
+  assert.deepEqual(last('tool'), {
+    type: 'tool',
+    tool: {
+      id: 't1',
+      title: 'Read a.js',
+      name: 'read',
+      kind: 'read',
+      status: 'in_progress',
+      locations: [{ path: 'a.js', line: 7 }],
+      hasDiff: true,
+    },
+  });
+  assert.deepEqual(last('plan'), { type: 'plan', entries: [{ content: 'Inspect', status: 'in_progress' }] });
+  assert.deepEqual(last('usage'), { type: 'usage', usage: { used: 500, size: 10000, cost: { amount: 0.005, currency: 'USD' } } });
+  assert.deepEqual(last('compaction'), { type: 'compaction', status: 'in_progress' });
+  assert.deepEqual(last('notice'), { type: 'notice', notice: { title: 'Heads up', description: 'detail', severity: 'warning' } });
+
+  const before = sent.filter(m => m.type === 'context').length;
+  api.setContext({ file: 'a.js', startLine: 10, endLine: 18, selected: true });
+  api.setContext({ file: 'a.js', startLine: 10, endLine: 18, selected: true });
+  const after = sent.filter(m => m.type === 'context');
+  assert.equal(after.length, before + 1);
+  assert.deepEqual(after.at(-1).context, { file: 'a.js', startLine: 10, endLine: 18, selected: true });
+});
+
+test('openFile reveals workspace-confined files and rejects escapes, absolute paths and escaping symlinks', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'plasma-panel-'));
+  const realDir = await fs.realpath(dir);
+  const root = path.join(realDir, 'work');
+  await fs.mkdir(path.join(root, 'src'), { recursive: true });
+  const okFile = path.join(root, 'src', 'ok.js');
+  const outsideFile = path.join(realDir, 'outside.txt');
+  await fs.writeFile(okFile, 'one\ntwo\nthree\n');
+  await fs.writeFile(outsideFile, 'secret');
+  await fs.symlink(outsideFile, path.join(root, 'escape.js'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  class Position { constructor(line, character) { Object.assign(this, { line, character }); } }
+  class Range { constructor(start, end) { Object.assign(this, { start, end }); } }
+  class Selection extends Range {}
+  const sent = [], opened = [], shown = [], decorations = [];
+  const panel = { webview: { html: '', postMessage: m => sent.push(m), onDidReceiveMessage(fn) { this.receive = fn; } },
+    onDidDispose(fn) { this.disposeWith = fn; }, reveal() {}, dispose() { this.disposeWith?.(); } };
+  const doc = {
+    uri: { scheme: 'file', fsPath: okFile },
+    lineCount: 3,
+    lineAt: i => ({ range: new Range(new Position(i, 0), new Position(i, 5)) }),
+  };
+  const targetEditor = {
+    revealRange(r) { this.revealed = r; },
+    setDecorations(mark, ranges) { decorations.push({ mark, ranges }); },
+  };
+  const folder = { uri: { scheme: 'file', fsPath: root } };
+  const source = { document: { uri: { scheme: 'file', fsPath: okFile } } };
+  const vscode = {
+    Uri: { file: fsPath => ({ scheme: 'file', fsPath }) },
+    Position, Range, Selection,
+    ThemeColor: class { constructor(id) { this.id = id; } },
+    TextEditorRevealType: { InCenterIfOutsideViewport: 2 },
+    ViewColumn: { Beside: -2 },
+    RelativePattern: class {},
+    window: {
+      createWebviewPanel: () => panel,
+      createTextEditorDecorationType: opts => ({ opts, dispose() { this.disposed = true; } }),
+      async showTextDocument(d, opts) { shown.push({ d, opts }); return targetEditor; },
+    },
+    workspace: {
+      isTrusted: true,
+      workspaceFolders: [folder],
+      getWorkspaceFolder: () => folder,
+      asRelativePath: uri => path.relative(root, uri.fsPath),
+      async openTextDocument(u) { opened.push(u.fsPath); return doc; },
+    },
+    commands: { executeCommand: () => {} },
+    env: { clipboard: { writeText: async () => {} } },
+  };
+  const api = registerPanel(vscode, { subscriptions: [] }, async () => {}, async () => {}, () => source);
+  api.open();
+
+  for (const bad of ['../outside.txt', '/etc/passwd', 'escape.js', 'file:///etc/passwd', 'a\0b']) {
+    await panel.webview.receive({ type: 'openFile', path: bad, line: 1 });
+  }
+  assert.equal(opened.length, 0);
+  assert.equal(shown.length, 0);
+  assert.equal(sent.filter(m => m.type === 'note' && /outside this project/.test(m.text)).length, 5);
+
+  await panel.webview.receive({ type: 'openFile', path: 'src/ok.js', line: 2, endLine: 3 });
+  assert.deepEqual(opened, [okFile]);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].opts.viewColumn, -2);
+  assert.deepEqual(targetEditor.selection.start, new Position(1, 0));
+  assert.deepEqual(targetEditor.selection.end, new Position(2, 5));
+  assert.equal(decorations.length, 1);
+  decorations[0].mark.dispose();
+  await new Promise(resolve => setTimeout(resolve, 1850));
+});
+
+test('registers sidebar WebviewViewProvider when supported and focuses it on open', async () => {
+  const registered = [], cmds = [], sent = [];
+  let createdPanels = 0, showed = 0;
+  const vscode = {
+    window: {
+      registerWebviewViewProvider(id, provider, opts) {
+        registered.push({ id, provider, opts });
+        return { dispose() {} };
+      },
+      createWebviewPanel() { createdPanels += 1; throw Error('unexpected panel'); },
+    },
+    workspace: {
+      getWorkspaceFolder: () => ({ uri: { scheme: 'file', fsPath: '/r' } }),
+      asRelativePath: uri => uri.fsPath.replace('/r/', ''),
+    },
+    commands: { executeCommand: async id => { cmds.push(id); } },
+    env: { clipboard: { writeText: async () => {} } },
+    ViewColumn: { Beside: -2 },
+    RelativePattern: class {},
+  };
+  const api = registerPanel(vscode, { subscriptions: [] }, async () => {}, async () => {}, () => editor);
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].id, 'plasma.chatView');
+  assert.equal(registered[0].opts.webviewOptions.retainContextWhenHidden, true);
+
+  api.open();
+  await tick();
+  assert.deepEqual(cmds, ['plasma.chatView.focus']);
+  assert.equal(createdPanels, 0);
+
+  const mockView = {
+    webview: { html: '', options: {}, postMessage: m => sent.push(m), onDidReceiveMessage(fn) { this.receive = fn; } },
+    show() { showed += 1; },
+    onDidDispose() {},
+  };
+  registered[0].provider.resolveWebviewView(mockView);
+  const script = mockView.webview.html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
+  new Function(script);
+  assert.match(mockView.webview.html, /default-src 'none'/);
+  assert.doesNotMatch(mockView.webview.html, /unsafe-inline|unsafe-eval/);
+
+  api.open();
+  assert.equal(showed, 1);
+  assert.equal(createdPanels, 0);
+  mockView.webview.receive({ type: 'ready' });
+  assert.ok(sent.some(m => m.type === 'state'));
 });

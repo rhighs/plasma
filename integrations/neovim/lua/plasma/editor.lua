@@ -3,12 +3,85 @@ local api, uv = vim.api, vim.uv
 local ns = api.nvim_create_namespace('plasma-editor')
 local edit_ns = api.nvim_create_namespace('plasma-edit-feedback')
 local last
+local reveals = {}
+require('plasma.ui')
 
-local function mark_edit(buf, first, final, group, label)
-  return api.nvim_buf_set_extmark(buf, edit_ns, first - 1, 0, {
+local function mark_edit(buf, first, final, group, label, sign_hl, id)
+  local opts = {
     end_row = final, end_col = 0, hl_group = group, hl_eol = true, priority = 260,
     virt_text = { { label, group } }, virt_text_pos = 'eol',
+    sign_text = '▎', sign_hl_group = sign_hl or group,
+  }
+  if id then opts.id = id end
+  return api.nvim_buf_set_extmark(buf, edit_ns, first - 1, 0, opts)
+end
+
+local function close_timer(timer)
+  if timer and not timer:is_closing() then
+    timer:stop()
+    timer:close()
+  end
+end
+
+local function clear_reveal(buf)
+  local state = reveals[buf]
+  if not state then return end
+  reveals[buf] = nil
+  close_timer(state.timer)
+  if state.au then pcall(api.nvim_del_autocmd, state.au) end
+  if state.unload_au then pcall(api.nvim_del_autocmd, state.unload_au) end
+  if api.nvim_buf_is_valid(buf) then
+    api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  end
+end
+
+function M.reveal(buf, first, final, badge)
+  if not api.nvim_buf_is_valid(buf) then return end
+  clear_reveal(buf)
+  local count = api.nvim_buf_line_count(buf)
+  if count == 0 then return end
+  first = math.max(1, math.min(first, count))
+  final = math.max(first, math.min(final or first, count))
+  local tag = badge or ' ← Plasma'
+  local mark = api.nvim_buf_set_extmark(buf, ns, first - 1, 0, {
+    end_row = final, end_col = 0, hl_group = 'PlasmaReveal', hl_eol = true, priority = 250,
+    sign_text = '▎', sign_hl_group = 'PlasmaAccent',
+    virt_text = { { tag, 'PlasmaSourceBeacon' } }, virt_text_pos = 'eol',
   })
+  local timer = uv.new_timer()
+  local state = { mark = mark, timer = timer, first = first, final = final, tag = tag }
+  reveals[buf] = state
+  state.unload_au = api.nvim_create_autocmd({ 'BufUnload', 'BufWipeout' }, {
+    buffer = buf,
+    once = true,
+    callback = function()
+      if reveals[buf] == state then clear_reveal(buf) end
+    end,
+  })
+  timer:start(450, 0, vim.schedule_wrap(function()
+    close_timer(timer)
+    if reveals[buf] ~= state or not api.nvim_buf_is_valid(buf) then return end
+    local cur_count = api.nvim_buf_line_count(buf)
+    if cur_count == 0 then clear_reveal(buf); return end
+    local s_row = math.max(1, math.min(state.first, cur_count))
+    local e_row = math.max(s_row, math.min(state.final, cur_count))
+    pcall(api.nvim_buf_set_extmark, buf, ns, s_row - 1, 0, {
+      id = state.mark,
+      end_row = e_row, end_col = 0, hl_group = 'PlasmaRevealSoft', hl_eol = true, priority = 250,
+      sign_text = '▎', sign_hl_group = 'PlasmaMuted',
+      virt_text = { { state.tag, 'PlasmaMuted' } }, virt_text_pos = 'eol',
+    })
+  end))
+  vim.schedule(function()
+    if reveals[buf] ~= state or not api.nvim_buf_is_valid(buf) then return end
+    state.au = api.nvim_create_autocmd('CursorMoved', {
+      buffer = buf,
+      once = true,
+      callback = function()
+        if reveals[buf] == state then clear_reveal(buf) end
+      end,
+    })
+  end)
 end
 
 local function source(win)
@@ -24,6 +97,9 @@ function M.track()
 end
 
 api.nvim_create_autocmd('WinLeave', { callback = function() M.track() end })
+api.nvim_create_autocmd('VimLeavePre', { callback = function()
+  for buf in pairs(reveals) do clear_reveal(buf) end
+end })
 
 local function absolute(path)
   return path:sub(1, 1) == '/' or (vim.fn.has('win32') == 1 and
@@ -45,6 +121,14 @@ local function project_file(root, path, allow_new)
   if vim.fn.has('win32') == 1 then root, real = root:gsub('\\', '/'), real:gsub('\\', '/') end
   assert(vim.startswith(real, root:gsub('/$', '') .. '/'), 'file outside project')
   return real
+end
+
+function M.resolve(root, path)
+  if type(root) ~= 'string' or not absolute(root) then return nil end
+  local real_root = uv.fs_realpath(root)
+  if not real_root then return nil end
+  local ok, resolved = pcall(project_file, real_root, path, false)
+  if ok then return resolved end
 end
 
 local function line(n, count)
@@ -130,12 +214,9 @@ function M.call(name, args, root)
     assert(#result.text <= 65536, 'context exceeds 64 KiB')
     result.start_line, result.end_line = first, final
   elseif name == 'highlight' then
-    api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-    api.nvim_buf_set_extmark(buf, ns, first - 1, 0, {
-      end_row = final, end_col = 0, hl_group = 'Visual', hl_eol = true, priority = 250,
-    })
     api.nvim_win_set_cursor(win, { first, 0 })
     api.nvim_win_call(win, function() vim.cmd('normal! zv') end)
+    M.reveal(buf, first, final, ' ← Plasma')
   elseif name == 'edit' then
     assert(args.bufnr == buf and args.changedtick == result.changedtick, 'buffer changed; request fresh context')
     assert(vim.bo[buf].modifiable and not vim.bo[buf].readonly, 'buffer is not editable')
@@ -143,17 +224,30 @@ function M.call(name, args, root)
     assert(type(text) == 'string' and #text <= 131072 and not text:find('%z'), 'invalid replacement text')
     local lines = text == '' and {} or vim.split(text:gsub('\r\n', '\n'), '\n', { plain = true })
     if lines[#lines] == '' then table.remove(lines) end
-    local before = mark_edit(buf, first, final, 'DiffChange', ' Plasma editing…')
+    local before = mark_edit(buf, first, final, 'DiffChange', ' ⟳ Plasma editing…', 'PlasmaPlanActive')
     vim.cmd.redraw()
     local ok, err = pcall(api.nvim_buf_set_lines, buf, first - 1, final, true, lines)
     api.nvim_buf_del_extmark(buf, edit_ns, before)
     assert(ok, err)
     result.changedtick = api.nvim_buf_get_changedtick(buf)
     local anchor = math.min(first, api.nvim_buf_line_count(buf))
-    local mark = mark_edit(buf, anchor, anchor + math.max(1, #lines) - 1,
-      #lines == 0 and 'DiffDelete' or 'DiffAdd', #lines == 0 and ' Plasma deleted lines here' or ' Edited by Plasma')
+    local finish = anchor + math.max(1, #lines) - 1
+    local deleted = #lines == 0
+    local badge = deleted and ' ✗ Plasma deleted lines here' or ' ✓ Edited by Plasma'
+    local mark = mark_edit(buf, anchor, finish,
+      deleted and 'DiffDelete' or 'DiffAdd', badge,
+      deleted and 'PlasmaToolError' or 'PlasmaToolDone')
     vim.defer_fn(function()
-      if api.nvim_buf_is_valid(buf) then api.nvim_buf_del_extmark(buf, edit_ns, mark) end
+      if not api.nvim_buf_is_valid(buf) then return end
+      if #api.nvim_buf_get_extmark_by_id(buf, edit_ns, mark, {}) == 0 then return end
+      local max_line = api.nvim_buf_line_count(buf)
+      if max_line == 0 then return end
+      local s_row = math.max(1, math.min(anchor, max_line))
+      local e_row = math.max(s_row, math.min(finish, max_line))
+      pcall(mark_edit, buf, s_row, e_row, 'PlasmaRevealSoft', badge, 'PlasmaMuted', mark)
+    end, 1100)
+    vim.defer_fn(function()
+      if api.nvim_buf_is_valid(buf) then pcall(api.nvim_buf_del_extmark, buf, edit_ns, mark) end
     end, 1500)
   else
     error('unknown editor action')

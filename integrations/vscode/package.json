@@ -14,7 +14,8 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onChatParticipant:plasma.pair"
+    "onChatParticipant:plasma.pair",
+    "onView:plasma.chatView"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -25,6 +26,24 @@
     }
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "plasma",
+          "title": "Plasma",
+          "icon": "media/plasma.svg"
+        }
+      ]
+    },
+    "views": {
+      "plasma": [
+        {
+          "type": "webview",
+          "id": "plasma.chatView",
+          "name": "Chat"
+        }
+      ]
+    },
     "chatParticipants": [
       {
         "id": "plasma.pair",

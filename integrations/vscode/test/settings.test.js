@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { configure } = require('../settings');
+const { configure, describe, remember } = require('../settings');
 const { setup } = require('./transport.test');
 
 function settings(t, models = []) {
@@ -70,4 +70,14 @@ test('no-editor settings ask for a root in a multi-root workspace; untrusted or 
   f.vscode.workspace.isTrusted = false;
   await assert.rejects(configure(f.vscode), /Trust/);
   assert.equal(f.events().split('session/new').length - 1, 1);
+});
+
+test('remember updates active model and effort and clears stale effort for non-reasoning models', () => {
+  remember([
+    { configId: 'model', currentValue: 'openai/gpt-5' },
+    { configId: 'thought_level', currentValue: 'high' },
+  ]);
+  assert.deepEqual(describe(), { model: 'openai/gpt-5', effort: 'high' });
+  remember([{ configId: 'model', currentValue: 'openai/gpt-4o-mini' }]);
+  assert.deepEqual(describe(), { model: 'openai/gpt-4o-mini', effort: '' });
 });

@@ -28,6 +28,67 @@ function filePath(uri) {
   return uri.fsPath;
 }
 
+async function confineRelativeFile(folder, input) {
+  const base = filePath(folder?.uri);
+  const root = await fs.promises.realpath(base);
+  check(typeof input === 'string' && input.trim() && !input.includes('\0') &&
+    !path.isAbsolute(input) && !path.win32.isAbsolute(input) && !/^[a-z][a-z0-9+.-]*:/i.test(input) &&
+    !input.split(/[\\/]/).includes('..'), 'Expected a workspace-relative path');
+  const file = path.resolve(base, input);
+  check(inside(base, file) || inside(root, file), 'Path outside workspace folder');
+  const real = await fs.promises.realpath(file);
+  check(real !== root && inside(root, real), 'Path outside workspace folder');
+  check((await fs.promises.stat(real)).isFile(), 'Expected a regular file');
+  return { real, relative: path.relative(inside(base, file) ? base : root, file) };
+}
+
+function revealPulse(vscode, editor, range, signal) {
+  const window = vscode?.window;
+  if (!window?.createTextEditorDecorationType || !vscode?.ThemeColor || typeof editor?.setDecorations !== 'function' || signal?.aborted) {
+    return () => {};
+  }
+  let mark = window.createTextEditorDecorationType({
+    isWholeLine: true,
+    backgroundColor: new vscode.ThemeColor('editor.findMatchHighlightBackground'),
+    borderStyle: 'solid',
+    borderWidth: '0 0 0 2px',
+    borderColor: new vscode.ThemeColor('editorInfo.foreground'),
+  });
+  let fadeTimer, clearTimer, listener, done = false;
+  function dispose() {
+    if (done) return;
+    done = true;
+    clearTimeout(fadeTimer);
+    clearTimeout(clearTimer);
+    mark?.dispose();
+    mark = undefined;
+    listener?.dispose();
+    listener = undefined;
+    signal?.removeEventListener('abort', dispose);
+  }
+  editor.setDecorations(mark, [range]);
+  if (typeof window.onDidChangeVisibleTextEditors === 'function') {
+    listener = window.onDidChangeVisibleTextEditors(visible => {
+      if (!visible.includes(editor)) dispose();
+    });
+  }
+  signal?.addEventListener('abort', dispose, { once: true });
+  fadeTimer = setTimeout(() => {
+    if (done) return;
+    mark?.dispose();
+    mark = window.createTextEditorDecorationType({
+      isWholeLine: true,
+      backgroundColor: new vscode.ThemeColor('editor.rangeHighlightBackground'),
+      borderStyle: 'solid',
+      borderWidth: '0 0 0 2px',
+      borderColor: new vscode.ThemeColor('editorInfo.foreground'),
+    });
+    editor.setDecorations(mark, [range]);
+    clearTimer = setTimeout(dispose, 450);
+  }, 1350);
+  return dispose;
+}
+
 const markColors = {
   Reviewing: 'editorInfo.foreground', Editing: 'editorWarning.foreground', Applied: 'testing.iconPassed',
 };
@@ -167,6 +228,7 @@ function createTools(vscode, folder, source, { allowEdit = false, signal } = {})
       const editor = await window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
       editor.selection = new vscode.Selection(range.start, range.end);
       editor.revealRange(range);
+      revealPulse(vscode, editor, range, signal);
       return result();
     }
 
@@ -197,4 +259,4 @@ function createTools(vscode, folder, source, { allowEdit = false, signal } = {})
   };
 }
 
-module.exports = { createTools };
+module.exports = { createTools, confineRelativeFile, revealPulse };

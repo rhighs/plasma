@@ -2,6 +2,10 @@ vim.api.nvim_create_user_command('Plasma', function(opts)
   require('plasma.chat').ask(opts)
 end, { nargs = '*', range = true, desc = 'Pair with Plasma in this editor' })
 
+vim.api.nvim_create_user_command('PlasmaToggle', function()
+  require('plasma.chat').toggle()
+end, { desc = 'Toggle the Plasma chat window' })
+
 vim.api.nvim_create_user_command('PlasmaActions', function(opts)
   require('plasma.actions').open(opts)
 end, { range = true, desc = 'Browse Plasma actions' })
