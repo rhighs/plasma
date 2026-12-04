@@ -95,7 +95,7 @@ fn page(name: &str) -> Option<Page> {
         },
         "sandbox" => Page {
             usage: vec![
-                "plasma sandbox [--context <name>] [--image <ref>] [--network none|default]",
+                "plasma sandbox [--temp] [options]",
                 "plasma sandbox list",
                 "plasma sandbox status|resume|diff|apply|discard <id>",
             ],
@@ -115,6 +115,7 @@ fn page(name: &str) -> Option<Page> {
                         "--network none|default",
                         "Container network; provider calls remain on the host",
                     ),
+                    ("--temp", "Discard the workspace and its changes on exit"),
                     ("--include <path>", "Also copy a selected untracked file"),
                     ("--yes", "Skip confirmation"),
                     HELP,

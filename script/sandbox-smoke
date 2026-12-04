@@ -298,15 +298,17 @@ for line in sys.stdin:
         nested.mkdir()
         (nested / 'inside').write_text('tracked')
         run(['git', 'add', 'subdir/inside'], cwd=repo)
-        cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name, '--yes'])
+        cmd = drive.tui_cmd(s, False, ['sandbox', '--temp', '--context', name, '--yes'])
         s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(nested), cmd)
         wait(s, 'nested workspace did not launch', lambda: 'SANDBOX' in drive.grab(s))
         row, = records()
         record = json.loads(row.read_text())
         sandbox, pinned = record['id'], record['runner']['container']
-        docker('exec', pinned, 'sh', '-ec', 'test -f /workspace/inside && test ! -e /workspace/note')
+        docker('exec', pinned, 'sh', '-ec', 'test -f /workspace/inside && test ! -e /workspace/note && echo changed > /workspace/inside')
         leave()
-        cli('discard', sandbox, '--yes')
+        require(not row.parent.exists() and not docker('ps', '-aq', '--filter', f'id={pinned}').stdout.strip(),
+                'temporary sandbox left a record or container after exit')
+        require((nested / 'inside').read_text() == 'tracked', 'temporary sandbox changed the host file')
         pinned = None
         for cwd in (home, plain):
             cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name, '--yes'])

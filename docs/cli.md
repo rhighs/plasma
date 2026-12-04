@@ -6,6 +6,8 @@ Running `plasma` opens the terminal UI in your current directory. `plasma run` a
 
 Plasma, its settings, and provider requests stay on the host. Shell and file tools run in the container; child agents share that workspace. The MCP picker shows your configured servers. Stdio servers run inside the image, so their commands must be installed there. HTTP servers and stdio servers that require a host directory or explicit environment variables are listed but disabled. Cancelling an active Docker tool can stop the shared container. Quitting keeps it for `resume` or `diff`; `discard` removes it.
 
+Use `plasma sandbox --temp` for a throwaway session. Leaving the TUI removes its container and local sandbox record without applying changes to the host. There is nothing to resume or diff afterward. If Plasma is forcibly killed or Docker is unavailable during cleanup, use `plasma sandbox list` and `plasma sandbox discard <id>` to recover.
+
 A regular host session can also use the `agent` tool to delegate one foreground task to Docker:
 
 ```json

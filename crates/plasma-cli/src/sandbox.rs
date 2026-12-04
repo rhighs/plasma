@@ -22,6 +22,7 @@ struct Create {
     network: Option<String>,
     includes: Vec<String>,
     yes: bool,
+    temp: bool,
 }
 
 enum Command<'a> {
@@ -48,6 +49,10 @@ fn parse(args: &[String]) -> Result<Command<'_>> {
     while let Some(arg) = it.next() {
         if arg == "--yes" && !opts.yes {
             opts.yes = true;
+            continue;
+        }
+        if arg == "--temp" && !opts.temp {
+            opts.temp = true;
             continue;
         }
         let (key, inline) = arg
@@ -355,6 +360,12 @@ fn cleanup_result<T>(result: Result<T>, cleanup: Result<()>) -> Result<T> {
     }
 }
 
+fn discard(dir: &Path, id: &str, r: &Runner) -> Result<()> {
+    r.validate_for(id)?;
+    r.remove()?;
+    fs::remove_dir_all(dir).map_err(err)
+}
+
 fn recover(r: &Record) -> String {
     format!(
         "sandbox {} has no recorded container ID; inspect Docker context {:?} for label dev.plasma.sandbox.id={}. Verify the full container ID before manual cleanup.",
@@ -502,6 +513,9 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     if network != "none" {
         question.push_str(" with network access");
     }
+    if opts.temp {
+        question.push_str(" and discard its changes on exit");
+    }
     question.push('?');
     confirm(&question, opts.yes, &interrupt)?;
     let registry = registry(data, true)?;
@@ -537,13 +551,14 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         interrupt.wait(false)
     })();
     if let Err(e) = imported {
-        let cleanup = r
-            .validate_for(&id)
-            .and_then(|()| r.remove())
-            .and_then(|()| fs::remove_dir_all(&dir).map_err(err));
-        return cleanup_result(Err(e), cleanup);
+        return cleanup_result(Err(e), discard(&dir, &id, &r));
     }
     let result = launch(&dir, &mut record, &r, false, &interrupt).await;
+    if opts.temp {
+        let cleanup = discard(&dir, &id, &r)
+            .map_err(|e| format!("could not discard temporary sandbox {id}: {e}"));
+        return cleanup_result(result, cleanup);
+    }
     let stopped = r.stop();
     eprintln!("Saved sandbox {id}.");
     cleanup_result(result, stopped)
@@ -635,8 +650,7 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
             yes,
             &interrupt,
         )?;
-        r.remove()?;
-        fs::remove_dir_all(&dir).map_err(err)?;
+        discard(&dir, id, r)?;
         println!("Discarded sandbox {id}.");
         return Ok(());
     }
@@ -742,6 +756,9 @@ mod tests {
             vec!["--include"],
             vec!["--image", "--yes"],
             vec!["--session", ID],
+            vec!["--temp", "--temp"],
+            vec!["--temp=yes"],
+            vec!["resume", ID, "--temp"],
         ] {
             assert!(parse(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err());
         }
@@ -753,13 +770,15 @@ mod tests {
             "--network",
             "default",
             "--yes",
+            "--temp",
         ]
         .map(str::to_owned);
         let Command::Create(o) = parse(&args).unwrap() else {
             panic!()
         };
         assert_eq!(o.includes, ["a", "b"]);
-        assert!(o.yes);
+        assert!(o.yes && o.temp);
+        assert!(matches!(parse(&[]), Ok(Command::Create(o)) if !o.temp));
     }
 
     #[tokio::test]
