@@ -416,6 +416,11 @@ def _t3_07(ctx: TestContext) -> None:
                 raise TestFailure(f"Found non-ASCII char {ch!r} in {label}.\n{snap.dump()}")
     if not re.search(r"^\s*\*\s+read\s+3\s+files\s+>", settled.plain_text(), re.M) or "f0.txt" in settled.plain_text():
         raise TestFailure(f"Expected collapsed ASCII '* read 3 files  >' summary without f0.txt.\n{settled.dump()}")
+    model_spans = [span for span in inspect_sgr(w.raw).spans if span.text == "alpha"]
+    if not any(span.fg == ("256", 241) for span in model_spans):
+        raise TestFailure(
+            f"Expected light-background dim model label color 256:241, got {model_spans!r}"
+        )
 
     live_frames = _shimmer_frames(s, _ASCII_STRIP_WORDS_RX, 0.12)
 
@@ -526,6 +531,7 @@ def _t3_09(ctx: TestContext) -> None:
 
     trans_spinners: list[str] = []
     panel_spinners: list[str] = []
+    child1_panel_spinners: list[str] = []
     for idx_f, f in enumerate(live):
         rows = f.plain_rows()
         main_idx = next(
@@ -558,7 +564,13 @@ def _t3_09(ctx: TestContext) -> None:
             raise TestFailure(
                 f"Live agents-panel 'child-0' row not found below main_idx={main_idx} in frame {idx_f}.\n{f.dump()}"
             )
-        if not any(re.search(rf"^  [{_PULSE_GLYPHS}]\s+child-1\b", ln) for ln in panel_rows):
+        frame_child1_panel = [
+            m.group(1)
+            for ln in panel_rows
+            for m in [re.search(rf"^  ([{_PULSE_GLYPHS}])\s+child-1\b", ln)]
+            if m
+        ]
+        if not frame_child1_panel:
             raise TestFailure(
                 f"Live agents-panel 'child-1' row not found below main_idx={main_idx} in frame {idx_f}.\n{f.dump()}"
             )
@@ -567,10 +579,17 @@ def _t3_09(ctx: TestContext) -> None:
 
         trans_spinners.extend(frame_trans)
         panel_spinners.extend(frame_panel)
+        child1_panel_spinners.extend(frame_child1_panel)
 
-    if len(set(trans_spinners)) < 2 or len(set(panel_spinners)) < 2:
+    if (
+        len(set(trans_spinners)) < 2
+        or len(set(panel_spinners)) < 2
+        or len(set(child1_panel_spinners)) < 2
+    ):
         raise TestFailure(
-            f"Expected animated indicators on transcript ({trans_spinners!r}) and agents panel ({panel_spinners!r})"
+            "Expected animated indicators on transcript child-0 "
+            f"({trans_spinners!r}), agents panel child-0 ({panel_spinners!r}), "
+            f"and agents panel child-1 ({child1_panel_spinners!r})"
         )
 
     settled = s.screen(full=True)

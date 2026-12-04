@@ -1330,6 +1330,18 @@ impl Kernel {
     }
 
     pub async fn cancel_all(&self, sid: &str) -> Result<bool> {
+        self.cancel_all_with_state(sid)
+            .await
+            .map(|(cancelled, _)| cancelled)
+    }
+
+    pub async fn cancel_all_for_close(&self, sid: &str) -> Result<bool> {
+        self.cancel_all_with_state(sid)
+            .await
+            .map(|(_, cancelled_active)| cancelled_active)
+    }
+
+    async fn cancel_all_with_state(&self, sid: &str) -> Result<(bool, bool)> {
         self.session(sid)?;
         let (cancelled_active, had_queued, dropped_ids) = {
             let mut runs = self.runs();
@@ -1356,7 +1368,10 @@ impl Kernel {
                 .collect();
             self.append(evs).await?;
         }
-        Ok(cancelled_active || had_queued || cancelled_task)
+        Ok((
+            cancelled_active || had_queued || cancelled_task,
+            cancelled_active,
+        ))
     }
 
     pub async fn cancel_queued(&self, sid: &str, request_id: &str) -> Result<bool> {
@@ -2285,4 +2300,61 @@ fn id(prefix: &str) -> String {
         "{prefix}_{ms:011x}{:06x}",
         N.fetch_add(1, Ordering::Relaxed) & 0xff_ffff
     )
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_session_uses_saved_model_selection_when_pinning()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path())?;
+        store.append(vec![
+            ev(
+                "s1",
+                kind::SESSION_CREATED,
+                json!({ "title": "legacy", "directory": "/tmp" }),
+            ),
+            ev(
+                "settings:model",
+                plasma_store::kind::MODEL_SELECTED,
+                json!({ "model": "saved/model", "effort": "high" }),
+            ),
+        ])?;
+
+        pin_legacy_session_models(&mut store, Some("configured/model#low"))?;
+
+        let reader = store.reader()?;
+        let pinned = reader
+            .aggregate("s1")?
+            .into_iter()
+            .find(|event| event.kind == kind::SESSION_UPDATED)
+            .expect("legacy session should be pinned");
+        assert_eq!(pinned.data["model"], "saved/model#high");
+        assert!(reader.legacy_sessions_without_model()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_session_without_a_model_keeps_no_model_startup_safe()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path())?;
+        store.append(vec![ev(
+            "s1",
+            kind::SESSION_CREATED,
+            json!({ "title": "legacy", "directory": "/tmp" }),
+        )])?;
+
+        pin_legacy_session_models(&mut store, None)?;
+        pin_legacy_session_models(&mut store, None)?;
+
+        let reader = store.reader()?;
+        assert_eq!(reader.aggregate("s1")?.len(), 1);
+        assert_eq!(reader.aggregate("settings:model:scoped")?.len(), 1);
+        assert_eq!(reader.legacy_sessions_without_model()?, vec!["s1"]);
+        Ok(())
+    }
 }

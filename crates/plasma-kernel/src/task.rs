@@ -245,10 +245,21 @@ pub(crate) async fn worktree(
     create_worktree(plan).await
 }
 
-async fn remove_worktree(repo: &str, root: &str, branch: &str) {
-    let _ = git(repo, &["worktree", "remove", "--force", root]).await;
-    let _ = git(repo, &["worktree", "prune"]).await;
-    let _ = git(repo, &["branch", "-D", branch]).await;
+async fn remove_worktree(repo: &str, root: &str, branch: &str) -> bool {
+    let removed = match git(repo, &["worktree", "remove", "--force", root]).await {
+        Ok(_) => true,
+        Err(e) => {
+            log::warn!("could not remove worktree {root}: {e}");
+            false
+        }
+    };
+    if let Err(e) = git(repo, &["worktree", "prune"]).await {
+        log::warn!("could not prune worktrees in {repo}: {e}");
+    }
+    if removed && let Err(e) = git(repo, &["branch", "-D", branch]).await {
+        log::warn!("could not delete worktree branch {branch}: {e}");
+    }
+    removed
 }
 
 async fn worktree_is_unmodified(w: &TaskWorktree) -> bool {
@@ -1599,8 +1610,8 @@ impl Kernel {
         if status != "completed"
             && let Some(ref w) = t.worktree
             && worktree_is_unmodified(w).await
+            && remove_worktree(&w.repo, &w.root, &w.branch).await
         {
-            remove_worktree(&w.repo, &w.root, &w.branch).await;
             t.worktree = None;
         }
         let now = now();
@@ -2178,8 +2189,35 @@ mod tests {
 #[cfg(test)]
 mod worktree_tests {
     use super::{
-        AgentResult, CancellationToken, Error, Kernel, NewSession, Task, Usage, git, now, worktree,
+        AgentResult, CancellationToken, Error, Kernel, NewSession, Task, Usage, git, now,
+        remove_worktree, worktree,
     };
+
+    #[tokio::test]
+    async fn failed_worktree_removal_keeps_its_branch() -> Result<(), Box<dyn std::error::Error>> {
+        let repo = tempfile::tempdir()?;
+        let r = repo.path().to_string_lossy().into_owned();
+        git(&r, &["init", "-q"]).await?;
+        git(
+            &r,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "initial",
+            ],
+        )
+        .await?;
+        git(&r, &["branch", "keep-me"]).await?;
+
+        assert!(!remove_worktree(&r, "/missing-worktree", "keep-me").await);
+        git(&r, &["show-ref", "--verify", "refs/heads/keep-me"]).await?;
+        Ok(())
+    }
 
     #[cfg(unix)]
     #[tokio::test]

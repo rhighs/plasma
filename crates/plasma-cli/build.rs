@@ -9,24 +9,34 @@ fn main() {
         return;
     };
     let dir = Path::new(&manifest);
-    println!("cargo:rerun-if-changed={}", dir.join("src").display());
     let Some(root) = git(dir, &["rev-parse", "--show-toplevel"])
         .and_then(|s| s.lines().next().map(PathBuf::from))
     else {
         println!("cargo:rustc-env=PLASMA_VERSION={pkg}");
         return;
     };
-    for arg in ["--absolute-git-dir", "--git-common-dir"] {
-        if let Some(d) = git(&root, &["rev-parse", arg]) {
-            let p = PathBuf::from(d.trim());
-            let git_dir = if p.is_absolute() { p } else { root.join(p) };
-            for file in ["HEAD", "index", "packed-refs", "refs"] {
-                let target = git_dir.join(file);
-                if target.exists() {
-                    println!("cargo:rerun-if-changed={}", target.display());
-                }
-            }
+    let git_dir = git(&root, &["rev-parse", "--absolute-git-dir"]).map(PathBuf::from);
+    let common_dir = git(&root, &["rev-parse", "--git-common-dir"]).map(|path| {
+        let path = PathBuf::from(path);
+        if path.is_absolute() {
+            path
+        } else {
+            root.join(path)
         }
+    });
+    let mut watch = Vec::new();
+    if let Some(git_dir) = git_dir {
+        watch.push(git_dir.join("HEAD"));
+    }
+    if let Some(common_dir) = common_dir {
+        watch.push(common_dir.join("packed-refs"));
+        watch.push(common_dir.join("refs"));
+        watch.push(common_dir.join("refs/tags"));
+    }
+    watch.sort();
+    watch.dedup();
+    for path in watch {
+        println!("cargo:rerun-if-changed={}", path.display());
     }
     let version = dev_version(&pkg, &root).unwrap_or(pkg);
     println!("cargo:rustc-env=PLASMA_VERSION={version}");

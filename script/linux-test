@@ -28,13 +28,13 @@ exec docker run "${docker_args[@]}" \
   -e CARGO_TERM_COLOR=never \
   "$img" sh -c '
 set -eu
-cargo build --locked -p plasma-cli --bin plasma
 test_home=$(mktemp -d)
 cleanup() { rm -rf "$test_home"; }
 trap cleanup EXIT
 export HOME="$test_home"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
+export BROWSER=true
 if [ $# -eq 0 ]; then set -- --workspace; fi
 cargo test --locked --no-fail-fast "$@" -- --test-threads=2
 ' sh "$@"

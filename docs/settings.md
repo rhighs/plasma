@@ -92,6 +92,10 @@ The agent's `monitor` tool runs a program periodically in the session directory.
 
 A check should print a short observation when it has something to report. Empty or unchanged results do not ping the agent. While the conversation is closed, only the latest pending observation per monitor is kept. Ask Plasma to list or stop its monitors in the same conversation.
 
+### SQLite history compatibility
+
+Plasma does not import history from the legacy `kernel.db` SQLite file. When a data directory contains that file but no current Plasma store or `events.jsonl` history, Plasma refuses to initialize an empty store over it. Keep the original file unchanged and use the Plasma version that created it to open that history; do not point a newer version at the same directory to start fresh. Copy the file to a separate backup before any manual recovery attempt. A future importer should be used only after it can verify and preserve the source database.
+
 ### Updates
 
 `plasma update [--channel stable|dev] [--check] [--source <dir>]` updates the installed binary explicitly in the foreground (Plasma never auto-updates in the background):
@@ -191,7 +195,7 @@ context = 131072                        # optional context window
 efforts = ["none", "low", "high", "xhigh"]  # optional supported effort labels
 default = "high"                        # optional default effort (must appear in efforts)
 mandatory = false                       # true if reasoning cannot be disabled
-reasoning = false                       # true if model accepts no reasoning effort
+reasoning = false                       # disable effort (no reasoning effort is sent)
 effort = "high"                         # legacy ladder up to this level
 wire = "openai-responses"               # optional per-model wire override
 ```
@@ -212,7 +216,7 @@ Preset overrides merge field by field; brand-new provider names require `wire` a
 Effort labels (`[a-z0-9_-]`, max 32 chars; `off` aliases `none`) resolve in this order:
 
 1. `[[providers.<name>.models]]` in `~/.plasma/config.toml`.
-2. Background provider discovery cached 24 hours in `~/.local/share/plasma/discovery/<provider>.json` (OpenRouter `reasoning.supported_efforts`, ChatGPT `supported_reasoning_levels`, or LiteLLM `/model/info` auto-detected on custom hosts with a 5 s timeout; cleared on restart; never blocks requests). Set `discovery = "litellm"` or `"none"` to override.
+2. Background provider discovery cached 24 hours in `~/.local/share/plasma/discovery/<provider>.json` (OpenRouter `reasoning.supported_efforts`, ChatGPT `supported_reasoning_levels`, or LiteLLM `/model/info` auto-detected on custom hosts with a 5 s timeout). Startup loads saved discovery data, which remains usable while stale data refreshes in the background; discovery never blocks requests. Set `discovery = "litellm"` or `"none"` to override.
 3. Built-in prefix table (GPT-5/6, o-series, gpt-oss, Claude, Gemini 2.5/3/3.1/3.8/4, Grok 4.6/4.7, DeepSeek V4). Unknown models receive no effort parameter or output cap.
 
 On non-OpenRouter `openai-chat` gateways, models matching `gpt-*`, `o1*`, `o3*`, or `o4*` (excluding `gpt-oss*`) route to `/responses` automatically so reasoning summaries work out of the box. If `/responses` returns `404`, `405`, or an unsupported-endpoint `400`, Plasma retries once on `/chat/completions` and stays on chat for the remainder of the process. Set `wire` on a model entry to pin either endpoint explicitly.

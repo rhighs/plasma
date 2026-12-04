@@ -379,6 +379,54 @@ impl AcpHarness {
 }
 
 #[tokio::test]
+async fn sessions_reject_additional_workspace_directories() -> TestResult {
+    let mut h = AcpHarness::start(Vec::new()).await?;
+    h.init_v2(1).await?;
+    let cwd = h.cwd();
+    let cwd_string = cwd.to_string_lossy().into_owned();
+
+    let (new_resp, _) = h
+        .call(
+            2,
+            "session/new",
+            json!({
+                "cwd": cwd_string.clone(),
+                "additionalDirectories": [cwd_string.clone()]
+            }),
+        )
+        .await?;
+    assert_eq!(new_resp["error"]["code"], -32602);
+    assert_eq!(
+        new_resp["error"]["data"],
+        "additionalDirectories are not supported by this agent"
+    );
+
+    let (created, _) = h
+        .call(3, "session/new", json!({ "cwd": cwd_string }))
+        .await?;
+    let session_id = created["result"]["sessionId"].as_str().unwrap();
+    let (resume_resp, _) = h
+        .call(
+            4,
+            "session/resume",
+            json!({
+                "sessionId": session_id,
+                "cwd": cwd_string,
+                "additionalDirectories": [cwd_string]
+            }),
+        )
+        .await?;
+    assert_eq!(resume_resp["error"]["code"], -32602);
+    assert_eq!(
+        resume_resp["error"]["data"],
+        "additionalDirectories are not supported by this agent"
+    );
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
     let mut h = AcpHarness::start(Vec::new()).await?;
 
@@ -415,20 +463,23 @@ async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
             .and_then(|p| p.embedded_context.as_ref())
             .is_some()
     );
-    assert!(
-        sess_cap
-            .mcp
-            .as_ref()
-            .and_then(|m| m.stdio.as_ref())
-            .is_some()
-    );
-    assert!(
-        sess_cap
-            .mcp
-            .as_ref()
-            .and_then(|m| m.http.as_ref())
-            .is_some()
-    );
+    assert!(sess_cap.mcp.is_none());
+
+    let (unsupported, _) = h
+        .call(
+            4,
+            "session/new",
+            json!({
+                "cwd": h.cwd(),
+                "mcpServers": [{
+                    "type": "http",
+                    "name": "unconfigured-test-server",
+                    "url": "https://example.invalid/mcp"
+                }]
+            }),
+        )
+        .await?;
+    assert_eq!(unsupported["error"]["code"], -32602);
 
     h.shutdown().await;
     Ok(())
@@ -686,6 +737,63 @@ async fn session_cancel_ends_turn_with_cancelled_stop_reason() -> TestResult {
     let tail = h.drain_until_idle(&sid).await?;
     assert!(tail.iter().any(|u| matches!(
         u,
+        SessionUpdate::StateUpdate(StateUpdate::Idle(idle))
+            if idle.stop_reason == Some(StopReason::Cancelled)
+    )));
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_close_drains_admitted_and_active_turns() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_hang("first"), script_hang("second")]).await?;
+    h.init_v2(1).await?;
+
+    let mut session_ids = Vec::new();
+    for id in [2, 4] {
+        let (response, _) = h.call(id, "session/new", json!({ "cwd": h.cwd() })).await?;
+        let created: NewSessionResponse = serde_json::from_value(response["result"].clone())?;
+        session_ids.push(created.session_id.0.to_string());
+    }
+
+    let first_sid = &session_ids[0];
+    h.call(
+        3,
+        "session/prompt",
+        json!({ "sessionId": first_sid, "prompt": [{ "type": "text", "text": "start" }] }),
+    )
+    .await?;
+    let (closed, _) = h
+        .call(5, "session/close", json!({ "sessionId": first_sid }))
+        .await?;
+    assert!(closed.get("error").is_none(), "close failed: {closed}");
+
+    let second_sid = &session_ids[1];
+    let (_, mut updates) = h
+        .call(
+            6,
+            "session/prompt",
+            json!({ "sessionId": second_sid, "prompt": [{ "type": "text", "text": "start" }] }),
+        )
+        .await?;
+    while !updates.iter().any(|n| {
+        matches!(
+            n.update,
+            SessionUpdate::StateUpdate(StateUpdate::Running(_))
+        )
+    }) {
+        let msg = h.recv_raw().await?;
+        if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+            updates.push(serde_json::from_value(msg["params"].clone())?);
+        }
+    }
+    let (closed, close_updates) = h
+        .call(7, "session/close", json!({ "sessionId": second_sid }))
+        .await?;
+    assert!(closed.get("error").is_none(), "close failed: {closed}");
+    assert!(close_updates.iter().any(|n| matches!(
+        &n.update,
         SessionUpdate::StateUpdate(StateUpdate::Idle(idle))
             if idle.stop_reason == Some(StopReason::Cancelled)
     )));

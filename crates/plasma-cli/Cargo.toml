@@ -23,7 +23,6 @@ plasma-tui = { path = "../plasma-tui", version = "=0.3.1" }
 plasma-tools = { path = "../plasma-tools", version = "=0.3.1" }
 plasma-store = { path = "../plasma-store", version = "=0.3.1" }
 reqwest = { version = "0.13", default-features = false, features = [
-  "json",
   "rustls-no-provider",
   "stream",
 ] }

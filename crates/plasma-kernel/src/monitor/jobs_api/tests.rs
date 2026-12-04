@@ -187,6 +187,67 @@ fn names_do_not_allow_paths_or_option_injection() {
 }
 
 #[tokio::test]
+async fn stop_boots_out_a_running_check_before_it_finishes() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let tmp = tmp.path();
+    let data = tmp.join("plasma");
+    let agent = scheduler(tmp)?;
+    let check = job(tmp, "/bin/sh", &["wait.sh"]);
+    agent.add(&data, "sid", "x", 1, &check, Path::new("/plasma"))?;
+    let dir = data.join("monitors/sid/x");
+    let started = tmp.join("started");
+    let release = tmp.join("release");
+    fs::write(
+        tmp.join("wait.sh"),
+        format!(
+            "/usr/bin/touch '{}'; while test ! -e '{}'; do /bin/sleep 0.01; done; echo late",
+            started.display(),
+            release.display()
+        ),
+    )?;
+
+    let ticking_dir = dir.clone();
+    let ticking =
+        tokio::spawn(async move { check::tick(&ticking_dir, Duration::from_secs(30)).await });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|e| io::Error::other(e.to_string()))?;
+
+    let stopping = {
+        let agent = Launchd {
+            agents: agent.agents.clone(),
+            ctl: agent.ctl.clone(),
+            domain: agent.domain.clone(),
+        };
+        let data = data.to_path_buf();
+        tokio::task::spawn_blocking(move || agent.remove(&data, "sid", "x"))
+    };
+    let log = tmp.join("launchctl.log");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !fs::read_to_string(&log)
+            .is_ok_and(|log| log.contains("bootout\ngui/7777/com.plasma.monitor.sid.x\n"))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|e| io::Error::other(format!("stop did not boot out the running check: {e}")))?;
+    assert!(!stopping.is_finished());
+
+    fs::write(release, "")?;
+    ticking.await.map_err(io::Error::other)??;
+    stopping.await.map_err(io::Error::other)??;
+    assert!(!dir.exists());
+    assert!(!dir.join("status.json").exists());
+    assert!(!dir.join("pending.json").exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn ticks_coalesce_changed_nonempty_details_and_ack_only_matching_ids() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let tmp = tmp.path();

@@ -761,6 +761,7 @@ fn load_schema(s: &str) -> Result<Value, String> {
     if !v.is_object() && !v.is_boolean() {
         return Err("--json-schema must be a JSON object or boolean".into());
     }
+    schema::preflight(&v)?;
     Ok(v)
 }
 
@@ -898,6 +899,22 @@ mod tests {
         );
         assert_eq!(git(&sibling, &["worktree", "list", "--porcelain"])?, before);
         Ok(())
+    }
+
+    #[test]
+    fn ask_rejects_schema_constraints_it_cannot_validate() {
+        for source in [
+            r#"{"type":"string","minLength":3}"#,
+            r#"{"type":"made-up"}"#,
+            r#"{"type":["string",3]}"#,
+            r#"{"required":["name",3]}"#,
+        ] {
+            assert!(
+                load_schema(source).is_err(),
+                "accepted unsupported schema: {source}"
+            );
+        }
+        assert!(load_schema(r#"{"type":"string"}"#).is_ok());
     }
 
     #[test]

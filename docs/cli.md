@@ -31,7 +31,7 @@ Open `/resume` inside the TUI to browse past conversations. `-c` (`--continue`) 
 
 | Command | Behavior |
 | --- | --- |
-| `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, background task transitions (`task <title>: <status>`), and a `plasma -s <id>` resume line to stderr. An error may appear after the resume line. Pass `--json` to emit newline-delimited JSON events (including owned `task.updated` events and a final `run.finished` frame) instead. |
+| `plasma run <prompt>` | Streams the answer to stdout and writes reasoning, tool progress, background task transitions (`task <title>: <status>`), and a `plasma -s <id>` resume line to stderr after opening the session. An error may appear after the resume line. Pass `--json` to emit newline-delimited JSON events (including owned `task.updated` events); once the turn settles and its session outcome is read, it emits a final `run.finished` frame. Startup failure, interruption, or event-stream loss can end the process before that frame, so callers must also handle process exit without a terminal JSON event. |
 | `plasma ask <prompt>` | Prints only the final reply to stdout in an archived session. Supports `--max-chars <n>` to cap reply length, `--json-schema <json-or-file>` to validate structured output, and `--mcp` to enable configured MCP servers. |
 | `plasma acp` | Runs a foreground Agent Client Protocol (ACP v2) server over stdin/stdout for editors such as Zed. See [ACP](acp.md). |
 
@@ -62,3 +62,5 @@ See [settings](settings.md) for file locations, `PLASMA_MODEL`, and environment 
 ## Command output color
 
 CLI subcommands (`doctor`, `config`, `mcp`, help pages) respect `NO_COLOR`, `PLASMA_COLOR`, and non-TTY stdout, falling back to plain 16-color ANSI output without a full TUI palette.
+
+`--json-schema` supports only `type`, `enum`, `required`, `properties`, and `items` declarations (including nested schemas), plus boolean schemas. Supported types are object, array, string, number, integer, boolean, and null. Other keywords and malformed declarations are rejected before the `ask` turn starts.

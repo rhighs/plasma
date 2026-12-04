@@ -41,7 +41,7 @@
 
 ## Install
 
-Install the latest prebuilt binary on macOS or Linux:
+Install the latest prebuilt binary on macOS or GNU libc-based Linux. musl Linux users can [build from source](https://rustup.rs) instead:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/plasma/main/install.sh | sh
@@ -59,7 +59,7 @@ Or build from source with [Rust](https://rustup.rs):
 git clone https://github.com/superaligned-to/plasma && cd plasma && ./install.sh
 ```
 
-`install.sh` puts `plasma` in `~/.local/share/plasma/bin` and symlinks it into `~/.local/bin`. Make sure `~/.local/bin` is on your `PATH`. Uninstall by removing `~/.local/bin/plasma` and `~/.local/share/plasma/bin/plasma`.
+`install.sh` puts `plasma` in `~/.local/share/plasma/bin` and symlinks it into `~/.local/bin` by default. `XDG_DATA_HOME`, `PLASMA_INSTALL_DIR`, and `PLASMA_BIN_DIR` can change these locations; use the paths printed by the installer when uninstalling. Remove the `plasma` symlink and installed binary only; this does not remove user data under `~/.local/share/plasma` (or your configured data directory).
 
 ## Quickstart
 
@@ -125,7 +125,7 @@ Plasma runs tool calls automatically without permission prompts. See [settings](
 
 ## Contributing
 
-PRs welcome. Run the tests before pushing — they cover the crates a change reaches and their dependents, not the whole workspace:
+PRs welcome. Run the tests before pushing — they cover the crates a change reaches and their dependents, not the whole workspace. Dependency selection follows Cargo's host-target graph (normal, dev, and build dependencies), not target-specific dependency graphs:
 
 ```sh
 script/affected test --worktree

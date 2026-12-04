@@ -26,13 +26,13 @@ native_history=$(history)
 test -n "$native_history"
 
 drive keys PageUp -q
-drive wait-for 'history.*Esc to return'
-test "$(flags)" = 0:1:1:1
+drive wait-for 'history.*esc back'
+test "$(flags)" = 0:0:0:0
 before=$(body)
 drive mouse wheel-up 25 29 -q
 test "$(body)" = "$before"
 drive mouse wheel-up 25 24 -N 2 -q
-test "$(body)" != "$before"
+test "$(body)" = "$before"
 drive mouse wheel-down 25 24 -N 2 -q
 test "$(body)" = "$before"
 
@@ -42,7 +42,7 @@ test "$(flags)" = 0:0:0:0
 test "$(history)" = "$native_history"
 
 drive keys PageUp -q
-test "$(flags)" = 0:1:1:1
+test "$(flags)" = 0:0:0:0
 drive tui kill --signal TERM >/dev/null
 test "$(pane display-message -p -t main:0.0 '#{pane_dead}')" = 1
 test "$(flags)" = 0:0:0:0

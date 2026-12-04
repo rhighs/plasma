@@ -98,7 +98,19 @@ impl ShellView {
         {
             return false;
         }
-        let (output, truncated) = read_log_tail(path, MAX_LOG_BYTES);
+        self.refresh_from_log(path, len, mtime, read_log_tail)
+    }
+
+    fn refresh_from_log(
+        &mut self,
+        path: &str,
+        len: u64,
+        mtime: Option<SystemTime>,
+        reader: impl FnOnce(&str, u64) -> std::io::Result<(String, u64)>,
+    ) -> bool {
+        let Ok((output, truncated)) = reader(path, MAX_LOG_BYTES) else {
+            return false;
+        };
         let changed = self.output != output || self.truncated_bytes != truncated;
         self.cached_path = Some(path.to_owned());
         self.cached_len = len;
@@ -165,30 +177,23 @@ impl ShellView {
     }
 }
 
-pub fn read_log_tail(path: &str, max_bytes: u64) -> (String, u64) {
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return (String::new(), 0);
-    };
-    let Ok(meta) = file.metadata() else {
-        return (String::new(), 0);
-    };
-    let len = meta.len();
+pub fn read_log_tail(path: &str, max_bytes: u64) -> std::io::Result<(String, u64)> {
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
     let start = len.saturating_sub(max_bytes);
-    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
-        return (String::new(), 0);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start))?;
     }
     let mut buf = Vec::new();
-    if file.take(max_bytes).read_to_end(&mut buf).is_err() {
-        return (String::new(), 0);
-    }
+    file.take(max_bytes).read_to_end(&mut buf)?;
     if start > 0
         && let Some(pos) = buf.iter().position(|&b| b == b'\n')
     {
         let skipped = u64::try_from(pos + 1).unwrap_or(0);
         let text = String::from_utf8_lossy(&buf[pos + 1..]).into_owned();
-        return (text, start.saturating_add(skipped));
+        return Ok((text, start.saturating_add(skipped)));
     }
-    (String::from_utf8_lossy(&buf).into_owned(), start)
+    Ok((String::from_utf8_lossy(&buf).into_owned(), start))
 }
 
 pub fn command_text(task: Option<&TaskInfo>, task_id: &str) -> String {
@@ -445,4 +450,31 @@ pub fn footer_line(running: bool, following: bool, width: u16, theme: Theme) -> 
     }
     pairs.push(("esc".to_owned(), "back"));
     overlays::fit_key_hints(&pairs, width, theme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_log_read_keeps_output_and_allows_retry_with_same_metadata() {
+        let mut view = ShellView::new("task".into());
+        let mtime = Some(SystemTime::UNIX_EPOCH);
+        view.output = "last good output".into();
+        view.cached_path = Some("previous-log".into());
+        view.cached_len = 8;
+        view.cached_mtime = mtime;
+
+        assert!(!view.refresh_from_log("log", 12, mtime, |_, _| {
+            Err(std::io::Error::other("temporary read failure"))
+        }));
+        assert_eq!(view.output(), "last good output");
+        assert_eq!(view.cached_path.as_deref(), Some("previous-log"));
+        assert_eq!(view.cached_len, 8);
+
+        assert!(view.refresh_from_log("log", 12, mtime, |_, _| {
+            Ok(("recovered output".into(), 0))
+        }));
+        assert_eq!(view.output(), "recovered output");
+    }
 }

@@ -43,7 +43,7 @@ pub async fn serve(
 pub async fn serve_io<R, W>(
     kernel: Kernel,
     version: String,
-    base_mcp: Vec<McpServerCfg>,
+    _base_mcp: Vec<McpServerCfg>,
     default_model: Option<String>,
     reader: R,
     writer: W,
@@ -66,7 +66,7 @@ where
         bridge_cancel.clone(),
     ));
 
-    let mut srv = Server::new(kernel, version, base_mcp, default_model, registry, wire);
+    let mut srv = Server::new(kernel, version, default_model, registry, wire);
     let mut reader = BufReader::new(reader);
 
     let result = loop {
