@@ -6,15 +6,13 @@ import time
 from pathlib import Path
 
 from .harness import (
-    ASCII_ORB_CHARS,
-    BRAILLE_SPINNER,
-    HALF_BLOCKS,
-    MONO_ORB_BLOCKS,
+    PULSE_SPINNER,
     ORB_BLOCKS,
     TestCase,
     TestContext,
     TestFailure,
     assert_no_color,
+    assert_pinned_banner,
     display_width,
     first_nonspace_col,
     inspect_sgr,
@@ -28,6 +26,7 @@ from .harness import (
 )
 
 SCENARIO_PATH = Path(__file__).resolve().parent / "scenarios.py"
+PULSE = f"[{''.join(sorted(PULSE_SPINNER))}]"
 
 def _t2_e1_01(ctx: TestContext) -> None:
     s = ctx.new_session("t2e101")
@@ -95,6 +94,18 @@ def _t2_e1_04(ctx: TestContext) -> None:
     if "replay/alpha" not in rows[-1]:
         raise TestFailure(f"Status bar missing model in rows[-1]: {rows[-1]!r}.\n{snap.dump()}")
 
+def _toggle_tool_mode(s):
+    s.submit("/settings", settle=False)
+    s.wait_for(r"╭─\s*settings")
+    for _ in range(25):
+        if s.grab_fast().find_rows(r"^\s*│\s*›\s+tool calls\b"):
+            break
+        s.keys("Down", settle=False)
+    else:
+        raise TestFailure(f"Could not select tool calls.\n{s.screen().dump()}")
+    s.keys("Right")
+    s.keys("Escape")
+
 def _t2_e1_05(ctx: TestContext) -> None:
     s = ctx.new_session("t2e105")
     s.start(
@@ -103,12 +114,13 @@ def _t2_e1_05(ctx: TestContext) -> None:
         scenario=SCENARIO_PATH,
         files={"a.txt": "x\n", "b.txt": "b\n", "c.txt": "c\n"},
     )
+    _toggle_tool_mode(s)
     s.submit("[SC:mixed_run]", settle=False)
     s.wait_for("mixed-run")
     snap = s.screen(full=True)
     txt = snap.plain_text()
-    if "▸" in txt or "✗" in txt:
-        raise TestFailure(f"Mixed diff ToolRun should stay expanded without '▸' or '✗'.\n{snap.dump()}")
+    if "▸" in txt or "failed" in txt:
+        raise TestFailure(f"Mixed diff ToolRun should stay expanded without fold or failure markers.\n{snap.dump()}")
     rows = snap.plain_rows()
     r_a = next(i for i, ln in enumerate(rows) if re.search(r"read\b.*a\.txt", ln))
     r_b1 = next(i for i, ln in enumerate(rows[r_a + 1 :], r_a + 1) if re.search(r"read\b.*b\.txt", ln))
@@ -119,8 +131,8 @@ def _t2_e1_05(ctx: TestContext) -> None:
         raise TestFailure(f"Leading reads not tightly stacked: {r_a}, {r_b1}.\n{snap.dump()}")
     if r_edit - r_b1 != 2 or rows[r_b1 + 1].strip() != "":
         raise TestFailure(f"Expected single blank separator before edit: {r_b1}..{r_edit}.\n{snap.dump()}")
-    if "✓" not in rows[r_edit] or "+1" not in rows[r_edit] or "−1" not in rows[r_edit]:
-        raise TestFailure(f"Expected '✓ edit a.txt +1 −1' summary on edit row: {rows[r_edit]!r}.\n{snap.dump()}")
+    if "●" not in rows[r_edit] or "+1" not in rows[r_edit] or "−1" not in rows[r_edit]:
+        raise TestFailure(f"Expected '● edit a.txt +1 −1' summary on edit row: {rows[r_edit]!r}.\n{snap.dump()}")
     if r_c - r_edit < 4 or rows[r_c - 1].strip() != "":
         raise TestFailure(f"Expected diff rows and blank separator after edit: {r_edit}..{r_c}.\n{snap.dump()}")
     diff_slice = rows[r_edit + 1 : r_c - 1]
@@ -133,6 +145,7 @@ def _t2_e1_05(ctx: TestContext) -> None:
     if "⎿" in "\n".join(rows[r_a : r_b2 + 1]):
         raise TestFailure(f"Reads in mixed run should remain 1-line compact without '⎿'.\n{snap.dump()}")
 
+    _toggle_tool_mode(s)
     plan_json = json.dumps(
         [[
             {"op": "tool", "name": "read", "args": {"path": "a.txt"}},
@@ -144,34 +157,20 @@ def _t2_e1_05(ctx: TestContext) -> None:
     s.submit(f"::plan {plan_json}", settle=False)
     s.wait_for("plan finished")
     pre_q = s.screen(full=True)
-    r_sum, _ = pre_q.find_row(r"▸")
-    if "QUIET_PLAN_OUT" in pre_q.plain_text():
-        raise TestFailure(f"Quiet shell output leaked before expansion.\n{pre_q.dump()}")
+    pre_q.find_row(r"● read 2 files, ran 1 command.*▸")
+    if "⎿ QUIET_PLAN_OUT" in pre_q.plain_text():
+        raise TestFailure(f"Quiet group exposed shell body before Ctrl+O.\n{pre_q.dump()}")
 
-    s.mouse("click", 2, r_sum)
-    exp = s.screen(full=True)
-    exp_rows = exp.plain_rows()
-    if "▾" not in exp_rows[r_sum] or "QUIET_PLAN_OUT" in exp.plain_text():
-        raise TestFailure(f"Expected '▾' with hidden shell body after clicking summary.\n{exp.dump()}")
-    q_a = next(i for i, ln in enumerate(exp_rows[r_sum + 1 :], r_sum + 1) if re.search(r"read\b.*a\.txt", ln))
-    q_sh = next(i for i, ln in enumerate(exp_rows[q_a + 1 :], q_a + 1) if re.search(r"shell\b.*printf", ln))
-    q_b = next(i for i, ln in enumerate(exp_rows[q_sh + 1 :], q_sh + 1) if re.search(r"read\b.*b\.txt", ln))
-    if q_a - r_sum != 1 or q_sh - q_a != 1 or q_b - q_sh != 1:
-        raise TestFailure(f"Expanded quiet heterogeneous calls not stacked tightly: {r_sum}, {q_a}, {q_sh}, {q_b}.\n{exp.dump()}")
-
-    s.keys("ctrl+o")
+    s.keys("ctrl+o", "End")
     body = s.screen(full=True)
-    body_txt = body.plain_text()
-    if "QUIET_PLAN_OUT" not in body_txt or "⎿" not in body_txt:
-        raise TestFailure(f"Expected 'QUIET_PLAN_OUT' and '⎿' visible after Ctrl+O.\n{body.dump()}")
+    body.find_row(r"^\s*⎿ QUIET_PLAN_OUT\s*$")
 
     s.keys("ctrl+o")
     recol = s.screen(full=True)
+    recol.find_row(r"● read 2 files, ran 1 command.*▸")
     recol_txt = recol.plain_text()
     if "QUIET_PLAN_OUT" in recol_txt or "⎿" in recol_txt:
         raise TestFailure(f"Expected shell body re-collapsed after second Ctrl+O.\n{recol.dump()}")
-    if "▾" not in recol.plain_rows()[r_sum]:
-        raise TestFailure(f"Expected clicked open_items group to remain '▾' after Ctrl+O off.\n{recol.dump()}")
 
 def _t2_e2_01(ctx: TestContext) -> None:
     s = ctx.new_session("t2e201")
@@ -182,7 +181,7 @@ def _t2_e2_01(ctx: TestContext) -> None:
     )
     s.wait_for(r"ok#\d+")
     snap1 = s.screen(full=True)
-    r0, l0 = snap1.find_row(r"✦\s+Narrow")
+    r0, l0 = snap1.find_row(r"❯\s+Narrow")
     rail = substring_col(l0, "Narrow")
     rows1 = snap1.plain_rows()
     cont = []
@@ -270,29 +269,35 @@ def _t2_e2_05(ctx: TestContext) -> None:
         s.start(size=size, yolo=True, files={"f0.txt": "0\n", "f1.txt": "1\n"})
         s.submit("::shell exit 7", settle=False)
         s.wait_for("shell finished")
+        compact = s.screen(full=True)
+        _, summary = compact.find_row(r"● ran 1 command\s+1 failed")
+        s.keys("ctrl+o")
+        shell = s.screen(full=True)
+        _, sh_line = shell.find_row(r"●\s+shell\b.*exit 7")
+        s.keys("ctrl+o")
         s.submit("::reads 2", settle=False)
         s.wait_for("2 reads done")
         s.submit("::err 401", settle=False)
         s.wait_for(r"turn failed", ignore_case=True)
         snap = s.screen(full=True)
-        _, u_line = snap.find_row(r"✦\s+::reads")
+        _, u_line = snap.find_row(r"❯\s+::reads")
         _, p_line = snap.find_row("2 reads done")
         c_u = substring_col(u_line, "::reads")
         c_p = substring_col(p_line, "2 reads done")
         if not (c_u == c_p == 3):
             raise TestFailure(f"Rail mismatch at {size}: user={c_u}, prose={c_p}.\n{snap.dump()}")
 
-        _, sh_line = snap.find_row(r"✗\s+shell\b.*exit 7")
-        if first_nonspace_col(sh_line) != 1 or substring_col(sh_line, "shell") != c_u:
+        if (first_nonspace_col(summary) != 1 or substring_col(summary, "ran") != c_u
+                or first_nonspace_col(sh_line) != c_u or substring_col(sh_line, "shell") != c_u + 2):
             raise TestFailure(
-                f"Failed shell row misaligned at {size} (expected ✗@1, shell@{c_u}): {sh_line!r}.\n{snap.dump()}"
+                f"Failed shell summary/child rails misaligned at {size}: {summary!r}, {sh_line!r}.\n{shell.dump()}"
             )
 
-        _, err_hdr = snap.find_row(r"✗\s+.*401")
-        err_text_col = substring_col(err_hdr, err_hdr.lstrip()[2:].lstrip()[:4]) if len(err_hdr.lstrip()) > 2 else None
+        _, err_hdr = snap.find_row(r"●\s+provider returned HTTP 401")
+        err_text_col = substring_col(err_hdr, "provider")
         if first_nonspace_col(err_hdr) != 1 or err_text_col != c_u:
             raise TestFailure(
-                f"401 error header misaligned at {size} (expected ✗@1, text@{c_u}, got {err_text_col}): {err_hdr!r}.\n{snap.dump()}"
+                f"401 error header misaligned at {size} (expected ●@1, text@{c_u}, got {err_text_col}): {err_hdr!r}.\n{snap.dump()}"
             )
         r_tf, tf_line = snap.find_row(r"turn failed")
         if substring_col(tf_line, "turn failed") != c_u:
@@ -326,11 +331,13 @@ def _t2_e3_02(ctx: TestContext) -> None:
     s.start(size="100x30", yolo=True, files={"hello.txt": "foo\n"})
     s.submit("::edit hello.txt foo bar", settle=False)
     s.wait_for("edit finished")
+    compact = s.screen(full=True)
+    compact.find_row(r"● read 1 file, edited 1 file \+1 −1\s+▸")
+    s.keys("ctrl+o")
     snap = s.screen(full=True)
-    txt = snap.plain_text()
-    if "✗" in txt:
-        raise TestFailure(f"Unexpected error marker '✗' in edit diff.\n{snap.dump()}")
-    r_edit, _ = snap.find_row(r"✓\s+edit\b.*hello\.txt")
+    if "failed" in snap.plain_text():
+        raise TestFailure(f"Unexpected failed edit.\n{snap.dump()}")
+    r_edit, _ = snap.find_row(r"●\s+edit\b.*hello\.txt")
     r_minus, _ = snap.find_row(r"^\s+-\s+foo\s*$")
     r_plus, _ = snap.find_row(r"^\s+\+\s+bar\s*$")
     if not (r_edit < r_minus < r_plus):
@@ -390,11 +397,12 @@ def _t2_e3_05(ctx: TestContext) -> None:
 def _t2_e4_01(ctx: TestContext) -> None:
     s = ctx.new_session("t2e401")
     s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor"})
+    s.keys("ctrl+o")
     s.submit("[SC:concurrent_spin]", settle=False)
-    s.wait_for(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+shell")
+    s.wait_for(rf"{PULSE}\s+shell")
     frames = s.sample_frames(count=5, interval_s=0.10, ansi=True)
     (s.work_dir / ".go_conc").write_text("1\n")
-    s.wait_for(r"esc to interrupt")
+    s.wait_for(r"esc interrupt")
     s.provider("release", "conc", sticky=True)
     s.wait_for("conc-done")
 
@@ -404,15 +412,15 @@ def _t2_e4_01(ctx: TestContext) -> None:
         frame_sh = []
         for ln in rows:
             if "Concurrent task" in ln:
-                g = next((c for c in ln if c in BRAILLE_SPINNER), None)
+                g = next((c for c in ln if c in PULSE_SPINNER), None)
                 if g:
                     todo_g.append(g)
-            if re.search(r"\bshell\b", ln) and "✦" not in ln:
-                g = next((c for c in ln if c in BRAILLE_SPINNER), None)
+            if re.match(rf"\s*{PULSE}\s+shell\b", ln):
+                g = next((c for c in ln if c in PULSE_SPINNER), None)
                 if g:
                     frame_sh.append(g)
-            if ("esc" in ln.lower() or "working" in ln.lower()) and any(c in BRAILLE_SPINNER for c in ln):
-                strip_g.append(next(c for c in ln if c in BRAILLE_SPINNER))
+            if ("esc" in ln.lower() or "working" in ln.lower()) and any(c in PULSE_SPINNER for c in ln):
+                strip_g.append(next(c for c in ln if c in PULSE_SPINNER))
         if len(frame_sh) == 2:
             sh0_g.append(frame_sh[0])
             sh1_g.append(frame_sh[1])
@@ -425,26 +433,24 @@ def _t2_e4_02(ctx: TestContext) -> None:
     s = ctx.new_session("t2e402")
     s.start(size="120x36", yolo=True)
     s.submit("::shell while [ ! -f .go42 ]; do sleep 0.05; done; echo done42", settle=False)
-    s.wait_for(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+shell")
+    s.wait_for(rf"{PULSE}\s+shell")
     run_f = s.grab_fast(ansi=False)
-    if not any(ch in BRAILLE_SPINNER for ch in run_f.plain_text()):
-        raise TestFailure(f"Expected braille spinner while shell runs.\n{run_f.dump()}")
+    if not any(ch in PULSE_SPINNER for ch in run_f.plain_text()):
+        raise TestFailure(f"Expected pulse spinner while shell runs.\n{run_f.dump()}")
     (s.work_dir / ".go42").write_text("1\n")
     s.wait_for("shell finished")
     time.sleep(0.25)
     f1 = s.grab_fast(ansi=True)
     time.sleep(0.6)
     f2 = s.grab_fast(ansi=True)
-    if "✓" not in f1.plain_text():
-        raise TestFailure(f"Expected '✓' after settle.\n{f1.dump()}")
-    if any(ch in BRAILLE_SPINNER for ch in f1.plain_text()):
-        raise TestFailure(f"Found lingering spinner after settle.\n{f1.dump()}")
-    if "esc to interrupt" in f1.plain_text().lower():
-        raise TestFailure(f"Activity strip 'esc to interrupt' remained after settle.\n{f1.dump()}")
-    n1 = normalize_caret(f1.raw)
-    n2 = normalize_caret(f2.raw)
-    if n1 != n2:
-        raise TestFailure("Settled frames 600ms apart had non-caret redraw differences")
+    for snap in (f1, f2):
+        snap.find_row(r"^\s*● ran 1 command")
+        if "esc interrupt" in snap.plain_text():
+            raise TestFailure(f"Activity strip remained after settle.\n{snap.dump()}")
+        assert_pinned_banner(snap)
+    r_prompt, _ = f1.find_row(r"^\s*❯ ::shell")
+    if normalize_caret("\n".join(f1.rows[r_prompt:-1])) != normalize_caret("\n".join(f2.rows[r_prompt:-1])):
+        raise TestFailure(f"Settled transcript or composer changed.\n{f1.dump()}\n{f2.dump()}")
 
 def _t2_e4_03(ctx: TestContext) -> None:
     for label, env in (("truecolor", {"COLORTERM": "truecolor"}), ("nocolor", {"NO_COLOR": "1"})):
@@ -462,18 +468,22 @@ def _t2_e4_03(ctx: TestContext) -> None:
         rows = snap.plain_rows()
         if "1 waiting" not in rows[-1]:
             raise TestFailure(f"Expected '1 waiting' in status bar ({label}): {rows[-1]!r}.\n{snap.dump()}")
-        if not any(any(ch in BRAILLE_SPINNER for ch in ln) and "esc to interrupt" in ln.lower() for ln in rows):
-            raise TestFailure(f"Expected live spinner + 'esc to interrupt' activity strip ({label}).\n{snap.dump()}")
+        snap.find_row(r"● Continue\?")
+        snap.find_row(r"› 1\. yes")
+        snap.find_row(r"enter submit.*esc dismiss")
+        snap.find_row(rf"{PULSE}.*esc interrupt")
         s.keys("1", settle=False)
-        s.wait_for("yes")
+        s.wait_for(r"answers:.*yes")
+        if "1 waiting" in s.screen().plain_text():
+            raise TestFailure("Question still marked waiting after answer")
         s.stop()
 
 def _t2_e4_04(ctx: TestContext) -> None:
     s = ctx.new_session("t2e404")
     s.start(size="38x16", yolo=True, scenario=SCENARIO_PATH)
     s.submit("[SC:todo_hold g_narrow:Narrow todo task]", settle=False)
-    s.wait_for(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+Narrow todo task")
-    s.wait_for(r"esc to interrupt")
+    s.wait_for(rf"{PULSE}\s+Narrow todo task")
+    s.wait_for(r"esc interrupt")
     f38 = s.grab_fast()
     plain38 = f38.plain_rows()
     for i, ln in enumerate(plain38):
@@ -483,8 +493,8 @@ def _t2_e4_04(ctx: TestContext) -> None:
     act_rows = [
         (i, ln)
         for i, ln in enumerate(plain38)
-        if any(ch in BRAILLE_SPINNER for ch in ln)
-        and re.search(r"esc to interrupt|working|streaming|running|thinking|\d+\.\ds", ln, re.I)
+        if any(ch in PULSE_SPINNER for ch in ln)
+        and re.search(r"esc interrupt|working|streaming|running|thinking|\d+\.\ds", ln, re.I)
         and "Narrow todo task" not in ln
     ]
     if len(act_rows) != 1 or act_rows[0][0] != r_box - 1 or first_nonspace_col(act_rows[0][1]) != 1:
@@ -505,7 +515,7 @@ def _t2_e4_05(ctx: TestContext) -> None:
     s = ctx.new_session("t2e405")
     s.start(size="100x30", yolo=True, scenario=SCENARIO_PATH)
     s.submit("[SC:slow_stream_args]", settle=False)
-    s.wait_for(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+shell")
+    s.wait_for(rf"{PULSE}\s+shell")
     frames = s.sample_frames(count=5, interval_s=0.09, ansi=False)
     s.provider("release", "stream_arg")
     s.wait_for("stream-arg-done")
@@ -514,13 +524,13 @@ def _t2_e4_05(ctx: TestContext) -> None:
     for f in frames:
         for ln in f.plain_rows():
             if "shell" in ln and "SC:slow_stream_args" not in ln:
-                g = next((c for c in ln if c in BRAILLE_SPINNER), None)
+                g = next((c for c in ln if c in PULSE_SPINNER), None)
                 if g:
                     glyphs.append(g)
                 elif "›" in ln:
                     raise TestFailure(f"Streaming tool row showed static '›': {ln!r}")
     if len(set(glyphs)) < 2:
-        raise TestFailure(f"Expected braille spinner animation while tool arguments stream, got {glyphs!r}")
+        raise TestFailure(f"Expected pulse spinner animation while tool arguments stream, got {glyphs!r}")
 
 def _t2_e5_01(ctx: TestContext) -> None:
     s = ctx.new_session("t2e501")
@@ -632,9 +642,11 @@ def _t2_e5_05(ctx: TestContext) -> None:
     s.wait_for(r"^\s+clear-top-orb\s*$", history=True)
     time.sleep(0.15)
     after = s.screen(scrollback=True, full=True)
-    for idx, ln in enumerate(after.plain_rows()[:8]):
-        if any(c in HALF_BLOCKS or c == "∘" for c in ln) or "plasma" in ln:
-            raise TestFailure(f"Stale orb/wordmark fragment remained on row {idx}: {ln!r}.\n{after.dump()}")
+    assert_pinned_banner(after)
+    s.submit("::say next-turn", settle=False)
+    s.wait_for(r"^\s+next-turn\s*$", history=True)
+    later = s.screen(scrollback=True, full=True)
+    assert_pinned_banner(later)
     s.stop()
 
     s2 = ctx.new_session("t2e505cjk")
@@ -766,20 +778,20 @@ TESTS: list[TestCase] = [
     TestCase("T2-E2-04", 2, "E2", "40x20 CJK + emoji wrapped prompt hanging indent", _t2_e2_04),
     TestCase("T2-E2-05", 2, "E2", "Unified rails across errors/tools/prose at 40x24 & 160x48", _t2_e2_05),
     TestCase("T2-E3-01", 2, "E3", "User '!' shell command keeps output visible in compact mode", _t2_e3_01),
-    TestCase("T2-E3-02", 2, "E3", "File edit diffs remain visible in default compact mode", _t2_e3_02),
+    TestCase("T2-E3-02", 2, "E3", "Compact edit summary expands to show both diff lines", _t2_e3_02),
     TestCase("T2-E3-03", 2, "E3", "Non-zero exit and stderr diagnostics remain visible", _t2_e3_03),
     TestCase("T2-E3-04", 2, "E3", "Narrow 52x24 search result preserves 'no matches' tag", _t2_e3_04),
     TestCase("T2-E3-05", 2, "E3", "Inline Ctrl+O scope: committed stays folded, new expands", _t2_e3_05),
     TestCase("T2-E4-01", 2, "E4", "Concurrent shell calls + todo + strip animate together", _t2_e4_01),
-    TestCase("T2-E4-02", 2, "E4", "Settled session removes strip and produces 0 redraw ticks", _t2_e4_02),
+    TestCase("T2-E4-02", 2, "E4", "Settled session removes activity and keeps transcript stable", _t2_e4_02),
     TestCase("T2-E4-03", 2, "E4", "Question wait indicator in TrueColor and NO_COLOR", _t2_e4_03),
     TestCase("T2-E4-04", 2, "E4", "Narrow 38x16 and tiny 9x12 live activity stability", _t2_e4_04),
-    TestCase("T2-E4-05", 2, "E4", "Slow-streaming partial tool args animate braille spinner", _t2_e4_05),
+    TestCase("T2-E4-05", 2, "E4", "Slow-streaming partial tool args animate pulse spinner", _t2_e4_05),
     TestCase("T2-E5-01", 2, "E5", "Orb width breakpoints 52->51->34->33->10->9->80", _t2_e5_01),
     TestCase("T2-E5-02", 2, "E5", "Short 80x12 empty session keeps orb top unclipped", _t2_e5_02),
     TestCase("T2-E5-03", 2, "E5", "--first-run disconnected orb shows warning and animates", _t2_e5_03),
     TestCase("T2-E5-04", 2, "E5", "FocusLost (CSI O) pauses orb ticks; FocusGained resumes", _t2_e5_04),
-    TestCase("T2-E5-05", 2, "E5", "Inline paint_top animates (hist=0) and erases on submit", _t2_e5_05),
+    TestCase("T2-E5-05", 2, "E5", "Inline banner animates without scrollback then commits once", _t2_e5_05),
     TestCase("T2-E6-01", 2, "E6", "TERM=dumb PTY refusal: non-zero exit, zero ESC bytes", _t2_e6_01),
     TestCase("T2-E6-02", 2, "E6", "NO_COLOR=1 overrides COLORTERM=truecolor with bold kept", _t2_e6_02),
     TestCase("T2-E6-03", 2, "E6", "PLASMA_COLOR=256 overrides NO_COLOR=1 and COLORTERM", _t2_e6_03),

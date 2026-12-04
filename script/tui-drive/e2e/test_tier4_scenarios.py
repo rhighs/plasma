@@ -7,13 +7,14 @@ from pathlib import Path
 from .harness import (
     ASCII_ORB_CHARS,
     ASCII_SPINNER,
-    BRAILLE_SPINNER,
+    PULSE_SPINNER,
     HALF_BLOCKS,
     ORB_BLOCKS,
     TestCase,
     TestContext,
     TestFailure,
     assert_no_color,
+    assert_pinned_banner,
     display_width,
     first_nonspace_col,
     inspect_sgr,
@@ -27,12 +28,11 @@ from .mocks import LocalHttpServer, mcp_config_toml, write_mock_mcp_server
 
 SCENARIO_PATH = Path(__file__).resolve().parent / "scenarios.py"
 
-_STRIP_WORDS_RX = re.compile(
-    r"^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+(?!\d+(?:\.\d+)?s\s+esc\b)(.+?)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc to interrupt\s*$"
-)
-_ASCII_STRIP_WORDS_RX = re.compile(
-    r"^\s*[|/\\-]\s+(?!\d+(?:\.\d+)?s\s+esc\b)(.+?)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc to interrupt\s*$"
-)
+_PULSE = f"[{''.join(sorted(PULSE_SPINNER))}]"
+_ASCII = f"[{''.join(sorted(ASCII_SPINNER))}]"
+_STRIP_WORDS = r"^\s*{spinner}\s+(.+?)\s{{2,}}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc interrupt\s*$"
+_STRIP_WORDS_RX = re.compile(_STRIP_WORDS.format(spinner=_PULSE))
+_ASCII_STRIP_WORDS_RX = re.compile(_STRIP_WORDS.format(spinner=_ASCII))
 
 def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, object, str]]:
     out: list[tuple[int, object, str]] = []
@@ -90,15 +90,15 @@ def _t4_01(ctx: TestContext) -> None:
         cand_idx = None
         cand_match = None
         for idx, ln in enumerate(f.plain_rows()):
-            if "Investigate bug" in ln and "✦" not in ln:
-                ch = next((c for c in ln if c in BRAILLE_SPINNER), None)
+            if "Investigate bug" in ln and "❯" not in ln:
+                ch = next((c for c in ln if c in PULSE_SPINNER), None)
                 if ch:
                     todo_spinners.append(ch)
             m = _STRIP_WORDS_RX.match(ln)
             if m and cand_idx is None:
                 cand_idx = idx
                 cand_match = m
-                strip_spinners.append(next(c for c in ln if c in BRAILLE_SPINNER))
+                strip_spinners.append(next(c for c in ln if c in PULSE_SPINNER))
         if cand_idx is None or cand_match is None:
             raise TestFailure(f"Live activity strip with shimmer words not found in T4-01.\n{f.dump()}")
         spans = parse_ansi_lines(f.rows[cand_idx])[0]
@@ -120,7 +120,7 @@ def _t4_01(ctx: TestContext) -> None:
         raise TestFailure(f"Expected shifting TrueColor shimmer positions across frames: {hue_sigs!r}")
 
     s1 = s.screen(full=True)
-    _, u1 = s1.find_row(r"✦\s+Please investigate")
+    _, u1 = s1.find_row(r"❯\s+Please investigate")
     _, h1 = s1.find_row("Root Cause")
     _, h2 = s1.find_row("Summary")
     rail = substring_col(u1, "Please")
@@ -137,7 +137,7 @@ def _t4_01(ctx: TestContext) -> None:
     txt1 = s1.plain_text()
     if "pub fn add" not in txt1 or "│ src/lib.rs" not in txt1:
         raise TestFailure(f"Expected rust fence and table rendered in Turn 1.\n{s1.dump()}")
-    r_sum, _ = s1.find_row(r"^\s*✓\s+.*▸")
+    r_sum, _ = s1.find_row(r"^\s*●\s+.*▸")
     r_h1, _ = s1.find_row("Root Cause")
     summary_slice = "\n".join(s1.plain_rows()[r_sum:r_h1])
     if "Cargo.toml" in summary_slice or "src/lib.rs" in summary_slice or "⎿" in txt1:
@@ -146,18 +146,11 @@ def _t4_01(ctx: TestContext) -> None:
     s.submit("[SC:t4_01_turn2]", settle=False)
     s.wait_for("t401-turn2-done", timeout=20.0)
     s2 = s.screen(full=True)
-    txt2 = s2.plain_text()
-    for must in ("a - b", "a + b", "exit 101", "FAIL_STDERR"):
-        if must not in txt2:
-            raise TestFailure(f"T4-01 expected {must!r} visible in Turn 2.\n{s2.dump()}")
-    r_sh, _ = s2.find_row(r"^\s*✓\s+shell\s+\$\s+echo cargo_test_ok\s*$")
+    compact_group = r"^\s*● edited 1 file, ran 2 commands \+1 −1  1 failed  ▸$"
+    s2.find_row(compact_group)
     rows2 = s2.plain_rows()
-    if rows2[r_sh + 1].strip() != "":
-        raise TestFailure(f"Expected blank row below collapsed passing shell header.\n{s2.dump()}")
-    if any("cargo_test_ok" in ln and "$" not in ln for ln in rows2) or re.search(
-        r"^\s*⎿\s+cargo_test_ok\b", txt2, re.M
-    ):
-        raise TestFailure(f"Expected passing shell output collapsed in compact mode.\n{s2.dump()}")
+    if any(detail in s2.plain_text() for detail in ("a - b", "cargo_test_ok", "FAIL_STDERR")):
+        raise TestFailure(f"Expected edit and command details hidden in compact mode.\n{s2.dump()}")
 
     r_ans, _ = s2.find_row("t401-turn2-done")
     r_tasks, _ = s2.find_row(r"^\s*Tasks\b")
@@ -169,16 +162,14 @@ def _t4_01(ctx: TestContext) -> None:
         raise TestFailure(f"Expected TAIL_GAP=1 (r_box-r_todo==2), got {r_box - r_todo}.\n{s2.dump()}")
 
     s.keys("ctrl+o")
-    if s.grab_fast().find_rows(r"↓\s+\d+\s+(?:more|rows below)"):
-        s.keys("End", settle=False)
-        s.wait_for(r"↓\s+\d+\s+(?:more|rows below)", gone=True)
+    s.keys("End")
     exp2 = s.screen(full=True)
-    if not re.search(r"^\s*⎿\s+cargo_test_ok\s*$", exp2.plain_text(), re.M):
-        raise TestFailure(f"Ctrl+O did not expand passing shell output.\n{exp2.dump()}")
+    for pattern in (r"^\s*- .*a - b", r"^\s*\+ .*a \+ b", r"^\s*Exit code: 101$", r"^\s*FAIL_STDERR$", r"^\s*⎿\s+cargo_test_ok$"):
+        exp2.find_row(pattern)
     s.keys("ctrl+o")
     col2 = s.screen(full=True)
-    r_sh2, _ = col2.find_row(r"^\s*✓\s+shell\s+\$\s+echo cargo_test_ok\s*$")
-    if re.search(r"^\s*⎿\s+cargo_test_ok\b", col2.plain_text(), re.M) or col2.plain_rows()[r_sh2 + 1].strip() != "":
+    col2.find_row(compact_group)
+    if "cargo_test_ok" in col2.plain_text():
         raise TestFailure(f"Second Ctrl+O did not collapse passing shell output.\n{col2.dump()}")
     s.keys("PageUp", settle=False)
     s.wait_for(r"↓\s+\d+\s+(?:more|rows below)")
@@ -239,24 +230,8 @@ def _t4_02(ctx: TestContext) -> None:
     for idx in range(comp_top + 1, comp_bottom):
         if not (rows[idx].startswith("│") and rows[idx].endswith("│")):
             raise TestFailure(f"Malformed composer interior row {idx}: {rows[idx]!r}.\n{snap.dump()}")
-    for idx, ln in enumerate(rows[:comp_top]):
-        if any(c in HALF_BLOCKS or c == "∘" for c in ln) or re.search(r"\bplasma\b(?!\s+injected)", ln):
-            raise TestFailure(f"Orb debris left at row {idx} after inline prompt: {ln!r}.\n{snap.dump()}")
-    for idx in range(comp_top, comp_bottom + 1):
-        norm_ln = normalize_caret(rows[idx])
-        if any(c in HALF_BLOCKS or c == "∘" for c in norm_ln) or re.search(r"\bplasma\b(?!\s+injected)", norm_ln):
-            raise TestFailure(f"Orb debris inside composer box at row {idx}: {rows[idx]!r}.\n{snap.dump()}")
-    if any(c in HALF_BLOCKS or c == "∘" for c in rows[status_idx]):
-        raise TestFailure(f"Orb debris on status row {status_idx}: {rows[status_idx]!r}.\n{snap.dump()}")
-
-    r_c1, _ = snap.find_row(r"^\s*✓\s+read\b.*app\.py")
-    if (
-        r_c1 + 3 >= len(rows)
-        or not re.search(r"^\s*✓\s+grep\b.*hello", rows[r_c1 + 1])
-        or not re.search(r"^\s*✓\s+read\b.*app\.py", rows[r_c1 + 2])
-        or not re.search(r"^\s*✓\s+grep\b.*app", rows[r_c1 + 3])
-    ):
-        raise TestFailure(f"Expected 4 consecutive tight tool rows starting at {r_c1}.\n{snap.dump()}")
+    assert_pinned_banner(snap)
+    snap.find_row(r"^\s*● read 2 files, ran 2 searches  ▸$")
 
     r_code, _ = snap.find_row("plain_inline_code")
     if rows[r_code - 1].strip() != "" or rows[r_code + 1].strip() != "":
@@ -269,11 +244,11 @@ def _t4_02(ctx: TestContext) -> None:
         raise TestFailure(f"Expected 1 header divider in inline table, found {len(dividers)}.\n{snap.dump()}")
 
     s.keys("PageUp", settle=False)
-    s.wait_for(r"history.*Esc to return", ignore_case=True)
-    s.mouse("wheel-up", 20, 20, n=2)
-    s.mouse("wheel-down", 20, 20, n=2)
+    s.wait_for(r"history.*esc back", ignore_case=True)
+    s.keys("PageUp")
+    s.keys("PageDown")
     s.keys("Escape", settle=False)
-    s.wait_for(r"history.*Esc to return", gone=True, ignore_case=True)
+    s.wait_for(r"history.*esc back", gone=True, ignore_case=True)
 
     s.resize("52x18", settle=False)
     time.sleep(0.15)
@@ -286,10 +261,9 @@ def _t4_02(ctx: TestContext) -> None:
         raise TestFailure(f"Expected inline-turn-done and plain_inline_code after 52x18 resize + Ctrl+L.\n{post.dump()}")
     if max(display_width(ln) for ln in post_rows) > 52:
         raise TestFailure(f"Row exceeded 52 cols after inline resize.\n{post.dump()}")
-    for idx, ln in enumerate(post_rows):
-        norm_ln = normalize_caret(ln)
-        if any(c in HALF_BLOCKS or c == "∘" for c in norm_ln) or re.search(r"\bplasma\b(?!\s+injected)", norm_ln):
-            raise TestFailure(f"Orb debris after resize + Ctrl+L at row {idx}: {ln!r}.\n{post.dump()}")
+    first_turn, _ = post.find_row(r"^\s*❯ ::say inline-init$")
+    if len(post.find_rows(r"plasma \d+\.")) != 1 or any(c in ORB_BLOCKS for ln in post_rows[first_turn:] for c in normalize_caret(ln)):
+        raise TestFailure(f"Expected a single banner before the resized transcript.\n{post.dump()}")
 
     s.submit("/exit", settle=False)
     deadline = time.monotonic() + 8.0
@@ -303,7 +277,8 @@ def _t4_02(ctx: TestContext) -> None:
     if info["status"] != "0":
         raise TestFailure(f"Expected /exit status 0, got {info['status']}")
     post_exit = s.grab_fast()
-    post_exit_txt = post_exit.plain_text()
+    tail, _ = post_exit.find_row(r"^\s*inline-tail$")
+    post_exit_txt = "\n".join(post_exit.plain_rows()[tail + 1:])
     for chrome in ("╭", "╰", "alpha"):
         if chrome in post_exit_txt:
             raise TestFailure(f"Expected composer/status chrome {chrome!r} erased after /exit.\n{post_exit.dump()}")
@@ -329,7 +304,7 @@ def _t4_03(ctx: TestContext) -> None:
     for idx_f, f in enumerate(live):
         rows = f.plain_rows()
         main_idx = next(
-            (i for i, ln in enumerate(rows) if re.search(r"›\s+[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+main\b", ln)),
+            (i for i, ln in enumerate(rows) if re.search(rf"›\s+{_PULSE}\s+main\b", ln)),
             None,
         )
         if main_idx is None:
@@ -341,24 +316,24 @@ def _t4_03(ctx: TestContext) -> None:
         frame_trans = [
             m.group(1)
             for ln in above_rows
-            for m in [re.search(r"^\s+([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏])\s+child-0\b", ln)]
+            for m in [re.search(rf"^\s+({_PULSE})\s+child-0\b", ln)]
             if m
         ]
         frame_panel = [
             m.group(1)
             for ln in panel_rows
-            for m in [re.search(r"^\s{2}([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏])\s+child-0\b", ln)]
+            for m in [re.search(rf"^  ({_PULSE})\s+child-0\b", ln)]
             if m
         ]
         if not frame_trans or not frame_panel:
             raise TestFailure(f"Missing live child-0 spinner above/below main_idx={main_idx}.\n{f.dump()}")
-        if not any(re.search(r"^\s{2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+child-1\b", ln) for ln in panel_rows):
+        if not any(re.search(rf"^  {_PULSE}\s+child-1\b", ln) for ln in panel_rows):
             raise TestFailure(f"Missing live child-1 spinner in agents panel.\n{f.dump()}")
         trans_spinners.extend(frame_trans)
         panel_spinners.extend(frame_panel)
     if len(set(trans_spinners)) < 2 or len(set(panel_spinners)) < 2:
         raise TestFailure(
-            f"Expected animated braille spinners on transcript ({trans_spinners!r}) and agents panel ({panel_spinners!r})"
+            f"Expected animated pulse spinners on transcript ({trans_spinners!r}) and agents panel ({panel_spinners!r})"
         )
 
     s.submit("[SC:t4_03_perm]", settle=False)
@@ -367,35 +342,17 @@ def _t4_03(ctx: TestContext) -> None:
     s1 = s.screen(full=True)
     if "PERM_OUT_SEARCH_TARGET" in s1.plain_text():
         raise TestFailure(f"Expected PERM_OUT_SEARCH_TARGET collapsed by default after shell run.\n{s1.dump()}")
-    pre_clicks = len(s1.find_rows(r"click to expand"))
-    if pre_clicks < 2 or "⎿" in s1.plain_text():
-        raise TestFailure(f"Expected >= 2 collapsed subagents with 'click to expand' and no '⎿'.\n{s1.dump()}")
-    r_sub, l_sub = s1.find_row(r"^\s*✓\s+child-0\b")
-    sub_col = max(2, substring_col(l_sub, "child-0") or 3)
-    s.mouse("click", sub_col, r_sub)
-    s_exp = s.screen(full=True)
-    exp_rows = s_exp.plain_rows()
-    if len(s_exp.find_rows(r"click to expand")) != pre_clicks - 1:
-        raise TestFailure(f"Expected click to decrement 'click to expand' count from {pre_clicks}.\n{s_exp.dump()}")
-    if "click to expand" in exp_rows[r_sub]:
-        raise TestFailure(f"Expected 'click to expand' removed from clicked row {r_sub}.\n{s_exp.dump()}")
-    if r_sub + 1 >= len(exp_rows) or "⎿" not in exp_rows[r_sub + 1] or "holding partial answer" not in exp_rows[r_sub + 1]:
-        raise TestFailure(f"Clicking subagent row did not expand output at row {r_sub + 1}.\n{s_exp.dump()}")
-    s.mouse("click", sub_col, r_sub)
-
-    s_col = s.screen(full=True)
-    if len(s_col.find_rows(r"click to expand")) != pre_clicks or "click to expand" not in s_col.plain_rows()[r_sub] or "⎿" in s_col.plain_text():
-        raise TestFailure(f"Second click did not collapse subagent output.\n{s_col.dump()}")
-    r_sh, l_sh = s_col.find_row(r"^\s*✓\s+shell\b")
-    sh_col = max(2, substring_col(l_sh, "shell") or 3)
-    s.mouse("click", sh_col, r_sh)
-    s_sh_exp = s.screen(full=True)
-    if "PERM_OUT_SEARCH_TARGET" not in s_sh_exp.plain_text() or "⎿" not in s_sh_exp.plain_text():
-        raise TestFailure(f"Clicking collapsed shell row did not expand PERM_OUT_SEARCH_TARGET.\n{s_sh_exp.dump()}")
-    s.mouse("click", sh_col, r_sh)
-    s_sh_fold = s.screen(full=True)
-    if "PERM_OUT_SEARCH_TARGET" in s_sh_fold.plain_text() or "⎿" in s_sh_fold.plain_text():
-        raise TestFailure(f"Second click did not collapse shell output.\n{s_sh_fold.dump()}")
+    for child in ("child-0", "child-1"):
+        row, _ = s1.find_row(rf"^\s*● {child}\b")
+        if "⎿ holding partial answer… released tail." not in s1.plain_rows()[row + 1]:
+            raise TestFailure(f"Missing completed result immediately below {child}.\n{s1.dump()}")
+    s1.find_row(r"^\s*● ran 1 command  ▸$")
+    s.keys("ctrl+o")
+    s.wait_for(r"^\s*⎿ PERM_OUT_SEARCH_TARGET")
+    s.keys("ctrl+o")
+    s.wait_for(r"^\s*● ran 1 command  ▸$")
+    if "PERM_OUT_SEARCH_TARGET" in s.grab_fast().plain_text():
+        raise TestFailure("Shell output still visible after collapsing calls")
 
     s.submit("::long 30", settle=False)
     s.wait_for("END-OF-LONG 30")
@@ -437,7 +394,7 @@ def _t4_04(ctx: TestContext) -> None:
         "Narrow monochrome prompt wrapping cleanly across forty two columns [SC:t4_04_turn]",
         settle=False,
     )
-    s.wait_for(r"[|/\\-]\s+shell")
+    s.wait_for(rf"{_ASCII}\s+shell")
     s.wait_for(_ASCII_STRIP_WORDS_RX.pattern)
     live = s.sample_frames(count=5, interval_s=0.18, ansi=True)
     (s.work_dir / ".go_t404").write_text("1\n")
@@ -459,7 +416,7 @@ def _t4_04(ctx: TestContext) -> None:
                 ch = next((c for c in ln.lstrip() if c in ASCII_SPINNER), None)
                 if ch:
                     todo_spinners.append(ch)
-            if re.search(r"^\s*[|/\\-]\s+shell\b", ln):
+            if re.search(rf"^\s*{_ASCII}\s+shell\b", ln):
                 ch = next((c for c in ln.lstrip() if c in ASCII_SPINNER), None)
                 if ch:
                     shell_spinners.append(ch)
@@ -507,7 +464,7 @@ def _t4_04(ctx: TestContext) -> None:
                 if first_nonspace_col(ln) != 3:
                     raise TestFailure(f"ASCII wrapped continuation drifted from col 3: {ln!r}.\n{s_up.dump()}")
             saw_prompt = True
-        if not saw_reads and (hits := s_up.find_rows(r"^\s*\+\s+.*(?:read\s+3\s+files|called\s+todo)")):
+        if not saw_reads and (hits := s_up.find_rows(r"^\s*\*\s+.*(?:read\s+3\s+files|called\s+todo)")):
             up_txt = s_up.plain_text()
             if "f0.txt" in up_txt or "t404_ok" in up_txt:
                 raise TestFailure(f"Expected f0.txt and t404_ok hidden behind collapsed ASCII summary.\n{s_up.dump()}")
@@ -537,8 +494,8 @@ def _t4_04(ctx: TestContext) -> None:
         if max(display_width(ln) for ln in f.plain_rows()) > w_col:
             raise TestFailure(f"Row exceeded {w_col} cols after resize to {sz}.\n{f.dump()}")
         if sz == "80x24":
-            if "t404-done" not in f_txt or not re.search(r"^\s*\+\s+.*read\s+3\s+files\b.*>\s*$", f_txt, re.M) or "f0.txt" in f_txt:
-                raise TestFailure(f"Expected t404-done and collapsed '+ ... read 3 files >' without f0.txt at 80x24.\n{f.dump()}")
+            if "t404-done" not in f_txt or not re.search(r"^\s*\*\s+.*read\s+3\s+files\b.*>\s*$", f_txt, re.M) or "f0.txt" in f_txt:
+                raise TestFailure(f"Expected t404-done and collapsed '* ... read 3 files >' without f0.txt at 80x24.\n{f.dump()}")
 
 def _t4_05(ctx: TestContext) -> None:
     with LocalHttpServer() as http:
@@ -582,18 +539,10 @@ def _t4_05(ctx: TestContext) -> None:
         if "/doc" not in http.requests:
             raise TestFailure(f"Expected web_fetch to hit '/doc', got {http.requests!r}")
         txt = snap.plain_text()
-        for hidden in ("MOCK_PING_LINE1", "DOC_LINE_1"):
+        for hidden in ("MOCK_PING_LINE1", "DOC_LINE_1", "NEW_TEXT"):
             if hidden in txt:
                 raise TestFailure(f"Expected {hidden!r} collapsed in compact mode.\n{snap.dump()}")
-        if "NEW_TEXT" not in txt:
-            raise TestFailure(f"Expected edit diff NEW_TEXT visible.\n{snap.dump()}")
-
-        r_m, _ = snap.find_row(r"^\s*✓\s+mock\b")
-        r_f, _ = snap.find_row(r"^\s*✓\s+fetch\b")
-        r_r, _ = snap.find_row(r"^\s*✓\s+read\b.*readme\.md")
-        r_e, _ = snap.find_row(r"^\s*✓\s+edit\b.*readme\.md")
-        if not (r_f == r_m + 1 and r_r == r_f + 1 and r_e > r_r):
-            raise TestFailure(f"Expected tight 1-line stacking of mock/fetch/read above edit: {(r_m, r_f, r_r, r_e)}.\n{snap.dump()}")
+        snap.find_row(r"^\s*● called mock, fetched 1 page, read 1 file, edited 1 file \+1 −1  ▸$")
 
         _, lh1 = snap.find_row("Wide Review")
         _, lh2 = snap.find_row("Findings")
@@ -605,16 +554,26 @@ def _t4_05(ctx: TestContext) -> None:
             raise TestFailure(f"Expected trailing '━'/'─' rules on wide headings.\n{snap.dump()}")
         if display_width(lp) > 123:
             raise TestFailure(f"Prose line exceeded PROSE_WIDTH=120 + rail (width={display_width(lp)}): {lp!r}")
-        diff_rows = snap.find_rows(r"^\s*[+-]\s+Line 1 (?:OLD|NEW)_TEXT")
-        if len(diff_rows) < 2:
-            raise TestFailure(f"Expected '-' and '+' diff lines for readme.md.\n{snap.dump()}")
-        for _, dln in diff_rows:
-            if first_nonspace_col(dln) != rail or substring_col(dln, "Line 1") != rail + 2:
-                raise TestFailure(f"Diff rail misaligned (expected sign@{rail}, text@{rail + 2}): {dln!r}.\n{snap.dump()}")
-
-        r_p, _ = snap.find_row("Review prose")
-        s.mouse("drag", 5, r_p, to_col=40, to_row=r_p)
-        s.wait_for(r"\b(copied|copy sent)\b", timeout=5.0)
+        s.keys("ctrl+o")
+        s.wait_for(r"^\s*● read readme.md")
+        details = s.grab_fast()
+        for detail in ("MOCK_PING_LINE1", "DOC_LINE_1"):
+            details.find_row(detail)
+        s.keys("End")
+        expanded = s.screen(full=True)
+        expanded.find_row(r"^\s*● edit readme\.md \+1 −1$")
+        expanded.find_row(r"^\s*@@ -1,3 \+1,3 @@$")
+        for pattern in (r"^\s*-\s+Line 1 OLD_TEXT$", r"^\s*\+\s+Line 1 NEW_TEXT$"):
+            _, dln = expanded.find_row(pattern)
+            if first_nonspace_col(dln) != rail + 2 or substring_col(dln, "Line 1") != rail + 4:
+                raise TestFailure(f"Diff rail misaligned (expected nested sign@{rail + 2}, text@{rail + 4}): {dln!r}.\n{expanded.dump()}")
+        if (s.work_dir / "readme.md").read_text() != "Line 1 NEW_TEXT\nLine 2\nLine 3\n":
+            raise TestFailure("Edit did not apply the displayed patch to readme.md")
+        s.keys("ctrl+o")
+        s.wait_for(r"edited 1 file \+1 −1  ▸")
+        pane = s.pane_info()
+        if any(pane[k] for k in ("mouse_any", "mouse_std", "mouse_sgr")):
+            raise TestFailure(f"Expected the terminal to retain mouse selection: {pane!r}")
 
 def _t4_06(ctx: TestContext) -> None:
     s = ctx.new_session("t4_06")
@@ -657,13 +616,13 @@ def _t4_06(ctx: TestContext) -> None:
     s.tui("relaunch", cont=True)
     s.wait_for("recovered after 1 failure", timeout=15.0)
     reopened = s.screen(full=True)
-    if any(c in ORB_BLOCKS for c in reopened.plain_text()):
-        raise TestFailure(f"Welcome orb rendered on non-empty reopened session.\n{reopened.dump()}")
-    if not reopened.find_rows(r"^\s*✓\s+read\s+3\s+files.*▸") or "f0.txt" in reopened.plain_text():
-        raise TestFailure(f"Expected collapsed '✓ read 3 files ... ▸' without f0.txt across relaunch.\n{reopened.dump()}")
+    assert_pinned_banner(reopened)
+    reopened.find_row(r"^\s*turn1-complete\s*$")
+    if not reopened.find_rows(r"^\s*● read 3 files  ▸$") or "f0.txt" in reopened.plain_text():
+        raise TestFailure(f"Expected a collapsed three-file read after relaunch.\n{reopened.dump()}")
 
     s.submit("/new", settle=False)
-    s.wait_for("/ commands", timeout=5.0)
+    s.wait_for("turn1-complete", gone=True)
     resumed = s.sample_frames(count=4, interval_s=0.20, ansi=True)
     orb_res = welcome_orb_region(resumed[0])
     _, wr = resumed[0].find_row("plasma")
@@ -678,7 +637,7 @@ def _t4_06(ctx: TestContext) -> None:
 TESTS: list[TestCase] = [
     TestCase("T4-01", 4, "E1+E2+E3+E4+E5", "Full-Stack Bug Fix Workflow", _t4_01),
     TestCase("T4-02", 4, "E1+E2+E3+E5+E6", "Interactive Inline Shell + Code Edit", _t4_02),
-    TestCase("T4-03", 4, "E2+E3+E4+E5", "Subagent Audit + Shell Collapse + Click Expand & Scroll Return", _t4_03),
+    TestCase("T4-03", 4, "E2+E3+E4+E5", "Subagent Audit + Shell Collapse + Keyboard Expand & Scroll Return", _t4_03),
     TestCase("T4-04", 4, "E1+E2+E3+E4+E5+E6", "Narrow/Short ASCII Monochrome Pair-Programming", _t4_04),
     TestCase("T4-05", 4, "E1+E2+E3+E5+E6", "Wide Light-Terminal 256-Color Code Review", _t4_05),
     TestCase("T4-06", 4, "E1+E2+E3+E4+E5+E6", "/home, HTTP 429 Retry, SIGHUP Relaunch & /new", _t4_06),

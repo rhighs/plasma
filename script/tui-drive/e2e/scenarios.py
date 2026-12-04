@@ -13,6 +13,8 @@ def _extract_sc(text: str) -> tuple[str | None, str]:
     return m.group(1), (m.group(2) or "").strip()
 
 def plan(req):
+    if "for a status strip" in req.system and ".shimmer" in req.last_user:
+        return [ops.text("checking the replay output")]
     sc, arg = _extract_sc(req.last_user)
     if sc is None:
         return None
