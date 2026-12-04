@@ -28,7 +28,7 @@ toml = { version = "1", default-features = false, features = ["display", "parse"
 url = "2"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
