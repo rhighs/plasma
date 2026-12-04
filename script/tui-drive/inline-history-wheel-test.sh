@@ -28,7 +28,6 @@ test -n "$native_history"
 drive keys PageUp -q
 drive wait-for 'history.*esc back'
 test "$(flags)" = 0:0:0:0
-# Inline history scrolls by key; terminal wheel events must not change its view.
 before=$(body)
 drive mouse wheel-up 25 29 -q
 test "$(body)" = "$before"
