@@ -32,7 +32,7 @@ if [ -z "$files" ]; then
   exit 0
 fi
 
-if printf '%s\n' "$files" | grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|clippy\.toml)$'; then
+if printf '%s\n' "$files" | grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$'; then
   set_=$all
 else
   direct=$(printf '%s\n' "$files" | sed -n 's|^crates/\([^/]*\)/.*|\1|p' | sort -u | while IFS= read -r c; do
@@ -44,7 +44,15 @@ else
   fi
   set_=$direct
   for c in $direct; do
-    deps=$(cargo tree --workspace -i "$c" -e normal,dev,build --prefix none 2>/dev/null | awk '{print $1}' | sort -u)
+    tree=$(mktemp)
+    if ! cargo tree --workspace -i "$c" -e normal,dev,build --prefix none >"$tree" 2>&1; then
+      cat "$tree" >&2
+      rm -f "$tree"
+      echo "affected: cargo tree failed; refusing incomplete crate selection" >&2
+      exit 1
+    fi
+    deps=$(awk '{print $1}' "$tree" | sort -u)
+    rm -f "$tree"
     for d in $deps; do
       [ -d "crates/$d" ] && set_="$set_
 $d"
