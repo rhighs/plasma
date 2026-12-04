@@ -2215,7 +2215,7 @@ mod worktree_tests {
         git(&r, &["branch", "keep-me"]).await?;
 
         assert!(!remove_worktree(&r, "/missing-worktree", "keep-me").await);
-        assert_eq!(git(&r, &["branch", "--list", "keep-me"]).await?, "keep-me");
+        git(&r, &["show-ref", "--verify", "refs/heads/keep-me"]).await?;
         Ok(())
     }
 
