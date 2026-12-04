@@ -55,6 +55,7 @@ fn disk(_directory: &Path) -> (Option<u64>, Option<u64>) {
     (None, None)
 }
 
+#[cfg(any(unix, test))]
 fn statvfs_bytes(frsize: u64, bsize: u64, bavail: u64, blocks: u64) -> (Option<u64>, Option<u64>) {
     let unit = if frsize > 0 { frsize } else { bsize };
     if unit == 0 {

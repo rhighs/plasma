@@ -196,7 +196,7 @@ fn agents(_: &Path, _: &Path, _: Option<&Path>, _: Option<&Path>) -> Vec<(PathBu
     Vec::new()
 }
 
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(all(test, unix))]
 fn read_rule(scope: &Path, relative: &Path) -> Option<String> {
     read_confined(scope, relative, AGENTS_BYTES)
 }

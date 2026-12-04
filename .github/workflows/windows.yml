@@ -1,0 +1,48 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Isolate Plasma home
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'plasma-home'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          if (!$env:CARGO_HOME) { "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV }
+          if (!$env:RUSTUP_HOME) { "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV }
+          "HOME=$root", "USERPROFILE=$root", "LOCALAPPDATA=$root\local", "APPDATA=$root\roaming", "XDG_DATA_HOME=$root\data", "XDG_CONFIG_HOME=$root\config", "XDG_CACHE_HOME=$root\cache", "XDG_STATE_HOME=$root\state" >> $env:GITHUB_ENV
+      - name: Build native CLI
+        run: cargo build --locked -p plasma-cli --bin plasma
+      - name: Start CLI and verify ACP initialization
+        timeout-minutes: 2
+        run: |
+          $exe = (Resolve-Path target/debug/plasma.exe).Path
+          Push-Location $env:HOME
+          $reply = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":2,"info":{"name":"ci","version":"1"},"capabilities":{}}}' | & $exe acp
+          if ($LASTEXITCODE -ne 0) { throw "plasma acp exited $LASTEXITCODE" }
+          $response = $reply | ConvertFrom-Json -ErrorAction Stop
+          if ($response.id -ne 1 -or $response.result.protocolVersion -ne 2 -or $response.result.info.name -cne 'plasma') { throw "Unexpected ACP response: $reply" }
+      - name: Lint native targets
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Run workspace tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --workspace --no-fail-fast

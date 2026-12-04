@@ -1495,10 +1495,11 @@ impl Drop for TerminalSession {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        bounded_command_stdout, should_probe_keyboard, tmux_fallback, tmux_session_command,
-    };
+    #[cfg(unix)]
+    use super::bounded_command_stdout;
+    use super::{should_probe_keyboard, tmux_fallback, tmux_session_command};
     use std::collections::HashMap;
+    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     #[test]

@@ -1057,7 +1057,7 @@ mod tests {
 
         let same = tmp.path().join("same");
         install_binary(&src, &same, &same, CodesignPolicy::Skip).await?;
-        let installed = same.join("plasma");
+        let installed = same.join(binary_name());
         let meta = std::fs::symlink_metadata(&installed)?;
         assert!(
             !meta.file_type().is_symlink(),
@@ -1068,7 +1068,7 @@ mod tests {
         let install_dir = tmp.path().join("install");
         let bin_dir = tmp.path().join("bin");
         install_binary(&src, &install_dir, &bin_dir, CodesignPolicy::Skip).await?;
-        assert_eq!(std::fs::read(bin_dir.join("plasma"))?, body);
+        assert_eq!(std::fs::read(bin_dir.join(binary_name()))?, body);
 
         #[cfg(unix)]
         {
