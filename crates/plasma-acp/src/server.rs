@@ -15,8 +15,7 @@ use agent_client_protocol_schema::v2::{
     PromptEmbeddedContextCapabilities, PromptRequest, PromptResponse, ReplayComplete, ReplayFrom,
     RequestId, ResumeSessionRequest, ResumeSessionResponse, RunningStateUpdate,
     SessionCapabilities, SessionDeleteCapabilities, SessionInfo, SessionListCursor, SessionUpdate,
-    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, StateUpdate, StopReason,
-    UserMessage,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, StateUpdate, UserMessage,
 };
 use plasma_kernel::todo::TodoItem;
 use plasma_kernel::{Admission, Error as KernelError, Kernel, NewSession, kind};
