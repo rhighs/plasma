@@ -56,6 +56,7 @@ Config layers stack from `~/.plasma` down through every `.plasma/` directory to 
   ```
 
 - **Credentials**: Keys resolve from the provider's env var first, then `<cred_dir>/<provider>`, and are never logged. `Auth::ChatGpt` and Anthropic subscription OAuth store OAuth tokens in `<cred_dir>/chatgpt.toml` and `<cred_dir>/anthropic.toml` (mode `0600`) and refresh on demand.
+- **Command-login API compatibility**: Keep `plasma_protocol::Client`'s public `connect_command` and `command_status` methods, their backend methods, and `CommandAttempt` response type; removing them would break Rust callers. The current local integrations catalog advertises OAuth, key, and custom methods only, and the local kernel does not implement command login. These retained methods are not a supported local login flow. See `crates/plasma-protocol/src/client.rs` for the public API and `crates/plasma-kernel/src/local/login.rs` for the catalog.
 
 ## Step loop (Rust)
 
