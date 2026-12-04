@@ -268,6 +268,40 @@ for line in sys.stdin:
         for marker in ('-unstaged', '+sandbox', 'deleted file mode', 'old mode 100755',
                        'new mode 100644', 'GIT binary patch', 'new-file'):
             require(marker in patch, f'diff missing {marker!r}:\n{patch}')
+
+        def apply_patch_fixture(patch_text, name):
+            fixture = root / name
+            fixture.mkdir()
+            for filename, (content, executable) in original.items():
+                path = fixture / filename
+                path.write_bytes(content)
+                path.chmod(0o755 if executable else 0o644)
+            run(['git', 'init', '-q'], cwd=fixture, env=env)
+            applied = subprocess.run(['git', 'apply', '--binary', '-'], cwd=fixture, env=env,
+                                     input=patch_text, capture_output=True, text=True, timeout=60)
+            require(applied.returncode == 0,
+                    f'git apply failed in {name}: {applied.stderr}{applied.stdout}')
+            return tree(fixture)
+
+        expected_binary = (bytes([0, 128, 2]), False)
+
+        def assert_binary_content(files):
+            require(files['binary'] == expected_binary,
+                    'printed patch did not reconstruct expected content at path binary')
+
+        assert_binary_content(apply_patch_fixture(patch, 'patch-fixture'))
+        binary_header = patch.index('diff --git a/binary b/binary\n')
+        next_file = patch.find('\ndiff --git ', binary_header + 1)
+        binary_end = len(patch) if next_file < 0 else next_file + 1
+        without_binary = patch[:binary_header] + patch[binary_end:]
+        omitted_tree = apply_patch_fixture(without_binary, 'omitted-body-fixture')
+        try:
+            assert_binary_content(omitted_tree)
+        except RuntimeError as error:
+            require('path binary' in str(error),
+                    f'patch omission failed outside the binary assertion: {error}')
+        else:
+            raise RuntimeError('omitting the binary patch body did not fail at path binary')
         require(tree(repo) == original and (repo / '.git/index').read_bytes() == index,
                 'create/resume/diff changed host worktree or index')
         (repo / 'note').write_text('host edited after launch\n')
