@@ -761,6 +761,7 @@ fn load_schema(s: &str) -> Result<Value, String> {
     if !v.is_object() && !v.is_boolean() {
         return Err("--json-schema must be a JSON object or boolean".into());
     }
+    schema::preflight(&v)?;
     Ok(v)
 }
 
@@ -908,7 +909,10 @@ mod tests {
             r#"{"type":["string",3]}"#,
             r#"{"required":["name",3]}"#,
         ] {
-            assert!(load_schema(source).is_err(), "accepted unsupported schema: {source}");
+            assert!(
+                load_schema(source).is_err(),
+                "accepted unsupported schema: {source}"
+            );
         }
         assert!(load_schema(r#"{"type":"string"}"#).is_ok());
     }

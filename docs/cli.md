@@ -60,3 +60,5 @@ See [settings](settings.md) for file locations, `PLASMA_MODEL`, and environment 
 ## Command output color
 
 CLI subcommands (`doctor`, `config`, `mcp`, help pages) respect `NO_COLOR`, `PLASMA_COLOR`, and non-TTY stdout, falling back to plain 16-color ANSI output without a full TUI palette.
+
+`--json-schema` supports only `type`, `enum`, `required`, `properties`, and `items` declarations (including nested schemas), plus boolean schemas. Supported types are object, array, string, number, integer, boolean, and null. Other keywords and malformed declarations are rejected before the `ask` turn starts.
