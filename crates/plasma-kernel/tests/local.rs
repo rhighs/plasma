@@ -2773,3 +2773,150 @@ async fn a_posted_question_is_listed_answered_by_id_and_refused_when_late() -> T
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resource_settings_persist_validate_and_emit_live_updates() -> Test {
+    let h = Harness::start(vec![]).await?;
+    let cfg_path = h.tmp.path().join("config.toml");
+    let local = plasma_kernel::local::Local::new(
+        h.kernel.clone(),
+        plasma_kernel::local::Opts {
+            dir: h.work.display().to_string(),
+            model: None,
+            config: Some(cfg_path.clone()),
+            oauth: plasma_provider::OAuth::default(),
+        },
+    );
+    let client = local.client();
+    let mut ev = local.events();
+    ev.subscribe().await?;
+    let _ = until(&mut ev, "kernel.ready").await?;
+
+    let entries = client.config(None).await?;
+    let initial = entries
+        .iter()
+        .find_map(|e| match e {
+            plasma_protocol::ConfigEntry::Document { info, .. } => {
+                info.resources.as_deref().cloned()
+            }
+            _ => None,
+        })
+        .ok_or("missing resources in ConfigInfo")?;
+    assert!(!initial.enabled);
+    assert_eq!(initial.environment, "host");
+    assert_eq!(initial.memory, "75%");
+    assert_eq!(initial.cpu, "80%");
+
+    let bad = client
+        .set_resource_settings(&plasma_protocol::ResourceSettingsPatch {
+            memory: Some("5%".into()),
+            ..Default::default()
+        })
+        .await;
+    assert!(matches!(
+        bad,
+        Err(plasma_protocol::Error::Rejected { status: 400, .. })
+    ));
+
+    let saved = client
+        .set_resource_settings(&plasma_protocol::ResourceSettingsPatch {
+            enabled: Some(true),
+            memory: Some("80%".into()),
+            cpu: Some("70%".into()),
+        })
+        .await?;
+    assert!(saved.enabled);
+    assert!(saved.persisted);
+    assert_eq!(saved.memory, "80%");
+    assert_eq!(saved.cpu, "70%");
+
+    let raw = std::fs::read_to_string(&cfg_path)?;
+    assert!(raw.contains("enabled = true"), "{raw}");
+    assert!(raw.contains("memory = \"80%\""), "{raw}");
+    assert!(raw.contains("cpu = \"70%\""), "{raw}");
+
+    let live = until(&mut ev, "resources.updated").await?;
+    let last = live.last().ok_or("missing resources.updated")?;
+    assert_eq!(last.data["enabled"], true);
+    assert_eq!(last.data["environment"], "host");
+    assert!(client.resource_status().await?.enabled);
+
+    let session_only_local = plasma_kernel::local::Local::new(
+        h.kernel.clone(),
+        plasma_kernel::local::Opts {
+            dir: h.work.display().to_string(),
+            model: None,
+            config: None,
+            oauth: plasma_provider::OAuth::default(),
+        },
+    );
+    let session_saved = session_only_local
+        .client()
+        .set_resource_settings(&plasma_protocol::ResourceSettingsPatch {
+            memory: Some("60%".into()),
+            ..Default::default()
+        })
+        .await?;
+    assert!(!session_saved.persisted);
+    assert_eq!(session_saved.memory, "60%");
+    assert!(std::fs::read_to_string(&cfg_path)?.contains("memory = \"80%\""));
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn background_shells_queue_under_governor_and_complete_when_slot_frees() -> Test {
+    let h = Harness::start(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({ "command": "sleep 0.35; echo first-done", "run_in_background": true }),
+        ),
+        tool(
+            "c2",
+            "shell",
+            json!({ "command": "echo second-done", "run_in_background": true }),
+        ),
+        text(&["scheduled"]),
+        text(&["all-done"]),
+    ])
+    .await?;
+    let mut rcfg = plasma_kernel::ResourceConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    rcfg.host.cpu = plasma_kernel::CpuBudget::MilliCores(1000);
+    rcfg.command.cpu = Some(plasma_kernel::CpuBudget::MilliCores(1000));
+    h.kernel.set_resource_config(rcfg);
+
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "run both").await?;
+    let _ = until(&mut ev, "session.execution.succeeded").await?;
+
+    let mut saw_both_done = false;
+    for _ in 0..80 {
+        let tasks = h.client.tasks(&sid).await?;
+        if tasks.len() == 2
+            && tasks
+                .iter()
+                .all(|t| t.status == plasma_protocol::TaskStatus::Completed)
+        {
+            saw_both_done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        saw_both_done,
+        "both queued background shells should complete"
+    );
+    let status = h.client.resource_status().await?;
+    assert_eq!(status.active, 0);
+    assert_eq!(status.queued, 0);
+
+    h.shutdown().await;
+    Ok(())
+}

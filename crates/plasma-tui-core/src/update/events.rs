@@ -360,6 +360,18 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
             }
             Vec::new()
         }
+        "resources.updated" => {
+            if event.durable.is_none()
+                && let Some(status) = decode::<plasma_protocol::ResourceStatus>(state, event)
+            {
+                if let Some(res) = state.location.config.resources.as_mut() {
+                    res.enabled = status.enabled;
+                    res.status = Some(status.clone());
+                }
+                state.resource_status = Some(status);
+            }
+            Vec::new()
+        }
         "session.todo" => {
             if let Some(data) = decode::<TodoNote>(state, event) {
                 state.record_progress(&data.session_id, event.created);

@@ -1398,6 +1398,25 @@ impl Kernel {
                     .call_mcp(&owner.call.name, owner.call.arguments, cancel)
                     .await;
             }
+            let _permit = if owner.call.name == "shell" {
+                let priority = self.shell_priority(&owner.sid, false);
+                let sid = owner.sid.clone();
+                let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
+                let mid = mid.to_owned();
+                Some(
+                    self.governor()
+                        .acquire(priority, cancel, |msg| {
+                            self.live(
+                                &sid,
+                                kind::PART_DELTA,
+                                json!({ "message_id": mid, "part_id": part_id, "stream": "stderr", "delta": msg }),
+                            );
+                        })
+                        .await?,
+                )
+            } else {
+                None
+            };
             return plasma_tools::docker_tools::run(
                 &sb.runner,
                 &owner.call.name,
@@ -1924,7 +1943,17 @@ impl Kernel {
 
 impl Kernel {
     async fn skill_shell(&self, ctx: &Ctx, cmd: &str) -> std::result::Result<String, String> {
-        let res = plasma_tools::run("shell", json!({ "command": cmd }), ctx).await;
+        let permit = self
+            .governor()
+            .acquire(crate::Priority::Foreground, &ctx.cancel, |_| {})
+            .await;
+        let res = match permit {
+            Ok(permit) => {
+                plasma_tools::shell_run_with(json!({ "command": cmd }), ctx, permit.shell_control())
+                    .await
+            }
+            Err(err) => Err(err),
+        };
         skill_output(cmd, res)
     }
 }

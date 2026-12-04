@@ -173,6 +173,7 @@ fn status_input(model: &str) -> StatusInput<'_> {
         focused: true,
         expanded: false,
         system_stats: None,
+        resources: None,
     }
 }
 

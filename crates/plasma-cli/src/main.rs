@@ -118,6 +118,7 @@ struct FileCfg {
     skills: Option<SkillsCfg>,
     update: Option<UpdateCfg>,
     sandbox: Option<SandboxCfg>,
+    resources: Option<ResourcesCfg>,
     providers: Option<plasma_provider::Patches>,
     #[serde(default, rename = "mcp")]
     _mcp: serde::de::IgnoredAny,
@@ -144,6 +145,115 @@ struct SkillsCfg {
 #[serde(deny_unknown_fields)]
 struct SandboxCfg {
     image: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResourcesCfg {
+    enabled: Option<bool>,
+    memory: Option<String>,
+    cpu: Option<CpuBudgetCfg>,
+    max_processes: Option<u32>,
+    host: Option<EnvResourcesCfg>,
+    sandbox: Option<EnvResourcesCfg>,
+    command: Option<CommandResourcesCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvResourcesCfg {
+    memory: Option<String>,
+    cpu: Option<CpuBudgetCfg>,
+    max_processes: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandResourcesCfg {
+    memory: Option<String>,
+    cpu: Option<CpuBudgetCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum CpuBudgetCfg {
+    Int(u32),
+    Float(f64),
+    Text(String),
+}
+
+impl CpuBudgetCfg {
+    fn parse(&self) -> Result<plasma_kernel::CpuBudget, plasma_kernel::Error> {
+        match self {
+            Self::Int(n) => n.to_string().parse(),
+            Self::Float(n) => n.to_string().parse(),
+            Self::Text(s) => s.parse(),
+        }
+    }
+}
+
+fn parse_resources_cfg(
+    raw: ResourcesCfg,
+) -> Result<plasma_kernel::ResourceConfig, plasma_kernel::Error> {
+    let mut out = plasma_kernel::ResourceConfig::default();
+    if let Some(enabled) = raw.enabled {
+        out.enabled = enabled;
+    }
+    if let Some(m) = raw.memory {
+        out.host.memory = m.parse()?;
+    }
+    if let Some(c) = raw.cpu {
+        out.host.cpu = c.parse()?;
+    }
+    if let Some(p) = raw.max_processes {
+        if p == 0 {
+            return Err(plasma_kernel::Error::Config(
+                "resources.max_processes must be at least 1".into(),
+            ));
+        }
+        out.host.max_processes = Some(p);
+    }
+    if let Some(host) = raw.host {
+        if let Some(m) = host.memory {
+            out.host.memory = m.parse()?;
+        }
+        if let Some(c) = host.cpu {
+            out.host.cpu = c.parse()?;
+        }
+        if let Some(p) = host.max_processes {
+            if p == 0 {
+                return Err(plasma_kernel::Error::Config(
+                    "resources.host.max_processes must be at least 1".into(),
+                ));
+            }
+            out.host.max_processes = Some(p);
+        }
+    }
+    if let Some(sb) = raw.sandbox {
+        if let Some(m) = sb.memory {
+            out.sandbox.memory = m.parse()?;
+        }
+        if let Some(c) = sb.cpu {
+            out.sandbox.cpu = c.parse()?;
+        }
+        if let Some(p) = sb.max_processes {
+            if p == 0 {
+                return Err(plasma_kernel::Error::Config(
+                    "resources.sandbox.max_processes must be at least 1".into(),
+                ));
+            }
+            out.sandbox.max_processes = Some(p);
+        }
+    }
+    if let Some(cmd) = raw.command {
+        if let Some(m) = cmd.memory {
+            out.command.memory = Some(m.parse()?);
+        }
+        if let Some(c) = cmd.cpu {
+            out.command.cpu = Some(c.parse()?);
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Deserialize)]
@@ -248,6 +358,7 @@ struct Loaded {
     image_model: Option<String>,
     activity: bool,
     skills: plasma_kernel::skills::Settings,
+    resources: plasma_kernel::ResourceConfig,
     web: Arc<Web>,
     mcp: Vec<plasma_mcp::ServerCfg>,
     mcp_off: Vec<(String, String)>,
@@ -320,6 +431,7 @@ fn load_from_with_override(
     let mut fast_model = None;
     let mut strong_model = None;
     let mut skills = plasma_kernel::skills::Settings::default();
+    let mut resources = plasma_kernel::ResourceConfig::default();
     let mut providers = plasma_provider::Patches::new();
     let mut web = WebCfg {
         allow_private: None,
@@ -405,6 +517,9 @@ fn load_from_with_override(
             }
             if global.as_ref() == Some(&dir) {
                 docker_child_image = cfg.sandbox.and_then(|s| s.image);
+                if let Some(r) = cfg.resources {
+                    resources = parse_resources_cfg(r).map_err(at)?;
+                }
                 if let Some(p) = cfg.providers {
                     providers = p;
                 }
@@ -417,6 +532,12 @@ fn load_from_with_override(
             } else if cfg.sandbox.is_some() {
                 return Err(format!(
                     "{}: [sandbox] is only allowed in {}",
+                    file.display(),
+                    global_file.display()
+                ));
+            } else if cfg.resources.is_some() {
+                return Err(format!(
+                    "{}: [resources] is only allowed in {}",
                     file.display(),
                     global_file.display()
                 ));
@@ -466,6 +587,7 @@ fn load_from_with_override(
         image_model,
         activity,
         skills,
+        resources,
         web,
         mcp,
         mcp_off,
@@ -478,6 +600,15 @@ fn agents_text(l: &Loaded) -> String {
     l.max_agents.map_or_else(
         || "unlimited".to_owned(),
         |n| format!("at most {n} subagents at once"),
+    )
+}
+
+fn resources_text(l: &Loaded) -> String {
+    let r = l.resources;
+    let state = if r.enabled { "on" } else { "off" };
+    format!(
+        "{state} (host {} mem, {} cpu; sandbox {} mem, {} cpu)",
+        r.host.memory, r.host.cpu, r.sandbox.memory, r.sandbox.cpu
     )
 }
 
@@ -567,6 +698,15 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # fast = "openai/gpt-5.4-mini"        # model for subagents spawned with model = "fast" (search, triage, reads)
 # strong = "openai/gpt-5.4-pro"       # model for subagents spawned with model = "strong"; unset tiers inherit
 
+# [resources]                         # global ~/.plasma/config.toml only; disabled by default, also in /settings
+# enabled = false                     # schedule commands against environment and machine budgets
+# [resources.host]
+# memory = "75%"                      # percentage ("10%".."95%") or size ("16GiB")
+# cpu = "80%"                         # percentage ("10%".."100%") or core count (4)
+# [resources.sandbox]
+# memory = "50%"                      # applied per sandbox scheduler and Docker container cap
+# cpu = "50%"
+
 # [web]
 # allow_private = false               # let web_fetch reach localhost and private networks
 # [web.search]                        # Exa works without a key; set EXA_API_KEY for higher limits
@@ -648,6 +788,7 @@ fn config(args: &[String]) -> Result<u8, String> {
     }
     println!("web        {}", web_text(&l));
     println!("agents     {}", agents_text(&l));
+    println!("resources  {}", resources_text(&l));
     println!(
         "system     {}",
         env.base
@@ -713,6 +854,7 @@ fn kernel_config(l: &Loaded, recover: bool) -> plasma_kernel::Config {
     cfg.activity = l.activity;
     cfg.recover = recover;
     cfg.skills = l.skills;
+    cfg.resources = l.resources;
     cfg.discover = true;
     cfg.web = Arc::clone(&l.web);
     cfg.mcp = l.mcp.clone();

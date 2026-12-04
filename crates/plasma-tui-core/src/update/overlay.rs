@@ -110,6 +110,31 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             tell(state, &format!("compacts at {at}% of the window"));
             Vec::new()
         }
+        Msg::ResourceSettingsSaved(settings) => {
+            if let Some(status) = settings.status.clone() {
+                state.resource_status = Some(status);
+            }
+            let onoff = if settings.enabled { "on" } else { "off" };
+            let scope = if settings.persisted {
+                ""
+            } else {
+                "; session only"
+            };
+            let prefix = if settings.environment == "sandbox" {
+                "sandbox resource governor"
+            } else {
+                "resource governor"
+            };
+            tell(
+                state,
+                &format!(
+                    "{prefix} {onoff} ({} mem, {} cpu{scope})",
+                    settings.memory, settings.cpu
+                ),
+            );
+            state.location.config.resources = Some(settings);
+            Vec::new()
+        }
         Msg::SkillSettingsLoaded { settings, saved } => {
             state.skill_settings = Some(settings);
             if !saved {
@@ -288,6 +313,9 @@ fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
                         delta.signum(),
                     ))]
                 }
+                (None, Some(id @ ("res:enabled" | "res:memory" | "res:cpu"))) => {
+                    resource_setting_effect(state, id, delta.signum())
+                }
                 _ => Vec::new(),
             }
         }
@@ -390,6 +418,7 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
                 cur, 1,
             ))]
         }
+        "res:enabled" | "res:memory" | "res:cpu" => resource_setting_effect(state, id, 1),
         id if id.starts_with("key:") => {
             tell(
                 state,
@@ -399,6 +428,26 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
         }
         _ => Vec::new(),
     }
+}
+
+fn resource_setting_effect(state: &AppState, id: &str, delta: isize) -> Vec<Effect> {
+    let cur = state.location.config.resources.clone().unwrap_or_default();
+    let patch = match id {
+        "res:enabled" => plasma_protocol::ResourceSettingsPatch {
+            enabled: Some(!cur.enabled),
+            ..Default::default()
+        },
+        "res:memory" => plasma_protocol::ResourceSettingsPatch {
+            memory: Some(crate::settings::step_resource_memory(&cur.memory, delta)),
+            ..Default::default()
+        },
+        "res:cpu" => plasma_protocol::ResourceSettingsPatch {
+            cpu: Some(crate::settings::step_resource_cpu(&cur.cpu, delta)),
+            ..Default::default()
+        },
+        _ => return Vec::new(),
+    };
+    vec![Effect::SetResourceSettings(patch)]
 }
 
 fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {

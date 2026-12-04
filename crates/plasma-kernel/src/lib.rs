@@ -17,6 +17,7 @@ pub mod monitor;
 mod notify;
 pub mod prompt;
 mod questions;
+pub mod resources;
 mod runtime_stats;
 mod sandbox;
 pub mod skill;
@@ -130,6 +131,10 @@ fn raise_file_limit() {
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Provider, Reply, Search, Web};
 pub use questions::{Asked, Question, Status as QuestionStatus, validate as validate_answer};
+pub use resources::{
+    CommandBudget, CpuBudget, EnvBudget, Environment, Governor, MachineCapacity, MemBudget,
+    Priority, ResourceConfig,
+};
 pub use task::{AgentResult, AgentSpec, Task, attached as attached_tasks, git_stdout};
 
 pub mod kind {
@@ -154,6 +159,7 @@ pub mod kind {
     pub const TASK_NOTIFIED: &str = "task.notified";
     pub const BOARD_POSTED: &str = "board.posted";
     pub const TODO_UPDATED: &str = "todo.updated";
+    pub const RESOURCES_UPDATED: &str = "resources.updated";
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -235,6 +241,7 @@ pub struct Config {
     pub shell_grace: Duration,
     pub activity: bool,
     pub recover: bool,
+    pub resources: ResourceConfig,
 }
 
 impl Config {
@@ -266,6 +273,7 @@ impl Config {
             shell_grace: Duration::from_secs(30),
             activity: false,
             recover: true,
+            resources: ResourceConfig::default(),
         }
     }
 }
@@ -345,6 +353,7 @@ struct Inner {
     skill_cfg: std::sync::RwLock<skills::Settings>,
     buffer: std::sync::RwLock<Buffer>,
     skill_index: Mutex<HashMap<PathBuf, Arc<skills::Index>>>,
+    governor: Governor,
 }
 
 enum Cmd {
@@ -597,6 +606,29 @@ impl Kernel {
         } else {
             plasma_mcp::Servers::start_with(cfg.mcp.clone(), &http, cwd, creds)
         };
+        let governor = Governor::new(
+            if sandbox.is_some() {
+                Environment::Sandbox
+            } else {
+                Environment::Host
+            },
+            cfg.resources,
+            sandbox.as_ref().map(|sb| sb.runner.clone()),
+        );
+        {
+            let bus = bus.clone();
+            let head = Arc::clone(&head);
+            governor.set_sink(Arc::new(move |status| {
+                if let Ok(data) = serde_json::to_value(status) {
+                    let _ = bus.send(Signal::Live {
+                        after: head.load(Ordering::Acquire),
+                        session_id: String::new(),
+                        kind: kind::RESOURCES_UPDATED,
+                        data,
+                    });
+                }
+            }));
+        }
         let k = Self {
             inner: Arc::new(Inner {
                 sandbox,
@@ -608,6 +640,7 @@ impl Kernel {
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
                 buffer: std::sync::RwLock::new(cfg.buffer),
                 skill_index: Mutex::default(),
+                governor,
                 docker_jobs: tokio_util::task::TaskTracker::new(),
                 slots: Arc::new(Semaphore::new(
                     cfg.max_agents.map_or(Semaphore::MAX_PERMITS, |n| {
@@ -988,6 +1021,37 @@ impl Kernel {
             .skill_cfg
             .write()
             .unwrap_or_else(PoisonError::into_inner) = s;
+    }
+
+    pub fn resource_config(&self) -> ResourceConfig {
+        self.inner.governor.config()
+    }
+
+    pub fn set_resource_config(&self, cfg: ResourceConfig) -> plasma_protocol::ResourceStatus {
+        self.inner.governor.update_config(cfg)
+    }
+
+    pub fn resource_status(&self) -> plasma_protocol::ResourceStatus {
+        self.inner.governor.status()
+    }
+
+    pub fn resource_settings(&self, persisted: bool) -> plasma_protocol::ResourceSettings {
+        self.inner.governor.settings(persisted)
+    }
+
+    pub(crate) fn governor(&self) -> &Governor {
+        &self.inner.governor
+    }
+
+    pub(crate) fn shell_priority(&self, sid: &str, background: bool) -> Priority {
+        if background {
+            return Priority::Background;
+        }
+        if self.session(sid).ok().and_then(|s| s.parent_id).is_some() {
+            Priority::Background
+        } else {
+            Priority::Foreground
+        }
     }
 
     pub fn skills(&self, dir: &Path) -> Arc<skills::Index> {

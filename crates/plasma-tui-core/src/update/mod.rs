@@ -172,6 +172,15 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::ConfigLoaded(entries) => {
             state.location.config.apply(&entries);
+            if let Some(status) = state
+                .location
+                .config
+                .resources
+                .as_ref()
+                .and_then(|r| r.status.clone())
+            {
+                state.resource_status = Some(status);
+            }
             Vec::new()
         }
         Msg::SessionsLoaded(sessions) => session::sessions_loaded(state, &sessions),

@@ -33,6 +33,8 @@ pub struct ConfigInfo {
     pub model: Option<ModelSelector>,
     #[serde(default)]
     pub compaction: Option<CompactionInfo>,
+    #[serde(default)]
+    pub resources: Option<Box<ResourceSettings>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -48,6 +50,113 @@ pub struct CompactionInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct CompactionSettings {
     pub at: u8,
+}
+
+fn default_resource_env() -> String {
+    "host".to_owned()
+}
+
+fn default_resource_memory() -> String {
+    "75%".to_owned()
+}
+
+fn default_resource_cpu() -> String {
+    "80%".to_owned()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceStatus {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_resource_env")]
+    pub environment: String,
+    #[serde(default)]
+    pub active: u32,
+    #[serde(default)]
+    pub queued: u32,
+    #[serde(default)]
+    pub queued_foreground: u32,
+    #[serde(default)]
+    pub queued_background: u32,
+    #[serde(default)]
+    pub mem_used_bytes: u64,
+    #[serde(default)]
+    pub mem_limit_bytes: u64,
+    #[serde(default)]
+    pub cpu_used_milli: u32,
+    #[serde(default)]
+    pub cpu_limit_milli: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_mem_pct: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_cpu_pct: Option<u8>,
+    #[serde(default)]
+    pub total_mem_bytes: u64,
+    #[serde(default)]
+    pub total_cpus: u32,
+}
+
+impl Default for ResourceStatus {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            environment: default_resource_env(),
+            active: 0,
+            queued: 0,
+            queued_foreground: 0,
+            queued_background: 0,
+            mem_used_bytes: 0,
+            mem_limit_bytes: 0,
+            cpu_used_milli: 0,
+            cpu_limit_milli: 0,
+            host_mem_pct: None,
+            host_cpu_pct: None,
+            total_mem_bytes: 0,
+            total_cpus: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_resource_env")]
+    pub environment: String,
+    #[serde(default = "default_resource_memory")]
+    pub memory: String,
+    #[serde(default = "default_resource_cpu")]
+    pub cpu: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_processes: Option<u32>,
+    #[serde(default)]
+    pub persisted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ResourceStatus>,
+}
+
+impl Default for ResourceSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            environment: default_resource_env(),
+            memory: default_resource_memory(),
+            cpu: default_resource_cpu(),
+            max_processes: None,
+            persisted: false,
+            status: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceSettingsPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

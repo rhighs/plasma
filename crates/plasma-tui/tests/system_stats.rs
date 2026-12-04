@@ -218,3 +218,76 @@ fn reducer_keeps_fresh_directory_stats_and_ignores_stale_or_invalid_samples() {
     );
     assert_eq!(state.footer().system_stats, None);
 }
+
+#[test]
+fn status_bar_renders_governor_usage_and_queued_commands_across_all_tiers()
+-> Result<(), Box<dyn std::error::Error>> {
+    let disabled = plasma_protocol::ResourceStatus {
+        enabled: false,
+        ..Default::default()
+    };
+    assert!(
+        !layout::status_segments(&StatusInput {
+            model: Some("openai/gpt-5.4"),
+            resources: Some(&disabled),
+            ..StatusInput::default()
+        })
+        .iter()
+        .any(|s| matches!(s.kind, SegmentKind::Governor | SegmentKind::GovernorQueued))
+    );
+
+    let queued = plasma_protocol::ResourceStatus {
+        enabled: true,
+        environment: "host".into(),
+        active: 2,
+        queued: 3,
+        queued_foreground: 1,
+        queued_background: 2,
+        mem_used_bytes: 4 * GIB,
+        mem_limit_bytes: 24 * GIB,
+        cpu_used_milli: 2000,
+        cpu_limit_milli: 8000,
+        host_mem_pct: Some(55),
+        host_cpu_pct: Some(40),
+        total_mem_bytes: 32 * GIB,
+        total_cpus: 10,
+    };
+
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyphs);
+            let input = StatusInput {
+                model: Some("openai/gpt-5.4"),
+                resources: Some(&queued),
+                ..StatusInput::default()
+            };
+            let wide = layout::status_line(&input, 110, theme);
+            let text = line_text(&wide);
+            assert!(text.contains("gov 2 run 3 queued 4G/24G"), "{text:?}");
+            if glyphs == GlyphTier::Ascii {
+                assert!(text.is_ascii(), "ascii tier leaked non-ASCII: {text:?}");
+            }
+            if color == ColorTier::Mono {
+                assert!(
+                    wide.spans
+                        .iter()
+                        .all(|s| s.style.fg.is_none() && s.style.bg.is_none()),
+                    "mono tier must emit no colors"
+                );
+            }
+            let narrow = layout::status_line(&input, 42, theme);
+            assert!(measured(&narrow) <= 42);
+            assert!(
+                line_text(&narrow).contains("3 queued"),
+                "queued count must stay visible on narrow terminals: {:?}",
+                line_text(&narrow)
+            );
+        }
+    }
+    Ok(())
+}

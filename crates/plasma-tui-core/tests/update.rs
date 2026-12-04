@@ -2573,3 +2573,148 @@ fn per_session_retry_status_and_progress_track_subagents_and_clear_on_idle() -> 
     assert_eq!(s.last_progress("ses_child"), Some(12_000.0));
     Ok(())
 }
+
+#[test]
+fn settings_toggle_resource_governor_and_live_events_update_footer() -> Test {
+    let mut state = common::ready();
+    update(
+        &mut state,
+        Msg::ConfigLoaded(serde_json::from_value(serde_json::json!([
+            {
+                "type": "document",
+                "path": "/c.toml",
+                "info": {
+                    "resources": {
+                        "enabled": false,
+                        "environment": "host",
+                        "memory": "75%",
+                        "cpu": "80%",
+                        "persisted": true,
+                        "status": {
+                            "enabled": false,
+                            "environment": "host",
+                            "active": 0,
+                            "queued": 0,
+                            "mem_used_bytes": 0,
+                            "mem_limit_bytes": 24_000_000_000u64,
+                            "cpu_used_milli": 0,
+                            "cpu_limit_milli": 8000,
+                            "total_mem_bytes": 32_000_000_000u64,
+                            "total_cpus": 10
+                        }
+                    }
+                }
+            }
+        ]))?),
+    );
+    submitted(&mut state, "/settings");
+    let move_to = |state: &mut plasma_tui_core::AppState, id: &str| -> Test {
+        let rows = plasma_tui_core::surface_rows(
+            state,
+            state.overlays.top_surface().ok_or("no settings")?,
+        );
+        let at = rows
+            .items()
+            .iter()
+            .position(|r| r.id == id)
+            .ok_or_else(|| format!("missing row {id}"))?;
+        let sel = state
+            .overlays
+            .top_surface()
+            .ok_or("no settings")?
+            .selected();
+        update(
+            state,
+            Msg::OverlayMove {
+                delta: at as isize - sel as isize,
+            },
+        );
+        Ok(())
+    };
+
+    move_to(&mut state, "res:enabled")?;
+    assert_eq!(
+        update(&mut state, Msg::OverlayAccept),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                enabled: Some(true),
+                memory: None,
+                cpu: None,
+            }
+        )]
+    );
+
+    move_to(&mut state, "res:memory")?;
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: 1 }),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                enabled: None,
+                memory: Some("80%".into()),
+                cpu: None,
+            }
+        )]
+    );
+
+    move_to(&mut state, "res:cpu")?;
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: -1 }),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                enabled: None,
+                memory: None,
+                cpu: Some("70%".into()),
+            }
+        )]
+    );
+
+    update(
+        &mut state,
+        Msg::ResourceSettingsSaved(plasma_protocol::ResourceSettings {
+            enabled: true,
+            environment: "sandbox".into(),
+            memory: "80%".into(),
+            cpu: "70%".into(),
+            max_processes: None,
+            persisted: false,
+            status: Some(plasma_protocol::ResourceStatus {
+                enabled: true,
+                environment: "sandbox".into(),
+                active: 1,
+                queued: 0,
+                ..Default::default()
+            }),
+        }),
+    );
+    assert!(state.notice.as_ref().is_some_and(
+        |n| n.text.contains("sandbox resource governor on") && n.text.contains("session only")
+    ));
+    assert_eq!(state.footer().resources.as_ref().map(|r| r.active), Some(1));
+
+    send_json(
+        &mut state,
+        "live:res",
+        "resources.updated",
+        20_000.0,
+        serde_json::json!({
+            "enabled": true,
+            "environment": "sandbox",
+            "active": 2,
+            "queued": 3,
+            "queued_foreground": 1,
+            "queued_background": 2,
+            "mem_used_bytes": 4_294_967_296u64,
+            "mem_limit_bytes": 8_589_934_592u64,
+            "cpu_used_milli": 2000,
+            "cpu_limit_milli": 4000,
+            "total_mem_bytes": 34_359_738_368u64,
+            "total_cpus": 8
+        }),
+    )?;
+    let res = state.footer().resources.ok_or("missing live resources")?;
+    assert_eq!(res.active, 2);
+    assert_eq!(res.queued, 3);
+    assert_eq!(res.queued_foreground, 1);
+    assert_eq!(res.queued_background, 2);
+    Ok(())
+}

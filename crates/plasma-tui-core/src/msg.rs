@@ -216,6 +216,7 @@ pub enum Msg {
         stats: crate::footer::SystemStats,
         sampled_at: f64,
     },
+    ResourceSettingsSaved(plasma_protocol::ResourceSettings),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -315,6 +316,7 @@ pub enum Effect {
     FetchSkillSettings,
     SetSkillSettings(plasma_protocol::SkillSettingsPatch),
     SetCompactionAt(u8),
+    SetResourceSettings(plasma_protocol::ResourceSettingsPatch),
     FetchMcp,
     FetchMcpConfig {
         name: String,

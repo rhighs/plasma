@@ -141,3 +141,18 @@ pub fn step_compact_at(cur: Option<u8>, delta: isize) -> u8 {
     let i = COMPACT_AT.iter().position(|p| Some(*p) == cur).unwrap_or(2) as isize;
     COMPACT_AT[(i + delta).rem_euclid(len) as usize]
 }
+
+pub const RESOURCE_MEMORY: [&str; 7] = ["50%", "60%", "70%", "75%", "80%", "85%", "90%"];
+pub const RESOURCE_CPU: [&str; 7] = ["25%", "50%", "60%", "70%", "80%", "90%", "100%"];
+
+pub fn step_resource_memory(cur: &str, delta: isize) -> String {
+    let len = RESOURCE_MEMORY.len() as isize;
+    let i = RESOURCE_MEMORY.iter().position(|v| *v == cur).unwrap_or(3) as isize;
+    RESOURCE_MEMORY[(i + delta).rem_euclid(len) as usize].to_owned()
+}
+
+pub fn step_resource_cpu(cur: &str, delta: isize) -> String {
+    let len = RESOURCE_CPU.len() as isize;
+    let i = RESOURCE_CPU.iter().position(|v| *v == cur).unwrap_or(4) as isize;
+    RESOURCE_CPU[(i + delta).rem_euclid(len) as usize].to_owned()
+}

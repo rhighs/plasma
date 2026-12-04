@@ -7,8 +7,9 @@ use plasma_protocol::{
     FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, InputReceipt, IntegrationInfo,
     InterruptResponse, LocationInfo, LocationList, LocationQuery, McpCandidate, McpConfig,
     McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage, ModelInfo, ModelRef,
-    ModelSelection, ModelSelectionUpdate, OAuthAttempt, Result, RetryResponse, SessionInfo,
-    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    ModelSelection, ModelSelectionUpdate, OAuthAttempt, ResourceSettings, ResourceSettingsPatch,
+    ResourceStatus, Result, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
+    SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -418,6 +419,20 @@ impl Backend for RecordingBackend {
     }
     fn set_compaction_at(&self, at: u8) -> BoxFuture<'_, Result<CompactionSettings>> {
         self.record("compaction.settings.set", &[], vec![], json!({ "at": at }))
+    }
+    fn resource_status(&self) -> BoxFuture<'_, Result<ResourceStatus>> {
+        self.record("resources.status.get", &[], vec![], Value::Null)
+    }
+    fn set_resource_settings<'a>(
+        &'a self,
+        p: &'a ResourceSettingsPatch,
+    ) -> BoxFuture<'a, Result<ResourceSettings>> {
+        self.record(
+            "resources.settings.set",
+            &[],
+            vec![],
+            serde_json::to_value(p).unwrap_or(Value::Null),
+        )
     }
     fn mcp_servers<'a>(
         &'a self,

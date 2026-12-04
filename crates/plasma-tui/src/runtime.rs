@@ -2731,6 +2731,7 @@ impl Runtime {
             focused: self.focused,
             expanded: self.renderer.expand_all(),
             system_stats: footer.system_stats,
+            resources: footer.resources.as_ref(),
         };
         if let Some(sandbox) = &self.sandbox {
             return sandbox.footer(width, self.theme, |room| {

@@ -4,6 +4,7 @@ mod flavor;
 mod form;
 mod fs;
 mod html;
+pub mod limits;
 mod scope;
 mod search;
 mod shell;
@@ -25,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use flavor::shell_command;
 pub use fs::{Change, restore};
+pub use limits::{ProcessLimits, ProcessTreeUsage, ShellControl, sample_process_groups};
 pub use scope::{home, walk_allows};
 #[doc(hidden)]
 pub use web::Web;
@@ -221,7 +223,7 @@ pub async fn run(name: &str, args: Value, ctx: &Ctx) -> Result<Output, Error> {
         "edit" => fs::edit(parse(args)?, ctx).await,
         "glob" => search::glob(parse(args)?, ctx).await,
         "grep" => search::grep(parse(args)?, ctx).await,
-        "shell" | "bash" => shell::run(parse(args)?, ctx).await,
+        "shell" | "bash" => shell::run(parse(args)?, ctx, ShellControl::default()).await,
         "web_fetch" => web::fetch(parse(args)?, ctx).await,
         "web_search" => websearch::run(parse(args)?, ctx).await,
         "question" => form::ask_user(args, ctx).await,
@@ -235,13 +237,32 @@ pub fn shell_is_background(args: &Value) -> bool {
     args.get("run_in_background").and_then(Value::as_bool) == Some(true)
 }
 
+pub async fn shell_run_with(
+    args: Value,
+    ctx: &Ctx,
+    control: ShellControl,
+) -> Result<Output, Error> {
+    shell::run(parse(args)?, ctx, control).await
+}
+
 pub async fn shell_prepare_bg(
     args: Value,
     ctx: &Ctx,
     log: &Path,
     cancel: CancellationToken,
 ) -> Result<impl FnOnce() -> Result<Bg, Error> + Send + use<>, Error> {
-    let launch = shell::prepare_logged(parse(args)?, ctx, log, cancel, false, None).await?;
+    shell_prepare_bg_with(args, ctx, log, cancel, ShellControl::default()).await
+}
+
+pub async fn shell_prepare_bg_with(
+    args: Value,
+    ctx: &Ctx,
+    log: &Path,
+    cancel: CancellationToken,
+    control: ShellControl,
+) -> Result<impl FnOnce() -> Result<Bg, Error> + Send + use<>, Error> {
+    let launch =
+        shell::prepare_logged(parse(args)?, ctx, log, cancel, false, None, control).await?;
     Ok(move || {
         let run = launch()?;
         let bg: Bg = Box::pin(async move { run.await.1 });
@@ -256,7 +277,18 @@ pub async fn shell_start_logged(
     cancel: CancellationToken,
     detach: CancellationToken,
 ) -> Result<shell::LoggedShell, Error> {
-    shell::start_logged(parse(args)?, ctx, log, cancel, true, Some(detach)).await
+    shell_start_logged_with(args, ctx, log, cancel, detach, ShellControl::default()).await
+}
+
+pub async fn shell_start_logged_with(
+    args: Value,
+    ctx: &Ctx,
+    log: &Path,
+    cancel: CancellationToken,
+    detach: CancellationToken,
+    control: ShellControl,
+) -> Result<shell::LoggedShell, Error> {
+    shell::start_logged(parse(args)?, ctx, log, cancel, true, Some(detach), control).await
 }
 
 pub fn sleep_secs(command: &str) -> Option<f64> {

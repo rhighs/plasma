@@ -140,7 +140,11 @@ impl Kernel {
             if t.status == "waiting" {
                 out.push_str(" (waiting for operator input)");
             } else if t.status == "pending" {
-                out.push_str(" (queued for an agent slot)");
+                if t.kind == "shell" {
+                    out.push_str(" (queued for resources)");
+                } else {
+                    out.push_str(" (queued for an agent slot)");
+                }
             }
             if let Some(log) = &t.log {
                 let tail = tail_of(&read_log_tail(log).await);
@@ -167,55 +171,215 @@ impl Kernel {
     async fn start_shell_bg(&self, sid: &str, input: Value, ctx: &Ctx, mode: Launch) -> ToolResult {
         self.require_host("background shell")
             .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let priority = if mode == Launch::Handoff {
+            crate::Priority::Foreground
+        } else {
+            crate::Priority::Background
+        };
         let token = CancellationToken::new();
         let mut task = self.shell_task(sid, &input);
         let path = std::path::PathBuf::from(task.log.as_deref().unwrap_or_default());
-        let launch = plasma_tools::shell_prepare_bg(input, ctx, &path, token.clone()).await?;
+        if let Some(permit) = self.governor().try_acquire(priority) {
+            let launch = plasma_tools::shell_prepare_bg_with(
+                input,
+                ctx,
+                &path,
+                token.clone(),
+                permit.shell_control(),
+            )
+            .await?;
+            if ctx.cancel.is_cancelled() {
+                drop(launch);
+                drop(permit);
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(ToolError::Cancelled);
+            }
+            self.track(&task, &token);
+            if let Err(e) = self.save(&task).await {
+                self.live_tasks().remove(&task.id);
+                self.sync_task_lock(sid);
+                drop(launch);
+                drop(permit);
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(ToolError::Failed(e.to_string()));
+            }
+            let bg = self.detach_shell(sid, mode, || {
+                if token.is_cancelled() {
+                    return Err(ToolError::Cancelled);
+                }
+                launch()
+            });
+            match bg {
+                Ok(bg) => {
+                    return Ok(self.watch_shell(task, async move {
+                        let _permit = permit;
+                        bg.await
+                    }));
+                }
+                Err(err) => {
+                    drop(permit);
+                    let _ = tokio::fs::remove_file(&path).await;
+                    task.log = None;
+                    task.background = false;
+                    if let Some(l) = self.live_tasks().get_mut(&task.id) {
+                        l.task.background = false;
+                    }
+                    task.status = if matches!(err, ToolError::Cancelled) {
+                        "cancelled"
+                    } else {
+                        "failed"
+                    }
+                    .into();
+                    task.error = Some(err.to_string());
+                    task.updated = now();
+                    task.completed = Some(task.updated);
+                    if let Err(e) = self.save(&task).await {
+                        self.live_tasks().remove(&task.id);
+                        self.sync_task_lock(sid);
+                        return Err(ToolError::Failed(e.to_string()));
+                    }
+                    return Err(err);
+                }
+            }
+        }
+
+        let probe_launch =
+            plasma_tools::shell_prepare_bg(input.clone(), ctx, &path, token.clone()).await?;
+        drop(probe_launch);
         if ctx.cancel.is_cancelled() {
-            drop(launch);
             let _ = tokio::fs::remove_file(&path).await;
             return Err(ToolError::Cancelled);
         }
+        task.status = "pending".into();
+        task.started = None;
         self.track(&task, &token);
         if let Err(e) = self.save(&task).await {
             self.live_tasks().remove(&task.id);
             self.sync_task_lock(sid);
-            drop(launch);
             let _ = tokio::fs::remove_file(&path).await;
             return Err(ToolError::Failed(e.to_string()));
         }
-        let bg = self.detach_shell(sid, mode, || {
+        if let Err(err) = self.detach_shell(sid, mode, || {
             if token.is_cancelled() {
                 return Err(ToolError::Cancelled);
             }
-            launch()
-        });
-        match bg {
-            Ok(bg) => Ok(self.watch_shell(task, bg)),
-            Err(err) => {
-                let _ = tokio::fs::remove_file(&path).await;
-                task.log = None;
-                task.background = false;
-                if let Some(l) = self.live_tasks().get_mut(&task.id) {
-                    l.task.background = false;
-                }
-                task.status = if matches!(err, ToolError::Cancelled) {
-                    "cancelled"
-                } else {
-                    "failed"
-                }
-                .into();
-                task.error = Some(err.to_string());
-                task.updated = now();
-                task.completed = Some(task.updated);
-                if let Err(e) = self.save(&task).await {
-                    self.live_tasks().remove(&task.id);
-                    self.sync_task_lock(sid);
-                    return Err(ToolError::Failed(e.to_string()));
-                }
-                Err(err)
+            Ok(())
+        }) {
+            let _ = tokio::fs::remove_file(&path).await;
+            task.log = None;
+            task.background = false;
+            if let Some(l) = self.live_tasks().get_mut(&task.id) {
+                l.task.background = false;
             }
+            task.status = if matches!(err, ToolError::Cancelled) {
+                "cancelled"
+            } else {
+                "failed"
+            }
+            .into();
+            task.error = Some(err.to_string());
+            task.updated = now();
+            task.completed = Some(task.updated);
+            if let Err(e) = self.save(&task).await {
+                self.live_tasks().remove(&task.id);
+                self.sync_task_lock(sid);
+                return Err(ToolError::Failed(e.to_string()));
+            }
+            return Err(err);
         }
+        let k = self.clone();
+        let bg_ctx = Ctx {
+            root: ctx.root.clone(),
+            cwd: ctx.cwd.clone(),
+            cancel: token.clone(),
+            ask: std::sync::Arc::clone(&ctx.ask),
+            out: None,
+            read: None,
+            confine_writes: ctx.confine_writes,
+            web: std::sync::Arc::clone(&ctx.web),
+        };
+        let mut running_task = task.clone();
+        let tid = task.id.clone();
+        let queued_bg = async move {
+            let permit = match k.governor().acquire(priority, &token, |_| {}).await {
+                Ok(p) => p,
+                Err(ToolError::Cancelled) => {
+                    return plasma_tools::BgEnd {
+                        error: None,
+                        exit: None,
+                        cancelled: true,
+                        timed_out: false,
+                        tail: String::new(),
+                    };
+                }
+                Err(e) => {
+                    return plasma_tools::BgEnd {
+                        error: Some(e.to_string()),
+                        exit: None,
+                        cancelled: false,
+                        timed_out: false,
+                        tail: String::new(),
+                    };
+                }
+            };
+            let started_at = now();
+            running_task.status = "running".into();
+            running_task.started = Some(started_at);
+            running_task.updated = started_at;
+            if let Some(live) = k.live_tasks().get_mut(&running_task.id) {
+                live.task.status = "running".into();
+                live.task.started = Some(started_at);
+                live.task.updated = started_at;
+            }
+            let _ = k.save(&running_task).await;
+            let launch = match plasma_tools::shell_prepare_bg_with(
+                input,
+                &bg_ctx,
+                &path,
+                token.clone(),
+                permit.shell_control(),
+            )
+            .await
+            {
+                Ok(l) => l,
+                Err(e) => {
+                    return plasma_tools::BgEnd {
+                        error: Some(e.to_string()),
+                        exit: None,
+                        cancelled: matches!(e, ToolError::Cancelled),
+                        timed_out: false,
+                        tail: String::new(),
+                    };
+                }
+            };
+            if token.is_cancelled() {
+                return plasma_tools::BgEnd {
+                    error: None,
+                    exit: None,
+                    cancelled: true,
+                    timed_out: false,
+                    tail: String::new(),
+                };
+            }
+            match launch() {
+                Ok(bg) => {
+                    let _permit = permit;
+                    bg.await
+                }
+                Err(e) => plasma_tools::BgEnd {
+                    error: Some(e.to_string()),
+                    exit: None,
+                    cancelled: matches!(e, ToolError::Cancelled),
+                    timed_out: false,
+                    tail: String::new(),
+                },
+            }
+        };
+        let mut out = self.watch_shell(task, queued_bg);
+        out.text = format!(
+            "Queued in the background as task {tid} (waiting for resources). You will be notified when it finishes; do not poll with sleep. To wait now, call shell with wait: <seconds>."
+        );
+        Ok(out)
     }
 
     fn detach_shell<T>(
@@ -243,29 +407,53 @@ impl Kernel {
         ctx: &Ctx,
         grace: Duration,
     ) -> Result<Output, ToolError> {
+        let priority = self.shell_priority(sid, false);
+        let permit = self
+            .governor()
+            .acquire(priority, &ctx.cancel, |msg| {
+                if let Some(out) = &ctx.out {
+                    let _ = out.try_send(plasma_tools::Chunk {
+                        stream: plasma_tools::Stream::Stderr,
+                        data: msg,
+                    });
+                }
+            })
+            .await?;
         let token = CancellationToken::new();
         let detach = CancellationToken::new();
         let task = self.shell_task(sid, &input);
         let log = std::path::Path::new(task.log.as_deref().unwrap_or_default());
-        let mut run =
-            plasma_tools::shell_start_logged(input, ctx, log, token.clone(), detach.clone())
-                .await?;
+        let mut run = plasma_tools::shell_start_logged_with(
+            input,
+            ctx,
+            log,
+            token.clone(),
+            detach.clone(),
+            permit.shell_control(),
+        )
+        .await?;
         tokio::select! {
             biased;
             () = ctx.cancel.cancelled() => {
                 token.cancel();
                 drop(run);
+                drop(permit);
                 let _ = tokio::fs::remove_file(log).await;
                 Err(ToolError::Cancelled)
             }
             (result, _) = &mut run => {
                 drop(run);
+                drop(permit);
                 let _ = tokio::fs::remove_file(log).await;
                 result
             }
             () = tokio::time::sleep(grace) => {
                 detach.cancel();
-                self.finish_shell(sid, task, token, &ctx.cancel, async move { run.await.1 }).await
+                self.finish_shell(sid, task, token, &ctx.cancel, async move {
+                    let _permit = permit;
+                    run.await.1
+                })
+                .await
             }
         }
     }

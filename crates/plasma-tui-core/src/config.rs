@@ -1,4 +1,4 @@
-use plasma_protocol::{CompactionInfo, ConfigEntry, ModelSelector};
+use plasma_protocol::{CompactionInfo, ConfigEntry, ModelSelector, ResourceSettings};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default)]
@@ -6,6 +6,7 @@ pub struct Config {
     pub loaded: bool,
     pub model: Option<String>,
     pub compaction: Option<CompactionInfo>,
+    pub resources: Option<ResourceSettings>,
 }
 
 impl Config {
@@ -20,6 +21,9 @@ impl Config {
             }
             if info.compaction.is_some() {
                 self.compaction = info.compaction;
+            }
+            if let Some(resources) = info.resources.as_deref() {
+                self.resources = Some(resources.clone());
             }
         }
     }

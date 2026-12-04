@@ -22,8 +22,9 @@ use plasma_protocol::{
     Error as ProtocolError, EventClient, FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser,
     InputReceipt, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, LocationQuery,
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MessagePage,
-    ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, RetryResponse,
-    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
+    ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate, OAuthAttempt, ResourceSettings,
+    ResourceSettingsPatch, ResourceStatus, RetryResponse, SessionInfo, SessionPage, SkillInfo,
+    SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use plasma_provider::{Listed, Provider};
 use plasma_store::Reader;
@@ -220,12 +221,14 @@ impl Backend for Local {
                 crate::Buffer::Percent(p) => json!({ "buffer_percent": p }),
                 crate::Buffer::At(p) => json!({ "at": p }),
             };
+            let resources = self.0.k.resource_settings(self.0.opts.config.is_some());
             decode(json!([{
                 "type": "document",
                 "path": self.0.opts.config,
                 "info": {
                     "model": self.0.opts.model,
                     "compaction": compaction,
+                    "resources": resources,
                 },
             }]))
         })
@@ -998,6 +1001,61 @@ impl Backend for Local {
             }
             self.0.k.set_compaction_buffer(b);
             Ok(CompactionSettings { at })
+        })
+    }
+
+    fn resource_status(&self) -> BoxFuture<'_, plasma_protocol::Result<ResourceStatus>> {
+        Box::pin(async move { Ok(self.0.k.resource_status()) })
+    }
+
+    fn set_resource_settings<'a>(
+        &'a self,
+        patch: &'a ResourceSettingsPatch,
+    ) -> BoxFuture<'a, plasma_protocol::Result<ResourceSettings>> {
+        Box::pin(async move {
+            let env = self.0.k.governor().environment();
+            let mut next = self.0.k.resource_config();
+            let memory = patch
+                .memory
+                .as_deref()
+                .map(str::parse::<crate::MemBudget>)
+                .transpose()
+                .map_err(|e| bad_request(&e.to_string()))?;
+            let cpu = patch
+                .cpu
+                .as_deref()
+                .map(str::parse::<crate::CpuBudget>)
+                .transpose()
+                .map_err(|e| bad_request(&e.to_string()))?;
+            if let Some(enabled) = patch.enabled {
+                next.enabled = enabled;
+            }
+            if let Some(mem) = memory {
+                next.budget_mut(env).memory = mem;
+            }
+            if let Some(cpu) = cpu {
+                next.budget_mut(env).cpu = cpu;
+            }
+            let persisted = if let Some(file) = &self.0.opts.config {
+                let table = format!("resources.{}", env.as_str());
+                if let Some(enabled) = patch.enabled {
+                    crate::config_edit::persist(file, "resources", "enabled", &enabled.to_string())
+                        .map_err(ProtocolError::Retryable)?;
+                }
+                if let Some(mem) = memory {
+                    crate::config_edit::persist(file, &table, "memory", &mem.toml_literal())
+                        .map_err(ProtocolError::Retryable)?;
+                }
+                if let Some(cpu) = cpu {
+                    crate::config_edit::persist(file, &table, "cpu", &cpu.toml_literal())
+                        .map_err(ProtocolError::Retryable)?;
+                }
+                true
+            } else {
+                false
+            };
+            self.0.k.set_resource_config(next);
+            Ok(self.0.k.resource_settings(persisted))
         })
     }
 

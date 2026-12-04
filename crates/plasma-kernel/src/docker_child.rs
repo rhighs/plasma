@@ -40,9 +40,11 @@ impl Kernel {
         let mut cfg = self.inner.cfg.clone();
         cfg.docker_child = true;
         cfg.providers = self.providers();
+        cfg.resources = self.resource_config();
         cfg.discovery_dir = Some(self.discovery_dir());
         cfg.model = model.or(self.selected_for(&session).map_err(failed)?);
         cfg.recover = false;
+        let container_limits = cfg.resources.sandbox_container_limits();
         let parent_dir = self.inner.dir.clone();
         let title = description.to_owned();
         let prompt = prompt.to_owned();
@@ -52,7 +54,7 @@ impl Kernel {
                 let _permit = permit;
                 let image = cfg.docker_child_image.take();
                 let worker = tokio::task::spawn_blocking(move || {
-                    runner::Worker::create(&parent_dir, image.as_deref())
+                    runner::Worker::create(&parent_dir, image.as_deref(), container_limits)
                 })
                 .await
                 .map_err(failed)?

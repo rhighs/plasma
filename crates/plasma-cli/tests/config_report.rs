@@ -126,3 +126,56 @@ fn sandbox_image_default_can_be_set_and_cleared_without_docker() -> R {
     );
     Ok(())
 }
+
+#[test]
+fn resource_governor_config_sets_validates_reports_and_blocks_project_override() -> R {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    for (key, val, want) in [
+        ("resources.enabled", "true", "true"),
+        ("resources.host.memory", "75%", "75%"),
+        ("resources.host.cpu", "80%", "80%"),
+        ("resources.sandbox.memory", "8GiB", "8GiB"),
+        ("resources.sandbox.cpu", "4", "4"),
+        ("resources.sandbox.max_processes", "256", "256"),
+    ] {
+        plasma(home, &["config", "set", key, val], &[])?;
+        assert_eq!(plasma(home, &["config", "get", key], &[])?.trim(), want);
+    }
+    let report = plasma(home, &["config"], &[])?;
+    assert!(
+        report.lines().any(|l| l.starts_with("resources ")
+            && l.contains("on (host 75% mem, 80% cpu; sandbox 8GiB mem, 4 cpu)")),
+        "{report}"
+    );
+
+    let bad = Command::new(env!("CARGO_BIN_EXE_plasma"))
+        .args(["config", "set", "resources.host.memory", "5%"])
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .output()?;
+    assert!(!bad.status.success());
+
+    let proj = home.join("proj");
+    std::fs::create_dir_all(proj.join(".plasma"))?;
+    std::fs::write(
+        proj.join(".plasma/config.toml"),
+        "[resources]\nenabled = false\n",
+    )?;
+    let proj_err = Command::new(env!("CARGO_BIN_EXE_plasma"))
+        .args(["config"])
+        .current_dir(&proj)
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .output()?;
+    assert!(!proj_err.status.success());
+    assert!(
+        String::from_utf8_lossy(&proj_err.stderr).contains("[resources] is only allowed in"),
+        "{}",
+        String::from_utf8_lossy(&proj_err.stderr)
+    );
+    Ok(())
+}

@@ -703,9 +703,17 @@ fn the_settings_cursor_skips_titles() -> Test {
     for _ in 0..6 {
         update(&mut state, Msg::OverlayMove { delta: 1 });
     }
+    let at_resources = text(&view(&state, 5_000.0, 100, theme()).ok_or("settings")?.lines);
+    assert!(
+        at_resources.contains("› resource governor"),
+        "{at_resources}"
+    );
+    for _ in 0..3 {
+        update(&mut state, Msg::OverlayMove { delta: 1 });
+    }
     let moved = text(&view(&state, 5_000.0, 100, theme()).ok_or("settings")?.lines);
     assert!(moved.contains("› goal"), "{moved}");
-    for _ in 0..4 {
+    for _ in 0..7 {
         update(&mut state, Msg::OverlayMove { delta: -1 });
     }
     assert!(!update(&mut state, Msg::OverlaySideways { delta: -1 }).is_empty());

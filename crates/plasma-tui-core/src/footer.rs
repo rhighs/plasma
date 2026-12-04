@@ -57,6 +57,7 @@ pub struct Footer {
     pub branch: Option<String>,
     pub goal: Option<GoalFooter>,
     pub system_stats: Option<SystemStats>,
+    pub resources: Option<plasma_protocol::ResourceStatus>,
 }
 
 impl AppState {
@@ -137,6 +138,7 @@ impl AppState {
                 .as_ref()
                 .filter(|(directory, _, _)| self.location.directory() == Some(directory.as_str()))
                 .map(|(_, stats, _)| *stats),
+            resources: self.resource_status.clone(),
         }
     }
 }

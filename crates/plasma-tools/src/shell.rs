@@ -13,6 +13,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::flavor;
+use crate::limits::{CgroupLease, ShellControl};
 use crate::{Chunk, Ctx, Error, Output, Stream};
 
 #[cfg(windows)]
@@ -63,7 +64,16 @@ fn workdir(args: &ShellArgs, ctx: &Ctx) -> Result<(PathBuf, bool), Error> {
 fn launch(
     command: &str,
     dir: &Path,
-) -> Result<(tokio::process::Child, Group, mpsc::Receiver<Chunk>), Error> {
+    control: &ShellControl,
+) -> Result<
+    (
+        tokio::process::Child,
+        Group,
+        Option<CgroupLease>,
+        mpsc::Receiver<Chunk>,
+    ),
+    Error,
+> {
     let dir = crate::fs::simplify_path(dir);
     let mut cmd = Command::from(flavor::shell_command(command));
     cmd.current_dir(&dir)
@@ -76,7 +86,14 @@ fn launch(
     let mut child = cmd
         .spawn()
         .map_err(|err| Error::Failed(format!("cannot start {}: {err}", flavor::get().program())))?;
-    let group = Group(child.id());
+    let pid = child.id();
+    let cgroup = pid
+        .zip(control.limits)
+        .and_then(|(pid, limits)| CgroupLease::attach(pid, limits));
+    if let (Some(pid), Some(on_spawn)) = (pid, &control.on_spawn) {
+        on_spawn(pid);
+    }
+    let group = Group(pid);
     let (tx, rx) = mpsc::channel(64);
     if let Some(out) = child.stdout.take() {
         tokio::spawn(pump(out, Stream::Stdout, tx.clone()));
@@ -84,7 +101,7 @@ fn launch(
     if let Some(err) = child.stderr.take() {
         tokio::spawn(pump(err, Stream::Stderr, tx));
     }
-    Ok((child, group, rx))
+    Ok((child, group, cgroup, rx))
 }
 
 pub type LoggedShell = Pin<Box<dyn Future<Output = (Result<Output, Error>, BgEnd)> + Send>>;
@@ -96,8 +113,9 @@ pub(crate) async fn start_logged(
     cancel: CancellationToken,
     foreground: bool,
     detach: Option<CancellationToken>,
+    control: ShellControl,
 ) -> Result<LoggedShell, Error> {
-    prepare_logged(args, ctx, log, cancel, foreground, detach).await?()
+    prepare_logged(args, ctx, log, cancel, foreground, detach, control).await?()
 }
 
 pub(crate) async fn prepare_logged(
@@ -107,6 +125,7 @@ pub(crate) async fn prepare_logged(
     cancel: CancellationToken,
     foreground: bool,
     detach: Option<CancellationToken>,
+    control: ShellControl,
 ) -> Result<impl FnOnce() -> Result<LoggedShell, Error> + Send + use<>, Error> {
     let (dir, _) = workdir(&args, ctx)?;
     if let Some(parent) = log.parent() {
@@ -132,7 +151,7 @@ pub(crate) async fn prepare_logged(
     };
     let out = if foreground { ctx.out.clone() } else { None };
     Ok(move || {
-        let process = launch(&args.command, &dir)?;
+        let process = launch(&args.command, &dir, &control)?;
         let run: LoggedShell = Box::pin(collect(
             process,
             cancel,
@@ -141,6 +160,7 @@ pub(crate) async fn prepare_logged(
             detach,
             out,
             Some(file),
+            control,
         ));
         Ok(run)
     })
@@ -150,10 +170,14 @@ fn foreground_timeout(args: &ShellArgs) -> Duration {
     Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT))
 }
 
-pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
+pub(crate) async fn run(
+    args: ShellArgs,
+    ctx: &Ctx,
+    control: ShellControl,
+) -> Result<Output, Error> {
     let (dir, _) = workdir(&args, ctx)?;
     let timeout = foreground_timeout(&args);
-    let process = launch(&args.command, &dir)?;
+    let process = launch(&args.command, &dir, &control)?;
     collect(
         process,
         ctx.cancel.clone(),
@@ -162,19 +186,30 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
         None,
         ctx.out.clone(),
         None,
+        control,
     )
     .await
     .0
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shell collection coordinates process handles, timeouts, detach, logging, and governor control"
+)]
 async fn collect(
-    (mut child, mut group, mut rx): (tokio::process::Child, Group, mpsc::Receiver<Chunk>),
+    (mut child, mut group, _cgroup, mut rx): (
+        tokio::process::Child,
+        Group,
+        Option<CgroupLease>,
+        mpsc::Receiver<Chunk>,
+    ),
     cancel: CancellationToken,
     initial_timeout: Option<Duration>,
     explicit_timeout: Option<Duration>,
     detach: Option<CancellationToken>,
     mut out: Option<mpsc::Sender<Chunk>>,
     file: Option<tokio::fs::File>,
+    control: ShellControl,
 ) -> (Result<Output, Error>, BgEnd) {
     let started = Instant::now();
     let mut timeout = initial_timeout;
@@ -220,6 +255,13 @@ async fn collect(
             }
             () = sleep(DRAIN), if status.is_some() => break None,
             () = cancel.cancelled() => break Some(Error::Cancelled),
+            () = async {
+                if let Some(b) = &control.breach {
+                    b.cancelled().await;
+                } else {
+                    std::future::pending().await
+                }
+            } => break Some(Error::Failed(control.take_breach_reason())),
             () = async {
                 if let Some(d) = &detach {
                     d.cancelled().await;
@@ -619,7 +661,11 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let cancel = CancellationToken::new();
         let detach = CancellationToken::new();
-        let process = launch("sleep 0.25; echo survived", dir.path())?;
+        let process = launch(
+            "sleep 0.25; echo survived",
+            dir.path(),
+            &ShellControl::default(),
+        )?;
         let detach_bg = detach.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(40)).await;
@@ -633,6 +679,7 @@ mod tests {
             Some(detach),
             None,
             None,
+            ShellControl::default(),
         )
         .await;
         assert!(
@@ -645,7 +692,7 @@ mod tests {
 
         let cancel = CancellationToken::new();
         let detach = CancellationToken::new();
-        let process = launch("sleep 2", dir.path())?;
+        let process = launch("sleep 2", dir.path(), &ShellControl::default())?;
         detach.cancel();
         let (res, end) = collect(
             process,
@@ -655,6 +702,7 @@ mod tests {
             Some(detach),
             None,
             None,
+            ShellControl::default(),
         )
         .await;
         assert!(
@@ -691,6 +739,48 @@ mod tests {
         assert!(!end.timed_out);
         assert_eq!(end.exit, Some(0));
         assert!(end.tail.contains("clamped-ok"), "tail={:?}", end.tail);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn governor_breach_terminates_shell_process_group_with_budget_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir()?;
+        let cancel = CancellationToken::new();
+        let breach = CancellationToken::new();
+        let reason = Arc::new(Mutex::new(None));
+        let spawned = Arc::new(tokio::sync::Notify::new());
+        let spawned_tx = Arc::clone(&spawned);
+        let control = ShellControl {
+            on_spawn: Some(Arc::new(move |_| spawned_tx.notify_one())),
+            limits: None,
+            breach: Some(breach.clone()),
+            breach_reason: Some(Arc::clone(&reason)),
+        };
+        let ctx = Ctx {
+            root: dir.path().to_path_buf(),
+            cwd: dir.path().to_path_buf(),
+            cancel,
+            ask: Arc::new(|_| Box::pin(async { crate::Reply::Cancel })),
+            out: None,
+            read: None,
+            confine_writes: false,
+            web: Arc::default(),
+        };
+        let run = tokio::spawn(async move {
+            crate::shell_run_with(json!({ "command": "sleep 30" }), &ctx, control).await
+        });
+        spawned.notified().await;
+        *reason.lock().unwrap() =
+            Some("command exceeded memory budget (used 5GiB > limit 4GiB)".into());
+        breach.cancel();
+        let err = run.await?.unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed(msg) if msg.contains("command exceeded memory budget")),
+            "{err:?}"
+        );
         Ok(())
     }
 }

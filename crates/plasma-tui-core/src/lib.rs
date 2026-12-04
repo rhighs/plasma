@@ -49,7 +49,10 @@ pub use overlay::{
 pub use prompt::OutboxEntry;
 pub use scroll::TranscriptScroll;
 pub use session::{SessionStatus, SessionSummary, Sessions, model_slug, parse_model_slug};
-pub use settings::{COMPACT_AT, Setting, Settings, THEMES, step_compact_at};
+pub use settings::{
+    COMPACT_AT, RESOURCE_CPU, RESOURCE_MEMORY, Setting, Settings, THEMES, step_compact_at,
+    step_resource_cpu, step_resource_memory,
+};
 pub use tasks::TaskState;
 pub use todo::{TodoItem, TodoStatus};
 pub use transcript::{

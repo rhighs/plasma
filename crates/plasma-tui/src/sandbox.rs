@@ -120,7 +120,8 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         | Effect::UpdateSession { .. }
         | Effect::Compact { .. }
         | Effect::RetryNow { .. }
-        | Effect::FetchSkillSettings => return None,
+        | Effect::FetchSkillSettings
+        | Effect::SetResourceSettings(_) => return None,
     };
     Some(message)
 }

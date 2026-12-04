@@ -438,6 +438,8 @@ pub enum SegmentKind {
     SystemCpu,
     SystemRam,
     SystemDisk,
+    Governor,
+    GovernorQueued,
 }
 
 impl SegmentKind {
@@ -451,6 +453,7 @@ impl SegmentKind {
                 | Self::Subagents
                 | Self::BgShells
                 | Self::Connection
+                | Self::GovernorQueued
         )
     }
 
@@ -459,18 +462,20 @@ impl SegmentKind {
             Self::SystemDisk => 0,
             Self::SystemRam => 1,
             Self::SystemCpu => 2,
-            Self::Place => 3,
-            Self::Context => 4,
-            Self::Cost => 5,
-            Self::Reasoning => 6,
-            Self::Keyword => 7,
+            Self::Governor => 3,
+            Self::Place => 4,
+            Self::Context => 5,
+            Self::Cost => 6,
+            Self::Reasoning => 7,
+            Self::Keyword => 8,
             Self::Model
             | Self::Goal
             | Self::Waiting
             | Self::Questions
             | Self::Subagents
             | Self::BgShells
-            | Self::Connection => 6,
+            | Self::Connection
+            | Self::GovernorQueued => 7,
         }
     }
 }
@@ -493,6 +498,7 @@ pub struct StatusInput<'a> {
     pub focused: bool,
     pub expanded: bool,
     pub system_stats: Option<plasma_tui_core::SystemStats>,
+    pub resources: Option<&'a plasma_protocol::ResourceStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -680,6 +686,9 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme
     if let Some(stats) = input.system_stats {
         append_system_stats(&mut segments, stats, narrow);
     }
+    if let Some(resources) = input.resources {
+        append_governor_stats(&mut segments, resources, narrow);
+    }
     if let Some(goal) = input.goal {
         segments.push(goal_segment(goal));
     }
@@ -758,6 +767,106 @@ fn append_system_stats(
     }
 }
 
+fn compact_bytes(bytes: u64) -> String {
+    if bytes >= TIB {
+        let tb = bytes as f64 / TIB as f64;
+        format!("{tb:.1}T").replace(".0T", "T")
+    } else if bytes >= GIB {
+        let gb = bytes as f64 / GIB as f64;
+        format!("{gb:.1}G").replace(".0G", "G")
+    } else {
+        format!("{}M", bytes.div_ceil(1 << 20))
+    }
+}
+
+fn append_governor_stats(
+    segments: &mut Vec<Segment>,
+    status: &plasma_protocol::ResourceStatus,
+    narrow: bool,
+) {
+    if !status.enabled {
+        return;
+    }
+    let mem_role = if status.mem_limit_bytes > 0 {
+        let pct = ((u128::from(status.mem_used_bytes) * 100) / u128::from(status.mem_limit_bytes))
+            .min(100) as u8;
+        metric_role(pct, 80, 95)
+    } else {
+        TextRole::SystemStats
+    };
+    if status.queued > 0 {
+        let mut parts = vec![SegmentPart {
+            text: "gov ".to_owned(),
+            role: TextRole::SystemStats,
+        }];
+        if status.active > 0 {
+            parts.push(SegmentPart {
+                text: format!("{} run ", status.active),
+                role: TextRole::Running,
+            });
+        }
+        parts.push(SegmentPart {
+            text: format!("{} queued", status.queued),
+            role: TextRole::Waiting,
+        });
+        if !narrow && status.mem_limit_bytes > 0 {
+            parts.push(SegmentPart {
+                text: format!(
+                    " {}/{}",
+                    compact_bytes(status.mem_used_bytes),
+                    compact_bytes(status.mem_limit_bytes)
+                ),
+                role: mem_role,
+            });
+        }
+        segments.push(Segment {
+            kind: SegmentKind::GovernorQueued,
+            parts,
+        });
+        return;
+    }
+    if status.active > 0 {
+        let mut parts = vec![
+            SegmentPart {
+                text: "gov ".to_owned(),
+                role: TextRole::SystemStats,
+            },
+            SegmentPart {
+                text: format!("{} run", status.active),
+                role: TextRole::Running,
+            },
+        ];
+        if !narrow && status.mem_limit_bytes > 0 {
+            parts.push(SegmentPart {
+                text: format!(
+                    " {}/{}",
+                    compact_bytes(status.mem_used_bytes),
+                    compact_bytes(status.mem_limit_bytes)
+                ),
+                role: mem_role,
+            });
+        }
+        segments.push(Segment {
+            kind: SegmentKind::Governor,
+            parts,
+        });
+        return;
+    }
+    segments.push(Segment {
+        kind: SegmentKind::Governor,
+        parts: vec![
+            SegmentPart {
+                text: "gov ".to_owned(),
+                role: TextRole::SystemStats,
+            },
+            SegmentPart {
+                text: "on".to_owned(),
+                role: TextRole::Dim,
+            },
+        ],
+    });
+}
+
 pub fn free_text(bytes: u64) -> String {
     if bytes >= 10 * TIB {
         format!("{}T free", bytes >> 40)
@@ -788,6 +897,8 @@ pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec
                         | SegmentKind::SystemCpu
                         | SegmentKind::SystemRam
                         | SegmentKind::SystemDisk
+                        | SegmentKind::Governor
+                        | SegmentKind::GovernorQueued
                 )
         });
     }

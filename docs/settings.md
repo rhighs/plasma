@@ -31,6 +31,23 @@ max_concurrent = 16                     # max concurrent subagents across sessio
 
 [update]
 channel = "stable"                      # release track for `plasma update`: "stable" or "dev"
+
+[resources]
+enabled = false                         # off by default; also editable live in /settings
+
+[resources.host]
+memory = "75%"                          # percentage ("10%".."95%") or size ("16GiB")
+cpu = "80%"                             # percentage ("10%".."100%") or core count (4)
+# max_processes = 512                   # optional process cap for the host environment
+
+[resources.sandbox]
+memory = "50%"                          # per-sandbox scheduler budget and Docker --memory cap
+cpu = "50%"                             # per-sandbox scheduler budget and Docker --cpus cap
+# max_processes = 256                   # optional Docker --pids-limit and scheduler cap
+
+# [resources.command]
+# memory = "4GiB"                       # optional per-command memory reservation and limit
+# cpu = 2                               # optional per-command CPU reservation and limit
 ```
 
 Unknown and removed keys (such as legacy `yolo`, `memory`, or `[[rule]]`) fail fast with a parse error naming the file.
@@ -86,6 +103,15 @@ Set `[web] allow_private = true` to let `web_fetch` reach localhost and private 
 
 `plasma config set sandbox.image myorg/dev:1.4` sets the image for new sandboxes. Check it with `plasma config get sandbox.image` or return to Plasma's maintained image with `plasma config unset sandbox.image`. Foreground `agent` calls with `isolation: "docker"` use this image too. Set `[sandbox].image` in `~/.plasma/config.toml`, not in the project or the tool call. `plasma sandbox --image <ref>` overrides it once. Existing sandboxes resume their recorded container and image. Setting a default does not pull the image; it must be available locally on the selected Docker machine or pullable there.
 
+### Resource governor
+
+Resource governance is orthogonal to sandboxing and disabled by default (`[resources] enabled = false`). When enabled, each execution environment (the host kernel, each `plasma sandbox`, and each `isolation: "docker"` worker) runs its own in-process scheduler (`[resources.host]` on host, `[resources.sandbox]` in sandboxes), and subagents inherit their environment's scheduler automatically.
+
+- Toggle and adjust `resource governor`, `memory budget`, and `cpu budget` live inside `/settings` (or with `plasma config set resources.enabled true`, `resources.host.memory`, `resources.host.cpu`, `resources.sandbox.memory`, `resources.sandbox.cpu`).
+- On host, `/settings` edits persist to `~/.plasma/config.toml` and take effect immediately on subsequent command admissions (disabling immediately unblocks queued commands). Inside a sandbox, `/settings` updates that sandbox's scheduler for the active session without modifying host config.
+- `[resources]` is user-only in `~/.plasma/config.toml` and rejected in project `.plasma/config.toml`.
+- Budgets clamp to physical machine capacity, and concurrent admissions also check live host memory/CPU pressure so independent environments cannot exhaust the machine. Foreground commands take priority over background and subagent commands; agents remain unaware unless a command is queued or terminated for exceeding its budget.
+
 ### Persistent monitors (macOS)
 
 The agent's `monitor` tool runs a program periodically in the session directory. Its arguments are literal, not shell syntax. Checks run with your account's permissions. Nothing is scheduled by default.
@@ -109,7 +135,7 @@ Channel priority: `--channel` flag, then `[update] channel` in `~/.plasma/config
 
 Every `.plasma/` folder from `~/.plasma` down to your working directory stacks outermost first (`~/.plasma`, `~/code/.plasma`, `~/code/app/.plasma`). Run `plasma init` to generate a commented template `.plasma/config.toml` (run it in `~` for your global config). The project root is the innermost directory below `~` containing `.plasma/`, or else your working directory. Any `.plasma/` owned by another OS user (such as `/tmp/.plasma`) is skipped.
 
-Project `.plasma/config.toml` layers apply directly, including `[mcp.<name>]` and `[web]` settings. User-only sections (`[providers]`, `[tui]`, and `[update]`) load strictly from `~/.plasma/config.toml`.
+Project `.plasma/config.toml` layers apply directly, including `[mcp.<name>]` and `[web]` settings. User-only sections (`[providers]`, `[resources]`, `[sandbox]`, `[tui]`, and `[update]`) load strictly from `~/.plasma/config.toml`.
 
 | File in layer | Merging behavior |
 | --- | --- |

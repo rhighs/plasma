@@ -536,16 +536,28 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         }
     }
     let root = project.then(|| cwd.clone());
-    if opts.image.is_none() {
-        let path = paths.file();
-        opts.image = match fs::read_to_string(&path) {
-            Ok(text) => toml::from_str::<super::FileCfg>(&text)
+    let path = paths.file();
+    let global_cfg = match fs::read_to_string(&path) {
+        Ok(text) => {
+            Some(toml::from_str::<super::FileCfg>(&text).map_err(|e| format!("{path:?}: {e}"))?)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{path:?}: {e}")),
+    };
+    let (default_image, resources) = match global_cfg {
+        Some(cfg) => {
+            let resources = cfg
+                .resources
+                .map(super::parse_resources_cfg)
+                .transpose()
                 .map_err(|e| format!("{path:?}: {e}"))?
-                .sandbox
-                .and_then(|s| s.image),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("{path:?}: {e}")),
-        };
+                .unwrap_or_default();
+            (cfg.sandbox.and_then(|s| s.image), resources)
+        }
+        None => (None, plasma_kernel::ResourceConfig::default()),
+    };
+    if opts.image.is_none() {
+        opts.image = default_image;
     }
     let manifest = match &root {
         Some(root) => workspace::plan(root, &opts.includes)?,
@@ -595,8 +607,14 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         runner: None,
     };
     let _lock = reserve(&dir, &record)?;
-    let r = Runner::create_for(opts.context.as_deref(), opts.image.as_deref(), network, &id)
-        .map_err(|e| format!("{e}; {}", recover(&record)))?;
+    let r = Runner::create_for_with_limits(
+        opts.context.as_deref(),
+        opts.image.as_deref(),
+        network,
+        &id,
+        resources.sandbox_container_limits(),
+    )
+    .map_err(|e| format!("{e}; {}", recover(&record)))?;
     record.runner = Some(r.clone());
     record.phase = Phase::Importing;
     let imported = (|| {

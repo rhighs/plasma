@@ -88,7 +88,8 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         | Effect::FetchSkills
         | Effect::FetchSkillSettings
         | Effect::SetSkillSettings(_)
-        | Effect::SetCompactionAt(_)) => execute_config(client, location, effect).await,
+        | Effect::SetCompactionAt(_)
+        | Effect::SetResourceSettings(_)) => execute_config(client, location, effect).await,
 
         effect @ (Effect::FetchMcp
         | Effect::FetchMcpConfig { .. }
@@ -410,6 +411,12 @@ async fn execute_config(client: &Client, location: Option<&LocationQuery>, effec
             |error| failed(error.to_string()),
             |s| Msg::CompactionAtSaved(s.at),
         ),
+        Effect::SetResourceSettings(patch) => {
+            client.set_resource_settings(&patch).await.map_or_else(
+                |error| failed(error.to_string()),
+                Msg::ResourceSettingsSaved,
+            )
+        }
         _ => Msg::ActionCompleted,
     }
 }

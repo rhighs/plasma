@@ -2,9 +2,8 @@ use crate::layout::{clip_line, fit_end, measure};
 use crate::overlays::marker;
 use crate::sanitise::one_line;
 use crate::theme::{TextRole, Theme};
-use plasma_tui_core::COMPACT_AT;
 use plasma_tui_core::settings::Setting;
-use plasma_tui_core::{Row, RowKind};
+use plasma_tui_core::{COMPACT_AT, RESOURCE_CPU, RESOURCE_MEMORY, Row, RowKind};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
@@ -58,6 +57,21 @@ fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
         Some(setting) => Some(setting.choices().into_iter().map(str::to_owned).collect()),
         None if row.id == "compact:at" => {
             let mut list: Vec<String> = COMPACT_AT.iter().map(|p| format!("{p}%")).collect();
+            if !value.is_empty() && !list.iter().any(|c| c == value) {
+                list.insert(0, value.to_string());
+            }
+            Some(list)
+        }
+        None if row.id == "res:enabled" => Some(vec!["off".to_owned(), "on".to_owned()]),
+        None if row.id == "res:memory" => {
+            let mut list: Vec<String> = RESOURCE_MEMORY.iter().map(|v| (*v).to_owned()).collect();
+            if !value.is_empty() && !list.iter().any(|c| c == value) {
+                list.insert(0, value.to_string());
+            }
+            Some(list)
+        }
+        None if row.id == "res:cpu" => {
+            let mut list: Vec<String> = RESOURCE_CPU.iter().map(|v| (*v).to_owned()).collect();
             if !value.is_empty() && !list.iter().any(|c| c == value) {
                 list.insert(0, value.to_string());
             }

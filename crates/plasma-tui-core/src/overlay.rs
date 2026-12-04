@@ -1164,6 +1164,23 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
             .detail(at.map_or_else(|| "default".to_string(), |p| format!("{p}%")))
             .state(RowState::Ready),
     );
+    let res = state.location.config.resources.clone().unwrap_or_default();
+    rows.push(header("resources"));
+    rows.push(
+        Row::new("res:enabled", "resource governor")
+            .detail(if res.enabled { "on" } else { "off" })
+            .state(RowState::Ready),
+    );
+    rows.push(
+        Row::new("res:memory", "memory budget")
+            .detail(res.memory)
+            .state(RowState::Ready),
+    );
+    rows.push(
+        Row::new("res:cpu", "cpu budget")
+            .detail(res.cpu)
+            .state(RowState::Ready),
+    );
     let modes = state.modes();
     let mut session: Vec<(&str, String)> = [
         ("model", "models"),

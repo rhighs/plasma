@@ -5,8 +5,8 @@ use crate::types::{
     FileDiff, FileEntry, FormAnswer, FormInfo, InboxUser, IntegrationInfo, InterruptResponse,
     LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
     McpServer, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
-    OAuthAttempt, RetryResponse, SessionInfo, SessionPage, SkillInfo, SkillSettings,
-    SkillSettingsPatch, TaskInfo, VcsInfo,
+    OAuthAttempt, ResourceSettings, ResourceSettingsPatch, ResourceStatus, RetryResponse,
+    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, TaskInfo, VcsInfo,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -281,6 +281,15 @@ pub trait Backend: Send + Sync {
     }
     fn set_compaction_at(&self, _at: u8) -> BoxFuture<'_, Result<CompactionSettings>> {
         unimplemented("set_compaction_at")
+    }
+    fn resource_status(&self) -> BoxFuture<'_, Result<ResourceStatus>> {
+        unimplemented("resource_status")
+    }
+    fn set_resource_settings<'a>(
+        &'a self,
+        _patch: &'a ResourceSettingsPatch,
+    ) -> BoxFuture<'a, Result<ResourceSettings>> {
+        unimplemented("set_resource_settings")
     }
     fn mcp_servers<'a>(
         &'a self,
@@ -570,6 +579,15 @@ impl Client {
     }
     pub async fn set_compaction_at(&self, at: u8) -> Result<CompactionSettings> {
         self.backend.set_compaction_at(at).await
+    }
+    pub async fn resource_status(&self) -> Result<ResourceStatus> {
+        self.backend.resource_status().await
+    }
+    pub async fn set_resource_settings(
+        &self,
+        patch: &ResourceSettingsPatch,
+    ) -> Result<ResourceSettings> {
+        self.backend.set_resource_settings(patch).await
     }
     pub async fn mcp_servers(&self, location: Option<&LocationQuery>) -> Result<Vec<McpServer>> {
         self.backend.mcp_servers(location).await

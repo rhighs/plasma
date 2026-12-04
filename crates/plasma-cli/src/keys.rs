@@ -4,7 +4,7 @@ use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | unset <key> | path";
 
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 18] = [
     "model",
     "image_model",
     "sandbox.image",
@@ -14,6 +14,15 @@ const KEYS: [&str; 9] = [
     "web.search.key_env",
     "web.search.url",
     "update.channel",
+    "resources.enabled",
+    "resources.host.memory",
+    "resources.host.cpu",
+    "resources.host.max_processes",
+    "resources.sandbox.memory",
+    "resources.sandbox.cpu",
+    "resources.sandbox.max_processes",
+    "resources.command.memory",
+    "resources.command.cpu",
 ];
 
 fn file() -> Result<PathBuf, String> {
@@ -29,10 +38,24 @@ fn split(key: &str) -> Result<(&str, &str), String> {
 
 fn literal(key: &str, val: &str) -> Result<String, String> {
     match key {
-        "web.allow_private" => match val {
+        "web.allow_private" | "resources.enabled" => match val {
             "true" | "false" => Ok(val.to_owned()),
             _ => Err(format!("{key} is true or false")),
         },
+        "resources.host.memory" | "resources.sandbox.memory" | "resources.command.memory" => val
+            .parse::<plasma_kernel::MemBudget>()
+            .map(plasma_kernel::MemBudget::toml_literal)
+            .map_err(|e| format!("{key}: {e}")),
+        "resources.host.cpu" | "resources.sandbox.cpu" | "resources.command.cpu" => val
+            .parse::<plasma_kernel::CpuBudget>()
+            .map(plasma_kernel::CpuBudget::toml_literal)
+            .map_err(|e| format!("{key}: {e}")),
+        "resources.host.max_processes" | "resources.sandbox.max_processes" => val
+            .parse::<u32>()
+            .ok()
+            .filter(|&n| n >= 1)
+            .map(|n| n.to_string())
+            .ok_or_else(|| format!("{key} must be an integer >= 1")),
         "sandbox.image" if !plasma_tools::docker::valid_image_ref(val) => {
             Err("sandbox.image needs a Docker image reference".into())
         }
@@ -85,6 +108,8 @@ pub fn run(args: &[String]) -> Result<u8, String> {
             match val {
                 Some(toml::Value::String(v)) => println!("{v}"),
                 Some(toml::Value::Boolean(v)) => println!("{v}"),
+                Some(toml::Value::Integer(v)) => println!("{v}"),
+                Some(toml::Value::Float(v)) => println!("{v}"),
                 Some(_) => println!("(not a scalar)"),
                 None => println!("(unset)"),
             }

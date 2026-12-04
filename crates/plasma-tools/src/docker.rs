@@ -21,6 +21,21 @@ const PROXIES: &[&str] = &[
     "NO_PROXY",
 ];
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContainerLimits {
+    pub memory_bytes: Option<u64>,
+    pub cpu_milli: Option<u32>,
+    pub max_processes: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContainerStats {
+    pub cpu_milli: u32,
+    pub memory_bytes: u64,
+    pub memory_limit_bytes: Option<u64>,
+    pub processes: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Runner {
     pub context: String,
@@ -125,7 +140,14 @@ impl Runner {
         image: Option<&str>,
         network: &str,
     ) -> Result<Self, String> {
-        Self::create_inner(context, image, network, None, |_| Ok(()))
+        Self::create_inner(
+            context,
+            image,
+            network,
+            None,
+            ContainerLimits::default(),
+            |_| Ok(()),
+        )
     }
 
     pub fn create_for(
@@ -134,7 +156,17 @@ impl Runner {
         network: &str,
         id: &str,
     ) -> Result<Self, String> {
-        Self::create_inner(context, image, network, Some(id), |_| Ok(()))
+        Self::create_for_with_limits(context, image, network, id, ContainerLimits::default())
+    }
+
+    pub fn create_for_with_limits(
+        context: Option<&str>,
+        image: Option<&str>,
+        network: &str,
+        id: &str,
+        limits: ContainerLimits,
+    ) -> Result<Self, String> {
+        Self::create_inner(context, image, network, Some(id), limits, |_| Ok(()))
     }
 
     pub fn create_for_recorded(
@@ -142,7 +174,16 @@ impl Runner {
         id: &str,
         record: impl FnMut(&Runner) -> Result<(), String>,
     ) -> Result<Self, String> {
-        Self::create_inner(None, image, "none", Some(id), record)
+        Self::create_for_recorded_with_limits(image, id, ContainerLimits::default(), record)
+    }
+
+    pub fn create_for_recorded_with_limits(
+        image: Option<&str>,
+        id: &str,
+        limits: ContainerLimits,
+        record: impl FnMut(&Runner) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::create_inner(None, image, "none", Some(id), limits, record)
     }
 
     fn create_inner(
@@ -150,6 +191,7 @@ impl Runner {
         image: Option<&str>,
         network: &str,
         id: Option<&str>,
+        limits: ContainerLimits,
         mut record: impl FnMut(&Runner) -> Result<(), String>,
     ) -> Result<Self, String> {
         if id.is_some_and(|id| !name(id)) {
@@ -210,6 +252,7 @@ impl Runner {
         for var in PROXIES {
             create.arg("--env").arg(format!("{var}="));
         }
+        apply_container_limits(&mut create, limits);
         r.container = text(
             create.args(["--", &r.image_id, "infinity"]),
             "container create",
@@ -483,6 +526,21 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
         Ok(())
     }
 
+    pub fn stats(&self) -> Result<ContainerStats, String> {
+        let out = text(
+            self.cmd().args([
+                "stats",
+                "--no-stream",
+                "--format",
+                "{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}",
+                "--",
+                &self.container,
+            ]),
+            "container stats",
+        )?;
+        parse_container_stats(&out).ok_or_else(|| "invalid Docker stats output".into())
+    }
+
     pub fn remove_recorded_worker(&self, id: &str) -> Result<bool, String> {
         if !name(id) || self.network != "none" {
             return Err("invalid Docker worker record".into());
@@ -536,6 +594,72 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
         )?;
         Ok(())
     }
+}
+
+fn apply_container_limits(cmd: &mut Command, limits: ContainerLimits) {
+    if let Some(mem) = limits.memory_bytes.filter(|&m| m >= 6 * 1024 * 1024) {
+        cmd.arg("--memory").arg(mem.to_string());
+    }
+    if let Some(cpu_milli) = limits.cpu_milli.filter(|&c| c >= 10) {
+        let whole = cpu_milli / 1000;
+        let frac = cpu_milli % 1000;
+        cmd.arg("--cpus").arg(format!("{whole}.{frac:03}"));
+    }
+    if let Some(pids) = limits.max_processes.filter(|&p| p > 0) {
+        cmd.arg("--pids-limit").arg(pids.to_string());
+    }
+}
+
+fn parse_docker_size(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    let split = s
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(s.len());
+    let num = s[..split].parse::<f64>().ok()?;
+    if !num.is_finite() || num < 0.0 {
+        return None;
+    }
+    let unit = s[split..].trim();
+    let mult: f64 = match unit {
+        "" | "B" | "b" => 1.0,
+        "KiB" | "kiB" => 1024.0,
+        "MiB" | "miB" => 1024.0 * 1024.0,
+        "GiB" | "giB" => 1024.0 * 1024.0 * 1024.0,
+        "TiB" | "tiB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        "kB" | "KB" | "K" => 1_000.0,
+        "MB" | "M" => 1_000_000.0,
+        "GB" | "G" => 1_000_000_000.0,
+        "TB" | "T" => 1_000_000_000_000.0,
+        _ => return None,
+    };
+    let bytes = (num * mult).round();
+    if bytes > u64::MAX as f64 {
+        return None;
+    }
+    Some(bytes as u64)
+}
+
+fn parse_container_stats(output: &str) -> Option<ContainerStats> {
+    let line = output.lines().find(|l| !l.trim().is_empty())?;
+    let mut parts = line.split('\t');
+    let cpu_str = parts.next()?.trim().trim_end_matches('%');
+    let mem_str = parts.next()?.trim();
+    let pids_str = parts.next()?.trim();
+    let cpu_pct = cpu_str
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)?;
+    let cpu_milli = (cpu_pct * 10.0).round().clamp(0.0, f64::from(u32::MAX)) as u32;
+    let (used_str, limit_str) = mem_str.split_once('/')?;
+    let memory_bytes = parse_docker_size(used_str)?;
+    let memory_limit_bytes = parse_docker_size(limit_str);
+    let processes = pids_str.parse::<u32>().ok().unwrap_or(0);
+    Some(ContainerStats {
+        cpu_milli,
+        memory_bytes,
+        memory_limit_bytes,
+        processes,
+    })
 }
 
 fn inspect_image(v: &Value, maintained: bool) -> Result<String, String> {
@@ -625,5 +749,39 @@ mod tests {
             v["Config"] = cfg;
             assert!(inspect_image(&v, false).is_err());
         }
+    }
+
+    #[test]
+    fn container_limits_and_stats_format_and_parse_cleanly() {
+        let mut cmd = Command::new("docker");
+        apply_container_limits(
+            &mut cmd,
+            ContainerLimits {
+                memory_bytes: Some(8 * 1024 * 1024 * 1024),
+                cpu_milli: Some(2500),
+                max_processes: Some(256),
+            },
+        );
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            [
+                "--memory",
+                "8589934592",
+                "--cpus",
+                "2.500",
+                "--pids-limit",
+                "256"
+            ]
+        );
+        let parsed = parse_container_stats("142.50%\t1.5GiB / 8GiB\t23\n");
+        assert_eq!(
+            parsed,
+            Some(ContainerStats {
+                cpu_milli: 1425,
+                memory_bytes: 1_610_612_736,
+                memory_limit_bytes: Some(8 * 1024 * 1024 * 1024),
+                processes: 23,
+            })
+        );
     }
 }

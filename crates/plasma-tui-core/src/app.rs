@@ -1063,6 +1063,7 @@ pub struct AppState {
     pub manage: crate::manage::Manage,
     pub stop_ask: Option<StopAsk>,
     pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
+    pub resource_status: Option<plasma_protocol::ResourceStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
