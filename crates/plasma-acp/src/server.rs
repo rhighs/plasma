@@ -567,19 +567,25 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             }
         };
 
-        let _ = self.kernel.cancel_all(&sid).await;
+        self.kernel
+            .cancel_all(&sid)
+            .await
+            .map_err(map_kernel_error)?;
 
-        if let Some(rx) = waiter
-            && tokio::time::timeout(CLOSE_DRAIN_TIMEOUT, rx).await.is_err()
-        {
-            self.wire
-                .send_update(
-                    sid.as_str(),
-                    SessionUpdate::StateUpdate(StateUpdate::Idle(
-                        IdleStateUpdate::new().stop_reason(StopReason::Cancelled),
-                    )),
-                )
-                .await?;
+        if let Some(rx) = waiter {
+            match tokio::time::timeout(CLOSE_DRAIN_TIMEOUT, rx).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => {
+                    return Err(Error::internal_error()
+                        .data("session close drain waiter was dropped")
+                        .into());
+                }
+                Err(_) => {
+                    return Err(Error::internal_error()
+                        .data("session did not become idle before close timed out")
+                        .into());
+                }
+            }
         }
 
         self.detach_session(&sid).await;
