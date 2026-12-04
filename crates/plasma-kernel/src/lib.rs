@@ -1330,6 +1330,18 @@ impl Kernel {
     }
 
     pub async fn cancel_all(&self, sid: &str) -> Result<bool> {
+        self.cancel_all_with_state(sid)
+            .await
+            .map(|(cancelled, _)| cancelled)
+    }
+
+    pub async fn cancel_all_for_close(&self, sid: &str) -> Result<bool> {
+        self.cancel_all_with_state(sid)
+            .await
+            .map(|(_, cancelled_active)| cancelled_active)
+    }
+
+    async fn cancel_all_with_state(&self, sid: &str) -> Result<(bool, bool)> {
         self.session(sid)?;
         let (cancelled_active, had_queued, dropped_ids) = {
             let mut runs = self.runs();
@@ -1356,7 +1368,10 @@ impl Kernel {
                 .collect();
             self.append(evs).await?;
         }
-        Ok(cancelled_active || had_queued || cancelled_task)
+        Ok((
+            cancelled_active || had_queued || cancelled_task,
+            cancelled_active,
+        ))
     }
 
     pub async fn cancel_queued(&self, sid: &str, request_id: &str) -> Result<bool> {

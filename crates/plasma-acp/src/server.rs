@@ -533,26 +533,37 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let req: CloseSessionRequest = parse_params(params)?;
         let sid = req.session_id.0.to_string();
 
-        let waiter = {
+        let (waiter, bridge_running) = {
             let mut reg = self.registry.lock().await;
             let Some(sess) = reg.sessions.get_mut(&sid) else {
                 return Ok(CloseSessionResponse::new());
             };
-            if self.kernel.running(&sid) || sess.running {
+            let bridge_running = sess.running;
+            if self.kernel.running(&sid) || bridge_running {
                 let (tx, rx) = oneshot::channel();
                 sess.idle_waiter = Some(tx);
-                Some(rx)
+                (Some(rx), bridge_running)
             } else {
-                None
+                (None, false)
             }
         };
 
-        self.kernel
-            .cancel_all(&sid)
+        let cancelled_active = self
+            .kernel
+            .cancel_all_for_close(&sid)
             .await
             .map_err(map_kernel_error)?;
 
-        if let Some(rx) = waiter {
+        if !bridge_running
+            && !cancelled_active
+            && let Some(sess) = self.registry.lock().await.sessions.get_mut(&sid)
+        {
+            sess.idle_waiter = None;
+        }
+
+        if (bridge_running || cancelled_active)
+            && let Some(rx) = waiter
+        {
             match tokio::time::timeout(CLOSE_DRAIN_TIMEOUT, rx).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => {

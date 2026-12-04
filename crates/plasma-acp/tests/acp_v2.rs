@@ -746,6 +746,63 @@ async fn session_cancel_ends_turn_with_cancelled_stop_reason() -> TestResult {
 }
 
 #[tokio::test]
+async fn session_close_drains_admitted_and_active_turns() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_hang("first"), script_hang("second")]).await?;
+    h.init_v2(1).await?;
+
+    let mut session_ids = Vec::new();
+    for id in [2, 4] {
+        let (response, _) = h.call(id, "session/new", json!({ "cwd": h.cwd() })).await?;
+        let created: NewSessionResponse = serde_json::from_value(response["result"].clone())?;
+        session_ids.push(created.session_id.0.to_string());
+    }
+
+    let first_sid = &session_ids[0];
+    h.call(
+        3,
+        "session/prompt",
+        json!({ "sessionId": first_sid, "prompt": [{ "type": "text", "text": "start" }] }),
+    )
+    .await?;
+    let (closed, _) = h
+        .call(5, "session/close", json!({ "sessionId": first_sid }))
+        .await?;
+    assert!(closed.get("error").is_none(), "close failed: {closed}");
+
+    let second_sid = &session_ids[1];
+    let (_, mut updates) = h
+        .call(
+            6,
+            "session/prompt",
+            json!({ "sessionId": second_sid, "prompt": [{ "type": "text", "text": "start" }] }),
+        )
+        .await?;
+    while !updates.iter().any(|n| {
+        matches!(
+            n.update,
+            SessionUpdate::StateUpdate(StateUpdate::Running(_))
+        )
+    }) {
+        let msg = h.recv_raw().await?;
+        if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+            updates.push(serde_json::from_value(msg["params"].clone())?);
+        }
+    }
+    let (closed, close_updates) = h
+        .call(7, "session/close", json!({ "sessionId": second_sid }))
+        .await?;
+    assert!(closed.get("error").is_none(), "close failed: {closed}");
+    assert!(close_updates.iter().any(|n| matches!(
+        &n.update,
+        SessionUpdate::StateUpdate(StateUpdate::Idle(idle))
+            if idle.stop_reason == Some(StopReason::Cancelled)
+    )));
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn list_config_resume_replay_close_and_delete_follow_v2_spec() -> TestResult {
     let mut h = AcpHarness::start(vec![script_text("Hello from Plasma!")]).await?;
     h.init_v2(1).await?;
