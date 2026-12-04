@@ -20,7 +20,7 @@ Phone terminals commonly sit at 32 to 60 columns wide and shrink to 10 to 18 row
 
 ## Hosted verification
 
-**Android verification** runs on pull requests and pushes to `main`. For a validation branch, open a draft pull request or push another commit to its open pull request. The build jobs use the Android NDK to compile debug binaries for API 24 and check each binary's CPU type and Android dynamic linker. The two runtime jobs use those same artifacts:
+**Android verification** runs on pull requests, pushes to `main`, and manual dispatches. To verify a branch without opening a pull request, select **Actions** > **Android verification** in GitHub, choose **Run workflow**, select the branch, then run it. The build jobs use the Android NDK to compile debug binaries for API 24 and check each binary's CPU type and Android dynamic linker. The two runtime jobs use those same artifacts:
 
 - **ARM64:** A native ARM64 Ubuntu runner executes the ARM64 binary in [Termux's container](https://github.com/termux/termux-docker). This checks the Android loader and Termux userspace on a Linux host kernel, not the Android app sandbox.
 - **x86_64:** A hardware-accelerated Android 11 emulator installs the checksum-pinned Termux debug APK and starts the app to unpack its bootstrap. `adb shell run-as com.termux` runs the x86_64 binary as the app user with the Termux shell and prefix. It does not open an interactive Plasma session.
