@@ -16,7 +16,6 @@
 </p>
 
 <p align="center">
-  <a href="#screenshots">Screenshots</a> |
   <a href="#install">Install</a> |
   <a href="docs/cheatsheet.md">Keys &amp; commands</a> |
   <a href="docs/settings.md">Settings</a> |
@@ -31,16 +30,6 @@
     <img alt="Issues" src="https://img.shields.io/github/issues/rhighs/plasma?label=issues">
   </a>
 </p>
-
-## Screenshots
-
-**Inspect a tool call.** Ask which port the server uses, then press `Ctrl+O` to expand the file read. You can see the exact line behind the answer: `port = 8080`.
-
-![Plasma opens server.toml and shows the port setting before answering](assets/demo/file-read.png)
-
-**Follow parallel work.** Open `/tasks` to see one agent reviewing the rollback guide while another checks the smoke tests. Select a task and press `Enter` to inspect it.
-
-![Plasma's task inspector showing the rollback review and smoke-test check both running](assets/demo/parallel.png)
 
 ## Why Plasma
 

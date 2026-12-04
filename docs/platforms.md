@@ -15,6 +15,12 @@ On Linux and macOS, run `./install.sh` to build and symlink `plasma` into `~/.lo
 cargo build --release --locked -p plasma-cli --bin plasma
 ```
 
+## Linux release compatibility
+
+The `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` tarballs target Debian 12 (Bookworm, glibc 2.36). GitHub Actions builds each in a Bookworm container on a runner of the matching architecture. The build uses the full Git history for `plasma --version`; Bookworm has separate build caches from the older Ubuntu builds.
+
+To verify before merging, open a pull request and check the `release` workflow. Both `verify Debian 12` jobs must pass: each downloads its architecture’s tarball, checks its SHA-256, extracts `plasma`, and runs `--version` and `--help` in a clean `debian:bookworm-slim` container. The version must match the checkout. The `publish release` job is skipped on pull requests and on manual runs from feature branches. On `main` and `v*` tag pushes, a failed check blocks publication.
+
 ## Running Linux tests on macOS
 
 Use `script/linux-test` to execute the test suite inside a Docker Linux container with a temporary home directory and a non-root user so Unix permission checks actually run. Cargo registry and build artifacts cache across runs in Docker volumes. Pass standard `cargo test` flags to narrow the run:

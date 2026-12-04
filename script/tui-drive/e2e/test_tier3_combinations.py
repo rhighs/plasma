@@ -1,19 +1,20 @@
 from __future__ import annotations
 
 import re
+import termios
 import time
 from pathlib import Path
 
 from .harness import (
-    ASCII_ORB_CHARS,
     ASCII_SPINNER,
-    BRAILLE_SPINNER,
+    PULSE_SPINNER,
     HALF_BLOCKS,
     ORB_BLOCKS,
     TestCase,
     TestContext,
     TestFailure,
     assert_no_color,
+    assert_pinned_banner,
     first_nonspace_col,
     inspect_sgr,
     normalize_caret,
@@ -25,12 +26,25 @@ from .harness import (
 
 SCENARIO_PATH = Path(__file__).resolve().parent / "scenarios.py"
 
-_STRIP_WORDS_RX = re.compile(
-    r"^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+(?!\d+(?:\.\d+)?s\s+esc\b)(.+?)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc to interrupt\s*$"
-)
-_ASCII_STRIP_WORDS_RX = re.compile(
-    r"^\s*[|/\\-]\s+(?!\d+(?:\.\d+)?s\s+esc\b)(.+?)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc to interrupt\s*$"
-)
+_PULSE_GLYPHS = "".join(sorted(PULSE_SPINNER))
+
+def _strip_words_rx(glyphs: set[str]) -> re.Pattern[str]:
+    return re.compile(
+        rf"^\s*[{re.escape(''.join(sorted(glyphs)))}]\s+(checking the replay output)\s{{2,}}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc interrupt\s*$"
+    )
+
+_STRIP_WORDS_RX = _strip_words_rx(PULSE_SPINNER)
+_ASCII_STRIP_WORDS_RX = _strip_words_rx(ASCII_SPINNER)
+
+def _shimmer_frames(s, pattern: re.Pattern[str], interval_s: float):
+    s.submit("::shell while [ ! -f .shimmer ]; do sleep 0.1; done", settle=False)
+    try:
+        s.wait_for(pattern.pattern)
+        frames = s.sample_frames(count=5, interval_s=interval_s, ansi=True)
+    finally:
+        (s.work_dir / ".shimmer").touch()
+    s.wait_for("shell finished")
+    return frames
 
 def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, object, str]]:
     out: list[tuple[int, object, str]] = []
@@ -82,12 +96,10 @@ def _t3_01(ctx: TestContext) -> None:
             raise TestFailure(f"Malformed composer interior row {idx}: {rows[idx]!r}.\n{snap.dump()}")
 
     above_text = "\n".join(rows[:comp_top])
-    if "✦ ::say first-msg" not in above_text or not re.search(r"^\s{2,}first-msg$", above_text, re.M):
+    if not re.search(r"^ ❯ ::say first-msg$\n(?: *\n)* {2,}first-msg$", above_text, re.M):
         raise TestFailure(f"Expected prompt and reply above composer box.\n{snap.dump()}")
 
-    for idx, ln in enumerate(rows[:comp_top]):
-        if any(c in HALF_BLOCKS or c == "∘" for c in ln) or re.search(r"\bplasma\b", ln):
-            raise TestFailure(f"Orb debris left at row {idx} after first prompt: {ln!r}.\n{snap.dump()}")
+    assert_pinned_banner(snap)
     for idx in range(comp_top, comp_bottom + 1):
         norm_ln = normalize_caret(rows[idx])
         if any(c in HALF_BLOCKS or c == "∘" for c in norm_ln) or re.search(r"\bplasma\b", norm_ln):
@@ -112,15 +124,15 @@ def _t3_02(ctx: TestContext) -> None:
     h2 = s.grab_fast(ansi=True)
     if any(c in ORB_BLOCKS for c in h1.plain_text()):
         raise TestFailure(f"Orb still visible while /home is open.\n{h1.dump()}")
-    if normalize_caret(h1.raw) != normalize_caret(h2.raw):
+    if normalize_caret("\n".join(h1.rows[:-1])) != normalize_caret("\n".join(h2.rows[:-1])):
         raise TestFailure("Orb background ticks did not stop while /home is open")
 
     _, header_ln = h1.find_row(r"\bplasma\b")
     header_col = substring_col(header_ln, "plasma")
     if header_col is None or header_col > 2:
         raise TestFailure(f"/home header 'plasma' not left-aligned: col={header_col}.\n{h1.dump()}")
-    _, hint_ln = h1.find_row("enter start a session")
-    hint_col = substring_col(hint_ln, "enter start a session")
+    _, hint_ln = h1.find_row("enter new")
+    hint_col = substring_col(hint_ln, "enter new")
     if hint_col is None or hint_col > 2:
         raise TestFailure(f"/home hint not left-aligned: col={hint_col}.\n{h1.dump()}")
 
@@ -227,13 +239,12 @@ def _t3_05(ctx: TestContext) -> None:
     if welcome_orb_region(pre[0]) == welcome_orb_region(pre[1]):
         raise TestFailure("Orb did not animate before submit")
 
-    t_combo_start = time.monotonic()
     s.submit(
         "Long wrapped combination prompt requesting read and todo execution across columns [SC:t3_combo_turn]",
         settle=False,
     )
     s.wait_for("Combo step")
-    s.wait_for("esc to interrupt")
+    s.wait_for("esc interrupt")
     live = s.sample_frames(count=5, interval_s=0.10, ansi=True)
     s.provider("release", "t3_gate", sticky=True)
     s.wait_for("t3-combo-done")
@@ -242,12 +253,12 @@ def _t3_05(ctx: TestContext) -> None:
     strip_spinners: list[str] = []
     for f in live:
         for ln in f.plain_rows():
-            if "Combo step" in ln and "✦" not in ln:
-                ch = next((c for c in ln if c in BRAILLE_SPINNER), None)
+            if "Combo step" in ln:
+                ch = next((c for c in ln if c in PULSE_SPINNER), None)
                 if ch:
                     todo_spinners.append(ch)
-            if "esc to interrupt" in ln:
-                ch = next((c for c in ln if c in BRAILLE_SPINNER), None)
+            if "esc interrupt" in ln:
+                ch = next((c for c in ln if c in PULSE_SPINNER), None)
                 if ch:
                     strip_spinners.append(ch)
     if len(set(todo_spinners)) < 2:
@@ -256,7 +267,7 @@ def _t3_05(ctx: TestContext) -> None:
         raise TestFailure(f"Expected animating working-strip spinner, saw {strip_spinners!r}")
 
     settled = s.screen(full=True)
-    r_sum, line_sum = settled.find_row(r"✓\s+called todo, read 2 files\s+▸")
+    settled.find_row(r"●\s+called todo, read 2 files\s+▸")
     _, h1 = settled.find_row("Heading")
     if (substring_col(h1, "Heading") or 99) > 10:
         raise TestFailure(f"Heading not left-aligned: {h1!r}")
@@ -264,15 +275,11 @@ def _t3_05(ctx: TestContext) -> None:
     if "│ A │ B │" not in settled_txt or "│ x │ y │" not in settled_txt:
         raise TestFailure(f"Expected markdown table rows in settled output.\n{settled.dump()}")
 
-    sum_col = max(2, substring_col(line_sum, "called") or 3)
-    s.mouse("click", sum_col, r_sum)
-    clicked_exp = s.screen(full=True)
-    if "f0.txt" not in clicked_exp.plain_text():
-        raise TestFailure(f"Clicking grouped summary did not reveal f0.txt.\n{clicked_exp.dump()}")
-    s.mouse("click", sum_col, r_sum)
-    clicked_col = s.screen(full=True)
-    if "f0.txt" in clicked_col.plain_text():
-        raise TestFailure(f"Second click on grouped summary did not collapse f0.txt.\n{clicked_col.dump()}")
+    if "f0.txt" in settled_txt:
+        raise TestFailure(f"Collapsed group exposed f0.txt.\n{settled.dump()}")
+    pane = s.pane_info()
+    if any(pane[k] for k in ("mouse_any", "mouse_std", "mouse_sgr")):
+        raise TestFailure(f"Expected terminal-owned mouse in fullscreen, got {pane!r}")
 
     s.keys("ctrl+o")
     exp = s.screen(full=True)
@@ -292,10 +299,10 @@ def _t3_05(ctx: TestContext) -> None:
         s.keys("PageUp", settle=False)
         time.sleep(0.1)
         s40 = s.grab_fast()
-    r_u40, u40 = s40.find_row(r"✦\s+Long wrapped")
+    r_u40, u40 = s40.find_row(r"❯\s+Long wrapped")
     rail40 = substring_col(u40, "Long wrapped")
     if first_nonspace_col(u40) != 1 or rail40 != 3:
-        raise TestFailure(f"Wrapped prompt header misaligned at 40x16 (expected ✦@1, text@3): {u40!r}.\n{s40.dump()}")
+        raise TestFailure(f"Wrapped prompt header misaligned at 40x16 (expected ❯@1, text@3): {u40!r}.\n{s40.dump()}")
     rows40 = s40.plain_rows()
     cont40 = []
     for ln in rows40[r_u40 + 1 :]:
@@ -312,15 +319,7 @@ def _t3_05(ctx: TestContext) -> None:
     s.resize("160x48", settle=False)
     time.sleep(0.2)
 
-    gap_wait = 4.3 - (time.monotonic() - t_combo_start)
-    if gap_wait > 0:
-        time.sleep(gap_wait)
-    s.submit("::hold t3shim", settle=False)
-    s.wait_for("holding partial answer")
-    s.wait_for(_STRIP_WORDS_RX.pattern)
-    shim_frames = s.sample_frames(count=5, interval_s=0.12, ansi=True)
-    s.provider("release", "t3shim", sticky=True)
-    s.wait_for("released tail")
+    shim_frames = _shimmer_frames(s, _STRIP_WORDS_RX, 0.12)
 
     shim_spinners = []
     hue_sigs = []
@@ -334,7 +333,7 @@ def _t3_05(ctx: TestContext) -> None:
             if m:
                 cand_idx = idx
                 cand_match = m
-                shim_spinners.append(next(ch for ch in ln if ch in BRAILLE_SPINNER))
+                shim_spinners.append(next(ch for ch in ln if ch in PULSE_SPINNER))
                 break
         if cand_idx is None or cand_match is None:
             raise TestFailure(f"Live activity strip with shimmer words not found in T3-05.\n{f.dump()}")
@@ -398,7 +397,6 @@ def _t3_07(ctx: TestContext) -> None:
     if len(w_orb_hits) < 2 or "plasma" not in w.plain_text():
         raise TestFailure(f"Expected ASCII orb and 'plasma' on welcome screen.\n{w.dump()}")
 
-    t_act0 = time.monotonic()
     s.submit("::reads 3", settle=False)
     s.wait_for("3 reads done")
     settled = s.screen(ansi=True, full=True)
@@ -416,18 +414,10 @@ def _t3_07(ctx: TestContext) -> None:
         for ch in snap.plain_text():
             if ord(ch) > 127:
                 raise TestFailure(f"Found non-ASCII char {ch!r} in {label}.\n{snap.dump()}")
-    if not re.search(r"^\s*\+\s+read\s+3\s+files\s+>", settled.plain_text(), re.M) or "f0.txt" in settled.plain_text():
-        raise TestFailure(f"Expected collapsed ASCII '+ read 3 files  >' summary without f0.txt.\n{settled.dump()}")
+    if not re.search(r"^\s*\*\s+read\s+3\s+files\s+>", settled.plain_text(), re.M) or "f0.txt" in settled.plain_text():
+        raise TestFailure(f"Expected collapsed ASCII '* read 3 files  >' summary without f0.txt.\n{settled.dump()}")
 
-    gap_wait = 4.3 - (time.monotonic() - t_act0)
-    if gap_wait > 0:
-        time.sleep(gap_wait)
-    s.submit("::hold shim256", settle=False)
-    s.wait_for("holding partial answer")
-    s.wait_for(_ASCII_STRIP_WORDS_RX.pattern)
-    live_frames = s.sample_frames(count=5, interval_s=0.12, ansi=True)
-    s.provider("release", "shim256", sticky=True)
-    s.wait_for("released tail")
+    live_frames = _shimmer_frames(s, _ASCII_STRIP_WORDS_RX, 0.12)
 
     spinners = []
     hue_sigs = []
@@ -471,13 +461,13 @@ def _t3_07(ctx: TestContext) -> None:
 
 def _t3_08(ctx: TestContext) -> None:
     s = ctx.new_session("t3_08")
-    s.start(size="100x30", inline=True, yolo=True, scenario=SCENARIO_PATH)
+    s.start(size="100x32", inline=True, yolo=True, scenario=SCENARIO_PATH)
     s.submit("[SC:shell_clean_ab]", settle=False)
     s.wait_for("shell-clean-done", history=True)
     pre = s.screen(scrollback=True, full=True)
     pre_txt = pre.plain_text()
-    if "OUT_A" in pre_txt or ("printf" not in pre_txt and "✓" not in pre_txt):
-        raise TestFailure(f"Expected collapsed shell call ('printf'/'✓') with OUT_A hidden in compact inline mode.\n{pre.dump()}")
+    if "OUT_A" in pre_txt or "OUT_B" in pre_txt or not pre.find_rows(r"^\s*● ran 1 command  ▸$"):
+        raise TestFailure(f"Expected collapsed shell summary with output hidden in compact inline mode.\n{pre.dump()}")
 
     s.submit("/settings", settle=False)
     s.wait_for(r"╭─\s*settings\b", timeout=5.0)
@@ -502,14 +492,26 @@ def _t3_08(ctx: TestContext) -> None:
 
     s.keys("Escape", settle=False)
     time.sleep(0.15)
-    s.resize("70x26", settle=False)
+    tty = s.tmux("display-message", "-p", "-t", s.pane, "#{pane_tty}").stdout.decode().strip()
+    with open(tty, "wb", buffering=0) as pane:
+        termios.tcflow(pane, termios.TCOOFF)
+        try:
+            time.sleep(0.35)
+            s.resize("70x26", settle=False)
+        finally:
+            termios.tcflow(pane, termios.TCOON)
     time.sleep(0.15)
-    s.keys("ctrl+l", settle=False)
-    s.wait_for("OUT_A", history=True)
+    s.keys("ctrl+l")
     post = s.screen(scrollback=True, full=True)
-    post_txt = post.plain_text()
-    if "OUT_A" not in post_txt or "OUT_B" not in post_txt or "⎿" not in post_txt:
-        raise TestFailure(f"Expected Ctrl+L reprint to reveal OUT_A/OUT_B under '⎿'.\n{post.dump()}")
+    history = r"^ ❯ \[SC:shell_clean_ab\]$\n\s*● ran 1 command  ▸\s*\n +shell-clean-done$"
+    if len(re.findall(history, post.plain_text(), re.M)) != 1 or "OUT_A" in post.plain_text():
+        raise TestFailure(f"Ctrl+L after resize should preserve committed compact history.\n{post.dump()}")
+
+    s.submit("[SC:shell_clean_ab]", settle=False)
+    s.wait_for(r"^\s*⎿\s+OUT_A$", history=True)
+    full = s.screen(scrollback=True, full=True)
+    if not re.search(r"^\s*⎿\s+OUT_A\n +OUT_B$", full.plain_text(), re.M):
+        raise TestFailure(f"Expected new full-mode shell output under '⎿'.\n{full.dump()}")
 
 def _t3_09(ctx: TestContext) -> None:
     s = ctx.new_session("t3_09")
@@ -527,7 +529,7 @@ def _t3_09(ctx: TestContext) -> None:
     for idx_f, f in enumerate(live):
         rows = f.plain_rows()
         main_idx = next(
-            (i for i, ln in enumerate(rows) if re.search(r"›\s+[●◉◎○]\s+main\b", ln)),
+            (i for i, ln in enumerate(rows) if re.search(rf"›\s+[{_PULSE_GLYPHS}]\s+main\b", ln)),
             None,
         )
         if main_idx is None:
@@ -539,13 +541,13 @@ def _t3_09(ctx: TestContext) -> None:
         frame_trans = [
             m.group(1)
             for ln in above_rows
-            for m in [re.search(r"^\s+([●◉◎○])\s+child-0\b", ln)]
+            for m in [re.search(rf"^\s+([{_PULSE_GLYPHS}])\s+child-0\b", ln)]
             if m
         ]
         frame_panel = [
             m.group(1)
             for ln in panel_rows
-            for m in [re.search(r"^\s{2}([●◉◎○])\s+child-0\b", ln)]
+            for m in [re.search(rf"^  ([{_PULSE_GLYPHS}])\s+child-0\b", ln)]
             if m
         ]
         if not frame_trans:
@@ -556,7 +558,7 @@ def _t3_09(ctx: TestContext) -> None:
             raise TestFailure(
                 f"Live agents-panel 'child-0' row not found below main_idx={main_idx} in frame {idx_f}.\n{f.dump()}"
             )
-        if not any(re.search(r"^\s{2}[●◉◎○]\s+child-1\b", ln) for ln in panel_rows):
+        if not any(re.search(rf"^  [{_PULSE_GLYPHS}]\s+child-1\b", ln) for ln in panel_rows):
             raise TestFailure(
                 f"Live agents-panel 'child-1' row not found below main_idx={main_idx} in frame {idx_f}.\n{f.dump()}"
             )
@@ -584,6 +586,7 @@ def _t3_10(ctx: TestContext) -> None:
         size="100x32",
         yolo=True,
         files={f"f{i}.txt": f"t{i}\n" for i in range(3)},
+        scenario=SCENARIO_PATH,
         env={"NO_COLOR": "1"},
     )
     time.sleep(0.25)
@@ -592,12 +595,7 @@ def _t3_10(ctx: TestContext) -> None:
     if not any(c in "░▒▓" for c in welcome_orb_region(w)):
         raise TestFailure(f"Expected shaded mono blocks (░▒▓) orb.\n{w.dump()}")
 
-    s.submit("::hold mono-test", settle=False)
-    s.wait_for("holding partial answer")
-    s.wait_for(_STRIP_WORDS_RX.pattern)
-    live_frames = s.sample_frames(count=5, interval_s=0.18, ansi=True)
-    s.provider("release", "mono-test", sticky=True)
-    s.wait_for("released tail")
+    live_frames = _shimmer_frames(s, _STRIP_WORDS_RX, 0.18)
 
     spinners = []
     bold_counts = []
@@ -611,7 +609,7 @@ def _t3_10(ctx: TestContext) -> None:
             if m:
                 cand_idx = idx
                 cand_match = m
-                spinners.append(next(ch for ch in ln if ch in BRAILLE_SPINNER))
+                spinners.append(next(ch for ch in ln if ch in PULSE_SPINNER))
                 break
         if cand_idx is None or cand_match is None:
             raise TestFailure(f"NO_COLOR live activity strip with shimmer words not found.\n{f.dump()}")
@@ -621,7 +619,7 @@ def _t3_10(ctx: TestContext) -> None:
         bold_counts.append(len(bold_band))
         bold_sigs.append(bold_band)
     if len(set(spinners)) < 2:
-        raise TestFailure(f"Expected animated braille spinner under NO_COLOR=1, saw {spinners!r}")
+        raise TestFailure(f"Expected animated pulse spinner under NO_COLOR=1, saw {spinners!r}")
     if sum(1 for b in bold_counts if b > 0) < 3 or len({b for b in bold_sigs if b}) < 2:
         raise TestFailure(f"Expected shifting bold shimmer under NO_COLOR=1 (counts={bold_counts!r}): {bold_sigs!r}")
 
@@ -637,10 +635,10 @@ def _t3_10(ctx: TestContext) -> None:
     settled = s.screen(ansi=True, full=True)
     assert_no_color(settled.raw, "T3-10 settled")
 
-    r_u, u_line = settled.find_row(r"✦\s+This wrapped user prompt")
+    r_u, u_line = settled.find_row(r"❯\s+This wrapped user prompt")
     rail = substring_col(u_line, "This wrapped")
     if first_nonspace_col(u_line) != 1 or rail != 3:
-        raise TestFailure(f"Wrapped prompt header misaligned (expected ✦@1, text@3): {u_line!r}.\n{settled.dump()}")
+        raise TestFailure(f"Wrapped prompt header misaligned (expected ❯@1, text@3): {u_line!r}.\n{settled.dump()}")
     rows_s = settled.plain_rows()
     cont = []
     for ln in rows_s[r_u + 1 :]:
@@ -654,10 +652,11 @@ def _t3_10(ctx: TestContext) -> None:
             raise TestFailure(f"Wrapped prompt continuation drifted from col {rail}: {ln!r}.\n{settled.dump()}")
 
     txt = settled.plain_text()
-    if not re.search(r"^\s*✓\s+read\s+3\s+files.*▸", txt, re.M):
-        raise TestFailure(f"Expected collapsed '✓ read 3 files ... ▸' under NO_COLOR=1.\n{settled.dump()}")
+    if not re.search(r"^\s*●\s+read\s+3\s+files.*▸", txt, re.M):
+        raise TestFailure(f"Expected collapsed '● read 3 files ... ▸' under NO_COLOR=1.\n{settled.dump()}")
 
     s.keys("ctrl+o")
+    s.keys("End")
     exp = s.screen(ansi=True, full=True)
     assert_no_color(exp.raw, "T3-10 expanded")
     exp_txt = exp.plain_text()
@@ -665,14 +664,14 @@ def _t3_10(ctx: TestContext) -> None:
         raise TestFailure(f"Expected Ctrl+O to reveal '▾' and 'f0.txt' under NO_COLOR=1.\n{exp.dump()}")
 
 TESTS: list[TestCase] = [
-    TestCase("T3-01", 3, "E5+E6", "Inline top orb cleanup on first prompt", _t3_01),
+    TestCase("T3-01", 3, "E5+E6", "Inline banner stays above the first prompt", _t3_01),
     TestCase("T3-02", 3, "E5+E2", "Fullscreen /home hides orb and pauses ticks", _t3_02),
     TestCase("T3-03", 3, "E5+E6", "Overlays Ctrl+P and Ctrl+S pause orb ticks", _t3_03),
     TestCase("T3-04", 3, "E5+E6+E2", "Orb resize ladder in fullscreen & inline", _t3_04),
-    TestCase("T3-05", 3, "E1+E2+E3+E4+E5", "Full combo: orb -> held reads/todo -> click/Ctrl+O -> resize -> scroll", _t3_05),
+    TestCase("T3-05", 3, "E1+E2+E3+E4+E5", "Full combo: orb -> held reads/todo -> terminal mouse/Ctrl+O -> resize -> scroll", _t3_05),
     TestCase("T3-06", 3, "E5+E6", "Inline welcome resize keeps history_size == 0", _t3_06),
     TestCase("T3-07", 3, "E1+E3+E4+E5+E6", "Light + 256-color + ASCII + compact + shimmer", _t3_07),
-    TestCase("T3-08", 3, "E1+E3+E6", "Inline /settings tools=full + resize + Ctrl+L reprint", _t3_08),
+    TestCase("T3-08", 3, "E1+E3+E6", "Inline /settings tools=full + resize + Ctrl+L preserves history", _t3_08),
     TestCase("T3-09", 3, "E3+E4+E2", "Subagent live indicators and completed child results", _t3_09),
     TestCase("T3-10", 3, "E2+E3+E4+E5+E6", "NO_COLOR=1 + Blocks glyphs full-session matrix", _t3_10),
 ]

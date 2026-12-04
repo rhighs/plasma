@@ -271,7 +271,7 @@ mod tests {
                 .err()
                 .ok_or("expected confinement error")?;
             assert!(
-                matches!(&err, Error::Denied(msg) if msg.contains("write outside worktree") && msg.contains(&root.display().to_string())),
+                matches!(&err, Error::Denied(msg) if msg.contains("write outside worktree") && msg.contains(&subject(&root))),
                 "{err}"
             );
         }

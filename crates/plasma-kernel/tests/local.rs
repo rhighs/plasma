@@ -2218,7 +2218,11 @@ async fn background_shell_failure_and_log_tail_are_retrievable_locally() -> Test
             WAIT,
             h.client.user_shell(
                 &sid,
-                "printf 'shell-stdout\\n'; printf 'shell-stderr\\n' >&2; exit 7",
+                if cfg!(windows) {
+                    "echo shell-stdout; [Console]::Error.WriteLine('shell-stderr'); exit 7"
+                } else {
+                    "printf 'shell-stdout\\n'; printf 'shell-stderr\\n' >&2; exit 7"
+                },
                 true,
             ),
         )
@@ -2264,7 +2268,7 @@ async fn background_shell_cancellation_is_scoped_to_its_task_locally() -> Test {
         let second = h.session().await?;
         let mut ev = h.events().await?;
         for sid in [&first, &second] {
-            tokio::time::timeout(WAIT, h.client.user_shell(sid, "exec sleep 60", true)).await??;
+            tokio::time::timeout(WAIT, h.client.user_shell(sid, "sleep 60", true)).await??;
         }
         let a = shell_task_event(&mut ev, &first, |task| task["status"] == "running").await?;
         let b = shell_task_event(&mut ev, &second, |task| task["status"] == "running").await?;

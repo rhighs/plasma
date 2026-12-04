@@ -1,4 +1,5 @@
 use std::fs::{self, File};
+#[cfg(unix)]
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 

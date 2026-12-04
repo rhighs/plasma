@@ -100,9 +100,20 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
     assert_ne!(id, "msg_local-1", "ids must not repeat across processes");
     assert_ne!(prompt_id("local-2"), id);
     let (client, recording) = backend(vec![admitted(&id), admitted(&id)]);
+    let (path, uri) = if cfg!(windows) {
+        (
+            "C:/work/my proj/src/main.rs",
+            "file:///C:/work/my%20proj/src/main.rs",
+        )
+    } else {
+        (
+            "/work/my proj/src/main.rs",
+            "file:///work/my%20proj/src/main.rs",
+        )
+    };
     let files = vec![plasma_tui_core::AttachedFile {
         path: "src/main.rs".to_string(),
-        absolute: "/work/my proj/src/main.rs".to_string(),
+        absolute: path.to_owned(),
         start: 5,
         end: 17,
     }];
@@ -144,7 +155,7 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
     assert_eq!(
         requests[1].body["files"],
         json!([{
-            "uri": "file:///work/my%20proj/src/main.rs",
+            "uri": uri,
             "name": "src/main.rs",
             "mention": { "start": 5, "end": 17, "text": "@src/main.rs" }
         }])

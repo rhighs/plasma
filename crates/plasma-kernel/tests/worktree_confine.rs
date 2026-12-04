@@ -274,7 +274,12 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
     wait_turn(&mut rx, &parent_sid).await?;
 
     let tasks = k.tasks(&parent_sid).await?;
-    assert_eq!(tasks.len(), 1);
+    assert_eq!(
+        tasks.len(),
+        1,
+        "{:?}",
+        k.reader().await?.messages(&parent_sid)?.val
+    );
     assert_eq!(tasks[0].status, "completed", "{tasks:?}");
     let child_sid = tasks[0].session_id.clone();
     let child_session = k
@@ -287,6 +292,13 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
         .ok_or("child session not found")?;
     let wt_root = PathBuf::from(&child_session.directory).canonicalize()?;
     let wt_str = wt_root.display().to_string();
+    let names_worktree = |msg: &str| {
+        msg.split_once("write outside worktree ")
+            .and_then(|(_, s)| s.split_once(" is not allowed;").map(|(root, _)| root))
+            .and_then(|root| std::fs::canonicalize(root).ok())
+            .as_ref()
+            == Some(&wt_root)
+    };
 
     {
         let bodies = seen.lock().map_err(|_| "lock poisoned")?;
@@ -323,7 +335,7 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
         assert_eq!(part["status"], "error", "{cid}: {part}");
         let output = part["output"].as_str().unwrap_or_default();
         assert!(
-            output.contains("write outside worktree") && output.contains(&wt_str),
+            names_worktree(output),
             "{cid} error should name worktree {wt_str}: {output}"
         );
     }
@@ -374,7 +386,7 @@ async fn worktree_subagent_confines_writes_and_edits_before_and_after_restart() 
     assert_eq!(r1["status"], "error", "{r1}");
     let r1_out = r1["output"].as_str().unwrap_or_default();
     assert!(
-        r1_out.contains("write outside worktree") && r1_out.contains(&wt_str),
+        names_worktree(r1_out),
         "post-restart error should name worktree {wt_str}: {r1_out}"
     );
     let r2 = tool_part2("r2").ok_or("missing r2")?;

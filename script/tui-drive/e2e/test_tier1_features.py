@@ -7,7 +7,7 @@ from pathlib import Path
 from .harness import (
     ASCII_ORB_CHARS,
     ASCII_SPINNER,
-    BRAILLE_SPINNER,
+    PULSE_SPINNER,
     HALF_BLOCKS,
     MONO_ORB_BLOCKS,
     ORB_BLOCKS,
@@ -15,6 +15,7 @@ from .harness import (
     TestContext,
     TestFailure,
     assert_no_color,
+    assert_pinned_banner,
     classify_plasma_hue,
     contrast_ratio,
     display_width,
@@ -30,6 +31,18 @@ from .mocks import LocalHttpServer, mcp_config_toml, write_mock_mcp_server
 
 SCENARIO_PATH = Path(__file__).resolve().parent / "scenarios.py"
 
+def _full_tools(s) -> None:
+    s.submit("/settings")
+    s.wait_for(r"╭─\s*settings\b")
+    for _ in range(8):
+        if s.grab_fast().find_rows(r"›\s+tool calls\s+compact"):
+            break
+        s.keys("Down")
+    else:
+        raise TestFailure(f"Could not select compact tool calls.\n{s.grab_fast().dump()}")
+    s.keys("Right")
+    s.keys("Escape")
+
 def _t1_e1_01(ctx: TestContext) -> None:
     s = ctx.new_session("t1e101")
     s.start(
@@ -37,16 +50,14 @@ def _t1_e1_01(ctx: TestContext) -> None:
         yolo=True,
         files={f"f{i}.txt": f"file {i}\n" for i in range(4)},
     )
+    _full_tools(s)
     s.submit("::reads 4", settle=False)
     s.wait_for("4 reads done")
-    pre = s.screen(full=True)
-    r_sum, sum_line = pre.find_row(r"▸")
-    s.mouse("click", max(2, substring_col(sum_line, "✓") or 3), r_sum)
     snap = s.screen(full=True)
     rows = snap.plain_rows()
     read_rows = [i for i, ln in enumerate(rows) if re.search(r"read\b.*f[0-3]\.txt", ln)]
-    if len(read_rows) < 4:
-        raise TestFailure(f"Expected 4 read call rows after expanding group, got {read_rows}.\n{snap.dump()}")
+    if len(read_rows) != 4 or any(f"f{n}.txt" not in rows[i] for n, i in enumerate(read_rows)):
+        raise TestFailure(f"Expected one ordered call per requested file, got {read_rows}.\n{snap.dump()}")
     for a, b in zip(read_rows, read_rows[1:]):
         if b - a != 1:
             raise TestFailure(
@@ -62,6 +73,7 @@ def _t1_e1_02(ctx: TestContext) -> None:
         scenario=SCENARIO_PATH,
         files={"a.txt": "old\n", "b.txt": "ok\n"},
     )
+    _full_tools(s)
     s.submit('::tool read {"path":"a.txt"}', settle=False)
     s.wait_for("read finished")
     s.submit("[SC:read_edit_read]", settle=False)
@@ -76,7 +88,8 @@ def _t1_e1_02(ctx: TestContext) -> None:
     edit_hdr = edit_rows[0]
     if not (first_read < edit_hdr < second_read):
         raise TestFailure(f"Unexpected ordering reads={read_rows}, edit={edit_hdr}.\n{snap.dump()}")
-    if "✓" not in rows[edit_hdr] or "✗" in "\n".join(rows[first_read : second_read + 2]):
+    if not all(any(re.match(pattern, row) for row in rows[edit_hdr:second_read])
+               for pattern in (r"^\s*● edit a\.txt", r"^\s*- old$", r"^\s*\+ new$")):
         raise TestFailure(f"Expected succeeded edit diff in read_edit_read.\n{snap.dump()}")
     if rows[first_read + 1].strip() != "" or rows[edit_hdr - 1].strip() != "" or edit_hdr - first_read != 2:
         raise TestFailure(
@@ -112,7 +125,7 @@ def _t1_e1_03(ctx: TestContext) -> None:
 
 def _t1_e1_04(ctx: TestContext) -> None:
     s = ctx.new_session("t1e104")
-    s.start(size="100x30", scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor"})
+    s.start(size="100x30", scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor", "PLASMA_THEME_BACKGROUND": "opaque"})
     s.submit("[SC:fence_rust]", settle=False)
     s.wait_for(r"fn main\(\)")
     s.submit("[SC:fence_plain]", settle=False)
@@ -125,7 +138,7 @@ def _t1_e1_04(ctx: TestContext) -> None:
         return idx < len(ansi_lines) and any(sp.bg is not None for sp in ansi_lines[idx])
 
     r_fn, _ = snap.find_row(r"fn main\(\)")
-    if "rust" not in rows[r_fn - 1]:
+    if rows[r_fn - 1].strip() != "rust" or not row_has_bg(r_fn):
         raise TestFailure(f"Expected 'rust' header immediately above fn main(), got {rows[r_fn - 1]!r}.\n{snap.dump()}")
     if row_has_bg(r_fn + 1) or rows[r_fn + 1].strip() != "":
         raise TestFailure(f"Expected no bottom padding row inside rust fence, got {rows[r_fn + 1]!r}.\n{snap.dump()}")
@@ -168,10 +181,10 @@ def _t1_e2_01(ctx: TestContext) -> None:
     s.submit(prompt, settle=False)
     s.wait_for(r"ok#\d+")
     snap = s.screen(full=True)
-    r0, line0 = snap.find_row(r"✦\s+This is a very long")
+    r0, line0 = snap.find_row(r"❯\s+This is a very long")
     text_col = substring_col(line0, "This")
     if text_col is None or text_col == 0:
-        raise TestFailure(f"Could not find 'This' after '✦ ': {line0!r}")
+        raise TestFailure(f"Could not find 'This' after '❯ ': {line0!r}")
     rows = snap.plain_rows()
     cont = []
     for ln in rows[r0 + 1 :]:
@@ -224,7 +237,7 @@ def _t1_e2_03(ctx: TestContext) -> None:
     compact_rx = r"nothing to compact|compacting the session|compaction (?:running|done|failed)|summar"
     s.wait_for(compact_rx, ignore_case=True)
     snap = s.screen(full=True)
-    _, u_line = snap.find_row(r"✦\s+::reason")
+    _, u_line = snap.find_row(r"❯\s+::reason")
     _, r_line = snap.find_row(r"^\s+deliberating step")
     _, p_line = snap.find_row(r"^\s+reasoned answer")
     _, n_line = snap.find_row(re.compile(compact_rx, re.I))
@@ -265,26 +278,26 @@ def _t1_e2_04(ctx: TestContext) -> None:
     s.wait_for("edit finished")
     s.keys("ctrl+o")
     snap = s.screen(full=True)
-    _, u_line = snap.find_row(r"✦\s+\[SC:single_edit\]")
-    _, t_line = snap.find_row(r"[✓✗]\s+edit\b.*app\.rs")
+    _, u_line = snap.find_row(r"❯\s+\[SC:single_edit\]")
+    _, t_line = snap.find_row(r"●\s+edit\b.*app\.rs")
     _, p_line = snap.find_row("edit finished")
     c_u = substring_col(u_line, "[SC:single_edit]")
     c_p = substring_col(p_line, "edit finished")
     c_t_glyph = first_nonspace_col(t_line)
     c_t_edit = substring_col(t_line, "edit")
-    if not (c_u == c_p == c_t_edit == 3) or c_t_glyph != 1:
+    if not (c_u == c_p == c_t_glyph == 3 and c_t_edit == 5):
         raise TestFailure(
             f"Tool/prompt rail mismatch: user={c_u}, prose={c_p}, glyph={c_t_glyph}, edit={c_t_edit}.\n{snap.dump()}"
         )
-    diff_rows = [(i, ln) for i, ln in snap.find_rows(r"^\s*[+-]\s+fn f") if "✦" not in ln]
+    diff_rows = [(i, ln) for i, ln in snap.find_rows(r"^\s*[+-]\s+fn f") if "❯" not in ln]
     if len(diff_rows) < 2:
         raise TestFailure(f"Expected >= 2 diff lines ('-' and '+'), got {diff_rows}.\n{snap.dump()}")
     for _, dln in diff_rows:
         dc = first_nonspace_col(dln)
         code_col = substring_col(dln, "fn f")
-        if dc != c_u or code_col != c_u + 2:
+        if dc != c_t_edit or code_col != c_t_edit + 2:
             raise TestFailure(
-                f"Diff line rail misaligned (expected sign@{c_u}, code@{c_u + 2}; got sign@{dc}, code@{code_col}): {dln!r}.\n{snap.dump()}"
+                f"Diff line rail misaligned (expected sign@{c_t_edit}, code@{c_t_edit + 2}; got sign@{dc}, code@{code_col}): {dln!r}.\n{snap.dump()}"
             )
 
 def _t1_e2_05(ctx: TestContext) -> None:
@@ -301,15 +314,15 @@ def _t1_e2_05(ctx: TestContext) -> None:
     w_word_col = substring_col(w_line, "plasma")
 
     s.submit("[SC:todo_hold g1:Audit rails]", settle=False)
-    s.wait_for(r"^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏○]\s+Audit rails")
+    s.wait_for(r"^\s*[●◉◎○]\s+Audit rails")
     live = s.grab_fast()
     _, todo_hdr = live.find_row(r"^\s*Tasks\b")
-    _, todo_item = live.find_row(r"^\s+[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏○]\s+Audit rails")
+    _, todo_item = live.find_row(r"^\s+[●◉◎○]\s+Audit rails")
     act_rows = [
         (i, ln)
         for i, ln in enumerate(live.plain_rows())
-        if any(ch in BRAILLE_SPINNER for ch in ln)
-        and re.search(r"esc to interrupt|working|streaming|running|thinking", ln, re.I)
+        if any(ch in PULSE_SPINNER for ch in ln)
+        and re.search(r"esc interrupt|working|streaming|running|thinking", ln, re.I)
         and "Audit rails" not in ln
     ]
     if len(act_rows) != 1:
@@ -338,8 +351,7 @@ def _t1_e3_01(ctx: TestContext) -> None:
     s.wait_for("shell-clean-done")
     snap = s.screen(full=True)
     txt = snap.plain_text()
-    if "✓" not in txt:
-        raise TestFailure(f"Expected collapsed '✓' tool row.\n{snap.dump()}")
+    snap.find_row(r"^\s*● ran 1 command(?:  [^ ]+)?  ▸$")
     for hidden in ("LINE_OUT_1", "LINE_OUT_2"):
         if hidden in txt:
             raise TestFailure(f"Expected {hidden!r} to be collapsed/hidden in compact mode.\n{snap.dump()}")
@@ -350,7 +362,7 @@ def _t1_e3_02(ctx: TestContext) -> None:
         mcp_script = write_mock_mcp_server(s.drive_dir / "mock_mcp.py")
         cfg = "\n[web]\nallow_private = true\n" + mcp_config_toml(mcp_script, "mock")
         s.start(
-            size="120x36",
+            size="120x60",
             yolo=True,
             scenario=SCENARIO_PATH,
             config=cfg,
@@ -372,40 +384,28 @@ def _t1_e3_02(ctx: TestContext) -> None:
         ):
             if hidden in txt:
                 raise TestFailure(f"Expected tool output {hidden!r} collapsed by default.\n{snap.dump()}")
-        r_sum, sum_line = snap.find_row(r"✓.*▸")
-        for expected in ("fetched 1 page", "called mock 2 times"):
+        _, sum_line = snap.find_row(r"^\s*● .*  ▸$")
+        for expected in ("ran 2 searches", "read 1 file", "fetched 1 page", "called mock 2 times"):
             if expected not in sum_line:
                 raise TestFailure(f"Expected {expected!r} in grouped summary {sum_line!r}.\n{snap.dump()}")
 
-        s.mouse("click", max(2, substring_col(sum_line, "✓") or 3), r_sum)
+        s.keys("ctrl+o")
         expanded = s.screen(full=True)
-        exp_txt = expanded.plain_text()
-        if "✗" in exp_txt or "⎿" in exp_txt:
-            raise TestFailure(f"Expected no failures or expanded bodies when opening group.\n{expanded.dump()}")
-        for hidden in (
-            "ALPHA_BODY_HIDDEN",
-            "LOCAL_FETCH_OK_1",
-            "MOCK_PING_LINE1",
-            "MOCK_LIST_ENTRY_1",
-        ):
-            if hidden in exp_txt:
-                raise TestFailure(f"Expected {hidden!r} still collapsed per-call after opening group.\n{expanded.dump()}")
+        for marker in ("ALPHA_BODY_HIDDEN", "LOCAL_FETCH_OK_1", "MOCK_PING_LINE1", "MOCK_LIST_ENTRY_1"):
+            expanded.find_row(marker)
         call_rows: list[int] = []
         for call_rx in (
-            r"✓\s+grep\b",
-            r"✓\s+glob\b",
-            r"✓\s+read\b.*alpha\.rs",
-            r"✓\s+fetch\b",
-            r"✓\s+mock\s+›\s+ping\b",
-            r"✓\s+mock\s+›\s+list\b",
+            r"●\s+grep\b",
+            r"●\s+glob\b",
+            r"●\s+read\b.*alpha\.rs",
+            r"●\s+fetch\b",
+            r"●\s+mock\s+›\s+ping\b",
+            r"●\s+mock\s+›\s+list\b",
         ):
             r_call, _ = expanded.find_row(call_rx)
             call_rows.append(r_call)
-        for a, b in zip(call_rows, call_rows[1:]):
-            if b - a != 1:
-                raise TestFailure(
-                    f"Expected all 6 settled non-diff calls to collapse to 1 consecutive row each, got {call_rows}.\n{expanded.dump()}"
-                )
+        if call_rows != sorted(call_rows):
+            raise TestFailure(f"Tool call order changed: {call_rows}.\n{expanded.dump()}")
 
 def _t1_e3_03(ctx: TestContext) -> None:
     s = ctx.new_session("t1e303")
@@ -417,7 +417,7 @@ def _t1_e3_03(ctx: TestContext) -> None:
     s.submit("::reads 4", settle=False)
     s.wait_for("4 reads done")
     snap = s.screen(full=True)
-    r_sum, line = snap.find_row(r"✓.*read.*4|✓.*4.*read")
+    r_sum, line = snap.find_row(r"●.*read.*4|●.*4.*read")
     if "▸" not in line or "▾" in line:
         raise TestFailure(f"Expected closed '▸' chevron on grouped summary row {r_sum}: {line!r}.\n{snap.dump()}")
     txt = snap.plain_text()
@@ -435,25 +435,21 @@ def _t1_e3_04(ctx: TestContext) -> None:
     s.submit("::reads 3", settle=False)
     s.wait_for("3 reads done")
     snap1 = s.screen(full=True)
-    r_sum, sum_line = snap1.find_row(r"▸")
-    col = max(2, substring_col(sum_line, "✓") or 3)
-    s.mouse("click", col, r_sum)
-
-    snap2 = s.screen(full=True)
-    r_sum2, sum_line2 = snap2.find_row(r"▾")
-    r_call, call_line = snap2.find_row(r"f0\.txt")
-    call_col = max(2, substring_col(call_line, "read") or 4)
-    s.mouse("click", call_col, r_call)
-
-    snap3 = s.screen(full=True)
-    if "FILE_BODY_0" not in snap3.plain_text():
-        raise TestFailure(f"Expected FILE_BODY_0 expanded after clicking call row.\n{snap3.dump()}")
-
-    r_sum3, _ = snap3.find_row(r"▾")
-    s.mouse("click", col, r_sum3)
-    snap4 = s.screen(full=True)
-    if "▸" not in snap4.plain_text() or "FILE_BODY_0" in snap4.plain_text():
-        raise TestFailure(f"Expected group collapsed back to '▸' on second click.\n{snap4.dump()}")
+    snap1.find_row(r"^\s*● read 3 files(?:  [^ ]+)?  ▸$")
+    info = s.pane_info()
+    if any(info[key] for key in ("mouse_any", "mouse_std", "mouse_sgr")):
+        raise TestFailure(f"Mouse capture prevents native selection: {info}")
+    s.keys("ctrl+o")
+    opened = s.screen(full=True)
+    opened.find_row(r"^\s*● read 3 files(?:  [^ ]+)?  ▾$")
+    for i in range(3):
+        opened.find_row(rf"^\s*● read f{i}\.txt")
+        opened.find_row(rf"⎿.*FILE_BODY_{i}")
+    s.keys("ctrl+o")
+    closed = s.screen(full=True)
+    closed.find_row(r"^\s*● read 3 files(?:  [^ ]+)?  ▸$")
+    if closed.find_rows(r"f[0-2]\.txt|FILE_BODY_"):
+        raise TestFailure(f"Read details remained after collapse.\n{closed.dump()}")
 
 def _t1_e3_05(ctx: TestContext) -> None:
     s = ctx.new_session("t1e305")
@@ -479,31 +475,22 @@ def _t1_e4_01(ctx: TestContext) -> None:
     s = ctx.new_session("t1e401")
     s.start(size="120x36", yolo=True, env={"COLORTERM": "truecolor"})
     s.submit("::shell while [ ! -f .go41 ]; do sleep 0.05; done; echo done41", settle=False)
-    s.wait_for(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+shell")
+    s.wait_for(r"[●◉◎○]\s+shell")
     frames = s.sample_frames(count=6, interval_s=0.09, ansi=True)
     (s.work_dir / ".go41").write_text("1\n")
     s.wait_for("shell finished")
 
-    glyphs = []
-    for f in frames:
-        for ln in f.plain_rows():
-            if re.search(r"\bshell\b", ln) and "✦" not in ln:
-                found = [ch for ch in ln if ch in BRAILLE_SPINNER]
-                if found:
-                    glyphs.append(found[0])
-                elif "›" in ln:
-                    raise TestFailure(f"Running shell row used static '›' instead of spinner: {ln!r}")
+    glyphs = [f.find_row(r"^\s*[●◉◎○]\s+shell \$")[1].lstrip()[0] for f in frames]
     if len(set(glyphs)) < 2:
-        raise TestFailure(f"Expected animated braille spinner across frames, saw glyphs={glyphs!r}")
+        raise TestFailure(f"Expected animated pulse across frames, saw glyphs={glyphs!r}")
     done_snap = s.screen(full=True)
-    if "✓" not in done_snap.plain_text():
-        raise TestFailure(f"Expected '✓' after completion.\n{done_snap.dump()}")
+    done_snap.find_row(r"^\s*● ran 1 command(?:  [^ ]+)?  ▸$")
 
 def _t1_e4_02(ctx: TestContext) -> None:
     s = ctx.new_session("t1e402")
     s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor"})
     s.submit("[SC:todo_hold t1:Spin todo item]", settle=False)
-    s.wait_for(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+Spin todo item")
+    s.wait_for(r"[●◉◎○]\s+Spin todo item")
     frames = s.sample_frames(count=6, interval_s=0.09, ansi=False)
     s.provider("release", "t1")
     s.wait_for("todo-done")
@@ -511,17 +498,17 @@ def _t1_e4_02(ctx: TestContext) -> None:
     glyphs = []
     for f in frames:
         for ln in f.plain_rows():
-            if "Spin todo item" in ln and "✦" not in ln:
-                found = [ch for ch in ln if ch in BRAILLE_SPINNER]
+            if "Spin todo item" in ln and "❯" not in ln:
+                found = [ch for ch in ln if ch in PULSE_SPINNER]
                 if found:
                     glyphs.append(found[0])
                 elif "▸" in ln:
                     raise TestFailure(f"Todo in_progress item used static '▸': {ln!r}")
     if len(set(glyphs)) < 2:
-        raise TestFailure(f"Expected advancing braille spinner on todo item, saw {glyphs!r}")
+        raise TestFailure(f"Expected advancing pulse on todo item, saw {glyphs!r}")
 
 _STRIP_WORDS_RX = re.compile(
-    r"^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+(?!\d+(?:\.\d+)?s\s+esc\b)(.+?)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc to interrupt\s*$"
+    r"^\s*[●◉◎○]\s+(checking the replay output)\s{2,}(?:\d+m\d+s|\d+(?:\.\d+)?s)\s+esc interrupt\s*$"
 )
 
 def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, object, str]]:
@@ -538,13 +525,12 @@ def _slice_spans(spans: list, start_col: int, end_col: int) -> list[tuple[int, o
 
 def _t1_e4_03(ctx: TestContext) -> None:
     s = ctx.new_session("t1e403")
-    s.start(size="120x36", yolo=True, env={"COLORTERM": "truecolor"})
-    s.submit("::hold shimmer-gate", settle=False)
-    s.wait_for("holding partial answer")
+    s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH, env={"COLORTERM": "truecolor"})
+    s.submit("::shell while [ ! -f .shimmer ]; do sleep 0.1; done", settle=False)
     s.wait_for(_STRIP_WORDS_RX.pattern)
     frames = s.sample_frames(count=5, interval_s=0.12, ansi=True)
-    s.provider("release", "shimmer-gate")
-    s.wait_for("released tail")
+    (s.work_dir / ".shimmer").touch()
+    s.wait_for("shell finished")
 
     spinners = []
     hue_sigs = []
@@ -558,7 +544,7 @@ def _t1_e4_03(ctx: TestContext) -> None:
             if m:
                 cand_idx = idx
                 cand_match = m
-                spinners.append(next(ch for ch in ln if ch in BRAILLE_SPINNER))
+                spinners.append(next(ch for ch in ln if ch in PULSE_SPINNER))
                 break
         if cand_idx is None or cand_match is None:
             raise TestFailure(f"Live activity strip with non-empty shimmer words not found.\n{f.dump()}")
@@ -583,7 +569,7 @@ def _t1_e4_04(ctx: TestContext) -> None:
     s = ctx.new_session("t1e404")
     s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH, env={"PLASMA_GLYPHS": "ascii"})
     s.submit("[SC:ascii_running_todo]", settle=False)
-    s.wait_for(r"[|/\\-]\s+shell")
+    s.wait_for(r"[*Oo.]\s+shell")
     frames = s.sample_frames(count=6, interval_s=0.09, ansi=False)
     (s.work_dir / ".go_ascii").write_text("1\n")
     s.wait_for("ascii-all-done")
@@ -592,18 +578,16 @@ def _t1_e4_04(ctx: TestContext) -> None:
     for f in frames:
         txt = f.plain_text()
         for ch in txt:
-            if ch in BRAILLE_SPINNER or ch == "▸":
+            if ch in PULSE_SPINNER or ch == "▸":
                 raise TestFailure(f"Found non-ASCII spinner/chevron {ch!r} under PLASMA_GLYPHS=ascii.\n{f.dump()}")
         for ln in f.plain_rows():
-            if "Ascii task" in ln:
-                g = next((c for c in ln.strip() if c in ASCII_SPINNER), None)
-                if g:
-                    todo_glyphs.append(g)
-            if re.search(r"\bshell\b", ln) and "✦" not in ln and ">" not in ln[:3]:
-                g = next((c for c in ln.strip() if c in ASCII_SPINNER), None)
-                if g:
-                    shell_glyphs.append(g)
-            if "esc to interrupt" in ln.lower():
+            todo = re.match(r"^\s*([*Oo.])\s+Ascii task\b", ln)
+            if todo:
+                todo_glyphs.append(todo[1])
+            shell = re.match(r"^\s*([*Oo.])\s+shell \$", ln)
+            if shell:
+                shell_glyphs.append(shell[1])
+            if "esc interrupt" in ln.lower():
                 lead = ln.lstrip()
                 if lead and lead[0] in ASCII_SPINNER:
                     strip_glyphs.append(lead[0])
@@ -614,13 +598,12 @@ def _t1_e4_04(ctx: TestContext) -> None:
 
 def _t1_e4_05(ctx: TestContext) -> None:
     s = ctx.new_session("t1e405")
-    s.start(size="120x36", yolo=True, env={"NO_COLOR": "1"})
-    s.submit("::hold mono-shim", settle=False)
-    s.wait_for("holding partial answer")
+    s.start(size="120x36", yolo=True, scenario=SCENARIO_PATH, env={"NO_COLOR": "1"})
+    s.submit("::shell while [ ! -f .shimmer ]; do sleep 0.1; done", settle=False)
     s.wait_for(_STRIP_WORDS_RX.pattern)
     frames = s.sample_frames(count=4, interval_s=0.14, ansi=True)
-    s.provider("release", "mono-shim")
-    s.wait_for("released tail")
+    (s.work_dir / ".shimmer").touch()
+    s.wait_for("shell finished")
 
     bold_sigs = []
     for f in frames:
@@ -705,14 +688,14 @@ def _t1_e5_04(ctx: TestContext) -> None:
         raise TestFailure("Expected orb to animate before session starts")
 
     s.submit("::say session-started", settle=False)
-    s.wait_for("session-started")
-    time.sleep(0.25)
+    s.wait_for(r"^\s*session-started\s*$")
     post = s.sample_frames(count=4, interval_s=0.33, ansi=True)
-    if any(any(c in ORB_BLOCKS for c in f.plain_text()) for f in post):
-        raise TestFailure(f"Welcome orb remained visible after session started.\n{post[0].dump()}")
-    norm_post = {normalize_caret(f.raw) for f in post}
+    for f in post:
+        assert_pinned_banner(f)
+    transcript, _ = post[0].find_row(r"^\s*❯ ::say session-started$")
+    norm_post = {normalize_caret("\n".join(f.rows[transcript:-1])) for f in post}
     if len(norm_post) != 1:
-        raise TestFailure("Expected 100% identical ANSI frames (excluding cursor blink) across 1s idle window after settle")
+        raise TestFailure("Transcript or composer changed across a 1s idle window after settle")
 
 def _t1_e5_05(ctx: TestContext) -> None:
     s1 = ctx.new_session("t1e505a")
@@ -844,16 +827,16 @@ def _t1_e6_03(ctx: TestContext) -> None:
                     cr = contrast_ratio(sp.fg[1:], (255, 255, 255))
                     if cr < 4.5:
                         raise TestFailure(f"ProseStrong color {sp.fg[1:]} contrast {cr:.2f} < 4.5 on white")
-        if "✦" in ln:
+        if "❯" in ln:
             for sp in spans:
                 if sp.fg and sp.fg[0] == "rgb" and sp.text.strip():
                     prompt_checked += 1
                     cr = contrast_ratio(sp.fg[1:], (255, 255, 255))
                     if cr < 4.5:
                         raise TestFailure(f"Prompt color {sp.fg[1:]} contrast {cr:.2f} < 4.5 on white")
-        if "✓" in ln:
+        if "●" in ln:
             for sp in spans:
-                if "✓" in sp.text and sp.fg and sp.fg[0] == "rgb":
+                if "●" in sp.text and sp.fg and sp.fg[0] == "rgb":
                     done_checked += 1
                     cr = contrast_ratio(sp.fg[1:], (255, 255, 255))
                     if cr < 4.5:
@@ -903,6 +886,7 @@ def _t1_e6_05(ctx: TestContext) -> None:
     info = s.pane_info()
     if info["alt"]:
         raise TestFailure(f"Inline mode entered alternate screen: {info}")
+    _full_tools(s)
     s.submit("::reads 3", settle=False)
     s.wait_for("3 reads done", history=True)
     snap = s.screen(scrollback=True, full=True)
@@ -926,7 +910,7 @@ def _t1_e6_05(ctx: TestContext) -> None:
         raise TestFailure(f"Expected exit status 0 on /exit, got {info['status']}")
     post_exit = s.grab_fast()
     post_txt = post_exit.plain_text()
-    for chrome in ("╭", "╰", "alpha"):
+    for chrome in ("╭", "╰", "replay/alpha"):
         if chrome in post_txt:
             raise TestFailure(
                 f"Expected inline composer/status chrome {chrome!r} erased after /exit.\n{post_exit.dump()}"
@@ -946,18 +930,18 @@ TESTS: list[TestCase] = [
     TestCase("T1-E2-05", 1, "E2", "Unified left rail across welcome, todo, activity strip", _t1_e2_05),
     TestCase("T1-E3-01", 1, "E3", "Default compact mode collapses model shell stdout", _t1_e3_01),
     TestCase("T1-E3-02", 1, "E3", "Non-diff model tools (grep/glob/read/web_fetch/mcp) collapse", _t1_e3_02),
-    TestCase("T1-E3-03", 1, "E3", "Grouped summary shows ✓, count, and closed ▸ chevron", _t1_e3_03),
-    TestCase("T1-E3-04", 1, "E3", "Mouse click expands/collapses summary and call rows", _t1_e3_04),
+    TestCase("T1-E3-03", 1, "E3", "Grouped summary shows ●, count, and closed ▸ chevron", _t1_e3_03),
+    TestCase("T1-E3-04", 1, "E3", "Native mouse selection and keyboard group expansion", _t1_e3_04),
     TestCase("T1-E3-05", 1, "E3", "Ctrl+O expands and collapses tool outputs", _t1_e3_05),
-    TestCase("T1-E4-01", 1, "E4", "Running shell tool animates braille spinner", _t1_e4_01),
-    TestCase("T1-E4-02", 1, "E4", "In-progress todo item animates braille spinner", _t1_e4_02),
+    TestCase("T1-E4-01", 1, "E4", "Running shell tool animates pulse", _t1_e4_01),
+    TestCase("T1-E4-02", 1, "E4", "In-progress todo item animates pulse", _t1_e4_02),
     TestCase("T1-E4-03", 1, "E4", "Live activity strip animates spinner and TrueColor shimmer", _t1_e4_03),
-    TestCase("T1-E4-04", 1, "E4", "ASCII tier animates tool, todo, and strip with |/-\\", _t1_e4_04),
+    TestCase("T1-E4-04", 1, "E4", "ASCII tier animates tool, todo, and strip with ASCII pulses", _t1_e4_04),
     TestCase("T1-E4-05", 1, "E4", "NO_COLOR activity strip emits zero color + bold shimmer", _t1_e4_05),
     TestCase("T1-E5-01", 1, "E5", "14x7 transparent-bg half-block orb + metadata", _t1_e5_01),
     TestCase("T1-E5-02", 1, "E5", "Plasma emission hues + per-letter bold wordmark", _t1_e5_02),
     TestCase("T1-E5-03", 1, "E5", "Focused welcome orb animates ~15 FPS", _t1_e5_03),
-    TestCase("T1-E5-04", 1, "E5", "Orb disappears on prompt and 0 idle ticks after settle", _t1_e5_04),
+    TestCase("T1-E5-04", 1, "E5", "Pinned banner and still transcript after settle", _t1_e5_04),
     TestCase("T1-E5-05", 1, "E5", "Orb 8x4, 1-line, NO_COLOR mono, and ASCII fallbacks", _t1_e5_05),
     TestCase("T1-E6-01", 1, "E6", "PLASMA_COLOR=256 SGR verification", _t1_e6_01),
     TestCase("T1-E6-02", 1, "E6", "PLASMA_COLOR=16 SGR verification", _t1_e6_02),

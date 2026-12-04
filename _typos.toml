@@ -1,11 +1,12 @@
 [files]
-extend-exclude = ["crates/plasma-provider/tests/fixtures/*.sse", "assets/demo/*.cast"]
+extend-exclude = ["crates/plasma-provider/tests/fixtures/*.sse"]
 
 [default.extend-words]
 ratatui = "ratatui"
 
 [default]
 extend-ignore-re = [
+  '"/FO", "CSV"',
   '"/?(sesions|modles|sttings|reanme-it|setings|settin|claer)"',
   '"(text /)?[Hh]el"',
   '\|summar"',

@@ -569,7 +569,14 @@ fn only_small_regular_files_are_read_and_a_link_loop_ends() -> Test {
     #[cfg(not(unix))]
     assert_eq!(names(&idx), ["review", "init", "ok", "a"]);
     let warned = |what: &str| idx.warnings.iter().any(|w| w.contains(what));
-    assert!(warned("big/SKILL.md: over 1 MiB"), "{:?}", idx.warnings);
+    assert!(
+        warned(&format!(
+            "{}: over 1 MiB",
+            Path::new("big").join("SKILL.md").display()
+        )),
+        "{:?}",
+        idx.warnings
+    );
     #[cfg(unix)]
     {
         assert!(

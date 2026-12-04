@@ -227,7 +227,15 @@ fn save(dir: &Path, r: &Record) -> Result<()> {
     File::open(dir).and_then(|d| d.sync_all()).map_err(err)
 }
 
-fn reserve(dir: &Path, record: &Record) -> Result<File> {
+struct SandboxLock(File);
+
+impl Drop for SandboxLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn reserve(dir: &Path, record: &Record) -> Result<SandboxLock> {
     let parent = dir.parent().ok_or("invalid sandbox directory")?;
     let tmp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
@@ -244,12 +252,12 @@ fn reserve(dir: &Path, record: &Record) -> Result<File> {
     Ok(guard)
 }
 
-fn lock(dir: &Path) -> Result<File> {
+fn lock(dir: &Path) -> Result<SandboxLock> {
     checked_dir(dir, true)?;
     let file = File::open(dir).map_err(err)?;
     file.try_lock()
         .map_err(|e| format!("cannot lock sandbox (another command may be active): {e}"))?;
-    Ok(file)
+    Ok(SandboxLock(file))
 }
 
 struct Interrupt {
@@ -761,6 +769,7 @@ mod tests {
         let guard = reserve(&dir, &record(tmp.path())).unwrap();
         assert!(manage("discard", ID, true, tmp.path()).await.is_err());
         assert!(read_record(&dir, ID).is_ok());
+        let _inherited = guard.0.try_clone().unwrap();
         drop(guard);
         assert!(manage("resume", ID, false, tmp.path()).await.is_err());
         manage("discard", ID, true, tmp.path()).await.unwrap();

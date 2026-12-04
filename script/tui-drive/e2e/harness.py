@@ -30,8 +30,8 @@ ANSI_CSI_RE = re.compile(r"\x1b\[[0-9:;?]*[ -/]*[@-~]")
 ANSI_ESC2_RE = re.compile(r"\x1b[@-Z\\-_]")
 SGR_SEQ_RE = re.compile(r"\x1b\[([0-9:;]*)m")
 
-BRAILLE_SPINNER = set("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-ASCII_SPINNER = set("|/-\\")
+PULSE_SPINNER = set("●◉◎○")
+ASCII_SPINNER = set("*Oo.")
 HALF_BLOCKS = set("▀▄█")
 ORB_BLOCKS = set("▀▄")
 MONO_ORB_BLOCKS = set("░▒▓█")
@@ -102,6 +102,14 @@ def strip_ansi(s: str) -> str:
 
 def normalize_caret(raw: str) -> str:
     return re.sub(r"([›>]\s)[█ ]", r"\1_", raw)
+
+def assert_pinned_banner(snap: ScreenSnapshot) -> None:
+    rows = snap.plain_rows()
+    orb_rows = [i for i, row in enumerate(rows) if any(c in ORB_BLOCKS for c in row)]
+    titles = snap.find_rows(r"^.{1,16}\s+plasma \d+\.")
+    if not (4 <= len(orb_rows) <= 7 and orb_rows[-1] < 7 and
+            len(titles) == 1 and titles[0][0] < 7):
+        raise TestFailure(f"Expected a single wide orb and version banner above the transcript.\n{snap.dump()}")
 
 def welcome_orb_region(snap: ScreenSnapshot) -> str:
     plain = snap.plain_rows()

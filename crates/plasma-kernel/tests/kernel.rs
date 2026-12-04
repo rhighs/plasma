@@ -3206,6 +3206,35 @@ async fn tool_parts(k: &Kernel, sid: &str) -> Result<Vec<Value>, Box<dyn std::er
         .collect())
 }
 
+fn native_shell<'a>(sh: &'a str, powershell: &'a str) -> &'a str {
+    if cfg!(windows) { powershell } else { sh }
+}
+
+fn abrupt_exit() -> &'static str {
+    native_shell(
+        "echo boom; kill -9 $$",
+        "[Console]::WriteLine('boom'); Stop-Process -Id $PID -Force",
+    )
+}
+
+fn assert_abrupt_exit(part: &Value) {
+    assert_eq!(part["status"], "error");
+    let reason = if cfg!(windows) {
+        let exit = part["exit"].as_i64();
+        assert!(exit.is_some_and(|code| code != 0), "{part}");
+        assert_eq!(part["metadata"]["signal"], Value::Null);
+        part["exit"].to_string()
+    } else {
+        assert_eq!(part["exit"], Value::Null);
+        assert_eq!(part["metadata"]["signal"], 9);
+        "killed by SIGKILL".into()
+    };
+    assert_eq!(
+        part["output"].as_str().map(|s| s.replace("\r\n", "\n")),
+        Some(format!("boom\nExit code: {reason}"))
+    );
+}
+
 #[tokio::test]
 async fn model_shell_calls_report_exit_and_signal_without_losing_output() -> Test {
     let e = env()?;
@@ -3213,9 +3242,9 @@ async fn model_shell_calls_report_exit_and_signal_without_losing_output() -> Tes
         tool(
             "c1",
             "shell",
-            json!({"command": "echo stdout; echo stderr >&2; exit 1"}),
+            json!({"command": native_shell("echo stdout; echo stderr >&2; exit 1", "echo stdout; [Console]::Error.WriteLine('stderr'); exit 1")}),
         ),
-        tool("c2", "shell", json!({"command": "echo boom; kill -9 $$"})),
+        tool("c2", "shell", json!({"command": abrupt_exit()})),
         tool("c3", "shell", json!({"command": "echo fine"})),
         text("done"),
     ])
@@ -3231,10 +3260,7 @@ async fn model_shell_calls_report_exit_and_signal_without_losing_output() -> Tes
     assert!(output.lines().any(|line| line == "stdout"));
     assert!(output.lines().any(|line| line == "stderr"));
     assert!(output.ends_with("Exit code: 1"));
-    assert_eq!(parts[1]["status"], "error");
-    assert_eq!(parts[1]["exit"], Value::Null);
-    assert_eq!(parts[1]["metadata"]["signal"], 9);
-    assert_eq!(parts[1]["output"], "boom\nExit code: killed by SIGKILL");
+    assert_abrupt_exit(&parts[1]);
     assert_eq!(parts[2]["status"], "completed");
     assert_eq!(parts[2]["exit"], 0);
 
@@ -3258,7 +3284,7 @@ async fn a_shell_timeout_and_a_background_launch_carry_typed_facts() -> Test {
         tool(
             "c1",
             "shell",
-            json!({"command": "echo before; sleep 5", "timeout": 300}),
+            json!({"command": "echo before; sleep 30", "timeout": if cfg!(windows) { 3000 } else { 300 }}),
         ),
         tool(
             "c2",
@@ -3752,13 +3778,9 @@ async fn until_idle(k: &Kernel, sid: &str) -> Result<(), Box<dyn std::error::Err
     Ok(tokio::time::timeout(Duration::from_secs(10), wait).await??)
 }
 
-fn alive(pid: &str) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
+#[path = "../../../tests/support/process.rs"]
+mod process;
+use process::alive;
 
 #[tokio::test]
 async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code() -> Test {
@@ -3767,7 +3789,7 @@ async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code
         tool(
             "call_s",
             "shell",
-            json!({"command": "echo hi; echo oops >&2; exit 3", "run_in_background": true}),
+            json!({"command": native_shell("echo hi; echo oops >&2; exit 3", "echo hi; [Console]::Error.WriteLine('oops'); exit 3"), "run_in_background": true}),
         ),
         text("started"),
         text("noted"),
@@ -3793,7 +3815,7 @@ async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code
     );
     assert_eq!(t.error.as_deref(), Some("exit 3"));
     let log = t.log.clone().ok_or("no log")?;
-    assert!(log.contains(&format!("tasks/{}.log", t.id)));
+    assert!(Path::new(&log).ends_with(Path::new("tasks").join(format!("{}.log", t.id))));
     let body = std::fs::read_to_string(&log)?;
     assert!(body.contains("hi") && body.contains("oops"), "{body}");
     assert!(user[1].starts_with(&format!("<task-notification>task {} \"echo hi", t.id)));
@@ -3867,6 +3889,28 @@ async fn shell_job_control_allows_a_silent_background_command_to_finish() -> Tes
     Ok(())
 }
 
+fn sleeping_child() -> &'static str {
+    native_shell(
+        "sleep 300 & echo $! > pid.txt; wait",
+        "$p = Start-Process ping.exe -ArgumentList '-n','300','127.0.0.1' -PassThru -NoNewWindow; Set-Content -Encoding ascii pid.txt $p.Id; $p.WaitForExit()",
+    )
+}
+
+async fn child_pid(e: &Env) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(p) = std::fs::read_to_string(e.work.join("pid.txt"))
+                && p.ends_with('\n')
+                && p.trim().parse::<u32>().is_ok()
+            {
+                return p.trim().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?)
+}
+
 #[tokio::test]
 async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
     let e = env()?;
@@ -3874,24 +3918,14 @@ async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
         tool(
             "call_s",
             "shell",
-            json!({"command": "sleep 300 & echo $! > pid.txt; wait", "run_in_background": true}),
+            json!({"command": sleeping_child(), "run_in_background": true}),
         ),
         text("started"),
     ])
     .await?;
     let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url)).await?;
     turn(&k, &mut rx, &sid, "r1", "go").await?;
-    let read_pid = async {
-        loop {
-            if let Ok(p) = std::fs::read_to_string(e.work.join("pid.txt"))
-                && p.ends_with('\n')
-            {
-                return p.trim().to_owned();
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    let pid = tokio::time::timeout(Duration::from_secs(10), read_pid).await?;
+    let pid = child_pid(&e).await?;
     assert!(alive(&pid));
     let t = k.tasks(&sid).await?.into_iter().next().ok_or("no task")?;
     assert_eq!(t.status, "running");
@@ -4019,7 +4053,7 @@ async fn a_slow_model_shell_detaches_and_can_still_be_cancelled() -> Test {
         tool(
             "call_s",
             "shell",
-            json!({"command": "echo started >> launches; sleep 300 & echo $! > pid.txt; wait"}),
+            json!({"command": format!("{}; {}", native_shell("echo started >> launches", "Add-Content -Encoding ascii launches started"), sleeping_child())}),
         ),
         text("parent done"),
         text("noted"),
@@ -4032,16 +4066,17 @@ async fn a_slow_model_shell_detaches_and_can_still_be_cancelled() -> Test {
     let t = task_status(&k, &sid, "running").await?;
     assert!(t.background);
     assert!(tool_results(&k, &sid).await?[0].1.contains(&t.id));
+    let pid = child_pid(&e).await?;
     assert_eq!(
-        std::fs::read_to_string(e.work.join("launches"))?,
-        "started\n"
+        std::fs::read_to_string(e.work.join("launches"))?
+            .lines()
+            .collect::<Vec<_>>(),
+        ["started"]
     );
-    let pid = std::fs::read_to_string(e.work.join("pid.txt"))?;
-    let pid = pid.trim();
-    assert!(alive(pid));
+    assert!(alive(&pid));
     assert!(k.cancel_task(&t.id));
     task_status(&k, &sid, "cancelled").await?;
-    eventually(Duration::from_secs(5), async || !alive(pid)).await?;
+    eventually(Duration::from_secs(5), async || !alive(&pid)).await?;
     k.shutdown().await;
     Ok(())
 }
@@ -4051,7 +4086,11 @@ async fn a_user_shell_returns_fast_output_and_detaches_slow_output() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![text("noted")]).await?;
     let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url)).await?;
-    k.shell(&sid, "printf immediate").await?;
+    k.shell(
+        &sid,
+        native_shell("printf immediate", "[Console]::Write('immediate')"),
+    )
+    .await?;
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     assert!(k.tasks(&sid).await?.is_empty());
     assert_eq!(
@@ -4062,7 +4101,7 @@ async fn a_user_shell_returns_fast_output_and_detaches_slow_output() -> Test {
 
     k.shell(
         &sid,
-        "echo before; while test ! -f release; do sleep 0.1; done; echo after; exit 3",
+        native_shell("echo before; while test ! -f release; do sleep 0.1; done; echo after; exit 3", "echo before; while (!(Test-Path release)) { Start-Sleep -Milliseconds 100 }; echo after; exit 3"),
     )
     .await?;
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
@@ -4074,8 +4113,10 @@ async fn a_user_shell_returns_fast_output_and_detaches_slow_output() -> Test {
     assert_eq!(done.id, t.id);
     assert_eq!(done.error.as_deref(), Some("exit 3"));
     assert_eq!(
-        std::fs::read_to_string(done.log.ok_or("no task log")?)?,
-        "before\nafter\n"
+        std::fs::read_to_string(done.log.ok_or("no task log")?)?
+            .lines()
+            .collect::<Vec<_>>(),
+        ["before", "after"]
     );
     let notes = wait_user(&k, &sid, |u| {
         u.iter().any(|s| s.contains("<task-notification>"))
@@ -4095,18 +4136,22 @@ async fn a_user_shell_persists_failed_exits_and_signals() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![text("noted")]).await?;
     let (k, sid, _) = open(&e, shell_cfg(&e, &url)).await?;
-    k.shell(&sid, "echo failed >&2; exit 137").await?;
-    k.shell(&sid, "echo boom; kill -9 $$").await?;
+    k.shell(
+        &sid,
+        native_shell(
+            "echo failed >&2; exit 137",
+            "[Console]::Error.Write('failed'); exit 137",
+        ),
+    )
+    .await?;
+    k.shell(&sid, abrupt_exit()).await?;
 
     let parts = tool_parts(&k, &sid).await?;
     assert_eq!(parts[0]["status"], "error");
     assert_eq!(parts[0]["exit"], 137);
     assert_eq!(parts[0]["metadata"]["signal"], Value::Null);
     assert_eq!(parts[0]["output"], "failed\nExit code: 137");
-    assert_eq!(parts[1]["status"], "error");
-    assert_eq!(parts[1]["exit"], Value::Null);
-    assert_eq!(parts[1]["metadata"]["signal"], 9);
-    assert_eq!(parts[1]["output"], "boom\nExit code: killed by SIGKILL");
+    assert_abrupt_exit(&parts[1]);
     k.shutdown().await;
     Ok(())
 }
@@ -4116,7 +4161,12 @@ async fn an_explicit_background_shell_always_leaves_a_task_and_log() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![text("noted")]).await?;
     let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url)).await?;
-    k.user_shell(&sid, "printf background", true).await?;
+    k.user_shell(
+        &sid,
+        native_shell("printf background", "[Console]::Write('background')"),
+        true,
+    )
+    .await?;
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     let task = task_status(&k, &sid, "completed").await?;
     assert!(task.background);
@@ -4125,8 +4175,7 @@ async fn an_explicit_background_shell_always_leaves_a_task_and_log() -> Test {
         "background"
     );
 
-    k.user_shell(&sid, "while :; do sleep 1; done", true)
-        .await?;
+    k.user_shell(&sid, "sleep 300", true).await?;
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     let running = task_status(&k, &sid, "running").await?;
     assert_ne!(running.id, task.id);
@@ -4143,7 +4192,7 @@ async fn explicit_background_shell_reports_log_setup_failure() -> Test {
     let (k, sid, _) = open(&e, Config::new(Vec::new(), e.data.join("credentials"))).await?;
     std::fs::write(e.data.join("tasks"), "not a directory")?;
 
-    let Err(err) = k.user_shell(&sid, "touch launched", true).await else {
+    let Err(err) = k.user_shell(&sid, "echo started > launched", true).await else {
         return Err("a background shell started without its log".into());
     };
     assert!(matches!(&err, Error::ShellStart(_)));
@@ -4245,21 +4294,32 @@ async fn exit_one_is_fine_for_grep_find_and_diff_but_not_for_other_commands() ->
         &[
             (
                 "search",
-                "Hits: [ !`printf 'a\\nb\\n' | grep zzz` ] [ !`diff /dev/null a.txt` ]",
+                native_shell(
+                    "Hits: [ !`printf 'a\\nb\\n' | grep zzz` ] [ !`diff /dev/null a.txt` ]",
+                    "Hits: [ !`git diff --no-index --quiet empty.txt a.txt` ] [ !`git diff --no-index empty.txt a.txt` ]",
+                ),
             ),
-            ("bad", "Out: !`false`."),
+            ("bad", "Out: !`exit 1`."),
         ],
     )?;
-    std::fs::write(e.work.join("a.txt"), "hi\n")?;
+    std::fs::write(e.work.join("a.txt"), native_shell("hi\n", "hi\r\n"))?;
+    std::fs::write(e.work.join("empty.txt"), "")?;
     let (url, bodies) = serve(vec![text("ok")]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.command(&sid, "r1", "search", "").await?;
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     let first = bodies_of(&bodies)?[0].to_string();
-    assert!(first.contains("Hits: [  ] [ 0a1\\n> hi ]"), "{first}");
+    if cfg!(windows) {
+        assert!(
+            first.contains("Hits: [  ] [ diff --git") && first.contains("+hi ]"),
+            "{first}"
+        );
+    } else {
+        assert!(first.contains("Hits: [  ] [ 0a1\\n> hi ]"), "{first}");
+    }
     let err = failed_turn(&k, &mut rx, &sid, "bad").await?;
     assert!(
-        err.contains("Shell command failed for pattern !`false`"),
+        err.contains("Shell command failed for pattern !`exit 1`"),
         "{err}"
     );
     assert!(err.contains("Exit code: 1"), "{err}");
@@ -4292,10 +4352,14 @@ async fn a_skill_without_a_placeholder_gets_its_arguments_appended_and_a_bare_na
         "{}",
         b[0]
     );
-    let root = e.work.canonicalize()?.join(".plasma/skills/kit");
+    let root = e.work.join(".plasma/skills/kit").canonicalize()?;
+    let expected = format!("Going: fast in {}.", root.display());
     assert!(
-        b[1].to_string()
-            .contains(&format!("Going: fast in {}.", root.display())),
+        b[1]["messages"]
+            .as_array()
+            .ok_or("no messages")?
+            .iter()
+            .any(|m| m["content"].as_str().is_some_and(|s| s.contains(&expected))),
         "{}",
         b[1]
     );
@@ -5216,8 +5280,11 @@ async fn a_model_shell_that_ends_within_the_grace_returns_in_the_foreground() ->
     turn(&k, &mut rx, &sid, "r1", "go").await?;
     assert!(k.tasks(&sid).await?.is_empty());
     assert_eq!(
-        tool_results(&k, &sid).await?[0].1,
-        "fg-marker\nExit code: 0"
+        tool_results(&k, &sid).await?[0]
+            .1
+            .lines()
+            .collect::<Vec<_>>(),
+        ["fg-marker", "Exit code: 0"]
     );
     k.shutdown().await;
     Ok(())

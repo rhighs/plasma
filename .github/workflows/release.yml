@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions: {}
@@ -27,11 +28,12 @@ jobs:
             target: aarch64-apple-darwin
           - os: macos-latest
             target: x86_64-apple-darwin
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
+    container: ${{ endsWith(matrix.target, '-linux-gnu') && 'buildpack-deps:bookworm' || '' }}
     permissions:
       contents: read
     timeout-minutes: 45
@@ -46,9 +48,11 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          key: release-${{ matrix.target }}
+          key: release-${{ endsWith(matrix.target, '-linux-gnu') && 'bookworm-' || '' }}${{ matrix.target }}
       - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }} -p plasma-cli --bin plasma
+        run: |
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
+          cargo build --release --locked --target ${{ matrix.target }} -p plasma-cli --bin plasma
       - name: Package tarball and checksum
         shell: bash
         run: |
@@ -66,9 +70,58 @@ jobs:
           name: dist-${{ matrix.target }}
           path: dist/*
 
+  verify-linux:
+    name: verify Debian 12 (${{ matrix.target }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist
+      - name: Run packaged binary in a clean Debian 12 container
+        env:
+          ASSET: plasma-${{ matrix.target }}.tar.gz
+        run: |
+          set -euo pipefail
+          pkg=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+          expected="${pkg}-dev.$(git rev-list --count HEAD)+$(git rev-parse --short=10 HEAD)"
+          if [[ $(git tag --points-at HEAD --list "v$pkg") == "v$pkg" ]]; then
+            expected=$pkg
+          fi
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            test "v$expected" = "$GITHUB_REF_NAME"
+          fi
+          docker run --rm --network none -v "$PWD/dist:/dist:ro" -e ASSET -e EXPECTED="$expected" \
+            debian:bookworm-slim sh -ec '
+              cd /dist
+              sha256sum -c "$ASSET.sha256"
+              tar -xzf "$ASSET" -C /tmp plasma
+              actual=$(/tmp/plasma --version)
+              echo "$actual"
+              test "$actual" = "plasma $EXPECTED"
+              /tmp/plasma --help >/dev/null
+            '
+
   publish:
     name: publish release
-    needs: build
+    needs: [build, verify-linux]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -209,7 +209,7 @@ async fn ticks_coalesce_changed_nonempty_details_and_ack_only_matching_ids() -> 
     tick().await?;
     assert!(jobs::status(&dir)?.detail.is_empty());
     assert!(!dir.join("pending.json").exists());
-    drop(lock);
+    lock.unlock()?;
     tick().await?;
     let first = notice()?;
     assert!(!first.id.is_empty());

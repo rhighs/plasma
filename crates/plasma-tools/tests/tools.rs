@@ -552,7 +552,7 @@ async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     c.out = Some(tx);
     let out = run(
         "shell",
-        json!({ "command": "echo hi; echo oops >&2; exit 3" }),
+        json!({ "command": if cfg!(windows) { "[Console]::WriteLine('hi'); [Console]::Error.WriteLine('oops'); exit 3" } else { "echo hi; echo oops >&2; exit 3" } }),
         &c,
     )
     .await?;
@@ -563,15 +563,19 @@ async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     assert!(out.text.contains("hi") && out.text.contains("oops"));
     assert!(out.text.ends_with("\nExit code: 3"));
     c.out = None;
-    let mut streamed = String::new();
+    let (mut stdout, mut stderr) = (String::new(), String::new());
     while let Some(chunk) = rx.recv().await {
-        streamed.push_str(&chunk.data);
+        match chunk.stream {
+            plasma_tools::Stream::Stdout => stdout.push_str(&chunk.data),
+            plasma_tools::Stream::Stderr => stderr.push_str(&chunk.data),
+        }
     }
-    assert!(streamed.contains("hi") && streamed.contains("oops"));
+    assert_eq!(stdout.trim_end(), "hi");
+    assert_eq!(stderr.trim_end(), "oops");
 
     let big = run(
         "shell",
-        json!({ "command": "yes | head -c 5000000; echo done" }),
+        json!({ "command": if cfg!(windows) { r#"[Console]::Write(("y`n" * 2500000) + "done`n")"# } else { "yes | head -c 5000000; echo done" } }),
         &c,
     )
     .await?;
@@ -580,21 +584,22 @@ async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     assert!(big.text.starts_with("(first ") && big.text.len() < 100 * 1024);
     assert!(big.text.ends_with("y\ndone\nExit code: 0"));
 
+    let timeout = if cfg!(windows) { 3000 } else { 200 };
     let started = Instant::now();
     let res = run(
         "shell",
-        json!({ "command": "echo partial; sleep 5", "timeout": 200 }),
+        json!({ "command": "echo partial; sleep 30", "timeout": timeout }),
         &c,
     )
     .await;
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_millis(timeout + 3000));
     let err = res.err().ok_or("times out")?;
     assert!(matches!(err, Error::Timeout(..)), "{err}");
     let err = err.to_string();
     assert!(
-        err.starts_with(
-            "timed out after 200ms; the process was killed. Retry with a larger timeout"
-        ) && err.contains("partial"),
+        err.starts_with(&format!(
+            "timed out after {timeout}ms; the process was killed. Retry with a larger timeout"
+        )) && err.contains("partial"),
         "{err}"
     );
     Ok(())
@@ -641,14 +646,24 @@ async fn shell_cwd_supports_subdirs_outside_paths_and_rejects_files() -> R {
     std::fs::write(root.join("f"), "x")?;
     let (ask, log) = answer(Reply::Cancel);
     let c = ctx(&root, ask);
-    let out = run("shell", json!({ "command": "pwd", "cwd": "sub" }), &c).await?;
-    assert!(out.text.contains("/sub\n"), "{}", out.text);
-    let err = fail(&c, "shell", json!({ "command": "pwd", "cwd": "f" })).await;
+    let pwd = if cfg!(windows) {
+        "(Get-Location).Path"
+    } else {
+        "pwd"
+    };
+    for (cwd, expected) in [
+        ("sub", root.join("sub")),
+        (other.to_str().ok_or("non-UTF8 path")?, other.clone()),
+    ] {
+        let out = run("shell", json!({ "command": pwd, "cwd": cwd }), &c).await?;
+        assert_eq!(out.exit, Some(0), "{}", out.text);
+        assert_eq!(
+            Path::new(out.text.lines().next().ok_or("no cwd")?).canonicalize()?,
+            expected.canonicalize()?
+        );
+    }
+    let err = fail(&c, "shell", json!({ "command": pwd, "cwd": "f" })).await;
     assert!(err.contains("is not a directory"), "{err}");
-
-    let cwd = other.display().to_string();
-    let out = run("shell", json!({ "command": "pwd", "cwd": cwd }), &c).await?;
-    assert!(out.text.contains("/other\n"), "{}", out.text);
     assert!(asked(&log).is_empty());
     Ok(())
 }
@@ -748,7 +763,10 @@ async fn read_slices_from_either_end_and_suggests_close_names() -> R {
         ),
     ] {
         let msg = fail(&c, "read", json!({ "path": p })).await;
-        assert!(msg.contains(want), "{p}: {msg}");
+        assert!(
+            msg.contains(&want.replace('/', std::path::MAIN_SEPARATOR_STR)),
+            "{p}: {msg}"
+        );
     }
     Ok(())
 }
@@ -937,6 +955,13 @@ async fn confine_writes_refuses_outside_paths_while_allowing_inside_writes_and_o
     std::fs::create_dir_all(&wt)?;
     std::fs::create_dir_all(&sibling)?;
     let wt_real = std::fs::canonicalize(&wt)?;
+    let names_worktree = |err: &str| {
+        err.split_once("write outside worktree ")
+            .and_then(|(_, s)| s.split_once(" is not allowed;").map(|(root, _)| root))
+            .and_then(|s| std::fs::canonicalize(s).ok())
+            .as_ref()
+            == Some(&wt_real)
+    };
 
     let outside_file = sibling.join("main.txt");
     std::fs::write(&outside_file, "main-original\n")?;
@@ -955,20 +980,14 @@ async fn confine_writes_refuses_outside_paths_while_allowing_inside_writes_and_o
         json!({ "path": outside_file, "content": "pwned\n" }),
     )
     .await;
-    assert!(
-        err.contains("write outside worktree") && err.contains(&wt_real.display().to_string()),
-        "{err}"
-    );
+    assert!(names_worktree(&err), "{err}");
     let err = fail(
         &c,
         "edit",
         json!({ "path": outside_file, "old": "main-original", "new": "pwned" }),
     )
     .await;
-    assert!(
-        err.contains("write outside worktree") && err.contains(&wt_real.display().to_string()),
-        "{err}"
-    );
+    assert!(names_worktree(&err), "{err}");
     let outside_new = sibling.join("brand/new.txt");
     let err = fail(
         &c,

@@ -1,0 +1,129 @@
+name: Android verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SMOKE: |
+    set -eu
+    id
+    test "$(id -u)" != 0
+    home=$(mktemp -d "$TMPDIR/plasma.XXXXXX")
+    export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data"
+    export XDG_STATE_HOME="$home/state" XDG_CACHE_HOME="$home/cache"
+    cd "$HOME"
+    "$1" --version
+    test "$("$1" config path)" = "$HOME/.plasma/config.toml"
+    "$1" config set update.channel dev
+    test "$("$1" config get update.channel)" = dev
+
+jobs:
+  build:
+    name: Build and inspect ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-linux-android
+            machine: AArch64
+          - target: x86_64-linux-android
+            machine: Advanced Micro Devices X86-64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build debug CLI with Android NDK (API 24)
+        env:
+          TARGET: ${{ matrix.target }}
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          rustup target add "$TARGET"
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          clang="$bin/${TARGET}24-clang"
+          "$clang" --version
+          key=${TARGET//-/_}
+          env "CC_$key=$clang" "AR_$key=$bin/llvm-ar" "CARGO_TARGET_${key^^}_LINKER=$clang" \
+            cargo build --locked --target "$TARGET" -p plasma-cli --bin plasma
+      - name: Verify ELF machine and Android dynamic linker
+        env:
+          TARGET: ${{ matrix.target }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          binary="target/$TARGET/debug/plasma"
+          readelf -hW "$binary" | grep -E "Machine: +$MACHINE$"
+          readelf -lW "$binary" | grep -F '[Requesting program interpreter: /system/bin/linker64]'
+          sha256sum "$binary"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: plasma-${{ matrix.target }}
+          path: target/${{ matrix.target }}/debug/plasma
+          if-no-files-found: error
+          retention-days: 3
+
+  arm64:
+    name: ARM64 CLI in Termux container (Linux kernel)
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: plasma-aarch64-linux-android
+      - name: Execute the ARM64 artifact
+        run: |
+          test "$(uname -m)" = aarch64
+          chmod 755 plasma
+          docker run --rm -i --platform linux/arm64 --user 1000:1000 \
+            -v "$PWD/plasma:/plasma:ro" \
+            termux/termux-docker@sha256:eb5108b5d2b1385a31a5ab9fd3de02f2f7a28c6c916992603b0f9adaca31ad14 \
+            sh -s -- /plasma <<< "$SMOKE"
+
+  emulator:
+    name: x86_64 CLI in Termux app (Android 11 emulator)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: plasma-x86_64-linux-android
+      - name: Prepare Termux debug APK and emulator check
+        run: |
+          curl -fsSL --retry 3 https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_x86_64.apk -o termux.apk
+          echo '3550e61f4d9eb49b712fd1bd9519dc37085a4d8eb597c57a340f0a64859b7144  termux.apk' | sha256sum -c -
+          sudo chmod a+rw /dev/kvm
+          cat > "$RUNNER_TEMP/test-termux" <<'SCRIPT'
+          set -euo pipefail
+          test "$(adb shell getprop ro.product.cpu.abi)" = x86_64
+          adb install termux.apk
+          adb shell am start -W -n com.termux/.app.TermuxActivity
+          prefix=/data/data/com.termux/files/usr
+          ready="run-as com.termux sh -c 'test -x $prefix/bin/sh'"
+          for _ in {1..60}; do
+            if adb shell "$ready"; then break; fi
+            sleep 2
+          done
+          adb shell "$ready" || { adb logcat -d -t 200; exit 1; }
+          adb shell -T 'run-as com.termux sh -c "cat > files/plasma && chmod 700 files/plasma"' < plasma
+          adb shell -T "run-as com.termux /system/bin/env PREFIX=$prefix TMPDIR=$prefix/tmp PATH=$prefix/bin:/system/bin $prefix/bin/sh -s -- /data/data/com.termux/files/plasma" <<< "$SMOKE"
+          SCRIPT
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-linux-hw-accel: false
+          script: bash "$RUNNER_TEMP/test-termux"

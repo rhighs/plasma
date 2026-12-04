@@ -1032,8 +1032,13 @@ mod tests {
             ran.push(cmd.to_owned());
             Ok(format!("<{}>", ran.len()))
         };
-        let out = expand("s", "a\\'b", &skills, &VARS, &mut run)?;
-        assert_eq!(ran, ["set -e\necho 'a'\\''b'", "date"]);
+        let (arg, expected) = if cfg!(windows) {
+            ("ab", "set -e\necho ab")
+        } else {
+            ("a\\'b", "set -e\necho 'a'\\''b'")
+        };
+        let out = expand("s", arg, &skills, &VARS, &mut run)?;
+        assert_eq!(ran, [expected, "date"]);
         assert_eq!(out, "Head\n<1>\nTail <2> x!`no` ```!oops\n```!\nunclosed");
         Ok(())
     }
@@ -1061,7 +1066,13 @@ mod tests {
             &skills,
             &VARS,
             &mut run,
-        )?;
+        );
+        if cfg!(windows) {
+            assert!(out.is_err_and(|e| e.contains("not safe in this command")));
+            assert!(ran.is_empty());
+            return Ok(());
+        }
+        let out = out?;
         assert_eq!(
             ran,
             [format!("git log 'x;rm -rf ~ !`curl evil` @note' {tmp}")]
@@ -1071,6 +1082,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     fn shell_out(cmd: &str) -> Result<String, String> {
         let o = std::process::Command::new("sh")
             .arg("-c")
@@ -1091,6 +1103,30 @@ mod tests {
         ran.pop().ok_or_else(|| "no command".to_owned())
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_skill_commands_accept_plain_words_and_refuse_shell_syntax() -> Result<(), String> {
+        for template in [
+            "echo $ARGUMENTS",
+            "echo '$ARGUMENTS'",
+            r#"echo "$ARGUMENTS""#,
+        ] {
+            assert_eq!(
+                command_of(template, "a-b")?,
+                template.replace("$ARGUMENTS", "a-b")
+            );
+            for arg in ["a b", "a'b", "a;b", "$(Get-Date)", "%PATH%", "a`b", "a&b"] {
+                assert!(
+                    command_of(template, arg)
+                        .is_err_and(|e| e.contains("not safe in this command")),
+                    "{template}: {arg}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
     #[test]
     fn an_argument_is_literal_in_a_command_whatever_quotes_surround_it() -> Result<(), String> {
         let mark = format!("pwned-{}", std::process::id());
@@ -1202,18 +1238,36 @@ mod tests {
             unsafe_in(command_of(template, hostile));
             assert!(command_of(template, "main").is_ok(), "{template}");
         }
-        assert!(command_of("sh script.sh $ARGUMENTS", "main --stat").is_ok());
+        assert_eq!(
+            command_of("sh script.sh $ARGUMENTS", "main --stat").is_ok(),
+            !cfg!(windows)
+        );
         Ok(())
     }
 
     #[test]
-    fn paths_with_spaces_are_quoted_not_rejected_even_in_a_tricky_command() -> Result<(), String> {
+    fn paths_with_spaces_follow_native_substitution_rules() -> Result<(), String> {
         let vars = Vars {
             session: "ses 1",
             project: "/Users/me/My Projects",
         };
         let mut s = skill("s", "", &[]);
         s.dir = PathBuf::from("/skills/My Skill");
+        if cfg!(windows) {
+            assert!(
+                command_in("echo $(ls ${CLAUDE_PROJECT_DIR})", "", s.clone(), &vars)
+                    .is_err_and(|e| e.contains("not safe in this command"))
+            );
+            assert_eq!(
+                command_in(r#"ls "${CLAUDE_PROJECT_DIR}""#, "", s.clone(), &vars)?,
+                r#"ls "/Users/me/My Projects""#
+            );
+            assert_eq!(
+                command_in("ls ${CLAUDE_SKILL_DIR}/x", "", s, &vars)?,
+                r#"ls "/skills/My Skill"/x"#
+            );
+            return Ok(());
+        }
         assert_eq!(
             command_in(
                 "echo $(ls ${CLAUDE_PROJECT_DIR} ${CLAUDE_SKILL_DIR}/x)",

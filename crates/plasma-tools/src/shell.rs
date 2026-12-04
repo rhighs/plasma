@@ -239,7 +239,11 @@ async fn collect(
         }
     };
     if failure.is_some() {
-        kill_group(group.0.take());
+        let pid = group.0.take();
+        #[cfg(windows)]
+        let _ = tokio::task::spawn_blocking(move || kill_group(pid)).await;
+        #[cfg(unix)]
+        kill_group(pid);
         let _ = child.kill().await;
     }
     trim_kept(&mut kept);
@@ -521,17 +525,13 @@ fn reap_group(pid: Option<u32>) {
 fn kill_group(pid: Option<u32>) {
     use std::os::windows::process::CommandExt;
     if let Some(pid) = pid {
-        let _ = std::thread::Builder::new()
-            .name("kill-group".into())
-            .spawn(move || {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            });
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 

@@ -4,7 +4,7 @@
 
 ## Screen modes
 
-Run in fullscreen or inline mode via `[tui.terminal] screen`, `--inline`, or the **Screen** toggle in `/settings` at runtime (see [settings](settings.md)). Both modes pin an animated plasma orb header at the top of the viewport (scaling down on narrow or short terminals and stepping to static styling under `NO_COLOR`).
+Run in fullscreen or inline mode via `[tui.terminal] screen`, `--inline`, or the **Screen** toggle in `/settings` at runtime (see [settings](settings.md)). Both modes show an animated plasma orb header that scales down on narrow or short terminals and stays still under `NO_COLOR`. In inline mode, the orb stops animating once the banner becomes part of native scrollback.
 
 Tool output defaults to `compact` in `/settings` across both modes: finished model `shell` and MCP calls render as a single clean header (with failure details when a command fails), while active calls display their live state and elapsed clock. Commands you type yourself in shell mode (`!` and `&`) keep their output preview. Switch to `full` in `/settings` to show previews by default.
 
