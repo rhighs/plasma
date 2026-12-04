@@ -82,6 +82,14 @@ jobs:
           export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
           export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
           cargo test --workspace --locked
+      - name: Test Docker workspaces and delegated workers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          docker build -t plasma-sandbox:alpine-3.23 crates/plasma-tools/image
+          script/sandbox-smoke --image plasma-sandbox:alpine-3.23 --bin-dir target/debug
+          script/sandbox-smoke --host-agent --image plasma-sandbox:alpine-3.23 --bin-dir target/debug
 
   msrv:
     name: msrv
