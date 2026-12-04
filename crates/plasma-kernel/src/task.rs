@@ -162,6 +162,17 @@ pub(crate) struct WorktreePlan {
     base: String,
 }
 
+fn plain_path(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    #[cfg(windows)]
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return rest.to_owned();
+    }
+    s.into_owned()
+}
+
 async fn plan_worktree(
     data: &Path,
     dir: &str,
@@ -179,7 +190,7 @@ async fn plan_worktree(
     if let Some(p) = root.parent() {
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
-    let root_s = root.to_string_lossy().into_owned();
+    let root_s = plain_path(&root);
     let rel = Path::new(dir)
         .canonicalize()
         .ok()

@@ -1256,14 +1256,18 @@ mod tests {
         if cfg!(windows) {
             for template in [
                 "echo $(ls ${CLAUDE_PROJECT_DIR})",
-                "ls ${CLAUDE_SKILL_DIR}/x",
                 r#"ls "${CLAUDE_PROJECT_DIR}""#,
             ] {
                 assert!(
                     command_in(template, "", s.clone(), &vars)
-                        .is_err_and(|e| e.contains("not safe in this command"))
+                        .is_err_and(|e| e.contains("not safe in this command")),
+                    "{template}"
                 );
             }
+            assert_eq!(
+                command_in("ls ${CLAUDE_SKILL_DIR}/x", "", s, &vars)?,
+                r#"ls "/skills/My Skill"/x"#
+            );
             return Ok(());
         }
         assert_eq!(
