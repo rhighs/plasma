@@ -224,6 +224,7 @@ async fn fetch(
                     }
                     Wire::OpenaiResponses => m["api"].is_null() || !m["api"]["responses"].is_null(),
                     Wire::Anthropic => m["api"].is_null() || !m["api"]["messages"].is_null(),
+                    Wire::Gemini => m["api"].is_null() || !m["api"]["gemini"].is_null(),
                 }
         })
         .filter_map(|m| listed(&m["id"], &m["limit"]["context"], &m["limit"]["output"]))
@@ -292,6 +293,47 @@ async fn fetch(
             Some(l)
         })
         .collect(),
+        _ if provider.wire == Wire::Gemini => {
+            let mut out = Vec::new();
+            let mut page_token: Option<String> = None;
+            let mut prev_token = String::new();
+            for _ in 0..MAX_PAGES {
+                let mut query = vec![("pageSize", "1000")];
+                if let Some(t) = page_token.as_deref() {
+                    query.push(("pageToken", t));
+                }
+                let v = get(endpoint_url_with_query(base, "/models", &query)).await?;
+                out.extend(
+                    list(&v, "models")
+                        .filter(|m| {
+                            m["supportedGenerationMethods"].is_null()
+                                || has(&m["supportedGenerationMethods"], "generateContent")
+                        })
+                        .filter_map(|m| {
+                            let raw = m["name"]
+                                .as_str()
+                                .or_else(|| m["baseModelId"].as_str())
+                                .or_else(|| m["id"].as_str())?;
+                            let id = raw.strip_prefix("models/").unwrap_or(raw);
+                            if id.is_empty() || !gemini_chat_id(id) {
+                                return None;
+                            }
+                            let mut l =
+                                listed(&json!(id), &m["inputTokenLimit"], &m["outputTokenLimit"])?;
+                            l.levels = effort::gemini(m);
+                            Some(l)
+                        }),
+                );
+                match v["nextPageToken"].as_str() {
+                    Some(tok) if !tok.is_empty() && tok != prev_token => {
+                        prev_token = tok.to_owned();
+                        page_token = Some(tok.to_owned());
+                    }
+                    _ => break,
+                }
+            }
+            out
+        }
         _ if provider.wire == Wire::Anthropic => {
             let mut out = Vec::new();
             let mut after: Option<String> = None;
@@ -365,6 +407,25 @@ fn listed(id: &Value, context: &Value, output: &Value) -> Option<Listed> {
         output: n(output),
         levels: None,
     })
+}
+
+fn gemini_chat_id(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    if !chat_id(&json!(lower)) {
+        return false;
+    }
+    const EXCLUDE: &[&str] = &[
+        "imagen",
+        "veo",
+        "lyria",
+        "native-audio",
+        "robotics",
+        "computer-use",
+    ];
+    if lower == "aqa" || EXCLUDE.iter().any(|x| lower.contains(x)) {
+        return false;
+    }
+    !lower.split('-').any(|seg| matches!(seg, "image" | "live"))
 }
 
 fn chat_id(id: &Value) -> bool {
@@ -623,6 +684,118 @@ mod tests {
             .ok_or("expected decode error")?;
         assert!(matches!(err, crate::Error::Decode(_)), "{err:?}");
         assert!(!err.retryable(), "{err:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gemini_models_list_paginates_filters_and_reads_limits_and_thinking()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_srv = std::sync::Arc::clone(&seen);
+        tokio::spawn(async move {
+            for page in 0..2 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if let Ok(mut guard) = seen_srv.lock() {
+                    guard.push(head);
+                }
+                let body = if page == 0 {
+                    json!({
+                        "models": [
+                            {
+                                "name": "models/gemini-4-neon",
+                                "inputTokenLimit": 1048576,
+                                "outputTokenLimit": 65536,
+                                "supportedGenerationMethods": ["generateContent", "countTokens"],
+                                "thinking": true
+                            },
+                            {
+                                "name": "models/gemini-embedding-2",
+                                "inputTokenLimit": 8192,
+                                "outputTokenLimit": 1,
+                                "supportedGenerationMethods": ["embedContent"]
+                            },
+                            {
+                                "name": "models/gemini-3.1-flash-image",
+                                "inputTokenLimit": 65536,
+                                "outputTokenLimit": 32768,
+                                "supportedGenerationMethods": ["generateContent"]
+                            },
+                            {
+                                "name": "models/gemini-2.5-flash-preview-tts",
+                                "inputTokenLimit": 8192,
+                                "outputTokenLimit": 16384,
+                                "supportedGenerationMethods": ["generateContent"]
+                            }
+                        ],
+                        "nextPageToken": "tok/2"
+                    })
+                } else {
+                    json!({
+                        "models": [
+                            {
+                                "name": "models/gemini-2.0-flash",
+                                "inputTokenLimit": 1048576,
+                                "outputTokenLimit": 8192,
+                                "supportedGenerationMethods": ["generateContent"],
+                                "thinking": false
+                            }
+                        ]
+                    })
+                }
+                .to_string();
+                let res = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(res.as_bytes()).await;
+            }
+        });
+        let p = Provider {
+            name: "google".into(),
+            wire: Wire::Gemini,
+            base_url: format!("{url}/v1beta"),
+            auth: Auth::Key {
+                env: "GEMINI_API_KEY".into(),
+                header: None,
+            },
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        };
+        let key = crate::Key::new("g-list-key");
+        let got = fetch(
+            &crate::http_client()?,
+            &p,
+            Some(&key),
+            "generativelanguage.googleapis.com",
+        )
+        .await?;
+        let summary: Vec<_> = got
+            .iter()
+            .map(|m| (m.id.as_str(), m.context, m.output, m.levels.is_some()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("gemini-4-neon", Some(1_048_576), Some(65_536), false),
+                ("gemini-2.0-flash", Some(1_048_576), Some(8_192), true),
+            ]
+        );
+        let requests = seen.lock().map_err(|e| e.to_string())?.clone();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("x-goog-api-key: g-list-key")
+        );
+        assert!(requests[1].contains("pageToken=tok%2F2"), "{requests:?}");
         Ok(())
     }
 }

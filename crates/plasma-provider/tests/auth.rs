@@ -469,6 +469,7 @@ fn builtin_presets_include_anthropic_chatgpt_opencode_and_popular_endpoints() {
         "anthropic",
         "chatgpt",
         "openai",
+        "google",
         "openrouter",
         "opencode",
         "opencode-go",

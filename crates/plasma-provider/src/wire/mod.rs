@@ -1,4 +1,5 @@
 mod anthropic;
+mod gemini;
 mod openai_chat;
 mod openai_responses;
 
@@ -15,6 +16,14 @@ use crate::types::{Delta, ModelRequest, Part, Style};
 pub(crate) fn body(w: Wire, style: Style, req: &ModelRequest) -> (Cow<'static, str>, Value) {
     match w {
         Wire::Anthropic => ("/messages".into(), anthropic::body(req)),
+        Wire::Gemini => (
+            format!(
+                "/models/{}:streamGenerateContent",
+                req.model.strip_prefix("models/").unwrap_or(&req.model)
+            )
+            .into(),
+            gemini::body(req),
+        ),
         Wire::OpenaiChat => ("/chat/completions".into(), openai_chat::body(req, style)),
         Wire::OpenaiResponses => ("/responses".into(), openai_responses::body(req)),
     }
@@ -22,6 +31,7 @@ pub(crate) fn body(w: Wire, style: Style, req: &ModelRequest) -> (Cow<'static, s
 
 pub(crate) enum State {
     Anthropic(anthropic::State),
+    Gemini(gemini::State),
     Chat(openai_chat::State),
     Responses(openai_responses::State),
 }
@@ -30,6 +40,7 @@ impl State {
     pub fn new(w: Wire) -> Self {
         match w {
             Wire::Anthropic => Self::Anthropic(Default::default()),
+            Wire::Gemini => Self::Gemini(Default::default()),
             Wire::OpenaiChat => Self::Chat(Default::default()),
             Wire::OpenaiResponses => Self::Responses(Default::default()),
         }
@@ -38,6 +49,7 @@ impl State {
     pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
         match self {
             Self::Anthropic(s) => s.frame(f, out),
+            Self::Gemini(s) => s.frame(f, out),
             Self::Chat(s) => s.frame(f, out),
             Self::Responses(s) => s.frame(f, out),
         }
@@ -46,6 +58,7 @@ impl State {
     pub fn eof(&mut self, out: &mut VecDeque<Delta>) -> Result<(), Error> {
         match self {
             Self::Chat(s) => s.eof(out),
+            Self::Gemini(s) => s.eof(out),
             Self::Anthropic(_) | Self::Responses(_) => Err(Error::Truncated),
         }
     }

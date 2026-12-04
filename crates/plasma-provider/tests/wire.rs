@@ -89,6 +89,7 @@ fn request() -> ModelRequest {
 fn fixture_for(wire: Wire) -> &'static str {
     match wire {
         Wire::Anthropic => "anthropic.sse",
+        Wire::Gemini => "gemini.sse",
         Wire::OpenaiChat => "openai_chat.sse",
         Wire::OpenaiResponses => "openai_responses.sse",
     }
@@ -2042,5 +2043,372 @@ async fn no_responses_cache_is_keyed_by_base_url_and_cleared_by_forget() -> Test
     let dir = std::env::temp_dir().join(format!("plasma-forget-{}", std::process::id()));
     plasma_provider::forget(&dir, &pa);
     assert_eq!(pa.wire_of("gpt-6"), Wire::OpenaiResponses);
+    Ok(())
+}
+
+#[tokio::test]
+async fn gemini_wire_streams_text_thinking_signatures_and_parallel_tools() -> Test {
+    let req = ModelRequest {
+        model: "gemini-4-neon".into(),
+        ..request()
+    };
+    let (out, raw) = replay(Wire::Gemini, fixture("gemini_thinking.sse")?, &req).await?;
+    assert!(
+        raw.starts_with("POST /v1/models/gemini-4-neon:streamGenerateContent?alt=sse "),
+        "{raw}"
+    );
+    let lower = raw.to_ascii_lowercase();
+    assert!(lower.contains("x-goog-api-key: sk-test"), "{raw}");
+    assert!(!lower.contains("authorization:"), "{raw}");
+    assert_eq!(
+        ok(out)?,
+        vec![
+            Delta::Reasoning("Check the file first.".into()),
+            Delta::Signature("sig_reason_1".into()),
+            Delta::Text("Let me read it.".into()),
+            Delta::ToolStart {
+                idx: 0,
+                id: "call_g1".into(),
+                name: "read".into(),
+            },
+            Delta::ToolExtra {
+                idx: 0,
+                extra: json!({ "google": { "thought_signature": "sig_call_1" } }),
+            },
+            Delta::ToolArgs {
+                idx: 0,
+                fragment: r#"{"path":"Cargo.toml"}"#.into(),
+            },
+            Delta::ToolEnd { idx: 0 },
+            Delta::ToolStart {
+                idx: 1,
+                id: "call_g2".into(),
+                name: "glob".into(),
+            },
+            Delta::ToolArgs {
+                idx: 1,
+                fragment: r#"{"pattern":"*.rs"}"#.into(),
+            },
+            Delta::ToolEnd { idx: 1 },
+            Delta::Usage(Usage {
+                input: 60,
+                output: 50,
+                cache_read: 40,
+                cache_write: 0,
+                reasoning: 30,
+            }),
+            Delta::Finish(Finish::ToolUse),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gemini_wire_replays_signatures_fallbacks_call_ids_and_user_turns_by_model_generation()
+-> Test {
+    let signed_req = ModelRequest {
+        model: "gemini-4-neon".into(),
+        messages: vec![
+            Message {
+                role: Role::User,
+                parts: vec![Part::Text("hi".into())],
+            },
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    Part::Reasoning {
+                        text: "plan".into(),
+                        signature: Some("sig_r".into()),
+                    },
+                    Part::Reasoning {
+                        text: String::new(),
+                        signature: Some("sig_t".into()),
+                    },
+                    Part::Text("calling".into()),
+                    Part::ToolCall {
+                        id: "c1".into(),
+                        name: "read".into(),
+                        input: json!({ "path": "a.rs" }),
+                        extra: Some(json!({ "google": { "thought_signature": "sig_c1" } })),
+                    },
+                    Part::ToolCall {
+                        id: "c2".into(),
+                        name: "glob".into(),
+                        input: json!({ "pattern": "*.rs" }),
+                        extra: None,
+                    },
+                ],
+            },
+            Message {
+                role: Role::User,
+                parts: vec![
+                    Part::ToolResult {
+                        id: "c1".into(),
+                        output: "ok".into(),
+                        is_error: false,
+                    },
+                    Part::ToolResult {
+                        id: "c2".into(),
+                        output: "boom".into(),
+                        is_error: true,
+                    },
+                    Part::Text("continue".into()),
+                ],
+            },
+        ],
+        ..request()
+    };
+    let body = sent(Wire::Gemini, &signed_req).await?;
+    assert_eq!(body["systemInstruction"]["parts"][0]["text"], "be brief");
+    let contents = body["contents"].as_array().ok_or("contents")?;
+    assert_eq!(contents.len(), 4, "{body}");
+    assert_eq!(contents[1]["role"], "model");
+    let model_parts = contents[1]["parts"].as_array().ok_or("model parts")?;
+    assert_eq!(model_parts[0]["thought"], true);
+    assert_eq!(model_parts[0]["thoughtSignature"], "sig_r");
+    assert_eq!(model_parts[1]["text"], "calling");
+    assert_eq!(model_parts[1]["thoughtSignature"], "sig_t");
+    assert_eq!(model_parts[2]["functionCall"]["id"], "c1");
+    assert_eq!(model_parts[2]["thoughtSignature"], "sig_c1");
+    assert_eq!(model_parts[3]["functionCall"]["id"], "c2");
+    assert!(model_parts[3].get("thoughtSignature").is_none(), "{body}");
+    assert_eq!(contents[2]["role"], "user");
+    assert_eq!(contents[2]["parts"][0]["functionResponse"]["id"], "c1");
+    assert_eq!(contents[2]["parts"][0]["functionResponse"]["name"], "read");
+    assert_eq!(
+        contents[2]["parts"][0]["functionResponse"]["response"]["output"],
+        "ok"
+    );
+    assert_eq!(contents[2]["parts"][1]["functionResponse"]["id"], "c2");
+    assert_eq!(contents[2]["parts"][1]["functionResponse"]["name"], "glob");
+    assert_eq!(
+        contents[2]["parts"][1]["functionResponse"]["response"]["error"],
+        "boom"
+    );
+    assert_eq!(contents[3]["role"], "user");
+    assert_eq!(contents[3]["parts"][0]["text"], "continue");
+
+    let unsigned_req = ModelRequest {
+        model: "gemini-4-neon".into(),
+        messages: vec![
+            Message {
+                role: Role::User,
+                parts: vec![Part::Text("hi".into())],
+            },
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    Part::ToolCall {
+                        id: "c1".into(),
+                        name: "read".into(),
+                        input: json!({ "path": "a.rs" }),
+                        extra: None,
+                    },
+                    Part::ToolCall {
+                        id: "c2".into(),
+                        name: "glob".into(),
+                        input: json!({ "pattern": "*.rs" }),
+                        extra: None,
+                    },
+                ],
+            },
+            Message {
+                role: Role::User,
+                parts: vec![
+                    Part::ToolResult {
+                        id: "c1".into(),
+                        output: "a".into(),
+                        is_error: false,
+                    },
+                    Part::ToolResult {
+                        id: "c2".into(),
+                        output: "b".into(),
+                        is_error: false,
+                    },
+                ],
+            },
+        ],
+        ..request()
+    };
+    let body = sent(Wire::Gemini, &unsigned_req).await?;
+    assert_eq!(
+        body["contents"][1]["parts"][0]["thoughtSignature"],
+        "skip_thought_signature_validator"
+    );
+    assert!(
+        body["contents"][1]["parts"][1]
+            .get("thoughtSignature")
+            .is_none()
+    );
+
+    let legacy_req = ModelRequest {
+        model: "gemini-2.5-pro".into(),
+        ..unsigned_req
+    };
+    let body = sent(Wire::Gemini, &legacy_req).await?;
+    assert!(
+        body["contents"][1]["parts"][0]["functionCall"]
+            .get("id")
+            .is_none()
+    );
+    assert!(
+        body["contents"][1]["parts"][0]
+            .get("thoughtSignature")
+            .is_none()
+    );
+    assert!(
+        body["contents"][2]["parts"][0]["functionResponse"]
+            .get("id")
+            .is_none()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gemini_wire_normalizes_json_schemas_for_parameters_json_schema() -> Test {
+    let req = ModelRequest {
+        model: "gemini-3.8-flash".into(),
+        tools: vec![Tool {
+            name: "complex".into(),
+            description: "Complex schema".into(),
+            schema: json!({
+                "type": "object",
+                "$defs": {
+                    "Node": {
+                        "type": "object",
+                        "properties": {
+                            "must": { "$ref": "#/$defs/Node" },
+                            "opt": { "$ref": "#/$defs/Node" },
+                            "list": { "type": "array", "items": { "$ref": "#/$defs/Node" } }
+                        },
+                        "required": ["must", "undeclared"]
+                    }
+                },
+                "properties": {
+                    "count": { "type": "integer", "minimum": 1, "exclusiveMinimum": true },
+                    "tuple": { "type": "array", "items": [{ "type": "string" }], "additionalItems": { "type": "number" } },
+                    "pat": { "type": "string", "pattern": "^(?!bad)[a-z]+$" }
+                },
+                "required": ["count", "ghost"]
+            }),
+        }],
+        ..request()
+    };
+    let body = sent(Wire::Gemini, &req).await?;
+    let schema = &body["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"];
+    assert_eq!(schema["required"], json!(["count"]), "{schema}");
+    assert_eq!(schema["properties"]["count"]["exclusiveMinimum"], 1);
+    assert!(schema["properties"]["count"].get("minimum").is_none());
+    assert_eq!(
+        schema["properties"]["tuple"]["prefixItems"],
+        json!([{ "type": "string" }])
+    );
+    assert_eq!(
+        schema["properties"]["tuple"]["items"],
+        json!({ "type": "number" })
+    );
+    assert!(schema["properties"]["pat"].get("pattern").is_none());
+    assert_eq!(schema["$defs"]["Node"]["required"], json!(["must"]));
+    assert_eq!(schema["$defs"]["Node"]["properties"]["must"], json!({}));
+    assert_eq!(
+        schema["$defs"]["Node"]["properties"]["opt"]["$ref"],
+        "#/$defs/Node"
+    );
+    assert_eq!(
+        schema["$defs"]["Node"]["properties"]["list"]["items"]["$ref"],
+        "#/$defs/Node"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gemini_wire_handles_errors_truncation_missing_usage_and_query_params() -> Test {
+    let missing = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n";
+    let (out, _) = replay(Wire::Gemini, vec![missing.as_bytes().to_vec()], &request()).await?;
+    let deltas = ok(out)?;
+    assert_eq!(
+        deltas,
+        vec![Delta::Text("ok".into()), Delta::Finish(Finish::Stop)]
+    );
+
+    let zero = "data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}],\"usageMetadata\":{\"promptTokenCount\":0,\"candidatesTokenCount\":0}}\n\n";
+    let (out, _) = replay(Wire::Gemini, vec![zero.as_bytes().to_vec()], &request()).await?;
+    let deltas = ok(out)?;
+    assert_eq!(
+        deltas,
+        vec![
+            Delta::Usage(Usage::default()),
+            Delta::Finish(Finish::Length)
+        ]
+    );
+
+    let truncated = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"half\"}]}}]}\n\n";
+    let (out, _) = replay(
+        Wire::Gemini,
+        vec![truncated.as_bytes().to_vec()],
+        &request(),
+    )
+    .await?;
+    assert!(matches!(out.last(), Some(Err(Error::Truncated))), "{out:?}");
+
+    let malformed = "data: {\"candidates\":[{\"finishReason\":\"MALFORMED_FUNCTION_CALL\"}]}\n\n";
+    let (out, _) = replay(
+        Wire::Gemini,
+        vec![malformed.as_bytes().to_vec()],
+        &request(),
+    )
+    .await?;
+    assert!(
+        matches!(out.as_slice(), [Err(e @ Error::Provider(_))] if !e.retryable()),
+        "{out:?}"
+    );
+
+    let overloaded =
+        "data: {\"error\":{\"code\":503,\"message\":\"busy\",\"status\":\"UNAVAILABLE\"}}\n\n";
+    let (out, _) = replay(
+        Wire::Gemini,
+        vec![overloaded.as_bytes().to_vec()],
+        &request(),
+    )
+    .await?;
+    assert!(
+        matches!(out.as_slice(), [Err(e @ Error::Overloaded(_))] if e.retryable()),
+        "{out:?}"
+    );
+
+    let bad_arg = "data: {\"error\":{\"code\":400,\"message\":\"bad schema\",\"status\":\"INVALID_ARGUMENT\"}}\n\n";
+    let (out, _) = replay(Wire::Gemini, vec![bad_arg.as_bytes().to_vec()], &request()).await?;
+    assert!(
+        matches!(out.as_slice(), [Err(e @ Error::Provider(_))] if !e.retryable()),
+        "{out:?}"
+    );
+
+    let blocked = "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}\n\n";
+    let (out, _) = replay(Wire::Gemini, vec![blocked.as_bytes().to_vec()], &request()).await?;
+    assert_eq!(
+        ok(out)?,
+        vec![Delta::Finish(Finish::Other("SAFETY".into()))]
+    );
+
+    let (url, server) = serve(SSE_HEAD, fixture("gemini.sse")?, Duration::ZERO).await?;
+    let p = provider(Wire::Gemini, &format!("{url}/v1beta/?region=global"));
+    let req = ModelRequest {
+        model: "models/gemini-3.8-flash".into(),
+        ..request()
+    };
+    let deltas = ok(
+        stream(&http_client()?, &p, Some(&Key::new("g-key")), &req, IDLE)
+            .await?
+            .collect()
+            .await,
+    )?;
+    assert_eq!(deltas.last(), Some(&Delta::Finish(Finish::ToolUse)));
+    let raw = server.await??;
+    assert!(
+        raw.starts_with(
+            "POST /v1beta/models/gemini-3.8-flash:streamGenerateContent?region=global&alt=sse "
+        ),
+        "{raw}"
+    );
     Ok(())
 }

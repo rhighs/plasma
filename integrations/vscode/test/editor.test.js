@@ -277,3 +277,30 @@ test('rechecks symlinks after approval and honors cancellation before applying',
   await assert.rejects(f.tools(true, ac.signal)('edit', edit), /cancel/i);
   assert.equal(f.changes.length, 0);
 });
+
+test('reveal pulses a highlight decoration that fades and disposes cleanly, including on abort', async t => {
+  const f = await fixture(t);
+  const listeners = new Set(), marks = [];
+  f.vscode.ThemeColor = class { constructor(id) { this.id = id; } };
+  f.vscode.window.onDidChangeVisibleTextEditors = fn => { listeners.add(fn); return { dispose: () => listeners.delete(fn) }; };
+  f.vscode.window.createTextEditorDecorationType = opts => ({ bg: opts.backgroundColor.id, dispose() { this.disposed = true; } });
+  f.target.setDecorations = (mark, [range]) => { mark.range = range; marks.push(mark); };
+
+  const ac = new AbortController();
+  await f.tools(false, ac.signal)('reveal', { path: 'a.js', start_line: 2, end_line: 3 });
+  assert.equal(marks.length, 1);
+  assert.equal(marks[0].bg, 'editor.findMatchHighlightBackground');
+  assert.ok(!marks[0].disposed);
+  ac.abort();
+  assert.ok(marks[0].disposed);
+  assert.equal(listeners.size, 0);
+
+  marks.length = 0;
+  await f.tools(false)('reveal', { path: 'a.js', start_line: 2, end_line: 3 });
+  assert.equal(marks.length, 1);
+  await new Promise(resolve => setTimeout(resolve, 1900));
+  assert.equal(marks.length, 2);
+  assert.deepEqual(marks.map(m => m.bg), ['editor.findMatchHighlightBackground', 'editor.rangeHighlightBackground']);
+  assert.ok(marks.every(m => m.disposed));
+  assert.equal(listeners.size, 0);
+});

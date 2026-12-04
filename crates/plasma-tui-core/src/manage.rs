@@ -228,7 +228,7 @@ impl Form {
         let wire = choice(
             "wire",
             "wire",
-            &["openai-chat", "openai-responses", "anthropic"],
+            &["openai-chat", "openai-responses", "anthropic", "gemini"],
         );
         let url = field(
             "url",

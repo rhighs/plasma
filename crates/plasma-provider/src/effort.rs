@@ -125,6 +125,9 @@ const GPT5_6: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
 const GPT6: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const GPT5: &[&str] = &["minimal", "low", "medium", "high"];
 const DEEPSEEK: &[&str] = &["none", "low", "high", "max"];
+const GEMINI_3_PRO: &[&str] = &["low", "high"];
+const GEMINI_2_5_FLASH: &[&str] = &["none", "low", "medium", "high"];
+const GEMINI_FLASH: &[&str] = &["minimal", "low", "medium", "high"];
 
 const FAMILIES: &[Fam] = &[
     Fam("claude-opus-4-5", LMH, Some("high"), Think::Both),
@@ -175,6 +178,74 @@ const FAMILIES: &[Fam] = &[
     Fam("grok-4.6", GPT, None, Think::Adaptive),
     Fam("grok-4.7", GPT, None, Think::Adaptive),
     Fam("deepseek-v4", DEEPSEEK, Some("high"), Think::Adaptive),
+    Fam("gemini-4-carbon", LMH, Some("medium"), Think::Adaptive),
+    Fam("gemini-4-argon", LMH, Some("medium"), Think::Adaptive),
+    Fam("gemini-4-neon", GPT, Some("high"), Think::Adaptive),
+    Fam("gemini-4-hydrogen", GPT, Some("high"), Think::Adaptive),
+    Fam("gemini-4-", LMH, Some("high"), Think::Adaptive),
+    Fam("gemini-3.8-", LMH, Some("medium"), Think::Adaptive),
+    Fam(
+        "gemini-3.7-flash",
+        GEMINI_FLASH,
+        Some("high"),
+        Think::Adaptive,
+    ),
+    Fam(
+        "gemini-3.6-flash",
+        GEMINI_FLASH,
+        Some("high"),
+        Think::Adaptive,
+    ),
+    Fam(
+        "gemini-3.5-flash",
+        GEMINI_FLASH,
+        Some("high"),
+        Think::Adaptive,
+    ),
+    Fam("gemini-3.1-pro", LMH, Some("high"), Think::Adaptive),
+    Fam(
+        "gemini-3.1-flash-lite",
+        GEMINI_FLASH,
+        Some("minimal"),
+        Think::Adaptive,
+    ),
+    Fam(
+        "gemini-3.1-flash",
+        GEMINI_FLASH,
+        Some("high"),
+        Think::Adaptive,
+    ),
+    Fam("gemini-3-pro", GEMINI_3_PRO, Some("high"), Think::Adaptive),
+    Fam(
+        "gemini-3-flash",
+        GEMINI_FLASH,
+        Some("high"),
+        Think::Adaptive,
+    ),
+    Fam("gemini-3", LMH, Some("high"), Think::Adaptive),
+    Fam("gemini-2.5-pro", LMH, Some("high"), Think::Budget),
+    Fam(
+        "gemini-2.5-flash-lite",
+        GEMINI_2_5_FLASH,
+        Some("none"),
+        Think::Budget,
+    ),
+    Fam(
+        "gemini-2.5-flash",
+        GEMINI_2_5_FLASH,
+        Some("high"),
+        Think::Budget,
+    ),
+    Fam("gemini-2.0-", &[], None, Think::Adaptive),
+    Fam("gemini-1.5-", &[], None, Think::Adaptive),
+    Fam(
+        "gemini-flash-lite-latest",
+        GEMINI_FLASH,
+        Some("minimal"),
+        Think::Adaptive,
+    ),
+    Fam("gemini-flash-latest", LMH, Some("medium"), Think::Adaptive),
+    Fam("gemini-pro-latest", LMH, Some("high"), Think::Adaptive),
     Fam("glm-", LMH, None, Think::Adaptive),
 ];
 
@@ -244,6 +315,10 @@ pub(crate) fn anthropic(m: &Value) -> Option<Levels> {
         list
     };
     Some(levels(list, None, false, Some(think)))
+}
+
+pub(crate) fn gemini(m: &Value) -> Option<Levels> {
+    (m["thinking"].as_bool() == Some(false)).then(|| Levels::none(Source::Api))
 }
 
 pub(crate) fn codex(m: &Value) -> Option<Levels> {
@@ -475,6 +550,7 @@ const KNOWN: &[&str] = &[
     "api.cerebras.ai",
     "api.fireworks.ai",
     "opencode.ai",
+    "generativelanguage.googleapis.com",
 ];
 
 fn probes_gateway(provider: &Provider) -> bool {
@@ -1134,5 +1210,129 @@ mod tests {
             "https://api.openai.com:8443/v1",
             Wire::OpenaiChat
         )));
+        assert!(!probes_gateway(&provider(
+            "google",
+            "https://generativelanguage.googleapis.com/v1beta",
+            Wire::Gemini
+        )));
+    }
+
+    #[test]
+    fn gemini_generations_use_expected_thinking_levels_and_budgets() {
+        let g = provider(
+            "google",
+            "https://generativelanguage.googleapis.com/v1beta",
+            Wire::Gemini,
+        );
+        for (model, want_levels, default) in [
+            (
+                "gemini-4-carbon",
+                &["low", "medium", "high"][..],
+                Some("medium"),
+            ),
+            (
+                "gemini-4-argon",
+                &["low", "medium", "high"][..],
+                Some("medium"),
+            ),
+            (
+                "gemini-4-neon",
+                &["low", "medium", "high", "xhigh"][..],
+                Some("high"),
+            ),
+            (
+                "gemini-4-hydrogen",
+                &["low", "medium", "high", "xhigh"][..],
+                Some("high"),
+            ),
+            (
+                "gemini-3.8-flash",
+                &["low", "medium", "high"][..],
+                Some("medium"),
+            ),
+            (
+                "gemini-3.7-flash",
+                &["minimal", "low", "medium", "high"][..],
+                Some("high"),
+            ),
+            (
+                "gemini-3.1-pro-preview",
+                &["low", "medium", "high"][..],
+                Some("high"),
+            ),
+            (
+                "gemini-3.1-flash-lite-preview",
+                &["minimal", "low", "medium", "high"][..],
+                Some("minimal"),
+            ),
+            ("gemini-3-pro-preview", &["low", "high"][..], Some("high")),
+            (
+                "gemini-3-flash-preview",
+                &["minimal", "low", "medium", "high"][..],
+                Some("high"),
+            ),
+            (
+                "gemini-2.5-pro",
+                &["low", "medium", "high"][..],
+                Some("high"),
+            ),
+            (
+                "gemini-2.5-flash",
+                &["none", "low", "medium", "high"][..],
+                Some("high"),
+            ),
+            (
+                "gemini-2.5-flash-lite",
+                &["none", "low", "medium", "high"][..],
+                Some("none"),
+            ),
+            ("gemini-2.0-flash", &[][..], None),
+        ] {
+            let l = g.levels(model);
+            assert_eq!(labels(&l), want_levels, "{model}");
+            assert_eq!(l.default.as_ref().map(Effort::as_str), default, "{model}");
+        }
+
+        assert_eq!(
+            body(&g, "gemini-4-neon", "xhigh")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingLevel": "XHIGH", "includeThoughts": true })
+        );
+        assert_eq!(
+            body(&g, "gemini-4-carbon", "xhigh")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingLevel": "HIGH", "includeThoughts": true })
+        );
+        assert_eq!(
+            body(&g, "gemini-3.8-flash", "minimal")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingLevel": "MEDIUM", "includeThoughts": true })
+        );
+        assert_eq!(
+            body(&g, "gemini-3-pro-preview", "medium")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingLevel": "LOW", "includeThoughts": true })
+        );
+        assert_eq!(
+            body(&g, "gemini-3-flash-preview", "minimal")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingLevel": "MINIMAL", "includeThoughts": true })
+        );
+        assert_eq!(
+            body(&g, "gemini-2.5-pro", "high")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingBudget": 16_384, "includeThoughts": true })
+        );
+        assert_eq!(
+            body(&g, "gemini-2.5-pro", "none")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingBudget": 16_384, "includeThoughts": true })
+        );
+        assert_eq!(
+            body(&g, "gemini-2.5-flash", "none")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingBudget": 0, "includeThoughts": false })
+        );
+        assert_eq!(
+            body(&g, "gemini-2.5-flash", "low")["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingBudget": 1024, "includeThoughts": true })
+        );
+        assert!(
+            body(&g, "gemini-2.0-flash", "high")["generationConfig"]
+                .get("thinkingConfig")
+                .is_none()
+        );
     }
 }

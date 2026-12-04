@@ -1726,6 +1726,12 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     let cfg_text = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
     assert!(cfg_text.contains("[providers.claudeproxy]"), "{cfg_text}");
     assert!(cfg_text.contains("wire = \"anthropic\""), "{cfg_text}");
+    client
+        .connect_custom(None, "geminiproxy", &base, Some("sk-gem"), Some("gemini"))
+        .await?;
+    let cfg_text = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
+    assert!(cfg_text.contains("[providers.geminiproxy]"), "{cfg_text}");
+    assert!(cfg_text.contains("wire = \"gemini\""), "{cfg_text}");
     assert!(
         client
             .connect_custom(None, "badwire", &base, None, Some("bogus"))

@@ -907,7 +907,7 @@ fn manage_form_renders_across_every_tier() -> Test {
             let form_view = view(&state, 5_000.0, 80, t).ok_or("custom form is open")?;
             let form_text = text(&form_view.lines);
             assert!(
-                form_text.contains("openai-chat  openai-responses  anthropic"),
+                form_text.contains("openai-chat  openai-responses  anthropic  gemini"),
                 "{color:?} {glyphs:?}: {form_text}"
             );
             assert!(!form_text.contains("space changes"), "{form_text}");
