@@ -377,7 +377,10 @@ fn an_at_mention_completes_a_file_and_attaches_it_on_submit() -> Test {
         files,
         &vec![plasma_tui_core::AttachedFile {
             path: "src/model.rs".to_string(),
-            absolute: "/work/proj/src/model.rs".to_string(),
+            absolute: std::path::Path::new("/work/proj")
+                .join("src/model.rs")
+                .display()
+                .to_string(),
             start: 5,
             end: 18,
         }]

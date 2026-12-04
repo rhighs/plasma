@@ -90,17 +90,13 @@ fn kill_tree(pid: Option<u32>) {
     #[cfg(windows)]
     if let Some(pid) = pid {
         use std::os::windows::process::CommandExt;
-        let _ = std::thread::Builder::new()
-            .name("mcp-kill-tree".into())
-            .spawn(move || {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            });
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
@@ -354,7 +350,11 @@ impl Link {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(mut child) = child {
-            kill_tree(child.id());
+            let pid = child.id();
+            #[cfg(windows)]
+            let _ = tokio::task::spawn_blocking(move || kill_tree(pid)).await;
+            #[cfg(unix)]
+            kill_tree(pid);
             let _ = child.start_kill();
             let _ = child.wait().await;
         }

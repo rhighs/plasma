@@ -284,10 +284,8 @@ fn a_provider_failure_exits_nonzero() -> R {
 
 #[test]
 fn a_background_shell_is_waited_for_and_its_result_reaches_the_model() -> R {
-    let tmp = tempfile::tempdir()?;
-    let marker = std::fs::canonicalize(tmp.path())?.join("done");
     let args = json!({
-        "command": format!("sleep 2; echo ok > {}", marker.display()),
+        "command": "sleep 2; echo ok > done",
         "run_in_background": true,
     })
     .to_string();
@@ -299,7 +297,10 @@ fn a_background_shell_is_waited_for_and_its_result_reaches_the_model() -> R {
     let env = Env::new(&fake)?;
     let o = env.run(&["go"])?;
     assert_eq!(o.status.code(), Some(0), "{} {}", err(&o), out(&o));
-    assert!(marker.exists(), "the run exited before the shell finished");
+    assert!(
+        env.root.join("w/done").exists(),
+        "the run exited before the shell finished"
+    );
     assert!(out(&o).contains("all done"), "{}", out(&o));
     assert!(fake.calls.load(Ordering::SeqCst) >= 3);
     Ok(())
@@ -330,7 +331,13 @@ fn a_project_layer_cannot_define_providers() -> R {
     let o = env.run(&["hi"])?;
     assert_ne!(o.status.code(), Some(0));
     let stderr = err(&o);
-    assert!(stderr.contains(&proj_cfg.display().to_string()), "{stderr}");
+    let named = stderr
+        .trim()
+        .strip_prefix("plasma: ")
+        .and_then(|s| s.split_once(": [providers]"))
+        .ok_or_else(|| stderr.clone())?
+        .0;
+    assert_eq!(std::fs::canonicalize(named)?, proj_cfg.canonicalize()?);
     assert!(stderr.contains("[providers]"), "{stderr}");
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
     Ok(())

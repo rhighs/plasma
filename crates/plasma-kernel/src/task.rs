@@ -2214,7 +2214,7 @@ mod worktree_tests {
         let sub = repo.path().join("crates/a").to_string_lossy().into_owned();
         let w = worktree(data.path(), &sub, Some("api-writer")).await?;
         assert!(w.branch.starts_with("plasma/api-writer-"), "{w:?}");
-        assert!(w.dir.ends_with("crates/a"), "{w:?}");
+        assert!(std::path::Path::new(&w.dir).ends_with("crates/a"), "{w:?}");
         assert!(std::path::Path::new(&w.dir).join("x.rs").is_file());
         assert_eq!(
             git(&w.root, &["rev-parse", "--abbrev-ref", "HEAD"]).await?,

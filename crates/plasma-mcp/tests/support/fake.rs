@@ -10,6 +10,18 @@ fn main() {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null);
+    if std::env::args().nth(1).as_deref() == Some("--sleep") {
+        std::thread::sleep(std::time::Duration::from_secs(300));
+        return;
+    }
+    let _child = env["child_pid_file"].as_str().and_then(|path| {
+        let child = std::process::Command::new(std::env::current_exe().ok()?)
+            .arg("--sleep")
+            .spawn()
+            .ok()?;
+        std::fs::write(path, child.id().to_string()).ok()?;
+        Some(child)
+    });
     let mut sc = logic::Scenario {
         version: env["version"].as_str().map(str::to_owned),
         page: env["page"].as_u64().map_or(0, |n| n as usize),

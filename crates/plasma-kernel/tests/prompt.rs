@@ -415,8 +415,8 @@ fn bogus_nested_git_markers_do_not_hide_the_checkout() -> Test {
 
 #[cfg(not(unix))]
 #[test]
-fn direct_rules_are_skipped_without_a_safe_scoped_open() -> Test {
-    let Some(home) = isolated_home("direct_rules_are_skipped_without_a_safe_scoped_open")? else {
+fn direct_rules_require_a_safe_scoped_open() -> Test {
+    let Some(home) = isolated_home("direct_rules_require_a_safe_scoped_open")? else {
         return Ok(());
     };
     let repo = home.join("project");
@@ -426,10 +426,25 @@ fn direct_rules_are_skipped_without_a_safe_scoped_open() -> Test {
     fs::write(repo.join("AGENTS.md"), "Project direct rules.")?;
     fs::write(home.join(".plasma/APPEND.md"), "Global append.")?;
     let env = Env::detect(&repo)?;
-    assert_eq!(
-        env.instructions,
-        [(home.join(".plasma/APPEND.md"), "Global append.".into())]
-    );
+    let mut expected: Vec<(PathBuf, String)> = Vec::new();
+    if cfg!(windows) {
+        expected.push((
+            home.join(".plasma/AGENTS.md"),
+            "Global direct rules.".into(),
+        ));
+        expected.push((repo.join("AGENTS.md"), "Project direct rules.".into()));
+    }
+    expected.push((home.join(".plasma/APPEND.md"), "Global append.".into()));
+    let actual = env
+        .instructions
+        .into_iter()
+        .map(|(p, body)| Ok((p.canonicalize()?, body)))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let expected = expected
+        .into_iter()
+        .map(|(p, body)| Ok((p.canonicalize()?, body)))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    assert_eq!(actual, expected);
     Ok(())
 }
 

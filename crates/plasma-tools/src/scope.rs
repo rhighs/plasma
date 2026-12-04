@@ -30,17 +30,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prunes_library_from_home_and_ancestors_only() {
-        let home = Path::new("/u/me");
+    fn prunes_library_from_home_and_ancestors_only() -> std::io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = &tmp.path().join("u").join("me");
         let lib = home.join("Library");
+        std::fs::create_dir_all(&lib)?;
         let skips = |root: &Path| !walk_allows(root, Some(home))(&lib);
         assert!(skips(home));
-        assert!(skips(Path::new("/u")));
-        assert!(skips(Path::new("/")));
+        assert!(skips(&tmp.path().join("u")));
+        assert!(skips(tmp.path()));
         assert!(!skips(&lib));
         assert!(!skips(&lib.join("Containers")));
         assert!(!skips(&home.join("src")));
         assert!(walk_allows(home, None)(&lib));
+        Ok(())
     }
 
     #[test]

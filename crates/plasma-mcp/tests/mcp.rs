@@ -168,32 +168,15 @@ async fn colliding_names_and_unsupported_versions_fail_the_server_only() -> R {
     Ok(())
 }
 
-fn alive(pid: &str) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
+#[path = "../../../tests/support/process.rs"]
+mod process;
+use process::alive;
 
 #[tokio::test]
 async fn disconnect_kills_one_server_and_its_tools_leave_and_connect_brings_them_back() -> R {
     let dir = tempfile::tempdir()?;
     let pidfile = dir.path().join("pid");
-    let mut a = stdio("a", &json!({}));
-    a.transport = Transport::Stdio {
-        command: "sh".into(),
-        args: vec![
-            "-c".into(),
-            format!(
-                "sleep 300 & echo $! > '{}'; exec '{}'",
-                pidfile.display(),
-                env!("CARGO_BIN_EXE_plasma-mcp-fake")
-            ),
-        ],
-        env: Vec::new(),
-        cwd: None,
-    };
+    let a = stdio("a", &json!({"child_pid_file": pidfile}));
     let s = start(vec![a, stdio("b", &json!({}))]).await?;
     assert_eq!(s.tools().len(), 16);
     let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();

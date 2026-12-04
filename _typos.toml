@@ -6,6 +6,7 @@ ratatui = "ratatui"
 
 [default]
 extend-ignore-re = [
+  '"/FO", "CSV"',
   '"/?(sesions|modles|sttings|reanme-it|setings|settin|claer)"',
   '"(text /)?[Hh]el"',
   '\|summar"',

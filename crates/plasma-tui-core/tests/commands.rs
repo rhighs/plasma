@@ -637,7 +637,7 @@ fn a_model_only_skill_is_not_a_slash_command_and_a_namespaced_one_is() -> Test {
 fn the_cheatsheet_slash_section_is_generated_from_the_manifest() -> Test {
     let path =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/cheatsheet.md");
-    let page = std::fs::read_to_string(&path)?;
+    let page = std::fs::read_to_string(&path)?.replace("\r\n", "\n");
     let start = "<!-- commands:start (generated from crates/plasma-tui-core/src/commands.rs) -->\n";
     let end = "<!-- commands:end -->";
     let (head, rest) = page
@@ -869,7 +869,7 @@ fn cd_moves_the_session_or_switches_the_location_before_one_exists() -> Test {
     assert_eq!(
         submitted(&mut state, "/cd ../lib/./src"),
         vec![Effect::ChangeLocation {
-            directory: "/work/proj/lib/src".to_string(),
+            directory: "/work/proj/lib/src".replace('/', std::path::MAIN_SEPARATOR_STR),
         }]
     );
     Ok(())
