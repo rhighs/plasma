@@ -28,7 +28,6 @@ exec docker run "${docker_args[@]}" \
   -e CARGO_TERM_COLOR=never \
   "$img" sh -c '
 set -eu
-cargo build --locked -p plasma-cli --bin plasma
 test_home=$(mktemp -d)
 cleanup() { rm -rf "$test_home"; }
 trap cleanup EXIT
