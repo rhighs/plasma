@@ -194,6 +194,15 @@ async fn check(name: &str) -> Result<u8, String> {
     Ok(code)
 }
 
+fn format_ready_tools(tools: usize, tool_names: &[String]) -> String {
+    if tools == 0 || tool_names.is_empty() {
+        return format!("{tools} tools");
+    }
+    let shown: Vec<&str> = tool_names.iter().take(3).map(String::as_str).collect();
+    let more = if tools > shown.len() { ", ..." } else { "" };
+    format!("{tools} tools ({}{more})", shown.join(", "))
+}
+
 fn check_started(servers: &plasma_mcp::Servers) -> u8 {
     let p = Paint::stdout();
     let mut code = 1;
@@ -208,13 +217,11 @@ fn check_started(servers: &plasma_mcp::Servers) -> u8 {
         }
         if s.state == "ready" {
             code = 0;
-            let shown: Vec<&str> = s.tool_names.iter().take(3).map(String::as_str).collect();
             println!(
-                "{} {} {} tools ({})",
+                "{} {} {}",
                 p.bold(&s.name),
                 p.green("ok"),
-                s.tools,
-                shown.join(", ")
+                format_ready_tools(s.tools, &s.tool_names)
             );
             continue;
         }
@@ -314,7 +321,11 @@ async fn import(args: &[String]) -> Result<u8, String> {
     });
     let p = Paint::stdout();
     if cands.is_empty() {
-        println!("nothing to import: no MCP servers found in Codex or opencode");
+        let source = match from.as_deref() {
+            None | Some("all") => "Codex or opencode",
+            Some(selected) => selected,
+        };
+        println!("nothing to import: no MCP servers found in {source}");
         return Ok(0);
     }
     for c in &cands {
@@ -330,16 +341,17 @@ async fn import(args: &[String]) -> Result<u8, String> {
             p.dim(c.note.as_deref().unwrap_or(""))
         );
     }
-    if !yes {
-        println!("run again with --yes to import the new ones");
-        return Ok(0);
-    }
     let ids: Vec<String> = cands
         .iter()
         .filter(|c| !c.skip)
         .map(|c| c.id.clone())
         .collect();
     if ids.is_empty() {
+        println!("all discovered MCP servers are already configured");
+        return Ok(0);
+    }
+    if !yes {
+        println!("run again with --yes to import the new ones");
         return Ok(0);
     }
     let mut failed = 0;
@@ -358,8 +370,22 @@ async fn import(args: &[String]) -> Result<u8, String> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::select_one;
+    use super::{format_ready_tools, select_one};
     use plasma_kernel::mcpcfg;
+
+    #[test]
+    fn format_ready_tools_omits_empty_parens_and_marks_truncation() {
+        assert_eq!(format_ready_tools(0, &[]), "0 tools");
+        assert_eq!(format_ready_tools(1, &["ping".into()]), "1 tools (ping)");
+        assert_eq!(
+            format_ready_tools(3, &["a".into(), "b".into(), "c".into()]),
+            "3 tools (a, b, c)"
+        );
+        assert_eq!(
+            format_ready_tools(5, &["a".into(), "b".into(), "c".into(), "d".into()]),
+            "5 tools (a, b, c, ...)"
+        );
+    }
 
     fn found(name: &str, enabled: Option<bool>) -> mcpcfg::Found {
         let cfg = plasma_mcp::File {

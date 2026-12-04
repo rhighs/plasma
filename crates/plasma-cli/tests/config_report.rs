@@ -142,12 +142,14 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
         plasma(home, &["config", "set", key, val], &[])?;
         assert_eq!(plasma(home, &["config", "get", key], &[])?.trim(), want);
     }
-    let report = plasma(home, &["config"], &[])?;
-    assert!(
-        report.lines().any(|l| l.starts_with("resources ")
-            && l.contains("on (host 75% mem, 80% cpu; sandbox 8GiB mem, 4 cpu)")),
-        "{report}"
-    );
+    for cmd in ["config", "doctor"] {
+        let report = plasma(home, &[cmd], &[])?;
+        assert!(
+            report.lines().any(|l| l.starts_with("resources ")
+                && l.contains("on (host 75% mem, 80% cpu; sandbox 8GiB mem, 4 cpu)")),
+            "{cmd}: {report}"
+        );
+    }
 
     let bad = Command::new(env!("CARGO_BIN_EXE_plasma"))
         .args(["config", "set", "resources.host.memory", "5%"])
@@ -157,6 +159,34 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
         .env("XDG_DATA_HOME", home.join("data"))
         .output()?;
     assert!(!bad.status.success());
+
+    let bad_arg = Command::new(env!("CARGO_BIN_EXE_plasma"))
+        .args(["config", "bogus"])
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .output()?;
+    assert!(!bad_arg.status.success());
+    let bad_arg_err = String::from_utf8_lossy(&bad_arg.stderr);
+    assert!(
+        bad_arg_err.contains("see `plasma config --help`"),
+        "{bad_arg_err}"
+    );
+
+    let bad_val = Command::new(env!("CARGO_BIN_EXE_plasma"))
+        .args(["config", "set", "image_model", "no-slash"])
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .output()?;
+    assert!(!bad_val.status.success());
+    let bad_val_err = String::from_utf8_lossy(&bad_val.stderr);
+    assert!(
+        bad_val_err.contains("invalid value (not saved):"),
+        "{bad_val_err}"
+    );
 
     let proj = home.join("proj");
     std::fs::create_dir_all(proj.join(".plasma"))?;
@@ -176,6 +206,83 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
         String::from_utf8_lossy(&proj_err.stderr).contains("[resources] is only allowed in"),
         "{}",
         String::from_utf8_lossy(&proj_err.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn config_host_resources_reads_replaces_and_unsets_flat_resources_keys() -> R {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    std::fs::create_dir_all(home.join(".plasma"))?;
+    let cfg = home.join(".plasma/config.toml");
+    std::fs::write(
+        &cfg,
+        "[resources]\nenabled = true\nmemory = \"60%\"\ncpu = \"70%\"\nmax_processes = 128\n",
+    )?;
+    assert_eq!(
+        plasma(home, &["config", "get", "resources.host.memory"], &[])?.trim(),
+        "60%"
+    );
+    assert_eq!(
+        plasma(home, &["config", "get", "resources.host.cpu"], &[])?.trim(),
+        "70%"
+    );
+    assert_eq!(
+        plasma(
+            home,
+            &["config", "get", "resources.host.max_processes"],
+            &[]
+        )?
+        .trim(),
+        "128"
+    );
+
+    plasma(
+        home,
+        &["config", "set", "resources.host.memory", "80%"],
+        &[],
+    )?;
+    let saved: toml::Table = toml::from_str(&std::fs::read_to_string(&cfg)?)?;
+    assert!(
+        saved["resources"]
+            .as_table()
+            .and_then(|t| t.get("memory"))
+            .is_none()
+    );
+    assert_eq!(
+        plasma(home, &["config", "get", "resources.host.memory"], &[])?.trim(),
+        "80%"
+    );
+
+    plasma(home, &["config", "unset", "resources.host.cpu"], &[])?;
+    assert_eq!(
+        plasma(home, &["config", "get", "resources.host.cpu"], &[])?.trim(),
+        "(unset)"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn sandbox_missing_id_reports_friendly_error_when_sandboxes_dir_absent() -> R {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let id = "00000000-0000-4000-8000-000000000001";
+    let out = Command::new(env!("CARGO_BIN_EXE_plasma"))
+        .args(["sandbox", "status", id])
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .output()?;
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "no sandbox found with ID {id}; see `plasma sandbox list`"
+        )),
+        "{stderr}"
     );
     Ok(())
 }

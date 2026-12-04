@@ -7,6 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Component, Path, PathBuf};
 
+use crate::paint::Paint;
 use plasma_kernel::local::{Local, Opts};
 use plasma_kernel::{InteractiveSandboxMcpPolicy as McpPolicy, Kernel};
 use plasma_tools::docker::Runner;
@@ -46,6 +47,10 @@ enum Command<'a> {
     Manage(&'a str, &'a str, bool),
 }
 
+fn is_yes(flag: &str) -> bool {
+    matches!(flag, "-y" | "--yes")
+}
+
 fn parse(args: &[String]) -> Result<Command<'_>> {
     if let Some((op, rest)) = args.split_first().filter(|(s, _)| !s.starts_with('-')) {
         return match (op.as_str(), rest) {
@@ -53,16 +58,19 @@ fn parse(args: &[String]) -> Result<Command<'_>> {
             ("resume" | "status" | "diff" | "apply" | "discard", [id]) if valid_id(id) => {
                 Ok(Command::Manage(op, id, false))
             }
-            ("apply" | "discard", [id, flag]) if valid_id(id) && flag == "--yes" => {
+            ("apply" | "discard", [id, flag]) if valid_id(id) && is_yes(flag) => {
                 Ok(Command::Manage(op, id, true))
             }
-            _ => Err("invalid sandbox command or ID; see plasma sandbox --help".into()),
+            ("apply" | "discard", [flag, id]) if is_yes(flag) && valid_id(id) => {
+                Ok(Command::Manage(op, id, true))
+            }
+            _ => Err("invalid sandbox command or ID; see `plasma sandbox --help`".into()),
         };
     }
     let mut opts = Create::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        if arg == "--yes" && !opts.yes {
+        if is_yes(arg) && !opts.yes {
             opts.yes = true;
             continue;
         }
@@ -84,7 +92,9 @@ fn parse(args: &[String]) -> Result<Command<'_>> {
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
         if !matches!(key, "--include" | "--context" | "--image" | "--network") {
-            return Err(format!("unknown or repeated sandbox flag {arg:?}"));
+            return Err(format!(
+                "unknown or repeated sandbox flag `{arg}`; see `plasma sandbox --help`"
+            ));
         }
         let val = inline
             .or_else(|| it.next().map(String::as_str))
@@ -123,6 +133,16 @@ enum Phase {
     Ready,
 }
 
+impl Phase {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Creating => "creating",
+            Self::Importing => "importing",
+            Self::Ready => "ready",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -151,7 +171,10 @@ fn checked_dir(path: &Path, private: bool) -> Result<()> {
     {
         Ok(())
     } else {
-        Err(format!("unsafe owner, permissions or type for {path:?}"))
+        Err(format!(
+            "unsafe owner, permissions or type for {}",
+            path.display()
+        ))
     }
 }
 
@@ -159,13 +182,16 @@ fn make_dir(path: &Path) -> Result<()> {
     match DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(format!("{path:?}: {e}")),
+        Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
 
 fn resolved(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(format!("expected absolute path without '..': {path:?}"));
+        return Err(format!(
+            "expected absolute path without '..': {}",
+            path.display()
+        ));
     }
     match path.canonicalize() {
         Ok(p) => Ok(p),
@@ -181,7 +207,9 @@ fn separate(path: &Path, root: &Path) -> Result<()> {
     let path = resolved(path)?;
     if path.starts_with(root) || root.starts_with(&path) {
         Err(format!(
-            "sandbox refuses overlapping project and private paths: {root:?}, {path:?}"
+            "sandbox refuses overlapping project and private paths: {}, {}",
+            root.display(),
+            path.display()
         ))
     } else {
         Ok(())
@@ -211,7 +239,7 @@ fn registry(data: &Path, create: bool) -> Result<PathBuf> {
                     && m.gid() == 80
                     && m.mode() & 0o002 == 0))
         {
-            return Err(format!("untrusted sandbox data ancestor: {p:?}"));
+            return Err(format!("untrusted sandbox data ancestor: {}", p.display()));
         }
     }
     let data = parent.join(data.file_name().ok_or("invalid sandbox data path")?);
@@ -316,7 +344,7 @@ impl Interrupt {
         Ok(guard)
     }
 
-    fn wait(&self, tty: bool) -> Result<()> {
+    fn poll_signal(&self, tty: bool) -> Result<bool> {
         let stdin = io::stdin();
         let mut fds = [
             PollFd::new(&self.reader, PollFlags::IN),
@@ -331,9 +359,17 @@ impl Interrupt {
             match poll(watched, timeout.as_ref()) {
                 Err(rustix::io::Errno::INTR) => continue,
                 Err(e) => return Err(err(e)),
-                Ok(_) if !fds[0].revents().is_empty() => return Err("sandbox interrupted".into()),
-                Ok(_) => return Ok(()),
+                Ok(_) if !fds[0].revents().is_empty() => return Ok(true),
+                Ok(_) => return Ok(false),
             }
+        }
+    }
+
+    fn wait(&self, tty: bool) -> Result<()> {
+        if self.poll_signal(tty)? {
+            Err("sandbox interrupted".into())
+        } else {
+            Ok(())
         }
     }
 }
@@ -346,23 +382,113 @@ impl Drop for Interrupt {
     }
 }
 
-fn confirm(question: &str, yes: bool, interrupt: &Interrupt) -> Result<()> {
-    interrupt.wait(false)?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Confirm {
+    Yes,
+    No,
+    Eof,
+    Interrupted,
+}
+
+fn confirm(question: &str, yes: bool, interrupt: &Interrupt) -> Result<Confirm> {
+    if interrupt.poll_signal(false)? {
+        return Ok(Confirm::Interrupted);
+    }
     if yes {
-        return Ok(());
+        return Ok(Confirm::Yes);
     }
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err("confirmation needs a terminal or explicit --yes".into());
     }
     eprint!("{question} [y/N] ");
     io::stderr().flush().map_err(err)?;
-    interrupt.wait(true)?;
+    if interrupt.poll_signal(true)? {
+        eprintln!();
+        return Ok(Confirm::Interrupted);
+    }
     let mut line = String::new();
-    io::stdin().read_line(&mut line).map_err(err)?;
+    let n = io::stdin().read_line(&mut line).map_err(err)?;
+    if n == 0 {
+        eprintln!();
+        return Ok(Confirm::Eof);
+    }
+    if !line.ends_with('\n') {
+        eprintln!();
+    }
     if matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-        Ok(())
+        Ok(Confirm::Yes)
     } else {
-        Err("cancelled".into())
+        Ok(Confirm::No)
+    }
+}
+
+fn confirmed(outcome: Confirm, declined: &str) -> Option<u8> {
+    match outcome {
+        Confirm::Yes => None,
+        Confirm::No => {
+            if io::stderr().is_terminal() {
+                eprintln!("{declined}");
+            }
+            Some(1)
+        }
+        Confirm::Eof => Some(1),
+        Confirm::Interrupted => Some(130),
+    }
+}
+
+struct Status {
+    tty: bool,
+    ansi: bool,
+    active: bool,
+}
+
+impl Status {
+    fn new() -> Self {
+        let tty = io::stderr().is_terminal();
+        let dumb = std::env::var("TERM").as_deref() == Ok("dumb");
+        Self {
+            tty,
+            ansi: tty && !dumb,
+            active: false,
+        }
+    }
+
+    fn show(&mut self, msg: &str) {
+        if !self.tty {
+            return;
+        }
+        let text = Paint::stderr().dim(msg);
+        if self.ansi {
+            let _ = write!(io::stderr(), "\r\x1b[2K{text}");
+            self.active = true;
+        } else {
+            let _ = writeln!(io::stderr(), "{text}");
+        }
+        let _ = io::stderr().flush();
+    }
+
+    fn line(&mut self, msg: &str) {
+        if !self.tty {
+            return;
+        }
+        self.clear();
+        let text = Paint::stderr().dim(msg);
+        let _ = writeln!(io::stderr(), "{text}");
+        let _ = io::stderr().flush();
+    }
+
+    fn clear(&mut self) {
+        if self.ansi && self.active {
+            let _ = write!(io::stderr(), "\r\x1b[2K");
+            let _ = io::stderr().flush();
+            self.active = false;
+        }
+    }
+}
+
+impl Drop for Status {
+    fn drop(&mut self) {
+        self.clear();
     }
 }
 
@@ -382,11 +508,55 @@ fn mcp_label(mcp: McpPolicy) -> &'static str {
     }
 }
 
-fn identity(r: &Runner) -> String {
-    format!(
-        "context {:?}, daemon {:?}, image {:?} ({}), network {}",
-        r.context, r.daemon, r.image, r.image_id, r.network
-    )
+fn short_container(container: &str) -> &str {
+    container.get(..12).unwrap_or(container)
+}
+
+fn format_status(id: &str, rec: &Record, r: &Runner, running: bool, p: Paint) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let mut row = |label: &str, val: &str| {
+        let _ = writeln!(out, "{} {val}", p.bold(&format!("{label:<10}")));
+    };
+    let run_state = if running {
+        p.green("running")
+    } else {
+        p.dim("stopped")
+    };
+    let phase = match rec.phase {
+        Phase::Ready => rec.phase.as_str().to_owned(),
+        Phase::Creating | Phase::Importing => p.yellow(rec.phase.as_str()),
+    };
+    let source = source_label(rec.root.as_deref());
+    let source_val = if rec.root.is_none() {
+        p.dim(&source)
+    } else {
+        source
+    };
+    row("sandbox", id);
+    row("state", &format!("{phase} ({run_state})"));
+    row("source", &source_val);
+    row("image", &r.image);
+    row("context", &r.context);
+    row("network", &r.network);
+    row("mcp", mcp_label(rec.mcp));
+    row("container", &p.dim(short_container(&r.container)));
+    out
+}
+
+fn print_saved(id: &str, has_root: bool) {
+    let p = Paint::stderr();
+    let ops = if has_root {
+        "resume|diff|apply|discard"
+    } else {
+        "resume|diff|discard"
+    };
+    eprintln!("Saved sandbox {id}.");
+    eprintln!("{}", p.dim(&format!("Next: plasma sandbox {ops} {id}")));
+}
+
+fn missing_sandbox(id: &str) -> String {
+    format!("no sandbox found with ID {id}; see `plasma sandbox list`")
 }
 
 fn cleanup_result<T>(result: Result<T>, cleanup: Result<()>) -> Result<T> {
@@ -405,11 +575,38 @@ fn discard(dir: &Path, id: &str, r: &Runner) -> Result<()> {
 
 fn recover(r: &Record) -> String {
     format!(
-        "sandbox {} has no recorded container ID; inspect Docker context {:?} for label dev.plasma.sandbox.id={}. Verify the full container ID before manual cleanup.",
+        "sandbox {} has no recorded container ID; inspect Docker context {} for label dev.plasma.sandbox.id={}. Verify the full container ID before manual cleanup. Run `plasma sandbox discard {}` to remove the local reservation.",
         r.id,
-        r.context.as_deref().unwrap_or("(selected at creation)"),
+        r.context.as_deref().unwrap_or("active"),
+        r.id,
         r.id
     )
+}
+
+fn load_global_sandbox_cfg(
+    paths: &super::Paths,
+) -> Result<(Option<String>, plasma_kernel::ResourceConfig)> {
+    let path = paths.file();
+    let global_cfg = match fs::read_to_string(&path) {
+        Ok(text) => Some(
+            toml::from_str::<super::FileCfg>(&text)
+                .map_err(|e| format!("{}: {e}", path.display()))?,
+        ),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    match global_cfg {
+        Some(cfg) => {
+            let resources = cfg
+                .resources
+                .map(super::parse_resources_cfg)
+                .transpose()
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .unwrap_or_default();
+            Ok((cfg.sandbox.and_then(|s| s.image), resources))
+        }
+        None => Ok((None, plasma_kernel::ResourceConfig::default())),
+    }
 }
 
 fn load_settings(
@@ -513,7 +710,7 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         .map_err(err)?;
     let home = plasma_store::home_dir().and_then(|p| p.canonicalize().ok());
     let paths = super::Paths::get()?;
-    let mut project = false;
+    let mut in_git = false;
     for dir in cwd
         .ancestors()
         .take_while(|dir| Some(*dir) != home.as_deref())
@@ -522,10 +719,11 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
             break;
         }
         if dir.join(".git").try_exists().map_err(err)? {
-            project = true;
+            in_git = true;
             break;
         }
     }
+    let mut project = in_git;
     if project {
         for path in [data, &paths.file(), &paths.creds()] {
             let private = resolved(path)?;
@@ -536,26 +734,7 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         }
     }
     let root = project.then(|| cwd.clone());
-    let path = paths.file();
-    let global_cfg = match fs::read_to_string(&path) {
-        Ok(text) => {
-            Some(toml::from_str::<super::FileCfg>(&text).map_err(|e| format!("{path:?}: {e}"))?)
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("{path:?}: {e}")),
-    };
-    let (default_image, resources) = match global_cfg {
-        Some(cfg) => {
-            let resources = cfg
-                .resources
-                .map(super::parse_resources_cfg)
-                .transpose()
-                .map_err(|e| format!("{path:?}: {e}"))?
-                .unwrap_or_default();
-            (cfg.sandbox.and_then(|s| s.image), resources)
-        }
-        None => (None, plasma_kernel::ResourceConfig::default()),
-    };
+    let (default_image, resources) = load_global_sandbox_cfg(&paths)?;
     if opts.image.is_none() {
         opts.image = default_image;
     }
@@ -566,30 +745,9 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
             return Err("--include requires a project directory inside a Git worktree".into());
         }
     };
-    let source = source_label(root.as_deref());
-    let n = manifest.paths.len();
+    let _ = opts.yes;
     let network = opts.network();
     let mcp = opts.mcp();
-    let mut question = if root.is_none() {
-        "Start an empty sandbox".to_owned()
-    } else {
-        format!("Start a sandbox for {source}")
-    };
-    if let Some(context) = &opts.context {
-        question.push_str(&format!(" on {context:?}"));
-    }
-    if let Some(image) = &opts.image {
-        question.push_str(&format!(" with {image:?}"));
-    }
-    question.push_str(&format!(
-        " with Docker network {network}, MCP {}",
-        mcp_label(mcp)
-    ));
-    if opts.temp {
-        question.push_str(" and discard its changes on exit");
-    }
-    question.push('?');
-    confirm(&question, opts.yes, &interrupt)?;
     let registry = registry(data, true)?;
     let id = plasma_kernel::session_id().map_err(err)?;
     let dir = registry.join(&id);
@@ -606,13 +764,24 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         context: opts.context.clone(),
         runner: None,
     };
+    let mut status = Status::new();
+    if root.is_none() {
+        if in_git {
+            status.line("Starting empty sandbox (directory overlaps Plasma data)...");
+        } else {
+            status.line("Starting empty sandbox (outside a Git worktree)...");
+        }
+    } else if manifest.is_empty() {
+        status.line("Starting empty sandbox (0 tracked files)...");
+    }
     let _lock = reserve(&dir, &record)?;
-    let r = Runner::create_for_with_limits(
+    let r = Runner::create_for_with_options(
         opts.context.as_deref(),
         opts.image.as_deref(),
         network,
         &id,
-        resources.sandbox_container_limits(),
+        |cap| resources.sandbox_container_limits_for_daemon(cap),
+        |msg| status.show(msg),
     )
     .map_err(|e| format!("{e}; {}", recover(&record)))?;
     record.runner = Some(r.clone());
@@ -620,53 +789,69 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     let imported = (|| {
         save(&dir, &record)?;
         r.validate_for(&id)?;
-        if n != 0 {
-            confirm(
-                &format!("Copy {n} files from {source} to {}?", identity(&r)),
-                opts.yes,
-                &interrupt,
-            )?;
+        let n = manifest.len();
+        if n > 0 {
+            let noun = if n == 1 { "file" } else { "files" };
+            status.show(&format!("Importing {n} {noun}..."));
         }
         workspace::import(&manifest, &r, &dir)?;
         interrupt.wait(false)
     })();
     if let Err(e) = imported {
+        drop(status);
         return cleanup_result(Err(e), discard(&dir, &id, &r));
     }
+    drop(status);
     let result = launch(&dir, &mut record, &r, false, &interrupt).await;
     if opts.temp {
         let cleanup = discard(&dir, &id, &r)
             .map_err(|e| format!("could not discard temporary sandbox {id}: {e}"));
-        return cleanup_result(result, cleanup);
+        let out = cleanup_result(result, cleanup);
+        if out.is_ok() {
+            eprintln!("Discarded temporary sandbox.");
+        }
+        return out;
+    }
+    if result.is_err() && record.phase != Phase::Ready {
+        return cleanup_result(result, discard(&dir, &id, &r));
     }
     let stopped = r.stop();
-    eprintln!("Saved sandbox {id}.");
-    cleanup_result(result, stopped)
+    let out = cleanup_result(result, stopped);
+    if out.is_ok() {
+        print_saved(&id, record.root.is_some());
+    } else if record.phase == Phase::Ready {
+        eprintln!("Saved sandbox {id}.");
+    }
+    out
 }
 
 fn source_label(root: Option<&Path>) -> String {
-    root.map_or_else(
-        || "an empty workspace (no host files)".into(),
-        |p| format!("{p:?}"),
-    )
+    root.map_or_else(|| "(empty)".into(), |p| p.display().to_string())
 }
 
 fn verify_target(record: &Record) -> Result<&Path> {
-    let root = record.root.as_deref().ok_or(
-        "this sandbox has no host project; use `plasma sandbox diff <id>` to export changes",
-    )?;
+    let root = record.root.as_deref().ok_or_else(|| {
+        format!(
+            "this sandbox has no host project; use `plasma sandbox diff {}` to export changes",
+            record.id
+        )
+    })?;
     let m = root.symlink_metadata().map_err(err)?;
     if !m.is_dir()
         || root.canonicalize().map_err(err)? != root
         || m.ino() != record.inode
         || m.dev() != record.device
     {
-        return Err(format!("original project directory changed: {root:?}"));
+        return Err(format!(
+            "original project directory changed: {}",
+            root.display()
+        ));
     }
     Ok(root)
 }
 
 fn show_patch(bytes: &[u8], mut out: impl Write, terminal: bool) -> Result<()> {
+    let bytes = workspace::strip_header(bytes);
     if terminal {
         for c in String::from_utf8_lossy(bytes).chars() {
             if c.is_control() && !matches!(c, '\n' | '\t') {
@@ -681,8 +866,13 @@ fn show_patch(bytes: &[u8], mut out: impl Write, terminal: bool) -> Result<()> {
     }
 }
 
-async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
+async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<u8> {
     let dir = registry.join(id);
+    match dir.symlink_metadata() {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(missing_sandbox(id)),
+        Err(e) => return Err(err(e)),
+    }
     let _lock = if op == "status" {
         None
     } else {
@@ -693,91 +883,134 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
         let notice = recover(&rec);
         if op == "status" {
             println!("{notice}");
-            return Ok(());
+            return Ok(0);
         }
         if op != "discard" {
             return Err(notice);
         }
         let interrupt = Interrupt::arm()?;
-        confirm(
-            &format!(
-                "{notice}\nForget this local reservation only? No Docker container will be removed."
-            ),
-            yes,
-            &interrupt,
-        )?;
+        if let Some(code) = confirmed(
+            confirm(
+                &format!(
+                    "{notice}\nForget this local reservation only? No Docker container will be removed."
+                ),
+                yes,
+                &interrupt,
+            )?,
+            "Not discarded.",
+        ) {
+            return Ok(code);
+        }
         fs::remove_dir_all(&dir).map_err(err)?;
         println!("Discarded reservation {id}.");
-        return Ok(());
+        return Ok(0);
     };
     let r = &runner;
+    if op == "resume" {
+        require_tui()?;
+    }
     r.validate_for(id)?;
     if op == "status" {
-        println!(
-            "{id} {:?} {}\nsource {}\n{}\nMCP {}\ncontainer {}",
-            rec.phase,
-            if r.running()? { "running" } else { "stopped" },
-            source_label(rec.root.as_deref()),
-            identity(r),
-            mcp_label(rec.mcp),
-            r.container
+        print!(
+            "{}",
+            format_status(id, &rec, r, r.running()?, Paint::stdout())
         );
-        return Ok(());
+        return Ok(0);
     }
     let interrupt = Interrupt::arm()?;
     if op == "discard" {
-        confirm(
-            &format!("Delete sandbox {id} and its unapplied changes?"),
-            yes,
-            &interrupt,
-        )?;
+        if let Some(code) = confirmed(
+            confirm(&format!("Discard sandbox {id}?"), yes, &interrupt)?,
+            "Not discarded.",
+        ) {
+            return Ok(code);
+        }
         discard(&dir, id, r)?;
         println!("Discarded sandbox {id}.");
-        return Ok(());
+        return Ok(0);
     }
     if rec.phase != Phase::Ready {
         return Err(format!(
-            "incomplete sandbox {id}; use sandbox discard {id} after inspecting its status"
+            "incomplete sandbox {id}; use `plasma sandbox discard {id}` after inspecting its status"
         ));
     }
     if op == "resume" {
-        require_tui()?;
-        r.start()?;
+        let paths = super::Paths::get()?;
+        let (_, resources) = load_global_sandbox_cfg(&paths)?;
+        let mut status = Status::new();
+        let (was_running, cap) = r.running_with_capacity()?;
+        if !was_running {
+            status.show("Starting sandbox...");
+            r.start()?;
+        }
+        if resources.enabled {
+            let limits = resources.sandbox_container_limits_for_daemon(cap);
+            let _ = r.update_limits(limits, cap);
+        }
+        drop(status);
         let result = launch(&dir, &mut rec, r, true, &interrupt).await;
-        return cleanup_result(result, r.stop());
+        let out = cleanup_result(result, r.stop());
+        if out.is_ok() {
+            print_saved(id, rec.root.is_some());
+        }
+        out?;
+        return Ok(0);
     }
     if op == "apply" {
         separate(registry, verify_target(&rec)?)?;
+        if !yes && (!io::stdin().is_terminal() || !io::stderr().is_terminal()) {
+            return Err("confirmation needs a terminal or explicit --yes".into());
+        }
     }
+    let mut status = Status::new();
+    status.show("Computing diff...");
     r.start()?;
     let patch = cleanup_result(workspace::patch(r, &dir), r.stop())?;
+    drop(status);
     interrupt.wait(false)?;
     if op == "diff" {
-        return show_patch(&patch, io::stdout().lock(), io::stdout().is_terminal());
+        show_patch(&patch, io::stdout().lock(), io::stdout().is_terminal())?;
+        return Ok(0);
     }
     if patch.is_empty() {
         println!("No changes.");
-        return Ok(());
+        return Ok(0);
     }
     if !yes && io::stderr().is_terminal() {
         show_patch(&patch, io::stderr().lock(), true)?;
     }
-    confirm(
-        &format!("Apply changes to {:?}?", verify_target(&rec)?),
-        yes,
-        &interrupt,
-    )?;
+    if let Some(code) = confirmed(
+        confirm(
+            &format!("Apply changes to {}?", verify_target(&rec)?.display()),
+            yes,
+            &interrupt,
+        )?,
+        "Not applied.",
+    ) {
+        return Ok(code);
+    }
     workspace::apply(verify_target(&rec)?, &patch)?;
     println!("Applied.");
-    Ok(())
+    Ok(0)
 }
 
 pub(super) async fn exec(args: &[String]) -> Result<u8> {
     let data = plasma_store::default_dir().ok_or("set HOME or XDG_DATA_HOME")?;
     match parse(args)? {
-        Command::Create(opts) => create(opts, &data).await?,
+        Command::Create(opts) => {
+            create(opts, &data).await?;
+            Ok(0)
+        }
         Command::List => {
+            let p = Paint::stdout();
+            let tty = io::stdout().is_terminal();
             if !data.join("sandboxes").try_exists().map_err(err)? {
+                if tty {
+                    println!(
+                        "{}",
+                        p.dim("No sandboxes. Start one with `plasma sandbox`.")
+                    );
+                }
                 return Ok(0);
             }
             let root = registry(&data, false)?;
@@ -789,20 +1022,45 @@ pub(super) async fn exec(args: &[String]) -> Result<u8> {
                 }
             }
             ids.sort();
+            if ids.is_empty() {
+                if tty {
+                    println!(
+                        "{}",
+                        p.dim("No sandboxes. Start one with `plasma sandbox`.")
+                    );
+                }
+                return Ok(0);
+            }
             for id in ids {
                 let r =
                     read_record(&root.join(&id), &id).map_err(|e| format!("sandbox {id}: {e}"))?;
-                println!(
-                    "{}\t{:?}\t{}",
-                    r.id,
-                    r.phase,
-                    source_label(r.root.as_deref())
-                );
+                let source = source_label(r.root.as_deref());
+                if tty {
+                    let phase = format!("{:<10}", r.phase.as_str());
+                    let phase = match r.phase {
+                        Phase::Ready => p.green(&phase),
+                        Phase::Creating | Phase::Importing => p.yellow(&phase),
+                    };
+                    let source = if r.root.is_none() {
+                        p.dim(&source)
+                    } else {
+                        source
+                    };
+                    println!("{}  {phase}  {source}", p.bold(&r.id));
+                } else {
+                    println!("{}\t{}\t{}", r.id, r.phase.as_str(), source);
+                }
             }
+            Ok(0)
         }
-        Command::Manage(op, id, yes) => manage(op, id, yes, &registry(&data, false)?).await?,
+        Command::Manage(op, id, yes) => {
+            if !data.join("sandboxes").try_exists().map_err(err)? {
+                return Err(missing_sandbox(id));
+            }
+            let reg = registry(&data, false)?;
+            manage(op, id, yes, &reg).await
+        }
     }
-    Ok(0)
 }
 
 #[cfg(test)]
@@ -1015,5 +1273,162 @@ mod tests {
         fs::rename(&root, tmp.path().join("old")).unwrap();
         fs::create_dir(&root).unwrap();
         assert!(verify_target(&r).is_err());
+    }
+
+    #[test]
+    fn show_patch_strips_preimage_header_and_preserves_git_diff() {
+        let diff = b"diff --git a/note b/note\n--- a/note\n+++ b/note\n@@ -1 +1 @@\n-old\n+new\n";
+        let mut raw = b"Plasma workspace preimages v1: {\"note\":[null,null]}\n".to_vec();
+        raw.extend_from_slice(diff);
+
+        let mut piped = Vec::new();
+        show_patch(&raw, &mut piped, false).unwrap();
+        assert_eq!(piped, diff);
+
+        let mut term = Vec::new();
+        show_patch(&raw, &mut term, true).unwrap();
+        assert_eq!(term, diff);
+
+        let mut plain = Vec::new();
+        show_patch(diff, &mut plain, false).unwrap();
+        assert_eq!(plain, diff);
+    }
+
+    #[test]
+    fn parse_accepts_short_yes_in_both_orders_for_apply_and_discard() {
+        for op in ["apply", "discard"] {
+            for args in [
+                [op, ID, "-y"],
+                [op, "-y", ID],
+                [op, ID, "--yes"],
+                [op, "--yes", ID],
+            ] {
+                let args = args.map(str::to_owned);
+                assert!(matches!(
+                    parse(&args),
+                    Ok(Command::Manage(got_op, got_id, true)) if got_op == op && got_id == ID
+                ));
+            }
+        }
+        let args = ["-y"].map(str::to_owned);
+        assert!(matches!(parse(&args), Ok(Command::Create(o)) if o.yes));
+        for bad in [
+            vec!["-y", "--yes"],
+            vec!["--yes", "-y"],
+            vec!["resume", "-y", ID],
+            vec!["status", ID, "-y"],
+            vec!["diff", "-y", ID],
+        ] {
+            let bad: Vec<String> = bad.into_iter().map(str::to_owned).collect();
+            assert!(parse(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn status_formatting_aligns_rows_truncates_container_and_omits_internal_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut r = record(tmp.path());
+        r.phase = Phase::Ready;
+        let runner = Runner {
+            context: "desktop-linux".into(),
+            daemon: "daemon-uuid-should-not-appear".into(),
+            image: "plasma-sandbox:alpine-3.23-v1".into(),
+            image_id: "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+                .into(),
+            container: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            network: "none".into(),
+        };
+        let plain = Paint::detect(false, |_| None);
+        let out = format_status(ID, &r, &runner, false, plain);
+        assert!(out.contains(&format!("sandbox    {ID}\n")), "{out}");
+        assert!(out.contains("state      ready (stopped)\n"), "{out}");
+        assert!(
+            out.contains(&format!(
+                "source     {}\n",
+                r.root.as_ref().unwrap().display()
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains("image      plasma-sandbox:alpine-3.23-v1\n"),
+            "{out}"
+        );
+        assert!(out.contains("context    desktop-linux\n"), "{out}");
+        assert!(out.contains("network    none\n"), "{out}");
+        assert!(
+            out.contains("mcp        configured (host HTTP and Docker stdio)\n"),
+            "{out}"
+        );
+        assert!(out.contains("container  0123456789ab\n"), "{out}");
+        assert!(!out.contains("daemon-uuid-should-not-appear"), "{out}");
+        assert!(!out.contains("sha256:"), "{out}");
+        assert!(!out.contains("0123456789abcdef"), "{out}");
+
+        r.root = None;
+        r.phase = Phase::Importing;
+        let empty = format_status(ID, &r, &runner, true, plain);
+        assert!(
+            empty.contains("state      importing (running)\n"),
+            "{empty}"
+        );
+        assert!(empty.contains("source     (empty)\n"), "{empty}");
+    }
+
+    #[test]
+    fn recover_and_verify_target_messages_are_clean_and_interpolated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut r = record(tmp.path());
+        let msg = recover(&r);
+        assert!(msg.contains("Docker context active for label"), "{msg}");
+        assert!(
+            msg.contains(&format!(
+                "Run `plasma sandbox discard {ID}` to remove the local reservation."
+            )),
+            "{msg}"
+        );
+        assert!(!msg.contains('"'), "{msg}");
+
+        r.context = Some("my-ctx".into());
+        let msg = recover(&r);
+        assert!(msg.contains("Docker context my-ctx for label"), "{msg}");
+        assert!(!msg.contains("\"my-ctx\""), "{msg}");
+
+        r.root = None;
+        let err = verify_target(&r).unwrap_err();
+        assert!(
+            err.contains(&format!("`plasma sandbox diff {ID}`")),
+            "{err}"
+        );
+        assert!(!err.contains("<id>"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn manage_reports_friendly_missing_sandbox_and_checks_tty_before_docker() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = manage("status", ID, false, tmp.path()).await.unwrap_err();
+        assert_eq!(
+            err,
+            format!("no sandbox found with ID {ID}; see `plasma sandbox list`")
+        );
+
+        let dir = tmp.path().join(ID);
+        let mut r = record(tmp.path());
+        let _guard = reserve(&dir, &r).unwrap();
+        drop(_guard);
+        r.phase = Phase::Ready;
+        r.runner = Some(Runner {
+            context: "nonexistent-context".into(),
+            daemon: "fake".into(),
+            image: "test".into(),
+            image_id: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                .into(),
+            container: "0000000000000000000000000000000000000000000000000000000000000000".into(),
+            network: "none".into(),
+        });
+        save(&dir, &r).unwrap();
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            let err = manage("resume", ID, false, tmp.path()).await.unwrap_err();
+            assert_eq!(err, "sandbox TUI requires an interactive terminal");
+        }
     }
 }

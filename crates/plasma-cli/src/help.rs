@@ -125,7 +125,7 @@ fn page(name: &str) -> Option<Page> {
                     ),
                     ("--temp", "Discard the workspace and its changes on exit"),
                     ("--include <path>", "Also copy a selected untracked file"),
-                    ("--yes", "Skip confirmation"),
+                    ("-y, --yes", "Skip confirmation on apply or discard"),
                     HELP,
                 ],
             )],
@@ -177,13 +177,14 @@ fn page(name: &str) -> Option<Page> {
         },
         "config" => Page {
             usage: vec!["plasma config [--prompt]", keys::USAGE],
-            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, image_model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel, sandbox.image.",
+            about: "Show the effective settings, or read and change a key in ~/.plasma/config.toml in place. Keys: model, image_model, effort, web.allow_private, web.search.provider, web.search.key_env, web.search.url, update.channel, sandbox.image, resources.enabled, resources.{host,sandbox}.{memory,cpu,max_processes}, resources.command.{memory,cpu}.",
             sections: &[
                 (
                     "Commands",
                     &[
                         ("get <key>", "Print a key"),
                         ("set <key> <value>", "Change a key"),
+                        ("unset <key>", "Remove a key"),
                         ("path", "Print the config path"),
                     ],
                 ),
@@ -231,6 +232,11 @@ fn page(name: &str) -> Option<Page> {
                         ("--global, --project", "Config layer to write"),
                         ("--tools a,b", "Allowed tools"),
                         ("--timeout-s <n>", "Call timeout in seconds"),
+                        (
+                            "--from codex|opencode|all",
+                            "Import source for mcp import (default: all)",
+                        ),
+                        ("-y, --yes", "Import discovered servers"),
                         HELP,
                     ],
                 ),

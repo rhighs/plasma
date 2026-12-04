@@ -1,3 +1,4 @@
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -753,55 +754,68 @@ fn effective_model(l: &Loaded) -> Result<Option<String>, String> {
 }
 
 fn config(args: &[String]) -> Result<u8, String> {
-    let arg = match args {
-        [] => None,
-        [a] => Some(a.as_str()),
+    let show_prompt = match args {
+        [] => false,
+        [a] if a == "--prompt" => true,
+        [a] => {
+            return Err(format!(
+                "unknown argument `{a}`; see `plasma config --help`"
+            ));
+        }
         [_, extra, ..] => {
             return Err(format!(
-                "unknown argument `{extra}`; see plasma config --help"
+                "unknown argument `{extra}`; see `plasma config --help`"
             ));
         }
     };
     let l = load()?;
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
     let system = plasma_kernel::prompt::build(&env);
-    match arg {
-        Some("--prompt") => {
-            println!("{system}");
-            return Ok(0);
-        }
-        Some(a) => return Err(format!("unknown argument `{a}`; see plasma --help")),
-        None => {}
+    if show_prompt {
+        println!("{system}");
+        return Ok(0);
     }
     let root = plasma_kernel::prompt::root(Path::new(&l.dir));
-    println!("project    {}", root.display());
-    println!(
-        "model      {}",
-        effective_model(&l)?
-            .as_deref()
-            .unwrap_or("none (set `model` in config.toml)")
+    let p = paint::Paint::stdout();
+    let row = |label: &str, val: String| println!("{} {val}", p.bold(&format!("{label:<10}")));
+    row("project", root.display().to_string());
+    row(
+        "model",
+        match effective_model(&l)? {
+            Some(m) => m,
+            None => p.yellow("none (set `model` in config.toml)"),
+        },
     );
-    println!("configured {}", l.model.as_deref().unwrap_or("none"));
+    row(
+        "configured",
+        l.model.as_deref().unwrap_or("none").to_owned(),
+    );
     if !l.mcp.is_empty() {
         let names: Vec<&str> = l.mcp.iter().map(|s| s.name.as_str()).collect();
-        println!("mcp        {}", names.join(", "));
+        row("mcp", names.join(", "));
     }
-    println!("web        {}", web_text(&l));
-    println!("agents     {}", agents_text(&l));
-    println!("resources  {}", resources_text(&l));
-    println!(
-        "system     {}",
+    row("web", web_text(&l));
+    row("agents", agents_text(&l));
+    row("resources", resources_text(&l));
+    row(
+        "system",
         env.base
             .as_ref()
-            .map_or("built-in".to_owned(), |(p, _)| p.display().to_string())
+            .map_or("built-in".to_owned(), |(f, _)| f.display().to_string()),
     );
-    println!(
-        "prefix     ~{} tokens",
-        plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system, &l.web))
+    row(
+        "prefix",
+        format!(
+            "~{} tokens",
+            plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system, &l.web))
+        ),
     );
-    println!("layers (outermost first):");
+    println!("{}", p.bold("layers (outermost first):"));
     if l.layers.is_empty() {
-        println!("  none: run `plasma init` here or in ~ to create one");
+        println!(
+            "  {}",
+            p.dim("none: run `plasma init` here or in ~ to create one")
+        );
     }
     for d in &l.layers {
         let found: Vec<&str> = ["config.toml", "SYSTEM.md", "APPEND.md", "agents"]
@@ -811,13 +825,13 @@ fn config(args: &[String]) -> Result<u8, String> {
         if found.is_empty() {
             println!("  {}", d.display());
         } else {
-            println!("  {}  {}", d.display(), found.join(" "));
+            println!("  {}  {}", d.display(), p.dim(&found.join(" ")));
         }
     }
     let agents = root.join("AGENTS.md");
     let agents = agents.is_file().then_some(agents);
-    if let Some(p) = agents {
-        println!("instructions {}", p.display());
+    if let Some(path) = agents {
+        println!("{} {}", p.bold("instructions"), path.display());
     }
     Ok(0)
 }
@@ -929,13 +943,27 @@ async fn login(args: &[String]) -> Result<u8, String> {
             login.url
         );
         plasma_kernel::open_url(&login.url);
+        let tty = std::io::stdin().is_terminal();
+        if tty {
+            eprint!("Code: ");
+            let _ = std::io::stderr().flush();
+        }
         let mut line = String::new();
         let mut stdin = BufReader::new(tokio::io::stdin());
-        stdin
+        let n = stdin
             .read_line(&mut line)
             .await
             .map_err(|e| e.to_string())?;
+        if n == 0 {
+            if tty {
+                eprintln!();
+            }
+            return Ok(1);
+        }
         let input = line.trim();
+        if input.is_empty() && tty {
+            return Ok(1);
+        }
         let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
         plasma_provider::complete_anthropic_login(&http, &oauth, &login, input, &paths.creds())
             .await
@@ -1002,8 +1030,13 @@ fn login_key(provider: &str) -> Result<u8, String> {
             return Err(format!("{provider} does not use an API key"));
         }
     }
-    let key = secret::read_secret(&format!("{provider} API key: "))?;
+    let Some(key) = secret::read_secret(&format!("{provider} API key: "))? else {
+        return Ok(1);
+    };
     if key.is_empty() {
+        if std::io::stdin().is_terminal() {
+            return Ok(1);
+        }
         return Err("no key given".into());
     }
     plasma_provider::save_key(&l.paths.creds(), provider, &key).map_err(|e| e.to_string())?;
@@ -1055,6 +1088,7 @@ async fn doctor() -> Result<u8, String> {
     }
     row("web", web_text(&l));
     row("agents", agents_text(&l));
+    row("resources", resources_text(&l));
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
     let system = plasma_kernel::prompt::build(&env);
     row(

@@ -18,14 +18,14 @@ impl Drop for Raw {
     }
 }
 
-pub(crate) fn read_secret(label: &str) -> Result<String, String> {
+pub(crate) fn read_secret(label: &str) -> Result<Option<String>, String> {
     if !io::stdin().is_terminal() {
         let mut line = String::new();
         io::stdin()
             .lock()
             .read_line(&mut line)
             .map_err(|e| format!("cannot read the key: {e}"))?;
-        return Ok(line.trim().to_owned());
+        return Ok(Some(line.trim().to_owned()));
     }
     eprint!("{label}");
     let _ = io::stderr().flush();
@@ -37,7 +37,7 @@ pub(crate) fn read_secret(label: &str) -> Result<String, String> {
     res
 }
 
-fn collect(mut next: impl FnMut() -> io::Result<Event>) -> Result<String, String> {
+fn collect(mut next: impl FnMut() -> io::Result<Event>) -> Result<Option<String>, String> {
     let mut key = String::new();
     loop {
         let ev = next().map_err(|e| format!("cannot read the key: {e}"))?;
@@ -57,9 +57,9 @@ fn collect(mut next: impl FnMut() -> io::Result<Event>) -> Result<String, String
             modifiers.contains(KeyModifiers::CONTROL) && modifiers.contains(KeyModifiers::ALT);
         let ctrl = modifiers.contains(KeyModifiers::CONTROL) && !altgr;
         match code {
-            KeyCode::Enter => return Ok(key.trim().to_owned()),
-            KeyCode::Char('c' | 'd') if ctrl => return Err("cancelled".into()),
-            KeyCode::Esc => return Err("cancelled".into()),
+            KeyCode::Enter => return Ok(Some(key.trim().to_owned())),
+            KeyCode::Char('c' | 'd') if ctrl => return Ok(None),
+            KeyCode::Esc => return Ok(None),
             KeyCode::Backspace => {
                 key.pop();
             }
@@ -77,7 +77,7 @@ mod tests {
         Event::Key(KeyEvent::new(code, m))
     }
 
-    fn run(evs: Vec<Event>) -> Result<String, String> {
+    fn run(evs: Vec<Event>) -> Result<Option<String>, String> {
         let mut it = evs.into_iter();
         collect(|| {
             it.next()
@@ -97,13 +97,17 @@ mod tests {
         )));
         evs.push(key(KeyCode::Char('1'), n));
         evs.push(key(KeyCode::Enter, n));
-        assert_eq!(run(evs), Ok("sk-ab1".into()));
+        assert_eq!(run(evs), Ok(Some("sk-ab1".into())));
     }
 
     #[test]
-    fn ctrl_c_cancels_and_eof_errors() {
+    fn ctrl_c_ctrl_d_and_esc_cancel_cleanly_and_eof_errors() {
         let c = key(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert_eq!(run(vec![c]), Err("cancelled".into()));
+        let d = key(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        let esc = key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(run(vec![c]), Ok(None));
+        assert_eq!(run(vec![d]), Ok(None));
+        assert_eq!(run(vec![esc]), Ok(None));
         assert!(run(vec![]).is_err());
     }
 }

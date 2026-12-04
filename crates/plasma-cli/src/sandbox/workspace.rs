@@ -25,9 +25,27 @@ struct Blob {
 
 pub struct Manifest {
     root: Option<PathBuf>,
-    pub paths: Vec<String>,
     selected: BTreeSet<String>,
     tree: Tree,
+}
+
+impl Manifest {
+    pub fn len(&self) -> usize {
+        self.tree.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tree.is_empty()
+    }
+}
+
+pub fn strip_header(bytes: &[u8]) -> &[u8] {
+    if let Some(rest) = bytes.strip_prefix(HEADER)
+        && let Some(end) = rest.iter().position(|&b| b == b'\n')
+    {
+        return &rest[end + 1..];
+    }
+    bytes
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -73,10 +91,13 @@ fn project_git(dir: &Path) -> Result<Command> {
 fn output(c: &mut Command) -> Result<Vec<u8>> {
     let o = c.output().map_err(err)?;
     if !o.status.success() {
-        return Err(format!(
-            "Git failed: {:?}",
-            String::from_utf8_lossy(&o.stderr)
-        ));
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("Git failed ({})", o.status)
+        } else {
+            format!("Git failed: {detail}")
+        });
     }
     Ok(o.stdout)
 }
@@ -318,7 +339,6 @@ pub fn plan(root: &Path, includes: &[String]) -> Result<Manifest> {
     }
     Ok(Manifest {
         root: Some(root),
-        paths: tree.keys().cloned().collect(),
         selected: paths,
         tree,
     })
@@ -454,7 +474,6 @@ fn helper(r: &Runner, script: &str, input: bool) -> Command {
 pub fn empty() -> Manifest {
     Manifest {
         root: None,
-        paths: Vec::new(),
         selected: BTreeSet::new(),
         tree: Tree::new(),
     }
@@ -796,9 +815,9 @@ fn install(
         }
         if !recovery.is_empty() {
             return Err(format!(
-                "{failure}; incomplete rollback: {}; originals retained at {:?} (numbered by sorted path in changes.json)",
+                "{failure}; incomplete rollback: {}; originals retained at {} (numbered by sorted path in changes.json)",
                 recovery.join("; "),
-                txn.keep()
+                txn.keep().display()
             ));
         }
         return Err(failure);
@@ -836,7 +855,7 @@ mod tests {
         fs::write(dir.join("note"), "before").unwrap();
         add(repo.path());
         let snapshot = plan(&dir, &[]).unwrap();
-        assert_eq!(snapshot.paths, ["note"]);
+        assert_eq!(snapshot.tree.keys().collect::<Vec<_>>(), ["note"]);
         let after = Tree::from([("note".into(), blob(b"after", false))]);
         apply(&dir, &diff(&snapshot.tree, &after).unwrap()).unwrap();
         assert_eq!(fs::read(dir.join("note")).unwrap(), b"after");
@@ -859,7 +878,10 @@ mod tests {
         fs::write(path("chosen"), [0, 128, 255]).unwrap();
         let original_index = fs::read(path(".git/index")).unwrap();
         let before = plan(root, &["chosen".into()]).unwrap();
-        assert_eq!(before.paths, ["chosen", "dirty", "gone", "mode only"]);
+        assert_eq!(
+            before.tree.keys().collect::<Vec<_>>(),
+            ["chosen", "dirty", "gone", "mode only"]
+        );
         assert_eq!(before.tree["dirty"].data, b"unstaged");
         let after = Tree::from([
             ("chosen".into(), blob(&[0, 255, 1], false)),

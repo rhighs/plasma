@@ -57,16 +57,16 @@ Tool calls execute directly without permission prompts.
 | Command | Purpose |
 | --- | --- |
 | `plasma login <provider>` / `plasma logout <provider>` | Save or remove provider credentials. Use `chatgpt` or `anthropic` for subscription OAuth (or `anthropic --key` / another provider name for an API key). |
-| `plasma mcp` | List, add, remove, enable, disable, test, OAuth-login, or import (`codex`, `opencode`) MCP servers. See [MCP servers](settings.md#mcp-servers). |
+| `plasma mcp` | List, add, remove, enable, disable, test, OAuth-login, or import (`--from codex`, `opencode`, `all`, with `-y`/`--yes`) MCP servers. See [MCP servers](settings.md#mcp-servers). |
 | `plasma init` | Scaffold `.plasma/config.toml` in the current directory. |
-| `plasma config` | Inspect effective settings, read or update keys in `~/.plasma/config.toml` (`get`, `set`, `path`), or pass `--prompt` to print the assembled system prompt. |
-| `plasma doctor` | Print version, resolved paths, providers and credential status, active model, MCP server status, and first-request token estimate. |
+| `plasma config` | Inspect effective settings, read or update keys in `~/.plasma/config.toml` (`get`, `set`, `unset`, `path`), or pass `--prompt` to print the assembled system prompt. |
+| `plasma doctor` | Print version, resolved paths, providers and credential status, active model, resource limits, MCP server status, and first-request token estimate. |
 | `plasma update` | Check (`--check`) or install updates from the `stable` or `dev` channel, or build from a local checkout (`--source <dir>`). |
 
 See [settings](settings.md) for file locations, `PLASMA_MODEL`, and environment variables. Restart `plasma` after editing config files or environment variables on disk.
 
 ## Command output color
 
-CLI subcommands (`doctor`, `config`, `mcp`, help pages) respect `NO_COLOR`, `PLASMA_COLOR`, and non-TTY stdout, falling back to plain 16-color ANSI output without a full TUI palette.
+CLI subcommands (`doctor`, `config`, `mcp`, `sandbox`, help pages) respect `NO_COLOR`, `PLASMA_COLOR`, and non-TTY stdout, falling back to plain 16-color ANSI output without a full TUI palette.
 
 `--json-schema` supports only `type`, `enum`, `required`, `properties`, and `items` declarations (including nested schemas), plus boolean schemas. Supported types are object, array, string, number, integer, boolean, and null. Other keywords and malformed declarations are rejected before the `ask` turn starts.
