@@ -1610,10 +1610,9 @@ impl Kernel {
         if status != "completed"
             && let Some(ref w) = t.worktree
             && worktree_is_unmodified(w).await
+            && remove_worktree(&w.repo, &w.root, &w.branch).await
         {
-            if remove_worktree(&w.repo, &w.root, &w.branch).await {
-                t.worktree = None;
-            }
+            t.worktree = None;
         }
         let now = now();
         t.status = status.into();
