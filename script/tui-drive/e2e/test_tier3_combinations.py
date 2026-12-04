@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import termios
 import time
 from pathlib import Path
 
@@ -460,7 +461,7 @@ def _t3_07(ctx: TestContext) -> None:
 
 def _t3_08(ctx: TestContext) -> None:
     s = ctx.new_session("t3_08")
-    s.start(size="100x30", inline=True, yolo=True, scenario=SCENARIO_PATH)
+    s.start(size="100x32", inline=True, yolo=True, scenario=SCENARIO_PATH)
     s.submit("[SC:shell_clean_ab]", settle=False)
     s.wait_for("shell-clean-done", history=True)
     pre = s.screen(scrollback=True, full=True)
@@ -491,7 +492,14 @@ def _t3_08(ctx: TestContext) -> None:
 
     s.keys("Escape", settle=False)
     time.sleep(0.15)
-    s.resize("70x26", settle=False)
+    tty = s.tmux("display-message", "-p", "-t", s.pane, "#{pane_tty}").stdout.decode().strip()
+    with open(tty, "wb", buffering=0) as pane:
+        termios.tcflow(pane, termios.TCOOFF)
+        try:
+            time.sleep(0.35)
+            s.resize("70x26", settle=False)
+        finally:
+            termios.tcflow(pane, termios.TCOON)
     time.sleep(0.15)
     s.keys("ctrl+l")
     post = s.screen(scrollback=True, full=True)

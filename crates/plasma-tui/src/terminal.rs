@@ -779,13 +779,6 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CommittedBanner {
-    inserted_before: u32,
-    rows: u16,
-    size: Size,
-}
-
 pub struct TerminalSession {
     terminal: Screen,
     setup: Setup,
@@ -798,7 +791,6 @@ pub struct TerminalSession {
     live_top_buf: Option<ratatui::buffer::Buffer>,
     live_top_origin: u16,
     live_top_rows: u16,
-    committed_banner: Option<CommittedBanner>,
     inline_bg: Option<Color>,
 }
 
@@ -856,7 +848,6 @@ impl TerminalSession {
             live_top_buf: None,
             live_top_origin: 0,
             live_top_rows: 0,
-            committed_banner: None,
             inline_bg: None,
         };
         if mode == ScreenMode::Inline {
@@ -921,7 +912,6 @@ impl TerminalSession {
         }
         self.replayable_history &= self.inserted() == 0;
         self.welcome_buf = None;
-        self.committed_banner = None;
         let cursor = if same_size {
             Some(Position::new(0, self.top_filled))
         } else if self.mode == ScreenMode::Inline {
@@ -1071,7 +1061,6 @@ impl TerminalSession {
         self.live_top_origin = 0;
         self.live_top_rows = 0;
         record_live_top_end(0);
-        self.committed_banner = None;
         self.inline_bg = None;
         if reset_history {
             self.replayable_history = true;
@@ -1205,7 +1194,6 @@ impl TerminalSession {
         &mut self,
         banner: &[Line<'static>],
         rest: &[Line<'static>],
-        size: Size,
         background: Option<Color>,
     ) -> io::Result<()> {
         if banner.is_empty() {
@@ -1217,84 +1205,12 @@ impl TerminalSession {
         self.welcome_rows = 0;
         record_welcome_rows(0);
         let inserted_before = INSERTED.load(Ordering::Relaxed);
-        let banner_rows = u16::try_from(banner.len()).unwrap_or(u16::MAX);
         self.insert_with_bg(banner, background)?;
         self.insert_with_bg(rest, background)?;
         if inserted_before == 0 && prev_welcome_rows > self.top_filled {
             self.erase_inline_rows(self.top_filled..prev_welcome_rows)?;
         }
-        self.committed_banner = Some(CommittedBanner {
-            inserted_before,
-            rows: banner_rows,
-            size,
-        });
         Ok(())
-    }
-
-    pub fn repaint_committed_banner(
-        &mut self,
-        banner: &[Line<'static>],
-        size: Size,
-        background: Option<Color>,
-    ) -> io::Result<bool> {
-        let Some(anchor) = self.committed_banner else {
-            return Ok(false);
-        };
-        if self.mode != ScreenMode::Inline
-            || anchor.size != size
-            || banner.len() != usize::from(anchor.rows)
-        {
-            self.committed_banner = None;
-            return Ok(false);
-        }
-        let top = self.terminal.get_frame().area().y;
-        let total_inserted = INSERTED.load(Ordering::Relaxed);
-        let scrolled_off = total_inserted.saturating_sub(u32::from(top));
-        let banner_end = anchor
-            .inserted_before
-            .saturating_add(u32::from(anchor.rows));
-        if scrolled_off >= banner_end {
-            self.committed_banner = None;
-            return Ok(false);
-        }
-        let skip = usize::try_from(scrolled_off.saturating_sub(anchor.inserted_before))
-            .unwrap_or(banner.len());
-        if skip >= banner.len() {
-            self.committed_banner = None;
-            return Ok(false);
-        }
-        let y_start = u16::try_from(
-            anchor
-                .inserted_before
-                .saturating_add(u32::try_from(skip).unwrap_or(u32::MAX))
-                .saturating_sub(scrolled_off),
-        )
-        .unwrap_or(top);
-        let visible = &banner[skip..];
-        let height = u16::try_from(visible.len())
-            .unwrap_or(u16::MAX)
-            .min(top.saturating_sub(y_start));
-        if height == 0 {
-            self.committed_banner = None;
-            return Ok(false);
-        }
-        let buf = render_top_buffer(visible, size.width, height, background);
-        if y_start == 0
-            && let Some(prev) = &self.welcome_buf
-            && prev.area == buf.area
-        {
-            if prev != &buf {
-                let diff = prev.diff(&buf);
-                if !diff.is_empty() {
-                    self.terminal.backend_mut().draw(diff.into_iter())?;
-                }
-            }
-        } else {
-            let cells = top_draw_cells_at(&buf, y_start);
-            self.terminal.backend_mut().draw(cells.into_iter())?;
-        }
-        self.welcome_buf = (y_start == 0).then_some(buf);
-        Ok(true)
     }
 
     pub fn insert(&mut self, lines: &[Line<'static>]) -> io::Result<()> {

@@ -2328,12 +2328,8 @@ impl Runtime {
                         after.push(Line::default());
                     }
                     after.extend(page.rows);
-                    self.terminal.insert_with_banner(
-                        &banner,
-                        &after,
-                        size,
-                        self.theme.background(),
-                    )?;
+                    self.terminal
+                        .insert_with_banner(&banner, &after, self.theme.background())?;
                     self.banner_committed = true;
                 } else {
                     self.terminal.clear_top()?;
@@ -2390,12 +2386,8 @@ impl Runtime {
                         after.push(Line::default());
                     }
                     after.extend(committed);
-                    self.terminal.insert_with_banner(
-                        &banner,
-                        &after,
-                        size,
-                        self.theme.background(),
-                    )?;
+                    self.terminal
+                        .insert_with_banner(&banner, &after, self.theme.background())?;
                     self.banner_committed = true;
                 } else {
                     self.terminal.clear_top()?;
@@ -2476,10 +2468,7 @@ impl Runtime {
                 self.terminal.clear_top()?;
             }
         } else {
-            let banner = self.welcome_banner(width, above.max(1));
-            self.banner_visible =
-                self.terminal
-                    .repaint_committed_banner(&banner, size, self.theme.background())?;
+            self.banner_visible = false;
             if can_commit {
                 live_origin = Some(self.terminal.top_filled());
             }
