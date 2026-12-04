@@ -224,7 +224,7 @@ for line in sys.stdin:
         missing = name + '-missing'
         drive.start_tui(s, ['sandbox', '--context', missing, '--yes'], respawn=True)
         wait(s, 'missing context did not fail', lambda: (drive.pane_info(s) or {}).get('dead'))
-        output = drive.grab(s, scrollback=True)
+        output = s.tmux('capture-pane', '-p', '-J', '-S', '-', '-t', s.pane).stdout.decode('utf-8', 'replace')
         require(drive.pane_info(s)['status'] != '0' and missing in output,
                 f'missing context did not identify {missing}:\n{output.strip()}')
         row, = records()
