@@ -1254,16 +1254,14 @@ mod tests {
         let mut s = skill("s", "", &[]);
         s.dir = PathBuf::from("/skills/My Skill");
         if cfg!(windows) {
-            for template in [
-                "echo $(ls ${CLAUDE_PROJECT_DIR})",
-                r#"ls "${CLAUDE_PROJECT_DIR}""#,
-            ] {
-                assert!(
-                    command_in(template, "", s.clone(), &vars)
-                        .is_err_and(|e| e.contains("not safe in this command")),
-                    "{template}"
-                );
-            }
+            assert!(
+                command_in("echo $(ls ${CLAUDE_PROJECT_DIR})", "", s.clone(), &vars)
+                    .is_err_and(|e| e.contains("not safe in this command"))
+            );
+            assert_eq!(
+                command_in(r#"ls "${CLAUDE_PROJECT_DIR}""#, "", s.clone(), &vars)?,
+                r#"ls "/Users/me/My Projects""#
+            );
             assert_eq!(
                 command_in("ls ${CLAUDE_SKILL_DIR}/x", "", s, &vars)?,
                 r#"ls "/skills/My Skill"/x"#
