@@ -336,10 +336,10 @@ impl Launchd {
         if !fs::symlink_metadata(&dir)?.is_dir() {
             return Err(io::Error::other("not a monitor directory"));
         }
-        let job = File::open(dir.join("job.json"))?;
-        job.lock()?;
         let label = label(sid, name);
         self.ctl("bootout", &format!("{}/{label}", self.domain), None)?;
+        let job = File::open(dir.join("job.json"))?;
+        job.lock()?;
         let plist = self.agents.join(format!("{label}.plist"));
         match fs::remove_file(plist) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
