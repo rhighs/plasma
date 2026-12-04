@@ -1,5 +1,5 @@
 [files]
-extend-exclude = ["crates/plasma-provider/tests/fixtures/*.sse", "assets/demo/*.cast"]
+extend-exclude = ["crates/plasma-provider/tests/fixtures/*.sse"]
 
 [default.extend-words]
 ratatui = "ratatui"
