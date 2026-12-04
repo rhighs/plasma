@@ -41,7 +41,7 @@ Plasma negotiates `protocolVersion: 2` and rejects v1 clients with `-32022` (`Un
 - `session`: baseline session lifecycle (`session/new`, `session/list`, `session/resume`, `session/close`, `session/prompt`, `session/cancel`, `session/update`)
 - `session.delete`: `session/delete`
 - `session.prompt.embeddedContext`: `text`, `resource_link`, and embedded text `resource` blocks
-- `session.mcp.stdio` and `session.mcp.http`: client-supplied stdio and HTTP MCP servers merged alongside Plasma's configured servers
+- Plasma uses its configured MCP servers. It does not advertise session MCP support and rejects client-supplied servers on new or resumed sessions.
 - `session/new` and `session/resume` reject nonempty `additionalDirectories`; only the session's `cwd` is supported as a workspace root
 
 ### Methods and updates
