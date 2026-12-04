@@ -7,8 +7,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Component, Path, PathBuf};
 
-use plasma_kernel::Kernel;
 use plasma_kernel::local::{Local, Opts};
+use plasma_kernel::{InteractiveSandboxMcpPolicy as McpPolicy, Kernel};
 use plasma_tools::docker::Runner;
 use rustix::fs::{Mode, OFlags, open};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,22 @@ struct Create {
     network: Option<String>,
     includes: Vec<String>,
     yes: bool,
+    no_mcp: bool,
     temp: bool,
+}
+
+impl Create {
+    fn network(&self) -> &str {
+        self.network.as_deref().unwrap_or("default")
+    }
+
+    fn mcp(&self) -> McpPolicy {
+        if self.no_mcp {
+            McpPolicy::Disabled
+        } else {
+            McpPolicy::Configured
+        }
+    }
 }
 
 enum Command<'a> {
@@ -53,6 +68,16 @@ fn parse(args: &[String]) -> Result<Command<'_>> {
         }
         if arg == "--temp" && !opts.temp {
             opts.temp = true;
+            continue;
+        }
+        if arg == "--no-mcp" && !opts.no_mcp {
+            opts.no_mcp = true;
+            continue;
+        }
+        if arg == "--no-net" {
+            if opts.network.replace("none".into()).is_some() {
+                return Err("specify --no-net or --network only once".into());
+            }
             continue;
         }
         let (key, inline) = arg
@@ -105,6 +130,9 @@ struct Record {
     id: String,
     phase: Phase,
     root: Option<PathBuf>,
+    settings_dir: Option<PathBuf>,
+    #[serde(default)]
+    mcp: McpPolicy,
     device: u64,
     inode: u64,
     context: Option<String>,
@@ -217,6 +245,7 @@ fn read_record(dir: &Path, id: &str) -> Result<Record> {
         || r.id != id
         || !valid_id(id)
         || r.root.as_ref().is_some_and(|p| !p.is_absolute())
+        || r.settings_dir.as_ref().is_some_and(|p| !p.is_absolute())
         || (r.phase == Phase::Creating) != r.runner.is_none()
     {
         return Err("invalid sandbox record".into());
@@ -345,6 +374,14 @@ fn require_tui() -> Result<()> {
     }
 }
 
+fn mcp_label(mcp: McpPolicy) -> &'static str {
+    match mcp {
+        McpPolicy::Legacy => "restricted (Docker stdio only)",
+        McpPolicy::Configured => "configured (host HTTP and Docker stdio)",
+        McpPolicy::Disabled => "disabled",
+    }
+}
+
 fn identity(r: &Runner) -> String {
     format!(
         "context {:?}, daemon {:?}, image {:?} ({}), network {}",
@@ -375,6 +412,25 @@ fn recover(r: &Record) -> String {
     )
 }
 
+fn load_settings(
+    dir: &Path,
+    paths: super::Paths,
+    layers: Vec<PathBuf>,
+    policy: McpPolicy,
+) -> Result<super::Loaded> {
+    let servers = plasma_kernel::mcpcfg::find_layers(&layers)?;
+    let global = plasma_kernel::prompt::global();
+    if policy != McpPolicy::Disabled {
+        return super::load_from(dir, paths, global, layers, &servers);
+    }
+    let mut loaded = super::load_from(dir, paths, global, layers, &[])?;
+    loaded.mcp_off = servers
+        .into_iter()
+        .map(|s| (s.name, "MCP disabled for this Docker sandbox".into()))
+        .collect();
+    Ok(loaded)
+}
+
 async fn launch(
     dir: &Path,
     record: &mut Record,
@@ -390,11 +446,12 @@ async fn launch(
             separate(path, root)?;
         }
     }
-    let host_dir = record
-        .root
-        .clone()
-        .unwrap_or(std::env::current_dir().map_err(err)?);
-    let loaded = super::load_in(&host_dir)?;
+    let host_dir = match record.root.as_ref().or(record.settings_dir.as_ref()) {
+        Some(dir) => dir.clone(),
+        None => std::env::current_dir().map_err(err)?,
+    };
+    let layers = plasma_kernel::prompt::layers(&host_dir);
+    let loaded = load_settings(&host_dir, paths, layers, record.mcp)?;
     let mut config = super::kernel_config(&loaded, false);
     config.model = super::effective_model(&loaded)?;
     let model = config.model.clone();
@@ -404,7 +461,8 @@ async fn launch(
         checked_dir(&store, true)?;
     }
     interrupt.wait(false)?;
-    let kernel = Kernel::open_sandbox(&store, config, r.clone()).map_err(err)?;
+    let kernel =
+        Kernel::open_interactive_sandbox(&store, config, r.clone(), record.mcp).map_err(err)?;
     let stage = kernel
         .sandbox_directory()
         .ok_or("kernel did not enable sandbox staging")?;
@@ -477,7 +535,7 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
             }
         }
     }
-    let root = project.then_some(cwd);
+    let root = project.then(|| cwd.clone());
     if opts.image.is_none() {
         let path = paths.file();
         opts.image = match fs::read_to_string(&path) {
@@ -498,7 +556,8 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     };
     let source = source_label(root.as_deref());
     let n = manifest.paths.len();
-    let network = opts.network.as_deref().unwrap_or("none");
+    let network = opts.network();
+    let mcp = opts.mcp();
     let mut question = if root.is_none() {
         "Start an empty sandbox".to_owned()
     } else {
@@ -510,9 +569,10 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
     if let Some(image) = &opts.image {
         question.push_str(&format!(" with {image:?}"));
     }
-    if network != "none" {
-        question.push_str(" with network access");
-    }
+    question.push_str(&format!(
+        " with Docker network {network}, MCP {}",
+        mcp_label(mcp)
+    ));
     if opts.temp {
         question.push_str(" and discard its changes on exit");
     }
@@ -526,6 +586,8 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
         version: 1,
         id: id.clone(),
         root: root.clone(),
+        settings_dir: (!project).then_some(cwd),
+        mcp,
         device: m.as_ref().map_or(0, |m| m.dev()),
         inode: m.as_ref().map_or(0, |m| m.ino()),
         phase: Phase::Creating,
@@ -634,11 +696,12 @@ async fn manage(op: &str, id: &str, yes: bool, registry: &Path) -> Result<()> {
     r.validate_for(id)?;
     if op == "status" {
         println!(
-            "{id} {:?} {}\nsource {}\n{}\ncontainer {}",
+            "{id} {:?} {}\nsource {}\n{}\nMCP {}\ncontainer {}",
             rec.phase,
             if r.running()? { "running" } else { "stopped" },
             source_label(rec.root.as_deref()),
             identity(r),
+            mcp_label(rec.mcp),
             r.container
         );
         return Ok(());
@@ -739,11 +802,110 @@ mod tests {
             id: ID.into(),
             phase: Phase::Creating,
             root: Some(root),
+            settings_dir: None,
+            mcp: McpPolicy::Configured,
             device: m.dev(),
             inode: m.ino(),
             context: None,
             runner: None,
         }
+    }
+
+    #[test]
+    fn creation_connectivity_is_independent_of_lifetime() {
+        for temp in [false, true] {
+            for (flags, network) in [
+                (&[][..], "default"),
+                (&["--network=default"], "default"),
+                (&["--no-net"], "none"),
+                (&["--network", "none"], "none"),
+            ] {
+                for no_mcp in [false, true] {
+                    let args: Vec<_> = flags
+                        .iter()
+                        .copied()
+                        .chain(temp.then_some("--temp"))
+                        .chain(no_mcp.then_some("--no-mcp"))
+                        .map(str::to_owned)
+                        .collect();
+                    let Command::Create(o) = parse(&args).unwrap() else {
+                        panic!()
+                    };
+                    assert_eq!(o.network(), network);
+                    assert_eq!(
+                        o.mcp(),
+                        if no_mcp {
+                            McpPolicy::Disabled
+                        } else {
+                            McpPolicy::Configured
+                        }
+                    );
+                    assert_eq!(o.temp, temp);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resume_reads_saved_policies_and_defaults_old_records_to_restricted_mcp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(ID);
+        let mut r = record(tmp.path());
+        let _guard = reserve(&dir, &r).unwrap();
+        r.phase = Phase::Ready;
+        r.runner = Some(Runner {
+            context: "local".into(),
+            daemon: "fake".into(),
+            image: "test".into(),
+            image_id: "fake".into(),
+            container: "fake".into(),
+            network: "none".into(),
+        });
+        for (mcp, network) in [
+            (McpPolicy::Disabled, "default"),
+            (McpPolicy::Configured, "none"),
+        ] {
+            r.mcp = mcp;
+            r.runner.as_mut().unwrap().network = network.into();
+            save(&dir, &r).unwrap();
+            let saved = read_record(&dir, ID).unwrap();
+            assert_eq!(saved.mcp, mcp);
+            assert_eq!(saved.runner.unwrap().network, network);
+        }
+        let mut old = serde_json::to_value(r).unwrap();
+        old.as_object_mut().unwrap().remove("mcp");
+        old.as_object_mut().unwrap().remove("settings_dir");
+        fs::write(dir.join("record.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        let saved = read_record(&dir, ID).unwrap();
+        assert_eq!(saved.mcp, McpPolicy::Legacy);
+        assert_eq!(saved.runner.unwrap().network, "none");
+    }
+
+    #[test]
+    fn no_mcp_does_not_resolve_missing_server_headers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("config.toml"), "[mcp.test]\nurl = 'https://test.invalid/mcp'\n[mcp.test.headers]\nAuthorization = '${PLASMA_TEST_NONEXISTENT_SANDBOX_TOKEN}'").unwrap();
+        let load = |policy| {
+            load_settings(
+                dir,
+                crate::Paths {
+                    data: dir.join("data"),
+                    config: dir.join("config"),
+                },
+                vec![dir.to_owned()],
+                policy,
+            )
+        };
+        assert!(
+            load(McpPolicy::Configured)
+                .err()
+                .unwrap()
+                .contains("PLASMA_TEST_NONEXISTENT_SANDBOX_TOKEN")
+        );
+        let loaded = load(McpPolicy::Disabled).unwrap();
+        assert!(loaded.mcp.is_empty());
+        assert_eq!(loaded.mcp_off[0].0, "test");
     }
 
     #[test]
@@ -758,6 +920,14 @@ mod tests {
             vec!["--session", ID],
             vec!["--temp", "--temp"],
             vec!["--temp=yes"],
+            vec!["--no-net", "--no-net"],
+            vec!["--network=none", "--no-net"],
+            vec!["--no-net", "--network", "default"],
+            vec!["--no-net=true"],
+            vec!["--no-mcp", "--no-mcp"],
+            vec!["--no-mcp=false"],
+            vec!["resume", ID, "--no-mcp"],
+            vec!["resume", ID, "--network=none"],
             vec!["resume", ID, "--temp"],
         ] {
             assert!(parse(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err());

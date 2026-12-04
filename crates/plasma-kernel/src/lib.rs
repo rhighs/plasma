@@ -44,6 +44,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use activity::ACTIVITY;
 pub use plasma_mcp::Status as McpStatus;
+pub use sandbox::InteractiveSandboxMcpPolicy;
 
 pub fn open_url(url: &str) {
     let browser = std::env::var("BROWSER")

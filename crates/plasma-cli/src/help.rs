@@ -99,7 +99,7 @@ fn page(name: &str) -> Option<Page> {
                 "plasma sandbox list",
                 "plasma sandbox status|resume|diff|apply|discard <id>",
             ],
-            about: "Start a Docker workspace from any directory. Inside a Git worktree, copy tracked files under the current directory; elsewhere, including home, start empty.",
+            about: "Start a Docker workspace from any directory. Inside a Git worktree, copy tracked files under the current directory; elsewhere, including home, start empty. Configured MCP tools are available to the model. HTTP MCP runs on the host; stdio commands must be installed in the image and run in /workspace without a host working directory or configured environment variables.",
             sections: &[(
                 "Options",
                 &[
@@ -113,7 +113,15 @@ fn page(name: &str) -> Option<Page> {
                     ),
                     (
                         "--network none|default",
-                        "Container network; provider calls remain on the host",
+                        "Container network (default: default); provider calls stay on the host",
+                    ),
+                    (
+                        "--no-net",
+                        "Alias for --network none; does not block host HTTP MCP",
+                    ),
+                    (
+                        "--no-mcp",
+                        "Disable all MCP tools without changing the container network",
                     ),
                     ("--temp", "Discard the workspace and its changes on exit"),
                     ("--include <path>", "Also copy a selected untracked file"),

@@ -2,6 +2,15 @@
 
 def plan(req):
     prompt = req.last_user.split("<plasma-state", 1)[0].strip()
+    if prompt == "check host mcp":
+        if req.k == 0 and "mcp__host__ping" in req.tools:
+            return [ops.tool("mcp__host__ping", {})]
+        if any("host-fixture-pong" in r for r in req.tool_results):
+            return [ops.text("Host MCP passed.")]
+        return [ops.text(f"Missing host MCP: {req.tools} {req.tool_results}")]
+    if prompt == "check mcp optout":
+        present = [name for name in req.tools if name.startswith("mcp__")]
+        return [ops.text(f"Unexpected MCP tools: {present}" if present else "MCP optout passed.")]
     if prompt == "check mcp workspace":
         if req.k == 0 and "mcp__smoke__pwd" in req.tools:
             return [ops.tool("mcp__smoke__pwd", {})]

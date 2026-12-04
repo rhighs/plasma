@@ -11,13 +11,40 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'tui-drive'))
 import drive
+
+
+class HostMcp(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        if self.headers.get('Authorization') != 'Bearer smoke-only':
+            return self.send_error(401)
+        rpc = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        method = rpc['method']
+        if method == 'server/discover':
+            result = {'supportedVersions': ['2026-07-28'], 'capabilities': {'tools': {}}}
+        elif method == 'tools/list':
+            result = {'tools': [{'name': 'ping', 'description': 'Ping the host fixture',
+                                 'inputSchema': {'type': 'object', 'properties': {}}}]}
+        elif method == 'tools/call' and rpc['params']['name'] == 'ping':
+            result = {'content': [{'type': 'text', 'text': 'host-fixture-pong'}]}
+        else:
+            return self.send_error(400, 'unexpected MCP request')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        result['resultType'] = 'complete'
+        self.wfile.write(json.dumps({'jsonrpc': '2.0', 'id': rpc['id'], 'result': result}).encode())
 
 
 def require(ok, message):
@@ -187,6 +214,7 @@ def workflow(root, ctx, image, bins, host=False):
         wait(s, 'TUI did not exit', lambda: (drive.pane_info(s) or {}).get('dead'))
         require(drive.pane_info(s)['status'] == '0', 'sandbox TUI exited with an error')
 
+    fixture = None
     try:
         (Path(env['HOME']) / '.docker').symlink_to(client, target_is_directory=True)
         config = Path(env['HOME']) / '.plasma/config.toml'
@@ -220,6 +248,10 @@ for line in sys.stdin:
     print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':result}), flush=True)
 """
         provider_config = config.read_text() + '\n[mcp.smoke]\ncommand = "python3"\nargs = ' + json.dumps(['-u', '-c', mcp]) + '\n'
+        fixture = ThreadingHTTPServer(('127.0.0.1', 0), HostMcp)
+        threading.Thread(target=fixture.serve_forever, daemon=True).start()
+        provider_config += (f'\n[mcp.host]\nurl = "http://127.0.0.1:{fixture.server_port}/mcp"\n'
+                            'headers = { Authorization = "Bearer smoke-only" }\n')
         config.write_text(provider_config + f'\n[sandbox]\nimage = "{image_id}"\n')
         missing = name + '-missing'
         drive.start_tui(s, ['sandbox', '--context', missing, '--yes'], respawn=True)
@@ -231,7 +263,7 @@ for line in sys.stdin:
         require(json.loads(row.read_text())['runner'] is None, 'missing context recorded a container')
         cli('discard', row.parent.name, '--yes')
         require(not records(), 'discard left the failed reservation behind')
-        launch('--context', name, '--network', 'none', '--include', 'selected', '--yes')
+        launch('--context', name, '--no-net', '--include', 'selected', '--yes')
         rows = records()
         require(len(rows) == 1, f'expected one local sandbox record: {rows}')
         sandbox = rows[0].parent.name
@@ -240,6 +272,9 @@ for line in sys.stdin:
         data = owned(pinned, sandbox)
         require(data['HostConfig']['NetworkMode'] == 'none' and not data['Mounts'],
                 'sandbox must have network none and no mounts')
+        submit('check host mcp')
+        wait(s, 'authenticated host MCP tool missing or call failed on first turn',
+             lambda: 'Host MCP passed.' in drive.grab(s))
         submit('change my sandbox')
         wait(s, 'replay shell did not return the container marker',
              lambda: 'Shell check passed.' in drive.grab(s))
@@ -332,12 +367,16 @@ for line in sys.stdin:
         nested.mkdir()
         (nested / 'inside').write_text('tracked')
         run(['git', 'add', 'subdir/inside'], cwd=repo)
-        cmd = drive.tui_cmd(s, False, ['sandbox', '--temp', '--context', name, '--yes'])
+        cmd = drive.tui_cmd(s, False, ['sandbox', '--temp', '--context', name, '--no-mcp', '--yes'])
         s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(nested), cmd)
         wait(s, 'nested workspace did not launch', lambda: 'SANDBOX' in drive.grab(s))
         row, = records()
         record = json.loads(row.read_text())
         sandbox, pinned = record['id'], record['runner']['container']
+        mode = owned(pinned, sandbox)['HostConfig']['NetworkMode']
+        require(mode in ('default', 'bridge'), f'expected default Docker networking, got {mode!r}')
+        submit('check mcp optout')
+        wait(s, '--no-mcp advertised a configured tool', lambda: 'MCP optout passed.' in drive.grab(s))
         docker('exec', pinned, 'sh', '-ec', 'test -f /workspace/inside && test ! -e /workspace/note && echo changed > /workspace/inside')
         leave()
         require(not row.parent.exists() and not docker('ps', '-aq', '--filter', f'id={pinned}').stdout.strip(),
@@ -360,8 +399,11 @@ for line in sys.stdin:
                     'scratch sandbox must not apply back to host')
             cli('discard', sandbox, '--yes')
             pinned = None
-        print('PASS: replay, network none, resume, binary/mode/delete diff, conflict, apply and discard')
+        print('PASS: replay, authenticated MCP and optout, default and no networking, resume, diff, conflict, apply and discard')
     finally:
+        if fixture is not None:
+            fixture.shutdown()
+            fixture.server_close()
         stopped = drive.stop(s, keep=True)
         for box in {r.parent.name for r in records()} | ({sandbox} if sandbox else set()):
             ids = docker('ps', '-aq', '--no-trunc', '--filter', f'label=dev.plasma.sandbox.id={box}').stdout.split()

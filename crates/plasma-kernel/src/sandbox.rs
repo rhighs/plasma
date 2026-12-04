@@ -7,6 +7,15 @@ use crate::{Config, Error, Kernel, Result};
 
 const MARKER: &str = "sandbox-runner.json";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InteractiveSandboxMcpPolicy {
+    #[default]
+    Legacy,
+    Configured,
+    Disabled,
+}
+
 pub(crate) struct Sandbox {
     pub runner: Runner,
     pub staging: PathBuf,
@@ -98,14 +107,18 @@ fn bind(_: &Path, _: &Runner) -> io::Result<PathBuf> {
     ))
 }
 
-pub(crate) fn configure_mcp(
+fn configure_mcp(
     sandbox: &Sandbox,
+    policy: InteractiveSandboxMcpPolicy,
     run: &mut Vec<plasma_mcp::ServerCfg>,
     off: &mut Vec<(String, String)>,
 ) {
     use plasma_mcp::Transport;
     run.retain_mut(|cfg| {
         let reason = match &mut cfg.transport {
+            _ if policy == InteractiveSandboxMcpPolicy::Disabled => {
+                "MCP disabled for this Docker sandbox"
+            }
             Transport::Stdio { env, .. } if !env.is_empty() => {
                 "explicit MCP environment is disabled in Docker sandbox"
             }
@@ -128,6 +141,9 @@ pub(crate) fn configure_mcp(
                 *runner = sandbox.runner.clone();
                 return true;
             }
+            Transport::Http { .. } if policy == InteractiveSandboxMcpPolicy::Configured => {
+                return true;
+            }
             Transport::Http { .. } => "external HTTP MCP requires explicit sandbox opt-in",
         };
         off.push((cfg.name.clone(), reason.into()));
@@ -137,17 +153,33 @@ pub(crate) fn configure_mcp(
 
 impl Kernel {
     pub fn open_sandbox(store: &Path, cfg: Config, runner: Runner) -> Result<Self> {
+        Self::open_interactive_sandbox(store, cfg, runner, InteractiveSandboxMcpPolicy::Legacy)
+    }
+
+    pub fn open_interactive_sandbox(
+        store: &Path,
+        cfg: Config,
+        runner: Runner,
+        policy: InteractiveSandboxMcpPolicy,
+    ) -> Result<Self> {
         if !runner.running().map_err(Error::Unavailable)? {
             return Err(Error::Unavailable("Docker sandbox is stopped".into()));
         }
-        Self::open_validated_sandbox(store, cfg, runner)
+        Self::open_validated_sandbox(store, cfg, runner, policy)
     }
 
-    fn open_validated_sandbox(store: &Path, mut cfg: Config, runner: Runner) -> Result<Self> {
+    fn open_validated_sandbox(
+        store: &Path,
+        mut cfg: Config,
+        runner: Runner,
+        policy: InteractiveSandboxMcpPolicy,
+    ) -> Result<Self> {
         let staging = bind(store, &runner).map_err(|e| Error::Invalid(e.to_string()))?;
         let sandbox = Sandbox { runner, staging };
-        configure_mcp(&sandbox, &mut cfg.mcp, &mut cfg.mcp_off);
-        cfg.mcp_lazy = true;
+        configure_mcp(&sandbox, policy, &mut cfg.mcp, &mut cfg.mcp_off);
+        if policy != InteractiveSandboxMcpPolicy::Configured {
+            cfg.mcp_lazy = true;
+        }
         cfg.skills = crate::skills::Settings {
             enabled: false,
             model: false,
@@ -204,6 +236,10 @@ mod tests {
         Ok(d)
     }
 
+    fn open_legacy(store: &Path, cfg: Config, runner: Runner) -> Result<Kernel> {
+        Kernel::open_validated_sandbox(store, cfg, runner, InteractiveSandboxMcpPolicy::Legacy)
+    }
+
     fn config() -> Config {
         let mut cfg = Config::new(vec![], PathBuf::new());
         cfg.system = Some("host-system-canary".into());
@@ -253,12 +289,19 @@ mod tests {
             name: "external".into(),
             transport: Transport::Http {
                 url: "https://example.invalid".into(),
-                headers: Default::default(),
+                headers: vec![("Authorization".into(), "test-canary".into())],
             },
+            tools: Some(vec!["echo".into()]),
             ..base
         });
         cfg.mcp_off.push(("already-off".into(), "by config".into()));
-        configure_mcp(&sandbox, &mut cfg.mcp, &mut cfg.mcp_off);
+        let mut configured = cfg.clone();
+        configure_mcp(
+            &sandbox,
+            InteractiveSandboxMcpPolicy::Legacy,
+            &mut cfg.mcp,
+            &mut cfg.mcp_off,
+        );
         assert_eq!(cfg.mcp.len(), 4);
         assert!(cfg.mcp.iter().all(|s| matches!(&s.transport, Transport::DockerStdio { runner, .. } if runner == &sandbox.runner)));
         assert_eq!(
@@ -282,6 +325,70 @@ mod tests {
                 ),
             ]
         );
+        let http = configured.mcp.last().unwrap().clone();
+        configure_mcp(
+            &sandbox,
+            InteractiveSandboxMcpPolicy::Configured,
+            &mut configured.mcp,
+            &mut configured.mcp_off,
+        );
+        assert_eq!(configured.mcp.pop(), Some(http));
+        assert_eq!(configured.mcp, cfg.mcp);
+        assert_eq!(configured.mcp_off, cfg.mcp_off[..3]);
+    }
+
+    #[tokio::test]
+    async fn disabled_cannot_start_or_install_any_transport() {
+        let d = private_parent().unwrap();
+        let mut cfg = config();
+        for (name, transport) in [
+            (
+                "http",
+                plasma_mcp::Transport::Http {
+                    url: "https://example.invalid".into(),
+                    headers: vec![("Authorization".into(), "test-canary".into())],
+                },
+            ),
+            (
+                "docker",
+                plasma_mcp::Transport::DockerStdio {
+                    runner: runner("other"),
+                    command: "never-start-me".into(),
+                    args: vec![],
+                },
+            ),
+        ] {
+            cfg.mcp.push(plasma_mcp::ServerCfg {
+                name: name.into(),
+                transport,
+                ..cfg.mcp[0].clone()
+            });
+        }
+        let replacement = crate::mcpcfg::Resolved {
+            run: cfg.mcp.clone(),
+            off: vec![],
+        };
+        let k = Kernel::open_validated_sandbox(
+            &d.path().join("kernel"),
+            cfg,
+            runner("a"),
+            InteractiveSandboxMcpPolicy::Disabled,
+        )
+        .unwrap();
+        k.mcp_apply(replacement).await;
+        k.mcp_ensure_started();
+        assert!(k.inner.mcp.is_empty());
+        let rows = k.mcp_status();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            assert_eq!(row.state, "disabled");
+            assert_eq!(
+                row.error.as_deref(),
+                Some("MCP disabled for this Docker sandbox")
+            );
+            assert!(k.mcp_connect(&row.name).is_err());
+        }
+        k.shutdown().await;
     }
 
     #[tokio::test]
@@ -289,7 +396,7 @@ mod tests {
         let d = private_parent().unwrap();
         fs::write(d.path().join("AGENTS.md"), "parent-settings-canary").unwrap();
         let data = d.path().join("kernel");
-        let k = Kernel::open_validated_sandbox(&data, config(), runner("a")).unwrap();
+        let k = open_legacy(&data, config(), runner("a")).unwrap();
         assert!(!k.inner.cfg.recover && !k.inner.cfg.discover);
         assert!(matches!(
             &k.inner.cfg.mcp[0].transport,
@@ -377,7 +484,7 @@ mod tests {
         let d = private_parent().unwrap();
         let a = d.path().join("a");
         let b = d.path().join("b");
-        let k = Kernel::open_validated_sandbox(&a, config(), runner("a")).unwrap();
+        let k = open_legacy(&a, config(), runner("a")).unwrap();
         let sid = k
             .create(NewSession {
                 directory: k.sandbox_directory().unwrap().display().to_string(),
@@ -422,13 +529,12 @@ mod tests {
         k.shutdown().await;
         drop(k);
         assert!(Kernel::open(&a, config()).is_err());
-        assert!(Kernel::open_validated_sandbox(&a, config(), runner("b")).is_err());
+        assert!(open_legacy(&a, config(), runner("b")).is_err());
         fs::create_dir(&b).unwrap();
-        assert!(Kernel::open_validated_sandbox(&b, config(), runner("b")).is_err());
-        let other =
-            Kernel::open_validated_sandbox(&d.path().join("other"), config(), runner("b")).unwrap();
+        assert!(open_legacy(&b, config(), runner("b")).is_err());
+        let other = open_legacy(&d.path().join("other"), config(), runner("b")).unwrap();
         assert!(other.session(&sid).is_err());
-        let resumed = Kernel::open_validated_sandbox(&a, config(), runner("a")).unwrap();
+        let resumed = open_legacy(&a, config(), runner("a")).unwrap();
         assert_eq!(resumed.session(&sid).unwrap().status, "idle");
         assert!(resumed.runs().is_empty());
         let r = resumed.reader().await.unwrap();
@@ -442,6 +548,6 @@ mod tests {
         let stage = resumed.sandbox_directory().unwrap().to_owned();
         resumed.shutdown().await;
         fs::write(stage.join("unexpected"), "").unwrap();
-        assert!(Kernel::open_validated_sandbox(&a, config(), runner("a")).is_err());
+        assert!(open_legacy(&a, config(), runner("a")).is_err());
     }
 }

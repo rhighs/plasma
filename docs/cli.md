@@ -4,9 +4,15 @@ Running `plasma` opens the terminal UI in your current directory. `plasma run` a
 
 `plasma sandbox` works in any directory. From home or outside a Git worktree, it starts empty and does not import host files. Use `plasma sandbox diff <id>` to export work from it. Inside a Git worktree it imports tracked files under the current directory and can apply changes back there. The sandbox input has a blue outline and the status bar shows its image.
 
-Plasma, its settings, and provider requests stay on the host. Shell and file tools run in the container; child agents share that workspace. The MCP picker shows your configured servers. Stdio servers run inside the image, so their commands must be installed there. HTTP servers and stdio servers that require a host directory or explicit environment variables are listed but disabled. Cancelling an active Docker tool can stop the shared container. Quitting keeps it for `resume` or `diff`; `discard` removes it.
+Shell and file tools run in the container, and child agents share that workspace. By default, new interactive sandboxes use Docker's `default` network and make configured MCP tools available to the model. These settings are independent:
 
-Use `plasma sandbox --temp` for a throwaway session. Leaving the TUI removes its container and local sandbox record without applying changes to the host. There is nothing to resume or diff afterward. If Plasma is forcibly killed or Docker is unavailable during cleanup, use `plasma sandbox list` and `plasma sandbox discard <id>` to recover.
+- `--no-net` (alias for `--network none`) turns off container networking. HTTP MCP requests still run on the host, using the server's configured headers or host-side authentication. Model requests also stay on the host.
+- `--no-mcp` turns off all MCP servers without changing Docker networking. Use both flags to turn off both.
+- Stdio MCP commands run inside the container, so their executables must be installed in the image. Plasma starts them in `/workspace` with a clean environment (`PATH` and `HOME` only). Servers that require a host working directory or explicit `env` variables are listed but disabled.
+
+`plasma sandbox status <id>` shows the saved Docker network and MCP policy. `plasma sandbox resume <id>` reuses both, loading current server settings from the original directory for new sandboxes. Older records keep their saved network and their previous stdio-only MCP policy. Cancelling an active Docker tool can stop the shared container. Quitting keeps it for `resume` or `diff`; `discard` removes it.
+
+Use `plasma sandbox --temp` for a throwaway session with the same connectivity options. Leaving the TUI removes its container and local sandbox record without applying changes to the host. There is nothing to resume or diff afterward. If Plasma is forcibly killed or Docker is unavailable during cleanup, use `plasma sandbox list` and `plasma sandbox discard <id>` to recover.
 
 A regular host session can also use the `agent` tool to delegate one foreground task to Docker:
 
