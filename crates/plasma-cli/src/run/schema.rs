@@ -45,15 +45,14 @@ fn declaration(schema: &Value, at: &str) -> Result<(), String> {
             ));
         }
     }
-    if let Some(required) = obj.get("required") {
-        if !required
+    if let Some(required) = obj.get("required")
+        && !required
             .as_array()
             .is_some_and(|a| a.iter().all(Value::is_string))
-        {
-            return Err(format!(
-                "--json-schema {at}.required must be an array of strings"
-            ));
-        }
+    {
+        return Err(format!(
+            "--json-schema {at}.required must be an array of strings"
+        ));
     }
     if let Some(props) = obj.get("properties") {
         let props = props
@@ -66,10 +65,10 @@ fn declaration(schema: &Value, at: &str) -> Result<(), String> {
     if let Some(items) = obj.get("items") {
         declaration(items, &format!("{at}.items"))?;
     }
-    if let Some(enumeration) = obj.get("enum") {
-        if !enumeration.as_array().is_some_and(|a| !a.is_empty()) {
-            return Err(format!("--json-schema {at}.enum must be a non-empty array"));
-        }
+    if let Some(enumeration) = obj.get("enum")
+        && enumeration.as_array().is_none_or(Vec::is_empty)
+    {
+        return Err(format!("--json-schema {at}.enum must be a non-empty array"));
     }
     Ok(())
 }
