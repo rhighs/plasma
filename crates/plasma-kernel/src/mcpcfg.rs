@@ -28,7 +28,7 @@ pub fn find(cwd: &Path) -> Result<Vec<Found>, String> {
     find_layers(&prompt::layers(cwd))
 }
 
-fn find_layers(layers: &[PathBuf]) -> Result<Vec<Found>, String> {
+pub fn find_layers(layers: &[PathBuf]) -> Result<Vec<Found>, String> {
     let mut out: Vec<Found> = Vec::new();
     for dir in layers {
         let file = dir.join("config.toml");
