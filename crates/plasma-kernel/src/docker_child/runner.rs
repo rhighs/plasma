@@ -3,7 +3,9 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use plasma_tools::docker::{ContainerLimits, Runner};
+use plasma_tools::docker::Runner;
+
+use crate::ResourceConfig;
 
 const REGISTRY: &str = "docker-workers";
 const RECORD: &str = "worker.json";
@@ -61,7 +63,7 @@ impl Worker {
     pub(super) fn create(
         parent_store: &Path,
         image: Option<&str>,
-        limits: ContainerLimits,
+        resources: ResourceConfig,
     ) -> Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
         owned(parent_store, 0o022)?;
@@ -79,16 +81,20 @@ impl Worker {
         let lock = File::open(&dir).map_err(err)?;
         lock.lock().map_err(err)?;
         sync(&registry)?;
-        let runner =
-            match Runner::create_for_recorded_with_limits(image, &id, limits, |r| save(&dir, r)) {
-                Ok(r) => r,
-                Err(e) => {
-                    return match recover_one(&dir, &id) {
-                        Ok(()) => Err(e),
-                        Err(c) => Err(format!("{e}; Docker worker cleanup failed: {c}")),
-                    };
-                }
-            };
+        let runner = match Runner::create_for_recorded_with_resolver(
+            image,
+            &id,
+            |cap| resources.sandbox_container_limits_for_daemon(cap),
+            |r| save(&dir, r),
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                return match recover_one(&dir, &id) {
+                    Ok(()) => Err(e),
+                    Err(c) => Err(format!("{e}; Docker worker cleanup failed: {c}")),
+                };
+            }
+        };
         Ok(Self {
             runner,
             store: dir.join("kernel"),
@@ -99,7 +105,7 @@ impl Worker {
     }
 
     #[cfg(not(unix))]
-    pub(super) fn create(_: &Path, _: Option<&str>, _: ContainerLimits) -> Result<Self> {
+    pub(super) fn create(_: &Path, _: Option<&str>, _: ResourceConfig) -> Result<Self> {
         Err("Docker workers require Unix permissions".into())
     }
 

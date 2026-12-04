@@ -606,13 +606,21 @@ impl Kernel {
         } else {
             plasma_mcp::Servers::start_with(cfg.mcp.clone(), &http, cwd, creds)
         };
-        let governor = Governor::new(
+        let env_cap = sandbox
+            .as_ref()
+            .and_then(|sb| sb.daemon_cap)
+            .map(|d| MachineCapacity {
+                total_mem_bytes: d.total_mem_bytes,
+                total_cpus: d.total_cpus,
+            });
+        let governor = Governor::new_with_env_cap(
             if sandbox.is_some() {
                 Environment::Sandbox
             } else {
                 Environment::Host
             },
             cfg.resources,
+            env_cap,
             sandbox.as_ref().map(|sb| sb.runner.clone()),
         );
         {

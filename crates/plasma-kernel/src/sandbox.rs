@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use plasma_tools::docker::Runner;
+use plasma_tools::docker::{DaemonCapacity, Runner};
 
 use crate::{Config, Error, Kernel, Result};
 
@@ -19,6 +19,7 @@ pub enum InteractiveSandboxMcpPolicy {
 pub(crate) struct Sandbox {
     pub runner: Runner,
     pub staging: PathBuf,
+    pub daemon_cap: Option<DaemonCapacity>,
 }
 
 pub(crate) fn require_host_store(dir: &Path) -> io::Result<()> {
@@ -162,20 +163,36 @@ impl Kernel {
         runner: Runner,
         policy: InteractiveSandboxMcpPolicy,
     ) -> Result<Self> {
-        if !runner.running().map_err(Error::Unavailable)? {
+        let (running, daemon_cap) = runner.running_with_capacity().map_err(Error::Unavailable)?;
+        if !running {
             return Err(Error::Unavailable("Docker sandbox is stopped".into()));
         }
-        Self::open_validated_sandbox(store, cfg, runner, policy)
+        Self::open_validated_sandbox_with_cap(store, cfg, runner, policy, daemon_cap)
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by sandbox unit tests"))]
     fn open_validated_sandbox(
+        store: &Path,
+        cfg: Config,
+        runner: Runner,
+        policy: InteractiveSandboxMcpPolicy,
+    ) -> Result<Self> {
+        Self::open_validated_sandbox_with_cap(store, cfg, runner, policy, None)
+    }
+
+    fn open_validated_sandbox_with_cap(
         store: &Path,
         mut cfg: Config,
         runner: Runner,
         policy: InteractiveSandboxMcpPolicy,
+        daemon_cap: Option<DaemonCapacity>,
     ) -> Result<Self> {
         let staging = bind(store, &runner).map_err(|e| Error::Invalid(e.to_string()))?;
-        let sandbox = Sandbox { runner, staging };
+        let sandbox = Sandbox {
+            runner,
+            staging,
+            daemon_cap,
+        };
         configure_mcp(&sandbox, policy, &mut cfg.mcp, &mut cfg.mcp_off);
         if policy != InteractiveSandboxMcpPolicy::Configured {
             cfg.mcp_lazy = true;
@@ -198,6 +215,10 @@ impl Kernel {
             .sandbox
             .as_ref()
             .map(|_| self.inner.dir.as_path())
+    }
+
+    pub(crate) fn sandbox_runner(&self) -> Option<Runner> {
+        self.inner.sandbox.as_ref().map(|s| s.runner.clone())
     }
 
     pub(crate) fn require_host(&self, feature: &str) -> Result<()> {
@@ -265,6 +286,7 @@ mod tests {
         let sandbox = Sandbox {
             runner: runner("a"),
             staging: PathBuf::from("/staging"),
+            daemon_cap: None,
         };
         for (name, dir) in [
             ("workspace", "/workspace"),

@@ -104,6 +104,19 @@ pub fn unset(text: &str, table: &str, key: &str, aliases: &[&str]) -> Result<Str
     Ok(doc.to_string())
 }
 
+pub fn edit_file(
+    file: &Path,
+    edit: impl FnOnce(String) -> Result<String, String>,
+) -> Result<(), String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let out = edit(text).map_err(|e| format!("{}: {e}", file.display()))?;
+    crate::mcpcfg::save(file, &out)
+}
+
 pub fn persist(file: &Path, table: &str, key: &str, lit: &str) -> Result<(), String> {
     persist_with_aliases(file, table, key, lit, &[])
 }
@@ -115,14 +128,7 @@ pub fn persist_with_aliases(
     lit: &str,
     aliases: &[&str],
 ) -> Result<(), String> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", file.display())),
-    };
-    let out =
-        assign(&text, table, key, lit, aliases).map_err(|e| format!("{}: {e}", file.display()))?;
-    crate::mcpcfg::save(file, &out)
+    edit_file(file, |text| assign(&text, table, key, lit, aliases))
 }
 
 #[cfg(test)]

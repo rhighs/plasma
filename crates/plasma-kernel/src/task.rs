@@ -1808,6 +1808,7 @@ impl Kernel {
             let mut persisted = t.clone();
             if let Some(l) = self.live_tasks().get(&t.id) {
                 persisted.background |= l.task.background;
+                persisted.started = persisted.started.or(l.task.started);
             }
             self.append(vec![snapshot(&persisted)]).await?;
             let notified = if let Some(note) = make_note(&persisted) {

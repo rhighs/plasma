@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use plasma_protocol::{ResourceSettings, ResourceStatus};
-use plasma_tools::docker::{ContainerLimits, Runner};
+use plasma_tools::docker::{ContainerLimits, DaemonCapacity, Runner};
 use plasma_tools::{Error as ToolError, ProcessLimits, ShellControl};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -20,8 +20,11 @@ const MIN_MEM_BYTES: u64 = 16 * MIB;
 const MAX_MEM_BYTES: u64 = 64 * TIB;
 const DEFAULT_FALLBACK_MEM: u64 = 8 * GIB;
 const PRESSURE_TTL: Duration = Duration::from_millis(1500);
+const PRESSURE_STALE: Duration = Duration::from_secs(3);
+const PRESSURE_CARRY_MAX: Duration = Duration::from_secs(10);
 const QUEUE_RECHECK: Duration = Duration::from_millis(500);
 const MONITOR_INTERVAL: Duration = Duration::from_secs(1);
+const DOCKER_STATS_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Environment {
@@ -71,7 +74,7 @@ impl fmt::Display for MemBudget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Self::Percent(p) => write!(f, "{p}%"),
-            Self::Bytes(b) => write!(f, "{}", format_bytes(b)),
+            Self::Bytes(b) => write!(f, "{}", format_bytes_exact(b)),
         }
     }
 }
@@ -125,8 +128,7 @@ impl CpuBudget {
     pub fn toml_literal(self) -> String {
         match self {
             Self::Percent(p) => format!("\"{p}%\""),
-            Self::MilliCores(m) if m.is_multiple_of(1000) => (m / 1000).to_string(),
-            Self::MilliCores(_) => format!("\"{self}\""),
+            Self::MilliCores(_) => self.to_string(),
         }
     }
 }
@@ -137,7 +139,7 @@ impl fmt::Display for CpuBudget {
             Self::Percent(p) => write!(f, "{p}%"),
             Self::MilliCores(m) if m.is_multiple_of(1000) => write!(f, "{}", m / 1000),
             Self::MilliCores(m) => {
-                let s = format!("{:.2}", f64::from(m) / 1000.0);
+                let s = format!("{:.3}", f64::from(m) / 1000.0);
                 let trimmed = s.trim_end_matches('0').trim_end_matches('.');
                 f.write_str(trimmed)
             }
@@ -244,6 +246,17 @@ impl ResourceConfig {
         self.sandbox_container_limits_for(MachineCapacity::detect())
     }
 
+    pub fn sandbox_container_limits_for_daemon(
+        &self,
+        daemon: Option<DaemonCapacity>,
+    ) -> ContainerLimits {
+        let cap = daemon.map_or_else(MachineCapacity::detect, |d| MachineCapacity {
+            total_mem_bytes: d.total_mem_bytes,
+            total_cpus: d.total_cpus,
+        });
+        self.sandbox_container_limits_for(cap)
+    }
+
     pub fn sandbox_container_limits_for(&self, cap: MachineCapacity) -> ContainerLimits {
         if !self.enabled {
             return ContainerLimits::default();
@@ -297,7 +310,7 @@ pub struct Governor {
 
 struct Inner {
     env: Environment,
-    cap: MachineCapacity,
+    host_cap: MachineCapacity,
     runner: Option<Runner>,
     probe: PressureProbe,
     sink: Mutex<Option<StatusSink>>,
@@ -307,27 +320,30 @@ struct Inner {
 
 struct State {
     cfg: ResourceConfig,
+    env_cap: MachineCapacity,
     next_id: u64,
     active: HashMap<u64, Lease>,
     fg_queue: VecDeque<u64>,
     bg_queue: VecDeque<u64>,
     pressure: HostPressure,
     pressure_at: Option<Instant>,
+    pressure_mem_at: Option<Instant>,
+    pressure_cpu_at: Option<Instant>,
     monitor_running: bool,
     sandbox_mem_bytes: u64,
     sandbox_cpu_milli: u32,
     sandbox_procs: u32,
+    sandbox_mem_limit: Option<u64>,
 }
 
 struct Lease {
+    priority: Priority,
     reserved_mem: u64,
     reserved_cpu: u32,
     measured_mem: u64,
     measured_cpu: u32,
     processes: u32,
     pid: Option<u32>,
-    hard_mem_limit: Option<u64>,
-    hard_proc_limit: Option<u32>,
     breach: CancellationToken,
     breach_reason: Arc<Mutex<Option<String>>>,
 }
@@ -355,6 +371,21 @@ impl Permit {
 
     pub fn waited(&self) -> Duration {
         self.waited
+    }
+
+    pub fn breach_token(&self) -> CancellationToken {
+        self.breach.clone()
+    }
+
+    pub fn is_breached(&self) -> bool {
+        self.breach.is_cancelled()
+    }
+
+    pub fn breach_reason(&self) -> Option<String> {
+        self.breach_reason
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn shell_control(&self) -> ShellControl {
@@ -392,6 +423,7 @@ impl Drop for Permit {
                 st.sandbox_mem_bytes = 0;
                 st.sandbox_cpu_milli = 0;
                 st.sandbox_procs = 0;
+                st.sandbox_mem_limit = None;
             }
             snapshot_locked(&gov, &st)
         };
@@ -432,12 +464,27 @@ impl Drop for QueueGuard {
 
 impl Governor {
     pub fn new(env: Environment, cfg: ResourceConfig, runner: Option<Runner>) -> Self {
-        Self::with_capacity_and_probe(
+        Self::new_with_env_cap(env, cfg, None, runner)
+    }
+
+    pub fn new_with_env_cap(
+        env: Environment,
+        cfg: ResourceConfig,
+        env_cap: Option<MachineCapacity>,
+        runner: Option<Runner>,
+    ) -> Self {
+        let host_cap = MachineCapacity::detect();
+        let prev_cpu: Arc<Mutex<Option<[u64; 8]>>> = Arc::new(Mutex::new(None));
+        Self::with_capacities_and_probe(
             env,
             cfg,
-            MachineCapacity::detect(),
+            host_cap,
+            env_cap.unwrap_or(host_cap),
             runner,
-            Arc::new(|| Box::pin(sample_host_pressure())),
+            Arc::new(move || {
+                let prev = Arc::clone(&prev_cpu);
+                Box::pin(sample_host_pressure(prev))
+            }),
         )
     }
 
@@ -448,29 +495,52 @@ impl Governor {
         runner: Option<Runner>,
         probe: PressureProbe,
     ) -> Self {
+        Self::with_capacities_and_probe(env, cfg, cap, cap, runner, probe)
+    }
+
+    pub fn with_capacities_and_probe(
+        env: Environment,
+        cfg: ResourceConfig,
+        host_cap: MachineCapacity,
+        env_cap: MachineCapacity,
+        runner: Option<Runner>,
+        probe: PressureProbe,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 env,
-                cap,
+                host_cap,
                 runner,
                 probe,
                 sink: Mutex::new(None),
                 state: Mutex::new(State {
                     cfg,
+                    env_cap,
                     next_id: 0,
                     active: HashMap::new(),
                     fg_queue: VecDeque::new(),
                     bg_queue: VecDeque::new(),
                     pressure: HostPressure::default(),
                     pressure_at: None,
+                    pressure_mem_at: None,
+                    pressure_cpu_at: None,
                     monitor_running: false,
                     sandbox_mem_bytes: 0,
                     sandbox_cpu_milli: 0,
                     sandbox_procs: 0,
+                    sandbox_mem_limit: None,
                 }),
                 wake: Notify::new(),
             }),
         }
+    }
+
+    pub fn env_capacity(&self) -> MachineCapacity {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .env_cap
     }
 
     pub fn set_sink(&self, sink: StatusSink) {
@@ -494,15 +564,25 @@ impl Governor {
     }
 
     pub fn update_config(&self, cfg: ResourceConfig) -> ResourceStatus {
-        let status = {
+        let (status, spawn_monitor) = {
             let mut st = self
                 .inner
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             st.cfg = cfg;
-            snapshot_locked(&self.inner, &st)
+            let spawn = st.cfg.enabled
+                && !st.active.is_empty()
+                && !st.monitor_running
+                && tokio::runtime::Handle::try_current().is_ok();
+            if spawn {
+                st.monitor_running = true;
+            }
+            (snapshot_locked(&self.inner, &st), spawn)
         };
+        if spawn_monitor {
+            start_monitor(Arc::clone(&self.inner));
+        }
         self.inner.wake.notify_waiters();
         emit(&self.inner, status.clone());
         status
@@ -557,13 +637,14 @@ impl Governor {
             if !queue_allows_immediate(&st, priority) {
                 return None;
             }
-            let (req_mem, req_cpu, limits) = command_request(&self.inner, &st.cfg);
+            let (req_mem, req_cpu, limits) = command_request(&self.inner, &st);
             if !can_admit(&self.inner, &st, req_mem, req_cpu) {
                 return None;
             }
             let (permit, spawn) = admit_locked(
                 &self.inner,
                 &mut st,
+                priority,
                 req_mem,
                 req_cpu,
                 limits,
@@ -576,6 +657,28 @@ impl Governor {
         }
         emit(&self.inner, status);
         Some(permit)
+    }
+
+    pub async fn try_acquire_fresh(
+        &self,
+        priority: Priority,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Permit>, ToolError> {
+        if cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
+        if !self.is_enabled() {
+            return Ok(Some(Permit::bypass()));
+        }
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(ToolError::Cancelled),
+            () = self.refresh_pressure_if_stale() => {}
+        }
+        if cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
+        Ok(self.try_acquire(priority))
     }
 
     pub async fn acquire<F>(
@@ -593,7 +696,14 @@ impl Governor {
         if !self.is_enabled() {
             return Ok(Permit::bypass());
         }
-        self.refresh_pressure_if_stale().await;
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(ToolError::Cancelled),
+            () = self.refresh_pressure_if_stale() => {}
+        }
+        if cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
         if let Some(permit) = self.try_acquire(priority) {
             return Ok(permit);
         }
@@ -605,15 +715,19 @@ impl Governor {
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            if cancel.is_cancelled() {
+                return Err(ToolError::Cancelled);
+            }
             if !st.cfg.enabled {
                 return Ok(Permit::bypass());
             }
             if queue_allows_immediate(&st, priority) {
-                let (req_mem, req_cpu, limits) = command_request(&self.inner, &st.cfg);
+                let (req_mem, req_cpu, limits) = command_request(&self.inner, &st);
                 if can_admit(&self.inner, &st, req_mem, req_cpu) {
                     let (permit, spawn) = admit_locked(
                         &self.inner,
                         &mut st,
+                        priority,
                         req_mem,
                         req_cpu,
                         limits,
@@ -657,6 +771,15 @@ impl Governor {
                     .state
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
+                if cancel.is_cancelled() {
+                    remove_waiter(&mut st, priority, waiter_id);
+                    guard.armed = false;
+                    let status = snapshot_locked(&self.inner, &st);
+                    drop(st);
+                    self.inner.wake.notify_waiters();
+                    emit(&self.inner, status);
+                    return Err(ToolError::Cancelled);
+                }
                 if !st.cfg.enabled {
                     remove_waiter(&mut st, priority, waiter_id);
                     guard.armed = false;
@@ -667,13 +790,14 @@ impl Governor {
                     return Ok(Permit::bypass());
                 }
                 if is_next_waiter(&st, priority, waiter_id) {
-                    let (req_mem, req_cpu, limits) = command_request(&self.inner, &st.cfg);
+                    let (req_mem, req_cpu, limits) = command_request(&self.inner, &st);
                     if can_admit(&self.inner, &st, req_mem, req_cpu) {
                         remove_waiter(&mut st, priority, waiter_id);
                         guard.armed = false;
                         let (permit, spawn) = admit_locked(
                             &self.inner,
                             &mut st,
+                            priority,
                             req_mem,
                             req_cpu,
                             limits,
@@ -695,7 +819,11 @@ impl Governor {
                 () = cancel.cancelled() => return Err(ToolError::Cancelled),
                 () = &mut notified => {}
                 () = tokio::time::sleep(QUEUE_RECHECK) => {
-                    self.refresh_pressure_if_stale().await;
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Err(ToolError::Cancelled),
+                        () = self.refresh_pressure_if_stale() => {}
+                    }
                 }
             }
         }
@@ -719,8 +847,7 @@ impl Governor {
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        st.pressure = sample;
-        st.pressure_at = Some(Instant::now());
+        apply_pressure_sample(&mut st, sample, Instant::now());
     }
 }
 
@@ -748,35 +875,77 @@ fn remove_waiter(st: &mut State, priority: Priority, id: u64) {
     q.retain(|&w| w != id);
 }
 
-fn env_limits(gov: &Inner, cfg: &ResourceConfig) -> (u64, u32, Option<u32>) {
-    let budget = cfg.budget(gov.env);
+fn apply_pressure_sample(st: &mut State, sample: HostPressure, now: Instant) {
+    if let Some(m) = sample.mem_pct {
+        st.pressure.mem_pct = Some(m);
+        st.pressure_mem_at = Some(now);
+    } else if st
+        .pressure_mem_at
+        .is_none_or(|at| now.saturating_duration_since(at) >= PRESSURE_CARRY_MAX)
+    {
+        st.pressure.mem_pct = None;
+    }
+    if let Some(c) = sample.cpu_pct {
+        st.pressure.cpu_pct = Some(c);
+        st.pressure_cpu_at = Some(now);
+    } else if st
+        .pressure_cpu_at
+        .is_none_or(|at| now.saturating_duration_since(at) >= PRESSURE_CARRY_MAX)
+    {
+        st.pressure.cpu_pct = None;
+    }
+    st.pressure_at = Some(now);
+}
+
+fn fresh_pressure(st: &State) -> HostPressure {
+    let fresh = st
+        .pressure_at
+        .is_some_and(|at| at.elapsed() < PRESSURE_STALE);
+    if fresh {
+        st.pressure
+    } else {
+        HostPressure::default()
+    }
+}
+
+fn env_limits(gov: &Inner, st: &State) -> (u64, u32, Option<u32>) {
+    let budget = st.cfg.budget(gov.env);
+    let mut mem = budget.memory.resolve(st.env_cap.total_mem_bytes);
+    if gov.env == Environment::Sandbox
+        && let Some(lim) = st.sandbox_mem_limit
+        && lim >= MIN_MEM_BYTES
+    {
+        mem = mem.min(lim);
+    }
     (
-        budget.memory.resolve(gov.cap.total_mem_bytes),
-        budget.cpu.resolve(gov.cap.total_cpus),
+        mem,
+        budget.cpu.resolve(st.env_cap.total_cpus),
         budget.max_processes,
     )
 }
 
-fn command_request(gov: &Inner, cfg: &ResourceConfig) -> (u64, u32, Option<ProcessLimits>) {
-    let (env_mem, env_cpu, max_procs) = env_limits(gov, cfg);
+fn command_request(gov: &Inner, st: &State) -> (u64, u32, Option<ProcessLimits>) {
+    let (env_mem, env_cpu, max_procs) = env_limits(gov, st);
     let default_mem = (env_mem / 4).clamp(256 * MIB, 2 * GIB).min(env_mem);
-    let req_mem = cfg.command.memory.map_or(default_mem, |m| {
-        m.resolve(gov.cap.total_mem_bytes).min(env_mem)
+    let req_mem = st.cfg.command.memory.map_or(default_mem, |m| {
+        m.resolve(st.env_cap.total_mem_bytes).min(env_mem)
     });
-    let req_cpu = cfg.command.cpu.map_or_else(
+    let req_cpu = st.cfg.command.cpu.map_or_else(
         || 1000.min(env_cpu),
-        |c| c.resolve(gov.cap.total_cpus).min(env_cpu),
+        |c| c.resolve(st.env_cap.total_cpus).min(env_cpu),
     );
     let limits = ProcessLimits {
-        memory_bytes: cfg
+        memory_bytes: st
+            .cfg
             .command
             .memory
-            .map(|m| m.resolve(gov.cap.total_mem_bytes).min(env_mem))
+            .map(|m| m.resolve(st.env_cap.total_mem_bytes).min(env_mem))
             .or(Some(env_mem)),
-        cpu_milli: cfg
+        cpu_milli: st
+            .cfg
             .command
             .cpu
-            .map(|c| c.resolve(gov.cap.total_cpus).min(env_cpu)),
+            .map(|c| c.resolve(st.env_cap.total_cpus).min(env_cpu)),
         max_processes: max_procs,
     };
     (req_mem, req_cpu, (!limits.is_empty()).then_some(limits))
@@ -800,12 +969,22 @@ fn env_usage_locked(gov: &Inner, st: &State) -> (u64, u32, u32) {
 }
 
 fn machine_ceilings(gov: &Inner, cfg: &ResourceConfig) -> (u8, u8) {
-    let host_mem = cfg.host.memory.resolve(gov.cap.total_mem_bytes);
-    let mem_pct = ((u128::from(host_mem) * 100) / u128::from(gov.cap.total_mem_bytes.max(1)))
-        .clamp(10, 95) as u8;
-    let host_cpu = cfg.host.cpu.resolve(gov.cap.total_cpus);
-    let total_cpu_milli = u64::from(gov.cap.total_cpus.max(1)) * 1000;
-    let cpu_pct = ((u64::from(host_cpu) * 100) / total_cpu_milli.max(1)).clamp(10, 100) as u8;
+    let mem_pct = match cfg.host.memory {
+        MemBudget::Percent(p) => p.clamp(10, 95),
+        MemBudget::Bytes(b) => {
+            let host_mem = MemBudget::Bytes(b).resolve(gov.host_cap.total_mem_bytes);
+            ((u128::from(host_mem) * 100) / u128::from(gov.host_cap.total_mem_bytes.max(1)))
+                .clamp(75, 95) as u8
+        }
+    };
+    let cpu_pct = match cfg.host.cpu {
+        CpuBudget::Percent(p) => p.clamp(10, 100),
+        CpuBudget::MilliCores(m) => {
+            let host_cpu = CpuBudget::MilliCores(m).resolve(gov.host_cap.total_cpus);
+            let total_cpu_milli = u64::from(gov.host_cap.total_cpus.max(1)) * 1000;
+            ((u64::from(host_cpu) * 100) / total_cpu_milli.max(1)).clamp(80, 100) as u8
+        }
+    };
     (mem_pct, cpu_pct)
 }
 
@@ -813,7 +992,7 @@ fn can_admit(gov: &Inner, st: &State, req_mem: u64, req_cpu: u32) -> bool {
     if st.active.is_empty() {
         return true;
     }
-    let (env_mem, env_cpu, max_procs) = env_limits(gov, &st.cfg);
+    let (env_mem, env_cpu, max_procs) = env_limits(gov, st);
     let (used_mem, used_cpu, used_procs) = env_usage_locked(gov, st);
     if used_mem.saturating_add(req_mem) > env_mem {
         return false;
@@ -826,13 +1005,14 @@ fn can_admit(gov: &Inner, st: &State, req_mem: u64, req_cpu: u32) -> bool {
     {
         return false;
     }
+    let pressure = fresh_pressure(st);
     let (mem_ceil, cpu_ceil) = machine_ceilings(gov, &st.cfg);
-    if let Some(p) = st.pressure.mem_pct
+    if let Some(p) = pressure.mem_pct
         && p >= mem_ceil
     {
         return false;
     }
-    if let Some(p) = st.pressure.cpu_pct
+    if let Some(p) = pressure.cpu_pct
         && p >= cpu_ceil
     {
         return false;
@@ -841,27 +1021,32 @@ fn can_admit(gov: &Inner, st: &State, req_mem: u64, req_cpu: u32) -> bool {
 }
 
 fn queue_reason(gov: &Inner, st: &State) -> String {
-    let (env_mem, env_cpu, _) = env_limits(gov, &st.cfg);
-    let (used_mem, used_cpu, _) = env_usage_locked(gov, st);
+    let (env_mem, env_cpu, max_procs) = env_limits(gov, st);
+    let (used_mem, used_cpu, used_procs) = env_usage_locked(gov, st);
     let (mem_ceil, cpu_ceil) = machine_ceilings(gov, &st.cfg);
+    let pressure = fresh_pressure(st);
     let queued = st.fg_queue.len() + st.bg_queue.len();
     let active = st.active.len();
-    if let Some(p) = st.pressure.mem_pct
+    if let Some(p) = pressure.mem_pct
         && p >= mem_ceil
     {
-        return format!(
-            "[queued for resources: host memory {p}% >= {mem_ceil}% ({active} running, {queued} queued)]\n"
-        );
+        return format!("host memory {p}% >= {mem_ceil}% ({active} running, {queued} queued)");
     }
-    if let Some(p) = st.pressure.cpu_pct
+    if let Some(p) = pressure.cpu_pct
         && p >= cpu_ceil
     {
+        return format!("host cpu {p}% >= {cpu_ceil}% ({active} running, {queued} queued)");
+    }
+    if let Some(max_p) = max_procs
+        && used_procs.saturating_add(1) > max_p
+    {
         return format!(
-            "[queued for resources: host cpu {p}% >= {cpu_ceil}% ({active} running, {queued} queued)]\n"
+            "{} processes {used_procs}/{max_p} ({active} running, {queued} queued)",
+            gov.env.as_str()
         );
     }
     format!(
-        "[queued for resources: {} mem {}/{}, cpu {:.1}/{:.1} ({active} running, {queued} queued)]\n",
+        "{} mem {}/{}, cpu {:.1}/{:.1} ({active} running, {queued} queued)",
         gov.env.as_str(),
         format_bytes(used_mem),
         format_bytes(env_mem),
@@ -873,6 +1058,7 @@ fn queue_reason(gov: &Inner, st: &State) -> String {
 fn admit_locked(
     gov: &Arc<Inner>,
     st: &mut State,
+    priority: Priority,
     req_mem: u64,
     req_cpu: u32,
     limits: Option<ProcessLimits>,
@@ -882,22 +1068,16 @@ fn admit_locked(
     let id = st.next_id;
     let breach = CancellationToken::new();
     let breach_reason = Arc::new(Mutex::new(None));
-    let hard_mem_limit = st.cfg.command.memory.map(|m| {
-        m.resolve(gov.cap.total_mem_bytes)
-            .min(env_limits(gov, &st.cfg).0)
-    });
-    let hard_proc_limit = st.cfg.budget(gov.env).max_processes;
     st.active.insert(
         id,
         Lease {
+            priority,
             reserved_mem: req_mem,
             reserved_cpu: req_cpu,
             measured_mem: 0,
             measured_cpu: 0,
             processes: 1,
             pid: None,
-            hard_mem_limit,
-            hard_proc_limit,
             breach: breach.clone(),
             breach_reason: Arc::clone(&breach_reason),
         },
@@ -920,7 +1100,7 @@ fn admit_locked(
 }
 
 fn snapshot_locked(gov: &Inner, st: &State) -> ResourceStatus {
-    let (mem_limit_bytes, cpu_limit_milli, _) = env_limits(gov, &st.cfg);
+    let (mem_limit_bytes, cpu_limit_milli, _) = env_limits(gov, st);
     let (mem_used_bytes, cpu_used_milli, _) = env_usage_locked(gov, st);
     let q_fg = u32::try_from(st.fg_queue.len()).unwrap_or(u32::MAX);
     let q_bg = u32::try_from(st.bg_queue.len()).unwrap_or(u32::MAX);
@@ -937,8 +1117,118 @@ fn snapshot_locked(gov: &Inner, st: &State) -> ResourceStatus {
         cpu_limit_milli,
         host_mem_pct: st.pressure.mem_pct,
         host_cpu_pct: st.pressure.cpu_pct,
-        total_mem_bytes: gov.cap.total_mem_bytes,
-        total_cpus: gov.cap.total_cpus,
+        total_mem_bytes: st.env_cap.total_mem_bytes,
+        total_cpus: st.env_cap.total_cpus,
+    }
+}
+
+fn breach_lease(lease: &Lease, reason: String) {
+    if lease.breach.is_cancelled() {
+        return;
+    }
+    *lease
+        .breach_reason
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(reason);
+    lease.breach.cancel();
+}
+
+fn enforce_aggregate_limits(
+    gov: &Inner,
+    st: &mut State,
+    env_mem_limit: u64,
+    max_procs: Option<u32>,
+) {
+    if gov.env == Environment::Sandbox {
+        if st.sandbox_mem_bytes > env_mem_limit {
+            let reason = format!(
+                "sandbox exceeded memory budget (used {} > limit {})",
+                format_bytes(st.sandbox_mem_bytes),
+                format_bytes(env_mem_limit)
+            );
+            if let Some(victim) = st
+                .active
+                .iter()
+                .filter(|(_, l)| !l.breach.is_cancelled())
+                .max_by_key(|(id, l)| (l.priority == Priority::Background, **id))
+                .map(|(&id, _)| id)
+                && let Some(lease) = st.active.get(&victim)
+            {
+                breach_lease(lease, reason);
+            }
+        } else if let Some(max_p) = max_procs
+            && st.sandbox_procs > max_p
+        {
+            let reason = format!(
+                "sandbox exceeded process limit ({} > {max_p})",
+                st.sandbox_procs
+            );
+            if let Some(victim) = st
+                .active
+                .iter()
+                .filter(|(_, l)| !l.breach.is_cancelled())
+                .max_by_key(|(id, l)| (l.priority == Priority::Background, **id))
+                .map(|(&id, _)| id)
+                && let Some(lease) = st.active.get(&victim)
+            {
+                breach_lease(lease, reason);
+            }
+        }
+        return;
+    }
+
+    let mut total_mem: u64 = st
+        .active
+        .values()
+        .filter(|l| !l.breach.is_cancelled())
+        .map(|l| l.measured_mem)
+        .fold(0, u64::saturating_add);
+    while total_mem > env_mem_limit {
+        let Some(victim) = st
+            .active
+            .iter()
+            .filter(|(_, l)| !l.breach.is_cancelled() && l.measured_mem > 0)
+            .max_by_key(|(id, l)| (l.priority == Priority::Background, l.measured_mem, **id))
+            .map(|(&id, _)| id)
+        else {
+            break;
+        };
+        let Some(lease) = st.active.get(&victim) else {
+            break;
+        };
+        let reason = format!(
+            "environment exceeded memory budget (used {} > limit {})",
+            format_bytes(total_mem),
+            format_bytes(env_mem_limit)
+        );
+        total_mem = total_mem.saturating_sub(lease.measured_mem);
+        breach_lease(lease, reason);
+    }
+
+    if let Some(max_p) = max_procs {
+        let mut total_procs: u32 = st
+            .active
+            .values()
+            .filter(|l| !l.breach.is_cancelled())
+            .map(|l| l.processes)
+            .fold(0, u32::saturating_add);
+        while total_procs > max_p {
+            let Some(victim) = st
+                .active
+                .iter()
+                .filter(|(_, l)| !l.breach.is_cancelled())
+                .max_by_key(|(id, l)| (l.priority == Priority::Background, l.processes, **id))
+                .map(|(&id, _)| id)
+            else {
+                break;
+            };
+            let Some(lease) = st.active.get(&victim) else {
+                break;
+            };
+            let reason = format!("environment exceeded process limit ({total_procs} > {max_p})");
+            total_procs = total_procs.saturating_sub(lease.processes);
+            breach_lease(lease, reason);
+        }
     }
 }
 
@@ -960,9 +1250,15 @@ fn start_monitor(gov: Arc<Inner>) {
         loop {
             tokio::time::sleep(MONITOR_INTERVAL).await;
             tick = tick.wrapping_add(1);
-            let (enabled, pids, runner) = {
+            let (pids, runner) = {
                 let mut st = gov.state.lock().unwrap_or_else(PoisonError::into_inner);
                 if !st.cfg.enabled || st.active.is_empty() {
+                    if st.active.is_empty() {
+                        st.sandbox_mem_bytes = 0;
+                        st.sandbox_cpu_milli = 0;
+                        st.sandbox_procs = 0;
+                        st.sandbox_mem_limit = None;
+                    }
                     st.monitor_running = false;
                     return;
                 }
@@ -971,11 +1267,8 @@ fn start_monitor(gov: Arc<Inner>) {
                     .iter()
                     .filter_map(|(&id, l)| l.pid.map(|p| (id, p)))
                     .collect();
-                (st.cfg.enabled, pids, gov.runner.clone())
+                (pids, gov.runner.clone())
             };
-            if !enabled {
-                continue;
-            }
             let pressure = (gov.probe)().await;
             let raw_pids: Vec<u32> = pids.iter().map(|&(_, p)| p).collect();
             let tree = if gov.env == Environment::Host && !raw_pids.is_empty() {
@@ -985,10 +1278,7 @@ fn start_monitor(gov: Arc<Inner>) {
             };
             let sandbox_stats = if gov.env == Environment::Sandbox && tick.is_multiple_of(2) {
                 match runner {
-                    Some(r) => tokio::task::spawn_blocking(move || r.stats().ok())
-                        .await
-                        .ok()
-                        .flatten(),
+                    Some(r) => r.stats_async(DOCKER_STATS_TIMEOUT).await,
                     None => None,
                 }
             } else {
@@ -996,14 +1286,29 @@ fn start_monitor(gov: Arc<Inner>) {
             };
             let (status, has_waiters) = {
                 let mut st = gov.state.lock().unwrap_or_else(PoisonError::into_inner);
-                st.pressure = pressure;
-                st.pressure_at = Some(Instant::now());
-                let (env_mem_limit, _, _) = env_limits(&gov, &st.cfg);
+                if !st.cfg.enabled || st.active.is_empty() {
+                    if st.active.is_empty() {
+                        st.sandbox_mem_bytes = 0;
+                        st.sandbox_cpu_milli = 0;
+                        st.sandbox_procs = 0;
+                        st.sandbox_mem_limit = None;
+                    }
+                    st.monitor_running = false;
+                    return;
+                }
+                apply_pressure_sample(&mut st, pressure, Instant::now());
                 if let Some(cs) = sandbox_stats {
                     st.sandbox_mem_bytes = cs.memory_bytes;
                     st.sandbox_cpu_milli = cs.cpu_milli;
                     st.sandbox_procs = cs.processes;
+                    st.sandbox_mem_limit = cs.memory_limit_bytes;
                 }
+                let (env_mem_limit, _, max_procs) = env_limits(&gov, &st);
+                let cmd_mem_limit = st
+                    .cfg
+                    .command
+                    .memory
+                    .map(|m| m.resolve(st.env_cap.total_mem_bytes).min(env_mem_limit));
                 for (id, pid) in &pids {
                     let Some(usage) = tree.get(pid) else {
                         continue;
@@ -1014,31 +1319,30 @@ fn start_monitor(gov: Arc<Inner>) {
                     lease.measured_mem = usage.memory_bytes;
                     lease.measured_cpu = usage.cpu_milli;
                     lease.processes = usage.processes.max(1);
-                    let limit = lease.hard_mem_limit.unwrap_or(env_mem_limit);
+                    let limit = cmd_mem_limit.unwrap_or(env_mem_limit);
                     if usage.memory_bytes > limit && !lease.breach.is_cancelled() {
-                        *lease
-                            .breach_reason
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = Some(format!(
-                            "command exceeded memory budget (used {} > limit {})",
-                            format_bytes(usage.memory_bytes),
-                            format_bytes(limit)
-                        ));
-                        lease.breach.cancel();
-                    } else if let Some(max_p) = lease.hard_proc_limit
+                        breach_lease(
+                            lease,
+                            format!(
+                                "command exceeded memory budget (used {} > limit {})",
+                                format_bytes(usage.memory_bytes),
+                                format_bytes(limit)
+                            ),
+                        );
+                    } else if let Some(max_p) = max_procs
                         && usage.processes > max_p
                         && !lease.breach.is_cancelled()
                     {
-                        *lease
-                            .breach_reason
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = Some(format!(
-                            "command exceeded process limit ({} > {max_p})",
-                            usage.processes
-                        ));
-                        lease.breach.cancel();
+                        breach_lease(
+                            lease,
+                            format!(
+                                "command exceeded process limit ({} > {max_p})",
+                                usage.processes
+                            ),
+                        );
                     }
                 }
+                enforce_aggregate_limits(&gov, &mut st, env_mem_limit, max_procs);
                 (
                     snapshot_locked(&gov, &st),
                     !st.fg_queue.is_empty() || !st.bg_queue.is_empty(),
@@ -1080,6 +1384,20 @@ fn parse_size_bytes(s: &str) -> Option<u64> {
         return None;
     }
     Some(val as u64)
+}
+
+fn format_bytes_exact(bytes: u64) -> String {
+    if bytes >= TIB && bytes.is_multiple_of(TIB) {
+        format!("{}TiB", bytes / TIB)
+    } else if bytes >= GIB && bytes.is_multiple_of(GIB) {
+        format!("{}GiB", bytes / GIB)
+    } else if bytes >= MIB && bytes.is_multiple_of(MIB) {
+        format!("{}MiB", bytes / MIB)
+    } else if bytes >= KIB && bytes.is_multiple_of(KIB) {
+        format!("{}KiB", bytes / KIB)
+    } else {
+        format!("{bytes}B")
+    }
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -1133,10 +1451,11 @@ fn detect_total_memory() -> Option<u64> {
     }
 }
 
-async fn sample_host_pressure() -> HostPressure {
+async fn sample_host_pressure(prev_cpu: Arc<Mutex<Option<[u64; 8]>>>) -> HostPressure {
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let _ = &prev_cpu;
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        static PREV_CPU: Mutex<Option<[u64; 8]>> = Mutex::new(None);
         let mem_pct = std::fs::read_to_string("/proc/meminfo")
             .ok()
             .and_then(|s| parse_linux_mem_pct(&s));
@@ -1144,7 +1463,7 @@ async fn sample_host_pressure() -> HostPressure {
             .ok()
             .and_then(|s| parse_linux_cpu_ticks(&s))
             .and_then(|now| {
-                let mut prev = PREV_CPU.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut prev = prev_cpu.lock().unwrap_or_else(PoisonError::into_inner);
                 let out = prev.and_then(|before| linux_cpu_delta(before, now));
                 *prev = Some(now);
                 out
@@ -1154,31 +1473,36 @@ async fn sample_host_pressure() -> HostPressure {
     #[cfg(target_os = "macos")]
     {
         let cap = MachineCapacity::detect();
-        let run = async {
-            let vm = tokio::process::Command::new("/usr/bin/vm_stat")
+        let vm = tokio::time::timeout(
+            Duration::from_millis(1500),
+            tokio::process::Command::new("/usr/bin/vm_stat")
                 .env("LC_ALL", "C")
                 .stdin(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true)
-                .output();
-            let ps = tokio::process::Command::new("/bin/ps")
+                .output(),
+        );
+        let ps = tokio::time::timeout(
+            Duration::from_millis(1500),
+            tokio::process::Command::new("/bin/ps")
                 .args(["-A", "-o", "%cpu="])
                 .env("LC_ALL", "C")
                 .stdin(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true)
-                .output();
-            tokio::join!(vm, ps)
-        };
-        let Ok((vm_out, ps_out)) = tokio::time::timeout(Duration::from_millis(400), run).await
-        else {
-            return HostPressure::default();
-        };
-        let mem_pct = vm_out.ok().filter(|o| o.status.success()).and_then(|o| {
-            parse_macos_vm_pct(&String::from_utf8_lossy(&o.stdout), cap.total_mem_bytes)
-        });
-        let cpu_pct = ps_out
+                .output(),
+        );
+        let (vm_res, ps_res) = tokio::join!(vm, ps);
+        let mem_pct = vm_res
             .ok()
+            .and_then(Result::ok)
+            .filter(|o| o.status.success())
+            .and_then(|o| {
+                parse_macos_vm_pct(&String::from_utf8_lossy(&o.stdout), cap.total_mem_bytes)
+            });
+        let cpu_pct = ps_res
+            .ok()
+            .and_then(Result::ok)
             .filter(|o| o.status.success())
             .and_then(|o| parse_macos_cpu_pct(&String::from_utf8_lossy(&o.stdout), cap.total_cpus));
         HostPressure { mem_pct, cpu_pct }
@@ -1270,43 +1594,49 @@ fn parse_macos_vm_pct(s: &str, total_bytes: u64) -> Option<u8> {
     if total_bytes == 0 {
         return None;
     }
-    let mut page_size: u64 = 4096;
-    let mut active: u64 = 0;
-    let mut wired: u64 = 0;
-    let mut compressed: u64 = 0;
-    let mut saw = false;
-    for line in s.lines() {
-        if let Some(rest) = line.split("page size of ").nth(1)
-            && let Some(n) = rest.split_whitespace().next().and_then(|v| v.parse().ok())
-        {
-            page_size = n;
-            continue;
-        }
-        let val = |prefix: &str| -> Option<u64> {
-            line.strip_prefix(prefix)?
-                .trim()
-                .trim_end_matches('.')
-                .parse::<u64>()
-                .ok()
-        };
-        if let Some(v) = val("Pages active:") {
-            active = v;
-            saw = true;
-        } else if let Some(v) = val("Pages wired down:") {
-            wired = v;
-            saw = true;
-        } else if let Some(v) = val("Pages occupied by compressor:") {
-            compressed = v;
-            saw = true;
-        }
-    }
-    if !saw {
+    let page_size = s
+        .lines()
+        .next()?
+        .strip_prefix("Mach Virtual Memory Statistics: (page size of ")?
+        .strip_suffix(" bytes)")?
+        .parse::<u64>()
+        .ok()?;
+    if !page_size.is_power_of_two() || !(1024..=65536).contains(&page_size) {
         return None;
     }
-    let used = u128::from(active.saturating_add(wired).saturating_add(compressed))
-        .saturating_mul(u128::from(page_size));
-    let pct = (used.saturating_mul(100) / u128::from(total_bytes)).min(100);
-    u8::try_from(pct).ok()
+    let count = |name: &str| {
+        s.lines()
+            .find_map(|line| line.strip_prefix(name))?
+            .trim()
+            .strip_suffix('.')?
+            .parse::<u64>()
+            .ok()
+    };
+    let to_pct = |used: u128| {
+        let pct = ((used.saturating_mul(100) + u128::from(total_bytes) / 2)
+            / u128::from(total_bytes))
+        .min(100);
+        u8::try_from(pct).ok()
+    };
+    if let (Some(anonymous), Some(wired), Some(compressed)) = (
+        count("Anonymous pages:"),
+        count("Pages wired down:"),
+        count("Pages occupied by compressor:"),
+    ) {
+        let purgeable = count("Pages purgeable:").unwrap_or(0);
+        let app = anonymous.saturating_sub(purgeable);
+        let used = u128::from(app.saturating_add(wired).saturating_add(compressed))
+            .saturating_mul(u128::from(page_size))
+            .min(u128::from(total_bytes));
+        return to_pct(used);
+    }
+    let available = u128::from(
+        count("Pages free:")?
+            .checked_add(count("Pages inactive:")?)?
+            .checked_add(count("Pages speculative:")?)?,
+    )
+    .saturating_mul(u128::from(page_size));
+    to_pct(u128::from(total_bytes).saturating_sub(available))
 }
 
 #[cfg_attr(
@@ -1386,8 +1716,24 @@ mod tests {
         );
         assert_eq!(CpuBudget::MilliCores(4000).resolve(small.total_cpus), 2000);
         assert_eq!(CpuBudget::MilliCores(4000).toml_literal(), "4");
+        assert_eq!(CpuBudget::MilliCores(1500).toml_literal(), "1.5");
+        assert_eq!(CpuBudget::MilliCores(1125).toml_literal(), "1.125");
+        assert_eq!(
+            CpuBudget::MilliCores(1125)
+                .to_string()
+                .parse::<CpuBudget>()?,
+            CpuBudget::MilliCores(1125)
+        );
         assert_eq!(CpuBudget::Percent(80).toml_literal(), "\"80%\"");
         assert_eq!(MemBudget::Bytes(8 * GIB).to_string(), "8GiB");
+        assert_eq!(MemBudget::Bytes(1500 * MIB).to_string(), "1500MiB");
+        assert_eq!(MemBudget::Bytes(1500 * MIB).toml_literal(), "\"1500MiB\"");
+        assert_eq!(
+            MemBudget::Bytes(1500 * MIB)
+                .to_string()
+                .parse::<MemBudget>()?,
+            MemBudget::Bytes(1500 * MIB)
+        );
         assert_eq!(
             parse_linux_mem_pct("MemTotal: 16000 kB\nMemAvailable: 4000 kB\n"),
             Some(75)
@@ -1400,10 +1746,17 @@ mod tests {
         assert_eq!(parse_macos_cpu_pct("50.0\n150.0\n", 4), Some(50));
         assert_eq!(
             parse_macos_vm_pct(
-                "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages active: 200.\nPages wired down: 200.\nPages occupied by compressor: 100.\n",
+                "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nAnonymous pages: 250.\nPages purgeable: 50.\nPages wired down: 200.\nPages occupied by compressor: 100.\n",
                 1000 * 16384
             ),
             Some(50)
+        );
+        assert_eq!(
+            parse_macos_vm_pct(
+                "Pages wired down: 200.\nAnonymous pages: 200.\nPages occupied by compressor: 100.\n",
+                1000 * 16384
+            ),
+            None
         );
         Ok(())
     }
@@ -1596,5 +1949,175 @@ mod tests {
         drop(second);
         drop(first);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancel_during_pressure_probe_aborts_without_admitting()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let started = Arc::new(Notify::new());
+        let started_tx = Arc::clone(&started);
+        let gov = Governor::with_capacity_and_probe(
+            Environment::Host,
+            ResourceConfig {
+                enabled: true,
+                ..ResourceConfig::default()
+            },
+            MachineCapacity {
+                total_mem_bytes: 16 * GIB,
+                total_cpus: 8,
+            },
+            None,
+            Arc::new(move || {
+                let s = Arc::clone(&started_tx);
+                Box::pin(async move {
+                    s.notify_one();
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    HostPressure::default()
+                })
+            }),
+        );
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let g = gov.clone();
+        let task =
+            tokio::spawn(async move { g.acquire(Priority::Foreground, &cancel, |_| {}).await });
+        started.notified().await;
+        trigger.cancel();
+        assert!(matches!(task.await?, Err(ToolError::Cancelled)));
+        assert_eq!(gov.status().active, 0);
+        assert_eq!(gov.status().queued, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn aggregate_breach_evicts_background_before_foreground_and_sandbox_breaches() {
+        let mut cfg = ResourceConfig {
+            enabled: true,
+            ..ResourceConfig::default()
+        };
+        cfg.host.memory = MemBudget::Bytes(4 * GIB);
+        let gov = test_gov(
+            Environment::Host,
+            cfg,
+            MachineCapacity {
+                total_mem_bytes: 16 * GIB,
+                total_cpus: 8,
+            },
+            Arc::new(AtomicU8::new(10)),
+        );
+        let fg = gov.try_acquire(Priority::Foreground).unwrap();
+        let bg = gov.try_acquire(Priority::Background).unwrap();
+        {
+            let mut st = gov.inner.state.lock().unwrap();
+            st.active.get_mut(&fg.id).unwrap().measured_mem = 3 * GIB;
+            st.active.get_mut(&bg.id).unwrap().measured_mem = 2 * GIB;
+            enforce_aggregate_limits(&gov.inner, &mut st, 4 * GIB, None);
+        }
+        assert!(bg.is_breached());
+        assert!(!fg.is_breached());
+        assert!(bg.breach_reason().unwrap().contains("memory budget"));
+        drop(bg);
+        drop(fg);
+
+        let mut scfg = ResourceConfig {
+            enabled: true,
+            ..ResourceConfig::default()
+        };
+        scfg.sandbox.memory = MemBudget::Bytes(2 * GIB);
+        let sgov = Governor::with_capacities_and_probe(
+            Environment::Sandbox,
+            scfg,
+            MachineCapacity {
+                total_mem_bytes: 32 * GIB,
+                total_cpus: 10,
+            },
+            MachineCapacity {
+                total_mem_bytes: 4 * GIB,
+                total_cpus: 4,
+            },
+            None,
+            Arc::new(|| Box::pin(async { HostPressure::default() })),
+        );
+        let sp = sgov.try_acquire(Priority::Foreground).unwrap();
+        {
+            let mut st = sgov.inner.state.lock().unwrap();
+            st.sandbox_mem_bytes = 3 * GIB;
+            enforce_aggregate_limits(&sgov.inner, &mut st, 2 * GIB, None);
+        }
+        assert!(sp.is_breached());
+        assert!(sp.breach_reason().unwrap().contains("sandbox exceeded"));
+        drop(sp);
+    }
+
+    #[test]
+    fn queue_reason_reports_process_cap_and_pressure_carry_survives_single_timeout() {
+        let mut cfg = ResourceConfig {
+            enabled: true,
+            ..ResourceConfig::default()
+        };
+        cfg.host.max_processes = Some(2);
+        let gov = test_gov(
+            Environment::Host,
+            cfg,
+            MachineCapacity {
+                total_mem_bytes: 16 * GIB,
+                total_cpus: 8,
+            },
+            Arc::new(AtomicU8::new(10)),
+        );
+        let p = gov.try_acquire(Priority::Foreground).unwrap();
+        {
+            let mut st = gov.inner.state.lock().unwrap();
+            st.active.get_mut(&p.id).unwrap().processes = 2;
+            let now = Instant::now();
+            apply_pressure_sample(
+                &mut st,
+                HostPressure {
+                    mem_pct: Some(55),
+                    cpu_pct: Some(40),
+                },
+                now,
+            );
+            apply_pressure_sample(
+                &mut st,
+                HostPressure {
+                    mem_pct: None,
+                    cpu_pct: None,
+                },
+                now + Duration::from_secs(1),
+            );
+            assert_eq!(st.pressure.mem_pct, Some(55));
+            assert_eq!(st.pressure.cpu_pct, Some(40));
+            let reason = queue_reason(&gov.inner, &st);
+            assert!(reason.contains("processes 2/2"), "{reason}");
+            assert!(!reason.ends_with('\n'));
+            assert!(!reason.starts_with('['));
+        }
+        drop(p);
+    }
+
+    #[test]
+    fn absolute_host_budgets_do_not_lower_machine_pressure_ceiling() {
+        let mut cfg = ResourceConfig {
+            enabled: true,
+            ..ResourceConfig::default()
+        };
+        cfg.host.memory = MemBudget::Bytes(4 * GIB);
+        cfg.host.cpu = CpuBudget::MilliCores(2000);
+        let gov = test_gov(
+            Environment::Host,
+            cfg,
+            MachineCapacity {
+                total_mem_bytes: 32 * GIB,
+                total_cpus: 10,
+            },
+            Arc::new(AtomicU8::new(68)),
+        );
+        assert_eq!(machine_ceilings(&gov.inner, &cfg), (75, 80));
+        let first = gov.try_acquire(Priority::Foreground).unwrap();
+        let second = gov.try_acquire(Priority::Foreground);
+        assert!(second.is_some());
+        drop(second);
+        drop(first);
     }
 }

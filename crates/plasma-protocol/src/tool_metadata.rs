@@ -11,6 +11,8 @@ pub struct ToolOutputMetadata {
     pub omitted_lines: Option<u64>,
     pub omitted_bytes: Option<u64>,
     pub task_id: Option<String>,
+    pub queued: Option<bool>,
+    pub queue_reason: Option<String>,
 }
 
 impl ToolOutputMetadata {
@@ -27,6 +29,11 @@ impl ToolOutputMetadata {
             omitted_bytes: value.get("omitted_bytes").and_then(Value::as_u64),
             task_id: value
                 .get("task_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            queued: value.get("queued").and_then(Value::as_bool),
+            queue_reason: value
+                .get("queue_reason")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         }

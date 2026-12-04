@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +27,39 @@ pub struct ContainerLimits {
     pub memory_bytes: Option<u64>,
     pub cpu_milli: Option<u32>,
     pub max_processes: Option<u32>,
+}
+
+impl ContainerLimits {
+    pub fn is_empty(self) -> bool {
+        self.memory_bytes.is_none() && self.cpu_milli.is_none() && self.max_processes.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DaemonCapacity {
+    pub total_mem_bytes: u64,
+    pub total_cpus: u32,
+}
+
+pub fn clamp_to_daemon(limits: ContainerLimits, cap: DaemonCapacity) -> ContainerLimits {
+    let max_cpu = cap.total_cpus.max(1).saturating_mul(1000);
+    ContainerLimits {
+        memory_bytes: limits.memory_bytes.map(|m| {
+            if cap.total_mem_bytes > 0 {
+                m.min(cap.total_mem_bytes)
+            } else {
+                m
+            }
+        }),
+        cpu_milli: limits.cpu_milli.map(|c| {
+            if cap.total_cpus > 0 {
+                c.min(max_cpu)
+            } else {
+                c
+            }
+        }),
+        max_processes: limits.max_processes,
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -145,8 +179,9 @@ impl Runner {
             image,
             network,
             None,
-            ContainerLimits::default(),
+            |_| ContainerLimits::default(),
             |_| Ok(()),
+            |_| {},
         )
     }
 
@@ -166,7 +201,34 @@ impl Runner {
         id: &str,
         limits: ContainerLimits,
     ) -> Result<Self, String> {
-        Self::create_inner(context, image, network, Some(id), limits, |_| Ok(()))
+        Self::create_inner(
+            context,
+            image,
+            network,
+            Some(id),
+            |_| limits,
+            |_| Ok(()),
+            |_| {},
+        )
+    }
+
+    pub fn create_for_with_options(
+        context: Option<&str>,
+        image: Option<&str>,
+        network: &str,
+        id: &str,
+        limits: impl FnOnce(Option<DaemonCapacity>) -> ContainerLimits,
+        on_progress: impl FnMut(&str),
+    ) -> Result<Self, String> {
+        Self::create_inner(
+            context,
+            image,
+            network,
+            Some(id),
+            limits,
+            |_| Ok(()),
+            on_progress,
+        )
     }
 
     pub fn create_for_recorded(
@@ -183,7 +245,16 @@ impl Runner {
         limits: ContainerLimits,
         record: impl FnMut(&Runner) -> Result<(), String>,
     ) -> Result<Self, String> {
-        Self::create_inner(None, image, "none", Some(id), limits, record)
+        Self::create_inner(None, image, "none", Some(id), |_| limits, record, |_| {})
+    }
+
+    pub fn create_for_recorded_with_resolver(
+        image: Option<&str>,
+        id: &str,
+        limits: impl FnOnce(Option<DaemonCapacity>) -> ContainerLimits,
+        record: impl FnMut(&Runner) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::create_inner(None, image, "none", Some(id), limits, record, |_| {})
     }
 
     fn create_inner(
@@ -191,8 +262,9 @@ impl Runner {
         image: Option<&str>,
         network: &str,
         id: Option<&str>,
-        limits: ContainerLimits,
+        resolve_limits: impl FnOnce(Option<DaemonCapacity>) -> ContainerLimits,
         mut record: impl FnMut(&Runner) -> Result<(), String>,
+        mut on_progress: impl FnMut(&str),
     ) -> Result<Self, String> {
         if id.is_some_and(|id| !name(id)) {
             return Err("invalid sandbox ID".into());
@@ -210,13 +282,16 @@ impl Runner {
             network: network.into(),
         };
         r.check_options()?;
-        r.daemon = r.daemon_id()?;
+        let (daemon_id, daemon_cap) = r.daemon_info()?;
+        r.daemon = daemon_id;
         let info = match r.image_info()? {
             Some(info) => info,
             None => {
                 if image.is_none() {
+                    on_progress(&format!("Building sandbox image {}...", r.image));
                     r.build()?;
                 } else {
+                    on_progress(&format!("Pulling sandbox image {}...", r.image));
                     text(
                         r.cmd().args(["image", "pull", "--", &r.image]),
                         "image pull",
@@ -228,6 +303,12 @@ impl Runner {
         };
         r.image_id = inspect_image(&info, image.is_none())?;
         record(&r)?;
+        on_progress("Starting sandbox...");
+        let resolved = resolve_limits(daemon_cap);
+        let limits = match daemon_cap {
+            Some(cap) => clamp_to_daemon(resolved, cap),
+            None => resolved,
+        };
         let mut create = r.cmd();
         create.args([
             "container",
@@ -311,20 +392,21 @@ impl Runner {
         Ok(())
     }
 
-    fn daemon_id(&self) -> Result<String, String> {
-        let id = text(
-            self.cmd().args(["info", "--format", "{{.ID}}"]),
+    fn daemon_info(&self) -> Result<(String, Option<DaemonCapacity>), String> {
+        let raw = text(
+            self.cmd()
+                .args(["info", "--format", "{{.ID}}\t{{.NCPU}}\t{{.MemTotal}}"]),
             "daemon info",
         )?;
-        if id.is_empty()
-            || id.len() > 255
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b":-".contains(&b))
-        {
-            return Err("Docker daemon did not report an ID".into());
-        }
-        Ok(id)
+        parse_daemon_info(&raw)
+    }
+
+    fn daemon_id(&self) -> Result<String, String> {
+        self.daemon_info().map(|(id, _)| id)
+    }
+
+    pub fn daemon_capacity(&self) -> Option<DaemonCapacity> {
+        self.daemon_info().ok().and_then(|(_, cap)| cap)
     }
 
     fn image_info(&self) -> Result<Option<Value>, String> {
@@ -402,12 +484,16 @@ impl Runner {
         ]
     }
 
-    fn state(&self, id: Option<&str>) -> Result<bool, String> {
+    fn state_with_capacity(
+        &self,
+        id: Option<&str>,
+    ) -> Result<(bool, Option<DaemonCapacity>), String> {
         self.check_options()?;
         if !digest(&self.container) || !self.image_id.strip_prefix("sha256:").is_some_and(digest) {
             return Err("invalid full Docker container or image ID".into());
         }
-        if self.daemon_id()? != self.daemon {
+        let (daemon, cap) = self.daemon_info()?;
+        if daemon != self.daemon {
             return Err("Docker daemon ID no longer matches sandbox record".into());
         }
         let raw = text(
@@ -470,9 +556,14 @@ impl Runner {
         {
             return Err("Docker sandbox isolation settings no longer match".into());
         }
-        v["State"]["Running"]
+        let running = v["State"]["Running"]
             .as_bool()
-            .ok_or_else(|| "missing Docker container state".into())
+            .ok_or_else(|| "missing Docker container state".to_owned())?;
+        Ok((running, cap))
+    }
+
+    fn state(&self, id: Option<&str>) -> Result<bool, String> {
+        self.state_with_capacity(id).map(|(running, _)| running)
     }
 
     fn preflight(&self) -> Result<(), String> {
@@ -498,6 +589,10 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
     }
     pub fn running(&self) -> Result<bool, String> {
         self.state(None)
+    }
+
+    pub fn running_with_capacity(&self) -> Result<(bool, Option<DaemonCapacity>), String> {
+        self.state_with_capacity(None)
     }
 
     pub fn start(&self) -> Result<(), String> {
@@ -539,6 +634,64 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
             "container stats",
         )?;
         parse_container_stats(&out).ok_or_else(|| "invalid Docker stats output".into())
+    }
+
+    pub async fn stats_async(&self, max_wait: Duration) -> Option<ContainerStats> {
+        let mut cmd = tokio::process::Command::from(self.cmd());
+        cmd.args([
+            "stats",
+            "--no-stream",
+            "--format",
+            "{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}",
+            "--",
+            &self.container,
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+        let out = tokio::time::timeout(max_wait, cmd.output())
+            .await
+            .ok()?
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        parse_container_stats(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    pub fn update_limits(
+        &self,
+        limits: ContainerLimits,
+        daemon_cap: Option<DaemonCapacity>,
+    ) -> Result<(), String> {
+        if limits.is_empty() {
+            return Ok(());
+        }
+        let cap = daemon_cap.or_else(|| self.daemon_capacity());
+        let clamped = match cap {
+            Some(c) => clamp_to_daemon(limits, c),
+            None => limits,
+        };
+        if clamped.is_empty() {
+            return Ok(());
+        }
+        let mut with_swap = self.cmd();
+        with_swap.args(["container", "update"]);
+        apply_container_limits(&mut with_swap, clamped);
+        let has_mem = clamped.memory_bytes.is_some_and(|m| m >= 6 * 1024 * 1024);
+        if has_mem {
+            with_swap.args(["--memory-swap", "-1"]);
+        }
+        with_swap.args(["--", &self.container]);
+        let first = text(&mut with_swap, "container update");
+        if first.is_ok() || !has_mem {
+            return first.map(|_| ());
+        }
+        let mut fallback = self.cmd();
+        fallback.args(["container", "update"]);
+        apply_container_limits(&mut fallback, clamped);
+        fallback.args(["--", &self.container]);
+        text(&mut fallback, "container update").map(|_| ())
     }
 
     pub fn remove_recorded_worker(&self, id: &str) -> Result<bool, String> {
@@ -594,6 +747,35 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
         )?;
         Ok(())
     }
+}
+
+fn parse_daemon_info(raw: &str) -> Result<(String, Option<DaemonCapacity>), String> {
+    let mut parts = raw.trim().split('\t');
+    let id = parts.next().unwrap_or_default().trim();
+    if id.is_empty()
+        || id.len() > 255
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":-".contains(&b))
+    {
+        return Err("Docker daemon did not report an ID".into());
+    }
+    let cpus = parts
+        .next()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|&c| c > 0);
+    let mem = parts
+        .next()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&m| m >= 16 * 1024 * 1024);
+    let cap = match (mem, cpus) {
+        (Some(total_mem_bytes), Some(total_cpus)) => Some(DaemonCapacity {
+            total_mem_bytes,
+            total_cpus,
+        }),
+        _ => None,
+    };
+    Ok((id.to_owned(), cap))
 }
 
 fn apply_container_limits(cmd: &mut Command, limits: ContainerLimits) {
@@ -783,5 +965,38 @@ mod tests {
                 processes: 23,
             })
         );
+    }
+
+    #[test]
+    fn daemon_info_parses_and_clamps_limits_for_smaller_vm() {
+        let (id, cap) = parse_daemon_info("24fe1f4a-988f\t4\t4294967296\n").unwrap();
+        assert_eq!(id, "24fe1f4a-988f");
+        assert_eq!(
+            cap,
+            Some(DaemonCapacity {
+                total_mem_bytes: 4 * 1024 * 1024 * 1024,
+                total_cpus: 4,
+            })
+        );
+        let clamped = clamp_to_daemon(
+            ContainerLimits {
+                memory_bytes: Some(16 * 1024 * 1024 * 1024),
+                cpu_milli: Some(6000),
+                max_processes: Some(256),
+            },
+            cap.unwrap(),
+        );
+        assert_eq!(
+            clamped,
+            ContainerLimits {
+                memory_bytes: Some(4 * 1024 * 1024 * 1024),
+                cpu_milli: Some(4000),
+                max_processes: Some(256),
+            }
+        );
+        let (id_only, no_cap) = parse_daemon_info("abc-123").unwrap();
+        assert_eq!(id_only, "abc-123");
+        assert_eq!(no_cap, None);
+        assert!(parse_daemon_info("").is_err());
     }
 }

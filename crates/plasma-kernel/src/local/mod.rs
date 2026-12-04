@@ -1038,23 +1038,66 @@ impl Backend for Local {
             }
             let persisted = if let Some(file) = &self.0.opts.config {
                 let table = format!("resources.{}", env.as_str());
-                if let Some(enabled) = patch.enabled {
-                    crate::config_edit::persist(file, "resources", "enabled", &enabled.to_string())
-                        .map_err(ProtocolError::Retryable)?;
-                }
-                if let Some(mem) = memory {
-                    crate::config_edit::persist(file, &table, "memory", &mem.toml_literal())
-                        .map_err(ProtocolError::Retryable)?;
-                }
-                if let Some(cpu) = cpu {
-                    crate::config_edit::persist(file, &table, "cpu", &cpu.toml_literal())
-                        .map_err(ProtocolError::Retryable)?;
-                }
+                let clear_flat = env == crate::Environment::Host;
+                crate::config_edit::edit_file(file, |mut text| {
+                    if let Some(enabled) = patch.enabled {
+                        text = crate::config_edit::assign(
+                            &text,
+                            "resources",
+                            "enabled",
+                            &enabled.to_string(),
+                            &[],
+                        )?;
+                    }
+                    if let Some(mem) = memory {
+                        text = crate::config_edit::assign(
+                            &text,
+                            &table,
+                            "memory",
+                            &mem.toml_literal(),
+                            &[],
+                        )?;
+                        if clear_flat {
+                            text = crate::config_edit::unset(&text, "resources", "memory", &[])?;
+                        }
+                    }
+                    if let Some(cpu) = cpu {
+                        text = crate::config_edit::assign(
+                            &text,
+                            &table,
+                            "cpu",
+                            &cpu.toml_literal(),
+                            &[],
+                        )?;
+                        if clear_flat {
+                            text = crate::config_edit::unset(&text, "resources", "cpu", &[])?;
+                        }
+                    }
+                    Ok(text)
+                })
+                .map_err(ProtocolError::Retryable)?;
                 true
             } else {
                 false
             };
             self.0.k.set_resource_config(next);
+            if env == crate::Environment::Sandbox
+                && next.enabled
+                && let Some(runner) = self.0.k.sandbox_runner()
+            {
+                let env_cap = self.0.k.governor().env_capacity();
+                let limits = next.sandbox_container_limits_for(env_cap);
+                let daemon_cap = Some(plasma_tools::docker::DaemonCapacity {
+                    total_mem_bytes: env_cap.total_mem_bytes,
+                    total_cpus: env_cap.total_cpus,
+                });
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Err(err) = runner.update_limits(limits, daemon_cap) {
+                        log::warn!("sandbox resource update skipped: {err}");
+                    }
+                })
+                .await;
+            }
             Ok(self.0.k.resource_settings(persisted))
         })
     }

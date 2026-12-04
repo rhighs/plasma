@@ -34,17 +34,27 @@ struct Progress {
     sid: String,
     mid: String,
     out: String,
+    queued: Option<bool>,
+    queue_reason: Option<String>,
     sent: Option<Instant>,
     held: bool,
 }
 
 impl Progress {
     fn event(&self, call: &str) -> Out {
+        let mut meta = serde_json::Map::new();
+        meta.insert("output".into(), json!(self.out));
+        if let Some(q) = self.queued {
+            meta.insert("queued".into(), json!(q));
+        }
+        if let Some(reason) = &self.queue_reason {
+            meta.insert("queue_reason".into(), json!(reason));
+        }
         let data = json!({
             "sessionID": self.sid,
             "assistantMessageID": self.mid,
             "id": call,
-            "metadata": { "output": self.out },
+            "metadata": Value::Object(meta),
         });
         Out {
             seq: None,
@@ -501,16 +511,31 @@ impl Translator {
                     let p = self.output.entry(call.to_owned()).or_default();
                     sid.clone_into(&mut p.sid);
                     mid.clone_into(&mut p.mid);
-                    p.out.push_str(delta);
-                    if p.out.len() > OUTPUT_CAP {
-                        let mut cut = p.out.len() - OUTPUT_CAP;
-                        while !p.out.is_char_boundary(cut) {
-                            cut += 1;
+                    let queued_changed = if let Some(q) = d.get("queued").and_then(Value::as_bool) {
+                        p.queued = Some(q);
+                        p.queue_reason = if q {
+                            d.get("queue_reason")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                        } else {
+                            None
+                        };
+                        true
+                    } else {
+                        false
+                    };
+                    if !delta.is_empty() {
+                        p.out.push_str(delta);
+                        if p.out.len() > OUTPUT_CAP {
+                            let mut cut = p.out.len() - OUTPUT_CAP;
+                            while !p.out.is_char_boundary(cut) {
+                                cut += 1;
+                            }
+                            p.out.drain(..cut);
                         }
-                        p.out.drain(..cut);
                     }
                     let at = Instant::now();
-                    if p.sent.is_some_and(|t| at < t + PROGRESS_EVERY) {
+                    if !queued_changed && p.sent.is_some_and(|t| at < t + PROGRESS_EVERY) {
                         p.held = true;
                     } else {
                         p.sent = Some(at);

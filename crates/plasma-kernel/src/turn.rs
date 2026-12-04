@@ -507,7 +507,7 @@ impl Kernel {
             let mut outs = Vec::new();
             for cmd in skills::commands(&c.name, &c.args, &idx.skills, &vars)? {
                 let ctx = self.quiet(Path::new(&s.directory), cancel);
-                outs.push(self.skill_shell(&ctx, &cmd).await?);
+                outs.push(self.skill_shell(sid, &ctx, &cmd).await?);
             }
             skills::fill(&c.name, &c.args, &idx.skills, &vars, outs)
         };
@@ -607,7 +607,7 @@ impl Kernel {
         let mut outs = Vec::new();
         for cmd in skills::commands(name, args, &idx.skills, &vars).map_err(fail)? {
             let quiet = self.quiet(&ctx.cwd, &ctx.cancel);
-            outs.push(self.skill_shell(&quiet, &cmd).await.map_err(fail)?);
+            outs.push(self.skill_shell(sid, &quiet, &cmd).await.map_err(fail)?);
         }
         let text = skills::fill(name, args, &idx.skills, &vars, outs).map_err(fail)?;
         Ok(Output {
@@ -1398,32 +1398,72 @@ impl Kernel {
                     .call_mcp(&owner.call.name, owner.call.arguments, cancel)
                     .await;
             }
-            let _permit = if owner.call.name == "shell" {
+            let permit = if owner.call.name == "shell" {
                 let priority = self.shell_priority(&owner.sid, false);
                 let sid = owner.sid.clone();
                 let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
                 let mid = mid.to_owned();
-                Some(
-                    self.governor()
-                        .acquire(priority, cancel, |msg| {
-                            self.live(
-                                &sid,
-                                kind::PART_DELTA,
-                                json!({ "message_id": mid, "part_id": part_id, "stream": "stderr", "delta": msg }),
-                            );
-                        })
-                        .await?,
-                )
+                let mut was_queued = false;
+                let permit = self
+                    .governor()
+                    .acquire(priority, cancel, |reason| {
+                        was_queued = true;
+                        self.live(
+                            &sid,
+                            kind::PART_DELTA,
+                            json!({
+                                "message_id": mid,
+                                "part_id": part_id,
+                                "queued": true,
+                                "queue_reason": reason,
+                            }),
+                        );
+                    })
+                    .await?;
+                if was_queued {
+                    self.live(
+                        &sid,
+                        kind::PART_DELTA,
+                        json!({
+                            "message_id": mid,
+                            "part_id": part_id,
+                            "queued": false,
+                        }),
+                    );
+                }
+                Some(permit)
             } else {
                 None
             };
-            return plasma_tools::docker_tools::run(
+            let run_cancel = cancel.child_token();
+            let watcher = permit.as_ref().map(|p| {
+                let breach = p.breach_token();
+                let target = run_cancel.clone();
+                tokio::spawn(async move {
+                    breach.cancelled().await;
+                    target.cancel();
+                })
+            });
+            let res = plasma_tools::docker_tools::run(
                 &sb.runner,
                 &owner.call.name,
                 owner.call.arguments,
-                cancel.clone(),
+                run_cancel,
             )
             .await;
+            if let Some(handle) = watcher {
+                handle.abort();
+            }
+            if !cancel.is_cancelled()
+                && let Some(p) = &permit
+                && p.is_breached()
+            {
+                return Err(plasma_tools::Error::Failed(
+                    p.breach_reason()
+                        .unwrap_or_else(|| "sandbox exceeded resource budget".into()),
+                ));
+            }
+            return res;
         }
         let started = Instant::now();
         log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.start", "turn_id": owner.turn_id}));
@@ -1472,7 +1512,7 @@ impl Kernel {
                 json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
             );
         };
-        let run = self.dispatch(&owner, &ctx, operator);
+        let run = self.dispatch(&owner, mid, &ctx, operator);
         tokio::pin!(run);
         let res = loop {
             tokio::select! {
@@ -1488,7 +1528,13 @@ impl Kernel {
         res
     }
 
-    async fn dispatch(&self, owner: &Owner, ctx: &Ctx, operator: Option<bool>) -> ToolRes {
+    async fn dispatch(
+        &self,
+        owner: &Owner,
+        mid: &str,
+        ctx: &Ctx,
+        operator: Option<bool>,
+    ) -> ToolRes {
         let (sid, _) = (owner.sid.as_str(), owner.turn_id.as_str());
         let name = owner.call.name.as_str();
         let input = owner.call.arguments.clone();
@@ -1526,7 +1572,16 @@ impl Kernel {
                 Some(_) => crate::task::FOREGROUND_GRACE,
                 None => self.inner.cfg.shell_grace,
             };
-            return self.shell_interactive(sid, input, ctx, grace).await;
+            return self
+                .shell_interactive(
+                    sid,
+                    mid,
+                    owner.call.id.as_deref().unwrap_or_default(),
+                    input,
+                    ctx,
+                    grace,
+                )
+                .await;
         }
         if name == skills::TOOL {
             return self.skill_tool(sid, &input, ctx).await;
@@ -1942,10 +1997,15 @@ impl Kernel {
 }
 
 impl Kernel {
-    async fn skill_shell(&self, ctx: &Ctx, cmd: &str) -> std::result::Result<String, String> {
+    async fn skill_shell(
+        &self,
+        sid: &str,
+        ctx: &Ctx,
+        cmd: &str,
+    ) -> std::result::Result<String, String> {
         let permit = self
             .governor()
-            .acquire(crate::Priority::Foreground, &ctx.cancel, |_| {})
+            .acquire(self.shell_priority(sid, false), &ctx.cancel, |_| {})
             .await;
         let res = match permit {
             Ok(permit) => {

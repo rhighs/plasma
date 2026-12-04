@@ -179,7 +179,11 @@ impl Kernel {
         let token = CancellationToken::new();
         let mut task = self.shell_task(sid, &input);
         let path = std::path::PathBuf::from(task.log.as_deref().unwrap_or_default());
-        if let Some(permit) = self.governor().try_acquire(priority) {
+        if let Some(permit) = self
+            .governor()
+            .try_acquire_fresh(priority, &ctx.cancel)
+            .await?
+        {
             let launch = plasma_tools::shell_prepare_bg_with(
                 input,
                 ctx,
@@ -322,6 +326,16 @@ impl Kernel {
                     };
                 }
             };
+            if token.is_cancelled() {
+                drop(permit);
+                return plasma_tools::BgEnd {
+                    error: None,
+                    exit: None,
+                    cancelled: true,
+                    timed_out: false,
+                    tail: String::new(),
+                };
+            }
             let started_at = now();
             running_task.status = "running".into();
             running_task.started = Some(started_at);
@@ -379,6 +393,7 @@ impl Kernel {
         out.text = format!(
             "Queued in the background as task {tid} (waiting for resources). You will be notified when it finishes; do not poll with sleep. To wait now, call shell with wait: <seconds>."
         );
+        out.metadata = json!({ "task_id": tid, "queued": true });
         Ok(out)
     }
 
@@ -403,27 +418,47 @@ impl Kernel {
     pub(crate) async fn shell_interactive(
         &self,
         sid: &str,
+        mid: &str,
+        call_id: &str,
         input: Value,
         ctx: &Ctx,
         grace: Duration,
     ) -> Result<Output, ToolError> {
         let priority = self.shell_priority(sid, false);
+        let part_id = format!("tool:{call_id}");
+        let mut was_queued = false;
         let permit = self
             .governor()
-            .acquire(priority, &ctx.cancel, |msg| {
-                if let Some(out) = &ctx.out {
-                    let _ = out.try_send(plasma_tools::Chunk {
-                        stream: plasma_tools::Stream::Stderr,
-                        data: msg,
-                    });
-                }
+            .acquire(priority, &ctx.cancel, |reason| {
+                was_queued = true;
+                self.live(
+                    sid,
+                    crate::kind::PART_DELTA,
+                    json!({
+                        "message_id": mid,
+                        "part_id": part_id,
+                        "queued": true,
+                        "queue_reason": reason,
+                    }),
+                );
             })
             .await?;
+        if was_queued {
+            self.live(
+                sid,
+                crate::kind::PART_DELTA,
+                json!({
+                    "message_id": mid,
+                    "part_id": part_id,
+                    "queued": false,
+                }),
+            );
+        }
         let token = CancellationToken::new();
         let detach = CancellationToken::new();
         let task = self.shell_task(sid, &input);
         let log = std::path::Path::new(task.log.as_deref().unwrap_or_default());
-        let mut run = plasma_tools::shell_start_logged_with(
+        let mut run = match plasma_tools::shell_start_logged_with(
             input,
             ctx,
             log,
@@ -431,7 +466,15 @@ impl Kernel {
             detach.clone(),
             permit.shell_control(),
         )
-        .await?;
+        .await
+        {
+            Ok(run) => run,
+            Err(err) => {
+                drop(permit);
+                let _ = tokio::fs::remove_file(log).await;
+                return Err(err);
+            }
+        };
         tokio::select! {
             biased;
             () = ctx.cancel.cancelled() => {

@@ -68,15 +68,25 @@ impl CgroupLease {
         let leaf = base.join(format!("plasma-cmd-{}-{seq}", std::process::id()));
         fs::create_dir(&leaf).ok()?;
         let ok = (|| -> std::io::Result<()> {
-            if let Some(mem) = limits.memory_bytes {
-                let _ = fs::write(leaf.join("memory.max"), format!("{mem}\n"));
+            let mut applied = false;
+            if let Some(mem) = limits.memory_bytes
+                && fs::write(leaf.join("memory.max"), format!("{mem}\n")).is_ok()
+            {
+                applied = true;
             }
             if let Some(cpu_milli) = limits.cpu_milli {
                 let quota = u64::from(cpu_milli.max(10)) * 100;
-                let _ = fs::write(leaf.join("cpu.max"), format!("{quota} 100000\n"));
+                if fs::write(leaf.join("cpu.max"), format!("{quota} 100000\n")).is_ok() {
+                    applied = true;
+                }
             }
-            if let Some(pids) = limits.max_processes {
-                let _ = fs::write(leaf.join("pids.max"), format!("{pids}\n"));
+            if let Some(pids) = limits.max_processes
+                && fs::write(leaf.join("pids.max"), format!("{pids}\n")).is_ok()
+            {
+                applied = true;
+            }
+            if !applied {
+                return Err(std::io::Error::other("no cgroup v2 controllers writable"));
             }
             fs::write(leaf.join("cgroup.procs"), format!("{pid}\n"))
         })();
@@ -96,7 +106,13 @@ impl CgroupLease {
 #[cfg(target_os = "linux")]
 impl Drop for CgroupLease {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir(&self.path);
+        let _ = std::fs::write(self.path.join("cgroup.kill"), "1\n");
+        for _ in 0..5 {
+            if std::fs::remove_dir(&self.path).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }
 
@@ -208,36 +224,62 @@ fn parse_macos_ps(output: &str, wanted: &HashSet<u32>) -> HashMap<u32, ProcessTr
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn sample_linux_groups(wanted: &HashSet<u32>) -> HashMap<u32, ProcessTreeUsage> {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static PREV_TICKS: OnceLock<Mutex<HashMap<u32, (Instant, u64)>>> = OnceLock::new();
+
     let mut map: HashMap<u32, ProcessTreeUsage> = HashMap::new();
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return map;
     };
+    let now = Instant::now();
+    let mut seen_pids = HashSet::new();
+    let ticks_per_sec = 100_u64;
+    let mut prev = PREV_TICKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(pid_str) = name.to_str() else {
             continue;
         };
-        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+        let Ok(pid) = pid_str.parse::<u32>() else {
             continue;
-        }
+        };
         let proc_dir = entry.path();
         let Ok(stat) = std::fs::read_to_string(proc_dir.join("stat")) else {
             continue;
         };
-        let Some(pgid) = parse_linux_stat_pgid(&stat) else {
+        let Some((pgid, ticks)) = parse_linux_stat_pgid_and_ticks(&stat) else {
             continue;
         };
         if !wanted.contains(&pgid) {
             continue;
         }
+        seen_pids.insert(pid);
+        let cpu_milli = prev
+            .insert(pid, (now, ticks))
+            .and_then(|(then, old_ticks)| {
+                let dt = now.saturating_duration_since(then).as_secs_f64();
+                if dt < 0.05 || ticks < old_ticks {
+                    return None;
+                }
+                let cores = (ticks - old_ticks) as f64 / (dt * ticks_per_sec as f64);
+                Some((cores * 1000.0).round().clamp(0.0, f64::from(u32::MAX)) as u32)
+            })
+            .unwrap_or(0);
         let rss_bytes = std::fs::read_to_string(proc_dir.join("status"))
             .ok()
             .and_then(|status| parse_linux_status_rss(&status))
             .unwrap_or(0);
         let acc = map.entry(pgid).or_default();
         acc.memory_bytes = acc.memory_bytes.saturating_add(rss_bytes);
+        acc.cpu_milli = acc.cpu_milli.saturating_add(cpu_milli);
         acc.processes = acc.processes.saturating_add(1);
     }
+    prev.retain(|pid, _| seen_pids.contains(pid));
     map
 }
 
@@ -248,12 +290,19 @@ fn sample_linux_groups(wanted: &HashSet<u32>) -> HashMap<u32, ProcessTreeUsage> 
         reason = "Linux /proc parser also exercised by unit tests on all targets"
     )
 )]
-fn parse_linux_stat_pgid(stat: &str) -> Option<u32> {
+fn parse_linux_stat_pgid_and_ticks(stat: &str) -> Option<(u32, u64)> {
     let after_comm = stat.rsplit_once(')')?.1;
-    let mut fields = after_comm.split_whitespace();
-    let _state = fields.next()?;
-    let _ppid = fields.next()?;
-    fields.next()?.parse::<u32>().ok()
+    let fields: Vec<&str> = after_comm.split_whitespace().collect();
+    let pgid = fields.get(2)?.parse::<u32>().ok()?;
+    let utime = fields
+        .get(11)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let stime = fields
+        .get(12)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    Some((pgid, utime.saturating_add(stime)))
 }
 
 #[cfg_attr(
@@ -319,8 +368,8 @@ mod tests {
 
     #[test]
     fn parses_linux_proc_stat_with_parens_in_comm_and_vmrss() {
-        let stat = "1234 (cargo (build)) S 1200 1234 1200 0 -1 4194304";
-        assert_eq!(parse_linux_stat_pgid(stat), Some(1234));
+        let stat = "1234 (cargo (build)) S 1200 1234 1200 0 -1 4194304 0 0 0 0 150 50 0 0";
+        assert_eq!(parse_linux_stat_pgid_and_ticks(stat), Some((1234, 200)));
         let status = "Name:\tcargo\nVmPeak:\t100000 kB\nVmRSS:\t  20480 kB\n";
         assert_eq!(parse_linux_status_rss(status), Some(20480 * 1024));
     }

@@ -261,7 +261,7 @@ async fn collect(
                 } else {
                     std::future::pending().await
                 }
-            } => break Some(Error::Failed(control.take_breach_reason())),
+            }, if status.is_none() => break Some(Error::Failed(control.take_breach_reason())),
             () = async {
                 if let Some(d) = &detach {
                     d.cancelled().await;
