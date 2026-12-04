@@ -12,7 +12,7 @@ use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma update [--channel stable|dev] [--check] [--source <dir>]";
 
-const DEFAULT_API_BASE: &str = "https://api.github.com/repos/rhighs/plasma";
+const DEFAULT_API_BASE: &str = "https://api.github.com/repos/superaligned-to/plasma";
 const META_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_META_BYTES: usize = 1024 * 1024;
@@ -1094,20 +1094,20 @@ mod tests {
     #[test]
     fn github_url_check_rejects_spoofed_hosts_and_userinfo() {
         for ok in [
-            "https://github.com/rhighs/plasma/releases/latest",
-            "https://api.github.com/repos/rhighs/plasma/releases",
+            "https://github.com/superaligned-to/plasma/releases/latest",
+            "https://api.github.com/repos/superaligned-to/plasma/releases",
             "https://objects.githubusercontent.com/bucket/file",
             "https://API.GITHUB.COM/repos/x/y",
         ] {
             assert!(is_github_https_url(ok), "expected allowed: {ok}");
         }
         for bad in [
-            "http://github.com/rhighs/plasma",
+            "http://github.com/superaligned-to/plasma",
             "https://github.com:pass@evil.example/x",
             "https://github.com@evil.example/x",
             "https://evil.example?.githubusercontent.com",
             "https://evil.example/.githubusercontent.com",
-            "https://notgithub.com/rhighs/plasma",
+            "https://notgithub.com/superaligned-to/plasma",
             "https://evilgithubusercontent.com/x",
         ] {
             assert!(!is_github_https_url(bad), "expected rejected: {bad}");

@@ -7,7 +7,7 @@ version = "0.3.1"
 edition = "2024"
 rust-version = "1.93"
 license = "MIT"
-repository = "https://github.com/rhighs/plasma"
+repository = "https://github.com/superaligned-to/plasma"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
