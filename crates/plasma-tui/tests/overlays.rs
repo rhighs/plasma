@@ -959,3 +959,98 @@ fn choice_lines_and_one_line_collapse_tabs_and_newlines() {
         }
     }
 }
+
+#[test]
+fn settings_overlay_shows_expanded_rows_scroll_indicators_ribbons_and_ascii_chrome() -> Test {
+    let mut state = fixture::ready();
+    update(
+        &mut state,
+        Msg::ConfigLoaded(serde_json::from_value(serde_json::json!([
+            {
+                "type": "document",
+                "path": "/c.toml",
+                "info": {
+                    "resources": {
+                        "enabled": true,
+                        "environment": "host",
+                        "memory": "8GiB",
+                        "cpu": "4",
+                        "persisted": true
+                    }
+                }
+            }
+        ]))?),
+    );
+    update(
+        &mut state,
+        Msg::SkillSettingsLoaded {
+            settings: plasma_protocol::SkillSettings {
+                enabled: true,
+                model: false,
+            },
+            saved: false,
+        },
+    );
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Settings,
+        },
+    );
+
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let t = Theme::new(color, glyph);
+            let tall = view(&state, 5_000.0, 90, t).ok_or("tall settings")?;
+            assert_eq!(
+                tall.lines.len(),
+                usize::from(plasma_tui::overlays::SETTINGS_OVERLAY_ROWS)
+            );
+            let rendered = text(&tall.lines);
+            assert!(rendered.contains("memory budget"), "{rendered}");
+            assert!(rendered.contains("cpu budget"), "{rendered}");
+            assert!(rendered.contains("4 cores"), "{rendered}");
+            assert!(rendered.contains("8GiB"), "{rendered}");
+            assert!(rendered.contains("skills"), "{rendered}");
+            assert!(rendered.contains("off  on"), "{rendered}");
+            assert!(rendered.contains("shown  hidden"), "{rendered}");
+            if glyph == GlyphTier::Ascii {
+                assert!(rendered.is_ascii(), "{rendered:?}");
+                assert!(tall.title.is_ascii(), "{:?}", tall.title);
+            }
+
+            let short =
+                plasma_tui::overlays::view_in(&state, 5_000.0, 70, 8, t).ok_or("short settings")?;
+            assert!(short.title.contains("more"), "{:?}", short.title);
+            let foot = text(std::slice::from_ref(short.footer.as_ref().ok_or("footer")?));
+            assert!(foot.contains("scroll"), "{foot:?}");
+            if glyph == GlyphTier::Ascii {
+                assert!(short.title.is_ascii(), "{:?}", short.title);
+                assert!(foot.is_ascii(), "{foot:?}");
+            }
+        }
+    }
+
+    let mut sandbox_state = fixture::ready();
+    sandbox_state.sandbox = Some("alpine:3.23".into());
+    update(
+        &mut sandbox_state,
+        Msg::PushOverlay {
+            overlay: Overlay::Settings,
+        },
+    );
+    let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
+    let sb = view(&sandbox_state, 5_000.0, 80, ascii).ok_or("sandbox settings")?;
+    let sb_text = text(&sb.lines);
+    assert!(
+        sb_text.contains("resources (sandbox - session only)"),
+        "{sb_text}"
+    );
+    assert!(sb_text.is_ascii(), "{sb_text:?}");
+    Ok(())
+}

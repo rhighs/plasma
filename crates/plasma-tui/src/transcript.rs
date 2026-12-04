@@ -2011,15 +2011,24 @@ fn call_line(
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let pending = running(call);
+    let queued = pending && call.queued;
     let shell = is_shell(&call.name);
     let (glyph, tone) = match call.status {
         ToolStatus::Error => (theme.cross(), TextRole::Failed),
         ToolStatus::Completed if exit.is_some() => (theme.cross(), TextRole::Failed),
         ToolStatus::Completed => (theme.check(), TextRole::Done),
+        ToolStatus::Running | ToolStatus::Streaming if queued => {
+            (theme.dotted(), TextRole::Waiting)
+        }
         ToolStatus::Running | ToolStatus::Streaming => (theme.spinner(now), TextRole::Running),
     };
     let mut spans = vec![Span::styled(format!("{glyph} "), theme.style(tone))];
-    if pending {
+    if queued {
+        spans.push(Span::styled(
+            clean_line(&pending_tool_label(&call.name, theme)),
+            theme.style(TextRole::Waiting),
+        ));
+    } else if pending {
         let label = clean_line(&pending_tool_label(&call.name, theme));
         spans.extend(crate::agents::shimmer(&label, now, theme));
     } else {
@@ -2100,6 +2109,25 @@ fn call_line(
         ));
     }
     let result_start = spans.len();
+    if queued {
+        let tag = match call
+            .queue_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+        {
+            Some(reason) => format!(
+                "queued {} {}",
+                theme.separator(),
+                theme.chrome_text(&scrub(&clean_line(reason)))
+            ),
+            None => "queued for resources".to_string(),
+        };
+        spans.push(Span::styled(
+            format!("  {tag}"),
+            theme.style(TextRole::Waiting),
+        ));
+    }
     if !pending && let Some(code) = exit {
         spans.push(Span::styled(
             format!("  exit {}", clean_line(code)),
@@ -2218,7 +2246,12 @@ fn fact_tags(call: &ToolCall) -> Vec<(String, TextRole)> {
         tags.push(("truncated".to_string(), TextRole::Warning));
     }
     if facts.task_id.is_some() && facts.exit.is_none() && is_shell(&call.name) {
-        tags.push(("started in background".to_string(), TextRole::Waiting));
+        let label = if facts.queued == Some(true) {
+            "queued in background"
+        } else {
+            "started in background"
+        };
+        tags.push((label.to_string(), TextRole::Waiting));
     }
     tags
 }
@@ -2853,6 +2886,8 @@ mod tests {
             part_index: 0,
             status,
             executed: true,
+            queued: false,
+            queue_reason: None,
             started: Some(1_000.0),
             completed: Some(1_200.0),
             detail: Some("cmd".into()),

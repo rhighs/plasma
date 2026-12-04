@@ -171,16 +171,45 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::ConfigLoaded(entries) => {
-            state.location.config.apply(&entries);
-            if let Some(status) = state
-                .location
-                .config
-                .resources
-                .as_ref()
-                .and_then(|r| r.status.clone())
-            {
-                state.resource_status = Some(status);
-            }
+            overlay::preserve_settings_selection(state, |state| {
+                let live_status = state
+                    .resources_live_seen
+                    .then(|| state.resource_status.clone())
+                    .flatten();
+                let live_resources = state
+                    .resources_live_seen
+                    .then(|| state.location.config.resources.clone())
+                    .flatten();
+                state.location.config.apply(&entries);
+                if let Some(status) = live_status {
+                    if let Some(res) = state.location.config.resources.as_mut() {
+                        res.enabled = status.enabled;
+                        res.status = Some(status.clone());
+                    }
+                    state.resource_status = Some(status);
+                } else if let Some(prev) = live_resources {
+                    if let Some(res) = state.location.config.resources.as_mut() {
+                        res.enabled = prev.enabled;
+                        res.memory = prev.memory;
+                        res.cpu = prev.cpu;
+                    }
+                } else if let Some(status) = state
+                    .location
+                    .config
+                    .resources
+                    .as_ref()
+                    .and_then(|r| r.status.clone())
+                {
+                    state.resource_status = Some(status);
+                }
+                if state
+                    .overlays
+                    .surface(crate::overlay::Overlay::Settings)
+                    .is_some()
+                {
+                    overlay::capture_settings_custom_missing(state);
+                }
+            });
             Vec::new()
         }
         Msg::SessionsLoaded(sessions) => session::sessions_loaded(state, &sessions),
@@ -312,6 +341,7 @@ pub(super) fn connected(state: &mut AppState) -> Vec<Effect> {
 
 fn resync(state: &mut AppState) -> Vec<Effect> {
     state.requests.invalidate_reads();
+    state.resources_live_seen = false;
     state.retry_notice = None;
     state.retry_feedback = None;
     state.retry_statuses.clear();
@@ -320,5 +350,6 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
     effects.push(Effect::FetchModelSelection);
     effects.extend(session::refetch_held_queues(state));
     effects.push(Effect::FetchQuestions);
+    effects.push(Effect::FetchConfig);
     effects
 }

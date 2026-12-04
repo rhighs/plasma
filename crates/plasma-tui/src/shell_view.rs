@@ -213,6 +213,19 @@ pub fn command_text(task: Option<&TaskInfo>, task_id: &str) -> String {
     task_id.to_owned()
 }
 
+pub fn live(task: Option<&TaskInfo>) -> bool {
+    task.is_some_and(|t| matches!(t.status, TaskStatus::Running | TaskStatus::Waiting))
+}
+
+pub fn queued(task: Option<&TaskInfo>) -> bool {
+    task.is_some_and(|t| {
+        matches!(
+            t.status,
+            TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked
+        )
+    })
+}
+
 pub fn stoppable(task: Option<&TaskInfo>) -> bool {
     task.is_some_and(|t| !finished(t.status))
 }
@@ -230,7 +243,7 @@ fn status_parts(
         Some(TaskStatus::TimedOut) => (theme.cross(), "timed out", TextRole::Failed),
         Some(TaskStatus::Cancelled) => (theme.cross(), "stopped", TextRole::Faint),
         Some(TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked) => {
-            (theme.dotted(), "queued", TextRole::Queued)
+            (theme.dotted(), "queued", TextRole::Waiting)
         }
         None => (theme.dotted(), "unknown", TextRole::Faint),
     }
@@ -248,11 +261,22 @@ pub fn header_line(
         .map(|t| one_line(&t.title).replace('\t', " "))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| one_line(task_id));
-    let running =
-        task.is_some_and(|t| matches!(t.status, TaskStatus::Running | TaskStatus::Waiting));
+    let is_live = live(task);
+    let is_queued = queued(task);
     let elapsed = task.and_then(|t| {
-        let end = if running { Some(now) } else { t.time.completed };
-        elapsed_between(t.time.started, end).map(|ms| duration(ms.min(3_599_940_000.0)))
+        let start = if is_queued {
+            t.time
+                .started
+                .or((t.time.created > 0.0).then_some(t.time.created))
+        } else {
+            t.time.started
+        };
+        let end = if is_live || is_queued {
+            Some(now)
+        } else {
+            t.time.completed
+        };
+        elapsed_between(start, end).map(|ms| duration(ms.min(3_599_940_000.0)))
     });
     let mut spans = vec![
         Span::raw(" "),
@@ -386,11 +410,11 @@ fn build_body_rows(
         ));
     }
 
-    let running =
-        task.is_some_and(|t| matches!(t.status, TaskStatus::Running | TaskStatus::Waiting));
+    let is_live = live(task);
+    let is_queued = queued(task);
     let stream_text: Option<&str> = if !output.is_empty() {
         Some(output)
-    } else if !running {
+    } else if !is_live && !is_queued {
         task.and_then(|t| {
             t.result
                 .as_deref()
@@ -415,7 +439,19 @@ fn build_body_rows(
                 rows.push(clip_line(line, width, theme));
             }
         }
-    } else if running {
+    } else if is_queued {
+        rows.push(clip_line(
+            Line::from(Span::styled(
+                format!(
+                    " queued for resources {} waiting to start...",
+                    theme.range()
+                ),
+                theme.style(TextRole::Waiting),
+            )),
+            width,
+            theme,
+        ));
+    } else if is_live {
         rows.push(clip_line(
             Line::from(Span::styled(
                 " waiting for output...",
@@ -436,16 +472,26 @@ fn build_body_rows(
 }
 
 pub fn footer_line(running: bool, following: bool, width: u16, theme: Theme) -> Line<'static> {
+    footer_line_for(running, running, following, width, theme)
+}
+
+pub fn footer_line_for(
+    is_live: bool,
+    can_stop: bool,
+    following: bool,
+    width: u16,
+    theme: Theme,
+) -> Line<'static> {
     let mut pairs = vec![
         (format!("{}{}", theme.up(), theme.down()), "scroll"),
         ("pgup/pgdn".to_owned(), "page"),
     ];
     if !following {
         pairs.push(("end".to_owned(), "follow"));
-    } else if running {
+    } else if is_live {
         pairs.push(("live".to_owned(), "following"));
     }
-    if running {
+    if can_stop {
         pairs.push(("x".to_owned(), "stop"));
     }
     pairs.push(("esc".to_owned(), "back"));

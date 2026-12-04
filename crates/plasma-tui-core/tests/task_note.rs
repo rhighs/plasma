@@ -60,3 +60,34 @@ fn a_task_notification_is_one_line_with_its_result_as_the_body() -> Test {
     assert_eq!(n[0].2, "task t1 \"x\" failed\nexit 3");
     Ok(())
 }
+
+#[test]
+fn queued_background_shell_note_shortens_like_running_background_note() -> Test {
+    let mut state = ready();
+    let msgs: Vec<SessionMessage> = vec![
+        serde_json::from_value(json!({
+            "type": "synthetic",
+            "id": "m_q",
+            "time": { "created": 1500.0 },
+            "text": "Queued in the background as task task_42 (waiting for resources)..."
+        }))?,
+        serde_json::from_value(json!({
+            "type": "synthetic",
+            "id": "m_r",
+            "time": { "created": 1501.0 },
+            "text": "Running in the background as task task_43."
+        }))?,
+    ];
+    load_messages(&mut state, "ses_1", msgs);
+    let texts: Vec<String> = state
+        .transcript
+        .blocks("ses_1", false)
+        .into_iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::System { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["queued in background", "running in background"]);
+    Ok(())
+}

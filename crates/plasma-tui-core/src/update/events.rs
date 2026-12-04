@@ -268,6 +268,8 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
                             tool.input = ToolInput::Ready(data.input);
                             tool.status = ToolStatus::Running;
                             tool.executed = data.executed;
+                            tool.queued = false;
+                            tool.queue_reason = None;
                             tool.started = Some(event.created);
                             tool.metadata = None;
                         }
@@ -285,6 +287,19 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
                         if let Some(tool) = assistant.tool_mut(&data.id)
                             && tool.status == ToolStatus::Running
                         {
+                            let facts =
+                                plasma_protocol::ToolOutputMetadata::from_value(&data.metadata);
+                            match facts.queued {
+                                Some(true) => {
+                                    tool.queued = true;
+                                    tool.queue_reason = facts.queue_reason;
+                                }
+                                Some(false) => {
+                                    tool.queued = false;
+                                    tool.queue_reason = None;
+                                }
+                                None => {}
+                            }
                             tool.metadata = Some(data.metadata);
                         }
                     },
@@ -303,6 +318,8 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
                                 return;
                             }
                             tool.status = ToolStatus::Completed;
+                            tool.queued = false;
+                            tool.queue_reason = None;
                             tool.content = data.content;
                             tool.metadata = data.metadata;
                             tool.executed = data.executed || tool.executed;
@@ -330,6 +347,8 @@ fn reduce_part_event(state: &mut AppState, event: &Event) {
                                 );
                             }
                             tool.status = ToolStatus::Error;
+                            tool.queued = false;
+                            tool.queue_reason = None;
                             tool.error = data.error.clone();
                             tool.content = data.content;
                             tool.metadata = data.metadata;
@@ -364,11 +383,14 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
             if event.durable.is_none()
                 && let Some(status) = decode::<plasma_protocol::ResourceStatus>(state, event)
             {
-                if let Some(res) = state.location.config.resources.as_mut() {
-                    res.enabled = status.enabled;
-                    res.status = Some(status.clone());
-                }
-                state.resource_status = Some(status);
+                super::overlay::preserve_settings_selection(state, |state| {
+                    if let Some(res) = state.location.config.resources.as_mut() {
+                        res.enabled = status.enabled;
+                        res.status = Some(status.clone());
+                    }
+                    state.resource_status = Some(status);
+                    state.resources_live_seen = true;
+                });
             }
             Vec::new()
         }

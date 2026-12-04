@@ -46,8 +46,10 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::PushOverlay { overlay } => push_overlay(state, overlay),
         Msg::PopOverlay => {
-            if state.overlays.pop() == Some(Overlay::Form) {
-                state.manage.form = None;
+            match state.overlays.pop() {
+                Some(Overlay::Form) => state.manage.form = None,
+                Some(Overlay::Settings) => state.settings_custom = Default::default(),
+                _ => {}
             }
             state.manage.confirm = None;
             Vec::new()
@@ -104,16 +106,15 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::CompactionAtSaved(at) => {
-            let mut c = state.location.config.compaction.unwrap_or_default();
-            c.at = Some(at);
-            state.location.config.compaction = Some(c);
+            preserve_settings_selection(state, |state| {
+                let mut c = state.location.config.compaction.unwrap_or_default();
+                c.at = Some(at);
+                state.location.config.compaction = Some(c);
+            });
             tell(state, &format!("compacts at {at}% of the window"));
             Vec::new()
         }
         Msg::ResourceSettingsSaved(settings) => {
-            if let Some(status) = settings.status.clone() {
-                state.resource_status = Some(status);
-            }
             let onoff = if settings.enabled { "on" } else { "off" };
             let scope = if settings.persisted {
                 ""
@@ -125,18 +126,27 @@ pub(super) fn reduce_overlay(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             } else {
                 "resource governor"
             };
+            let cpu = crate::settings::format_cpu_budget(&settings.cpu);
             tell(
                 state,
                 &format!(
-                    "{prefix} {onoff} ({} mem, {} cpu{scope})",
-                    settings.memory, settings.cpu
+                    "{prefix} {onoff} ({} mem, {cpu} cpu{scope})",
+                    settings.memory
                 ),
             );
-            state.location.config.resources = Some(settings);
+            preserve_settings_selection(state, |state| {
+                if let Some(status) = settings.status.clone() {
+                    state.resource_status = Some(status);
+                }
+                state.resources_live_seen = true;
+                state.location.config.resources = Some(settings);
+            });
             Vec::new()
         }
         Msg::SkillSettingsLoaded { settings, saved } => {
-            state.skill_settings = Some(settings);
+            preserve_settings_selection(state, |state| {
+                state.skill_settings = Some(settings);
+            });
             if !saved {
                 return Vec::new();
             }
@@ -303,16 +313,11 @@ fn overlay_sideways(state: &mut AppState, delta: isize) -> Vec<Effect> {
                 .map(|row| row.id);
             let setting = id.as_deref().and_then(Setting::from_id);
             match (setting, id.as_deref()) {
+                (Some(Setting::SubagentRows), _) => Vec::new(),
                 (Some(setting), _) => change_setting(state, setting, delta.signum()),
                 (None, Some(id @ "info:reasoning here")) => session_setting(state, id),
                 (None, Some(id)) if id.starts_with("skill:") => session_setting(state, id),
-                (None, Some("compact:at")) => {
-                    let cur = state.location.config.compaction.and_then(|c| c.at);
-                    vec![Effect::SetCompactionAt(crate::settings::step_compact_at(
-                        cur,
-                        delta.signum(),
-                    ))]
-                }
+                (None, Some("compact:at")) => step_compaction_setting(state, delta.signum()),
                 (None, Some(id @ ("res:enabled" | "res:memory" | "res:cpu"))) => {
                     resource_setting_effect(state, id, delta.signum())
                 }
@@ -378,8 +383,19 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             }
             Vec::new()
         }
-        "info:goal" => draft(state, "/goal "),
-        "info:directory" => draft(state, "/cd "),
+        "info:goal" => {
+            state.settings_custom = Default::default();
+            draft(state, "/goal ")
+        }
+        "info:directory" => {
+            if state.sandbox.is_some() {
+                tell(state, "working directory is fixed in sandbox mode");
+                Vec::new()
+            } else {
+                state.settings_custom = Default::default();
+                draft(state, "/cd ")
+            }
+        }
         "info:branch" => {
             tell(state, "switch branches with git; the status line follows");
             Vec::new()
@@ -396,28 +412,29 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             Vec::new()
         }
         "skill:enabled" | "skill:model" => {
-            let Some(cur) = state.skill_settings else {
+            if state.sandbox.is_some() {
+                return Vec::new();
+            }
+            let Some(mut cur) = state.skill_settings else {
                 return Vec::new();
             };
             let patch = if id == "skill:enabled" {
+                cur.enabled = !cur.enabled;
                 plasma_protocol::SkillSettingsPatch {
-                    enabled: Some(!cur.enabled),
+                    enabled: Some(cur.enabled),
                     model: None,
                 }
             } else {
+                cur.model = !cur.model;
                 plasma_protocol::SkillSettingsPatch {
                     enabled: None,
-                    model: Some(!cur.model),
+                    model: Some(cur.model),
                 }
             };
+            state.skill_settings = Some(cur);
             vec![Effect::SetSkillSettings(patch)]
         }
-        "compact:at" => {
-            let cur = state.location.config.compaction.and_then(|c| c.at);
-            vec![Effect::SetCompactionAt(crate::settings::step_compact_at(
-                cur, 1,
-            ))]
-        }
+        "compact:at" => step_compaction_setting(state, 1),
         "res:enabled" | "res:memory" | "res:cpu" => resource_setting_effect(state, id, 1),
         id if id.starts_with("key:") => {
             tell(
@@ -430,39 +447,169 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
     }
 }
 
-fn resource_setting_effect(state: &AppState, id: &str, delta: isize) -> Vec<Effect> {
-    let cur = state.location.config.resources.clone().unwrap_or_default();
+fn step_compaction_setting(state: &mut AppState, delta: isize) -> Vec<Effect> {
+    if state.sandbox.is_some() {
+        return Vec::new();
+    }
+    let cur = state.location.config.compaction.and_then(|c| c.at);
+    let next =
+        crate::settings::step_compact_at_with_custom(cur, state.settings_custom.compact_at, delta);
+    let mut c = state.location.config.compaction.unwrap_or_default();
+    c.at = Some(next);
+    state.location.config.compaction = Some(c);
+    vec![Effect::SetCompactionAt(next)]
+}
+
+fn resource_setting_effect(state: &mut AppState, id: &str, delta: isize) -> Vec<Effect> {
+    let mut cur = state.effective_resources();
     let patch = match id {
-        "res:enabled" => plasma_protocol::ResourceSettingsPatch {
-            enabled: Some(!cur.enabled),
-            ..Default::default()
-        },
-        "res:memory" => plasma_protocol::ResourceSettingsPatch {
-            memory: Some(crate::settings::step_resource_memory(&cur.memory, delta)),
-            ..Default::default()
-        },
-        "res:cpu" => plasma_protocol::ResourceSettingsPatch {
-            cpu: Some(crate::settings::step_resource_cpu(&cur.cpu, delta)),
-            ..Default::default()
-        },
+        "res:enabled" => {
+            let next = !cur.enabled;
+            cur.enabled = next;
+            if let Some(status) = cur.status.as_mut() {
+                status.enabled = next;
+            }
+            if let Some(status) = state.resource_status.as_mut() {
+                status.enabled = next;
+            }
+            plasma_protocol::ResourceSettingsPatch {
+                enabled: Some(next),
+                ..Default::default()
+            }
+        }
+        "res:memory" => {
+            let next = crate::settings::step_resource_memory_with_custom(
+                &cur.memory,
+                state.settings_custom.resource_memory.as_deref(),
+                delta,
+            );
+            cur.memory = next.clone();
+            plasma_protocol::ResourceSettingsPatch {
+                memory: Some(next),
+                ..Default::default()
+            }
+        }
+        "res:cpu" => {
+            let next = crate::settings::step_resource_cpu_with_custom(
+                &cur.cpu,
+                state.settings_custom.resource_cpu.as_deref(),
+                delta,
+            );
+            cur.cpu = next.clone();
+            plasma_protocol::ResourceSettingsPatch {
+                cpu: Some(next),
+                ..Default::default()
+            }
+        }
         _ => return Vec::new(),
     };
+    state.location.config.resources = Some(cur);
+    state.resources_live_seen = true;
     vec![Effect::SetResourceSettings(patch)]
 }
 
+pub(super) fn preserve_settings_selection(
+    state: &mut AppState,
+    mutate: impl FnOnce(&mut AppState),
+) {
+    let selected_id = state
+        .overlays
+        .surface(Overlay::Settings)
+        .and_then(|surface| {
+            surface_rows(state, surface)
+                .items()
+                .get(surface.selected())
+                .cloned()
+        })
+        .map(|row| row.id);
+    mutate(state);
+    let Some(surface) = state.overlays.surface(Overlay::Settings).cloned() else {
+        return;
+    };
+    let items = surface_rows(state, &surface);
+    let len = items.len();
+    if len == 0 {
+        return;
+    }
+    let next = selected_id
+        .as_deref()
+        .and_then(|id| items.items().iter().position(|row| row.id == id))
+        .unwrap_or_else(|| surface.selected().min(len - 1));
+    if let Some(surface) = state.overlays.surface_mut(Overlay::Settings) {
+        surface.set_selected(next);
+    }
+    if state.overlays.top() == Some(Overlay::Settings) {
+        skip_titles(state, 1, len);
+    } else if let Some(pos) = items
+        .items()
+        .iter()
+        .skip(next)
+        .position(|row| row.kind != RowKind::Header)
+        .map(|offset| next + offset)
+        .or_else(|| {
+            items
+                .items()
+                .iter()
+                .position(|row| row.kind != RowKind::Header)
+        })
+        && let Some(surface) = state.overlays.surface_mut(Overlay::Settings)
+    {
+        surface.set_selected(pos);
+    }
+}
+
+pub(super) fn capture_settings_custom_missing(state: &mut AppState) {
+    if state.settings_custom.compact_at.is_none()
+        && let Some(at) = state.location.config.compaction.and_then(|c| c.at)
+        && !crate::settings::COMPACT_AT.contains(&at)
+    {
+        state.settings_custom.compact_at = Some(at);
+    }
+    let res = state.effective_resources();
+    if state.settings_custom.resource_memory.is_none() {
+        let mem = res.memory.trim();
+        if !mem.is_empty() && !crate::settings::RESOURCE_MEMORY.contains(&mem) {
+            state.settings_custom.resource_memory = Some(mem.to_owned());
+        }
+    }
+    if state.settings_custom.resource_cpu.is_none() {
+        let cpu = res.cpu.trim();
+        if !cpu.is_empty() && !crate::settings::RESOURCE_CPU.contains(&cpu) {
+            state.settings_custom.resource_cpu = Some(cpu.to_owned());
+        }
+    }
+}
+
 fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {
+    let mut step = delta.signum();
+    if step == 0 {
+        step = 1;
+    }
     for _ in 0..rows {
-        let title = state
+        let Some(surface) = state
             .overlays
             .top_surface()
             .filter(|s| matches!(s.kind(), Overlay::Settings | Overlay::Help))
-            .and_then(|s| surface_rows(state, s).items().get(s.selected()).cloned())
+        else {
+            return;
+        };
+        let selected = surface.selected();
+        let title = surface_rows(state, surface)
+            .items()
+            .get(selected)
             .is_some_and(|row| row.kind == RowKind::Header);
         if !title {
             return;
         }
+        if delta.abs() > 1 {
+            if selected == 0 {
+                step = 1;
+            } else if selected + 1 >= rows {
+                step = -1;
+            }
+        }
         if let Some(surface) = state.overlays.top_surface_mut() {
-            surface.move_selection(delta.signum(), rows);
+            surface.move_selection(step, rows);
         }
     }
 }
@@ -588,7 +735,13 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 effects.push(Effect::FetchCommands);
             }
         }
-        Overlay::Settings => effects.push(Effect::FetchSkillSettings),
+        Overlay::Settings => {
+            if state.sandbox.is_none() {
+                effects.push(Effect::FetchSkillSettings);
+            }
+            state.settings_custom = Default::default();
+            capture_settings_custom_missing(state);
+        }
         Overlay::Questions => effects.push(Effect::FetchQuestions),
         Overlay::Goal | Overlay::Form | Overlay::Import => {}
     }
@@ -634,12 +787,18 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             let task_id = row.id.strip_prefix("task:").unwrap_or(&row.id);
             state.overlays.pop();
             let msg = state.tasks.tasks().find(|t| t.id == task_id).map(|task| {
+                let fallback = match task.status {
+                    plasma_protocol::TaskStatus::Pending
+                    | plasma_protocol::TaskStatus::Ready
+                    | plasma_protocol::TaskStatus::Blocked => "waiting for resources",
+                    _ => "running",
+                };
                 let detail = task
                     .error
                     .as_deref()
                     .or(task.result.as_deref())
                     .or(task.log.as_deref())
-                    .unwrap_or("running");
+                    .unwrap_or(fallback);
                 format!("$ {}: {detail}", task.title)
             });
             if let Some(msg) = msg {

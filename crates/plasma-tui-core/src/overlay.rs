@@ -237,6 +237,10 @@ impl Surface {
         self.selected = 0;
     }
 
+    pub fn set_selected(&mut self, selected: usize) {
+        self.selected = selected;
+    }
+
     pub fn loading(&self) -> bool {
         self.loading
     }
@@ -282,7 +286,11 @@ impl Surface {
         }
         let rows = rows as isize;
         let current = self.selected.min(rows as usize - 1) as isize;
-        let next = (current + delta).rem_euclid(rows);
+        let next = if delta.abs() > 1 {
+            (current + delta).clamp(0, rows - 1)
+        } else {
+            (current + delta).rem_euclid(rows)
+        };
         self.selected = next as usize;
     }
 
@@ -788,8 +796,13 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
     }
 
     for task in shell_tasks {
+        let queued = matches!(
+            task.status,
+            TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked
+        );
         let detail = match (&task.error, &task.log) {
             (Some(err), _) if !err.trim().is_empty() => format!("shell · {}", err.trim()),
+            _ if queued => "shell · waiting for resources".to_owned(),
             (_, Some(log)) if !log.trim().is_empty() => format!("shell · {}", log.trim()),
             _ => "shell".to_owned(),
         };
@@ -1156,16 +1169,25 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
             row.detail(value)
         })
         .collect();
-    rows.extend(skill_rows_for_settings(state));
-    rows.push(header("compaction"));
-    let at = state.location.config.compaction.and_then(|c| c.at);
-    rows.push(
-        Row::new("compact:at", "compact at")
-            .detail(at.map_or_else(|| "default".to_string(), |p| format!("{p}%")))
-            .state(RowState::Ready),
-    );
-    let res = state.location.config.resources.clone().unwrap_or_default();
-    rows.push(header("resources"));
+    if state.sandbox.is_none() {
+        rows.extend(skill_rows_for_settings(state));
+        rows.push(header("compaction"));
+        let at = state.location.config.compaction.and_then(|c| c.at);
+        rows.push(
+            Row::new("compact:at", "compact at")
+                .detail(at.map_or_else(|| "default".to_string(), |p| format!("{p}%")))
+                .state(RowState::Ready),
+        );
+    }
+    let res = state.effective_resources();
+    let res_header = if res.environment == "sandbox" {
+        "resources (sandbox · session only)"
+    } else if !res.persisted {
+        "resources (session only)"
+    } else {
+        "resources"
+    };
+    rows.push(header(res_header));
     rows.push(
         Row::new("res:enabled", "resource governor")
             .detail(if res.enabled { "on" } else { "off" })
@@ -1178,7 +1200,7 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
     );
     rows.push(
         Row::new("res:cpu", "cpu budget")
-            .detail(res.cpu)
+            .detail(crate::settings::format_cpu_budget(&res.cpu))
             .state(RowState::Ready),
     );
     let modes = state.modes();

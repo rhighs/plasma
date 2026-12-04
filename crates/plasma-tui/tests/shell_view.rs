@@ -293,3 +293,226 @@ fn multiline_shell_commands_stay_readable_in_compact_default_and_expanded_modes(
     }
     Ok(())
 }
+
+#[test]
+fn queued_foreground_and_background_shells_render_waiting_state_across_all_tiers()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut state = fixture::ready();
+    update(
+        &mut state,
+        Msg::Event(Box::new(serde_json::from_value(json!({
+            "id": "e_start",
+            "type": "session.execution.started",
+            "created": 1_000.0,
+            "data": { "sessionID": "ses_1" }
+        }))?)),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(serde_json::from_value(json!({
+            "id": "e_step",
+            "type": "session.step.started",
+            "created": 1_000.0,
+            "data": {
+                "sessionID": "ses_1",
+                "assistantMessageID": "a1",
+                "started": 1_000.0,
+                "model": { "providerID": "openai", "id": "gpt-5.4" }
+            }
+        }))?)),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(serde_json::from_value(json!({
+            "id": "e_t0",
+            "type": "session.tool.input.started",
+            "created": 1_001.0,
+            "data": {
+                "sessionID": "ses_1",
+                "assistantMessageID": "a1",
+                "id": "call_fg",
+                "name": "shell"
+            }
+        }))?)),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(serde_json::from_value(json!({
+            "id": "e_t1",
+            "type": "session.tool.called",
+            "created": 1_002.0,
+            "data": {
+                "sessionID": "ses_1",
+                "assistantMessageID": "a1",
+                "id": "call_fg",
+                "input": { "command": "cargo test" },
+                "executed": true
+            }
+        }))?)),
+    );
+    update(
+        &mut state,
+        Msg::Event(Box::new(serde_json::from_value(json!({
+            "id": "e_t2",
+            "type": "session.tool.progress",
+            "created": 1_003.0,
+            "data": {
+                "sessionID": "ses_1",
+                "assistantMessageID": "a1",
+                "id": "call_fg",
+                "metadata": {
+                    "output": "",
+                    "queued": true,
+                    "queue_reason": "memory limit"
+                }
+            }
+        }))?)),
+    );
+
+    let mut pending_bg = bg_shell_task(
+        "task_bg_q",
+        "cargo build",
+        "cargo build --workspace",
+        None,
+        TaskStatus::Pending,
+    );
+    pending_bg.time.started = None;
+    pending_bg.time.created = 2_000.0;
+
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![pending_bg.clone()],
+        },
+    );
+
+    assert!(!shell_view::live(Some(&pending_bg)));
+    assert!(shell_view::queued(Some(&pending_bg)));
+    assert!(shell_view::stoppable(Some(&pending_bg)));
+
+    let task_rows = plasma_tui_core::overlay::agent_rows(&state);
+    assert_eq!(
+        task_rows
+            .iter()
+            .find(|r| r.id == "task:task_bg_q")
+            .and_then(|r| r.detail.as_deref()),
+        Some("shell · waiting for resources")
+    );
+
+    let panel = agents::panel(&state);
+    let blocks = state.blocks();
+    let items = transcript::sequence(&blocks, &[]);
+
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyphs);
+            let mut renderer = Renderer::new(theme);
+            let n = renderer.measure(&items, 5_000.0, 100);
+            let transcript_text: String = renderer
+                .rows(&items, 0..n)
+                .iter()
+                .map(row_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let expected_sep = format!("queued {} memory limit", theme.separator());
+            assert!(
+                transcript_text.contains(&expected_sep),
+                "{color:?} {glyphs:?}: {transcript_text:?}"
+            );
+            assert!(
+                transcript_text.contains(theme.dotted()),
+                "{color:?} {glyphs:?}: {transcript_text:?}"
+            );
+
+            let working = agents::working(&state, 5_000.0, "esc", 100, theme).ok_or("working")?;
+            let working_text = row_text(&working);
+            assert!(working_text.contains(&expected_sep), "{working_text:?}");
+
+            let panel_lines = agents::panel_lines(&panel, None, None, 10, 7_000.0, 96, theme);
+            let bg_line = panel_lines
+                .iter()
+                .find(|l| row_text(l).contains("cargo build"))
+                .ok_or("queued bg row")?;
+            let bg_text = row_text(bg_line);
+            assert!(
+                bg_text.contains(&format!("queued {} resources", theme.separator())),
+                "{bg_text:?}"
+            );
+            assert!(bg_text.contains("5.0s"), "{bg_text:?}");
+
+            let mut scroll = TranscriptScroll::default();
+            let body = shell_view::body_lines(
+                Some(&pending_bg),
+                &pending_bg.id,
+                "",
+                0,
+                7_000.0,
+                84,
+                20,
+                &mut scroll,
+                theme,
+            );
+            let body_text: String = body.iter().map(row_text).collect::<Vec<_>>().join("\n");
+            assert!(
+                body_text.contains("queued for resources")
+                    && body_text.contains("waiting to start..."),
+                "{body_text:?}"
+            );
+            let foot = shell_view::footer_line_for(false, true, true, 84, theme);
+            let foot_text = row_text(&foot);
+            assert!(!foot_text.contains("live following"), "{foot_text:?}");
+            assert!(foot_text.contains("x stop"), "{foot_text:?}");
+            if glyphs == GlyphTier::Ascii {
+                assert!(transcript_text.is_ascii(), "{transcript_text:?}");
+                assert!(working_text.is_ascii(), "{working_text:?}");
+                assert!(bg_text.is_ascii(), "{bg_text:?}");
+                assert!(body_text.is_ascii(), "{body_text:?}");
+                assert!(foot_text.is_ascii(), "{foot_text:?}");
+            }
+        }
+    }
+
+    let mut bg_done_state = fixture::ready();
+    let mut queued_call = fixture::tool_completed(
+        "call_bg",
+        "shell",
+        json!({ "command": "cargo test", "background": true }),
+        "Queued in the background as task task_1 (waiting for resources)...",
+        1_000.0,
+        1_010.0,
+    );
+    if let plasma_protocol::AssistantPart::Tool { state, .. } = &mut queued_call
+        && let plasma_protocol::ToolState::Completed { metadata, .. } = state.as_mut()
+    {
+        *metadata = Some(json!({ "task_id": "task_1", "queued": true }));
+    }
+    fixture::load(
+        &mut bg_done_state,
+        vec![fixture::assistant(
+            "a2",
+            1_000.0,
+            1_020.0,
+            vec![queued_call],
+        )],
+    );
+    let bg_blocks = bg_done_state.blocks();
+    let bg_items = transcript::sequence(&bg_blocks, &[]);
+    let mut full = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
+    full.set_compact(false);
+    let n = full.measure(&bg_items, 2_000.0, 100);
+    let joined: String = full
+        .rows(&bg_items, 0..n)
+        .iter()
+        .map(row_text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("queued in background"), "{joined:?}");
+    assert!(!joined.contains("started in background"), "{joined:?}");
+    Ok(())
+}

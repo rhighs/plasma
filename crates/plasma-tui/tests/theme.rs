@@ -91,6 +91,21 @@ fn mono_and_no_color_emit_no_colour_and_keep_emphasis() {
         );
         assert!(has(TextRole::ModeOn, Modifier::BOLD));
         assert!(has(TextRole::Selected, Modifier::BOLD));
+        for role in [
+            TextRole::SandboxBorder,
+            TextRole::FeedbackError,
+            TextRole::Error,
+            TextRole::Failed,
+            TextRole::Waiting,
+        ] {
+            let style = theme.style(role);
+            assert_eq!(style.fg, None, "{role:?}");
+            assert_eq!(style.bg, None, "{role:?}");
+            assert!(
+                style.add_modifier.contains(Modifier::BOLD),
+                "{role:?} should be bold in Mono"
+            );
+        }
         for role in [TextRole::Faint, TextRole::Queued, TextRole::OverlayBorder] {
             assert!(has(role, Modifier::DIM), "{role:?}");
         }

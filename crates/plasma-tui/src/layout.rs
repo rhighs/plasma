@@ -438,7 +438,8 @@ pub enum SegmentKind {
     SystemCpu,
     SystemRam,
     SystemDisk,
-    Governor,
+    GovernorIdle,
+    GovernorActive,
     GovernorQueued,
 }
 
@@ -462,12 +463,13 @@ impl SegmentKind {
             Self::SystemDisk => 0,
             Self::SystemRam => 1,
             Self::SystemCpu => 2,
-            Self::Governor => 3,
+            Self::GovernorIdle => 3,
             Self::Place => 4,
-            Self::Context => 5,
-            Self::Cost => 6,
-            Self::Reasoning => 7,
-            Self::Keyword => 8,
+            Self::GovernorActive => 5,
+            Self::Context => 6,
+            Self::Cost => 7,
+            Self::Reasoning => 8,
+            Self::Keyword => 9,
             Self::Model
             | Self::Goal
             | Self::Waiting
@@ -475,7 +477,7 @@ impl SegmentKind {
             | Self::Subagents
             | Self::BgShells
             | Self::Connection
-            | Self::GovernorQueued => 7,
+            | Self::GovernorQueued => 10,
         }
     }
 }
@@ -767,15 +769,24 @@ fn append_system_stats(
     }
 }
 
-fn compact_bytes(bytes: u64) -> String {
+pub fn compact_bytes(bytes: u64) -> String {
     if bytes >= TIB {
         let tb = bytes as f64 / TIB as f64;
         format!("{tb:.1}T").replace(".0T", "T")
     } else if bytes >= GIB {
         let gb = bytes as f64 / GIB as f64;
-        format!("{gb:.1}G").replace(".0G", "G")
+        if (gb * 10.0).round() >= 10_240.0 {
+            "1T".to_owned()
+        } else {
+            format!("{gb:.1}G").replace(".0G", "G")
+        }
     } else {
-        format!("{}M", bytes.div_ceil(1 << 20))
+        let mib = bytes.div_ceil(1 << 20);
+        if mib >= 1024 {
+            "1G".to_owned()
+        } else {
+            format!("{mib}M")
+        }
     }
 }
 
@@ -795,6 +806,14 @@ fn append_governor_stats(
         TextRole::SystemStats
     };
     if status.queued > 0 {
+        if narrow {
+            segments.push(Segment::plain(
+                SegmentKind::GovernorQueued,
+                format!("{} queued", status.queued),
+                TextRole::Waiting,
+            ));
+            return;
+        }
         let mut parts = vec![SegmentPart {
             text: "gov ".to_owned(),
             role: TextRole::SystemStats,
@@ -809,7 +828,7 @@ fn append_governor_stats(
             text: format!("{} queued", status.queued),
             role: TextRole::Waiting,
         });
-        if !narrow && status.mem_limit_bytes > 0 {
+        if status.mem_limit_bytes > 0 {
             parts.push(SegmentPart {
                 text: format!(
                     " {}/{}",
@@ -847,13 +866,13 @@ fn append_governor_stats(
             });
         }
         segments.push(Segment {
-            kind: SegmentKind::Governor,
+            kind: SegmentKind::GovernorActive,
             parts,
         });
         return;
     }
     segments.push(Segment {
-        kind: SegmentKind::Governor,
+        kind: SegmentKind::GovernorIdle,
         parts: vec![
             SegmentPart {
                 text: "gov ".to_owned(),
@@ -897,7 +916,8 @@ pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec
                         | SegmentKind::SystemCpu
                         | SegmentKind::SystemRam
                         | SegmentKind::SystemDisk
-                        | SegmentKind::Governor
+                        | SegmentKind::GovernorIdle
+                        | SegmentKind::GovernorActive
                         | SegmentKind::GovernorQueued
                 )
         });
@@ -913,25 +933,89 @@ pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec
             .min_by_key(|segment| segment.kind.drop_rank())
             .map(|segment| segment.kind)
         else {
-            let Some(at) = segments.iter().position(|segment| {
-                !matches!(segment.kind, SegmentKind::Goal | SegmentKind::Subagents)
-            }) else {
+            let at = segments
+                .iter()
+                .position(|segment| segment.kind == SegmentKind::Model)
+                .or_else(|| {
+                    segments.iter().position(|segment| {
+                        !matches!(
+                            segment.kind,
+                            SegmentKind::Goal
+                                | SegmentKind::Subagents
+                                | SegmentKind::GovernorQueued
+                        )
+                    })
+                })
+                .or_else(|| {
+                    segments
+                        .iter()
+                        .position(|segment| segment.kind == SegmentKind::GovernorQueued)
+                });
+            let Some(at) = at else {
                 return segments;
             };
             let excess = measured(&rendered) - usize::from(width);
-            let segment = &mut segments[at];
-            let room = measure(&segment.text()).saturating_sub(excess);
+            let prev_width = measure(&segments[at].text());
+            let room = prev_width.saturating_sub(excess);
             if room == 0 {
                 segments.remove(at);
             } else {
-                let text = fit_end(&segment.text(), room, theme.overflow());
-                let role = segment.parts[0].role;
-                segment.parts = vec![SegmentPart { text, role }];
+                let fitted = fit_segment_parts(&segments[at].parts, room, theme.overflow());
+                let next_width: usize = fitted.iter().map(|part| measure(&part.text)).sum();
+                if fitted.is_empty() || next_width >= prev_width {
+                    segments.remove(at);
+                } else {
+                    segments[at].parts = fitted;
+                }
             }
             continue;
         };
         segments.retain(|segment| segment.kind != next);
     }
+}
+
+fn fit_segment_parts(parts: &[SegmentPart], room: usize, overflow: &str) -> Vec<SegmentPart> {
+    let total: usize = parts.iter().map(|part| measure(&part.text)).sum();
+    if total <= room {
+        return parts.to_vec();
+    }
+    let mark_w = grapheme_width(overflow);
+    let (keep, append_mark) = if room < mark_w {
+        (room, false)
+    } else {
+        (room - mark_w, true)
+    };
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for part in parts {
+        let mut text = String::new();
+        let mut clipped = false;
+        for grapheme in part.text.graphemes(true) {
+            let w = grapheme_width(grapheme);
+            if used.saturating_add(w) > keep {
+                clipped = true;
+                break;
+            }
+            text.push_str(grapheme);
+            used = used.saturating_add(w);
+        }
+        if !text.is_empty() {
+            out.push(SegmentPart {
+                text,
+                role: part.role,
+            });
+        }
+        if clipped {
+            break;
+        }
+    }
+    if append_mark {
+        out.push(SegmentPart {
+            text: overflow.to_owned(),
+            role: TextRole::Faint,
+        });
+    }
+    out
 }
 
 fn goal_segment(goal: &GoalFooter) -> Segment {

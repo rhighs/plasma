@@ -511,6 +511,11 @@ impl Theme {
             | TextRole::CommandPrompt
             | TextRole::ModeOn
             | TextRole::Injection
+            | TextRole::SandboxBorder
+            | TextRole::FeedbackError
+            | TextRole::Error
+            | TextRole::Failed
+            | TextRole::Waiting
                 if self.color == ColorTier::Mono =>
             {
                 style.add_modifier(Modifier::BOLD)

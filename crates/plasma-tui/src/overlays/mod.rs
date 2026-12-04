@@ -15,6 +15,15 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 pub const OVERLAY_ROWS: u16 = 12;
+pub const SETTINGS_OVERLAY_ROWS: u16 = 20;
+
+fn max_rows(kind: plasma_tui_core::Overlay) -> usize {
+    if kind == plasma_tui_core::Overlay::Settings {
+        usize::from(SETTINGS_OVERLAY_ROWS)
+    } else {
+        usize::from(OVERLAY_ROWS)
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct OverlayView {
@@ -24,7 +33,11 @@ pub struct OverlayView {
 }
 
 pub fn view(state: &AppState, now: f64, width: u16, theme: Theme) -> Option<OverlayView> {
-    view_in(state, now, width, usize::from(OVERLAY_ROWS), theme)
+    let cap = state
+        .overlays
+        .top()
+        .map_or(usize::from(OVERLAY_ROWS), max_rows);
+    view_in(state, now, width, cap, theme)
 }
 
 pub fn view_in(
@@ -35,48 +48,74 @@ pub fn view_in(
     theme: Theme,
 ) -> Option<OverlayView> {
     let surface = state.overlays.top_surface()?;
-    let mut lines = match surface_rows(state, surface) {
-        Rows::Loading => status("loading", TextRole::Faint, width, theme),
-        Rows::Error(error) => status(&format!("error: {error}"), TextRole::Failed, width, theme),
-        Rows::Empty(message) => status(message, TextRole::Faint, width, theme),
-        Rows::NoMatch(message) => status(message, TextRole::Faint, width, theme),
+    let rows = rows.min(max_rows(surface.kind()));
+    let (mut lines, above, below) = match surface_rows(state, surface) {
+        Rows::Loading => (status("loading", TextRole::Faint, width, theme), 0, 0),
+        Rows::Error(error) => (
+            status(&format!("error: {error}"), TextRole::Failed, width, theme),
+            0,
+            0,
+        ),
+        Rows::Empty(message) => (status(message, TextRole::Faint, width, theme), 0, 0),
+        Rows::NoMatch(message) => (status(message, TextRole::Faint, width, theme), 0, 0),
         Rows::Items(items) => {
-            let (visible, selected) = window(&items, surface.selected(), rows);
-            match surface.kind() {
-                plasma_tui_core::Overlay::Sessions => {
-                    sessions::lines(visible, selected, now, width, theme)
-                }
-                plasma_tui_core::Overlay::Models => models::lines(visible, selected, width, theme),
-                plasma_tui_core::Overlay::Agents => agents::lines(visible, selected, width, theme),
-                plasma_tui_core::Overlay::Questions => {
-                    questions::lines(visible, selected, now, width, theme)
-                }
-                plasma_tui_core::Overlay::Help => help::lines(visible, selected, width, theme),
-                plasma_tui_core::Overlay::Settings => {
-                    settings::lines(visible, selected, width, theme)
-                }
-                plasma_tui_core::Overlay::Goal => {
-                    answer::lines(&items, surface.selected(), width, rows, theme)
-                }
-                plasma_tui_core::Overlay::Skills
-                | plasma_tui_core::Overlay::Mcp
-                | plasma_tui_core::Overlay::Connect => {
-                    models::lines(visible, selected, width, theme)
-                }
-                plasma_tui_core::Overlay::Effort => {
-                    models::choice_lines(visible, selected, width, theme)
-                }
-                plasma_tui_core::Overlay::Form => {
-                    manage::form_lines(visible, selected, state.manage.form.as_ref(), width, theme)
-                }
-                plasma_tui_core::Overlay::Import => {
-                    manage::import_lines(visible, selected, width, theme)
-                }
-                plasma_tui_core::Overlay::Palette => palette_lines(visible, selected, width, theme),
+            if surface.kind() == plasma_tui_core::Overlay::Goal {
+                (
+                    answer::lines(&items, surface.selected(), width, rows, theme),
+                    0,
+                    0,
+                )
+            } else {
+                let (visible, selected, above, below) = window(&items, surface.selected(), rows);
+                let rendered = match surface.kind() {
+                    plasma_tui_core::Overlay::Sessions => {
+                        sessions::lines(visible, selected, now, width, theme)
+                    }
+                    plasma_tui_core::Overlay::Models => {
+                        models::lines(visible, selected, width, theme)
+                    }
+                    plasma_tui_core::Overlay::Agents => {
+                        agents::lines(visible, selected, width, theme)
+                    }
+                    plasma_tui_core::Overlay::Questions => {
+                        questions::lines(visible, selected, now, width, theme)
+                    }
+                    plasma_tui_core::Overlay::Help => help::lines(visible, selected, width, theme),
+                    plasma_tui_core::Overlay::Settings => settings::lines(
+                        visible,
+                        selected,
+                        &state.settings_custom,
+                        state.sandbox.is_some(),
+                        width,
+                        theme,
+                    ),
+                    plasma_tui_core::Overlay::Skills
+                    | plasma_tui_core::Overlay::Mcp
+                    | plasma_tui_core::Overlay::Connect => {
+                        models::lines(visible, selected, width, theme)
+                    }
+                    plasma_tui_core::Overlay::Effort => {
+                        models::choice_lines(visible, selected, width, theme)
+                    }
+                    plasma_tui_core::Overlay::Form => manage::form_lines(
+                        visible,
+                        selected,
+                        state.manage.form.as_ref(),
+                        width,
+                        theme,
+                    ),
+                    plasma_tui_core::Overlay::Import => {
+                        manage::import_lines(visible, selected, width, theme)
+                    }
+                    plasma_tui_core::Overlay::Palette => {
+                        palette_lines(visible, selected, width, theme)
+                    }
+                    plasma_tui_core::Overlay::Goal => Vec::new(),
+                };
+                (rendered, above, below)
             }
         }
     };
-    let rows = rows.min(usize::from(OVERLAY_ROWS));
     let marker = marker(true, theme);
     if let Some(selected) = lines.iter().position(|line| {
         line.spans
@@ -86,7 +125,7 @@ pub fn view_in(
         lines.drain(..(selected + 1).saturating_sub(rows));
     }
     lines.resize(rows, Line::default());
-    let title = match surface.kind() {
+    let mut title = match surface.kind() {
         plasma_tui_core::Overlay::Sessions => format!(
             "{}  {}",
             surface.kind().title(),
@@ -114,6 +153,14 @@ pub fn view_in(
         },
         kind => kind.title().to_string(),
     };
+    if above > 0 && below > 0 {
+        title.push_str(&format!("  {}{above} {}{below}", theme.up(), theme.down()));
+    } else if below > 0 {
+        title.push_str(&format!("  {} {below} more", theme.down()));
+    } else if above > 0 {
+        title.push_str(&format!("  {} {above} above", theme.up()));
+    }
+    let scrollable = above > 0 || below > 0;
     Some(OverlayView {
         title,
         lines,
@@ -131,7 +178,7 @@ pub fn view_in(
                     theme,
                 )
             } else {
-                footer_for_width(surface.kind(), width, theme)
+                footer_for_width_scrollable(surface.kind(), scrollable, width, theme)
             },
         ),
     })
@@ -235,6 +282,20 @@ fn footer_pairs(kind: plasma_tui_core::Overlay, theme: Theme) -> Vec<(String, &'
 
 pub fn footer_for_width(kind: plasma_tui_core::Overlay, width: u16, theme: Theme) -> Line<'static> {
     fit_key_hints(&footer_pairs(kind, theme), width, theme)
+}
+
+fn footer_for_width_scrollable(
+    kind: plasma_tui_core::Overlay,
+    scrollable: bool,
+    width: u16,
+    theme: Theme,
+) -> Line<'static> {
+    let mut pairs = footer_pairs(kind, theme);
+    if scrollable {
+        let at = pairs.len().saturating_sub(1);
+        pairs.insert(at, (format!("{}{}", theme.up(), theme.down()), "scroll"));
+    }
+    fit_key_hints(&pairs, width, theme)
 }
 
 pub fn request_zone(
@@ -568,17 +629,25 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
         .collect()
 }
 
-fn window(rows: &[Row], selected: usize, height: usize) -> (&[Row], usize) {
-    let height = height.min(usize::from(OVERLAY_ROWS));
+fn window(rows: &[Row], selected: usize, height: usize) -> (&[Row], usize, usize, usize) {
+    if height == 0 || rows.is_empty() {
+        return (&[], selected, 0, rows.len());
+    }
     if selected == usize::MAX {
-        return (&rows[..rows.len().min(height)], selected);
+        let end = rows.len().min(height);
+        return (&rows[..end], selected, 0, rows.len().saturating_sub(end));
     }
     let selected = selected.min(rows.len().saturating_sub(1));
     let start = selected
         .saturating_sub(height.saturating_sub(1))
         .min(rows.len().saturating_sub(height));
     let end = start.saturating_add(height).min(rows.len());
-    (&rows[start..end], selected.saturating_sub(start))
+    (
+        &rows[start..end],
+        selected.saturating_sub(start),
+        start,
+        rows.len().saturating_sub(end),
+    )
 }
 
 fn status(message: &str, role: TextRole, width: u16, theme: Theme) -> Vec<Line<'static>> {

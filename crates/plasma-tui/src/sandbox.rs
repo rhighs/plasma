@@ -35,10 +35,15 @@ impl Sandbox {
         theme: Theme,
         rest: impl FnOnce(u16) -> Line<'static>,
     ) -> Line<'static> {
-        let mut line = Line::from(Span::styled(
-            layout::fit_end(&self.0, usize::from(width), ""),
-            theme.style(TextRole::SandboxBorder),
-        ));
+        let label = if width < 52 {
+            layout::fit_end("SANDBOX", usize::from(width), "")
+        } else {
+            let cap = (usize::from(width) / 3)
+                .clamp(12, 26)
+                .min(usize::from(width));
+            layout::fit_end(&self.0, cap, theme.overflow())
+        };
+        let mut line = Line::from(Span::styled(label, theme.style(TextRole::SandboxBorder)));
         let used = u16::try_from(layout::measured(&line)).unwrap_or(width);
         let room = width.saturating_sub(used.saturating_add(2));
         if room > 0 {
@@ -150,6 +155,25 @@ mod tests {
         };
         assert_eq!(footer(80), "SANDBOX  alpine:3.23  ready");
         assert_eq!(footer(7), "SANDBOX");
+        assert_eq!(footer(50), "SANDBOX  ready");
+        let long = Sandbox("SANDBOX  ghcr.io/my-org/very-long-sandbox-image:2026-04".into());
+        for glyph in [
+            crate::theme::GlyphTier::Blocks,
+            crate::theme::GlyphTier::Ascii,
+        ] {
+            let t = Theme::new(crate::theme::ColorTier::TrueColor, glyph);
+            let mut rest_room = 0u16;
+            let line = long.footer(80, t, |room| {
+                rest_room = room;
+                Line::from("ready")
+            });
+            assert!(rest_room >= 52, "room={rest_room}");
+            let rendered = line.to_string();
+            assert!(rendered.contains(t.overflow()), "{rendered:?}");
+            if glyph == crate::theme::GlyphTier::Ascii {
+                assert!(rendered.is_ascii(), "{rendered:?}");
+            }
+        }
         let theme = Theme::new(
             crate::theme::ColorTier::Ansi16,
             crate::theme::GlyphTier::Blocks,

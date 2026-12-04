@@ -52,6 +52,8 @@ pub struct ToolPart {
     pub input: ToolInput,
     pub status: ToolStatus,
     pub executed: bool,
+    pub queued: bool,
+    pub queue_reason: Option<String>,
     pub metadata: Option<serde_json::Value>,
     pub content: Vec<ToolContent>,
     pub error: Option<StructuredError>,
@@ -190,6 +192,8 @@ impl Assistant {
                     input: ToolInput::Streaming(String::new()),
                     status: ToolStatus::Streaming,
                     executed: false,
+                    queued: false,
+                    queue_reason: None,
                     metadata: None,
                     content: Vec::new(),
                     error: None,
@@ -226,6 +230,8 @@ impl Assistant {
                 tool.input = ToolInput::Ready(settle_streaming_input(&tool.name, raw));
             }
             tool.status = ToolStatus::Error;
+            tool.queued = false;
+            tool.queue_reason = None;
             if tool.error.is_none() {
                 tool.error = Some(error.clone());
             }
@@ -549,12 +555,23 @@ fn tool_from_wire(
             time.completed,
         ),
     };
+    let (queued, queue_reason) = if status == ToolStatus::Running {
+        metadata
+            .as_ref()
+            .map(plasma_protocol::ToolOutputMetadata::from_value)
+            .filter(|facts| facts.queued == Some(true))
+            .map_or((false, None), |facts| (true, facts.queue_reason))
+    } else {
+        (false, None)
+    };
     ToolPart {
         id: id.to_string(),
         name: name.to_string(),
         input,
         status,
         executed: executed.unwrap_or(false),
+        queued,
+        queue_reason,
         metadata,
         content,
         error,
@@ -592,6 +609,8 @@ pub struct ToolCall {
     pub part_index: usize,
     pub status: ToolStatus,
     pub executed: bool,
+    pub queued: bool,
+    pub queue_reason: Option<String>,
     pub started: Option<f64>,
     pub completed: Option<f64>,
     pub detail: Option<String>,
@@ -2153,6 +2172,9 @@ pub(crate) fn human_note(text: &str) -> String {
     if t.starts_with("Running in the background as task") {
         return "running in background".to_string();
     }
+    if t.starts_with("Queued in the background as task") {
+        return "queued in background".to_string();
+    }
     text.to_string()
 }
 
@@ -2572,23 +2594,35 @@ fn assistant_blocks(
                     let AssistantPart::Tool(tool) = &assistant.content[index] else {
                         break;
                     };
+                    let facts = tool
+                        .metadata
+                        .as_ref()
+                        .map(plasma_protocol::ToolOutputMetadata::from_value)
+                        .unwrap_or_default();
+                    let queued = tool.status == ToolStatus::Running
+                        && (tool.queued || facts.queued == Some(true));
+                    let queue_reason = queued
+                        .then(|| {
+                            tool.queue_reason
+                                .clone()
+                                .or_else(|| facts.queue_reason.clone())
+                        })
+                        .flatten();
                     calls.push(ToolCall {
                         id: tool.id.clone(),
                         name: tool.name.clone(),
                         part_index: index,
                         status: tool.status,
                         executed: tool.executed,
+                        queued,
+                        queue_reason,
                         started: tool.started.or(Some(tool.created)),
                         completed: tool.completed,
                         detail: span_detail(tool),
                         files: file_changes(tool),
                         output: tool_output(tool),
                         error: tool.error.as_ref().map(|error| error.message.clone()),
-                        facts: tool
-                            .metadata
-                            .as_ref()
-                            .map(plasma_protocol::ToolOutputMetadata::from_value)
-                            .unwrap_or_default(),
+                        facts,
                     });
                     index = index.saturating_add(1);
                 }
@@ -2652,6 +2686,8 @@ mod tests {
             input,
             status: ToolStatus::Running,
             executed: true,
+            queued: false,
+            queue_reason: None,
             metadata: None,
             content: Vec::new(),
             error: None,

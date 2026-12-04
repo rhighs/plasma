@@ -469,6 +469,7 @@ pub(crate) struct Runtime {
     mode: ScreenMode,
     remote: bool,
     page_rows: usize,
+    overlay_rows: usize,
     quit: bool,
     dirty: bool,
     drawn: tokio::time::Instant,
@@ -564,11 +565,14 @@ impl Runtime {
         let input_thread = Some(spawn_input(input_tx, Arc::clone(&input_stop)));
         let client = Arc::new(client);
         let ordered_tx = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
-        let mut state = AppState::default();
+        let mut state = AppState {
+            sandbox: sandbox.is_some().then(|| args.sandbox.clone()).flatten(),
+            keybinds: keymap.labels(),
+            configured_subagent_rows: config.subagent_rows,
+            screen: mode,
+            ..AppState::default()
+        };
         state.composer.set_process(wiring::process_tag());
-        state.keybinds = keymap.labels();
-        state.configured_subagent_rows = config.subagent_rows;
-        state.screen = mode;
         let reasoning_default = settings
             .thinking
             .or(config.session.thinking)
@@ -615,6 +619,7 @@ impl Runtime {
             mode,
             remote,
             page_rows: 0,
+            overlay_rows: 0,
             quit: false,
             dirty: true,
             drawn: tokio::time::Instant::now(),
@@ -1516,7 +1521,14 @@ impl Runtime {
 
     fn scroll(&mut self, delta: isize) {
         if !self.state.overlays.is_empty() {
-            self.send(Msg::OverlayMove { delta });
+            let page = if self.overlay_rows > 1 {
+                self.overlay_rows - 1
+            } else {
+                usize::from(overlays::OVERLAY_ROWS).saturating_sub(1).max(1)
+            };
+            self.send(Msg::OverlayMove {
+                delta: delta.saturating_mul(page as isize),
+            });
             return;
         }
         if self.form_id().is_some() {
@@ -1773,6 +1785,8 @@ impl Runtime {
         let location_loaded = matches!(&msg, Msg::LocationLoaded(_));
         let is_stats = matches!(&msg, Msg::SystemStatsLoaded { .. });
         let stats_before = is_stats.then(|| self.state.footer().system_stats);
+        let is_resources = matches!(&msg, Msg::Event(e) if e.event_type == "resources.updated");
+        let resources_before = is_resources.then(|| rendered_resources(&self.state));
         if let Msg::Event(event) = &msg {
             self.log.session_event(event);
         }
@@ -1788,7 +1802,9 @@ impl Runtime {
             self.poll_system_stats();
         }
         self.refresh_popup();
-        if !is_stats || stats_before != Some(self.state.footer().system_stats) {
+        if (!is_stats || stats_before != Some(self.state.footer().system_stats))
+            && (!is_resources || resources_before != Some(rendered_resources(&self.state)))
+        {
             self.dirty = true;
         }
     }
@@ -1882,8 +1898,8 @@ impl Runtime {
             if view.refresh_throttled(log, now) {
                 self.dirty = true;
             }
-            shell_live = crate::shell_view::stoppable(task);
-            if shell_live {
+            shell_live = crate::shell_view::live(task);
+            if shell_live || crate::shell_view::queued(task) {
                 self.dirty = true;
             }
         }
@@ -2053,7 +2069,8 @@ impl Runtime {
             return Ok(());
         };
         let task = self.state.tasks.task(&task_id).cloned();
-        let running = crate::shell_view::stoppable(task.as_ref());
+        let is_live = crate::shell_view::live(task.as_ref());
+        let can_stop = crate::shell_view::stoppable(task.as_ref());
         let view_height = match self.mode {
             ScreenMode::Fullscreen => size.height,
             ScreenMode::Inline => layout::inline_height(size.height),
@@ -2098,7 +2115,7 @@ impl Runtime {
                 theme,
             )
         } else {
-            crate::shell_view::footer_line(running, following, width, theme)
+            crate::shell_view::footer_line_for(is_live, can_stop, following, width, theme)
         };
 
         self.banner_visible = false;
@@ -2510,7 +2527,19 @@ impl Runtime {
     fn screen(&mut self, size: ratatui::layout::Size, panel: &agents::AgentPanel) -> (u16, Screen) {
         let width = size.width;
         let height = match self.mode {
-            ScreenMode::Inline => layout::inline_height(size.height),
+            ScreenMode::Inline => {
+                let base = layout::inline_height(size.height);
+                if self.state.overlays.top() == Some(Overlay::Settings) {
+                    let target = overlays::SETTINGS_OVERLAY_ROWS.saturating_add(6);
+                    size.height
+                        .saturating_sub(1)
+                        .min(target)
+                        .max(base)
+                        .min(size.height)
+                } else {
+                    base
+                }
+            }
             ScreenMode::Fullscreen => size.height,
         };
         let now = self.state.connection.now();
@@ -2564,6 +2593,7 @@ impl Runtime {
                 )
             }
         };
+        self.overlay_rows = overlay.as_ref().map_or(0, |view| view.lines.len());
         let prompt_rows = u16::try_from(prompt.len()).unwrap_or(u16::MAX);
         let height = match self.mode {
             ScreenMode::Inline => layout::inline_panel_height(
@@ -2572,7 +2602,8 @@ impl Runtime {
                 live.is_some(),
                 preferred_rows,
                 pending_rows,
-            ),
+            )
+            .max(height),
             ScreenMode::Fullscreen => height,
         };
         let view = layout::viewport_with_pending(
@@ -2892,6 +2923,48 @@ fn paste_into_overlay(state: &mut AppState, text: &str) -> Option<Msg> {
             Some(Msg::OverlayFilter { filter })
         }
     }
+}
+
+type RenderedResources = (
+    Option<(bool, u32, u32, Option<(String, String, u8)>)>,
+    Option<(bool, String, String, String, bool)>,
+);
+
+pub fn rendered_resources(state: &AppState) -> RenderedResources {
+    let footer = state.resource_status.as_ref().map(|status| {
+        let mem = (status.mem_limit_bytes > 0).then(|| {
+            let pct = ((u128::from(status.mem_used_bytes) * 100)
+                / u128::from(status.mem_limit_bytes))
+            .min(100) as u8;
+            let bucket = if pct >= 95 {
+                2
+            } else if pct >= 80 {
+                1
+            } else {
+                0
+            };
+            (
+                layout::compact_bytes(status.mem_used_bytes),
+                layout::compact_bytes(status.mem_limit_bytes),
+                bucket,
+            )
+        });
+        (status.enabled, status.active, status.queued, mem)
+    });
+    let settings = state
+        .overlays
+        .surface(Overlay::Settings)
+        .and(state.location.config.resources.as_ref())
+        .map(|res| {
+            (
+                res.enabled,
+                res.environment.clone(),
+                res.memory.clone(),
+                res.cpu.clone(),
+                res.persisted,
+            )
+        });
+    (footer, settings)
 }
 
 pub fn tick_redraws(state: &AppState) -> bool {

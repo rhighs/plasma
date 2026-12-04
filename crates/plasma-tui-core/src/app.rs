@@ -1054,6 +1054,7 @@ pub struct AppState {
     pub scroll: TranscriptScroll,
     pub scroll_hold: Option<String>,
     pub settings: crate::settings::Settings,
+    pub settings_custom: crate::settings::SettingsCustom,
     pub configured_subagent_rows: Option<crate::settings::SubagentRows>,
     pub screen: crate::config::ScreenMode,
     pub keybinds: BTreeMap<String, String>,
@@ -1064,6 +1065,8 @@ pub struct AppState {
     pub stop_ask: Option<StopAsk>,
     pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
     pub resource_status: Option<plasma_protocol::ResourceStatus>,
+    pub resources_live_seen: bool,
+    pub sandbox: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1513,5 +1516,26 @@ impl AppState {
 
     pub fn elapsed_ms(&self, started: f64) -> f64 {
         self.connection.now() - started
+    }
+
+    pub fn effective_resources(&self) -> plasma_protocol::ResourceSettings {
+        if let Some(res) = self.location.config.resources.clone() {
+            return res;
+        }
+        if self.sandbox.is_some() {
+            return plasma_protocol::ResourceSettings {
+                enabled: self.resource_status.as_ref().is_none_or(|s| s.enabled),
+                environment: "sandbox".to_owned(),
+                memory: "50%".to_owned(),
+                cpu: "50%".to_owned(),
+                max_processes: None,
+                persisted: false,
+                status: self.resource_status.clone(),
+            };
+        }
+        plasma_protocol::ResourceSettings {
+            persisted: true,
+            ..plasma_protocol::ResourceSettings::default()
+        }
     }
 }

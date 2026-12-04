@@ -380,7 +380,9 @@ fn collect(
             title: task.title.clone(),
             model,
             status: task.status,
-            started: task.time.started,
+            started: task.time.started.or_else(|| {
+                (queued(task.status) && task.time.created > 0.0).then_some(task.time.created)
+            }),
             completed: task.time.completed,
             input,
             output,
@@ -642,6 +644,9 @@ fn row(
         TaskStatus::Completed => (theme.check(), TextRole::Done),
         TaskStatus::Failed | TaskStatus::TimedOut => (theme.cross(), TextRole::Failed),
         TaskStatus::Cancelled => (theme.cross(), TextRole::Faint),
+        TaskStatus::Pending | TaskStatus::Blocked | TaskStatus::Ready if is_shell => {
+            (theme.dotted(), TextRole::Waiting)
+        }
         TaskStatus::Pending | TaskStatus::Blocked | TaskStatus::Ready => {
             (theme.dotted(), TextRole::Queued)
         }
@@ -744,7 +749,9 @@ fn row(
             theme.style(TextRole::Waiting),
         ));
     } else if queued(agent.status) {
-        let label = if agent.status == TaskStatus::Blocked {
+        let label = if is_shell {
+            format!("queued {} resources", theme.separator())
+        } else if agent.status == TaskStatus::Blocked {
             format!("blocked{separator}waiting for current work")
         } else {
             "queued".to_string()
@@ -780,24 +787,31 @@ fn row(
             spans.push(Span::styled(label, theme.style(TextRole::Faint)));
         }
     }
-    let end = if running { Some(now) } else { agent.completed };
+    let end = if running || queued(agent.status) {
+        Some(now)
+    } else {
+        agent.completed
+    };
     let elapsed = elapsed_between(agent.started, end)
         .map(|ms| duration(ms.min(3_599_940_000.0)))
         .unwrap_or_default();
     let stats_spans: Vec<Span<'static>> = if is_shell {
         if width + MARGIN >= 40 {
-            vec![
-                Span::styled("bg", theme.style(TextRole::CommandPrompt)),
-                Span::styled(
+            let mut s = vec![Span::styled("bg", theme.style(TextRole::CommandPrompt))];
+            if !elapsed.is_empty() {
+                s.push(Span::styled(
                     format!("{separator}{elapsed:>7}"),
                     theme.style(TextRole::Faint),
-                ),
-            ]
-        } else {
+                ));
+            }
+            s
+        } else if !elapsed.is_empty() {
             vec![Span::styled(
                 format!("{elapsed:>7}"),
                 theme.style(TextRole::Faint),
             )]
+        } else {
+            Vec::new()
         }
     } else if width + MARGIN >= 40 {
         let format_count = |n| match n {
@@ -805,19 +819,26 @@ fn row(
             Some(n) => compact(n),
             None => "-".to_string(),
         };
+        let suffix = if elapsed.is_empty() {
+            String::new()
+        } else {
+            format!("{separator}{elapsed:>7}")
+        };
         vec![Span::styled(
             format!(
-                "{:>6} in {:>6} out{separator}{elapsed:>7}",
+                "{:>6} in {:>6} out{suffix}",
                 format_count(agent.input),
                 format_count(agent.output)
             ),
             theme.style(TextRole::Faint),
         )]
-    } else {
+    } else if !elapsed.is_empty() {
         vec![Span::styled(
             format!("{elapsed:>7}"),
             theme.style(TextRole::Faint),
         )]
+    } else {
+        Vec::new()
     };
     let stats_width: usize = stats_spans
         .iter()
@@ -869,10 +890,13 @@ pub fn working(
             .map_or(now, |message| message.created);
         let (label, waiting) = match &state.retry_notice {
             Some((_, notice, _)) => (notice.text.clone(), true),
-            None => (
-                state.activity.get(session_id).cloned().unwrap_or_default(),
-                false,
-            ),
+            None => match queued_tool(state, session_id, theme) {
+                Some(queued) => (queued, true),
+                None => (
+                    state.activity.get(session_id).cloned().unwrap_or_default(),
+                    false,
+                ),
+            },
         };
         (
             label,
@@ -963,6 +987,37 @@ pub(crate) fn shimmer(text: &str, now: f64, theme: Theme) -> Vec<Span<'static>> 
         spans.push(Span::styled(run, style));
     }
     spans
+}
+
+fn queued_tool(state: &AppState, session_id: &str, theme: Theme) -> Option<String> {
+    let assistant = state
+        .transcript
+        .messages(session_id)
+        .iter()
+        .rev()
+        .find_map(|message| match &message.kind {
+            MessageKind::Assistant(assistant) => Some(assistant),
+            _ => None,
+        })?;
+    assistant.content.iter().rev().find_map(|part| match part {
+        AssistantPart::Tool(tool) if tool.status == ToolStatus::Running && tool.queued => {
+            let label = match tool
+                .queue_reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|reason| !reason.is_empty())
+            {
+                Some(reason) => format!(
+                    "queued {} {}",
+                    theme.separator(),
+                    theme.chrome_text(&one_line(reason))
+                ),
+                None => "queued for resources".to_string(),
+            };
+            Some(label)
+        }
+        _ => None,
+    })
 }
 
 fn activity(state: &AppState, session_id: &str) -> Option<String> {

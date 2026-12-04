@@ -233,7 +233,14 @@ fn status_bar_renders_governor_usage_and_queued_commands_across_all_tiers()
             ..StatusInput::default()
         })
         .iter()
-        .any(|s| matches!(s.kind, SegmentKind::Governor | SegmentKind::GovernorQueued))
+        .any(|s| {
+            matches!(
+                s.kind,
+                SegmentKind::GovernorIdle
+                    | SegmentKind::GovernorActive
+                    | SegmentKind::GovernorQueued
+            )
+        })
     );
 
     let queued = plasma_protocol::ResourceStatus {
@@ -290,4 +297,161 @@ fn status_bar_renders_governor_usage_and_queued_commands_across_all_tiers()
         }
     }
     Ok(())
+}
+
+#[test]
+fn compact_bytes_handles_gib_and_tib_rounding_boundaries() {
+    assert_eq!(layout::compact_bytes(0), "0M");
+    assert_eq!(layout::compact_bytes(1023 * (1 << 20)), "1023M");
+    assert_eq!(layout::compact_bytes(1023 * (1 << 20) + 1), "1G");
+    assert_eq!(layout::compact_bytes(GIB - 1), "1G");
+    assert_eq!(layout::compact_bytes(GIB), "1G");
+    assert_eq!(layout::compact_bytes((1023.96 * GIB as f64) as u64), "1T");
+    assert_eq!(layout::compact_bytes(TIB), "1T");
+}
+
+#[test]
+fn governor_idle_drops_before_place_while_governor_active_survives_place() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let idle = plasma_protocol::ResourceStatus {
+        enabled: true,
+        environment: "host".into(),
+        active: 0,
+        queued: 0,
+        ..Default::default()
+    };
+    let active = plasma_protocol::ResourceStatus {
+        enabled: true,
+        environment: "host".into(),
+        active: 1,
+        queued: 0,
+        mem_used_bytes: 4 * GIB,
+        mem_limit_bytes: 8 * GIB,
+        ..Default::default()
+    };
+    let base = StatusInput {
+        model: Some("anthropic/claude-sonnet-4"),
+        directory: Some("/Users/dev/plasma-workspace"),
+        branch: Some("main"),
+        ..StatusInput::default()
+    };
+
+    let idle_segs = layout::fitted_segments(
+        &StatusInput {
+            resources: Some(&idle),
+            ..base.clone()
+        },
+        60,
+        theme,
+    );
+    assert!(
+        idle_segs.iter().any(|s| s.kind == SegmentKind::Place),
+        "place should survive when idle governor drops: {idle_segs:?}"
+    );
+    assert!(
+        !idle_segs
+            .iter()
+            .any(|s| s.kind == SegmentKind::GovernorIdle),
+        "idle governor should drop before place: {idle_segs:?}"
+    );
+
+    let active_segs = layout::fitted_segments(
+        &StatusInput {
+            resources: Some(&active),
+            ..base
+        },
+        60,
+        theme,
+    );
+    assert!(
+        active_segs
+            .iter()
+            .any(|s| s.kind == SegmentKind::GovernorActive),
+        "active governor should survive past place: {active_segs:?}"
+    );
+    assert!(
+        !active_segs.iter().any(|s| s.kind == SegmentKind::Place),
+        "place should drop before active governor: {active_segs:?}"
+    );
+}
+
+#[test]
+fn narrow_governor_queued_truncates_model_first_and_preserves_waiting_role()
+-> Result<(), Box<dyn std::error::Error>> {
+    let queued = plasma_protocol::ResourceStatus {
+        enabled: true,
+        environment: "host".into(),
+        active: 2,
+        queued: 3,
+        mem_used_bytes: 4 * GIB,
+        mem_limit_bytes: 24 * GIB,
+        ..Default::default()
+    };
+    let input = StatusInput {
+        model: Some("anthropic/claude-opus-4-6-extremely-long-model-name"),
+        resources: Some(&queued),
+        ..StatusInput::default()
+    };
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyphs);
+            let segs = layout::fitted_segments(&input, 32, theme);
+            let gov = segs
+                .iter()
+                .find(|s| s.kind == SegmentKind::GovernorQueued)
+                .ok_or("GovernorQueued missing")?;
+            assert_eq!(gov.text(), "3 queued");
+            assert_eq!(gov.parts[0].role, TextRole::Waiting);
+            let wide_segs = layout::fitted_segments(&input, 60, theme);
+            let wide_gov = wide_segs
+                .iter()
+                .find(|s| s.kind == SegmentKind::GovernorQueued)
+                .ok_or("wide GovernorQueued missing")?;
+            assert!(
+                wide_gov
+                    .parts
+                    .iter()
+                    .any(|p| p.role == TextRole::Waiting && p.text.contains("3 queued")),
+                "{wide_gov:?}"
+            );
+            assert!(
+                wide_gov
+                    .parts
+                    .iter()
+                    .any(|p| p.role == TextRole::Running && p.text.contains("2 run")),
+                "{wide_gov:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rendered_resources_deduplicates_unchanged_ticks_and_detects_visible_changes() {
+    let mut state = common::ready();
+    state.resource_status = Some(plasma_protocol::ResourceStatus {
+        enabled: true,
+        active: 1,
+        queued: 0,
+        mem_used_bytes: 4 * GIB + 10 * (1 << 20),
+        mem_limit_bytes: 24 * GIB,
+        cpu_used_milli: 500,
+        ..Default::default()
+    });
+    let before = plasma_tui::runtime::rendered_resources(&state);
+    if let Some(status) = state.resource_status.as_mut() {
+        status.mem_used_bytes = 4 * GIB + 20 * (1 << 20);
+        status.cpu_used_milli = 900;
+    }
+    assert_eq!(before, plasma_tui::runtime::rendered_resources(&state));
+
+    if let Some(status) = state.resource_status.as_mut() {
+        status.queued = 1;
+    }
+    assert_ne!(before, plasma_tui::runtime::rendered_resources(&state));
 }

@@ -50,8 +50,10 @@ pub use prompt::OutboxEntry;
 pub use scroll::TranscriptScroll;
 pub use session::{SessionStatus, SessionSummary, Sessions, model_slug, parse_model_slug};
 pub use settings::{
-    COMPACT_AT, RESOURCE_CPU, RESOURCE_MEMORY, Setting, Settings, THEMES, step_compact_at,
-    step_resource_cpu, step_resource_memory,
+    COMPACT_AT, RESOURCE_CPU, RESOURCE_MEMORY, Setting, Settings, SettingsCustom, THEMES,
+    compact_at_choices, format_cpu_budget, resource_cpu_choices, resource_memory_choices,
+    step_compact_at, step_compact_at_with_custom, step_resource_cpu, step_resource_cpu_with_custom,
+    step_resource_memory, step_resource_memory_with_custom,
 };
 pub use tasks::TaskState;
 pub use todo::{TodoItem, TodoStatus};

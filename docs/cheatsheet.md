@@ -170,7 +170,7 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 | --- | --- | --- | --- |
 | `/help` | `ctrl+g` | client | Commands and keys. |
 | `/exit` | - | client | Quit plasma. |
-| `/settings` | - | client | Preferences, theme and skills. |
+| `/settings` | - | client | Preferences, theme, skills, compaction and resources. |
 
 ### Session
 

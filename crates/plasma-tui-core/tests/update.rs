@@ -2175,9 +2175,14 @@ fn settings_compact_at_steps_and_applies() -> Test {
         update(&mut state, Msg::OverlaySideways { delta: 1 }),
         [Effect::SetCompactionAt(90)]
     );
+    assert_eq!(detail(&state).as_deref(), Some("90%"));
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: 1 }),
+        [Effect::SetCompactionAt(95)]
+    );
     assert_eq!(
         update(&mut state, Msg::OverlaySideways { delta: -1 }),
-        [Effect::SetCompactionAt(80)]
+        [Effect::SetCompactionAt(90)]
     );
     update(&mut state, Msg::CompactionAtSaved(90));
     assert_eq!(detail(&state).as_deref(), Some("90%"));
@@ -2716,5 +2721,485 @@ fn settings_toggle_resource_governor_and_live_events_update_footer() -> Test {
     assert_eq!(res.queued, 3);
     assert_eq!(res.queued_foreground, 1);
     assert_eq!(res.queued_background, 2);
+    Ok(())
+}
+
+#[test]
+fn queued_foreground_shell_progress_tracks_and_clears_on_admission_and_completion() -> Test {
+    use plasma_tui_core::BlockKind;
+
+    let mut state = ready();
+    start_assistant(&mut state)?;
+    send_json(
+        &mut state,
+        "evt_s",
+        "session.tool.input.started",
+        1001.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "assistantMessageID": "msg_a",
+            "id": "call_q",
+            "name": "shell"
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_c",
+        "session.tool.called",
+        1002.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "assistantMessageID": "msg_a",
+            "id": "call_q",
+            "input": { "command": "cargo test" },
+            "executed": true
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_q",
+        "session.tool.progress",
+        1003.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "assistantMessageID": "msg_a",
+            "id": "call_q",
+            "metadata": {
+                "output": "",
+                "queued": true,
+                "queue_reason": "waiting for memory (4.0G / 4.0G)"
+            }
+        }),
+    )?;
+
+    let call = state
+        .blocks()
+        .into_iter()
+        .find_map(|b| match &b.kind {
+            BlockKind::ToolRun(run) => run.calls.first().cloned(),
+            _ => None,
+        })
+        .ok_or("missing tool call")?;
+    assert!(call.queued);
+    assert_eq!(
+        call.queue_reason.as_deref(),
+        Some("waiting for memory (4.0G / 4.0G)")
+    );
+
+    send_json(
+        &mut state,
+        "evt_admit",
+        "session.tool.progress",
+        1004.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "assistantMessageID": "msg_a",
+            "id": "call_q",
+            "metadata": {
+                "output": "running...\n",
+                "queued": false
+            }
+        }),
+    )?;
+    let admitted = state
+        .blocks()
+        .into_iter()
+        .find_map(|b| match &b.kind {
+            BlockKind::ToolRun(run) => run.calls.first().cloned(),
+            _ => None,
+        })
+        .ok_or("missing admitted call")?;
+    assert!(!admitted.queued);
+    assert_eq!(admitted.queue_reason, None);
+
+    send_json(
+        &mut state,
+        "evt_q2",
+        "session.tool.progress",
+        1005.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "assistantMessageID": "msg_a",
+            "id": "call_q",
+            "metadata": { "queued": true, "queue_reason": "re-queued" }
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_done",
+        "session.tool.success",
+        1006.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "assistantMessageID": "msg_a",
+            "id": "call_q",
+            "content": [{ "type": "text", "text": "ok" }],
+            "metadata": { "exit": 0 },
+            "executed": true
+        }),
+    )?;
+    let done = state
+        .blocks()
+        .into_iter()
+        .find_map(|b| match &b.kind {
+            BlockKind::ToolRun(run) => run.calls.first().cloned(),
+            _ => None,
+        })
+        .ok_or("missing done call")?;
+    assert!(!done.queued);
+    assert_eq!(done.queue_reason, None);
+    Ok(())
+}
+
+#[test]
+fn custom_budgets_step_without_teleporting_and_format_cpu_units() -> Test {
+    assert_eq!(plasma_tui_core::format_cpu_budget("4"), "4 cores");
+    assert_eq!(plasma_tui_core::format_cpu_budget("1"), "1 core");
+    assert_eq!(plasma_tui_core::format_cpu_budget("1.5"), "1.5 cores");
+    assert_eq!(plasma_tui_core::format_cpu_budget("80%"), "80%");
+
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::ConfigLoaded(serde_json::from_value(serde_json::json!([
+            {
+                "type": "document",
+                "path": "/c.toml",
+                "info": {
+                    "compaction": { "at": 67 },
+                    "resources": {
+                        "enabled": true,
+                        "environment": "host",
+                        "memory": "8GiB",
+                        "cpu": "4",
+                        "persisted": true
+                    }
+                }
+            }
+        ]))?),
+    );
+    submitted(&mut state, "/settings");
+    assert_eq!(state.settings_custom.compact_at, Some(67));
+    assert_eq!(
+        state.settings_custom.resource_memory.as_deref(),
+        Some("8GiB")
+    );
+    assert_eq!(state.settings_custom.resource_cpu.as_deref(), Some("4"));
+
+    let select_row = |state: &mut plasma_tui_core::AppState, id: &str| -> Result<(), String> {
+        let surface = state.overlays.top_surface().ok_or("no settings")?.clone();
+        let rows = plasma_tui_core::surface_rows(state, &surface);
+        let target = rows
+            .items()
+            .iter()
+            .position(|r| r.id == id)
+            .ok_or_else(|| format!("missing row {id}"))?;
+        let cur = surface.selected();
+        update(
+            state,
+            Msg::OverlayMove {
+                delta: target as isize - cur as isize,
+            },
+        );
+        Ok(())
+    };
+
+    select_row(&mut state, "compact:at")?;
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: 1 }),
+        [Effect::SetCompactionAt(70)]
+    );
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: -1 }),
+        [Effect::SetCompactionAt(67)]
+    );
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: -1 }),
+        [Effect::SetCompactionAt(60)]
+    );
+
+    select_row(&mut state, "res:memory")?;
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: 1 }),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                memory: Some("50%".into()),
+                ..Default::default()
+            }
+        )]
+    );
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: 1 }),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                memory: Some("60%".into()),
+                ..Default::default()
+            }
+        )]
+    );
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: -1 }),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                memory: Some("50%".into()),
+                ..Default::default()
+            }
+        )]
+    );
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: -1 }),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                memory: Some("8GiB".into()),
+                ..Default::default()
+            }
+        )]
+    );
+
+    select_row(&mut state, "res:cpu")?;
+    let cpu_row =
+        plasma_tui_core::surface_rows(&state, state.overlays.top_surface().ok_or("no settings")?)
+            .items()
+            .iter()
+            .find(|r| r.id == "res:cpu")
+            .and_then(|r| r.detail.clone());
+    assert_eq!(cpu_row.as_deref(), Some("4 cores"));
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: 1 }),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                cpu: Some("25%".into()),
+                ..Default::default()
+            }
+        )]
+    );
+    assert_eq!(
+        update(&mut state, Msg::OverlaySideways { delta: -1 }),
+        [Effect::SetResourceSettings(
+            plasma_protocol::ResourceSettingsPatch {
+                cpu: Some("4".into()),
+                ..Default::default()
+            }
+        )]
+    );
+
+    select_row(&mut state, "setting.subagent_rows")?;
+    assert!(update(&mut state, Msg::OverlaySideways { delta: 1 }).is_empty());
+    assert_eq!(
+        state.overlays.top(),
+        Some(plasma_tui_core::Overlay::Settings)
+    );
+
+    update(&mut state, Msg::PopOverlay);
+    assert_eq!(state.settings_custom, Default::default());
+    Ok(())
+}
+
+#[test]
+fn settings_cursor_stays_anchored_when_skill_settings_and_config_arrive_async() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "/settings");
+    let surface = state.overlays.top_surface().ok_or("settings")?.clone();
+    let rows = plasma_tui_core::surface_rows(&state, &surface);
+    let target = rows
+        .items()
+        .iter()
+        .position(|r| r.id == "res:memory")
+        .ok_or("res:memory")?;
+    update(
+        &mut state,
+        Msg::OverlayMove {
+            delta: target as isize - surface.selected() as isize,
+        },
+    );
+    update(
+        &mut state,
+        Msg::SkillSettingsLoaded {
+            settings: plasma_protocol::SkillSettings {
+                enabled: true,
+                model: false,
+            },
+            saved: false,
+        },
+    );
+    let surface = state.overlays.top_surface().ok_or("settings")?;
+    let rows = plasma_tui_core::surface_rows(&state, surface);
+    assert_eq!(
+        rows.items().get(surface.selected()).map(|r| r.id.as_str()),
+        Some("res:memory")
+    );
+
+    update(
+        &mut state,
+        Msg::ConfigLoaded(serde_json::from_value(serde_json::json!([
+            {
+                "type": "document",
+                "path": "/c.toml",
+                "info": {
+                    "resources": {
+                        "enabled": true,
+                        "environment": "host",
+                        "memory": "75%",
+                        "cpu": "80%",
+                        "persisted": false
+                    }
+                }
+            }
+        ]))?),
+    );
+    let surface = state.overlays.top_surface().ok_or("settings")?;
+    let rows = plasma_tui_core::surface_rows(&state, surface);
+    assert_eq!(
+        rows.items().get(surface.selected()).map(|r| r.id.as_str()),
+        Some("res:memory")
+    );
+    assert!(
+        rows.items()
+            .iter()
+            .any(|r| r.title == "resources (session only)")
+    );
+    Ok(())
+}
+
+#[test]
+fn sandbox_settings_hides_host_mutations_and_defaults_to_fifty_percent() -> Test {
+    let mut state = ready();
+    state.sandbox = Some("alpine:3.23".into());
+    state.location.info = Some(plasma_protocol::LocationInfo {
+        directory: "/workspace".into(),
+    });
+    let effects = submitted(&mut state, "/settings");
+    assert!(effects.is_empty(), "sandbox settings skips host skill RPC");
+    let surface = state.overlays.top_surface().ok_or("settings")?.clone();
+    let rows = plasma_tui_core::surface_rows(&state, &surface);
+    let items = rows.items();
+    assert!(items.iter().all(|r| !r.id.starts_with("skill:")));
+    assert!(items.iter().all(|r| r.id != "compact:at"));
+    assert!(
+        items
+            .iter()
+            .any(|r| r.title == "resources (sandbox · session only)")
+    );
+    assert_eq!(
+        items
+            .iter()
+            .find(|r| r.id == "res:memory")
+            .and_then(|r| r.detail.as_deref()),
+        Some("50%")
+    );
+    assert_eq!(
+        items
+            .iter()
+            .find(|r| r.id == "res:cpu")
+            .and_then(|r| r.detail.as_deref()),
+        Some("50%")
+    );
+    let dir_idx = items
+        .iter()
+        .position(|r| r.id == "info:directory")
+        .ok_or("directory row")?;
+    update(
+        &mut state,
+        Msg::OverlayMove {
+            delta: dir_idx as isize - surface.selected() as isize,
+        },
+    );
+    assert!(update(&mut state, Msg::OverlayAccept).is_empty());
+    assert_eq!(
+        state.overlays.top(),
+        Some(plasma_tui_core::Overlay::Settings)
+    );
+    assert!(state.composer.draft().is_empty());
+    Ok(())
+}
+
+#[test]
+fn startup_config_loaded_never_overwrites_newer_live_resources_until_resync() -> Test {
+    let mut state = ready();
+    send_json(
+        &mut state,
+        "live:res:1",
+        "resources.updated",
+        10_000.0,
+        serde_json::json!({
+            "enabled": true,
+            "environment": "host",
+            "active": 2,
+            "queued": 1,
+            "mem_used_bytes": 4_294_967_296u64,
+            "mem_limit_bytes": 8_589_934_592u64
+        }),
+    )?;
+    update(
+        &mut state,
+        Msg::ConfigLoaded(serde_json::from_value(serde_json::json!([
+            {
+                "type": "document",
+                "path": "/c.toml",
+                "info": {
+                    "resources": {
+                        "enabled": false,
+                        "environment": "host",
+                        "memory": "75%",
+                        "cpu": "80%",
+                        "persisted": true,
+                        "status": {
+                            "enabled": false,
+                            "environment": "host",
+                            "active": 0,
+                            "queued": 0
+                        }
+                    }
+                }
+            }
+        ]))?),
+    );
+    let live = state.footer().resources.ok_or("live resources")?;
+    assert!(live.enabled);
+    assert_eq!(live.active, 2);
+    assert_eq!(live.queued, 1);
+    assert_eq!(
+        state
+            .location
+            .config
+            .resources
+            .as_ref()
+            .map(|r| (r.enabled, r.memory.as_str())),
+        Some((true, "75%"))
+    );
+
+    let effects = send_json(
+        &mut state,
+        "reset:1",
+        "stream.reset",
+        12_000.0,
+        serde_json::json!(null),
+    )?;
+    assert!(effects.contains(&Effect::FetchConfig));
+    update(
+        &mut state,
+        Msg::ConfigLoaded(serde_json::from_value(serde_json::json!([
+            {
+                "type": "document",
+                "path": "/c.toml",
+                "info": {
+                    "resources": {
+                        "enabled": true,
+                        "environment": "host",
+                        "memory": "75%",
+                        "cpu": "80%",
+                        "persisted": true,
+                        "status": {
+                            "enabled": true,
+                            "environment": "host",
+                            "active": 0,
+                            "queued": 0
+                        }
+                    }
+                }
+            }
+        ]))?),
+    );
+    assert_eq!(state.footer().resources.map(|r| r.active), Some(0));
     Ok(())
 }
