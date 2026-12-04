@@ -35,6 +35,24 @@ fn state(r: &Reader) -> R<State> {
 }
 
 #[test]
+fn sqlite_only_history_is_not_treated_as_an_empty_store() -> R {
+    let dir = tempfile::tempdir()?;
+    let history = dir.path().join("kernel.db");
+    std::fs::write(&history, b"old sqlite history")?;
+
+    let error = match Store::open(dir.path()) {
+        Ok(_) => panic!("SQLite-only history must not be initialized as an empty store"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("kernel.db"));
+    assert!(history.is_file());
+    assert!(!dir.path().join("store").exists());
+    assert!(Reader::open_read_only(dir.path()).is_err());
+    assert!(history.is_file());
+    Ok(())
+}
+
+#[test]
 fn failed_batch_writes_nothing() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;

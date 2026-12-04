@@ -92,6 +92,10 @@ The agent's `monitor` tool runs a program periodically in the session directory.
 
 A check should print a short observation when it has something to report. Empty or unchanged results do not ping the agent. While the conversation is closed, only the latest pending observation per monitor is kept. Ask Plasma to list or stop its monitors in the same conversation.
 
+### SQLite history compatibility
+
+Plasma does not import history from the legacy `kernel.db` SQLite file. When a data directory contains that file but no current Plasma store or `events.jsonl` history, Plasma refuses to initialize an empty store over it. Keep the original file unchanged and use the Plasma version that created it to open that history; do not point a newer version at the same directory to start fresh. Copy the file to a separate backup before any manual recovery attempt. A future importer should be used only after it can verify and preserve the source database.
+
 ### Updates
 
 `plasma update [--channel stable|dev] [--check] [--source <dir>]` updates the installed binary explicitly in the foreground (Plasma never auto-updates in the background):

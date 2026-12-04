@@ -29,6 +29,7 @@ const INDEX_FILE: &str = "index.json";
 const META_FILE: &str = "meta.jsonl";
 const WRITE_LOCK: &str = ".write.lock";
 const LEGACY_LOG: &str = "events.jsonl";
+const LEGACY_SQLITE: &str = "kernel.db";
 const INDEX_VERSION: u32 = 2;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
@@ -40,6 +41,7 @@ pub enum Error {
     Duplicate(String),
     Io(std::io::Error),
     Json(serde_json::Error),
+    LegacySqlite(PathBuf),
 }
 
 impl fmt::Display for Error {
@@ -47,6 +49,11 @@ impl fmt::Display for Error {
         match self {
             Self::Locked(p) => write!(f, "store locked by another process: {}", p.display()),
             Self::Duplicate(id) => write!(f, "duplicate event id {id}"),
+            Self::LegacySqlite(path) => write!(
+                f,
+                "found legacy SQLite history at {} but no current Plasma store; this version cannot migrate it. Preserve the file and open it with the Plasma version that created it; do not initialize a new store in this data directory.",
+                path.display()
+            ),
             Self::Io(e) => e.fmt(f),
             Self::Json(e) => e.fmt(f),
         }
@@ -56,7 +63,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Locked(_) | Self::Duplicate(_) => None,
+            Self::Locked(_) | Self::Duplicate(_) | Self::LegacySqlite(_) => None,
             Self::Io(e) => Some(e),
             Self::Json(e) => Some(e),
         }
@@ -907,6 +914,14 @@ fn load_file_lines(
     Ok(pos)
 }
 
+fn reject_sqlite_only_history(dir: &Path) -> Result<()> {
+    let sqlite_path = dir.join(LEGACY_SQLITE);
+    if sqlite_path.is_file() && !exists(dir) {
+        return Err(Error::LegacySqlite(sqlite_path));
+    }
+    Ok(())
+}
+
 fn migrate_legacy_log(dir: &Path, store_dir: &Path) -> Result<()> {
     let legacy = dir.join(LEGACY_LOG);
     if !legacy.is_file() || store_dir.join(INDEX_FILE).is_file() {
@@ -952,6 +967,7 @@ pub struct Store {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
+        reject_sqlite_only_history(dir)?;
         private_dir(dir)?;
         let store_dir = dir.join(STORE_DIR);
         private_dir(&store_dir)?;
@@ -1177,6 +1193,7 @@ impl Reader {
                 format!("no store at {}", dir.display()),
             )));
         }
+        reject_sqlite_only_history(dir)?;
         let store_dir = dir.join(STORE_DIR);
         let mut state = State::new(store_dir.clone());
         if store_dir.join(INDEX_FILE).is_file() {
