@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,8 +11,7 @@ use agent_client_protocol_schema::v2::{
     CancelToolCallRequest, CancelToolCallResponse, CloseSessionRequest, CloseSessionResponse,
     DeleteSessionRequest, DeleteSessionResponse, Error, IdleStateUpdate, Implementation,
     InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
-    McpCapabilities, McpHttpCapabilities, McpServer, McpStdioCapabilities, NewSessionRequest,
-    NewSessionResponse, PROTOCOL_LEVEL_METHOD_NAMES, PromptCapabilities,
+    NewSessionRequest, NewSessionResponse, PROTOCOL_LEVEL_METHOD_NAMES, PromptCapabilities,
     PromptEmbeddedContextCapabilities, PromptRequest, PromptResponse, ReplayComplete, ReplayFrom,
     RequestId, ResumeSessionRequest, ResumeSessionResponse, RunningStateUpdate,
     SessionCapabilities, SessionDeleteCapabilities, SessionInfo, SessionListCursor, SessionUpdate,
@@ -20,7 +19,6 @@ use agent_client_protocol_schema::v2::{
 };
 use plasma_kernel::todo::TodoItem;
 use plasma_kernel::{Admission, Error as KernelError, Kernel, NewSession, kind};
-use plasma_mcp::{ServerCfg as McpServerCfg, Transport as McpTransport};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::io::AsyncWrite;
@@ -54,11 +52,7 @@ impl From<std::io::Error> for CallErr {
 pub(crate) struct Server<W> {
     kernel: Kernel,
     version: String,
-    base_mcp: Vec<McpServerCfg>,
-    base_mcp_off: Vec<(String, String)>,
     default_model: Option<String>,
-    session_mcp: BTreeMap<String, Vec<McpServerCfg>>,
-    applied_mcp: Vec<McpServerCfg>,
     registry: Arc<Mutex<SessionRegistry>>,
     wire: Wire<W>,
     initialized: bool,
@@ -71,31 +65,19 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
     pub(crate) fn new(
         kernel: Kernel,
         version: String,
-        base_mcp: Vec<McpServerCfg>,
         default_model: Option<String>,
         registry: Arc<Mutex<SessionRegistry>>,
         wire: Wire<W>,
     ) -> Self {
-        let base_mcp_off = kernel
-            .mcp_status()
-            .into_iter()
-            .filter(|s| s.state == "disabled")
-            .map(|s| (s.name, s.error.unwrap_or_default()))
-            .collect();
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
         let run_nonce = format!("{now_ms:x}_{}", std::process::id());
-        let applied_mcp = base_mcp.clone();
         Self {
             kernel,
             version,
-            base_mcp,
-            base_mcp_off,
             default_model,
-            session_mcp: BTreeMap::new(),
-            applied_mcp,
             registry,
             wire,
             initialized: false,
@@ -250,11 +232,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 .prompt(
                     PromptCapabilities::new()
                         .embedded_context(PromptEmbeddedContextCapabilities::new()),
-                )
-                .mcp(
-                    McpCapabilities::new()
-                        .stdio(McpStdioCapabilities::new())
-                        .http(McpHttpCapabilities::new()),
                 ),
         );
 
@@ -269,7 +246,11 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             req.system_prompt.is_some(),
             &req.additional_directories,
         )?;
-        let extra_mcp = validate_mcp_servers(&req.mcp_servers, &req.cwd.0)?;
+        if !req.mcp_servers.is_empty() {
+            return Err(Error::invalid_params()
+                .data("session MCP servers are not supported")
+                .into());
+        }
 
         let cwd_str = req.cwd.0.to_string_lossy().into_owned();
         let sid = self
@@ -295,7 +276,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 AttachedSession::new(req.cwd.0.clone(), snap.at, active_model.clone(), false, 0.0),
             );
         }
-        self.set_session_mcp(&sid, extra_mcp).await;
 
         let config_options = config::config_options(&self.kernel, active_model.as_deref());
         let available_commands = config::available_commands(&self.kernel, &req.cwd.0);
@@ -328,7 +308,11 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                     .into());
             }
         };
-        let extra_mcp = validate_mcp_servers(&req.mcp_servers, &req.cwd.0)?;
+        if !req.mcp_servers.is_empty() {
+            return Err(Error::invalid_params()
+                .data("session MCP servers are not supported")
+                .into());
+        }
 
         let sid = req.session_id.0.to_string();
         let reader = self.kernel.reader().await.map_err(map_kernel_error)?;
@@ -403,7 +387,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             }
             (msg_snap, running, tasks)
         };
-        self.set_session_mcp(&sid, extra_mcp).await;
 
         let replay_tool_sessions: HashMap<String, String> = tasks
             .iter()
@@ -534,7 +517,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         let sid = req.session_id.0.to_string();
 
         self.detach_session(&sid).await;
-        self.remove_session_mcp(&sid).await;
 
         self.kernel
             .delete(&sid)
@@ -587,7 +569,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
         }
 
         self.detach_session(&sid).await;
-        self.remove_session_mcp(&sid).await;
 
         Ok(CloseSessionResponse::new())
     }
@@ -849,41 +830,6 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
             reg.child_parents.remove(id);
         }
     }
-
-    async fn set_session_mcp(&mut self, sid: &str, extra: Vec<McpServerCfg>) {
-        self.session_mcp.insert(sid.to_owned(), extra);
-        self.recompute_mcp().await;
-    }
-
-    async fn remove_session_mcp(&mut self, sid: &str) {
-        if self.session_mcp.remove(sid).is_some() {
-            self.recompute_mcp().await;
-        }
-    }
-
-    async fn recompute_mcp(&mut self) {
-        let mut combined = self.base_mcp.clone();
-        for servers in self.session_mcp.values() {
-            for server in servers {
-                combined.retain(|s| s.name != server.name);
-                combined.push(server.clone());
-            }
-        }
-        if combined == self.applied_mcp {
-            return;
-        }
-        self.applied_mcp.clone_from(&combined);
-        let active_names: HashSet<&str> = combined.iter().map(|s| s.name.as_str()).collect();
-        let off = self
-            .base_mcp_off
-            .iter()
-            .filter(|(n, _)| !active_names.contains(n.as_str()))
-            .cloned()
-            .collect();
-        self.kernel
-            .mcp_apply(plasma_kernel::mcpcfg::Resolved { run: combined, off })
-            .await;
-    }
 }
 
 fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Result<T, Error> {
@@ -943,82 +889,6 @@ fn parse_slash_command(trimmed: &str) -> Option<(&str, &str)> {
         None => Some((rest, "")),
         _ => None,
     }
-}
-
-fn validate_mcp_servers(servers: &[McpServer], cwd: &Path) -> Result<Vec<McpServerCfg>, Error> {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut out = Vec::with_capacity(servers.len());
-
-    for server in servers {
-        match server {
-            McpServer::Stdio(s) => {
-                plasma_mcp::check_name(&s.name).map_err(|e| Error::invalid_params().data(e))?;
-                if !seen.insert(s.name.clone()) {
-                    return Err(Error::invalid_params()
-                        .data(format!("duplicate MCP server name `{}`", s.name)));
-                }
-                if !s.command.0.is_absolute() {
-                    return Err(Error::invalid_params().data(format!(
-                        "MCP stdio server `{}` command must be an absolute path",
-                        s.name
-                    )));
-                }
-                let env: Vec<(String, String)> = s
-                    .env
-                    .iter()
-                    .map(|e| (e.name.clone(), e.value.clone()))
-                    .collect();
-                out.push(McpServerCfg {
-                    name: s.name.clone(),
-                    transport: McpTransport::Stdio {
-                        command: s.command.0.to_string_lossy().into_owned(),
-                        args: s.args.clone(),
-                        env,
-                        cwd: Some(cwd.to_path_buf()),
-                    },
-                    tools: None,
-                    timeout: Duration::from_secs(60),
-                });
-            }
-            McpServer::Http(h) => {
-                plasma_mcp::check_name(&h.name).map_err(|e| Error::invalid_params().data(e))?;
-                if !seen.insert(h.name.clone()) {
-                    return Err(Error::invalid_params()
-                        .data(format!("duplicate MCP server name `{}`", h.name)));
-                }
-                let parsed = url::Url::parse(&h.url).map_err(|e| {
-                    Error::invalid_params()
-                        .data(format!("MCP HTTP server `{}` has invalid url: {e}", h.name))
-                })?;
-                if !matches!(parsed.scheme(), "http" | "https") {
-                    return Err(Error::invalid_params().data(format!(
-                        "MCP HTTP server `{}` url must use http or https",
-                        h.name
-                    )));
-                }
-                let headers: Vec<(String, String)> = h
-                    .headers
-                    .iter()
-                    .map(|hdr| (hdr.name.clone(), hdr.value.clone()))
-                    .collect();
-                out.push(McpServerCfg {
-                    name: h.name.clone(),
-                    transport: McpTransport::Http {
-                        url: h.url.clone(),
-                        headers,
-                    },
-                    tools: None,
-                    timeout: Duration::from_secs(60),
-                });
-            }
-            _ => {
-                return Err(Error::invalid_params()
-                    .data("unsupported MCP server transport (supported: stdio, http)"));
-            }
-        }
-    }
-
-    Ok(out)
 }
 
 fn replay_cost(

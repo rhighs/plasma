@@ -463,20 +463,23 @@ async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
             .and_then(|p| p.embedded_context.as_ref())
             .is_some()
     );
-    assert!(
-        sess_cap
-            .mcp
-            .as_ref()
-            .and_then(|m| m.stdio.as_ref())
-            .is_some()
-    );
-    assert!(
-        sess_cap
-            .mcp
-            .as_ref()
-            .and_then(|m| m.http.as_ref())
-            .is_some()
-    );
+    assert!(sess_cap.mcp.is_none());
+
+    let (unsupported, _) = h
+        .call(
+            4,
+            "session/new",
+            json!({
+                "cwd": h.cwd(),
+                "mcpServers": [{
+                    "type": "http",
+                    "name": "unconfigured-test-server",
+                    "url": "https://example.invalid/mcp"
+                }]
+            }),
+        )
+        .await?;
+    assert_eq!(unsupported["error"]["code"], -32602);
 
     h.shutdown().await;
     Ok(())
