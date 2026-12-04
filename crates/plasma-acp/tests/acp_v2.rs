@@ -379,6 +379,54 @@ impl AcpHarness {
 }
 
 #[tokio::test]
+async fn sessions_reject_additional_workspace_directories() -> TestResult {
+    let mut h = AcpHarness::start(Vec::new()).await?;
+    h.init_v2(1).await?;
+    let cwd = h.cwd();
+    let cwd_string = cwd.to_string_lossy().into_owned();
+
+    let (new_resp, _) = h
+        .call(
+            2,
+            "session/new",
+            json!({
+                "cwd": cwd_string.clone(),
+                "additionalDirectories": [cwd_string.clone()]
+            }),
+        )
+        .await?;
+    assert_eq!(new_resp["error"]["code"], -32602);
+    assert_eq!(
+        new_resp["error"]["data"],
+        "additionalDirectories are not supported by this agent"
+    );
+
+    let (created, _) = h
+        .call(3, "session/new", json!({ "cwd": cwd_string }))
+        .await?;
+    let session_id = created["result"]["sessionId"].as_str().unwrap();
+    let (resume_resp, _) = h
+        .call(
+            4,
+            "session/resume",
+            json!({
+                "sessionId": session_id,
+                "cwd": cwd_string,
+                "additionalDirectories": [cwd_string]
+            }),
+        )
+        .await?;
+    assert_eq!(resume_resp["error"]["code"], -32602);
+    assert_eq!(
+        resume_resp["error"]["data"],
+        "additionalDirectories are not supported by this agent"
+    );
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn initialize_negotiates_v2_and_rejects_v1_and_batches() -> TestResult {
     let mut h = AcpHarness::start(Vec::new()).await?;
 

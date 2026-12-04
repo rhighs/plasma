@@ -6,12 +6,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v2::{
-    AGENT_METHOD_NAMES, AgentCapabilities, CancelRequestNotification, CancelSessionNotification,
-    CancelTerminalRequest, CancelTerminalResponse, CancelToolCallRequest, CancelToolCallResponse,
-    CloseSessionRequest, CloseSessionResponse, DeleteSessionRequest, DeleteSessionResponse, Error,
-    IdleStateUpdate, Implementation, InitializeRequest, InitializeResponse, ListSessionsRequest,
-    ListSessionsResponse, McpCapabilities, McpHttpCapabilities, McpServer, McpStdioCapabilities,
-    NewSessionRequest, NewSessionResponse, PROTOCOL_LEVEL_METHOD_NAMES, PromptCapabilities,
+    AGENT_METHOD_NAMES, AbsolutePath, AgentCapabilities, CancelRequestNotification,
+    CancelSessionNotification, CancelTerminalRequest, CancelTerminalResponse,
+    CancelToolCallRequest, CancelToolCallResponse, CloseSessionRequest, CloseSessionResponse,
+    DeleteSessionRequest, DeleteSessionResponse, Error, IdleStateUpdate, Implementation,
+    InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
+    McpCapabilities, McpHttpCapabilities, McpServer, McpStdioCapabilities, NewSessionRequest,
+    NewSessionResponse, PROTOCOL_LEVEL_METHOD_NAMES, PromptCapabilities,
     PromptEmbeddedContextCapabilities, PromptRequest, PromptResponse, ReplayComplete, ReplayFrom,
     RequestId, ResumeSessionRequest, ResumeSessionResponse, RunningStateUpdate,
     SessionCapabilities, SessionDeleteCapabilities, SessionInfo, SessionListCursor, SessionUpdate,
@@ -264,11 +265,10 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
     async fn session_new(&mut self, params: Option<Value>) -> Result<NewSessionResponse, CallErr> {
         let req: NewSessionRequest = parse_params(params)?;
         validate_abs_dir(&req.cwd.0)?;
-        if req.system_prompt.is_some() {
-            return Err(Error::invalid_params()
-                .data("systemPrompt is not supported by this agent")
-                .into());
-        }
+        validate_session_workspace_options(
+            req.system_prompt.is_some(),
+            &req.additional_directories,
+        )?;
         let extra_mcp = validate_mcp_servers(&req.mcp_servers, &req.cwd.0)?;
 
         let cwd_str = req.cwd.0.to_string_lossy().into_owned();
@@ -315,11 +315,10 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 .data("cwd must be an absolute path")
                 .into());
         }
-        if req.system_prompt.is_some() {
-            return Err(Error::invalid_params()
-                .data("systemPrompt is not supported by this agent")
-                .into());
-        }
+        validate_session_workspace_options(
+            req.system_prompt.is_some(),
+            &req.additional_directories,
+        )?;
         let replay_start = match &req.replay_from {
             None => false,
             Some(ReplayFrom::Start(_)) => true,
@@ -890,6 +889,21 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
 fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Result<T, Error> {
     let val = params.ok_or_else(|| Error::invalid_params().data("missing params object"))?;
     serde_json::from_value(val).map_err(Error::from)
+}
+
+fn validate_session_workspace_options(
+    has_system_prompt: bool,
+    additional_directories: &[AbsolutePath],
+) -> Result<(), Error> {
+    if has_system_prompt {
+        return Err(Error::invalid_params().data("systemPrompt is not supported by this agent"));
+    }
+    if !additional_directories.is_empty() {
+        return Err(
+            Error::invalid_params().data("additionalDirectories are not supported by this agent")
+        );
+    }
+    Ok(())
 }
 
 fn validate_abs_dir(path: &Path) -> Result<(), Error> {
