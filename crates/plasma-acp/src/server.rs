@@ -24,7 +24,7 @@ use serde_json::Value;
 use tokio::io::AsyncWrite;
 use tokio::sync::{Mutex, oneshot};
 
-use crate::bridge::{AttachedSession, SessionRegistry};
+use crate::bridge::{AttachedSession, SessionRegistry, question_notice};
 use crate::config::{self, CONFIG_MODEL, CONFIG_THOUGHT_LEVEL};
 use crate::rpc::{Inbound, Wire};
 use crate::translate;
@@ -327,13 +327,35 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                 .into());
         }
 
-        let (msg_snap, running, tasks) = {
+        let (msg_snap, running, tasks, question_notices) = {
             let mut reg = self.registry.lock().await;
             let msg_snap = reader.messages(&sid).map_err(map_store_error)?;
             let replay_floor = msg_snap.at;
             let seeded_cost = replay_cost(&reader, &sid, replay_floor).map_err(map_store_error)?;
             let running = self.kernel.running(&sid);
-            let tasks = self.kernel.tasks(&sid).await.unwrap_or_default();
+            let tasks = self.kernel.tasks(&sid).await.map_err(map_kernel_error)?;
+            let mut notices = Vec::new();
+            for owner in std::iter::once(sid.as_str()).chain(
+                tasks
+                    .iter()
+                    .filter(|t| !t.done() && !t.session_id.is_empty())
+                    .map(|t| t.session_id.as_str()),
+            ) {
+                for asked in self
+                    .kernel
+                    .questions_for(owner)
+                    .await
+                    .map_err(map_kernel_error)?
+                {
+                    let q = &asked.question;
+                    if let Some(notice) = question_notice(&self.kernel, &q.id, q.blocking)
+                        .await
+                        .map_err(|e| Error::internal_error().data(e))?
+                    {
+                        notices.push((owner.to_owned(), notice));
+                    }
+                }
+            }
             let entry = reg.sessions.entry(sid.clone()).or_insert_with(|| {
                 AttachedSession::new(
                     stored_dir.clone(),
@@ -385,7 +407,7 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                     .entry(child_sid)
                     .or_insert_with(|| AttachedSession::new(child_cwd, 0, child_model, true, 0.0));
             }
-            (msg_snap, running, tasks)
+            (msg_snap, running, tasks, notices)
         };
 
         let replay_tool_sessions: HashMap<String, String> = tasks
@@ -431,6 +453,9 @@ impl<W: AsyncWrite + Unpin + Send> Server<W> {
                     .await?;
             }
 
+            for (owner, notice) in question_notices {
+                self.wire.send_update(owner.as_str(), notice).await?;
+            }
             let current_state = if running {
                 StateUpdate::Running(RunningStateUpdate::new())
             } else {

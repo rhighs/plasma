@@ -165,6 +165,7 @@ impl LocationState {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FormInput {
+    pending: bool,
     values: BTreeMap<String, String>,
     picks: BTreeMap<String, Vec<String>>,
     focus: usize,
@@ -193,6 +194,7 @@ impl FormInput {
         let mut input = Self {
             values,
             picks,
+            pending: false,
             focus: 0,
             option: 0,
             error: None,
@@ -224,6 +226,10 @@ impl FormInput {
 
     pub fn picks(&self, key: &str) -> &[String] {
         self.picks.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn pending(&self) -> bool {
+        self.pending
     }
 
     pub fn focus(&self) -> usize {
@@ -354,6 +360,10 @@ impl Requests {
         if self.forms.iter().any(|queued| queued.id == form.id) {
             return;
         }
+        self.insert_new(form);
+    }
+
+    fn insert_new(&mut self, form: FormInfo) {
         self.inputs
             .entry(form.id.clone())
             .or_insert_with(|| FormInput::for_form(&form));
@@ -374,8 +384,27 @@ impl Requests {
         self.inputs.get(form_id)
     }
 
+    pub(crate) fn begin_form(&mut self, form_id: &str) -> Option<String> {
+        let form = self.forms.iter().find(|f| f.id == form_id)?;
+        let input = self.inputs.get_mut(form_id)?;
+        if input.pending {
+            return None;
+        }
+        input.pending = true;
+        input.error = None;
+        Some(form.session_id.clone())
+    }
+
+    pub(crate) fn fail_form(&mut self, form_id: &str, message: String) {
+        self.invalidate_reads();
+        if let Some(input) = self.inputs.get_mut(form_id) {
+            input.pending = false;
+            input.set_error(Some(message));
+        }
+    }
+
     pub fn form_input_mut(&mut self, form_id: &str) -> Option<&mut FormInput> {
-        self.inputs.get_mut(form_id)
+        self.inputs.get_mut(form_id).filter(|input| !input.pending)
     }
 
     pub fn focus_form(&mut self, form_id: &str, delta: isize) {
@@ -384,7 +413,7 @@ impl Requests {
         };
         let fields = visible_fields(form);
         let count = fields.len();
-        let Some(input) = self.inputs.get_mut(form_id) else {
+        let Some(input) = self.inputs.get_mut(form_id).filter(|input| !input.pending) else {
             return;
         };
         if count == 0 {
@@ -406,7 +435,7 @@ impl Requests {
             return;
         };
         let fields = visible_fields(form);
-        let Some(input) = self.inputs.get_mut(form_id) else {
+        let Some(input) = self.inputs.get_mut(form_id).filter(|input| !input.pending) else {
             return;
         };
         let Some(field) = fields.get(input.focus) else {
@@ -439,7 +468,7 @@ impl Requests {
             return;
         };
         let fields = visible_fields(form);
-        let Some(input) = self.inputs.get_mut(form_id) else {
+        let Some(input) = self.inputs.get_mut(form_id).filter(|input| !input.pending) else {
             return;
         };
         let Some(field) = fields.get(input.focus) else {
@@ -503,7 +532,7 @@ impl Requests {
             .collect::<Vec<_>>();
         let single = matches!(field, FormField::String { .. });
         let key = field.key().to_string();
-        if let Some(input) = self.inputs.get_mut(form_id)
+        if let Some(input) = self.inputs.get_mut(form_id).filter(|input| !input.pending)
             && let Some(buffer) = input.values.get_mut(&key)
         {
             if single && input.option < picked.len() && picked.contains(buffer) {
@@ -541,7 +570,7 @@ impl Requests {
             return;
         }
         let key = field.key().to_string();
-        if let Some(input) = self.inputs.get_mut(form_id) {
+        if let Some(input) = self.inputs.get_mut(form_id).filter(|input| !input.pending) {
             if let FormField::String { options, .. } = field
                 && !options.is_empty()
                 && !typing_custom(input, field)
@@ -571,7 +600,7 @@ impl Requests {
             return;
         };
         let key = field.key().to_string();
-        let Some(input) = self.inputs.get_mut(form_id) else {
+        let Some(input) = self.inputs.get_mut(form_id).filter(|input| !input.pending) else {
             return;
         };
         if let FormField::Multiselect { options, .. } = field {
@@ -632,7 +661,7 @@ impl Requests {
             return false;
         };
         let fields = visible_fields(form);
-        let Some(input) = self.inputs.get_mut(form_id) else {
+        let Some(input) = self.inputs.get_mut(form_id).filter(|input| !input.pending) else {
             return false;
         };
         let Some(field) = fields.get(input.focus) else {
@@ -771,58 +800,45 @@ impl Requests {
     }
 
     pub fn replace_forms(&mut self, session_id: &str, forms: Vec<FormInfo>) {
-        let generation = self.generation;
-        let keep: Vec<&str> = forms.iter().map(|form| form.id.as_str()).collect();
-        let gone: Vec<String> = self
-            .forms
-            .iter()
-            .filter(|form| form.session_id == session_id && !keep.contains(&form.id.as_str()))
-            .map(|form| form.id.clone())
-            .collect();
-        self.forms.retain(|form| form.session_id != session_id);
-        for id in &gone {
-            self.inputs.remove(id);
-        }
-        if self.open.as_ref().is_some_and(|id| gone.contains(id)) {
-            self.open = None;
-        }
-        for form in forms {
-            self.queue_form(form);
-        }
-        self.generation = generation;
+        self.replace_matching(forms, |form| form.session_id == session_id);
     }
 
-    pub(crate) fn expire_blocking_questions(&mut self, session_id: &str) {
-        let expired: Vec<_> = self
+    pub(crate) fn defer_question(&mut self, id: &str) {
+        self.invalidate_reads();
+        if let Some(form) = self
             .forms
-            .iter()
-            .filter(|form| form.session_id == session_id && is_question(form) && !is_posted(form))
-            .map(|form| form.id.clone())
-            .collect();
-        for id in expired {
-            self.resolve_form(&id);
+            .iter_mut()
+            .find(|form| form.id == id && is_question(form))
+            && let Some(meta) = form.metadata.as_mut()
+        {
+            meta.insert("blocking".into(), false.into());
         }
     }
 
     pub fn replace_questions(&mut self, questions: Vec<FormInfo>) {
-        let generation = self.generation;
-        let keep: Vec<&str> = questions.iter().map(|form| form.id.as_str()).collect();
-        let gone: Vec<String> = self
-            .forms
-            .iter()
-            .filter(|form| is_question(form) && !keep.contains(&form.id.as_str()))
-            .map(|form| form.id.clone())
-            .collect();
-        for id in &gone {
-            self.resolve_form(id);
-        }
-        for form in questions {
-            match self.forms.iter_mut().find(|queued| queued.id == form.id) {
-                Some(queued) => *queued = form,
-                None => self.queue_form(form),
+        self.replace_matching(questions, is_question);
+    }
+
+    fn replace_matching(&mut self, forms: Vec<FormInfo>, matches: impl Fn(&FormInfo) -> bool) {
+        self.forms.retain(|queued| {
+            if !matches(queued) || self.inputs.get(&queued.id).is_some_and(FormInput::pending) {
+                return true;
+            }
+            if !forms.iter().any(|form| form.id == queued.id) {
+                self.inputs.remove(&queued.id);
+                if self.open.as_ref() == Some(&queued.id) {
+                    self.open = None;
+                }
+            }
+            false
+        });
+        for form in forms {
+            if let Some(queued) = self.forms.iter_mut().find(|queued| queued.id == form.id) {
+                *queued = form;
+            } else {
+                self.insert_new(form);
             }
         }
-        self.generation = generation;
     }
 }
 

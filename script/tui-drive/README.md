@@ -35,7 +35,7 @@ Pass `-S ID` to every command (or `export DRIVE_SESSION=ID`; the Bash tool of an
 
 ## End-to-end suite
 
-`e2e.py` runs the shared opaque-box TUI suite against the built binary. Build once, list the 77 cases, then run all cases or a focused tier/filter:
+`e2e.py` runs the shared opaque-box TUI suite against the built binary. Build once, list the 78 cases, then run all cases or a focused tier/filter:
 
 ```sh
 cargo build -p plasma-cli --bin plasma

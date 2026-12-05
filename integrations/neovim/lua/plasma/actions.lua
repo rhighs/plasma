@@ -65,8 +65,8 @@ function M.open(opts)
   local actions = {
     { 'Ask a question', '' },
     { 'Explain this code', 'Explain this code using the editor context. Do not edit it.' },
-    { 'Follow the callers', 'Trace the callers of this code and show me the relevant call site in a split. Do not edit.' },
-    { 'Find related tests', 'Show me the most relevant test for this code in a split. Do not edit.' },
+    { 'Follow the callers', 'Trace the callers of this code and cite the path and line of the relevant call site. Do not edit.' },
+    { 'Find related tests', 'Cite the path and line of the most relevant test for this code. Do not edit.' },
     { 'Settings: model and reasoning effort', '/settings' },
     { 'Stop current reply', '/cancel' },
     { 'Toggle chat', '__toggle__' },

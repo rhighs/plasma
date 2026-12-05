@@ -1442,7 +1442,7 @@ impl Kernel {
         let turn = async {
             let end = self.inner.ends.wait(&sid, Some(&rid));
             let admission = self
-                .prompt_files(&sid, &rid, &prompt, Vec::new(), false)
+                .enqueue(&sid, &rid, &prompt, Job::default(), true)
                 .await?;
             if admission == Admission::Duplicate {
                 if let Some(reason) = self.recorded_turn_reason(&sid, &rid).await? {
@@ -1570,7 +1570,9 @@ impl Kernel {
             return self.finish_task(t, token, None).await;
         };
         self.save(&t).await?;
-        if last.kind == kind::TURN_FINISHED && last.data["by"] != "restart" {
+        if last.kind == kind::TURN_FINISHED
+            && (last.data["by"] != "restart" || last.data["retryable"] == false)
+        {
             return self.settle(t, Ok(reason(last))).await;
         }
         let sid = t.session_id.clone();
@@ -2341,6 +2343,8 @@ mod worktree_tests {
         k.asks().insert(
             "ask1".into(),
             crate::Pending {
+                result: None,
+                cancel: CancellationToken::new(),
                 sid: child.clone(),
                 call_id: "c1".into(),
                 tx: tx1,
@@ -2349,6 +2353,8 @@ mod worktree_tests {
         k.asks().insert(
             "ask2".into(),
             crate::Pending {
+                result: None,
+                cancel: CancellationToken::new(),
                 sid: child.clone(),
                 call_id: "c2".into(),
                 tx: tx2,

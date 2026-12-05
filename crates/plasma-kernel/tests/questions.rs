@@ -470,7 +470,7 @@ async fn a_reply_after_the_session_ended_is_refused() -> Test {
 }
 
 #[tokio::test]
-async fn a_blocking_question_is_answered_by_id_and_expires_with_its_turn() -> Test {
+async fn a_live_blocking_question_is_answered_by_id() -> Test {
     let e = env()?;
     let (url, _) = serve(asker(true)).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
@@ -487,6 +487,18 @@ async fn a_blocking_question_is_answered_by_id_and_expires_with_its_turn() -> Te
     let bad = k.answer_question(&id, &json!({"q0": ["pg"]})).await;
     assert!(matches!(bad, Err(Error::Invalid(_))), "{bad:?}");
     k.answer_question(&id, &json!({"q0": "pg"})).await?;
+    let at_ack = events(&k, &sid).await?;
+    let close = at_ack
+        .iter()
+        .position(|e| e.kind == kind::REQUEST_RESOLVED)
+        .ok_or("missing receipt")?;
+    assert!(
+        at_ack[..close]
+            .iter()
+            .any(|e| e.kind == kind::MESSAGE_PART_UPDATED
+                && e.data.pointer("/data/status") == Some(&json!("completed"))
+                && e.data.pointer("/data/metadata/answers/Which db?") == Some(&json!("pg")))
+    );
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     let q = k.question(&id).await?;
     assert_eq!(q.question.status, QuestionStatus::Answered);
@@ -497,7 +509,7 @@ async fn a_blocking_question_is_answered_by_id_and_expires_with_its_turn() -> Te
 }
 
 #[tokio::test]
-async fn a_blocking_question_cut_off_by_a_restart_is_refused_as_expired() -> Test {
+async fn a_restarted_blocking_question_is_answered_without_replaying_its_turn() -> Test {
     let e = env()?;
     let (url, _) = serve(asker(true)).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
@@ -521,12 +533,27 @@ async fn a_blocking_question_cut_off_by_a_restart_is_refused_as_expired() -> Tes
             .is_some_and(|s| s.status == "idle")
     })
     .await?;
-    assert!(k.questions().await?.is_empty());
-    let late = k.answer_question(&id, &json!({"q0": "pg"})).await;
-    assert!(
-        matches!(&late, Err(Error::QuestionClosed(m)) if m.contains("expired")),
-        "{late:?}"
+    k.shutdown().await;
+    drop(k);
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let open = k.questions().await?;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].question.id, id);
+    assert!(!open[0].question.blocking);
+    assert_eq!(
+        events(&k, &sid)
+            .await?
+            .iter()
+            .filter(|e| e.kind == kind::TURN_STARTED)
+            .count(),
+        1
     );
+    k.answer_question(&id, &json!({"q0":"pg"})).await?;
+    assert_eq!(answers(&events(&k, &sid).await?).len(), 1);
+    assert!(matches!(
+        k.answer_question(&id, &json!({"q0":"again"})).await,
+        Err(Error::QuestionClosed(_))
+    ));
     k.shutdown().await;
     Ok(())
 }
@@ -574,7 +601,7 @@ async fn an_answer_is_routed_to_the_subagent_that_asked() -> Test {
 }
 
 #[tokio::test]
-async fn a_question_of_a_finished_subagent_is_stale_until_dismissed() -> Test {
+async fn answer_to_finished_child_is_delivered_to_parent_once() -> Test {
     let e = env()?;
     let (url, _) = serve(parent_and_child(vec![
         (
@@ -597,18 +624,17 @@ async fn a_question_of_a_finished_subagent_is_stale_until_dismissed() -> Test {
 
     let qs = k.questions().await?;
     assert_eq!(qs.len(), 1);
-    assert_eq!(qs[0].question.status, QuestionStatus::Expired);
+    assert_eq!(qs[0].question.status, QuestionStatus::Open);
     let id = qs[0].question.id.clone();
     let child_sid = qs[0].question.session_id.clone();
 
-    let late = k.answer_question(&id, &json!({"q0": "pg"})).await;
-    assert!(
-        matches!(&late, Err(Error::QuestionClosed(m)) if m.contains("stale")),
-        "{late:?}"
-    );
+    k.answer_question(&id, &json!({"q0":"pg"})).await?;
+    assert_eq!(answers(&events(&k, &sid).await?).len(), 1);
     assert!(answers(&events(&k, &child_sid).await?).is_empty());
-
-    k.dismiss_question(&id).await?;
+    assert!(matches!(
+        k.answer_question(&id, &json!({"q0":"again"})).await,
+        Err(Error::QuestionClosed(_))
+    ));
     assert!(k.questions().await?.is_empty());
     k.shutdown().await;
     Ok(())
@@ -640,7 +666,7 @@ async fn parallel_posted_questions_never_overshoot_the_cap() -> Test {
 }
 
 #[tokio::test]
-async fn a_restarted_task_does_not_reopen_the_questions_that_went_stale() -> Test {
+async fn previous_task_question_stays_addressable_after_task_restarts() -> Test {
     let e = env()?;
     let (url, _) = serve(parent_and_child(vec![
         (
@@ -662,7 +688,7 @@ async fn a_restarted_task_does_not_reopen_the_questions_that_went_stale() -> Tes
     })
     .await?;
     let qs = k.questions().await?;
-    assert_eq!(qs[0].question.status, QuestionStatus::Expired);
+    assert_eq!(qs[0].question.status, QuestionStatus::Open);
     let id = qs[0].question.id.clone();
 
     let task = k.tasks(&sid).await?.remove(0);
@@ -672,7 +698,68 @@ async fn a_restarted_task_does_not_reopen_the_questions_that_went_stale() -> Tes
     let qs = k.questions().await?;
     assert_eq!(qs.len(), 1);
     assert_eq!(qs[0].question.id, id);
-    assert_eq!(qs[0].question.status, QuestionStatus::Expired);
+    assert_eq!(qs[0].question.status, QuestionStatus::Open);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn deferred_form_preserves_duplicate_labels_and_complete_answers() -> Test {
+    let e = env()?;
+    let args =
+        json!({"questions":[{"question":"Which?"},{"question":"Which?"},{"question":"Last?"}]});
+    let (url, _) = serve(vec![
+        (|b| !has_tool(b), tool("q", "question", args), true),
+        (has_tool, text("done"), true),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    let req = until_in(&mut rx, &sid, kind::REQUEST_OPENED).await?;
+    let id = req.data["request_id"].as_str().ok_or("missing id")?;
+    k.defer_question(id).await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let q = k.question(id).await?.question;
+    assert!(!q.blocking);
+    let answers = json!({"q0":"a".repeat(2000), "q1":"b".repeat(2000), "q2":"tail marker"});
+    k.answer_question(id, &answers).await?;
+    let evs = events(&k, &sid).await?;
+    let closed = evs
+        .iter()
+        .find(|e| e.kind == kind::REQUEST_RESOLVED)
+        .ok_or("not closed")?;
+    assert_eq!(closed.data["reply"]["value"], answers);
+    let note = evs
+        .iter()
+        .find(|e| e.kind == kind::PROMPT_QUEUED && e.data["synthetic"] == true)
+        .ok_or("no note")?;
+    assert!(
+        note.data["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("Q: Last?\nA: tail marker"))
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_answer_is_queued_instead_of_waking_cancelled_tool() -> Test {
+    let e = env()?;
+    let (url, _) = serve(asker(true)).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    let req = until_in(&mut rx, &sid, kind::REQUEST_OPENED).await?;
+    let id = req.data["request_id"].as_str().ok_or("missing id")?;
+    assert!(k.interrupt(&sid));
+    k.answer_question(id, &json!({"q0":"later"})).await?;
+    let evs = events(&k, &sid).await?;
+    assert_eq!(answers(&evs).len(), 1);
+    assert_eq!(
+        evs.iter()
+            .filter(|e| e.kind == kind::REQUEST_RESOLVED)
+            .count(),
+        1
+    );
     k.shutdown().await;
     Ok(())
 }

@@ -19,15 +19,16 @@ pub struct FormLines {
 pub fn lines(
     form: &FormInfo,
     input: Option<&FormInput>,
+    opened: bool,
     width: u16,
     room: usize,
     theme: Theme,
 ) -> FormLines {
-    let full = render(form, input, width, false, theme);
+    let full = render(form, input, opened, width, false, theme);
     if full.lines.len() <= room {
         return full;
     }
-    let mut compact = render(form, input, width, true, theme);
+    let mut compact = render(form, input, opened, width, true, theme);
     if compact.head + compact.focus.len() + compact.tail <= room {
         return compact;
     }
@@ -50,15 +51,19 @@ pub fn lines(
     if tail_rows > 0 {
         lines.extend(tail.iter().take(tail_rows - 1).cloned());
         let last = input.map_or(0, FormInput::focus) + 1 >= visible_fields(form).len();
-        let (esc_key, esc_verb) = esc_pair(form);
-        lines.push(super::fit_key_hints(
-            &[
-                ("enter".to_string(), if last { "submit" } else { "next" }),
-                (esc_key.to_string(), esc_verb),
-            ],
-            width,
-            theme,
-        ));
+        let (esc_key, esc_verb) = esc_pair(opened);
+        if input.is_some_and(FormInput::pending) {
+            lines.push(Line::from("waiting for confirmation"));
+        } else {
+            lines.push(super::fit_key_hints(
+                &[
+                    ("enter".to_string(), if last { "submit" } else { "next" }),
+                    (esc_key.to_string(), esc_verb),
+                ],
+                width,
+                theme,
+            ));
+        }
     }
     FormLines {
         lines,
@@ -72,6 +77,7 @@ pub fn lines(
 fn render(
     form: &FormInfo,
     input: Option<&FormInput>,
+    opened: bool,
     width: u16,
     compact: bool,
     theme: Theme,
@@ -130,14 +136,18 @@ fn render(
     }
     lines.push(Line::default());
     let last = focus + 1 >= fields.len();
-    lines.push(hint_line(
-        fields.get(focus).copied(),
-        fields.len(),
-        last,
-        form,
-        width,
-        theme,
-    ));
+    if input.is_some_and(FormInput::pending) {
+        lines.push(Line::from("waiting for confirmation"));
+    } else {
+        lines.push(hint_line(
+            fields.get(focus).copied(),
+            fields.len(),
+            last,
+            opened,
+            width,
+            theme,
+        ));
+    }
     FormLines {
         tail: lines.len() - body,
         lines,
@@ -390,7 +400,7 @@ fn hint_line(
     focused: Option<&FormField>,
     fields: usize,
     last: bool,
-    form: &FormInfo,
+    opened: bool,
     width: u16,
     theme: Theme,
 ) -> Line<'static> {
@@ -407,13 +417,13 @@ fn hint_line(
         pairs.push((format!("{}{}", theme.left(), theme.right()), "tab"));
     }
     pairs.push(("enter".to_string(), if last { "submit" } else { "next" }));
-    let (esc_key, esc_verb) = esc_pair(form);
+    let (esc_key, esc_verb) = esc_pair(opened);
     pairs.push((esc_key.to_string(), esc_verb));
     super::fit_key_hints(&pairs, width, theme)
 }
 
-fn esc_pair(form: &FormInfo) -> (&'static str, &'static str) {
-    if plasma_tui_core::is_posted(form) {
+fn esc_pair(opened: bool) -> (&'static str, &'static str) {
+    if opened {
         ("esc", "back")
     } else {
         ("esc", "dismiss")

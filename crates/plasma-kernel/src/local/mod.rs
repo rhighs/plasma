@@ -591,21 +591,7 @@ impl Backend for Local {
                 .questions_for(session_id)
                 .await
                 .map_err(kernel_err)?;
-            let forms = qs
-                .into_iter()
-                .map(|a| {
-                    let q = &a.question;
-                    view::form(
-                        &q.session_id,
-                        &json!({
-                            "request_id": q.id,
-                            "questions": q.questions,
-                            "blocking": q.blocking,
-                        }),
-                        q.asked,
-                    )
-                })
-                .collect();
+            let forms = qs.iter().map(view::question).collect();
             decode(Value::Array(forms))
         })
     }

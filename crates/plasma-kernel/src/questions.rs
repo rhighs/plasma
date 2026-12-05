@@ -6,7 +6,6 @@ use crate::{Error, Kernel, Result, kind};
 
 pub(crate) const MAX_POSTED: usize = 16;
 const MAX_ANSWER: usize = 2000;
-const MAX_NOTE: usize = 4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -50,11 +49,7 @@ pub struct Asked {
 
 impl Asked {
     fn listed(&self) -> bool {
-        match self.question.status {
-            Status::Open => true,
-            Status::Expired => !self.question.blocking && self.question.closed.is_none(),
-            Status::Answered | Status::Cancelled => false,
-        }
+        self.question.status == Status::Open
     }
 }
 
@@ -82,6 +77,11 @@ pub(crate) fn fold(sid: &str, evs: &[Event]) -> Vec<Question> {
                     closed: None,
                 });
             }
+            kind::REQUEST_DEFERRED => {
+                if let Some(q) = out.iter_mut().find(|q| e.data["request_id"] == q.id) {
+                    q.blocking = false;
+                }
+            }
             kind::REQUEST_RESOLVED => {
                 let rid = e.data.get("request_id").and_then(Value::as_str);
                 let Some(q) = out
@@ -90,11 +90,12 @@ pub(crate) fn fold(sid: &str, evs: &[Event]) -> Vec<Question> {
                 else {
                     continue;
                 };
+                if e.data["reason"] == "expired" {
+                    q.blocking = false;
+                    continue;
+                }
                 q.status = match e.data.pointer("/reply/type").and_then(Value::as_str) {
                     Some("answer") => Status::Answered,
-                    _ if e.data.get("reason").and_then(Value::as_str) == Some("expired") => {
-                        Status::Expired
-                    }
                     _ => Status::Cancelled,
                 };
                 q.closed = Some(e.created);
@@ -104,8 +105,7 @@ pub(crate) fn fold(sid: &str, evs: &[Event]) -> Vec<Question> {
                     .iter_mut()
                     .filter(|q| q.status == Status::Open && q.blocking)
                 {
-                    q.status = Status::Expired;
-                    q.closed = Some(e.created);
+                    q.blocking = false;
                 }
             }
             _ => {}
@@ -114,8 +114,9 @@ pub(crate) fn fold(sid: &str, evs: &[Event]) -> Vec<Question> {
     out
 }
 
-const KINDS: [&str; 3] = [
+const KINDS: [&str; 4] = [
     kind::REQUEST_OPENED,
+    kind::REQUEST_DEFERRED,
     kind::REQUEST_RESOLVED,
     kind::TURN_FINISHED,
 ];
@@ -125,22 +126,12 @@ fn load(r: &Reader, sid: &str) -> Result<Vec<Asked>> {
         return Ok(Vec::new());
     };
     let mut qs = fold(sid, &r.aggregate_of(sid, &KINDS)?);
-    let posted = |q: &Question| q.status == Status::Open && !q.blocking;
-    if s.parent_id.is_some() && qs.iter().any(posted) {
-        let evs = r.events_where(kind::TASK_UPDATED, "$.task.session_id", sid)?;
-        let done = evs
-            .iter()
-            .filter(|e| {
-                e.data
-                    .pointer("/task/status")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| matches!(s, "completed" | "failed" | "cancelled"))
-            })
-            .map(|e| e.stream_seq)
-            .max();
-        if let Some(done) = done {
-            for q in qs.iter_mut().filter(|q| posted(q) && q.seq < done) {
-                q.status = Status::Expired;
+    if let Some(parent) = &s.parent_id {
+        for q in &mut qs {
+            if q.status == Status::Open
+                && r.has_in(parent, &format!("prompt:{parent}:answer:{}", q.id))?
+            {
+                q.status = Status::Answered;
             }
         }
     }
@@ -167,7 +158,13 @@ fn closed_message(q: &Question) -> &'static str {
 
 pub fn validate(questions: &Value, answer: &Value) -> std::result::Result<Value, String> {
     let mut out = serde_json::Map::new();
-    for (i, q) in questions.as_array().into_iter().flatten().enumerate() {
+    let fields = questions.as_array().ok_or("invalid question fields")?;
+    let mut labels = std::collections::HashSet::new();
+    let indexed = fields.iter().any(|q| {
+        let label = q["question"].as_str().unwrap_or("");
+        label.is_empty() || !labels.insert(label)
+    });
+    for (i, q) in fields.iter().enumerate() {
         let n = i + 1;
         let text = q.get("question").and_then(Value::as_str).unwrap_or("");
         let options: Vec<&str> = q
@@ -206,7 +203,7 @@ pub fn validate(questions: &Value, answer: &Value) -> std::result::Result<Value,
             }
             json!(s)
         };
-        let key = if text.is_empty() {
+        let key = if indexed {
             format!("q{i}")
         } else {
             text.to_owned()
@@ -216,10 +213,12 @@ pub fn validate(questions: &Value, answer: &Value) -> std::result::Result<Value,
     Ok(Value::Object(out))
 }
 
-fn note(id: &str, answers: &Value) -> (String, String) {
+fn note(id: &str, fields: &Value, answers: &Value) -> (String, String) {
     let mut text = String::new();
     let mut first = String::new();
-    for (q, a) in answers.as_object().into_iter().flatten() {
+    for (i, field) in fields.as_array().into_iter().flatten().enumerate() {
+        let q = field["question"].as_str().unwrap_or("");
+        let a = &answers[format!("q{i}")];
         let a = match a {
             Value::Array(v) => v
                 .iter()
@@ -232,9 +231,6 @@ fn note(id: &str, answers: &Value) -> (String, String) {
             first = q.chars().take(80).collect();
         }
         text.push_str(&format!("Q: {q}\nA: {a}\n"));
-    }
-    if let Some((i, _)) = text.char_indices().nth(MAX_NOTE) {
-        text.truncate(i);
     }
     (
         format!("<question-answer id=\"{id}\">\n{text}</question-answer>"),
@@ -319,70 +315,127 @@ impl Kernel {
             return Err(Error::QuestionClosed(closed_message(q).into()));
         }
         let answers = validate(&q.questions, answer).map_err(Error::Invalid)?;
-        if q.blocking {
-            if self.reply(id, Reply::Answer(answers)) {
-                return Ok(());
+        let reply = json!({"type":"answer", "value":answers});
+        if self.live_question(q)? {
+            let mut part = self
+                .asks()
+                .get(id)
+                .and_then(|p| p.result.clone())
+                .ok_or_else(|| {
+                    Error::Unavailable("The asking turn is ending; retry after it ends".into())
+                })?;
+            part.data["data"]["output"] = json!(answers.to_string());
+            part.data["data"]["metadata"] = json!({"answers":answers});
+            self.append(vec![part, resolved(q, "answered", reply)])
+                .await?;
+            self.send_question_reply(id, Reply::Answer(answers), true);
+            return Ok(());
+        }
+        let mut target = &q.session_id;
+        if let Some(parent) = &a.parent_id {
+            let events = self.read(|r| Ok(r.aggregate_of(parent, &[kind::TASK_UPDATED])?))?;
+            if events.iter().any(|e| {
+                e.stream_seq > q.seq
+                    && e.data.pointer("/task/session_id").and_then(Value::as_str)
+                        == Some(&q.session_id)
+                    && matches!(
+                        e.data.pointer("/task/status").and_then(Value::as_str),
+                        Some("completed" | "failed" | "cancelled" | "stopped")
+                    )
+            }) {
+                target = parent;
             }
+        }
+        let (text, desc) = note(id, &q.questions, answer);
+        let text = if target == &q.session_id {
+            text
+        } else {
+            format!(
+                "Answer to a question from finished child session {} ({}):\n{text}",
+                q.session_id, a.title
+            )
+        };
+        let mut closed = resolved(q, "answered", reply);
+        closed.aggregate_id.clone_from(target);
+        let job = crate::Job {
+            steer: true,
+            synthetic: Some(crate::Synthetic {
+                description: Some(desc),
+                metadata: Some(
+                    json!({"source":"question", "question_id":id, "session_id":q.session_id}),
+                ),
+            }),
+            question_resolution: Some(closed),
+            ..crate::Job::default()
+        };
+        if self
+            .enqueue(target, &format!("answer:{id}"), &text, job, true)
+            .await?
+            == crate::Admission::Duplicate
+        {
             return Err(Error::QuestionClosed(
-                "the question is no longer waiting for an answer".into(),
+                "the question was already resolved".into(),
             ));
         }
-        let (text, desc) = note(id, &answers);
-        let meta = json!({ "source": "question", "question_id": id });
-        self.synthetic(
-            &q.session_id,
-            &format!("answer:{id}"),
-            &text,
-            Some(desc),
-            Some(meta),
-            true,
-        )
-        .await?;
-        self.close_question(
-            &a,
-            "answered",
-            json!({ "type": "answer", "value": answers }),
-        )
-        .await
+        Ok(())
+    }
+
+    fn live_question(&self, q: &Question) -> Result<bool> {
+        if !q.blocking {
+            return Ok(false);
+        }
+        let asks = self.asks();
+        let pending = asks.get(&q.id).ok_or_else(|| {
+            Error::Unavailable(
+                "The asking turn is active in another client or is ending; retry after it ends"
+                    .into(),
+            )
+        })?;
+        Ok(!pending.cancel.is_cancelled())
     }
 
     pub async fn dismiss_question(&self, id: &str) -> Result<()> {
         let _serial = self.inner.question_lock.lock().await;
-        let a = self.question(id).await?;
-        let q = &a.question;
-        let stale = q.status == Status::Expired && !q.blocking && q.closed.is_none();
-        if q.status != Status::Open && !stale {
-            return Err(Error::QuestionClosed(closed_message(q).into()));
+        let q = self.question(id).await?.question;
+        if q.status != Status::Open {
+            return Err(Error::QuestionClosed(closed_message(&q).into()));
         }
-        if q.blocking {
-            if self.reply(id, Reply::Cancel) {
-                return Ok(());
-            }
-            return Err(Error::QuestionClosed(
-                "the question expired: the turn that asked it has ended".into(),
-            ));
-        }
-        self.close_question(&a, "dismissed", json!({ "type": "cancel" }))
-            .await
-    }
-
-    async fn close_question(&self, a: &Asked, reason: &str, reply: Value) -> Result<()> {
-        let q = &a.question;
-        let closed = NewEvent {
-            id: format!("question:{}:closed", q.id),
-            aggregate_id: q.session_id.clone(),
-            kind: kind::REQUEST_RESOLVED.to_owned(),
-            version: 1,
-            data: json!({ "request_id": q.id, "type": "question", "reply": reply, "reason": reason }),
-        };
-        match self.append(vec![closed]).await {
-            Err(Error::Store(plasma_store::Error::Duplicate(_))) => {
-                return Err(Error::QuestionClosed(
-                    "the question was already answered".into(),
-                ));
-            }
-            r => r?,
-        };
+        self.live_question(&q)?;
+        self.append(vec![resolved(&q, "dismissed", json!({"type":"cancel"}))])
+            .await?;
+        self.send_question_reply(
+            id,
+            Reply::Deny(Some("The user dismissed the question".into())),
+            true,
+        );
         Ok(())
     }
+
+    pub async fn defer_question(&self, id: &str) -> Result<()> {
+        let _serial = self.inner.question_lock.lock().await;
+        let q = self.question(id).await?.question;
+        if q.status != Status::Open {
+            return Err(Error::QuestionClosed(closed_message(&q).into()));
+        }
+        if q.blocking {
+            self.live_question(&q)?;
+            self.append(vec![deferred(&q.session_id, id)]).await?;
+            self.send_question_reply(id, Reply::Posted(id.to_owned()), true);
+        }
+        Ok(())
+    }
+}
+
+fn resolved(q: &Question, reason: &str, reply: Value) -> NewEvent {
+    NewEvent {
+        id: format!("question:{}:closed", q.id),
+        aggregate_id: q.session_id.clone(),
+        kind: kind::REQUEST_RESOLVED.to_owned(),
+        version: 1,
+        data: json!({"request_id":q.id, "type":"question", "reply":reply, "reason":reason}),
+    }
+}
+
+pub(crate) fn deferred(sid: &str, id: &str) -> NewEvent {
+    crate::ev(sid, kind::REQUEST_DEFERRED, json!({"request_id":id}))
 }

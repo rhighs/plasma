@@ -57,49 +57,39 @@ where
     let wire = Wire::new(writer);
     let rx = kernel.subscribe();
 
-    let bridge_cancel = cancel.child_token();
-    let bridge_handle = tokio::spawn(bridge::run(
-        kernel.clone(),
-        rx,
-        Arc::clone(&registry),
-        wire.clone(),
-        bridge_cancel.clone(),
-    ));
-
+    let bridge = bridge::run(kernel.clone(), rx, Arc::clone(&registry), wire.clone());
     let mut srv = Server::new(kernel, version, default_model, registry, wire);
     let mut reader = BufReader::new(reader);
 
-    let result = loop {
-        let next = tokio::select! {
-            () = cancel.cancelled() => break Ok(()),
-            line = read_bounded_line(&mut reader, MAX_LINE_BYTES) => line,
-        };
-        let msg = match next {
-            Ok(LineRead::Eof) => break Ok(()),
-            Ok(LineRead::TooLong) => Inbound::Error {
-                id: None,
-                error: Error::invalid_request().data("ACP JSON-RPC message exceeds 32 MiB limit"),
-            },
-            Ok(LineRead::Line(line)) => {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
+    let rpc = async {
+        loop {
+            let next = read_bounded_line(&mut reader, MAX_LINE_BYTES).await;
+            let msg = match next {
+                Ok(LineRead::Eof) => break Ok(()),
+                Ok(LineRead::TooLong) => Inbound::Error {
+                    id: None,
+                    error: Error::invalid_request()
+                        .data("ACP JSON-RPC message exceeds 32 MiB limit"),
+                },
+                Ok(LineRead::Line(line)) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    rpc::parse_line(trimmed)
                 }
-                rpc::parse_line(trimmed)
+                Err(e) => break Err(format!("ACP read error: {e}")),
+            };
+            if let Err(e) = srv.handle(msg).await {
+                break Err(format!("ACP write error: {e}"));
             }
-            Err(e) => break Err(format!("ACP read error: {e}")),
-        };
-        if let Err(e) = srv.handle(msg).await {
-            if e.kind() == std::io::ErrorKind::BrokenPipe {
-                break Ok(());
-            }
-            break Err(format!("ACP write error: {e}"));
         }
     };
-
-    bridge_cancel.cancel();
-    let _ = bridge_handle.await;
-    result
+    tokio::select! {
+        () = cancel.cancelled() => Ok(()),
+        result = bridge => result,
+        result = rpc => result,
+    }
 }
 
 enum LineRead {

@@ -1,7 +1,7 @@
 'use strict';
 
 const participantId = 'plasma.pair';
-const whyPrompt = 'Explain why this code behaves this way. Find the strongest supporting code or test and reveal the relevant lines beside me.';
+const whyPrompt = 'Explain why this code behaves this way. Find the strongest supporting code or test and cite the relevant paths and lines.';
 
 function recentHistory(vscode, turns, root) {
   const messages = [];

@@ -106,7 +106,7 @@ pub(crate) fn intercept(effect: &Effect) -> Option<Msg> {
         | Effect::FetchMessages { .. }
         | Effect::FetchActive { .. }
         | Effect::FetchForms { .. }
-        | Effect::FetchQuestions
+        | Effect::FetchQuestions { .. }
         | Effect::FetchTasks { .. }
         | Effect::CancelTasks { .. }
         | Effect::FetchLocation

@@ -585,7 +585,7 @@ async fn parallel_tool_results_record_their_own_elapsed_time() -> Test {
 }
 
 #[tokio::test]
-async fn interrupt_while_asking_cancels_the_request() -> Test {
+async fn interrupt_while_asking_detaches_the_request() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![tool(
         "call_1",
@@ -604,9 +604,10 @@ async fn interrupt_while_asking_cancels_the_request() -> Test {
     ));
 
     let evs = events(&k, &sid).await?;
-    let resolved = of(&evs, kind::REQUEST_RESOLVED);
-    assert_eq!(resolved.len(), 1);
-    assert_eq!(resolved[0].data["reply"]["type"], "cancel");
+    assert!(of(&evs, kind::REQUEST_RESOLVED).is_empty());
+    let q = k.question(&request_id(&req)?).await?.question;
+    assert!(!q.blocking);
+    assert_eq!(q.status, plasma_kernel::QuestionStatus::Open);
     assert_eq!(
         of(&evs, kind::TURN_FINISHED)[0].data["reason"],
         "interrupted"
@@ -1687,10 +1688,10 @@ async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
         r.session(&child)?.val.map(|s| s.status),
         Some("idle".into())
     );
-    assert_eq!(
-        of(&r.aggregate(&child)?, kind::TURN_FINISHED)[0].data["reason"],
-        "interrupted"
-    );
+    let child_events = r.aggregate(&child)?;
+    let end = &of(&child_events, kind::TURN_FINISHED)[0].data;
+    assert_eq!(end["reason"], "interrupted");
+    assert_ne!(end["by"], "user");
     k.shutdown().await;
     Ok(())
 }
@@ -2445,31 +2446,38 @@ async fn notified(
 #[tokio::test]
 async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -> Test {
     let e = env()?;
-    let (url, _) = serve(vec![
-        calls(&[
-            (
-                "call_a",
-                "agent",
-                json!({"description": "bg", "prompt": "work", "run_in_background": true}),
-            ),
-            (
-                "call_p",
-                "question",
-                json!({"questions": [{"question": "parent?"}]}),
-            ),
-        ]),
-        tool(
-            "call_c",
-            "question",
-            json!({"questions": [{"question": "child?"}]}),
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let first = calls(&[
+        (
+            "call_a",
+            "agent",
+            json!({"description": "bg", "prompt": "work", "run_in_background": true}),
         ),
-        text("child done"),
-    ])
+        (
+            "call_p",
+            "question",
+            json!({"questions": [{"question": "parent?"}]}),
+        ),
+    ]);
+    let (url, _) = serve_gated(
+        vec![
+            tool(
+                "call_c",
+                "question",
+                json!({"questions": [{"question": "child?"}]}),
+            ),
+            text("child done"),
+        ],
+        Some((|_| true, first, gate)),
+    )
     .await?;
     let mut c = cfg(&e.data, &url);
     c.queue = 1;
     let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "delegate").await?;
+    until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
+    assert_eq!(k.prompt(&sid, "r2", "later").await?, Admission::Queued(1));
+    release.send(()).map_err(|()| "gate closed")?;
     let mut child = None;
     for _ in 0..2 {
         let Signal::Durable(req) = until(&mut rx, kind::REQUEST_OPENED).await? else {
@@ -2479,7 +2487,6 @@ async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -
             child = Some(request_id(&req.data)?);
         }
     }
-    assert_eq!(k.prompt(&sid, "r2", "later").await?, Admission::Queued(1));
     assert!(k.reply(
         &child.ok_or("no child request")?,
         Reply::Answer(json!({"child?": "ok"}))
@@ -2759,26 +2766,29 @@ async fn a_tool_call_cut_off_by_the_output_limit_does_not_run() -> Test {
 #[tokio::test]
 async fn a_steering_prompt_joins_the_running_turn_and_a_queued_one_waits() -> Test {
     let e = env()?;
-    let (url, bodies) = serve(vec![
-        tool(
-            "call_q",
-            "question",
-            json!({"questions": [{"question": "continue?"}]}),
-        ),
-        text("both seen"),
-        text("later"),
-    ])
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let first = tool(
+        "call_q",
+        "question",
+        json!({"questions": [{"question": "continue?"}]}),
+    );
+    let (url, bodies) = serve_gated(
+        vec![text("both seen"), text("later")],
+        Some((|_| true, first, gate)),
+    )
     .await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "one").await?;
+    until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
+    assert_eq!(k.prompt(&sid, "r2", "two").await?, Admission::Queued(1));
+    k.prompt_files(&sid, "r3", "three", Vec::new(), false)
+        .await?;
+    release.send(()).map_err(|()| "gate closed")?;
     let req = until_in(&mut rx, &sid, kind::REQUEST_OPENED).await?;
     let rid = req.data["request_id"]
         .as_str()
         .ok_or("missing request_id")?
         .to_owned();
-    assert_eq!(k.prompt(&sid, "r2", "two").await?, Admission::Queued(1));
-    k.prompt_files(&sid, "r3", "three", Vec::new(), false)
-        .await?;
     assert!(k.reply(&rid, Reply::Answer(json!({"continue?": "yes"}))));
     until(&mut rx, kind::TURN_FINISHED).await?;
     until(&mut rx, kind::TURN_FINISHED).await?;
@@ -3643,6 +3653,98 @@ fn last_user(body: &Value) -> String {
         .and_then(|m| m.iter().rev().find(|m| m["role"] == "user"))
         .map(|m| m["content"].to_string())
         .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn pending_goal_jobs_follow_goal_edits_and_ignore_the_previous_turn_result() -> Test {
+    let e = env()?;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let (url, bodies) = serve_gated(
+        vec![text("working"), text("GOAL COMPLETE")],
+        Some((|_| true, text("GOAL COMPLETE"), gate)),
+    )
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "finish unrelated work").await?;
+    until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
+    for next in [
+        goal("one"),
+        json!({"goal": {"text": "one", "status": "paused"}}),
+        goal("two"),
+        json!({}),
+        goal("three"),
+        goal("four"),
+    ] {
+        k.set_metadata(&sid, next).await?;
+    }
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::PROMPT_CANCELLED).len(), 3);
+    release.send(()).map_err(|()| "gate closed")?;
+    goal_is(&k, &sid, "completed").await?;
+    let sent = bodies_of(&bodies)?;
+    assert_eq!(sent.len(), 3);
+    assert!(last_user(&sent[1]).contains("Session goal: four"));
+    assert!(last_user(&sent[2]).contains("Continue working toward the session goal: four"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_queued_monitor_does_not_replace_a_goal_continuation() -> Test {
+    let e = env()?;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let (url, bodies) = serve_gated(
+        vec![text("observation noted"), text("GOAL COMPLETE")],
+        Some((|_| true, text("working"), gate)),
+    )
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.set_monitor_session(Some(&sid));
+    k.set_metadata(&sid, goal("finish")).await?;
+    until_in(&mut rx, &sid, kind::STEP_STARTED).await?;
+    k.synthetic(
+        &sid,
+        "obs",
+        "observation",
+        None,
+        Some(json!({"type":"monitor"})),
+        false,
+    )
+    .await?;
+    release.send(()).map_err(|()| "gate closed")?;
+    goal_is(&k, &sid, "completed").await?;
+    let sent = bodies_of(&bodies)?;
+    assert_eq!(sent.len(), 3);
+    assert!(last_user(&sent[2]).contains("Continue working toward the session goal: finish"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_rejects_a_blocking_form_without_queuing_or_answering_it() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("ask", "question", json!({"questions":[{"question":"ship?"}]})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "ask").await?;
+    let id = request_id(&opened(&mut rx).await?)?;
+    for steer in [true, false] {
+        let err = k
+            .prompt_files(&sid, "chat", "yes", Vec::new(), steer)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains(&id));
+        assert!(err.to_string().contains("answer the form directly"));
+        assert!(k.input(&sid, "chat").await?.is_none());
+    }
+    assert!(k.reply(&id, Reply::Answer(json!({"ship?":"no"}))));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    k.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]

@@ -48,7 +48,8 @@ impl fmt::Display for Fail {
 impl std::error::Error for Fail {}
 
 pub(crate) const UNSUPPORTED_VERSION: i64 = -32022;
-const MODERN_CODES: [i64; 3] = [-32020, -32021, UNSUPPORTED_VERSION];
+pub(crate) const MISSING_CLIENT_CAPABILITY: i64 = -32021;
+const MODERN_CODES: [i64; 3] = [-32020, MISSING_CLIENT_CAPABILITY, UNSUPPORTED_VERSION];
 
 impl Fail {
     pub(crate) fn modern_code(&self) -> Option<i64> {

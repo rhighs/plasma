@@ -63,8 +63,7 @@ fn is_user_action(input: &Input) -> bool {
 
 pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
     let active = state.active_session();
-    let scope = state.request_scope();
-    let form = state.requests.form_in(&scope).is_some();
+    let form = request_head(state).is_some();
     let overlay = !state.overlays.is_empty();
     KeyContext {
         popup: popup && !form && !overlay,
@@ -78,9 +77,10 @@ pub fn key_context(state: &AppState, popup: bool) -> KeyContext {
         draft_empty: state.composer.draft().is_empty(),
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
         stop_ask: state.stop_ask.is_some(),
-        home: !overlay && state.home_navigates(),
-        home_selected: state.home_selected().is_some(),
-        home_shown: state.home_visible()
+        home: !form && !overlay && state.home_navigates(),
+        home_selected: !form && state.home_selected().is_some(),
+        home_shown: !form
+            && state.home_visible()
             && state.composer.draft().is_empty()
             && state.composer.mode() != plasma_tui_core::Mode::Shell,
     }
@@ -101,18 +101,37 @@ pub fn request_head(state: &AppState) -> Option<String> {
 pub struct RequestGuard {
     head: Option<String>,
     until: Option<Instant>,
+    undrawn: bool,
 }
 
 impl RequestGuard {
-    pub fn watch(&mut self, head: Option<String>, now: Instant) {
+    pub fn watch(&mut self, head: Option<String>) {
         if head == self.head {
             return;
         }
-        self.until = head.as_ref().map(|_| now + REQUEST_GUARD);
+        self.undrawn = head.is_some();
+        self.until = None;
         self.head = head;
     }
 
+    pub fn drawn(&mut self, now: Instant) {
+        if self.undrawn {
+            self.undrawn = false;
+            self.until = Some(now + REQUEST_GUARD);
+        }
+    }
+
+    pub fn key_guard(&mut self, key: KeyEvent, now: Instant) -> Option<bool> {
+        if self.undrawn || key.kind == KeyEventKind::Release {
+            return None;
+        }
+        Some(self.holds(now))
+    }
+
     pub fn holds(&mut self, now: Instant) -> bool {
+        if self.undrawn {
+            return true;
+        }
         let Some(until) = self.until else {
             return false;
         };
@@ -773,6 +792,7 @@ impl Runtime {
                     if let Err(error) = self.draw(size) {
                         break Err(format!("render failed: {error}"));
                     }
+                    self.guard.drawn(Instant::now());
                     self.dirty = false;
                     self.drawn = tokio::time::Instant::now();
                     if let Some(at) = self.started_at.take() {
@@ -844,8 +864,11 @@ impl Runtime {
         }
         match input {
             Input::Key(key) => {
-                self.guard_held =
-                    key.kind == KeyEventKind::Press && self.guard.holds(Instant::now());
+                self.watch_request();
+                let Some(held) = self.guard.key_guard(key, Instant::now()) else {
+                    return;
+                };
+                self.guard_held = held;
                 let context = if self.shell_view.is_some() {
                     KeyContext {
                         stop_ask: self.state.stop_ask.is_some(),
@@ -862,7 +885,9 @@ impl Runtime {
                 }
             }
             Input::Paste(text) => {
-                if !self.guard.holds(Instant::now()) {
+                self.watch_request();
+                if !self.guard.undrawn {
+                    self.guard_held = self.guard.holds(Instant::now());
                     self.paste(&text);
                 }
             }
@@ -890,7 +915,12 @@ impl Runtime {
     }
 
     fn watch_request(&mut self) {
-        self.guard.watch(request_head(&self.state), Instant::now());
+        let head = if self.history_view || self.shell_view.is_some() {
+            None
+        } else {
+            request_head(&self.state)
+        };
+        self.guard.watch(head);
     }
 
     fn paste(&mut self, text: &str) {
@@ -902,7 +932,7 @@ impl Runtime {
             return;
         }
         let context = self.context();
-        if context.form {
+        if context.form && !context.guard {
             if let Some(form) = self.form_id() {
                 for value in text.chars().filter(|value| *value != '\n') {
                     self.state.requests.insert_form(&form, value);

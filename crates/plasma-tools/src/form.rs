@@ -50,7 +50,7 @@ pub(crate) async fn ask_user(args: Value, ctx: &Ctx) -> Result<Output, Error> {
     }
     match ask(ctx, Request::Question(args)).await? {
         Reply::Posted(_) => Ok(Output {
-            text: "Question posted. The answer arrives later as a message; continue other work."
+            text: "Question posted to the inbox. No answer is available yet. Continue other work without assuming an answer."
                 .to_owned(),
             ..Output::default()
         }),

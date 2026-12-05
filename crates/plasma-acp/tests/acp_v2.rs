@@ -379,6 +379,49 @@ impl AcpHarness {
 }
 
 #[tokio::test]
+async fn questions_stay_open_after_acp_reports_the_inbox() -> TestResult {
+    for blocking in [false, true] {
+        let mut h = AcpHarness::start(vec![
+            script_tool(
+                "call_q",
+                "question",
+                json!({"blocking": blocking, "questions": [{"question": "Which database?"}]}),
+            ),
+            script_text("Waiting for a choice."),
+        ])
+        .await?;
+        h.init_v2(1).await?;
+        let (created, _) = h.call(2, "session/new", json!({"cwd": h.cwd()})).await?;
+        let sid = created["result"]["sessionId"]
+            .as_str()
+            .ok_or("no session")?;
+        let (ack, early) = h
+            .call(
+                3,
+                "session/prompt",
+                json!({"sessionId": sid, "prompt": [{"type": "text", "text": "go"}]}),
+            )
+            .await?;
+        assert!(ack.get("error").is_none(), "{ack}");
+        let mut updates: Vec<_> = early.into_iter().map(|u| u.update).collect();
+        if !updates
+            .iter()
+            .any(|u| matches!(u, SessionUpdate::StateUpdate(StateUpdate::Idle(_))))
+        {
+            updates.extend(h.drain_until_idle(sid).await?);
+        }
+        let qs = h.kernel.questions_for(sid).await?;
+        assert_eq!(qs.len(), 1);
+        let q = &qs[0].question;
+        assert!(!q.blocking);
+        let status = if blocking { "deferred" } else { "posted" };
+        assert!(updates.iter().any(|u| matches!(u, SessionUpdate::Notice(n) if n.title.contains(status) && n.description.as_deref().is_some_and(|s| s.contains("/questions") && s.contains(&q.id)))));
+        h.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn sessions_reject_additional_workspace_directories() -> TestResult {
     let mut h = AcpHarness::start(Vec::new()).await?;
     h.init_v2(1).await?;

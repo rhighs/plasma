@@ -82,11 +82,11 @@ exports.run = async function () {
     const replyText = 'Deterministic smoke reply.';
     await commands.executeCommand('plasma.showWhy');
     const trace = (await fs.readFile(path.join(run, 'events'), 'utf8')).trim().split('\n');
-    assert.deepEqual(trace, ['initialize', 'session/new', 'session/prompt', 'session/close', 'session/delete']);
+    assert.deepEqual(trace, ['initialize', 'session/new', 'session/prompt', 'session/close']);
     await commands.executeCommand('plasma.reply');
     assert.equal(visibleReply()?.document.getText(), replyText, 'missing streamed reply');
     assert.equal(window.activeTextEditor, source);
-    check.push('Show Me Why sent the dirty selection to the fake Plasma; Show Last Reply displayed both chunks beside the source. Session closed and deleted.');
+    check.push('Show Me Why sent the dirty selection to the fake Plasma; Show Last Reply displayed both chunks beside the source. Session closed without deleting its history.');
     await commands.executeCommand('plasma.settings');
     const afterSettings = (await fs.readFile(path.join(run, 'events'), 'utf8')).trim().split('\n');
     assert.deepEqual(afterSettings.slice(trace.length), ['initialize', 'session/new', 'session/close', 'session/delete']);

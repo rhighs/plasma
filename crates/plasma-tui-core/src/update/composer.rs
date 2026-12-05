@@ -91,6 +91,17 @@ pub(super) fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
             background,
         }];
     }
+    if state.composer.mode() == Mode::Prompt
+        && !state.composer.draft().trim().is_empty()
+        && state.requests.forms().iter().any(|form| {
+            form.session_id == session_id && !crate::is_posted(form) && !crate::is_stale(form)
+        })
+    {
+        state.set_notice(Notice::info(
+            "Chat not sent: answer the waiting form first. Your message is still in the composer.",
+        ));
+        return Vec::new();
+    }
     let Some(submitted) = state.composer.submit(&session_id) else {
         return Vec::new();
     };

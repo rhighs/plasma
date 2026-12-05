@@ -147,7 +147,27 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             forms,
             generation,
         } => session::forms_loaded(state, session_id, forms, generation),
-        Msg::QuestionsLoaded(questions) => {
+        Msg::FormSettled { form_id, cancelled } => {
+            session::settle_form(state, &form_id, cancelled, state.connection.now());
+            Vec::new()
+        }
+        Msg::FormFailed {
+            session_id,
+            form_id,
+            message,
+        } => {
+            state.requests.fail_form(&form_id, message.clone());
+            session::action_failed(state, Some(session_id), &message)
+        }
+        Msg::QuestionsLoaded {
+            generation,
+            questions,
+        } => {
+            if generation != state.requests.generation() {
+                return vec![Effect::FetchQuestions {
+                    generation: state.requests.generation(),
+                }];
+            }
             state.requests.replace_questions(questions);
             Vec::new()
         }
@@ -349,7 +369,9 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
     let mut effects = session::refetch_active(state);
     effects.push(Effect::FetchModelSelection);
     effects.extend(session::refetch_held_queues(state));
-    effects.push(Effect::FetchQuestions);
+    effects.push(Effect::FetchQuestions {
+        generation: state.requests.generation(),
+    });
     effects.push(Effect::FetchConfig);
     effects
 }

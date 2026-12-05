@@ -6,7 +6,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
-const { once } = require('node:events');
 const { run } = require('../transport');
 
 const write = (stream, msg) => stream.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
@@ -16,7 +15,7 @@ async function fixture(mode, realPlasma) {
   const log = line => fs.appendFileSync('events', line + '\n');
   const update = (update, sessionId = sid) => write(process.stdout, { method: 'session/update', params: { sessionId, update } });
   const lines = input => createInterface({ input })[Symbol.asyncIterator]();
-  let plasma, fromPlasma, server;
+  let plasma, fromPlasma;
   if (mode === 'real') {
     const env = { HOME: root, PATH: '/usr/bin:/bin', TMPDIR: root, XDG_RUNTIME_DIR: root };
     for (const k of ['CONFIG', 'DATA', 'STATE', 'CACHE']) env[`XDG_${k}_HOME`] = path.join(root, k);
@@ -26,6 +25,14 @@ async function fixture(mode, realPlasma) {
   try {
     for await (const line of lines(process.stdin)) {
       const msg = JSON.parse(line), { id, params, method } = msg;
+      if (id === 'approval' && !method) {
+        assert.equal(msg.error.code, -32601);
+        assert.match(msg.error.message, /not support.*permission/i);
+        assert.equal(msg.result, undefined);
+        log('permission unsupported');
+        update({ sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' });
+        continue;
+      }
       log(method);
       if (plasma) {
         if (method === 'session/prompt') { write(process.stdout, { id, error: { code: -1, message: 'Handshake complete; prompt not forwarded' } }); continue; }
@@ -43,12 +50,13 @@ async function fixture(mode, realPlasma) {
         if (mode === 'crash') process.exit(19);
         if (mode === 'oversize') { process.stdout.write('x'.repeat(1024 * 1024 + 1)); continue; }
         assert.equal(params.protocolVersion, 2);
+        assert.deepEqual(params.capabilities, {});
         result.protocolVersion = mode === 'wrong-version' ? 1 : 2;
       }
       if (method === 'session/new') {
         assert.equal(params.cwd, root);
+        assert.deepEqual(params.mcpServers, []);
         if (mode === 'settings') {
-          assert.deepEqual(params.mcpServers, []);
           const saved = fs.existsSync('selected') ? JSON.parse(fs.readFileSync('selected')) : {};
           const options = values => values.map(value => ({ value, name: value.toUpperCase() }));
           const configOptions = fs.existsSync('legacy') ? undefined : [
@@ -59,12 +67,6 @@ async function fixture(mode, realPlasma) {
           write(process.stdout, { id, result: { sessionId: sid, configOptions } });
           continue;
         }
-        [server] = params.mcpServers;
-        assert.equal(server.command, process.execPath);
-        assert.deepEqual(server.env, [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }]);
-        const dir = path.dirname(server.args[1]);
-        assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
-        fs.writeFileSync('address', server.args[1]);
         result.sessionId = sid;
         if (mode === 'rich') {
           result.configOptions = [
@@ -147,32 +149,10 @@ async function fixture(mode, realPlasma) {
           setInterval(() => {}, 60_000);
           continue;
         }
-        const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
-        const helper = spawn(server.command, server.args, { env, stdio: ['pipe', 'pipe', 'inherit'] });
-        const done = once(helper, 'close');
-        const responses = lines(helper.stdout);
-        let seq = 0;
-        async function request(method, params = {}) {
-          write(helper.stdin, { id: ++seq, method, params });
-          const response = JSON.parse((await responses.next()).value);
-          assert.equal(response.id, seq);
-          return response;
+        if (mode === 'permission') {
+          write(process.stdout, { method: 'session/request_permission', id: 'approval', params: { sessionId: sid } });
+          continue;
         }
-        assert.equal((await request('initialize', { protocolVersion: '2025-03-26' })).result.protocolVersion, '2025-03-26');
-        write(helper.stdin, { method: 'notifications/initialized' });
-        const names = (await request('tools/list')).result.tools.map(t => t.name);
-        for (const core of ['context', 'reveal', 'edit']) assert.ok(names.includes(core));
-        for (const [name, args] of [['eval', {}], ['context', { code: 'no' }], ['edit', { path: 'a' }]]) {
-          assert.equal((await request('tools/call', { name, arguments: args })).error.code, -32602);
-        }
-        const range = { path: 'a', start_line: 1, end_line: 2 };
-        for (const [name, args] of [['context', {}], ['edit', { ...range, text: 'hello', version: 3 }], ['reveal', range]]) {
-          const { result } = await request('tools/call', { name, arguments: args });
-          if (name === 'reveal') assert.equal(result.isError, true);
-          else assert.deepEqual(JSON.parse(result.content[0].text), { seen: name, args });
-        }
-        helper.stdin.end();
-        assert.deepEqual(await done, [0, null]);
         update(text('done'));
         update({ sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' });
         continue;
@@ -188,7 +168,7 @@ function setup(t, mode, realPlasma) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const plasmaPath = path.join(root, 'plasma');
   fs.writeFileSync(plasmaPath, `#!${process.execPath}\nprocess.argv.splice(2,Infinity,'--fixture',${JSON.stringify(mode)},${JSON.stringify(realPlasma)}); require(${JSON.stringify(__filename)});`, { mode: 0o700 });
-  return { root, prompt: 'local test', plasmaPath, onText() {}, onTool() { throw Error('Unexpected tool call'); } };
+  return { root, prompt: 'local test', plasmaPath, onText() {} };
 }
 module.exports = { setup };
 
@@ -197,21 +177,27 @@ if (process.argv[2] === '--fixture') {
 } else if (require.main === module) {
   const test = require('node:test');
   const events = root => fs.readFileSync(path.join(root, 'events'), 'utf8');
-  function cleaned(root) {
-    const address = fs.readFileSync(path.join(root, 'address'), 'utf8');
-    assert.equal(fs.existsSync(path.dirname(address)), false);
-  }
-  test('ACP admission, session-scoped text, actual stdio MCP child, validation and cleanup', { timeout: 12_000 }, async t => {
-    const opts = await setup(t, 'normal'), chunks = [], calls = [];
-    await run({ ...opts, onText: c => chunks.push(c), async onTool(name, args) {
-      calls.push(name);
-      if (name === 'reveal') throw Error('outside workspace');
-      return { seen: name, args };
-    } });
+  test('core chat streams only this session and closes without deleting unanswered questions', async t => {
+    const opts = setup(t, 'normal'), chunks = [];
+    await run({ ...opts, onText: c => chunks.push(c) });
     assert.deepEqual(chunks, ['start', 'done']);
-    assert.deepEqual(calls, ['context', 'edit', 'reveal']);
-    assert.match(events(opts.root), /session\/close\nsession\/delete/);
-    cleaned(opts.root);
+    assert.equal(events(opts.root), 'initialize\nsession/new\nsession/prompt\nsession/close\n');
+  });
+  test('a permission request is unsupported, not an approval or a user cancellation', async t => {
+    const opts = setup(t, 'permission'), notices = [];
+    await run({ ...opts, onNotice: n => notices.push(n) });
+    assert.match(events(opts.root), /permission unsupported/);
+    assert.match(notices[0].title, /No permission was granted/);
+  });
+  test('time spent reading a settings picker does not expire the session', async t => {
+    const opts = setup(t, 'settings');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    await run({ ...opts, configure() {
+      t.mock.timers.tick(10 * 60_000);
+      t.mock.timers.reset();
+      return { configId: 'model', value: 'a' };
+    } });
+    assert.match(events(opts.root), /session\/set_config_option/);
   });
   test('configure rejects unseen choices and cleans up without a prompt or write', async t => {
     const opts = setup(t, 'settings');
@@ -227,16 +213,21 @@ if (process.argv[2] === '--fixture') {
     assert.ok(picker.aborted);
     assert.equal(events(opts.root), 'initialize\nsession/new\nsession/close\nsession/delete\n');
   });
-  test('abort sends session/cancel and cleans up', { timeout: 8000 }, async t => {
-    const opts = await setup(t, 'cancel'), ctl = new AbortController();
-    await assert.rejects(run({ ...opts, signal: ctl.signal, onText: () => ctl.abort() }), { name: 'AbortError' });
-    assert.match(events(opts.root), /session\/cancel\nsession\/close\nsession\/delete/);
-    cleaned(opts.root);
+  test('an admitted chat turn can wait past five minutes until the user stops it', { timeout: 8000 }, async t => {
+    const opts = setup(t, 'cancel'), ctl = new AbortController();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    await assert.rejects(run({ ...opts, signal: ctl.signal, onText() {
+      setImmediate(() => {
+        t.mock.timers.tick(10 * 60_000);
+        t.mock.timers.reset();
+        ctl.abort();
+      });
+    } }), { name: 'AbortError' });
+    assert.match(events(opts.root), /session\/cancel\nsession\/close\n$/);
   });
-  test('bounds shutdown even if Plasma ignores close, delete, EOF and SIGTERM', { timeout: 8000 }, async t => {
+  test('bounds shutdown even if Plasma ignores close, EOF and SIGTERM', { timeout: 8000 }, async t => {
     const opts = await setup(t, 'stall-cleanup');
-    await assert.rejects(run(opts), /confirm deletion/);
-    cleaned(opts.root);
+    await assert.rejects(run(opts), /session\/close timed out/);
   });
   for (const [mode, error] of [['crash', /closed|exited/], ['wrong-version', /ACP v2/], ['oversize', /too large/]]) {
     test(`rejects ${mode}`, { timeout: 8000 }, async t => assert.rejects(run(await setup(t, mode)), error));
@@ -276,21 +267,19 @@ if (process.argv[2] === '--fixture') {
       [['model', 'openai/gpt-5'], ['thought_level', 'medium']],
       [['model', 'anthropic/claude-sonnet']],
     ]);
-    assert.equal(events(opts.root), 'initialize\nsession/new\nsession/prompt\nsession/close\nsession/delete\n');
-    cleaned(opts.root);
+    assert.equal(events(opts.root), 'initialize\nsession/new\nsession/prompt\nsession/close\n');
   });
   test('caps oversized thought streams and cleans up', { timeout: 8000 }, async t => {
     const opts = await setup(t, 'oversize-thought');
     await assert.rejects(run({ ...opts, onThought() {} }), /thought too large/i);
-    cleaned(opts.root);
   });
   const installed = (process.env.PATH || '').split(path.delimiter).map(d => path.resolve(d, 'plasma')).find(p => {
     try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile(); } catch { return false; }
   });
-  test('installed Plasma accepts v2 and stdio env in isolated HOME/XDG; never forwards prompt',
+  test('installed Plasma accepts core chat session in isolated HOME/XDG; never forwards prompt',
     { skip: installed ? false : 'plasma not installed', timeout: 20_000 }, async t => {
       const opts = await setup(t, 'real', installed);
       await assert.rejects(run(opts), /Handshake complete; prompt not forwarded/);
-      for (const method of ['initialize', 'session/new', 'session/close', 'session/delete']) assert.ok(events(opts.root).includes('accepted ' + method));
+      for (const method of ['initialize', 'session/new', 'session/close']) assert.ok(events(opts.root).includes('accepted ' + method));
     });
 }

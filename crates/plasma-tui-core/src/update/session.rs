@@ -328,7 +328,9 @@ pub(super) fn action_failed(
             session_id,
             generation: state.requests.generation(),
         },
-        Effect::FetchQuestions,
+        Effect::FetchQuestions {
+            generation: state.requests.generation(),
+        },
         fetch_active(state),
     ]
 }
@@ -419,27 +421,12 @@ pub(super) fn learn_parent(state: &AppState, session_id: &str) -> Vec<Effect> {
 pub(super) fn reply_form(state: &mut AppState, form_id: &str) -> Vec<Effect> {
     match state.requests.form_answer(form_id) {
         Ok(answer) => {
-            let Some(form) = state.requests.resolve_form(form_id) else {
+            let Some(session_id) = state.requests.begin_form(form_id) else {
                 return Vec::new();
             };
-            state.requests.reset_scroll();
-            let question = form
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.get("kind"))
-                .and_then(serde_json::Value::as_str)
-                == Some("question");
-            if !question {
-                let now = state.connection.now();
-                state.transcript.append_notice(
-                    &form.session_id,
-                    now,
-                    &format!("answered {}", form.title),
-                );
-            }
             vec![Effect::ReplyForm {
-                session_id: form.session_id,
-                form_id: form.id,
+                session_id,
+                form_id: form_id.to_string(),
                 answer,
             }]
         }
@@ -467,13 +454,12 @@ pub(super) fn open_question(state: &mut AppState, form_id: &str) -> Vec<Effect> 
 }
 
 pub(super) fn dismiss_question(state: &mut AppState, form_id: &str) -> Vec<Effect> {
-    let Some(form) = state.requests.resolve_form(form_id) else {
+    let Some(session_id) = state.requests.begin_form(form_id) else {
         return Vec::new();
     };
-    state.requests.reset_scroll();
     vec![Effect::CancelForm {
-        session_id: form.session_id,
-        form_id: form.id,
+        session_id,
+        form_id: form_id.to_string(),
     }]
 }
 
@@ -482,18 +468,21 @@ pub(super) fn cancel_form(state: &mut AppState, form_id: &str) -> Vec<Effect> {
         state.requests.close_open();
         return Vec::new();
     }
-    let Some(form) = state.requests.resolve_form(form_id) else {
-        return Vec::new();
-    };
-    state.requests.reset_scroll();
-    let now = state.connection.now();
-    state
-        .transcript
-        .append_notice(&form.session_id, now, &format!("cancelled {}", form.title));
-    vec![Effect::CancelForm {
-        session_id: form.session_id,
-        form_id: form.id,
-    }]
+    dismiss_question(state, form_id)
+}
+
+pub(super) fn settle_form(state: &mut AppState, form_id: &str, cancelled: bool, now: f64) {
+    if let Some(form) = state.requests.resolve_form(form_id) {
+        state.requests.reset_scroll();
+        if cancelled || !crate::is_question(&form) {
+            let verb = if cancelled { "cancelled" } else { "answered" };
+            state.transcript.append_notice(
+                &form.session_id,
+                now,
+                &format!("{verb} {}", form.title),
+            );
+        }
+    }
 }
 
 pub(super) fn interrupt(state: &mut AppState) -> Vec<Effect> {

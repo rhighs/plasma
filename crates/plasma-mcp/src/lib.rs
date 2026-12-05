@@ -235,6 +235,7 @@ pub struct Status {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CallError {
     Unknown(String),
+    InputRequired(String),
     Failed(String),
     Timeout(Duration),
     Cancelled,
@@ -244,7 +245,7 @@ impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unknown(n) => write!(f, "unknown tool: {n}"),
-            Self::Failed(m) => f.write_str(m),
+            Self::InputRequired(m) | Self::Failed(m) => f.write_str(m),
             Self::Timeout(d) => rpc::fmt_timeout(f, *d),
             Self::Cancelled => f.write_str("cancelled"),
         }
@@ -626,9 +627,33 @@ impl Servers {
                 }
                 return Err(CallError::Failed(msg));
             }
+            Err(
+                Fail::Rpc {
+                    code: rpc::MISSING_CLIENT_CAPABILITY,
+                    data,
+                    ..
+                }
+                | Fail::Status {
+                    code: Some(rpc::MISSING_CLIENT_CAPABILITY),
+                    data,
+                    ..
+                },
+            ) if link.modern() => {
+                let caps = data.as_ref().and_then(|d| d.get("requiredCapabilities"));
+                let names: Vec<_> = ["elicitation", "roots", "sampling"]
+                    .into_iter()
+                    .filter(|k| caps.is_some_and(|c| c.get(k).is_some()))
+                    .collect();
+                let kinds = if names.is_empty() {
+                    "not advertised by Plasma".into()
+                } else {
+                    names.join(", ")
+                };
+                return Err(tools::missing_capability(&kinds));
+            }
             Err(other) => return Err(CallError::Failed(other.to_string())),
         };
-        tools::render(&res).map_err(CallError::Failed)
+        tools::render(&res, link.modern())
     }
 
     pub async fn login(&self, name: &str) -> Result<String, String> {

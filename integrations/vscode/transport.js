@@ -1,11 +1,9 @@
 'use strict';
 
-const fs = require('node:fs/promises');
-const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { messages, send, serve } = require('./mcp');
+const { messages, send } = require('./mcp');
 
 function deferred() {
   let resolve, reject;
@@ -57,19 +55,17 @@ function extractToolUpdate(u) {
 
 async function run({
   root, prompt, configure, plasmaPath = 'plasma',
-  onTool, onText, onConfig, onThought, onToolUpdate, onPlan, onUsage, onCompaction, onNotice, signal,
+  onText, onConfig, onThought, onToolUpdate, onPlan, onUsage, onCompaction, onNotice, signal,
 }) {
   if (!path.isAbsolute(root) || (configure !== undefined ? typeof configure !== 'function' :
       typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 262144 ||
-      typeof onTool !== 'function' || typeof onText !== 'function')) throw Error('Invalid Plasma run arguments');
+      typeof onText !== 'function')) throw Error('Invalid Plasma run arguments');
   const abortError = () => Object.assign(Error('Plasma run cancelled'), { name: 'AbortError' });
   if (signal?.aborted) throw abortError();
-  const dir = configure ? undefined : await fs.mkdtemp('/tmp/plasma-vscode-');
-  const address = dir && path.join(dir, 'mcp.sock');
-  const pending = new Map(), sockets = new Set();
+  const pending = new Map();
   const idle = deferred(), stopped = deferred(), exited = deferred();
-  let child, sessionId, failure, closing = false, prompted = false, busy = false;
-  let nextId = 0, textBytes = 0, thoughtBytes = 0, stderr = '', toolTimer, turnDone = false;
+  let child, sessionId, failure, closing = false, prompted = false;
+  let nextId = 0, textBytes = 0, thoughtBytes = 0, stderr = '', turnDone = false;
   function fail(e) {
     if (!failure) failure = e;
     stopped.reject(e);
@@ -77,20 +73,6 @@ async function run({
   }
   const abort = () => fail(abortError());
   signal?.addEventListener('abort', abort, { once: true });
-  const deadline = setTimeout(() => fail(Error('Plasma turn timed out')), 5 * 60_000);
-  const server = net.createServer(socket => {
-    if (failure || closing || sockets.size >= 4) return socket.destroy();
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-    serve(socket, async (name, args) => {
-      if (busy || failure || closing || turnDone || !prompted) throw Error('Editor unavailable');
-      busy = true;
-      toolTimer = setTimeout(() => fail(Error('Editor tool timed out')), 30_000);
-      try { return await onTool(name, args); }
-      finally { clearTimeout(toolTimer); busy = false; }
-    });
-  });
-  server.on('error', fail);
 
   async function rpc(method, params, timeout = 15_000) {
     const id = ++nextId, p = deferred();
@@ -111,9 +93,10 @@ async function run({
       if (msg.error) p?.reject(Error(`Plasma: ${String(msg.error.message).slice(0, 2048)}`));
       else p?.resolve(msg.result);
     } else if (msg.id != null) {
-      const answer = msg.method === 'session/request_permission' ? { result: { outcome: { outcome: 'cancelled' } } } :
-        { error: { code: -32601, message: 'Method not supported' } };
-      send(child.stdin, { id: msg.id, ...answer });
+      const permission = msg.method === 'session/request_permission';
+      const message = permission ? 'VS Code does not support ACP permission requests. No permission was granted.' : 'Method not supported';
+      send(child.stdin, { id: msg.id, error: { code: -32601, message } });
+      if (permission && !closing) onNotice?.({ title: message, severity: 'warning' });
     } else if (msg.method === 'session/update' && !closing && !failure && !turnDone && msg.params?.sessionId === sessionId) {
       const u = msg.params.update;
       if (u?.sessionUpdate === 'config_option_update') {
@@ -179,7 +162,6 @@ async function run({
     finally { clearTimeout(timer); }
   }
   try {
-    if (address) await new Promise((ok, no) => { server.once('error', no); server.listen(address, ok); });
     if (signal?.aborted) throw abortError();
     child = spawn(plasmaPath, ['acp', '--dir', root], { cwd: root, detached: true, stdio: 'pipe' });
     child.on('error', fail);
@@ -195,8 +177,7 @@ async function run({
     const init = await rpc('initialize', { protocolVersion: 2, info: { name: 'vscode', version: '1' }, capabilities: {} });
     if (init?.protocolVersion !== 2) throw Error('Plasma did not negotiate ACP v2');
     if (failure) throw failure;
-    const session = await rpc('session/new', { cwd: root, mcpServers: configure ? [] : [{ type: 'stdio', name: 'vscode', command: process.execPath,
-      args: [path.join(__dirname, 'mcp.js'), address], env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }] }] });
+    const session = await rpc('session/new', { cwd: root, mcpServers: [] });
     if (typeof session?.sessionId !== 'string' || !session.sessionId) throw Error('Missing Plasma session ID');
     sessionId = session.sessionId;
     if (failure) throw failure;
@@ -224,28 +205,22 @@ async function run({
     throw e;
   } finally {
     closing = true;
-    clearTimeout(deadline); clearTimeout(toolTimer);
     signal?.removeEventListener('abort', abort);
-    for (const socket of sockets) socket.destroy();
-    const closed = server.listening && new Promise(ok => server.close(ok));
-    const checkDeletion = !failure && sessionId;
-    let deleted = false;
-    try {
-      if (child) {
-        if (sessionId && child.stdin.writable && !child.stdin.destroyed) {
-          if (!turnDone && prompted) { try { send(child.stdin, { method: 'session/cancel', params: { sessionId } }); } catch {} }
-          await rpc('session/close', { sessionId }, 750).catch(() => {});
-          try { await rpc('session/delete', { sessionId }, 750); deleted = true; } catch {}
+    const checkCleanup = !failure;
+    let cleanupError;
+    if (child) {
+      if (sessionId) {
+        if (!turnDone && prompted) { try { send(child.stdin, { method: 'session/cancel', params: { sessionId } }); } catch {} }
+        try { await rpc('session/close', { sessionId }, 750); } catch (e) { cleanupError = e; }
+        if (!prompted) {
+          try { await rpc('session/delete', { sessionId }, 750); } catch (e) { cleanupError = e; }
         }
-        child.stdin.end();
-        if (!await waitExit(300)) { kill('SIGTERM'); if (!await waitExit(300)) kill('SIGKILL'); }
-        child.stdout.destroy(); child.stderr.destroy(); child.stdin.destroy();
       }
-    } finally {
-      await closed;
-      if (dir) await fs.rmdir(dir);
+      child.stdin.end();
+      if (!await waitExit(300)) { kill('SIGTERM'); if (!await waitExit(300)) kill('SIGKILL'); }
+      child.stdout.destroy(); child.stderr.destroy(); child.stdin.destroy();
     }
-    if (checkDeletion && !deleted) throw Error('Could not confirm deletion of the Plasma session');
+    if (checkCleanup && cleanupError) throw cleanupError;
   }
 }
 

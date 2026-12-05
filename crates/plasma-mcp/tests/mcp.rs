@@ -246,6 +246,7 @@ struct Reader {
 
 #[derive(Clone, Default)]
 struct Mode {
+    call_reply: Option<Value>,
     tool_name: Option<String>,
     modern: bool,
     sse: bool,
@@ -378,7 +379,14 @@ async fn handle(
     if mode.empty_cursor && m == "tools/list" {
         first["result"]["nextCursor"] = json!("");
     }
-    let status = if first["error"]["code"] == -32022 {
+    if m == "tools/call"
+        && let Some(fields) = &mode.call_reply
+    {
+        first = fields.clone();
+        first["jsonrpc"] = json!("2.0");
+        first["id"] = body["id"].clone();
+    }
+    let status = if matches!(first["error"]["code"].as_i64(), Some(-32022 | -32021)) {
         "400 Bad Request"
     } else {
         "200 OK"
@@ -745,6 +753,57 @@ async fn a_2026_stdio_server_is_discovered_carries_meta_and_listens_for_list_cha
     })
     .await?;
     until("the missed change to be listed", || s.tools().len() == 3).await
+}
+
+#[tokio::test]
+async fn a_form_request_stops_the_tool_without_disclosing_or_replaying_it() -> R {
+    let h = serve(Mode {
+        modern: true,
+        call_reply: Some(json!({"result": {
+            "resultType": "input_required",
+            "requestState": "opaque-secret",
+            "inputRequests": { "private-key": { "method": "elicitation/create", "params": {
+                "message": "private-prompt",
+                "requestedSchema": { "type": "object", "properties": { "city": { "type": "string" } }, "required": ["city"] }
+            } } }
+        }})),
+        ..Mode::default()
+    }).await?;
+    let s = start(vec![http_cfg(&h.url, None)]).await?;
+    let Err(CallError::InputRequired(msg)) = call(&s, "mcp__web__fail", json!({})).await else {
+        return Err("expected a client capability error, not a tool failure".into());
+    };
+    assert!(msg.contains("form elicitation") && msg.contains("no follow-up"));
+    assert!(!msg.contains("private") && !msg.contains("secret"));
+    let calls = h.posts("tools/call");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"],
+        json!({})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn required_client_capability_error_does_not_expose_server_error_data() -> R {
+    let h = serve(Mode {
+        modern: true,
+        call_reply: Some(
+            json!({ "error": { "code": -32021, "message": "secret", "data": {
+            "requiredCapabilities": { "elicitation": {}, "private-key": {} }
+        } } }),
+        ),
+        ..Mode::default()
+    })
+    .await?;
+    let s = start(vec![http_cfg(&h.url, None)]).await?;
+    let Err(CallError::InputRequired(msg)) = call(&s, "mcp__web__echo", json!({})).await else {
+        return Err("expected a client capability error".into());
+    };
+    assert!(msg.contains("elicitation"));
+    assert!(!msg.contains("private") && !msg.contains("secret"));
+    assert_eq!(h.posts("tools/call").len(), 1);
+    Ok(())
 }
 
 #[tokio::test]

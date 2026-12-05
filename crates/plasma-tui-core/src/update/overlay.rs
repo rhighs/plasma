@@ -742,7 +742,9 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             state.settings_custom = Default::default();
             capture_settings_custom_missing(state);
         }
-        Overlay::Questions => effects.push(Effect::FetchQuestions),
+        Overlay::Questions => effects.push(Effect::FetchQuestions {
+            generation: state.requests.generation(),
+        }),
         Overlay::Goal | Overlay::Form | Overlay::Import => {}
     }
     if matches!(overlay, Overlay::Help | Overlay::Settings) {

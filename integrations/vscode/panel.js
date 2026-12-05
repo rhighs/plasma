@@ -182,7 +182,7 @@ const COMMANDS = [
   ['settings', 'Choose model and reasoning effort'],
   ['actions', 'Open the Plasma action menu'],
   ['ask', 'Answer questions; no edits'],
-  ['edit', 'Allow reviewed edits'],
+  ['edit', 'Suggest a patch in the reply'],
   ['explore', 'Trace evidence; never edit'],
 ];
 const MAX_TURNS = 40, MAX_ATTACH = 3, MAX_ATTACH_CHARS = 20000;
@@ -327,7 +327,7 @@ function registerPanel(vscode, ctx, handle, settings, getEditor, describe, optio
     let work;
     try {
       work = Promise.resolve(handle({
-        editor, question: text, why: mode === 'explore', allowEdit: mode === 'edit',
+        editor, question: text, why: mode === 'explore', suggestEdit: mode === 'edit',
         attachments: attached.map(item => ({ path: item.path, text: item.text })),
         signal: controller.signal, history, onText,
         onActivity: label => { if (!controller.signal.aborted) { statusText = label; sync(); } },
@@ -408,8 +408,8 @@ function registerPanel(vscode, ctx, handle, settings, getEditor, describe, optio
     mode = next;
     save();
     options.onModeChange?.(mode);
-    note(next === 'edit' ? 'Edit mode: changes need your approval and are not saved.'
-      : next === 'explore' ? 'Explore mode: Plasma may read and show code, never edit.'
+    note(next === 'edit' ? 'Edit mode: Plasma suggests changes in the reply for you to apply.'
+      : next === 'explore' ? 'Explore mode: Plasma cites supporting paths and lines.'
         : 'Ask mode: answers only, no edits.');
     sync();
   }

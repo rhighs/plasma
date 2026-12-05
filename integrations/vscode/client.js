@@ -9,7 +9,7 @@
   const ctxBar = $('context-bar'), ctxPill = $('ctx-pill'), sendBtn = $('send-btn');
   const modePill = modes.querySelector('.mode-pill');
   const MODE_LIST = ['ask', 'edit', 'explore'];
-  const MODE_TITLES = { ask: 'Answers only', edit: 'Reviewed edits', explore: 'Evidence only' };
+  const MODE_TITLES = { ask: 'Answers only', edit: 'Suggest a patch', explore: 'Evidence only' };
 
   let commands = [], mode = 'ask', running = false, startedAt = 0, timerId = 0;
   let streaming = null, activeContext = null, history = [], historyIndex = -1, draft = '';
@@ -170,7 +170,7 @@
     const box = document.createElement('div');
     box.className = 'empty';
     const sub = activeContext ? `Ready on ${activeContext.file}` : 'Open a project file to pair';
-    box.innerHTML = `<div class="empty-head"><svg class="empty-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5L14.35 9.65L21.5 12L14.35 14.35L12 21.5L9.65 14.35L2.5 12L9.65 9.65L12 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg><span class="empty-title">Plasma</span></div><div class="empty-sub">${escape(sub)}</div><div class="starters"><button type="button" class="starter" data-prompt="Explain this code">Explain this code</button><button type="button" class="starter" data-prompt="Explain why this code behaves this way and reveal supporting evidence beside me.">Show me why</button><button type="button" class="starter" data-prompt="What edge cases does this code need to handle?">Check edge cases</button></div>`;
+    box.innerHTML = `<div class="empty-head"><svg class="empty-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5L14.35 9.65L21.5 12L14.35 14.35L12 21.5L9.65 14.35L2.5 12L9.65 9.65L12 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg><span class="empty-title">Plasma</span></div><div class="empty-sub">${escape(sub)}</div><div class="starters"><button type="button" class="starter" data-prompt="Explain this code">Explain this code</button><button type="button" class="starter" data-prompt="Explain why this code behaves this way and cite supporting paths and lines.">Show me why</button><button type="button" class="starter" data-prompt="What edge cases does this code need to handle?">Check edge cases</button></div>`;
     log.append(box);
   }
 

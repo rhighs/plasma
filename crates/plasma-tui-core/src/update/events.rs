@@ -55,7 +55,7 @@ pub(super) fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             reduce_part_event(state, event);
             Vec::new()
         }
-        "form.created" | "form.replied" | "form.cancelled" | "task.updated" => {
+        "form.created" | "form.deferred" | "form.replied" | "form.cancelled" | "task.updated" => {
             reduce_request_or_task_event(state, event)
         }
         _ => reduce_session_or_inbox_event(state, event),
@@ -563,7 +563,18 @@ fn reduce_session_or_inbox_event(state: &mut AppState, event: &Event) -> Vec<Eff
         | "session.execution.failed"
         | "session.execution.interrupted" => {
             if let Some(data) = decode::<TurnEnded>(state, event) {
+                let refresh = state.requests.forms().iter().any(|form| {
+                    form.session_id == data.session_id
+                        && crate::is_question(form)
+                        && !crate::is_posted(form)
+                });
                 turn_ended(state, event, data);
+                if refresh {
+                    state.requests.invalidate_reads();
+                    return vec![Effect::FetchQuestions {
+                        generation: state.requests.generation(),
+                    }];
+                }
             }
             Vec::new()
         }
@@ -627,7 +638,6 @@ fn inbox_enqueued(state: &mut AppState, created: f64, data: InboxEnqueued) {
 }
 
 fn turn_ended(state: &mut AppState, event: &Event, data: TurnEnded) {
-    state.requests.expire_blocking_questions(&data.session_id);
     clear_retry_notice(state, &data.session_id, None);
     live_status(state, &data.session_id, SessionStatus::Idle);
     state.transcript.clear_active_retry(&data.session_id);
@@ -676,9 +686,20 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
             }
             None => Vec::new(),
         },
+        "form.deferred" => {
+            if let Some(data) = decode::<FormRef>(state, event) {
+                state.requests.defer_question(&data.id);
+            }
+            Vec::new()
+        }
         "form.replied" | "form.cancelled" => {
             if let Some(data) = decode::<FormRef>(state, event) {
-                state.requests.resolve_form(&data.id);
+                super::session::settle_form(
+                    state,
+                    &data.id,
+                    event.event_type == "form.cancelled",
+                    event.created,
+                );
             }
             Vec::new()
         }
@@ -718,7 +739,9 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
                         state.requests.posted().any(|form| form.session_id == id)
                     });
                 if ended && asked {
-                    return vec![Effect::FetchQuestions];
+                    return vec![Effect::FetchQuestions {
+                        generation: state.requests.generation(),
+                    }];
                 }
                 Vec::new()
             }

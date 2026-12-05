@@ -24,9 +24,10 @@ struct Env {
     root: PathBuf,
 }
 
+#[derive(Clone)]
 enum Step {
     Text(&'static str),
-    Tool(String),
+    Tool(&'static str, String),
     Fail,
 }
 
@@ -51,9 +52,9 @@ impl Env {
         Ok(Self { _tmp: tmp, root })
     }
 
-    fn cmd(&self, args: &[&str]) -> Command {
+    fn cmd(&self, command: &str, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_plasma"));
-        c.arg("run")
+        c.arg(command)
             .args(args)
             .current_dir(self.root.join("w"))
             .env("HOME", self.root.join("home"))
@@ -67,11 +68,15 @@ impl Env {
     }
 
     fn run(&self, args: &[&str]) -> R<Output> {
-        let mut p = Proc(self.cmd(args).spawn()?);
+        self.invoke("run", args)
+    }
+
+    fn invoke(&self, command: &str, args: &[&str]) -> R<Output> {
+        let mut p = Proc(self.cmd(command, args).spawn()?);
         let end = Instant::now() + Duration::from_secs(90);
         while p.0.try_wait()?.is_none() {
             if Instant::now() > end {
-                return Err(format!("plasma run {args:?} did not exit").into());
+                return Err(format!("plasma {command} {args:?} did not exit").into());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -166,11 +171,7 @@ fn answer(mut conn: TcpStream, steps: &Mutex<Vec<Step>>, calls: &AtomicUsize) ->
     let step = {
         let steps = steps.lock().map_err(|_| "poisoned")?;
         let at = i.min(steps.len().saturating_sub(1));
-        match &steps[at] {
-            Step::Text(t) => Step::Text(t),
-            Step::Tool(a) => Step::Tool(a.clone()),
-            Step::Fail => Step::Fail,
-        }
+        steps[at].clone()
     };
     if matches!(step, Step::Fail) {
         let body = json!({"error":{"message":"the model is not available","type":"invalid_request_error"}}).to_string();
@@ -194,11 +195,11 @@ fn answer(mut conn: TcpStream, steps: &Mutex<Vec<Step>>, calls: &AtomicUsize) ->
             )?;
             conn.write_all(finish("stop").as_bytes())?;
         }
-        Step::Tool(args) => {
+        Step::Tool(name, args) => {
             conn.write_all(
                 chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":[{
                     "index":0,"id":format!("call{i}"),"type":"function",
-                    "function":{"name":"shell","arguments":args}
+                    "function":{"name":name,"arguments":args}
                 }]}}]}))
                 .as_bytes(),
             )?;
@@ -235,6 +236,57 @@ fn a_prompt_streams_the_answer_and_exits_zero() -> R {
     let last = lines.last().ok_or("no output")?;
     assert_eq!(last["type"], "run.finished");
     assert_eq!(last["outcome"], "succeeded");
+    Ok(())
+}
+
+#[test]
+fn run_and_ask_preserve_questions_without_a_user_answer() -> R {
+    for (command, blocking) in [("run", false), ("run", true), ("ask", true)] {
+        let fake = provider(vec![
+            Step::Tool(
+                "question",
+                json!({"blocking": blocking, "questions": [{"question": "Which database?"}]})
+                    .to_string(),
+            ),
+            Step::Text("Waiting for a choice."),
+        ])?;
+        let env = Env::new(&fake)?;
+        let args = if command == "run" {
+            vec!["--json", "go"]
+        } else {
+            vec!["go"]
+        };
+        let o = env.invoke(command, &args)?;
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        let reader = plasma_store::Reader::open(&env.root.join("home/.local/share/plasma"))?;
+        let sid = &reader.sessions()?.val[0].id;
+        let opened = reader.aggregate_of(sid, &[plasma_kernel::kind::REQUEST_OPENED])?;
+        assert_eq!(opened.len(), 1);
+        let id = opened[0].data["request_id"]
+            .as_str()
+            .ok_or("missing question ID")?;
+        let status = if blocking { "deferred" } else { "posted" };
+        assert!(
+            err(&o).contains(&format!("question {id} {status}")) && err(&o).contains("/questions"),
+            "{}",
+            err(&o)
+        );
+        assert!(
+            reader
+                .aggregate_of(sid, &[plasma_kernel::kind::REQUEST_RESOLVED])?
+                .is_empty()
+        );
+        if command == "ask" {
+            assert_eq!(out(&o).trim(), "Waiting for a choice.");
+        } else {
+            assert!(
+                out(&o)
+                    .lines()
+                    .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+                    .any(|v| v["type"] == "run.question" && v["id"] == id && v["status"] == status)
+            );
+        }
+    }
     Ok(())
 }
 
@@ -290,7 +342,7 @@ fn a_background_shell_is_waited_for_and_its_result_reaches_the_model() -> R {
     })
     .to_string();
     let fake = provider(vec![
-        Step::Tool(args),
+        Step::Tool("shell", args),
         Step::Text("started it"),
         Step::Text("all done"),
     ])?;
@@ -309,7 +361,7 @@ fn a_background_shell_is_waited_for_and_its_result_reaches_the_model() -> R {
 #[test]
 fn tools_run_directly_without_any_permission_prompt() -> R {
     let args = json!({ "command": "echo always-yolo" }).to_string();
-    let fake = provider(vec![Step::Tool(args), Step::Text("ran ok")])?;
+    let fake = provider(vec![Step::Tool("shell", args), Step::Text("ran ok")])?;
     let env = Env::new(&fake)?;
     let o = env.run(&["go"])?;
     assert_eq!(o.status.code(), Some(0), "{} {}", err(&o), out(&o));

@@ -281,6 +281,7 @@ impl Translator {
                 )],
                 _ => Vec::new(),
             },
+            kind::REQUEST_DEFERRED => vec![("form.deferred", json!({"sessionID":sid, "id":d["request_id"]}))],
             kind::REQUEST_RESOLVED => {
                 let rid = d.get("request_id");
                 let cancelled = d.pointer("/reply/type").and_then(Value::as_str) == Some("cancel");
@@ -290,7 +291,7 @@ impl Translator {
                     } else {
                         "form.replied"
                     },
-                    json!({ "id": rid }),
+                    json!({ "id": rid, "reason": d["reason"] }),
                 )]
             }
             "skill.loading" | "skill.loaded" | "skill.failed" | "skill.canceled" => vec![(

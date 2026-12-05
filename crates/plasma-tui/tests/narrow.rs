@@ -470,7 +470,7 @@ fn overlays_keep_keys_values_and_state_badges_usable_at_mobile_widths_and_short_
                     "options": [{ "value": "now", "label": "now" }]
                 }]
             }))?;
-            update(&mut q_state, Msg::QuestionsLoaded(vec![q]));
+            q_state.requests.replace_questions(vec![q]);
             update(
                 &mut q_state,
                 Msg::PushOverlay {

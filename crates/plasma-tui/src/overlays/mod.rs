@@ -370,9 +370,9 @@ fn request_zone_with_origin(
     theme: Theme,
     resolve_origin: impl Fn(&str) -> Option<String>,
 ) -> Vec<Line<'static>> {
-    let Some(active) = scope.first().filter(|_| rows > 0) else {
+    if rows == 0 {
         return Vec::new();
-    };
+    }
     let origin = |form: &plasma_protocol::FormInfo| {
         let has_meta_origin = form.metadata.as_ref().is_some_and(|meta| {
             meta.get("agent")
@@ -418,12 +418,13 @@ fn request_zone_with_origin(
     if let Some(form) = form {
         if plasma_tui_core::is_posted(form) {
             lines.push(clip_line(questions::origin(form, theme), width, theme));
-        } else if form.session_id != *active && max_rows > 3 {
+        } else if scope.first() != Some(&form.session_id) && max_rows > 3 {
             lines.push(origin(form));
         }
         let view = form::lines(
             form,
             requests.form_input(&form.id),
+            requests.opened() == Some(&form.id),
             width,
             max_rows.saturating_sub(lines.len()),
             theme,

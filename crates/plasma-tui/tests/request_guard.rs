@@ -54,20 +54,16 @@ fn ask_form(state: &mut AppState) {
     ask(state, &["frm_1"]);
 }
 
-fn context(state: &AppState, guard: &mut RequestGuard, at: Instant) -> KeyContext {
-    KeyContext {
-        guard: guard.holds(at),
-        ..key_context(state, false)
-    }
-}
-
 fn dispatch(
     state: &AppState,
     guard: &mut RequestGuard,
     at: Instant,
     key: KeyEvent,
 ) -> Option<Action> {
-    let ctx = context(state, guard, at);
+    let ctx = KeyContext {
+        guard: guard.key_guard(key, at)?,
+        ..key_context(state, false)
+    };
     KeyState::default().dispatch(key, &KeyMap::default(), &ctx)
 }
 
@@ -77,7 +73,8 @@ fn answer_letters_typed_just_after_a_request_appears_go_to_the_draft() {
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask(&mut state, &["frm_1"]);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     for key in ['a', '1', 's', '2', 'd', '3'] {
         assert_eq!(
             dispatch(&state, &mut guard, t0 + ms(50), press(key)),
@@ -93,7 +90,8 @@ fn enter_and_navigation_do_nothing_during_the_guard() {
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask(&mut state, &["frm_1"]);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     let held = |state: &AppState, guard: &mut RequestGuard, key: KeyEvent| {
         dispatch(state, guard, t0 + ms(50), key)
     };
@@ -119,7 +117,8 @@ fn editing_keys_reach_the_draft_during_the_guard() {
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask(&mut state, &["frm_1"]);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     let cases = [
         (code(KeyCode::Backspace), Action::DeleteBackward),
         (code(KeyCode::Delete), Action::DeleteForward),
@@ -159,7 +158,8 @@ fn the_same_key_answers_once_the_guard_has_passed() {
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask(&mut state, &["frm_1"]);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     assert_eq!(
         dispatch(&state, &mut guard, t0 + ms(100), code(KeyCode::Enter)),
         None
@@ -180,7 +180,8 @@ fn escape_and_ctrl_c_still_cancel_during_the_guard() {
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask(&mut state, &["frm_1"]);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     assert_eq!(
         dispatch(&state, &mut guard, t0 + ms(10), code(KeyCode::Esc)),
         Some(Action::FormCancel)
@@ -197,7 +198,8 @@ fn typing_that_continues_keeps_the_guard_until_a_pause() {
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask(&mut state, &["frm_1"]);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     for at in [100, 450, 900, 1_350, 1_800] {
         assert_eq!(
             dispatch(&state, &mut guard, t0 + ms(at), press('s')),
@@ -217,7 +219,8 @@ fn a_form_is_not_submitted_or_typed_into_and_the_draft_takes_the_keys_during_the
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask_form(&mut state);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     assert_eq!(
         dispatch(&state, &mut guard, t0 + ms(80), code(KeyCode::Enter)),
         None
@@ -257,7 +260,8 @@ fn a_subagent_request_is_guarded_and_the_draft_keeps_what_was_typed_through_it()
     state.composer.set_draft("so");
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     assert!(!guard.holds(t0 + ms(10)));
 
     let mut request = fixture::form("frm_child", "Release name", "name");
@@ -272,7 +276,8 @@ fn a_subagent_request_is_guarded_and_the_draft_keeps_what_was_typed_through_it()
         },
     );
     assert_eq!(request_head(&state).as_deref(), Some("frm_child"));
-    guard.watch(request_head(&state), t0 + ms(1_000));
+    guard.watch(request_head(&state));
+    guard.drawn(t0 + ms(1_000));
     for (idx, key) in " alsox".chars().enumerate() {
         let at = t0 + ms(1_050 + 60 * idx as u64);
         let action = dispatch(&state, &mut guard, at, press(key));
@@ -293,6 +298,13 @@ fn a_subagent_request_is_guarded_and_the_draft_keeps_what_was_typed_through_it()
             form_id: "frm_child".to_string(),
         },
     );
+    update(
+        &mut state,
+        Msg::FormSettled {
+            form_id: "frm_child".into(),
+            cancelled: true,
+        },
+    );
     assert_eq!(request_head(&state), None);
     assert_eq!(state.composer.draft(), "so also");
 }
@@ -303,7 +315,8 @@ fn the_next_request_is_guarded_after_the_head_is_answered() {
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask(&mut state, &["frm_1", "frm_2"]);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     assert_eq!(
         dispatch(&state, &mut guard, t0 + ms(900), code(KeyCode::Enter)),
         Some(Action::FormSubmit)
@@ -314,14 +327,30 @@ fn the_next_request_is_guarded_after_the_head_is_answered() {
             form_id: "frm_1".to_string(),
         },
     );
-    guard.watch(request_head(&state), t0 + ms(905));
+    update(
+        &mut state,
+        Msg::FormSettled {
+            form_id: "frm_1".into(),
+            cancelled: true,
+        },
+    );
+    guard.watch(request_head(&state));
+    for key in [
+        code(KeyCode::Enter),
+        code(KeyCode::Esc),
+        press('1'),
+        ctrl_c(),
+    ] {
+        assert_eq!(dispatch(&state, &mut guard, t0 + ms(3_000), key), None);
+    }
+    guard.drawn(t0 + ms(3_000));
     assert_eq!(request_head(&state).as_deref(), Some("frm_2"));
     assert_eq!(
-        dispatch(&state, &mut guard, t0 + ms(950), code(KeyCode::Enter)),
+        dispatch(&state, &mut guard, t0 + ms(3_050), code(KeyCode::Enter)),
         None
     );
     assert_eq!(
-        dispatch(&state, &mut guard, t0 + ms(1_600), code(KeyCode::Enter)),
+        dispatch(&state, &mut guard, t0 + ms(3_600), code(KeyCode::Enter)),
         Some(Action::FormSubmit)
     );
 }
@@ -332,7 +361,8 @@ fn a_request_under_an_overlay_is_guarded_again_when_it_comes_back() {
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
     ask(&mut state, &["frm_1"]);
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     update(
         &mut state,
         Msg::PushOverlay {
@@ -340,9 +370,11 @@ fn a_request_under_an_overlay_is_guarded_again_when_it_comes_back() {
         },
     );
     assert_eq!(request_head(&state), None);
-    guard.watch(request_head(&state), t0 + ms(2_000));
+    guard.watch(request_head(&state));
+    guard.drawn(t0 + ms(2_000));
     update(&mut state, Msg::PopOverlay);
-    guard.watch(request_head(&state), t0 + ms(3_000));
+    guard.watch(request_head(&state));
+    guard.drawn(t0 + ms(3_000));
     assert_eq!(
         dispatch(&state, &mut guard, t0 + ms(3_100), code(KeyCode::Enter)),
         None
@@ -358,7 +390,8 @@ fn without_a_request_the_guard_holds_nothing() {
     let state = fixture::ready();
     let t0 = Instant::now();
     let mut guard = RequestGuard::default();
-    guard.watch(request_head(&state), t0);
+    guard.watch(request_head(&state));
+    guard.drawn(t0);
     assert_eq!(request_head(&state), None);
     assert_eq!(
         dispatch(&state, &mut guard, t0 + ms(1), press('s')),

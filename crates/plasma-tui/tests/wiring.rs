@@ -232,7 +232,7 @@ async fn a_failed_reply_names_the_session_that_asked() -> Test {
         let (client, recording) = RecordingBackend::new([Err(rejected("rejected"))]);
         let msg = execute(&client, None, effect).await;
         assert!(
-            matches!(&msg, Msg::ActionFailed { session_id: Some(id), .. } if id == "ses_child"),
+            matches!(&msg, Msg::FormFailed { session_id: id, form_id, .. } if id == "ses_child" && form_id == "frm_1"),
             "{msg:?}"
         );
         recording.finish();
@@ -367,7 +367,10 @@ async fn a_picked_question_answer_posts_a_form_reply_with_selected_values() -> T
 
     let (client, recording) = backend(vec![Value::Null]);
     let msg = execute(&client, None, effect).await;
-    assert!(matches!(msg, Msg::ActionCompleted), "{msg:?}");
+    assert!(
+        matches!(&msg, Msg::FormSettled { form_id, cancelled: false } if form_id == "frm_q"),
+        "{msg:?}"
+    );
     let requests = recording.finish();
     assert_eq!(requests[0].operation, "question.reply");
     assert_eq!(requests[0].params, ["frm_q"]);
@@ -647,8 +650,8 @@ async fn grouped_execute_subsystems_dispatch_sessions_config_integrations_and_re
         Msg::IntegrationsLoaded(items) if items.is_empty()
     ));
     assert!(matches!(
-        execute(&client, None, Effect::FetchQuestions).await,
-        Msg::QuestionsLoaded(questions) if questions.is_empty()
+        execute(&client, None, Effect::FetchQuestions {generation: 17}).await,
+        Msg::QuestionsLoaded {generation: 17, questions} if questions.is_empty()
     ));
     assert!(matches!(
         execute(

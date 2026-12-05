@@ -1,6 +1,8 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde_json::{Value, json};
+
+use crate::CallError;
 
 pub const PREFIX: &str = "mcp__";
 const NAME_MAX: usize = 64;
@@ -216,32 +218,61 @@ pub(crate) fn build(
     Ok(out)
 }
 
-fn input_wanted(res: &Value) -> String {
-    let mut kinds: Vec<&str> = res
-        .get("inputRequests")
-        .and_then(Value::as_object)
-        .map(|o| {
-            o.values()
-                .filter_map(|r| r.get("method").and_then(Value::as_str))
-                .map(|m| m.split('/').next().unwrap_or(m))
-                .collect()
-        })
-        .unwrap_or_default();
-    kinds.sort_unstable();
-    kinds.dedup();
-    if kinds.is_empty() {
-        "server asked for more input, which plasma does not support".to_owned()
-    } else {
-        format!(
-            "server asked for {} input, which plasma does not support",
-            kinds.join(" and ")
-        )
+fn input_required(res: &Value, modern: bool) -> CallError {
+    if !modern {
+        return CallError::Failed(
+            "invalid MCP result: input_required is not part of the negotiated legacy protocol"
+                .into(),
+        );
     }
+    let invalid = || {
+        CallError::Failed(
+            "invalid MCP input_required result; check the server's multi-round-trip implementation"
+                .into(),
+        )
+    };
+    if res.get("requestState").is_some_and(|s| !s.is_string()) {
+        return invalid();
+    }
+    let mut kinds = BTreeSet::new();
+    if let Some(requests) = res.get("inputRequests") {
+        let Some(requests) = requests.as_object() else {
+            return invalid();
+        };
+        for r in requests.values() {
+            let kind = match r.get("method").and_then(Value::as_str) {
+                Some("elicitation/create") => match r.pointer("/params/mode") {
+                    None => "form elicitation",
+                    Some(v) if v == "form" => "form elicitation",
+                    Some(v) if v == "url" => "URL elicitation",
+                    _ => return invalid(),
+                },
+                Some("roots/list") => "roots",
+                Some("sampling/createMessage") => "sampling",
+                _ => return invalid(),
+            };
+            kinds.insert(kind);
+        }
+    }
+    if kinds.is_empty() {
+        if res.get("inputRequests").is_none() && res.get("requestState").is_none() {
+            return invalid();
+        }
+        return CallError::InputRequired("MCP server requested a continuation without asking for input. Plasma did not retry. Check the original call's effects before using a client that supports multi-round-trip calls.".into());
+    }
+    let kinds = kinds.into_iter().collect::<Vec<_>>().join(", ");
+    missing_capability(&kinds)
 }
 
-pub(crate) fn render(res: &Value) -> Result<String, String> {
+pub(crate) fn missing_capability(kinds: &str) -> CallError {
+    CallError::InputRequired(format!(
+        "MCP client capability missing: {kinds}. Plasma sent no follow-up. Check the original call's effects before using another tool or a client with the requested capability."
+    ))
+}
+
+pub(crate) fn render(res: &Value, modern: bool) -> Result<String, CallError> {
     if res.get("resultType").and_then(Value::as_str) == Some("input_required") {
-        return Err(input_wanted(res));
+        return Err(input_required(res, modern));
     }
     let mut parts: Vec<String> = Vec::new();
     for b in res
@@ -286,11 +317,11 @@ pub(crate) fn render(res: &Value) -> Result<String, String> {
     }
     let text = truncate(text);
     if res.get("isError").and_then(Value::as_bool) == Some(true) {
-        return Err(if text.is_empty() {
+        return Err(CallError::Failed(if text.is_empty() {
             "the tool reported an error".to_owned()
         } else {
             text
-        });
+        }));
     }
     Ok(text)
 }
@@ -372,17 +403,20 @@ mod tests {
     }
 
     #[test]
-    fn a_text_error_result_is_an_error_and_a_resource_is_summarised() -> Result<(), String> {
+    fn a_text_error_result_is_an_error_and_a_resource_is_summarised() -> Result<(), CallError> {
         let res = json!({ "content": [
             { "type": "resource", "resource": { "uri": "file:///a", "mimeType": "image/png", "blob": "AAAA" } },
             { "type": "resource_link", "uri": "file:///b", "name": "b" }
         ] });
         assert_eq!(
-            render(&res)?,
+            render(&res, true)?,
             "[resource: file:///a, image/png, 3 bytes]\n[resource link: file:///b (b)]"
         );
         let bad = json!({ "content": [], "isError": true });
-        assert_eq!(render(&bad), Err("the tool reported an error".to_owned()));
+        assert_eq!(
+            render(&bad, true),
+            Err(CallError::Failed("the tool reported an error".to_owned()))
+        );
         Ok(())
     }
 
@@ -443,23 +477,34 @@ mod tests {
     }
 
     #[test]
-    fn an_input_required_result_names_what_it_asks_for() {
+    fn only_known_client_capabilities_are_reported() {
         let res = json!({ "resultType": "input_required", "inputRequests": {
             "a": { "method": "roots/list" },
             "b": { "method": "sampling/createMessage" },
-            "c": { "method": "sampling/createMessage" }
+            "c": { "method": "sampling/createMessage" },
+            "d": { "method": "elicitation/create", "params": { "mode": "url", "url": "secret" } }
         } });
-        assert_eq!(
-            render(&res),
-            Err(
-                "server asked for roots and sampling input, which plasma does not support"
-                    .to_owned()
-            )
-        );
-        let state_only = json!({ "resultType": "input_required", "requestState": "x" });
-        assert_eq!(
-            render(&state_only),
-            Err("server asked for more input, which plasma does not support".to_owned())
+        let Err(CallError::InputRequired(msg)) = render(&res, true) else {
+            panic!("expected a capability error")
+        };
+        assert!(msg.contains("URL elicitation, roots, sampling."));
+        assert!(!msg.contains("secret"));
+        assert!(matches!(render(&res, false), Err(CallError::Failed(_))));
+        for extra in [
+            json!({}),
+            json!({ "requestState": 12 }),
+            json!({ "inputRequests": [] }),
+            json!({ "inputRequests": { "x": { "method": "secret" } } }),
+        ] {
+            let mut res = extra;
+            res["resultType"] = json!("input_required");
+            assert!(
+                matches!(render(&res, true), Err(CallError::Failed(msg)) if !msg.contains("secret"))
+            );
+        }
+        let res = json!({ "resultType": "input_required", "requestState": "secret" });
+        assert!(
+            matches!(render(&res, true), Err(CallError::InputRequired(msg)) if msg.contains("without asking for input") && !msg.contains("secret"))
         );
     }
 }

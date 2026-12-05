@@ -634,6 +634,24 @@ def _t4_06(ctx: TestContext) -> None:
     ):
         raise TestFailure(f"/new did not restart animated TrueColor 14x7 welcome orb.\n{resumed[0].dump()}")
 
+def _t4_07(ctx: TestContext) -> None:
+    s = ctx.new_session("t4_07")
+    s.start()
+    s.submit('::ask [{"question":"Which orchard?","options":["Apple","Pear"]}]')
+    s.wait_for(r"2\. Pear")
+    s.tui("kill")
+    s.tui("relaunch", cont=True)
+
+    s.submit("/questions")
+    s.wait_for(r"› Which orchard\?")
+    s.keys("Enter")
+    s.wait_for(r"2\. Pear")
+    s.keys("2")
+    s.wait_for(r"ok#\d+ \[alpha\].*Q: Which orchard\? A: Pear")
+    s.submit("/questions")
+    s.wait_for("no questions waiting")
+
+
 TESTS: list[TestCase] = [
     TestCase("T4-01", 4, "E1+E2+E3+E4+E5", "Full-Stack Bug Fix Workflow", _t4_01),
     TestCase("T4-02", 4, "E1+E2+E3+E5+E6", "Interactive Inline Shell + Code Edit", _t4_02),
@@ -641,4 +659,5 @@ TESTS: list[TestCase] = [
     TestCase("T4-04", 4, "E1+E2+E3+E4+E5+E6", "Narrow/Short ASCII Monochrome Pair-Programming", _t4_04),
     TestCase("T4-05", 4, "E1+E2+E3+E5+E6", "Wide Light-Terminal 256-Color Code Review", _t4_05),
     TestCase("T4-06", 4, "E1+E2+E3+E4+E5+E6", "/home, HTTP 429 Retry, SIGHUP Relaunch & /new", _t4_06),
+    TestCase("T4-07", 4, "E4", "Answer an interrupted question from the inbox after restart", _t4_07),
 ]

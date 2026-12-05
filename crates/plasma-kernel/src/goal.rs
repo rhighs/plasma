@@ -20,6 +20,12 @@ fn field<'a>(g: &'a Goal, k: &str) -> &'a str {
     g.get(k).and_then(Value::as_str).unwrap_or_default()
 }
 
+fn active_goal(meta: Option<&Value>) -> Option<&str> {
+    goal(meta)
+        .filter(|g| field(g, "status") == "active")
+        .map(|g| field(g, "text"))
+}
+
 fn start_text(g: &Goal) -> String {
     format!(
         "Session goal: {}\n\nWork toward it until it is achieved and verified. Then say so and end your reply with a line containing only {COMPLETE}.",
@@ -64,17 +70,33 @@ fn why(reason: &str) -> &str {
     }
 }
 
+impl Job {
+    fn is_goal_job(&self) -> bool {
+        self.synthetic
+            .as_ref()
+            .and_then(|s| s.metadata.as_ref())
+            .is_some_and(|m| {
+                m["source"] == KEY && matches!(m[KEY].as_str(), Some("start" | "continue"))
+            })
+    }
+
+    pub(crate) fn drives_goal(&self) -> bool {
+        self.shell.is_none() && self.compact.is_none() && !self.is_monitor() && !self.steer_only
+    }
+}
+
 impl Kernel {
+    pub(crate) async fn goal_lock(&self, sid: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = std::sync::Arc::clone(&self.runs().entry(sid.to_owned()).or_default().goal_lock);
+        lock.lock_owned().await
+    }
+
     pub async fn set_metadata(&self, sid: &str, mut meta: Value) -> Result<()> {
+        let _lock = self.goal_lock(sid).await;
         let s = self.session(sid)?;
-        let before = goal(s.metadata.as_ref());
-        let starts = s.parent_id.is_none()
-            && goal(Some(&meta)).is_some_and(|g| {
-                field(g, "status") == "active"
-                    && before.is_none_or(|b| {
-                        field(b, "status") != "active" || field(b, "text") != field(g, "text")
-                    })
-            });
+        let next = active_goal(Some(&meta));
+        let changed = next != active_goal(s.metadata.as_ref());
+        let starts = changed && next.is_some() && s.parent_id.is_none();
         if starts {
             self.model_for(&s).await?;
             if let Some(g) = meta.get_mut(KEY).and_then(Value::as_object_mut) {
@@ -82,16 +104,31 @@ impl Kernel {
                 g.remove("reason");
             }
         }
-        self.append(vec![ev(
-            sid,
-            kind::SESSION_UPDATED,
-            json!({ "metadata": meta }),
-        )])
-        .await?;
+        self.save_goal_metadata(sid, &meta, changed).await?;
         if starts && let Some(g) = goal(Some(&meta)) {
             let text = start_text(g);
             let desc = format!("Goal set: {}", field(g, "text"));
             self.goal_job(sid, text, desc, "start").await?;
+        }
+        Ok(())
+    }
+
+    async fn save_goal_metadata(&self, sid: &str, meta: &Value, changed: bool) -> Result<()> {
+        let mut events = vec![ev(sid, kind::SESSION_UPDATED, json!({ "metadata": meta }))];
+        if changed && let Some(r) = self.runs().get(sid) {
+            events.extend(r.queue.iter().filter(|j| j.is_goal_job()).filter_map(|j| {
+                let rid = j.request_id.as_ref()?;
+                Some(ev(
+                    sid,
+                    kind::PROMPT_CANCELLED,
+                    json!({ "request_id": rid }),
+                ))
+            }));
+        }
+        self.append(events).await?;
+        if changed && let Some(r) = self.runs().get_mut(sid) {
+            r.goal_generation += 1;
+            r.queue.retain(|j| !j.is_goal_job());
         }
         Ok(())
     }
@@ -118,13 +155,12 @@ impl Kernel {
 
     async fn goal_write(&self, sid: &str, meta: &Value, f: impl FnOnce(&mut Goal)) -> Result<()> {
         let next = with(meta, f);
-        self.append(vec![ev(
+        self.save_goal_metadata(
             sid,
-            kind::SESSION_UPDATED,
-            json!({ "metadata": next }),
-        )])
-        .await?;
-        Ok(())
+            &next,
+            active_goal(Some(meta)) != active_goal(Some(&next)),
+        )
+        .await
     }
 
     async fn goal_pause(&self, sid: &str, meta: &Value, reason: &str) -> Result<()> {
@@ -137,7 +173,15 @@ impl Kernel {
         self.goal_note(sid, &format!("Goal paused: {reason}")).await
     }
 
-    pub(crate) async fn goal_step(&self, sid: &str, out: &Outcome) -> Result<()> {
+    pub(crate) async fn goal_step(&self, sid: &str, generation: u64, out: &Outcome) -> Result<()> {
+        let _lock = self.goal_lock(sid).await;
+        if self
+            .runs()
+            .get(sid)
+            .is_none_or(|r| r.goal_generation != generation)
+        {
+            return Ok(());
+        }
         let s = self.session(sid)?;
         if s.parent_id.is_some() {
             return Ok(());
@@ -172,11 +216,10 @@ impl Kernel {
                 .goal_pause(sid, meta, "two continuations made no tool calls")
                 .await;
         }
-        let queued = self.runs().get(sid).is_some_and(|r| {
-            r.queue
-                .iter()
-                .any(|j| j.shell.is_none() && j.compact.is_none())
-        });
+        let queued = self
+            .runs()
+            .get(sid)
+            .is_some_and(|r| r.queue.iter().any(Job::drives_goal));
         let n = if queued { n } else { n + 1 };
         let text = continue_text(g);
         self.goal_write(sid, meta, move |g| {

@@ -60,14 +60,11 @@ fn question(
 #[test]
 fn the_inbox_names_who_asked_when_and_whether_the_asker_waits() -> Test {
     let mut state = fixture::ready();
-    update(
-        &mut state,
-        Msg::QuestionsLoaded(vec![
-            question("q_wait", "ses_1", 1_000.0, true, "open")?,
-            question("q_post", "ses_2", 2_000.0, false, "open")?,
-            question("q_stale", "ses_3", 3_000.0, false, "expired")?,
-        ]),
-    );
+    state.requests.replace_questions(vec![
+        question("q_wait", "ses_1", 1_000.0, true, "open")?,
+        question("q_post", "ses_2", 2_000.0, false, "open")?,
+        question("q_stale", "ses_3", 3_000.0, false, "expired")?,
+    ]);
     update(
         &mut state,
         Msg::PushOverlay {
@@ -127,13 +124,10 @@ fn an_empty_inbox_keeps_its_height_and_says_so() -> Test {
 #[test]
 fn posted_questions_show_a_count_and_never_a_request() -> Test {
     let mut state = fixture::ready();
-    update(
-        &mut state,
-        Msg::QuestionsLoaded(vec![
-            question("q_a", "ses_1", 1_000.0, false, "open")?,
-            question("q_b", "ses_2", 2_000.0, false, "open")?,
-        ]),
-    );
+    state.requests.replace_questions(vec![
+        question("q_a", "ses_1", 1_000.0, false, "open")?,
+        question("q_b", "ses_2", 2_000.0, false, "open")?,
+    ]);
     let scope = state.request_scope();
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     assert!(request_zone(&state.requests, &scope, 80, theme).is_empty());
@@ -181,10 +175,9 @@ fn posted_questions_show_a_count_and_never_a_request() -> Test {
 #[test]
 fn a_question_opened_from_the_inbox_shows_who_asked_and_owns_the_keys() -> Test {
     let mut state = fixture::ready();
-    update(
-        &mut state,
-        Msg::QuestionsLoaded(vec![question("q_b", "ses_2", 2_000.0, false, "open")?]),
-    );
+    state
+        .requests
+        .replace_questions(vec![question("q_b", "ses_2", 2_000.0, false, "open")?]);
     update(
         &mut state,
         Msg::OpenQuestion {
@@ -216,5 +209,56 @@ fn a_question_opened_from_the_inbox_shows_who_asked_and_owns_the_keys() -> Test 
     );
     assert!(request_head(&state).is_none());
     assert!(!key_context(&state, false).form);
+    Ok(())
+}
+
+#[test]
+fn a_pulled_question_replaces_the_home_prompt_and_esc_goes_back() -> Test {
+    use plasma_tui::keys::{Action, KeyMap, KeyState};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut state = fixture::ready();
+    state.composer.set_draft("/home");
+    update(&mut state, Msg::SubmitPrompt);
+    assert!(state.home_visible());
+    state
+        .requests
+        .replace_questions(vec![question("q_home", "ses_2", 100.0, true, "open")?]);
+    update(
+        &mut state,
+        Msg::OpenQuestion {
+            form_id: "q_home".into(),
+        },
+    );
+    let shown = text(&plasma_tui::screen::composer_contents(
+        &state,
+        90,
+        12,
+        Theme::new(ColorTier::Mono, GlyphTier::Ascii),
+    ));
+    assert!(
+        shown.contains("Which db for q_home?") && shown.contains("esc back"),
+        "{shown}"
+    );
+    let ctx = key_context(&state, true);
+    assert!(!ctx.home && !ctx.home_shown && !ctx.home_selected && !ctx.popup);
+    assert_eq!(
+        KeyState::default().dispatch(
+            KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
+            &KeyMap::default(),
+            &ctx
+        ),
+        Some(Action::FormOption(-1))
+    );
+    assert!(
+        update(
+            &mut state,
+            Msg::CancelForm {
+                form_id: "q_home".into()
+            }
+        )
+        .is_empty()
+    );
+    assert!(request_head(&state).is_none());
+    assert!(state.home_visible());
     Ok(())
 }

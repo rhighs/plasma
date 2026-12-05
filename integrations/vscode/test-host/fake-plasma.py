@@ -28,10 +28,12 @@ for line in sys.stdin:
         send(id=request['id'], result=dict(protocolVersion=2))
     elif method == 'session/new':
         assert params['cwd'] == str(Path.cwd())
+        assert params['mcpServers'] == []
         send(id=request['id'], result=dict(sessionId=sid))
     elif method == 'session/prompt':
         assert params['sessionId'] == sid
         assert 'unsaved value' in params['prompt'][0]['text']
+        assert 'No live editor tools are connected' in params['prompt'][0]['text']
         send(id=request['id'], result={})
         for chunk in ('Deterministic ', 'smoke reply.'):
             update(sessionUpdate='agent_message_chunk', content=dict(type='text', text=chunk))

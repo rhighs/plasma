@@ -152,6 +152,7 @@ pub mod kind {
     pub const STEP_FAILED: &str = "step.failed";
     pub const STEP_RETRYING: &str = "step.retrying";
     pub const REQUEST_OPENED: &str = "request.opened";
+    pub const REQUEST_DEFERRED: &str = "request.deferred";
     pub const REQUEST_RESOLVED: &str = "request.resolved";
     pub const PART_DELTA: &str = "part.delta";
     pub const MCP_FAILED: &str = "mcp.failed";
@@ -374,6 +375,9 @@ enum Forget {
 
 #[derive(Default)]
 struct Run {
+    goal_lock: Arc<tokio::sync::Mutex<()>>,
+    goal_generation: u64,
+    interrupted_by_user: bool,
     queue: VecDeque<Job>,
     cancel: Option<CancellationToken>,
     task: Option<JoinHandle<()>>,
@@ -389,19 +393,32 @@ struct Run {
 }
 
 impl Run {
+    fn interrupt(&mut self, by_user: bool) -> bool {
+        let Some(token) = self.cancel.take() else {
+            return false;
+        };
+        self.interrupted_by_user = by_user && !token.is_cancelled();
+        token.cancel();
+        true
+    }
+
     fn idle(&self) -> bool {
         self.queue.is_empty() && self.task.is_none() && !self.deleting && self.wake.is_none()
     }
 }
 
 struct Pending {
+    result: Option<NewEvent>,
+    cancel: CancellationToken,
     sid: String,
     call_id: String,
-    tx: oneshot::Sender<Reply>,
+    tx: oneshot::Sender<(Reply, bool)>,
 }
 
 #[derive(Default)]
 struct Job {
+    user_chat: bool,
+    question_resolution: Option<NewEvent>,
     request_id: Option<String>,
     text: Option<String>,
     files: Vec<Attachment>,
@@ -961,6 +978,7 @@ impl Kernel {
         acp_prompt: Option<Value>,
     ) -> Result<Admission> {
         let job = Job {
+            user_chat: true,
             acp_prompt,
             files,
             steer,
@@ -1180,6 +1198,13 @@ impl Kernel {
         if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
             return Ok(Admission::Duplicate);
         }
+        if job.user_chat
+            && let Some((id, _)) = self.asks().iter().find(|(_, p)| p.sid == sid)
+        {
+            return Err(Error::Invalid(format!(
+                "Question {id} is waiting; answer the form directly. Your chat message was not queued."
+            )));
+        }
         if job.is_monitor() {
             let attached = self.monitor_token(sid).ok_or(Error::Stopped)?;
             tokio::select! {
@@ -1231,7 +1256,9 @@ impl Kernel {
             version: 1,
             data,
         };
-        match self.append(vec![queued]).await {
+        let mut events = vec![queued];
+        events.extend(job.question_resolution.take());
+        match self.append(events).await {
             Err(Error::Store(plasma_store::Error::Duplicate(_))) => {
                 return Ok(Admission::Duplicate);
             }
@@ -1403,30 +1430,25 @@ impl Kernel {
     }
 
     pub async fn cancel_all(&self, sid: &str) -> Result<bool> {
-        self.cancel_all_with_state(sid)
+        self.cancel_all_with_state(sid, true)
             .await
             .map(|(cancelled, _)| cancelled)
     }
 
     pub async fn cancel_all_for_close(&self, sid: &str) -> Result<bool> {
-        self.cancel_all_with_state(sid)
+        self.cancel_all_with_state(sid, false)
             .await
             .map(|(_, cancelled_active)| cancelled_active)
     }
 
-    async fn cancel_all_with_state(&self, sid: &str) -> Result<(bool, bool)> {
+    async fn cancel_all_with_state(&self, sid: &str, by_user: bool) -> Result<(bool, bool)> {
         self.session(sid)?;
         let (cancelled_active, had_queued, dropped_ids) = {
             let mut runs = self.runs();
             if let Some(r) = runs.get_mut(sid) {
                 let had_queued = !r.queue.is_empty();
                 let dropped: Vec<String> = r.queue.drain(..).filter_map(|j| j.request_id).collect();
-                let active = if let Some(c) = r.cancel.take() {
-                    c.cancel();
-                    true
-                } else {
-                    false
-                };
+                let active = r.interrupt(by_user);
                 (active, had_queued, dropped)
             } else {
                 (false, false, Vec::new())
@@ -1509,18 +1531,25 @@ impl Kernel {
         self.runs().get(sid).is_some_and(|r| r.task.is_some())
     }
 
+    fn finish_interrupt(&self, sid: &str) -> bool {
+        self.runs().get_mut(sid).is_some_and(|r| {
+            r.cancel = None;
+            std::mem::take(&mut r.interrupted_by_user)
+        })
+    }
+
     pub fn interrupt(&self, sid: &str) -> bool {
-        let Some(c) = self.runs().get_mut(sid).and_then(|r| r.cancel.take()) else {
-            return false;
-        };
-        c.cancel();
-        true
+        self.runs().get_mut(sid).is_some_and(|r| r.interrupt(true))
     }
 
     pub fn reply(&self, request_id: &str, reply: Reply) -> bool {
+        self.send_question_reply(request_id, reply, false)
+    }
+
+    fn send_question_reply(&self, request_id: &str, reply: Reply, recorded: bool) -> bool {
         self.asks()
             .remove(request_id)
-            .is_some_and(|p| p.tx.send(reply).is_ok())
+            .is_some_and(|p| p.tx.send((reply, recorded)).is_ok())
     }
 
     pub async fn set_model(&self, sid: &str, model: &str) -> Result<()> {
@@ -2039,6 +2068,10 @@ fn recover(
                     kind::STEP_FAILED,
                     kind::PROMPT_QUEUED,
                     kind::TURN_STARTED,
+                    kind::REQUEST_OPENED,
+                    kind::REQUEST_RESOLVED,
+                    kind::REQUEST_DEFERRED,
+                    kind::TURN_FINISHED,
                     "skill.loading",
                     "skill.loaded",
                     "skill.failed",
@@ -2059,6 +2092,12 @@ fn recover(
                 })
                 .unwrap_or(Value::Null);
             let mut out = Vec::new();
+            let waiting = questions::fold(&s.id, &evs)
+                .into_iter()
+                .any(|q| q.status == QuestionStatus::Open && q.blocking);
+            if waiting {
+                out.extend(carried.drain(..).map(|rid| input::restarted(&s.id, &rid)));
+            }
             if let Some(rid) = evs
                 .iter()
                 .find(|e| {
@@ -2122,22 +2161,22 @@ fn recover(
                         "error": "Step interrupted",
                         "aborted": true,
                         "by": "restart",
-                        "retryable": replay,
+                        "retryable": replay && !waiting,
                     }),
                 ));
             }
             out.push(ev(
-            &s.id,
-            kind::TURN_FINISHED,
-            json!({ "turn_id": turn_id, "reason": "interrupted", "by": "restart", "retryable": replay }),
-        ));
+                &s.id,
+                kind::TURN_FINISHED,
+                json!({ "turn_id": turn_id, "reason": "interrupted", "by": "restart", "retryable": replay && !waiting }),
+            ));
             out.push(ev(
                 &s.id,
                 kind::SESSION_UPDATED,
                 json!({ "status": "idle" }),
             ));
             store.append(out)?;
-            started = evs.iter().any(|e| {
+            started = !waiting && evs.iter().any(|e| {
                 e.kind == kind::TURN_STARTED
                     && e.data["turn_id"] == turn_id
                     && e.data.get("kind").is_none()

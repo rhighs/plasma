@@ -837,7 +837,7 @@ fn single_line_overlays_and_permission_preserve_word_separation_on_newlines_and_
                 "options": [{ "value": "pg", "label": "pg" }]
             }]
         }))?;
-        update(&mut q_state, Msg::QuestionsLoaded(vec![q]));
+        q_state.requests.replace_questions(vec![q]);
         update(
             &mut q_state,
             Msg::PushOverlay {

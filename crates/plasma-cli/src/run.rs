@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -232,12 +232,16 @@ async fn interrupted() -> u8 {
     }
 }
 
-async fn spawn_events(mut events: EventClient) -> Result<mpsc::Receiver<Event>, String> {
+async fn spawn_events(
+    mut events: EventClient,
+) -> Result<mpsc::Receiver<Result<Event, String>>, String> {
     events.subscribe().await.map_err(err)?;
     let (tx, rx) = mpsc::channel(256);
     tokio::spawn(async move {
-        while let Ok(event) = events.next().await {
-            if tx.send(event).await.is_err() {
+        loop {
+            let event = events.next().await.map_err(err);
+            let closed = event.is_err();
+            if tx.send(event).await.is_err() || closed {
                 return;
             }
         }
@@ -335,19 +339,18 @@ impl Run {
         }
     }
 
-    async fn owns(&mut self, sid: &str) -> bool {
+    async fn owns(&mut self, sid: &str) -> Result<bool, String> {
         if sid == self.sid {
-            return true;
+            return Ok(true);
         }
         if let Some(v) = self.owned.get(sid) {
-            return *v;
+            return Ok(*v);
         }
         let mut cur = sid.to_owned();
         let mut ok = false;
-        for _ in 0..8 {
-            let Ok(s) = self.client.session(&cur).await else {
-                break;
-            };
+        let mut seen = HashSet::new();
+        while seen.insert(cur.clone()) {
+            let s = self.client.session(&cur).await.map_err(err)?;
             match s.parent_id {
                 Some(p) if p == self.sid => {
                     ok = true;
@@ -358,33 +361,59 @@ impl Run {
             }
         }
         self.owned.insert(sid.to_owned(), ok);
-        ok
+        Ok(ok)
     }
 
-    async fn form(&mut self, d: &Value) {
-        let (Some(id), Some(sid)) = (
-            d.pointer("/form/id").and_then(Value::as_str),
-            d.pointer("/form/sessionID").and_then(Value::as_str),
-        ) else {
-            return;
-        };
-        if !self.owns(sid).await {
-            return;
+    async fn form(
+        &mut self,
+        kernel: &plasma_kernel::Kernel,
+        form: &plasma_protocol::FormInfo,
+    ) -> Result<(), String> {
+        if !self.owns(&form.session_id).await? {
+            return Ok(());
         }
-        self.note("cancelled a question (plasma run is non-interactive)");
-        let _ = self.client.cancel_form(sid, id).await;
+        let id = &form.id;
+        let blocking = form
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("blocking"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let status = if blocking {
+            match kernel.defer_question(id).await {
+                Ok(()) => "deferred",
+                Err(plasma_kernel::Error::QuestionClosed(_)) => return Ok(()),
+                Err(e) => {
+                    return Err(format!(
+                        "cannot defer question {id}: {e}; open /questions in Plasma to check its status"
+                    ));
+                }
+            }
+        } else {
+            "posted"
+        };
+        let reason = if blocking {
+            " (this command cannot collect answers)"
+        } else {
+            ""
+        };
+        eprintln!("question {id} {status}{reason}; open /questions in Plasma to answer");
+        if self.json {
+            println!(
+                "{}",
+                json!({"type": "run.question", "sessionID": form.session_id, "id": id, "status": status, "inbox": "/questions"})
+            );
+        }
+        Ok(())
     }
 
     async fn event(&mut self, e: Event) {
         let d = &e.data;
-        if e.event_type == "form.created" {
-            self.form(d).await;
-        }
         if e.event_type == "task.updated" {
             let Some(parent) = d.pointer("/task/parentID").and_then(Value::as_str) else {
                 return;
             };
-            if !self.owns(parent).await {
+            if !self.owns(parent).await.unwrap_or(false) {
                 return;
             }
             if self.json {
@@ -433,6 +462,11 @@ impl Run {
             }
             "session.text.delta" if !self.json => {
                 self.text(d.get("delta").and_then(Value::as_str).unwrap_or(""));
+            }
+            "session.text.ended" if self.quiet => {
+                if let Some(full) = d.get("text").and_then(Value::as_str) {
+                    self.reply = full.to_owned();
+                }
             }
             "session.text.ended" if !self.json && !self.at_line_start => self.text("\n"),
             "session.reasoning.ended" => {
@@ -539,7 +573,7 @@ async fn open(
     runtime: &crate::Running,
     o: &Opts,
     quiet: bool,
-) -> Result<(Run, mpsc::Receiver<Event>), String> {
+) -> Result<(Run, mpsc::Receiver<Result<Event, String>>), String> {
     let model = o.model.as_deref().map(model_ref).transpose()?;
     let dir = std::env::current_dir().map_err(|e| e.to_string())?;
     let dir_str = dir.to_str().ok_or("the directory is not UTF-8")?.to_owned();
@@ -577,7 +611,7 @@ async fn open(
     }
 
     let rx = spawn_events(runtime.local.events()).await?;
-    let st = Run {
+    let mut st = Run {
         client,
         sid,
         json: o.json,
@@ -590,12 +624,26 @@ async fn open(
         quiet,
         reply: String::new(),
     };
+    if o.cont || o.session.is_some() {
+        for form in st.client.questions().await.map_err(err)? {
+            if form
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("blocking"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                st.form(&runtime.kernel, &form).await?;
+            }
+        }
+    }
     Ok((st, rx))
 }
 
 async fn drive(
+    kernel: &plasma_kernel::Kernel,
     st: &mut Run,
-    rx: &mut mpsc::Receiver<Event>,
+    rx: &mut mpsc::Receiver<Result<Event, String>>,
     text: String,
 ) -> Result<Option<u8>, String> {
     let sid = st.sid.clone();
@@ -620,7 +668,12 @@ async fn drive(
     let mut tick = tokio::time::interval(TICK);
     let code = loop {
         tokio::select! {
-            e = rx.recv() => match e {
+            e = rx.recv() => match e.transpose()? {
+                Some(e) if e.event_type == "form.created" => {
+                    let form = serde_json::from_value(e.data["form"].clone()).map_err(err)?;
+                    st.form(kernel, &form).await?;
+                }
+                Some(e) if e.event_type == "stream.reset" => return Err(format!("lost session updates; resume {sid} in Plasma and check /questions before retrying")),
                 Some(e) => st.event(e).await,
                 None => return Err("the event stream was lost".into()),
             },
@@ -665,7 +718,7 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
 async fn run_exec(runtime: &crate::Running, o: &Opts, text: String) -> Result<u8, String> {
     let (mut st, mut rx) = open(runtime, o, false).await?;
     let sid = st.sid.clone();
-    let res = drive(&mut st, &mut rx, text).await;
+    let res = drive(&runtime.kernel, &mut st, &mut rx, text).await;
     eprintln!("plasma -s {sid}");
     if let Some(code) = res? {
         return Ok(code);
@@ -677,7 +730,8 @@ async fn run_exec(runtime: &crate::Running, o: &Opts, text: String) -> Result<u8
     let (code, label) = match outcome {
         Some(SessionOutcome::Failed) => (1, "failed"),
         Some(SessionOutcome::Interrupted) => (130, "interrupted"),
-        _ => (0, "succeeded"),
+        Some(SessionOutcome::Succeeded) => (0, "succeeded"),
+        None => return Err(format!("no recorded outcome; check plasma -s {sid}")),
     };
     if o.json {
         println!(
@@ -723,12 +777,15 @@ async fn run_ask(
     let (mut st, mut rx) = open(runtime, o, true).await?;
     let mut text = text;
     for n in 0..=CORRECTIONS {
-        if let Some(code) = drive(&mut st, &mut rx, text).await? {
+        if let Some(code) = drive(&runtime.kernel, &mut st, &mut rx, text).await? {
             return Ok(code);
         }
         let outcome = st.client.session(&st.sid).await.map_err(err)?.outcome;
         if outcome == Some(SessionOutcome::Failed) {
             return Err(format!("the turn failed; see plasma -s {}", st.sid));
+        }
+        if outcome.is_none() {
+            return Err(format!("no recorded outcome; check plasma -s {}", st.sid));
         }
         if outcome == Some(SessionOutcome::Interrupted) {
             return Ok(130);

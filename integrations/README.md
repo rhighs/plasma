@@ -2,9 +2,9 @@
 
 Optional plugins that connect a running `plasma acp` process to Neovim or VS Code. They are not built or tested by the Rust workspace, ship no binary, and are not required to use Plasma.
 
-Each plugin talks ACP v2 over stdio and starts a child MCP server that exposes a small, explicit set of editor tools: read live unsaved text, reveal a range beside the source, split the editor, open the file tree or picker, and apply a reviewed edit to an unsaved buffer. Tools are scoped to the project root, line-addressed and version-checked. Neither plugin exposes arbitrary editor commands, shell execution or Lua/JavaScript evaluation.
+Both plugins can send selected text, including unsaved changes. Without a selection, Neovim sends the file and cursor line; VS Code also includes nearby text. They use core ACP v2 chat over stdio with `mcpServers: []`: Plasma rejects editor-supplied servers. Ask for a suggested patch or a `path:line` reference. Apply edits and open files yourself; the model cannot use an editor bridge to change your buffer or layout.
 
-**These plugins are not a sandbox.** They constrain what Plasma can do *through the editor tools*, but Plasma's own configured tools and provider access are unchanged.
+Neither editor collects tool permissions or answers question forms. An unsupported permission request grants nothing. For questions that Plasma posts to its inbox, open `/questions` in the Plasma terminal UI. Plasma's own configured tools, provider access and permissions still apply; the plugins are not a sandbox.
 
 ## Neovim
 
@@ -16,4 +16,4 @@ The extension in `vscode/` is published nowhere; package it locally and install 
 
 ## State
 
-Both plugins are thin clients. Model selection, reasoning effort, and provider configuration belong to the Plasma CLI and are changed through ACP `set_config_option`, so choices persist the same way as in the TUI. Session transcripts live only in the plugin; deleting the plugin removes them.
+Configure providers in the Plasma CLI. Both plugins can select a model and reasoning effort from the choices Plasma reports. Plasma retains prompted sessions independently of the editor's local chat history.

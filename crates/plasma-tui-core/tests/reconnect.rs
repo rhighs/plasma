@@ -641,7 +641,9 @@ fn shutdown_freezes_timers_and_stream_reset_refetches() -> Test {
             },
             Effect::FetchActive { generation: 2 },
             Effect::FetchModelSelection,
-            Effect::FetchQuestions,
+            Effect::FetchQuestions {
+                generation: state.requests.generation()
+            },
             Effect::FetchConfig,
         ]
     );

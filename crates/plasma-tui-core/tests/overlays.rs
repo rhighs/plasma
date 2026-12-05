@@ -154,6 +154,21 @@ fn a_form_rejects_an_empty_required_field_then_answers() -> Test {
         answer.get("name"),
         Some(&FormValue::String("v1".to_string()))
     );
+    assert_eq!(
+        state
+            .requests
+            .form_input("frm_1")
+            .and_then(|i| i.value("name")),
+        Some("v1")
+    );
+    assert!(!record(&state, "answered Name the release"));
+    send_json(
+        &mut state,
+        "reply",
+        "form.replied",
+        1001.0,
+        json!({"id":"frm_1"}),
+    )?;
     assert!(state.requests.forms().is_empty());
     assert!(record(&state, "answered Name the release"));
     Ok(())

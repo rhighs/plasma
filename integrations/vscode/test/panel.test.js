@@ -54,7 +54,7 @@ test('streams a reply and restores conversation with history', async () => {
   assert.equal(turn.question, 'why?');
   assert.equal(turn.editor, editor);
   assert.deepEqual(turn.history, []);
-  assert.equal(turn.allowEdit, false);
+  assert.equal(turn.suggestEdit, false);
   await tick();
   assert.ok(last('done'));
   webview.receive({ type: 'ready' });
@@ -90,18 +90,18 @@ test('Stop aborts the running request', async () => {
   assert.equal(signal.aborted, true);
 });
 
-test('modes control editing and are reported to the view', async () => {
+test('modes select reply guidance and are reported to the view', async () => {
   const turns = [];
   const { webview, last } = setup(opts => { turns.push(opts); }, editor);
   await webview.receive({ type: 'mode', mode: 'edit' });
   assert.equal(last('state').mode, 'edit');
   webview.receive({ type: 'send', text: 'change it' });
   await tick();
-  assert.equal(turns[0].allowEdit, true);
+  assert.equal(turns[0].suggestEdit, true);
   await webview.receive({ type: 'mode', mode: 'explore' });
   webview.receive({ type: 'send', text: 'trace it' });
   await tick();
-  assert.equal(turns[1].allowEdit, false);
+  assert.equal(turns[1].suggestEdit, false);
   assert.equal(turns[1].why, true);
   await webview.receive({ type: 'mode', mode: 'bogus' });
   assert.equal(last('state').mode, 'explore');

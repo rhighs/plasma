@@ -38,6 +38,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         .flatten();
     loop {
         let next = {
+            let _lock = k.goal_lock(&sid).await;
             let mut runs = k.runs();
             let Some(run) = runs.get_mut(&sid) else {
                 return;
@@ -69,14 +70,15 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
                     CancellationToken::new()
                 };
                 run.cancel = Some(cancel.clone());
+                run.interrupted_by_user = false;
                 run.model = None;
                 run.compact_requested = false;
                 run.monitor_turn = job.is_monitor();
                 run.active_request_id = job.request_id.clone();
-                Ok((job, cancel))
+                Ok((job, cancel, run.goal_generation))
             }
         };
-        let (mut job, cancel) = match next {
+        let (mut job, cancel, goal_generation) = match next {
             Ok(pair) => pair,
             Err(rid) => {
                 if let Some(rid) = rid {
@@ -111,7 +113,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             .and_then(|s| s.metadata.as_ref()?.get("goal")?.as_str())
             == Some("continue");
         let rid = job.request_id.clone();
-        let is_monitor = job.is_monitor();
+        let drives_goal = job.drives_goal();
         let mut recorded = Recorded::default();
         let mut out = match k.turn(&sid, &turn_id, job, &cancel, &mut recorded).await {
             Ok(o) => o,
@@ -141,9 +143,9 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.active_request_id = None;
         }
         out.cont = cont;
-        if !is_monitor
+        if drives_goal
             && !out.reason.is_empty()
-            && let Err(e) = k.goal_step(&sid, &out).await
+            && let Err(e) = k.goal_step(&sid, goal_generation, &out).await
         {
             k.error(&sid, &e.to_string());
         }
@@ -319,9 +321,7 @@ impl Kernel {
             Ok(r) => (r, None),
             Err(e) => ("failed", Some(e)),
         };
-        if let Some(run) = self.runs().get_mut(sid) {
-            run.cancel = None;
-        }
+        let by_user = self.finish_interrupt(sid);
         self.clear_activity(sid);
         let mut done = json!({
             "turn_id": turn_id,
@@ -329,7 +329,9 @@ impl Kernel {
             "reason": reason,
         });
         if reason == "interrupted" {
-            done["by"] = json!("user");
+            if by_user {
+                done["by"] = json!("user");
+            }
             done["retryable"] = json!(true);
         }
         let cause = err.as_ref().map(FailureCause::from);
@@ -1087,7 +1089,11 @@ impl Kernel {
             while let Some((c, out, took)) = outs.next().await {
                 let (input, res) = out?;
                 self.close_asks(sid, &c.id).await?;
-                if cancel.is_cancelled() && !(self.inner.sandbox.is_some() && res.is_err()) {
+                let answered = c.name == "question" && res.is_ok();
+                if cancel.is_cancelled()
+                    && !answered
+                    && !(self.inner.sandbox.is_some() && res.is_err())
+                {
                     self.append(vec![tool_error_part(
                         sid,
                         mid,
@@ -1487,13 +1493,15 @@ impl Kernel {
             None => (cwd.to_owned(), false),
         };
         let ask_cancel = cancel.clone();
+        let ask_mid = mid.to_owned();
         let ctx = Ctx {
             root,
             cwd: cwd.to_owned(),
             cancel: cancel.clone(),
             ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
                 let (k, owner, cancel) = (k.clone(), Arc::clone(&ask_owner), ask_cancel.clone());
-                Box::pin(async move { k.ask(owner, req, cancel).await })
+                let mid = ask_mid.clone();
+                Box::pin(async move { k.ask(owner, req, cancel, mid).await })
             }),
             out: Some(tx),
             read,
@@ -1600,11 +1608,14 @@ impl Kernel {
             }),
             Err(plasma_mcp::CallError::Cancelled) => Err(plasma_tools::Error::Cancelled),
             Err(plasma_mcp::CallError::Unknown(n)) => Err(plasma_tools::Error::Unknown(n)),
+            Err(plasma_mcp::CallError::InputRequired(reason)) => {
+                Err(plasma_tools::Error::Failed(format!("{name}: {reason}")))
+            }
             Err(e) => Err(plasma_tools::Error::Failed(e.to_string())),
         }
     }
 
-    async fn ask(self, o: Arc<Owner>, req: Request, cancel: CancellationToken) -> Reply {
+    async fn ask(self, o: Arc<Owner>, req: Request, cancel: CancellationToken, mid: String) -> Reply {
         let sid = o.sid.clone();
         let call_id = o.call.id.clone().unwrap_or_default();
         let rid = id("req");
@@ -1642,6 +1653,10 @@ impl Kernel {
             self.asks().insert(
                 rid.clone(),
                 Pending {
+                    result: Some(part(&sid, &mid, &format!("tool:{call_id}"), "tool", json!({
+                        "call_id":call_id, "name":o.call.name, "input":o.call.arguments, "status":"completed"
+                    }))),
+                    cancel: cancel.clone(),
                     sid: sid.clone(),
                     call_id: call_id.clone(),
                     tx,
@@ -1669,23 +1684,29 @@ impl Kernel {
             return Reply::Posted(rid);
         }
         self.task_waiting(&sid, true).await;
-        let reply = tokio::select! {
+        let mut rx = rx;
+        let (reply, recorded) = tokio::select! {
             biased;
+            reply = &mut rx => reply.unwrap_or((Reply::Cancel, true)),
             () = cancel.cancelled() => {
-                self.asks().remove(&rid);
-                Reply::Cancel
+                let _serial = self.inner.question_lock.lock().await;
+                if self.asks().remove(&rid).is_some() {
+                    let _ = self.append(vec![crate::questions::deferred(&sid, &rid)]).await;
+                }
+                rx.try_recv().unwrap_or((Reply::Cancel, true))
             }
-            reply = rx => reply.unwrap_or(Reply::Cancel),
         };
         guard.rid = None;
         self.task_waiting(&sid, false).await;
-        let _ = self
-            .append(vec![ev(
+        if !recorded && !matches!(reply, Reply::Posted(_)) {
+            let mut closed = ev(
                 &sid,
                 kind::REQUEST_RESOLVED,
-                json!({ "request_id": rid, "reply": reply_json(&reply) }),
-            )])
-            .await;
+                json!({"request_id":rid,"reply":reply_json(&reply)}),
+            );
+            closed.id = format!("question:{rid}:closed");
+            let _ = self.append(vec![closed]).await;
+        }
         reply
     }
 
@@ -1770,11 +1791,9 @@ impl Kernel {
             json!({ "turn_id": turn_id, "step": 1, "message_id": mid, "model": model, "finish": "stop" })
         };
         let mut finished = json!({ "turn_id": turn_id, "reason": if interrupted { "interrupted" } else { "stop" } });
-        if interrupted {
+        let by_user = self.finish_interrupt(sid);
+        if interrupted && by_user {
             finished["by"] = json!("user");
-        }
-        if let Some(run) = self.runs().get_mut(sid) {
-            run.cancel = None;
         }
         self.append_ending(vec![
             done,
@@ -1886,13 +1905,7 @@ impl Kernel {
         }
         self.append(
             ids.iter()
-                .map(|i| {
-                    ev(
-                        sid,
-                        kind::REQUEST_RESOLVED,
-                        json!({ "request_id": i, "reply": reply_json(&Reply::Cancel) }),
-                    )
-                })
+                .map(|i| crate::questions::deferred(sid, i))
                 .collect(),
         )
         .await?;

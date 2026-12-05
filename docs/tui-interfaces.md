@@ -91,7 +91,7 @@ Overlays stack so only the topmost overlay receives keys; typing filters rows im
 | sessions | `ctrl+s` | All saved sessions with state, agent, cost, and age (`tab` filters to current directory; `r` switches and resumes). |
 | models | `ctrl+t` | Available `provider/model` entries; `enter` switches the active session's model. |
 | tasks | `ctrl+a`, `/tasks` | Subagents and background shells across the active session tree (`enter` opens child session or `ShellView`; `x` stops; `r` restarts finished subagents). |
-| questions | `/questions` | Non-blocking agent questions across all sessions. |
+| questions | `/questions` | Unanswered agent questions across sessions. |
 | commands | `ctrl+p` | Searchable palette of slash commands and skills. |
 | help | `?` (empty draft), `ctrl+g`, `f1`, `/help` | Grouped commands with live keybindings plus fixed keys. |
 | settings | `/settings` | Interactive toggles (`screen`, `reasoning`, `theme`, `tools`, `compact at`, `skills`) saved to `state.toml`/`config.toml`, followed by active session details. |
@@ -106,7 +106,9 @@ Input priority (`keys::KeyState::dispatch`): pending leader chord, active popup,
 
 ## Question inbox
 
-A `question` tool call with `blocking: false` posts to the inbox without interrupting your draft or focus (`N questions` appears in status). Open `/questions` to list open questions oldest first with age and status (`waits` or `stale`). Press `enter` to answer a question inside the request zone from any session (`esc` returns it to the inbox keeping partial input), or `d` to dismiss. Stale questions can only be dismissed. Answers route by question ID back to the originating session.
+A blocking question waits for a form reply, not a chat message. There is no timer on your answer. If the turn stops or Plasma restarts before you reply, open `/questions` to answer later. A late reply goes to the session; it does not restart the interrupted tool call. A question posted with `blocking: false` goes straight to the inbox without taking focus.
+
+Open `/questions`, select a question, and press `enter`. From this view, `esc` goes back and keeps your draft; `d` in the list dismisses the question. On a blocking form shown automatically, `esc` dismisses it. Dismissing a question does not grant permission.
 
 ## Skill invocations
 

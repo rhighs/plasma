@@ -1,7 +1,7 @@
 {
   "name": "plasma-pair",
   "displayName": "Plasma Pair",
-  "description": "Explore and change code beside a conversation with Plasma.",
+  "description": "Ask about selected code and get suggested changes from Plasma.",
   "version": "0.4.0",
   "publisher": "local",
   "private": true,
@@ -53,7 +53,7 @@
         "commands": [
           {
             "name": "why",
-            "description": "Explain selected code and show the evidence beside it"
+            "description": "Explain selected code and cite supporting evidence"
           },
           {
             "name": "settings",

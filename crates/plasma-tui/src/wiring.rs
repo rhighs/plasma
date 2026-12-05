@@ -111,7 +111,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         effect @ (Effect::FetchForms { .. }
         | Effect::ReplyForm { .. }
         | Effect::CancelForm { .. }
-        | Effect::FetchQuestions
+        | Effect::FetchQuestions { .. }
         | Effect::FetchTasks { .. }
         | Effect::CancelTasks { .. }
         | Effect::RestartTask { .. }) => execute_requests(client, effect).await,
@@ -611,18 +611,35 @@ async fn execute_requests(client: &Client, effect: Effect) -> Msg {
             form_id,
             answer,
         } => match client.reply_question(&form_id, answer).await {
-            Ok(()) => Msg::ActionCompleted,
-            Err(error) => failed_in(session_id, error.to_string()),
+            Ok(()) => Msg::FormSettled {
+                form_id,
+                cancelled: false,
+            },
+            Err(error) => Msg::FormFailed {
+                form_id,
+                session_id,
+                message: error.to_string(),
+            },
         },
         Effect::CancelForm {
             session_id,
             form_id,
         } => match client.cancel_question(&form_id).await {
-            Ok(()) => Msg::ActionCompleted,
-            Err(error) => failed_in(session_id, error.to_string()),
+            Ok(()) => Msg::FormSettled {
+                form_id,
+                cancelled: true,
+            },
+            Err(error) => Msg::FormFailed {
+                form_id,
+                session_id,
+                message: error.to_string(),
+            },
         },
-        Effect::FetchQuestions => match client.questions().await {
-            Ok(questions) => Msg::QuestionsLoaded(questions),
+        Effect::FetchQuestions { generation } => match client.questions().await {
+            Ok(questions) => Msg::QuestionsLoaded {
+                generation,
+                questions,
+            },
             Err(_) => Msg::ActionCompleted,
         },
         Effect::FetchTasks { session_id } => client.tasks(&session_id).await.map_or_else(
@@ -733,7 +750,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchActive { .. }
             | Effect::FindFiles { .. }
             | Effect::FetchForms { .. }
-            | Effect::FetchQuestions
+            | Effect::FetchQuestions { .. }
             | Effect::FetchTasks { .. }
             | Effect::FetchLocation
             | Effect::FetchModelSelection
@@ -804,13 +821,6 @@ pub fn expand_dir(dir: &str, var: impl Fn(&str) -> Option<String>) -> Result<Str
 fn failed(message: String) -> Msg {
     Msg::ActionFailed {
         session_id: None,
-        message,
-    }
-}
-
-fn failed_in(session_id: String, message: String) -> Msg {
-    Msg::ActionFailed {
-        session_id: Some(session_id),
         message,
     }
 }

@@ -20,7 +20,6 @@ use plasma_store::Event;
 use serde_json::{Value, json};
 use tokio::io::AsyncWrite;
 use tokio::sync::{Mutex, broadcast, oneshot};
-use tokio_util::sync::CancellationToken;
 
 use crate::config;
 use crate::rpc::Wire;
@@ -89,23 +88,12 @@ pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
     mut rx: broadcast::Receiver<Signal>,
     registry: Arc<Mutex<SessionRegistry>>,
     wire: Wire<W>,
-    cancel: CancellationToken,
-) {
+) -> Result<(), String> {
     loop {
-        let sig = tokio::select! {
-            () = cancel.cancelled() => break,
-            res = rx.recv() => match res {
-                Ok(s) => s,
-                Err(broadcast::error::RecvError::Lagged(n)) => {
-                    log::warn!("plasma-acp event bridge lagged by {n} signals");
-                    continue;
-                }
-                Err(broadcast::error::RecvError::Closed) => break,
-            },
-        };
+        let sig = rx.recv().await.map_err(|e| format!("ACP lost session updates ({e}); reconnect, resume the session and check /questions in Plasma"))?;
 
         let (out, idle_waiter) = match sig {
-            Signal::Durable(event) => handle_durable(&kernel, &registry, &event).await,
+            Signal::Durable(event) => handle_durable(&kernel, &registry, &event).await?,
             Signal::Live {
                 session_id,
                 kind: sig_kind,
@@ -118,10 +106,9 @@ pub(crate) async fn run<W: AsyncWrite + Unpin + Send + 'static>(
         };
 
         for (sid, update) in out {
-            if let Err(e) = wire.send_update(sid, update).await {
-                log::warn!("plasma-acp failed to send session/update: {e}");
-                return;
-            }
+            wire.send_update(sid, update)
+                .await
+                .map_err(|e| format!("ACP session update failed: {e}"))?;
         }
         if let Some(waiter) = idle_waiter {
             let _ = waiter.send(());
@@ -144,20 +131,44 @@ fn replaying_buffer_owner(reg: &SessionRegistry, sid: &str) -> Option<String> {
     None
 }
 
+pub(crate) async fn question_notice(
+    kernel: &Kernel,
+    id: &str,
+    blocking: bool,
+) -> Result<Option<SessionUpdate>, String> {
+    let title = if blocking {
+        match kernel.defer_question(id).await {
+            Ok(()) => "Question deferred: ACP cannot collect answers",
+            Err(plasma_kernel::Error::QuestionClosed(_)) => return Ok(None),
+            Err(e) => {
+                return Err(format!(
+                    "cannot defer ACP question {id}: {e}; open /questions in Plasma to check its status"
+                ));
+            }
+        }
+    } else {
+        "Question posted to the Plasma inbox"
+    };
+    Ok(Some(SessionUpdate::Notice(
+        Notice::new(NoticeSeverity::Info, title)
+            .description(format!("Open /questions in Plasma to answer {id}.")),
+    )))
+}
+
 async fn handle_durable(
     kernel: &Kernel,
     registry: &Arc<Mutex<SessionRegistry>>,
     e: &Event,
-) -> (Vec<(String, SessionUpdate)>, Option<oneshot::Sender<()>>) {
+) -> Result<(Vec<(String, SessionUpdate)>, Option<oneshot::Sender<()>>), String> {
     let sid = e.aggregate_id.as_str();
     let d = &e.data;
 
     let mut reg = registry.lock().await;
     let Some(sess) = reg.sessions.get_mut(sid) else {
-        return (Vec::new(), None);
+        return Ok((Vec::new(), None));
     };
     if e.stream_seq <= sess.replay_floor {
-        return (Vec::new(), None);
+        return Ok((Vec::new(), None));
     }
 
     let mut out: Vec<(String, SessionUpdate)> = Vec::new();
@@ -165,34 +176,6 @@ async fn handle_durable(
     let emit = |list: &mut Vec<(String, SessionUpdate)>, u: SessionUpdate| {
         list.push((sid.to_owned(), u));
     };
-
-    if e.kind == kind::REQUEST_OPENED
-        && d.get("type").and_then(Value::as_str) == Some("question")
-        && let Some(req_id) = d.get("request_id").and_then(Value::as_str)
-    {
-        let k = kernel.clone();
-        let rid = req_id.to_owned();
-        tokio::spawn(async move {
-            let _ = k.dismiss_question(&rid).await;
-        });
-        emit(
-            &mut out,
-            SessionUpdate::Notice(
-                Notice::new(
-                    NoticeSeverity::Info,
-                    "Interactive question automatically dismissed",
-                )
-                .description("This ACP client does not handle interactive Plasma forms."),
-            ),
-        );
-        if let Some(owner) = replaying_buffer_owner(&reg, sid)
-            && let Some(buf_sess) = reg.sessions.get_mut(&owner)
-        {
-            buf_sess.pending_updates.extend(out);
-            return (Vec::new(), None);
-        }
-        return (out, None);
-    }
 
     let compaction = d.get("compaction") == Some(&json!(true));
 
@@ -204,6 +187,16 @@ async fn handle_durable(
         sess.cumulative_cost += cost;
     }
     match e.kind.as_str() {
+        kind::REQUEST_OPENED if d["type"] == "question" => {
+            let id = d["request_id"]
+                .as_str()
+                .ok_or("opened question has no request ID")?;
+            if let Some(notice) =
+                question_notice(kernel, id, d["blocking"].as_bool().unwrap_or(true)).await?
+            {
+                emit(&mut out, notice);
+            }
+        }
         kind::MESSAGE_CREATED if d.get("role").and_then(Value::as_str) == Some("user") => {
             if let Some(mid) = d.get("id").and_then(Value::as_str) {
                 sess.user_messages.insert(mid.to_owned());
@@ -393,10 +386,10 @@ async fn handle_durable(
         && let Some(buf_sess) = reg.sessions.get_mut(&owner)
     {
         buf_sess.pending_updates.extend(out);
-        return (Vec::new(), None);
+        return Ok((Vec::new(), None));
     }
 
-    (out, idle_waiter)
+    Ok((out, idle_waiter))
 }
 
 fn handle_part_update(
@@ -826,4 +819,38 @@ fn extract_used_tokens(step_finished: &Value) -> Option<u64> {
         .saturating_add(cache_read)
         .saturating_add(cache_write);
     (total > 0).then_some(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lag_ends_bridge_with_recovery_instructions() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let tmp = tempfile::tempdir()?;
+        let kernel = Kernel::open(
+            tmp.path(),
+            plasma_kernel::Config::new(Vec::new(), tmp.path().join("credentials")),
+        )?;
+        let (tx, rx) = broadcast::channel(1);
+        for _ in 0..2 {
+            tx.send(Signal::Live {
+                after: 0,
+                session_id: "s".into(),
+                kind: "live",
+                data: Value::Null,
+            })?;
+        }
+        let r = run(
+            kernel.clone(),
+            rx,
+            Arc::default(),
+            Wire::new(tokio::io::sink()),
+        )
+        .await;
+        kernel.shutdown().await;
+        assert!(r.is_err_and(|e| e.contains("reconnect") && e.contains("/questions")));
+        Ok(())
+    }
 }

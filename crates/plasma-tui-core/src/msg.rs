@@ -80,7 +80,19 @@ pub enum Msg {
         session_id: String,
         forms: Vec<FormInfo>,
     },
-    QuestionsLoaded(Vec<FormInfo>),
+    QuestionsLoaded {
+        generation: u64,
+        questions: Vec<FormInfo>,
+    },
+    FormSettled {
+        form_id: String,
+        cancelled: bool,
+    },
+    FormFailed {
+        form_id: String,
+        session_id: String,
+        message: String,
+    },
     QueueReadFailed {
         generation: u64,
         session_id: String,
@@ -245,7 +257,9 @@ pub enum Effect {
         generation: u64,
         session_id: String,
     },
-    FetchQuestions,
+    FetchQuestions {
+        generation: u64,
+    },
     FetchTasks {
         session_id: String,
     },
