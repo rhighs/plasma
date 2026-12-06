@@ -221,7 +221,7 @@ impl State {
                 out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
                 return Ok(true);
             }
-            "error" => return Err(super::openai_chat::stream_error(&v["error"])),
+            "error" => return Err(super::stream_error(&v["error"])),
             _ => {}
         }
         Ok(false)

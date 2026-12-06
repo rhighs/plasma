@@ -194,7 +194,6 @@ impl AcpHarness {
         let server_task = tokio::spawn(plasma_acp::serve_io(
             kernel.clone(),
             "0.2.0-test".into(),
-            Vec::new(),
             None,
             server_r,
             server_w,
@@ -259,7 +258,6 @@ impl AcpHarness {
         let server_task = tokio::spawn(plasma_acp::serve_io(
             kernel.clone(),
             "0.2.0-test".into(),
-            Vec::new(),
             None,
             server_r,
             server_w,
@@ -1319,7 +1317,6 @@ async fn explicit_default_model_overrides_persisted_model_selection() -> TestRes
     let server_task = tokio::spawn(plasma_acp::serve_io(
         kernel.clone(),
         "0.2.0-test".into(),
-        Vec::new(),
         Some("replay/test-2".into()),
         server_r,
         server_w,
@@ -1351,6 +1348,106 @@ async fn explicit_default_model_overrides_persisted_model_selection() -> TestRes
         _ => "",
     };
     assert_eq!(current, "replay/test-2");
+
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_tool_call_reports_cancelled_live_and_on_replay() -> TestResult {
+    let mut h = AcpHarness::start(vec![script_tool(
+        "call_sleep_cancel",
+        "shell",
+        json!({ "command": "sleep 30" }),
+    )])
+    .await?;
+    h.init_v2(1).await?;
+
+    let cwd = h.cwd();
+    let (new_resp, _) = h.call(2, "session/new", json!({ "cwd": cwd })).await?;
+    let created: NewSessionResponse = serde_json::from_value(new_resp["result"].clone())?;
+    let sid = created.session_id.0.to_string();
+
+    let (_, mut updates) = h
+        .call(
+            3,
+            "session/prompt",
+            json!({
+                "sessionId": sid,
+                "prompt": [{ "type": "text", "text": "run sleep" }]
+            }),
+        )
+        .await?;
+
+    while !updates.iter().any(|n| {
+        matches!(
+            &n.update,
+            SessionUpdate::ToolCallUpdate(tc)
+                if tc.tool_call_id.0.as_ref() == "call_sleep_cancel"
+                    && tc.status.value() == Some(&ToolCallStatus::InProgress)
+        )
+    }) {
+        let msg = h.recv_raw().await?;
+        if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+            updates.push(serde_json::from_value(msg["params"].clone())?);
+        }
+    }
+
+    h.send_raw(&json!({
+        "jsonrpc": "2.0",
+        "method": "session/cancel",
+        "params": { "sessionId": sid }
+    }))
+    .await?;
+
+    let tail = h.drain_until_idle(&sid).await?;
+    assert!(
+        tail.iter().any(|u| matches!(
+            u,
+            SessionUpdate::ToolCallUpdate(tc)
+                if tc.tool_call_id.0.as_ref() == "call_sleep_cancel"
+                    && tc.status.value() == Some(&ToolCallStatus::Cancelled)
+        )),
+        "expected live ToolCallStatus::Cancelled, got {tail:?}"
+    );
+    assert!(tail.iter().any(|u| matches!(
+        u,
+        SessionUpdate::StateUpdate(StateUpdate::Idle(idle))
+            if idle.stop_reason == Some(StopReason::Cancelled)
+    )));
+
+    let (close_resp, _) = h
+        .call(4, "session/close", json!({ "sessionId": sid }))
+        .await?;
+    assert!(
+        close_resp.get("error").is_none(),
+        "close failed: {close_resp}"
+    );
+
+    let (resume_resp, replay_notifs) = h
+        .call(
+            5,
+            "session/resume",
+            json!({
+                "sessionId": sid,
+                "cwd": cwd,
+                "replayFrom": { "type": "start" }
+            }),
+        )
+        .await?;
+    assert!(
+        resume_resp.get("error").is_none(),
+        "resume failed: {resume_resp}"
+    );
+    assert!(
+        replay_notifs.iter().any(|n| matches!(
+            &n.update,
+            SessionUpdate::ToolCallUpdate(tc)
+                if tc.tool_call_id.0.as_ref() == "call_sleep_cancel"
+                    && tc.status.value() == Some(&ToolCallStatus::Cancelled)
+        )),
+        "expected replayed ToolCallStatus::Cancelled, got {replay_notifs:?}"
+    );
 
     h.shutdown().await;
     Ok(())

@@ -25,11 +25,12 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub use flavor::shell_command;
-pub use fs::{Change, restore};
+pub use fs::{Change, follow_path, restore, strip_windows_verbatim};
 pub use limits::{ProcessLimits, ProcessTreeUsage, ShellControl, sample_process_groups};
 pub use scope::{home, walk_allows};
 #[doc(hidden)]
 pub use web::Web;
+pub use web::build_http_client;
 pub use websearch::{Provider, Search};
 
 #[derive(Clone)]
@@ -268,16 +269,6 @@ pub async fn shell_prepare_bg_with(
         let bg: Bg = Box::pin(async move { run.await.1 });
         Ok(bg)
     })
-}
-
-pub async fn shell_start_logged(
-    args: Value,
-    ctx: &Ctx,
-    log: &Path,
-    cancel: CancellationToken,
-    detach: CancellationToken,
-) -> Result<shell::LoggedShell, Error> {
-    shell_start_logged_with(args, ctx, log, cancel, detach, ShellControl::default()).await
 }
 
 pub async fn shell_start_logged_with(

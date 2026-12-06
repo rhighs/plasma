@@ -1,21 +1,19 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Map, Value, json};
 
 use super::{emit, json, obj, text};
-use crate::error::{Error, retryable_status};
+use crate::error::Error;
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, ModelRequest, Part, Role, Usage};
 
 const SKIP_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 
-static SYNTH_CALL: AtomicU64 = AtomicU64::new(0);
-
 fn model_slug(model: &str) -> String {
-    let tail = model.rsplit('/').next().unwrap_or(model);
-    tail.strip_prefix("models/")
-        .unwrap_or(tail)
+    model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
         .to_ascii_lowercase()
 }
 
@@ -441,39 +439,18 @@ pub(crate) struct State {
 }
 
 fn stream_error(e: &Value) -> Error {
-    let msg = e
-        .get("message")
-        .and_then(Value::as_str)
-        .filter(|m| !m.trim().is_empty())
-        .map_or_else(|| e.to_string(), str::to_owned);
-    let status = e.get("status").and_then(Value::as_str).unwrap_or_default();
-    let code = match e.get("code") {
-        Some(Value::String(c)) => c.clone(),
-        Some(Value::Number(n)) => n.to_string(),
-        _ => String::new(),
-    };
-    let detail = [status, code.as_str()]
-        .into_iter()
-        .filter(|d| !d.is_empty() && !msg.contains(*d))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let msg = if detail.is_empty() {
-        msg
-    } else {
-        format!("{msg} ({detail})")
-    };
-    let quota = msg.contains("insufficient_quota");
-    let busy = !quota
-        && (code.parse::<u16>().is_ok_and(retryable_status)
-            || matches!(
-                status,
-                "RESOURCE_EXHAUSTED" | "UNAVAILABLE" | "INTERNAL" | "DEADLINE_EXCEEDED" | "ABORTED"
-            ));
-    if busy {
-        Error::Overloaded(msg)
-    } else {
-        Error::Provider(msg)
-    }
+    super::stream_error_with(
+        e,
+        "status",
+        &[],
+        &[
+            "RESOURCE_EXHAUSTED",
+            "UNAVAILABLE",
+            "INTERNAL",
+            "DEADLINE_EXCEEDED",
+            "ABORTED",
+        ],
+    )
 }
 
 fn is_error_finish_reason(reason: &str) -> bool {
@@ -566,8 +543,7 @@ impl State {
                     let id = match supplied {
                         Some(id) if self.seen_call_ids.insert(id.to_owned()) => id.to_owned(),
                         _ => loop {
-                            let seq = SYNTH_CALL.fetch_add(1, Ordering::Relaxed);
-                            let candidate_id = format!("call_{seq}");
+                            let candidate_id = super::next_synthetic_call_id();
                             if self.seen_call_ids.insert(candidate_id.clone()) {
                                 break candidate_id;
                             }

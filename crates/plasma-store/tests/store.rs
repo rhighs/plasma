@@ -44,10 +44,15 @@ fn sqlite_only_history_is_not_treated_as_an_empty_store() -> R {
         Ok(_) => panic!("SQLite-only history must not be initialized as an empty store"),
         Err(error) => error,
     };
+    assert!(matches!(error, Error::LegacySqlite(ref path) if path == &history));
     assert!(error.to_string().contains("kernel.db"));
     assert!(history.is_file());
     assert!(!dir.path().join("store").exists());
-    assert!(Reader::open_read_only(dir.path()).is_err());
+    let ro_error = match Reader::open_read_only(dir.path()) {
+        Ok(_) => panic!("SQLite-only history must return LegacySqlite for read-only readers"),
+        Err(error) => error,
+    };
+    assert!(matches!(ro_error, Error::LegacySqlite(ref path) if path == &history));
     assert!(history.is_file());
     Ok(())
 }
@@ -229,7 +234,7 @@ fn concurrent_stores_and_read_only_readers_share_one_directory() -> R {
 }
 
 #[test]
-fn owner_finds_the_aggregate_inside_an_event_id() -> R {
+fn owner_of_kind_finds_the_aggregate_inside_an_event_id() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
     store.append(vec![
@@ -238,9 +243,14 @@ fn owner_finds_the_aggregate_inside_an_event_id() -> R {
         ev("prompt:ses_a:p10", "ses_a", "prompt.queued", json!({})),
     ])?;
     let r = store.reader()?;
-    assert_eq!(r.owner("prompt:", ":p1")?.as_deref(), Some("ses_a"));
-    assert_eq!(r.owner("prompt:", ":p2")?, None);
-    assert_eq!(r.owner("other:", ":p1")?, None);
+    assert_eq!(
+        r.owner_of_kind("prompt.queued", "prompt:", ":p1")?
+            .as_deref(),
+        Some("ses_a")
+    );
+    assert_eq!(r.owner_of_kind("prompt.queued", "prompt:", ":p2")?, None);
+    assert_eq!(r.owner_of_kind("prompt.queued", "other:", ":p1")?, None);
+    assert_eq!(r.owner_of_kind("other.kind", "prompt:", ":p1")?, None);
     Ok(())
 }
 
@@ -504,7 +514,7 @@ fn sync_index_evicts_stale_loaded_aggregates_for_shared_readers() -> R {
             .collect::<Vec<_>>(),
         ["m1"]
     );
-    assert!(!r1.has("never_existed")?);
+    assert!(!r1.has_in("s1", "never_existed")?);
 
     let mut s2 = Store::open(dir.path())?;
     s2.append(vec![
@@ -528,7 +538,7 @@ fn sync_index_evicts_stale_loaded_aggregates_for_shared_readers() -> R {
         ["m1", "m2"]
     );
     assert!(r1.has_in("s1", "ev_m2")?);
-    assert!(r1.has("c_other")?);
+    assert!(r1.has_in("s_other", "c_other")?);
     let Tail::Events(tail) = r1.events_after(0, 100)? else {
         return Err("expected events".into());
     };

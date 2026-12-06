@@ -732,7 +732,6 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let ln = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/mcp", ln.local_addr()?);
         let srv = tokio::spawn(async move {
@@ -758,7 +757,7 @@ mod tests {
             }
         });
 
-        let client = Client::builder().no_proxy().http1_only().build()?;
+        let client = plasma_tools::build_http_client(|| Client::builder().no_proxy().http1_only())?;
         let (tx, _rx) = mpsc::unbounded_channel();
         let link = Link::open(client, &url, &[], None, tx);
         let err = link

@@ -72,25 +72,42 @@ fn read(p: &Path, endpoint: &str) -> Option<Saved> {
     (saved.endpoint == endpoint).then_some(saved)
 }
 
-#[cfg(unix)]
-fn write_private(p: &Path, body: &[u8]) -> std::io::Result<()> {
+struct TempFileGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn open_new_private(p: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(p)
+}
+
+fn write_atomic_private(p: &Path, body: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(p)?;
-    f.write_all(body)
-}
-
-#[cfg(not(unix))]
-fn write_private(p: &Path, body: &[u8]) -> std::io::Result<()> {
-    std::fs::write(p, body)
-}
-
-fn write(p: &Path, s: &Saved) -> std::io::Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -100,17 +117,18 @@ fn write(p: &Path, s: &Saved) -> std::io::Result<()> {
         std::process::id(),
         SAVES.fetch_add(1, Ordering::Relaxed)
     ));
-    write_private(
-        &tmp,
-        toml::to_string(s)
-            .map_err(std::io::Error::other)?
-            .as_bytes(),
-    )?;
-    if let Err(e) = std::fs::rename(&tmp, p) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
+    let mut file = open_new_private(&tmp)?;
+    let mut guard = TempFileGuard::new(tmp);
+    file.write_all(body)?;
+    drop(file);
+    std::fs::rename(&guard.path, p)?;
+    guard.disarm();
     Ok(())
+}
+
+fn write(p: &Path, s: &Saved) -> std::io::Result<()> {
+    let body = toml::to_string(s).map_err(std::io::Error::other)?;
+    write_atomic_private(p, body.as_bytes())
 }
 
 struct Store {
@@ -118,44 +136,13 @@ struct Store {
     dirty: bool,
 }
 
-fn webpki_tls_config() -> rustls::ClientConfig {
-    static CONFIG: std::sync::OnceLock<rustls::ClientConfig> = std::sync::OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-            let mut roots = rustls::RootCertStore::empty();
-            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            rustls::ClientConfig::builder()
-                .with_root_certificates(roots)
-                .with_no_client_auth()
-        })
-        .clone()
-}
-
 fn oauth_client() -> Result<Client, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let base = || {
+    plasma_tools::build_http_client(|| {
         Client::builder()
             .connect_timeout(STEP)
             .redirect(reqwest::redirect::Policy::none())
-    };
-    #[cfg(target_os = "android")]
-    {
-        return base()
-            .tls_backend_preconfigured(webpki_tls_config())
-            .build()
-            .map_err(|e| format!("cannot build OAuth HTTP client: {e}"));
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        match base().build() {
-            Ok(client) => Ok(client),
-            Err(_) => base()
-                .tls_backend_preconfigured(webpki_tls_config())
-                .build()
-                .map_err(|e| format!("cannot build OAuth HTTP client: {e}")),
-        }
-    }
+    })
+    .map_err(|e| format!("cannot build OAuth HTTP client: {e}"))
 }
 
 pub(crate) struct Auth {
@@ -1025,7 +1012,6 @@ mod tests {
     #[tokio::test]
     async fn discover_verifies_issuer_and_blocks_cross_origin_metadata_and_redirects() -> TestResult
     {
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let http = oauth_client()?;
 
         let trap = TcpListener::bind("127.0.0.1:0").await?;
@@ -1118,7 +1104,6 @@ mod tests {
 
     #[tokio::test]
     async fn oauth_endpoints_cap_response_body_size() -> TestResult {
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let http = oauth_client()?;
         let big = format!(r#"{{"access_token":"{}"}}"#, "a".repeat(BODY_MAX + 64));
         let res = format!(
@@ -1154,7 +1139,6 @@ mod tests {
 
     #[test]
     fn expiring_requires_a_refresh_token() -> TestResult {
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = tempfile::tempdir()?;
         let auth = Auth::open(dir.path(), "remote", "https://x.test/mcp");
         let base = Saved {
@@ -1183,7 +1167,6 @@ mod tests {
     #[tokio::test]
     async fn install_write_error_is_reported_and_refresh_does_not_revert_to_stale_disk()
     -> TestResult {
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = tempfile::tempdir()?;
         let token_body = r#"{"access_token":"at3","refresh_token":"rt3","expires_in":3600}"#;
         let token_res = format!(
@@ -1251,7 +1234,6 @@ mod tests {
 
     #[tokio::test]
     async fn loopback_callback_handles_split_writes_and_oversized_lines() -> TestResult {
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let addr = listener.local_addr()?;
         let flow = Flow {
@@ -1300,6 +1282,29 @@ mod tests {
         let code = flow.callback().await?;
         assert_eq!(code, "split-code");
         client.await??;
+        Ok(())
+    }
+
+    #[test]
+    fn private_temp_writes_use_exclusive_creation_and_cleanup_on_failure() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let existing = dir.path().join("existing.tmp");
+        std::fs::write(&existing, "keep")?;
+        assert_eq!(
+            open_new_private(&existing).err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(std::fs::read_to_string(&existing)?, "keep");
+
+        let target = dir.path().join("mcp-oauth-test.toml");
+        std::fs::create_dir_all(target.join("blocker"))?;
+        assert!(write_atomic_private(&target, b"secret").is_err());
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())?
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(leftovers, vec!["existing.tmp"]);
         Ok(())
     }
 }

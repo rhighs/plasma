@@ -22,18 +22,9 @@ const PROXIES: &[&str] = &[
     "NO_PROXY",
 ];
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ContainerLimits {
-    pub memory_bytes: Option<u64>,
-    pub cpu_milli: Option<u32>,
-    pub max_processes: Option<u32>,
-}
+pub type ContainerLimits = crate::limits::ProcessLimits;
 
-impl ContainerLimits {
-    pub fn is_empty(self) -> bool {
-        self.memory_bytes.is_none() && self.cpu_milli.is_none() && self.max_processes.is_none()
-    }
-}
+const MIN_DOCKER_MEM: u64 = 6 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DaemonCapacity {
@@ -191,22 +182,12 @@ impl Runner {
         network: &str,
         id: &str,
     ) -> Result<Self, String> {
-        Self::create_for_with_limits(context, image, network, id, ContainerLimits::default())
-    }
-
-    pub fn create_for_with_limits(
-        context: Option<&str>,
-        image: Option<&str>,
-        network: &str,
-        id: &str,
-        limits: ContainerLimits,
-    ) -> Result<Self, String> {
         Self::create_inner(
             context,
             image,
             network,
             Some(id),
-            |_| limits,
+            |_| ContainerLimits::default(),
             |_| Ok(()),
             |_| {},
         )
@@ -229,23 +210,6 @@ impl Runner {
             |_| Ok(()),
             on_progress,
         )
-    }
-
-    pub fn create_for_recorded(
-        image: Option<&str>,
-        id: &str,
-        record: impl FnMut(&Runner) -> Result<(), String>,
-    ) -> Result<Self, String> {
-        Self::create_for_recorded_with_limits(image, id, ContainerLimits::default(), record)
-    }
-
-    pub fn create_for_recorded_with_limits(
-        image: Option<&str>,
-        id: &str,
-        limits: ContainerLimits,
-        record: impl FnMut(&Runner) -> Result<(), String>,
-    ) -> Result<Self, String> {
-        Self::create_inner(None, image, "none", Some(id), |_| limits, record, |_| {})
     }
 
     pub fn create_for_recorded_with_resolver(
@@ -621,21 +585,6 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
         Ok(())
     }
 
-    pub fn stats(&self) -> Result<ContainerStats, String> {
-        let out = text(
-            self.cmd().args([
-                "stats",
-                "--no-stream",
-                "--format",
-                "{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}",
-                "--",
-                &self.container,
-            ]),
-            "container stats",
-        )?;
-        parse_container_stats(&out).ok_or_else(|| "invalid Docker stats output".into())
-    }
-
     pub async fn stats_async(&self, max_wait: Duration) -> Option<ContainerStats> {
         let mut cmd = tokio::process::Command::from(self.cmd());
         cmd.args([
@@ -664,33 +613,27 @@ assert sys.version_info >= (3,8) and stat.S_ISDIR(s.st_mode) and (s.st_uid,s.st_
         limits: ContainerLimits,
         daemon_cap: Option<DaemonCapacity>,
     ) -> Result<(), String> {
-        if limits.is_empty() {
-            return Ok(());
-        }
         let cap = daemon_cap.or_else(|| self.daemon_capacity());
-        let clamped = match cap {
-            Some(c) => clamp_to_daemon(limits, c),
-            None => limits,
-        };
-        if clamped.is_empty() {
+        let with_swap_args = build_update_args(limits, cap, true);
+        if with_swap_args.is_empty() {
             return Ok(());
         }
+        let has_swap = with_swap_args.iter().any(|a| a == "--memory-swap");
         let mut with_swap = self.cmd();
-        with_swap.args(["container", "update"]);
-        apply_container_limits(&mut with_swap, clamped);
-        let has_mem = clamped.memory_bytes.is_some_and(|m| m >= 6 * 1024 * 1024);
-        if has_mem {
-            with_swap.args(["--memory-swap", "-1"]);
-        }
-        with_swap.args(["--", &self.container]);
+        with_swap
+            .args(["container", "update"])
+            .args(&with_swap_args)
+            .args(["--", &self.container]);
         let first = text(&mut with_swap, "container update");
-        if first.is_ok() || !has_mem {
+        if first.is_ok() || !has_swap {
             return first.map(|_| ());
         }
+        let fallback_args = build_update_args(limits, cap, false);
         let mut fallback = self.cmd();
-        fallback.args(["container", "update"]);
-        apply_container_limits(&mut fallback, clamped);
-        fallback.args(["--", &self.container]);
+        fallback
+            .args(["container", "update"])
+            .args(&fallback_args)
+            .args(["--", &self.container]);
         text(&mut fallback, "container update").map(|_| ())
     }
 
@@ -778,8 +721,57 @@ fn parse_daemon_info(raw: &str) -> Result<(String, Option<DaemonCapacity>), Stri
     Ok((id.to_owned(), cap))
 }
 
+fn build_update_args(
+    limits: ContainerLimits,
+    daemon_cap: Option<DaemonCapacity>,
+    include_swap: bool,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    if limits.is_empty() {
+        if let Some(mem) = daemon_cap
+            .map(|c| c.total_mem_bytes)
+            .filter(|&m| m >= MIN_DOCKER_MEM)
+        {
+            args.push("--memory".into());
+            args.push(mem.to_string());
+            if include_swap {
+                args.push("--memory-swap".into());
+                args.push("-1".into());
+            }
+        }
+        args.push("--cpus".into());
+        args.push("0".into());
+        args.push("--pids-limit".into());
+        args.push("-1".into());
+        return args;
+    }
+    let clamped = match daemon_cap {
+        Some(c) => clamp_to_daemon(limits, c),
+        None => limits,
+    };
+    if let Some(mem) = clamped.memory_bytes.filter(|&m| m >= MIN_DOCKER_MEM) {
+        args.push("--memory".into());
+        args.push(mem.to_string());
+        if include_swap {
+            args.push("--memory-swap".into());
+            args.push("-1".into());
+        }
+    }
+    if let Some(cpu_milli) = clamped.cpu_milli.filter(|&c| c >= 10) {
+        let whole = cpu_milli / 1000;
+        let frac = cpu_milli % 1000;
+        args.push("--cpus".into());
+        args.push(format!("{whole}.{frac:03}"));
+    }
+    if let Some(pids) = clamped.max_processes.filter(|&p| p > 0) {
+        args.push("--pids-limit".into());
+        args.push(pids.to_string());
+    }
+    args
+}
+
 fn apply_container_limits(cmd: &mut Command, limits: ContainerLimits) {
-    if let Some(mem) = limits.memory_bytes.filter(|&m| m >= 6 * 1024 * 1024) {
+    if let Some(mem) = limits.memory_bytes.filter(|&m| m >= MIN_DOCKER_MEM) {
         cmd.arg("--memory").arg(mem.to_string());
     }
     if let Some(cpu_milli) = limits.cpu_milli.filter(|&c| c >= 10) {
@@ -998,5 +990,84 @@ mod tests {
         assert_eq!(id_only, "abc-123");
         assert_eq!(no_cap, None);
         assert!(parse_daemon_info("").is_err());
+    }
+
+    #[test]
+    fn build_update_args_formats_bounded_updates_and_unbounded_resets() {
+        let cap = DaemonCapacity {
+            total_mem_bytes: 8 * 1024 * 1024 * 1024,
+            total_cpus: 4,
+        };
+        let bounded = ContainerLimits {
+            memory_bytes: Some(12 * 1024 * 1024 * 1024),
+            cpu_milli: Some(6000),
+            max_processes: Some(128),
+        };
+        assert_eq!(
+            build_update_args(bounded, Some(cap), true),
+            [
+                "--memory",
+                "8589934592",
+                "--memory-swap",
+                "-1",
+                "--cpus",
+                "4.000",
+                "--pids-limit",
+                "128",
+            ]
+        );
+        assert_eq!(
+            build_update_args(bounded, Some(cap), false),
+            [
+                "--memory",
+                "8589934592",
+                "--cpus",
+                "4.000",
+                "--pids-limit",
+                "128",
+            ]
+        );
+
+        let reset = ContainerLimits::default();
+        assert_eq!(
+            build_update_args(reset, Some(cap), true),
+            [
+                "--memory",
+                "8589934592",
+                "--memory-swap",
+                "-1",
+                "--cpus",
+                "0",
+                "--pids-limit",
+                "-1",
+            ]
+        );
+        assert_eq!(
+            build_update_args(reset, Some(cap), false),
+            [
+                "--memory",
+                "8589934592",
+                "--cpus",
+                "0",
+                "--pids-limit",
+                "-1"
+            ]
+        );
+        assert_eq!(
+            build_update_args(reset, None, true),
+            ["--cpus", "0", "--pids-limit", "-1"]
+        );
+        assert!(
+            build_update_args(
+                ContainerLimits {
+                    memory_bytes: Some(1024),
+                    cpu_milli: None,
+                    max_processes: None,
+                },
+                None,
+                true,
+            )
+            .is_empty()
+        );
     }
 }

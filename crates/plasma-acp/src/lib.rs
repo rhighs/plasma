@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use agent_client_protocol_schema::v2::Error;
 use plasma_kernel::Kernel;
-use plasma_mcp::ServerCfg as McpServerCfg;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -22,28 +21,17 @@ const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
 pub async fn serve(
     kernel: Kernel,
     version: String,
-    base_mcp: Vec<McpServerCfg>,
     default_model: Option<String>,
     cancel: CancellationToken,
 ) -> Result<(), String> {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
-    serve_io(
-        kernel,
-        version,
-        base_mcp,
-        default_model,
-        stdin,
-        stdout,
-        cancel,
-    )
-    .await
+    serve_io(kernel, version, default_model, stdin, stdout, cancel).await
 }
 
 pub async fn serve_io<R, W>(
     kernel: Kernel,
     version: String,
-    _base_mcp: Vec<McpServerCfg>,
     default_model: Option<String>,
     reader: R,
     writer: W,

@@ -3,19 +3,30 @@ use std::error::Error;
 
 type Test = Result<(), Box<dyn Error>>;
 
-#[test]
-fn a_missing_list_or_flag_defaults() -> Test {
-    let task: TaskInfo = serde_json::from_str(
-        r#"{"id":"t","title":"x","parentID":"p","status":"running","time":{"created":1,"updated":1}}"#,
-    )?;
-    assert!(!task.background);
-    assert!(task.attempt.is_none());
-    Ok(())
-}
-
 fn decode<T: serde::de::DeserializeOwned>(name: &str) -> Result<T, Box<dyn Error>> {
     let path = format!("{}/testdata/types/{name}", env!("CARGO_MANIFEST_DIR"));
     Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+}
+
+#[test]
+fn task_status_is_terminal_matches_finished_states() {
+    for status in [
+        TaskStatus::Pending,
+        TaskStatus::Blocked,
+        TaskStatus::Ready,
+        TaskStatus::Running,
+        TaskStatus::Waiting,
+    ] {
+        assert!(!status.is_terminal(), "{status:?}");
+    }
+    for status in [
+        TaskStatus::Completed,
+        TaskStatus::Failed,
+        TaskStatus::Cancelled,
+        TaskStatus::TimedOut,
+    ] {
+        assert!(status.is_terminal(), "{status:?}");
+    }
 }
 
 #[test]

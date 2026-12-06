@@ -345,6 +345,9 @@ async fn fetch(
                 }
                 let v = get(endpoint_url_with_query(base, "/models", &query)).await?;
                 out.extend(list(&v, "data").filter_map(|m| {
+                    if m["lifecycle"].as_str() == Some("retired") {
+                        return None;
+                    }
                     let mut l = listed(&m["id"], &m["max_input_tokens"], &m["max_tokens"])?;
                     l.levels = effort::anthropic(m);
                     Some(l)

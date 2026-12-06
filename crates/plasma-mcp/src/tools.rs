@@ -21,7 +21,6 @@ pub struct Tool {
     pub description: String,
     pub schema: Value,
     pub read_only: bool,
-    pub(crate) server: String,
     pub(crate) tool: String,
     pub(crate) mirrors: Vec<Mirror>,
 }
@@ -210,7 +209,6 @@ pub(crate) fn build(
                 .pointer("/annotations/readOnlyHint")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            server: server.to_owned(),
             tool: name.to_owned(),
             mirrors: tool_mirrors,
         });

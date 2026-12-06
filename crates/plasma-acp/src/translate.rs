@@ -175,6 +175,16 @@ pub(crate) fn is_shell_command_tool(name: &str, input: &Value) -> bool {
             .is_some_and(|c| !c.trim().is_empty())
 }
 
+pub(crate) fn is_foreground_shell(name: &str, input: &Value) -> bool {
+    is_shell_command_tool(name, input)
+        && input.get("run_in_background").and_then(Value::as_bool) != Some(true)
+}
+
+pub(crate) fn is_cancelled_tool_error(data: &Value) -> bool {
+    data.pointer("/metadata/cancelled").and_then(Value::as_bool) == Some(true)
+        || data.pointer("/metadata/aborted").and_then(Value::as_bool) == Some(true)
+}
+
 pub(crate) fn terminal_id_for_call(call_id: &str) -> String {
     format!("term_{call_id}")
 }
@@ -680,12 +690,7 @@ pub(crate) fn replay_message(
                         let status = match part.data.get("status").and_then(Value::as_str) {
                             Some("completed") => ToolCallStatus::Completed,
                             Some("error") => {
-                                let aborted = part
-                                    .data
-                                    .pointer("/metadata/aborted")
-                                    .and_then(Value::as_bool)
-                                    .unwrap_or(false);
-                                if aborted {
+                                if is_cancelled_tool_error(&part.data) {
                                     ToolCallStatus::Cancelled
                                 } else {
                                     ToolCallStatus::Failed
@@ -720,7 +725,7 @@ pub(crate) fn replay_message(
                                 .status(status.clone())
                                 .raw_input(input.clone());
                             if status == ToolCallStatus::InProgress
-                                && is_shell_command_tool(name, &input)
+                                && is_foreground_shell(name, &input)
                             {
                                 let tid = terminal_id_for_call(call_id);
                                 let mut term =
@@ -953,5 +958,150 @@ mod tests {
             c,
             ToolCallContent::Terminal(t) if t.terminal_id.0.as_ref() == "task_bg_9"
         )));
+    }
+
+    #[test]
+    fn cancelled_tool_errors_report_cancelled_on_replay() {
+        assert!(is_cancelled_tool_error(
+            &json!({ "metadata": { "cancelled": true } })
+        ));
+        assert!(is_cancelled_tool_error(
+            &json!({ "metadata": { "aborted": true } })
+        ));
+        assert!(!is_cancelled_tool_error(
+            &json!({ "metadata": { "cancelled": false, "aborted": false } })
+        ));
+        assert!(!is_cancelled_tool_error(&json!({})));
+
+        let msg = Message {
+            id: "msg_a".into(),
+            session_id: "ses_1".into(),
+            role: "assistant".into(),
+            data: json!({}),
+            created: 0,
+            parts: vec![
+                plasma_store::Part {
+                    id: "p1".into(),
+                    kind: "tool".into(),
+                    data: json!({
+                        "call_id": "call_cancelled",
+                        "name": "read",
+                        "input": { "path": "a.txt" },
+                        "status": "error",
+                        "output": "interrupted",
+                        "metadata": { "cancelled": true }
+                    }),
+                },
+                plasma_store::Part {
+                    id: "p2".into(),
+                    kind: "tool".into(),
+                    data: json!({
+                        "call_id": "call_aborted",
+                        "name": "read",
+                        "input": { "path": "b.txt" },
+                        "status": "error",
+                        "output": "aborted",
+                        "metadata": { "aborted": true }
+                    }),
+                },
+                plasma_store::Part {
+                    id: "p3".into(),
+                    kind: "tool".into(),
+                    data: json!({
+                        "call_id": "call_failed",
+                        "name": "read",
+                        "input": { "path": "c.txt" },
+                        "status": "error",
+                        "output": "not found",
+                        "metadata": {}
+                    }),
+                },
+            ],
+        };
+
+        let updates = replay_message(&msg, Path::new("/workspace"), &HashMap::new());
+        let status_for = |call_id: &str| {
+            updates.iter().find_map(|u| match u {
+                SessionUpdate::ToolCallUpdate(tc) if tc.tool_call_id.0.as_ref() == call_id => {
+                    tc.status.value().cloned()
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(
+            status_for("call_cancelled"),
+            Some(ToolCallStatus::Cancelled)
+        );
+        assert_eq!(status_for("call_aborted"), Some(ToolCallStatus::Cancelled));
+        assert_eq!(status_for("call_failed"), Some(ToolCallStatus::Failed));
+    }
+
+    #[test]
+    fn replay_in_progress_background_shell_omits_foreground_terminal() {
+        let bg_input = json!({ "command": "sleep 10", "run_in_background": true });
+        let fg_input = json!({ "command": "sleep 10" });
+        assert!(!is_foreground_shell("shell", &bg_input));
+        assert!(is_foreground_shell("shell", &fg_input));
+
+        let bg_msg = Message {
+            id: "msg_bg".into(),
+            session_id: "ses_1".into(),
+            role: "assistant".into(),
+            data: json!({}),
+            created: 0,
+            parts: vec![plasma_store::Part {
+                id: "p_bg".into(),
+                kind: "tool".into(),
+                data: json!({
+                    "call_id": "call_bg",
+                    "name": "shell",
+                    "input": bg_input,
+                    "status": "running"
+                }),
+            }],
+        };
+
+        let bg_updates = replay_message(&bg_msg, Path::new("/workspace"), &HashMap::new());
+        assert_eq!(bg_updates.len(), 1);
+        let SessionUpdate::ToolCallUpdate(tc) = &bg_updates[0] else {
+            panic!("expected only ToolCallUpdate for in-progress background shell");
+        };
+        assert_eq!(tc.tool_call_id.0.as_ref(), "call_bg");
+        assert_eq!(tc.status.value(), Some(&ToolCallStatus::InProgress));
+        assert!(tc.content.value().is_none());
+
+        let fg_msg = Message {
+            id: "msg_fg".into(),
+            session_id: "ses_1".into(),
+            role: "assistant".into(),
+            data: json!({}),
+            created: 0,
+            parts: vec![plasma_store::Part {
+                id: "p_fg".into(),
+                kind: "tool".into(),
+                data: json!({
+                    "call_id": "call_fg",
+                    "name": "shell",
+                    "input": fg_input,
+                    "status": "running"
+                }),
+            }],
+        };
+
+        let fg_updates = replay_message(&fg_msg, Path::new("/workspace"), &HashMap::new());
+        assert_eq!(fg_updates.len(), 2);
+        assert!(matches!(
+            &fg_updates[0],
+            SessionUpdate::TerminalUpdate(t) if t.terminal_id.0.as_ref() == "term_call_fg"
+        ));
+        assert!(matches!(
+            &fg_updates[1],
+            SessionUpdate::ToolCallUpdate(tc)
+                if tc.tool_call_id.0.as_ref() == "call_fg"
+                    && tc.content.value().is_some_and(|cs| cs.iter().any(|c| matches!(
+                        c,
+                        ToolCallContent::Terminal(t) if t.terminal_id.0.as_ref() == "term_call_fg"
+                    )))
+        ));
     }
 }

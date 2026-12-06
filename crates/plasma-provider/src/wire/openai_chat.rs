@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use serde_json::{Value, json};
 
 use super::{emit, joined_text, json, num, obj, text};
-use crate::error::{Error, retryable_status};
+use crate::error::Error;
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, ModelRequest, Part, Role, Style, Usage};
 
@@ -153,7 +153,6 @@ struct OpenTool {
 pub(crate) struct State {
     open: Vec<OpenTool>,
     next_tool: u32,
-    next_synth: u32,
     finish: Option<Finish>,
     past: bool,
     inside: bool,
@@ -233,50 +232,6 @@ fn details(choice: &Value) -> String {
         })
 }
 
-pub(super) fn stream_error(e: &Value) -> Error {
-    let msg = e
-        .get("message")
-        .and_then(Value::as_str)
-        .filter(|m| !m.trim().is_empty())
-        .map_or_else(|| e.to_string(), str::to_owned);
-    let kind = e.get("type").and_then(Value::as_str).unwrap_or_default();
-    let code = match e.get("code") {
-        Some(Value::String(c)) => c.clone(),
-        Some(Value::Number(n)) => n.to_string(),
-        _ => String::new(),
-    };
-    let detail = [kind, code.as_str()]
-        .into_iter()
-        .filter(|d| !d.is_empty() && !msg.contains(*d))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let msg = if detail.is_empty() {
-        msg
-    } else {
-        format!("{msg} ({detail})")
-    };
-    let quota = code == "insufficient_quota"
-        || kind == "insufficient_quota"
-        || msg.contains("insufficient_quota");
-    let busy = !quota
-        && (code.parse().is_ok_and(retryable_status)
-            || matches!(code.as_str(), "rate_limit_exceeded" | "server_error")
-            || matches!(
-                kind,
-                "rate_limit_error"
-                    | "throttling_error"
-                    | "overloaded_error"
-                    | "api_error"
-                    | "timeout_error"
-                    | "server_error"
-            ));
-    if busy {
-        Error::Overloaded(msg)
-    } else {
-        Error::Provider(msg)
-    }
-}
-
 impl State {
     pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
         if f.data == "[DONE]" {
@@ -285,7 +240,7 @@ impl State {
         }
         let v = json(&f.data)?;
         if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
-            return Err(stream_error(e));
+            return Err(super::stream_error(e));
         }
         if let Some(u) = v.get("usage")
             && let (Some(input), Some(output)) = (
@@ -355,8 +310,7 @@ impl State {
                 pos
             } else if !name.is_empty() || !frag.is_empty() {
                 let synth_id = loop {
-                    let candidate = format!("call_{}", self.next_synth);
-                    self.next_synth = self.next_synth.wrapping_add(1);
+                    let candidate = super::next_synthetic_call_id();
                     if !self.open.iter().any(|c| c.id == candidate) {
                         break candidate;
                     }

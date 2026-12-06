@@ -102,8 +102,8 @@ async fn disconnect_joins_http_reader_stalled_in_body() -> Result {
 
 async fn disconnect_with_stalled_http_reader(send_headers: bool) -> Result {
     let deadline = Duration::from_secs(5);
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder().no_proxy().http1_only().build()?;
+    let client =
+        plasma_tools::build_http_client(|| reqwest::Client::builder().no_proxy().http1_only())?;
     for session in [None, Some("sess-1")] {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/mcp", listener.local_addr()?);

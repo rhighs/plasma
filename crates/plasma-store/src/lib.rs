@@ -1205,13 +1205,13 @@ impl Reader {
     }
 
     pub fn open_read_only(dir: &Path) -> Result<Self> {
+        reject_sqlite_only_history(dir)?;
         if !exists(dir) {
             return Err(Error::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("no store at {}", dir.display()),
             )));
         }
-        reject_sqlite_only_history(dir)?;
         let store_dir = dir.join(STORE_DIR);
         let mut state = State::new(store_dir.clone());
         if store_dir.join(INDEX_FILE).is_file() {
@@ -1675,30 +1675,8 @@ impl Reader {
         )
     }
 
-    pub fn has(&self, id: &str) -> Result<bool> {
-        self.read_with(
-            |s| !s.loaded_all && !s.event_ids.contains(id),
-            |s| s.ensure_all_loaded(),
-            |s| Ok(s.event_ids.contains(id)),
-        )
-    }
-
     pub fn has_in(&self, aggregate_id: &str, event_id: &str) -> Result<bool> {
         self.with_aggregate(aggregate_id, |s| Ok(s.event_ids.contains(event_id)))
-    }
-
-    pub fn owner(&self, prefix: &str, suffix: &str) -> Result<Option<String>> {
-        self.read_with(
-            |s| !s.loaded_all,
-            |s| s.ensure_all_loaded(),
-            |s| {
-                Ok(s.events_by_seq.values().find_map(|&i| {
-                    let ev = s.events[i].as_ref()?;
-                    let mid = ev.id.strip_prefix(prefix)?.strip_suffix(suffix)?;
-                    (mid == ev.aggregate_id).then(|| ev.aggregate_id.clone())
-                }))
-            },
-        )
     }
 
     pub fn owner_of_kind(&self, kind: &str, prefix: &str, suffix: &str) -> Result<Option<String>> {

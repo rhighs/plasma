@@ -71,8 +71,9 @@ fn json_err(id: &Value, code: i64, message: &str) -> String {
 }
 
 fn test_http_client() -> R<reqwest::Client> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(reqwest::Client::builder().no_proxy().http1_only().build()?)
+    Ok(plasma_tools::build_http_client(|| {
+        reqwest::Client::builder().no_proxy().http1_only()
+    })?)
 }
 
 #[cfg(unix)]

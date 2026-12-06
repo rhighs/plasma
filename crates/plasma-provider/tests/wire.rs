@@ -1873,12 +1873,17 @@ async fn chat_tool_call_deltas_handle_reused_ids_missing_ids_and_split_names() -
     );
     let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
     let deltas = ok(out)?;
+    let synth_id = match deltas.first() {
+        Some(Delta::ToolStart { idx: 0, id, name }) if name == "read" => id.clone(),
+        other => return Err(format!("expected synthetic tool start, got {other:?}").into()),
+    };
+    assert!(synth_id.starts_with("call_"), "{synth_id}");
     assert_eq!(
         deltas,
         vec![
             Delta::ToolStart {
                 idx: 0,
-                id: "call_0".into(),
+                id: synth_id.clone(),
                 name: "read".into(),
             },
             Delta::ToolArgs {
@@ -1895,6 +1900,13 @@ async fn chat_tool_call_deltas_handle_reused_ids_missing_ids_and_split_names() -
             Delta::Finish(Finish::ToolUse),
         ]
     );
+    let (out2, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    let deltas2 = ok(out2)?;
+    let synth_id2 = match deltas2.first() {
+        Some(Delta::ToolStart { idx: 0, id, .. }) => id.clone(),
+        other => return Err(format!("expected second synthetic tool start, got {other:?}").into()),
+    };
+    assert_ne!(synth_id, synth_id2);
     Ok(())
 }
 

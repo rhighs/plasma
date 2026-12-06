@@ -450,11 +450,7 @@ fn handle_part_update(
                     let session_ref = sess.tool_sessions.remove(call_id);
                     let status = if status_str == "completed" {
                         ToolCallStatus::Completed
-                    } else if p
-                        .pointer("/metadata/aborted")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
+                    } else if translate::is_cancelled_tool_error(p) {
                         ToolCallStatus::Cancelled
                     } else {
                         ToolCallStatus::Failed
@@ -489,10 +485,7 @@ fn handle_part_update(
                     out.push((sid.to_owned(), SessionUpdate::ToolCallUpdate(tc)));
                 }
                 _ => {
-                    let is_bg_shell =
-                        input.get("run_in_background").and_then(Value::as_bool) == Some(true);
-                    let is_fg_shell =
-                        translate::is_shell_command_tool(name, &input) && !is_bg_shell;
+                    let is_fg_shell = translate::is_foreground_shell(name, &input);
                     sess.active_tools.insert(call_id.to_owned(), is_fg_shell);
                     let mut tc = ToolCallUpdate::new(call_id)
                         .name(name)
@@ -852,5 +845,96 @@ mod tests {
         kernel.shutdown().await;
         assert!(r.is_err_and(|e| e.contains("reconnect") && e.contains("/questions")));
         Ok(())
+    }
+
+    #[test]
+    fn live_tool_part_reports_cancelled_status_and_bg_shell_tracking() {
+        let mut sess = AttachedSession::new(PathBuf::from("/workspace"), 0, None, true, 0.0);
+        let mut out = Vec::new();
+
+        for (call_id, metadata) in [
+            ("call_cancelled", json!({ "cancelled": true })),
+            ("call_aborted", json!({ "aborted": true })),
+            ("call_failed", json!({})),
+        ] {
+            handle_part_update(
+                "ses_1",
+                &mut sess,
+                &json!({
+                    "message_id": "msg_1",
+                    "kind": "tool",
+                    "data": {
+                        "call_id": call_id,
+                        "name": "read",
+                        "input": { "path": "a.txt" },
+                        "status": "error",
+                        "output": "stopped",
+                        "metadata": metadata
+                    }
+                }),
+                &mut out,
+            );
+        }
+
+        let status_for = |call_id: &str| {
+            out.iter().find_map(|(_, u)| match u {
+                SessionUpdate::ToolCallUpdate(tc) if tc.tool_call_id.0.as_ref() == call_id => {
+                    tc.status.value().cloned()
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(
+            status_for("call_cancelled"),
+            Some(ToolCallStatus::Cancelled)
+        );
+        assert_eq!(status_for("call_aborted"), Some(ToolCallStatus::Cancelled));
+        assert_eq!(status_for("call_failed"), Some(ToolCallStatus::Failed));
+
+        out.clear();
+        handle_part_update(
+            "ses_1",
+            &mut sess,
+            &json!({
+                "message_id": "msg_1",
+                "kind": "tool",
+                "data": {
+                    "call_id": "call_bg",
+                    "name": "shell",
+                    "input": { "command": "sleep 5", "run_in_background": true },
+                    "status": "running"
+                }
+            }),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert!(matches!(
+            &out[0].1,
+            SessionUpdate::ToolCallUpdate(tc) if tc.tool_call_id.0.as_ref() == "call_bg"
+        ));
+        assert_eq!(sess.active_tools.get("call_bg"), Some(&false));
+
+        out.clear();
+        handle_part_update(
+            "ses_1",
+            &mut sess,
+            &json!({
+                "message_id": "msg_1",
+                "kind": "tool",
+                "data": {
+                    "call_id": "call_fg",
+                    "name": "shell",
+                    "input": { "command": "echo hi" },
+                    "status": "running"
+                }
+            }),
+            &mut out,
+        );
+        assert_eq!(out.len(), 2);
+        assert!(matches!(
+            &out[0].1,
+            SessionUpdate::TerminalUpdate(t) if t.terminal_id.0.as_ref() == "term_call_fg"
+        ));
+        assert_eq!(sess.active_tools.get("call_fg"), Some(&true));
     }
 }

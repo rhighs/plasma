@@ -47,7 +47,7 @@ pub(crate) struct ReadArgs {
 }
 
 pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
-    let t = resolve(ctx, &args.path);
+    let t = resolve(ctx, &args.path)?;
     let seen = mtime(&t.path);
     let limit = args.limit.unwrap_or(READ_LINES);
     let start = match args.offset.unwrap_or(1) {
@@ -498,7 +498,7 @@ fn near(file: &str, old: &str, new: &str) -> String {
 }
 
 fn resolve_write(ctx: &Ctx, path: &str) -> Result<Target, Error> {
-    let t = resolve(ctx, path);
+    let t = resolve(ctx, path)?;
     if ctx.confine_writes {
         let unresolved = t
             .path
@@ -506,7 +506,7 @@ fn resolve_write(ctx: &Ctx, path: &str) -> Result<Target, Error> {
             .any(|c| matches!(c, Component::ParentDir))
             || std::fs::symlink_metadata(&t.path).is_ok_and(|m| m.is_symlink());
         if t.outside || unresolved {
-            let root = real(&ctx.root);
+            let root = follow_path(&ctx.root)?;
             return Err(Error::Failed(format!(
                 "write outside worktree {} is not allowed; edit files inside your worktree",
                 subject(&root)
@@ -532,10 +532,10 @@ pub(crate) struct Target {
     pub outside: bool,
 }
 
-pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Target {
-    let path = real(&ctx.cwd.join(p));
-    let root = real(&ctx.root);
-    match path.strip_prefix(&root) {
+pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Result<Target, Error> {
+    let path = follow_path(&ctx.cwd.join(p))?;
+    let root = follow_path(&ctx.root)?;
+    Ok(match path.strip_prefix(&root) {
         Ok(rel) if rel.as_os_str().is_empty() => Target {
             subject: ".".into(),
             path,
@@ -551,7 +551,21 @@ pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Target {
             path,
             outside: true,
         },
+    })
+}
+
+pub fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+    if cfg!(windows)
+        && let Some(s) = path.to_str()
+    {
+        if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if let Some(plain) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(plain);
+        }
     }
+    path
 }
 
 pub(crate) fn simplify_path(p: &Path) -> PathBuf {
@@ -572,40 +586,38 @@ pub(crate) fn simplify_path(p: &Path) -> PathBuf {
 }
 
 fn subject(p: &Path) -> String {
-    let s = p.display().to_string();
+    let s = strip_windows_verbatim(p.to_path_buf())
+        .display()
+        .to_string();
     if cfg!(windows) {
-        let stripped = if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
-            format!("//{unc}")
-        } else {
-            s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned()
-        };
-        return stripped.replace('\\', "/");
+        return s.replace('\\', "/");
     }
     s
 }
 
-fn real(abs: &Path) -> PathBuf {
-    follow(abs, 40)
+pub fn follow_path(path: &Path) -> Result<PathBuf, Error> {
+    follow(path, 40)
 }
 
-fn follow(abs: &Path, hops: u8) -> PathBuf {
+fn follow(abs: &Path, hops: u8) -> Result<PathBuf, Error> {
     let mut path = PathBuf::new();
     let mut parts = abs.components();
     while let Some(part) = parts.next() {
         if part == Component::ParentDir && path.metadata().is_ok_and(|m| !m.is_dir()) {
             path.push(part);
             path.extend(parts);
-            return path;
+            return Ok(path);
         }
         path.push(part);
         match std::fs::canonicalize(&path) {
             Ok(found) => path = found,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                if hops > 0
-                    && let Ok(to) = std::fs::read_link(&path)
-                {
+                if let Ok(to) = std::fs::read_link(&path) {
+                    if hops == 0 {
+                        return Err(Error::Denied("path symlink loop".into()));
+                    }
                     let dir = path.parent().unwrap_or(Path::new("/"));
-                    path = follow(&dir.join(to), hops - 1);
+                    path = follow(&dir.join(to), hops - 1)?;
                 } else if part == Component::ParentDir {
                     path.pop();
                     path.pop();
@@ -617,7 +629,7 @@ fn follow(abs: &Path, hops: u8) -> PathBuf {
             }
         }
     }
-    path
+    Ok(path)
 }
 
 pub(crate) fn io(subject: &str, err: std::io::Error) -> Error {
@@ -704,6 +716,26 @@ mod tests {
         assert!(read_line_bounded(&mut reader, &mut buf, LINE_CAP).await?);
         assert_eq!(buf, b"second line\r\n");
         assert!(!read_line_bounded(&mut reader, &mut buf, LINE_CAP).await?);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follow_path_rejects_dangling_symlink_loops() -> std::io::Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        symlink("missing/../loop", root.join("loop"))?;
+        symlink("missing_target", root.join("dangling"))?;
+        assert!(matches!(
+            follow_path(&root.join("loop")),
+            Err(Error::Denied(_))
+        ));
+        assert_eq!(
+            follow_path(&root.join("dangling")).ok(),
+            Some(root.join("missing_target"))
+        );
         Ok(())
     }
 }

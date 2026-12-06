@@ -401,7 +401,7 @@ async fn resolve(web: &Web, u: &Url) -> Result<Pin, Error> {
     Ok(name.map(|n| (n, addrs)))
 }
 
-pub(crate) fn webpki_tls_config() -> rustls::ClientConfig {
+fn webpki_tls_config() -> rustls::ClientConfig {
     static CONFIG: std::sync::OnceLock<rustls::ClientConfig> = std::sync::OnceLock::new();
     CONFIG
         .get_or_init(|| {
@@ -415,7 +415,7 @@ pub(crate) fn webpki_tls_config() -> rustls::ClientConfig {
         .clone()
 }
 
-pub(crate) fn build_http_client(
+pub fn build_http_client(
     make: impl Fn() -> reqwest::ClientBuilder,
 ) -> Result<Client, reqwest::Error> {
     let _ = rustls::crypto::ring::default_provider().install_default();

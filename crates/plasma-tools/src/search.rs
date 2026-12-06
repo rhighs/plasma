@@ -90,7 +90,7 @@ async fn glob_within(
     wait: Duration,
     home: Option<PathBuf>,
 ) -> Result<Output, Error> {
-    let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
+    let t = resolve(ctx, args.path.as_deref().unwrap_or("."))?;
     if !t.path.exists() {
         return Err(Error::Failed(format!("{} does not exist", t.subject)));
     }
@@ -160,7 +160,7 @@ async fn grep_within(
     wait: Duration,
     home: Option<PathBuf>,
 ) -> Result<Output, Error> {
-    let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
+    let t = resolve(ctx, args.path.as_deref().unwrap_or("."))?;
     if !t.path.exists() {
         return Err(Error::Failed(format!("{} does not exist", t.subject)));
     }

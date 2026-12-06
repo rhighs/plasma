@@ -31,10 +31,10 @@ pub(crate) fn config_options(
 
     for provider in &providers {
         let mut opts: Vec<SessionConfigSelectOption> = Vec::new();
-        for model in &provider.models {
-            let full = format!("{}/{}", provider.name, model.id);
+        for model_id in provider.model_ids() {
+            let full = format!("{}/{}", provider.name, model_id);
             if seen_values.insert(full.clone()) {
-                opts.push(SessionConfigSelectOption::new(full, &model.id));
+                opts.push(SessionConfigSelectOption::new(full, model_id));
             }
         }
         if let Some(base) = active_base
@@ -175,4 +175,82 @@ pub(crate) fn context_window(kernel: &Kernel, model: Option<&str>) -> u64 {
         .and_then(|p| p.spec(mid).context)
         .map(u64::from)
         .unwrap_or(FALLBACK_WINDOW)
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_client_protocol_schema::v2::SessionConfigKind;
+    use plasma_provider::{Auth, Provider, Reasoning, Wire};
+    use serde_json::json;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn config_options_lists_discovered_cached_models_for_preset_provider()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let data = tmp.path().join("data");
+        let discovery = data.join("discovery");
+        std::fs::create_dir_all(&discovery)?;
+
+        let provider = Provider {
+            name: "acp-preset-test".into(),
+            wire: Wire::OpenaiChat,
+            base_url: "http://acp-preset-test.invalid/v1".into(),
+            auth: Auth::None,
+            headers: Vec::new(),
+            reasoning: Reasoning::default(),
+            models: Vec::new(),
+        };
+        std::fs::write(
+            discovery.join("acp-preset-test.json"),
+            serde_json::to_vec(&json!({
+                "base_url": provider.base_url,
+                "fetched": 0,
+                "models": {
+                    "discovered-a": {
+                        "efforts": ["low", "high"],
+                        "default": "high",
+                        "mandatory": false,
+                        "source": "api"
+                    }
+                },
+                "limits": {
+                    "discovered-b": [128_000, 4_096]
+                }
+            }))?,
+        )?;
+
+        let mut cfg = plasma_kernel::Config::new(vec![provider.clone()], data.join("creds"));
+        cfg.discover = false;
+        let kernel = Kernel::open(&data, cfg)?;
+
+        let options = config_options(&kernel, Some("acp-preset-test/discovered-a"));
+        let model_opt = options
+            .iter()
+            .find(|o| o.config_id.0.as_ref() == CONFIG_MODEL)
+            .ok_or("missing model config option")?;
+        let SessionConfigKind::Select(select) = &model_opt.kind else {
+            panic!("expected select config option");
+        };
+        let SessionConfigSelectOptions::Grouped(groups) = &select.options else {
+            panic!("expected grouped model options");
+        };
+        let group = groups
+            .iter()
+            .find(|g| g.group_id.0.as_ref() == "acp-preset-test")
+            .ok_or("missing preset provider group")?;
+        let values: Vec<&str> = group.options.iter().map(|o| o.value.0.as_ref()).collect();
+        assert_eq!(
+            values,
+            vec![
+                "acp-preset-test/discovered-a",
+                "acp-preset-test/discovered-b",
+            ]
+        );
+
+        plasma_provider::forget(&discovery, &provider);
+        kernel.shutdown().await;
+        Ok(())
+    }
 }

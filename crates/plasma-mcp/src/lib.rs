@@ -1245,7 +1245,7 @@ mod lazy_tests {
     async fn start_lazy_spawns_nothing_and_shuts_down_immediately() -> Result {
         let dir = tempfile::tempdir()?;
         let marker = dir.path().join("ran");
-        let client = reqwest::Client::new();
+        let client = plasma_tools::build_http_client(reqwest::Client::builder)?;
         #[cfg(unix)]
         let cfg = touch_cfg("lazy", &marker);
         #[cfg(not(unix))]
@@ -1272,7 +1272,7 @@ mod lazy_tests {
     async fn ensure_started_starts_once_and_is_idempotent() -> Result {
         let dir = tempfile::tempdir()?;
         let log = dir.path().join("starts");
-        let client = reqwest::Client::new();
+        let client = plasma_tools::build_http_client(reqwest::Client::builder)?;
         let servers = Servers::start_lazy(
             vec![touch_cfg("lazy", &log)],
             &client,
@@ -1304,7 +1304,7 @@ mod lazy_tests {
         let dir = tempfile::tempdir()?;
         let log_a = dir.path().join("a");
         let log_b = dir.path().join("b");
-        let client = reqwest::Client::new();
+        let client = plasma_tools::build_http_client(reqwest::Client::builder)?;
         let servers = Servers::start_lazy(
             vec![touch_cfg("a", &log_a), touch_cfg("b", &log_b)],
             &client,
@@ -1336,7 +1336,7 @@ mod lazy_tests {
     async fn concurrent_connect_spawns_only_once() -> Result {
         let dir = tempfile::tempdir()?;
         let log = dir.path().join("starts");
-        let client = reqwest::Client::new();
+        let client = plasma_tools::build_http_client(reqwest::Client::builder)?;
         let servers = Arc::new(Servers::start_lazy(
             vec![touch_cfg("lazy", &log)],
             &client,

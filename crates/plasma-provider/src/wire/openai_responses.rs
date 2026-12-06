@@ -208,19 +208,11 @@ impl State {
             }
             "response.failed" => {
                 let e = &v["response"]["error"];
-                return Err(super::openai_chat::stream_error(if e.is_null() {
-                    &v
-                } else {
-                    e
-                }));
+                return Err(super::stream_error(if e.is_null() { &v } else { e }));
             }
             "error" => {
                 let e = &v["error"];
-                return Err(super::openai_chat::stream_error(if e.is_object() {
-                    e
-                } else {
-                    &v
-                }));
+                return Err(super::stream_error(if e.is_object() { e } else { &v }));
             }
             _ => {}
         }

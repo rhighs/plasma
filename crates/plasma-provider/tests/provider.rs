@@ -289,6 +289,41 @@ async fn a_custom_provider_reads_its_saved_key_and_lists_models() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn the_anthropic_model_list_drops_retired_models() -> Test {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut sock, _) = listener.accept().await?;
+        let mut buf = vec![0u8; 4096];
+        let _ = sock.read(&mut buf).await?;
+        let body = r#"{"data":[{"id":"claude-active","lifecycle":"active"},{"id":"claude-old","lifecycle":"deprecated"},{"id":"claude-gone","lifecycle":"retired"},{"id":"claude-bare"}],"has_more":false}"#;
+        sock.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await?;
+        std::io::Result::Ok(())
+    });
+    let mut provider = builtins()
+        .into_iter()
+        .find(|c| c.name == "anthropic")
+        .ok_or("anthropic")?;
+    provider.base_url = base;
+    let ids: Vec<String> = models(&http_client()?, &provider, Some(&Key::new("sk-ant")))
+        .await?
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    server.await??;
+    assert_eq!(ids, ["claude-active", "claude-old", "claude-bare"]);
+    Ok(())
+}
+
 #[test]
 fn a_provider_declares_each_models_reasoning_levels() -> Test {
     let dir = tmp("efforts")?;
