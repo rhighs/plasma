@@ -1,4 +1,5 @@
 'use strict';
+const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { confineRelativeFile, revealPulse } = require('./editor');
@@ -207,11 +208,12 @@ function relativeLocations(rootPath, locations) {
 
 function registerPanel(vscode, ctx, handle, settings, getEditor, describe, options = {}) {
   const { window, workspace } = vscode;
-  let panel, view, running, mode = 'ask', statusText = 'Ready', info = { model: '', effort: '' };
+  let panel, view, running, stopPulse, mode = 'ask', statusText = 'Ready', info = { model: '', effort: '' };
   let turns = [], activeContext = null, contextKey = '', usage = null, plan = [], startedAt = 0, hasError = false;
   const attached = [];
   const webview = () => view?.webview || panel?.webview;
   const post = message => { try { webview()?.postMessage(message); } catch {} };
+  const clearPulse = () => { stopPulse?.(); stopPulse = undefined; };
 
   try {
     const saved = ctx.workspaceState?.get?.('plasma.turns');
@@ -221,20 +223,7 @@ function registerPanel(vscode, ctx, handle, settings, getEditor, describe, optio
   } catch {}
   const save = () => { try { ctx.workspaceState?.update?.('plasma.turns', turns.slice(-MAX_TURNS)); ctx.workspaceState?.update?.('plasma.mode', mode); } catch {} };
 
-  function computeContext() {
-    if (typeof options.getContext === 'function') return options.getContext();
-    const editor = getEditor?.();
-    if (!editor || editor.document?.isClosed || editor.document?.uri?.scheme !== 'file') return null;
-    const folder = workspace.getWorkspaceFolder?.(editor.document.uri);
-    if (!folder) return null;
-    const file = workspace.asRelativePath?.(editor.document.uri, false) || path.basename(editor.document.uri.fsPath || '');
-    const sel = editor.selection;
-    const startLine = (sel?.start?.line ?? 0) + 1;
-    let endLine = (sel?.end?.line ?? sel?.start?.line ?? 0) + 1;
-    const selected = Boolean(sel && !sel.isEmpty);
-    if (selected && sel.end?.character === 0 && endLine > startLine) endLine -= 1;
-    return { file, startLine, endLine, selected };
-  }
+  const computeContext = () => (typeof options.getContext === 'function' ? options.getContext() : activeContext);
 
   function setContext(next) {
     const normalized = next && typeof next.file === 'string' && next.file ? next : null;
@@ -287,7 +276,8 @@ function registerPanel(vscode, ctx, handle, settings, getEditor, describe, optio
       const range = new vscode.Range(startPos, endPos);
       if (vscode.Selection) shown.selection = new vscode.Selection(startPos, endPos);
       shown.revealRange?.(range, vscode.TextEditorRevealType?.InCenterIfOutsideViewport);
-      revealPulse(vscode, shown, range);
+      clearPulse();
+      if (panel || view) stopPulse = revealPulse(vscode, shown, range);
     }
   }
 
@@ -470,7 +460,7 @@ function registerPanel(vscode, ctx, handle, settings, getEditor, describe, optio
   }
 
   function frame() {
-    const nonce = [...Array(16)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
+    const nonce = randomBytes(16).toString('base64');
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -524,13 +514,20 @@ function registerPanel(vscode, ctx, handle, settings, getEditor, describe, optio
     }
   }
 
+  function receiveMessage(message) {
+    return onMessage(message).catch(e => {
+      if (e?.name !== 'AbortError') note(e?.message || String(e));
+    });
+  }
+
   function openPanel() {
     if (panel) return panel.reveal();
     panel = window.createWebviewPanel('plasma.chat', 'Plasma', { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
       { enableScripts: true, retainContextWhenHidden: true });
     panel.webview.html = frame();
-    panel.webview.onDidReceiveMessage(message => onMessage(message));
+    panel.webview.onDidReceiveMessage(receiveMessage);
     panel.onDidDispose(() => {
+      clearPulse();
       if (!view) { running?.abort(); running = undefined; }
       panel = undefined;
     });
@@ -543,9 +540,10 @@ function registerPanel(vscode, ctx, handle, settings, getEditor, describe, optio
         view = webviewView;
         view.webview.options = { enableScripts: true };
         view.webview.html = frame();
-        view.webview.onDidReceiveMessage(message => onMessage(message));
+        view.webview.onDidReceiveMessage(receiveMessage);
         view.onDidDispose?.(() => {
           if (view === webviewView) {
+            clearPulse();
             if (!panel) { running?.abort(); running = undefined; }
             view = undefined;
           }
@@ -569,7 +567,7 @@ function registerPanel(vscode, ctx, handle, settings, getEditor, describe, optio
     openPanel();
   }
 
-  ctx.subscriptions.push({ dispose: () => { running?.abort(); panel?.dispose(); } });
+  ctx.subscriptions.push({ dispose: () => { clearPulse(); running?.abort(); panel?.dispose(); } });
   return {
     open, send, attach, detach, retry, reset, setMode,
     getMode: () => mode,

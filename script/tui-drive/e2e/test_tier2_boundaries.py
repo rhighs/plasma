@@ -181,7 +181,7 @@ def _t2_e2_01(ctx: TestContext) -> None:
     )
     s.wait_for(r"ok#\d+")
     snap1 = s.screen(full=True)
-    r0, l0 = snap1.find_row(r"❯\s+Narrow")
+    r0, l0 = snap1.find_row(r"›\s+Narrow")
     rail = substring_col(l0, "Narrow")
     rows1 = snap1.plain_rows()
     cont = []
@@ -249,7 +249,7 @@ def _t2_e2_04(ctx: TestContext) -> None:
     txt = snap.plain_text()
     if "\ufffd" in txt:
         raise TestFailure(f"Found replacement char U+FFFD in CJK/emoji wrap.\n{snap.dump()}")
-    r0, l0 = snap.find_row(r"❯\s+日本語")
+    r0, l0 = snap.find_row(r"›\s+日本語")
     rail = substring_col(l0, "日本語")
     rows = snap.plain_rows()
     cont = []
@@ -280,7 +280,7 @@ def _t2_e2_05(ctx: TestContext) -> None:
         s.submit("::err 401", settle=False)
         s.wait_for(r"turn failed", ignore_case=True)
         snap = s.screen(full=True)
-        _, u_line = snap.find_row(r"❯\s+::reads")
+        _, u_line = snap.find_row(r"›\s+::reads")
         _, p_line = snap.find_row("2 reads done")
         c_u = substring_col(u_line, "::reads")
         c_p = substring_col(p_line, "2 reads done")
@@ -448,7 +448,7 @@ def _t2_e4_02(ctx: TestContext) -> None:
         if "esc interrupt" in snap.plain_text():
             raise TestFailure(f"Activity strip remained after settle.\n{snap.dump()}")
         assert_pinned_banner(snap)
-    r_prompt, _ = f1.find_row(r"^\s*❯ ::shell")
+    r_prompt, _ = f1.find_row(r"^\s*› ::shell")
     if normalize_caret("\n".join(f1.rows[r_prompt:-1])) != normalize_caret("\n".join(f2.rows[r_prompt:-1])):
         raise TestFailure(f"Settled transcript or composer changed.\n{f1.dump()}\n{f2.dump()}")
 

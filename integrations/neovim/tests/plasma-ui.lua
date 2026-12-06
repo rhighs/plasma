@@ -35,9 +35,13 @@ local function run_tests()
   assert(ui.format_elapsed(50) == nil)
   assert(ui.format_elapsed(1250) == '1.2s' or ui.format_elapsed(1250) == '1.3s')
   assert(ui.format_elapsed(65000) == '1m05s')
-  assert(ui.format_percent(24, 100) == '24%')
-  assert(ui.format_percent(10, 0) == nil)
+  assert(ui.context_pct({ used = 24, size = 100 }) == 24)
+  assert(ui.context_pct({ used = 10, size = 0 }) == nil)
   assert(ui.truncate('héllo   wörld', 8) == 'héllo w…')
+  assert(editor.resolve(root, 'src.lua') == src_file)
+  assert(editor.resolve(root, outside_file) == nil)
+  assert(editor.resolve(root, '../secret.lua') == nil)
+  assert(editor.resolve(root, '.') == nil)
 
   vim.cmd.edit(fn.fnameescape(src_file))
   local src_win = api.nvim_get_current_win()
@@ -114,7 +118,7 @@ local function run_tests()
   end
   assert(live_text():find('Inspecting edge cases', 1, true), live_text())
 
-  update('tool_call_update', { toolCallId = 'tc1', name = 'mcp__neovim__context', kind = 'read', title = 'Read src.lua', status = 'pending' })
+  update('tool_call_update', { toolCallId = 'tc1', name = 'read', kind = 'read', title = 'Read src.lua', status = 'pending' })
   local tool_tick = api.nvim_buf_get_changedtick(chat_buf)
   local tmarks = api.nvim_buf_get_extmarks(chat_buf, tool_ns, 0, -1, { details = true })
   assert(#tmarks == 1 and tmarks[1][4].hl_group == 'PlasmaToolRunning')
@@ -269,12 +273,25 @@ local function run_tests()
   reply({
     sessionId = 's2',
     configOptions = {
-      { type = 'select', configId = 'model', currentValue = 'openai/gpt-5', options = { { value = 'openai/gpt-5' } } },
+      { type = 'select', configId = 'model', currentValue = 'openai/gpt-5', options = { { value = 'openai/gpt-5' }, { value = 'openai/gpt-5-mini' } } },
     },
   })
   reply({})
   receive({ method = 'session/update', params = { sessionId = 's2', update = { sessionUpdate = 'state_update', state = 'idle', stopReason = 'end_turn' } } })
   assert(table.concat(api.nvim_buf_get_lines(chat_buf, 0, -1, false), '\n'):find('You: after clear', 1, true))
+
+  chat_win = fn.bufwinid(chat_buf)
+  local before_events = status_events
+  chat.ask({ args = '/models openai/gpt-5-mini' })
+  assert(request.method == 'session/set_config_option')
+  reply({
+    configOptions = {
+      { type = 'select', configId = 'model', currentValue = 'openai/gpt-5-mini', options = { { value = 'openai/gpt-5' }, { value = 'openai/gpt-5-mini' } } },
+    },
+  })
+  assert(status.state(src_buf).model == 'gpt-5-mini')
+  assert(status_events > before_events, 'PlasmaStatusChanged did not fire after model update')
+  assert(vim.wo[chat_win].winbar:find('gpt-5-mini', 1, true), vim.wo[chat_win].winbar)
 
   api.nvim_set_current_win(src_win)
   local sent_inline
@@ -286,7 +303,7 @@ local function run_tests()
   local title_str = type(cfg.title) == 'table' and cfg.title[1][1] or tostring(cfg.title)
   local footer_str = type(cfg.footer) == 'table' and cfg.footer[1][1] or tostring(cfg.footer)
   assert(title_str:find('src.lua:2–3', 1, true), title_str)
-  assert(footer_str:find('gpt-5', 1, true), footer_str)
+  assert(footer_str:find('gpt-5-mini', 1, true), footer_str)
   assert(vim.wo[float_win].winhighlight:find('FloatBorder:PlasmaBorder', 1, true))
 
   api.nvim_feedkeys('iline1' .. vim.keycode('<C-j>') .. 'line2' .. vim.keycode('<C-j>') .. 'line3' .. vim.keycode('<S-CR>') .. 'line4' .. vim.keycode('<C-j>') .. 'line5', 'mx', false)

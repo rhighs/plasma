@@ -4,13 +4,13 @@ Plasma loads TOML configuration and provider tables when it launches. The TUI re
 
 | Path | Read by | Written by |
 | --- | --- | --- |
-| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, `plasma init`, `plasma config set`, `/connect custom`, `/mcp` |
+| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, `plasma init`, `plasma config set`, `/settings` (`compact at`, `[skills]`, host `[resources]`), `/connect custom`, `/mcp` |
 | `~/.local/share/plasma/credentials/` | `plasma` | You, `plasma login`, `/connect`, `plasma mcp login` |
 | `~/.local/state/plasma/state.toml` | `plasma` | `plasma` |
 | `~/.local/share/plasma/log/tui.log` | You | `plasma` |
 | `~/.local/share/plasma/store/` | `plasma` | `plasma` |
 
-Standard XDG overrides (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`) replace `~/.config`, `~/.local/share`, and `~/.local/state`.
+Standard XDG overrides `XDG_DATA_HOME` and `XDG_STATE_HOME` replace `~/.local/share` and `~/.local/state`. For user configuration, Plasma always prefers `~/.plasma/config.toml` when `HOME` (or `USERPROFILE` on Windows) is set, falling back to `$XDG_CONFIG_HOME/plasma/config.toml` only when `HOME` is unset.
 
 ## `config.toml`
 
@@ -215,7 +215,7 @@ discovery = "auto"                      # "auto", "litellm", or "none"
 
 [[providers.together.models]]
 id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
-price = { input = 0.88, output = 0.88 } # USD per million tokens
+price = { input = 0.88, output = 0.88 } # USD per million tokens; also cache_read, cache_write (default 0)
 max_output = 16384                      # optional output token cap
 context = 131072                        # optional context window
 efforts = ["none", "low", "high", "xhigh"]  # optional supported effort labels

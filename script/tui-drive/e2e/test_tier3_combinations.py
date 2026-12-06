@@ -96,7 +96,7 @@ def _t3_01(ctx: TestContext) -> None:
             raise TestFailure(f"Malformed composer interior row {idx}: {rows[idx]!r}.\n{snap.dump()}")
 
     above_text = "\n".join(rows[:comp_top])
-    if not re.search(r"^ ❯ ::say first-msg$\n(?: *\n)* {2,}first-msg$", above_text, re.M):
+    if not re.search(r"^ › ::say first-msg$\n(?: *\n)* {2,}first-msg$", above_text, re.M):
         raise TestFailure(f"Expected prompt and reply above composer box.\n{snap.dump()}")
 
     assert_pinned_banner(snap)
@@ -299,10 +299,10 @@ def _t3_05(ctx: TestContext) -> None:
         s.keys("PageUp", settle=False)
         time.sleep(0.1)
         s40 = s.grab_fast()
-    r_u40, u40 = s40.find_row(r"❯\s+Long wrapped")
+    r_u40, u40 = s40.find_row(r"›\s+Long wrapped")
     rail40 = substring_col(u40, "Long wrapped")
     if first_nonspace_col(u40) != 1 or rail40 != 3:
-        raise TestFailure(f"Wrapped prompt header misaligned at 40x16 (expected ❯@1, text@3): {u40!r}.\n{s40.dump()}")
+        raise TestFailure(f"Wrapped prompt header misaligned at 40x16 (expected ›@1, text@3): {u40!r}.\n{s40.dump()}")
     rows40 = s40.plain_rows()
     cont40 = []
     for ln in rows40[r_u40 + 1 :]:
@@ -508,7 +508,7 @@ def _t3_08(ctx: TestContext) -> None:
     time.sleep(0.15)
     s.keys("ctrl+l")
     post = s.screen(scrollback=True, full=True)
-    history = r"^ ❯ \[SC:shell_clean_ab\]$\n\s*● ran 1 command  ▸\s*\n +shell-clean-done$"
+    history = r"^ › \[SC:shell_clean_ab\]$\n\s*● ran 1 command  ▸\s*\n +shell-clean-done$"
     if len(re.findall(history, post.plain_text(), re.M)) != 1 or "OUT_A" in post.plain_text():
         raise TestFailure(f"Ctrl+L after resize should preserve committed compact history.\n{post.dump()}")
 
@@ -654,10 +654,10 @@ def _t3_10(ctx: TestContext) -> None:
     settled = s.screen(ansi=True, full=True)
     assert_no_color(settled.raw, "T3-10 settled")
 
-    r_u, u_line = settled.find_row(r"❯\s+This wrapped user prompt")
+    r_u, u_line = settled.find_row(r"›\s+This wrapped user prompt")
     rail = substring_col(u_line, "This wrapped")
     if first_nonspace_col(u_line) != 1 or rail != 3:
-        raise TestFailure(f"Wrapped prompt header misaligned (expected ❯@1, text@3): {u_line!r}.\n{settled.dump()}")
+        raise TestFailure(f"Wrapped prompt header misaligned (expected ›@1, text@3): {u_line!r}.\n{settled.dump()}")
     rows_s = settled.plain_rows()
     cont = []
     for ln in rows_s[r_u + 1 :]:

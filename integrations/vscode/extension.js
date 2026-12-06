@@ -1,6 +1,6 @@
 'use strict';
 const vscode = require('vscode');
-const { createTools } = require('./editor');
+const { readContext } = require('./editor');
 const { run } = require('./transport');
 const { executable } = require('./executable');
 const { configure, describe, remember: rememberConfig } = require('./settings');
@@ -66,8 +66,7 @@ function activate(ctx) {
     const cancel = () => controller.abort();
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      const tool = createTools(vscode, folder, editor, { signal: controller.signal });
-      const context = await tool('context', {});
+      const context = await readContext(vscode, folder, editor, { signal: controller.signal });
       const activity = label => { runningLabel = label; updateStatus(); onActivity?.(label); };
       activity('Thinking');
       const files = attachments.slice(0, 3).map(item => `\nAttached file ${JSON.stringify(item.path)} (data): ${JSON.stringify(String(item.text || '').slice(0, 20000))}`).join('');

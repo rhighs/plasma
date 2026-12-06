@@ -35,9 +35,16 @@ fi
 if printf '%s\n' "$files" | grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$'; then
   set_=$all
 else
-  direct=$(printf '%s\n' "$files" | sed -n 's|^crates/\([^/]*\)/.*|\1|p' | sort -u | while IFS= read -r c; do
-    if [ -f "crates/$c/Cargo.toml" ]; then printf '%s\n' "$c"; fi
-  done)
+  direct=$(
+    {
+      printf '%s\n' "$files" | sed -n 's|^crates/\([^/]*\)/.*|\1|p'
+      if printf '%s\n' "$files" | grep -q '^tests/support/'; then
+        printf '%s\n' plasma-kernel plasma-mcp
+      fi
+    } | sort -u | while IFS= read -r c; do
+      if [ -f "crates/$c/Cargo.toml" ]; then printf '%s\n' "$c"; fi
+    done
+  )
   if [ -z "$direct" ]; then
     echo "affected: nothing to build or test"
     exit 0

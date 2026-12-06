@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import atexit
 import fcntl
-import json
 import os
 import pty
 import re
 import select
-import shlex
 import shutil
 import subprocess
 import sys
@@ -23,7 +21,9 @@ from typing import Callable
 HERE = Path(__file__).resolve().parent
 TUI_DRIVE_DIR = HERE.parent
 DRIVE_PY = TUI_DRIVE_DIR / "drive.py"
-TMUX = shutil.which("tmux") or "tmux"
+if str(TUI_DRIVE_DIR) not in sys.path:
+    sys.path.insert(0, str(TUI_DRIVE_DIR))
+import drive
 
 ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 ANSI_CSI_RE = re.compile(r"\x1b\[[0-9:;?]*[ -/]*[@-~]")
@@ -87,12 +87,6 @@ class SgrReport:
 
     def bold_texts(self) -> list[str]:
         return [s.text for s in self.spans if s.bold and s.text]
-
-    def dim_texts(self) -> list[str]:
-        return [s.text for s in self.spans if s.dim and s.text]
-
-    def italic_texts(self) -> list[str]:
-        return [s.text for s in self.spans if s.italic and s.text]
 
 def strip_ansi(s: str) -> str:
     s = ANSI_OSC_RE.sub("", s)
@@ -436,7 +430,6 @@ class DriverSession:
         self.sock = f"plasma-drive-{sid}"
         self.pane = "main:0.0"
         self.started = False
-        self._meta_cache: dict | None = None
 
     def _drive_env(self) -> dict[str, str]:
         env = os.environ.copy()
@@ -466,46 +459,28 @@ class DriverSession:
             )
         return p
 
-    def _meta(self) -> dict:
-        meta_file = self.session_dir / "meta.json"
-        if meta_file.is_file():
-            self._meta_cache = json.loads(meta_file.read_text())
-        return self._meta_cache or {"env": {}, "size": [120, 36], "inline": False, "yolo": False}
+    def _drive_sess(self) -> drive.Sess:
+        if not drive.TMUX:
+            raise TestFailure("tmux not found")
+        try:
+            return drive.Sess(self.sid, base=self.drive_dir)
+        except SystemExit as e:
+            raise TestFailure(f"session {self.sid!r} unavailable in {self.drive_dir}") from e
 
-    def _tmux_env(self) -> dict[str, str]:
-        d = self.session_dir
-        meta = self._meta()
-        e = {
-            "PATH": f"/usr/bin:/bin:/usr/sbin:/sbin:{Path(TMUX).parent}",
-            "TERM": "xterm-256color",
-            "LANG": "en_US.UTF-8",
-            "SHELL": "/bin/sh",
-            **meta.get("env", {}),
-            "HOME": str(d / "home"),
-            "XDG_CONFIG_HOME": str(d / "config"),
-            "XDG_DATA_HOME": str(d / "data"),
-            "XDG_STATE_HOME": str(d / "state"),
-            "XDG_CACHE_HOME": str(d / "cache"),
-            "XDG_RUNTIME_DIR": str(d / "runtime"),
-            "TMPDIR": str(d / "tmp"),
-            "PLASMA_DRIVE_DIR": str(d),
-        }
-        return e
+    def _with_drive(self, fn: Callable[[drive.Sess], None], *, settle: bool = False) -> None:
+        s = self._drive_sess()
+        try:
+            fn(s)
+            if settle:
+                drive.settle(s)
+        except RuntimeError as e:
+            raise TestFailure(str(e)) from e
 
     def tmux(self, *args: str, input_bytes: bytes | None = None, check: bool = True) -> subprocess.CompletedProcess[bytes]:
-        kw = {"stdin": subprocess.DEVNULL} if input_bytes is None else {"input": input_bytes}
-        p = subprocess.run(
-            [TMUX, "-L", self.sock, "-f", "/dev/null", *args],
-            capture_output=True,
-            env=self._tmux_env(),
-            timeout=10,
-            **kw,
-        )
-        if check and p.returncode != 0:
-            raise TestFailure(
-                f"tmux {' '.join(args)} failed: {p.stderr.decode(errors='replace').strip()}"
-            )
-        return p
+        try:
+            return self._drive_sess().tmux(*args, input=input_bytes, check=check)
+        except RuntimeError as e:
+            raise TestFailure(str(e)) from e
 
     def start(
         self,
@@ -603,60 +578,16 @@ class DriverSession:
             self.started = False
 
     def keys(self, *tokens: str, text: bool = False, settle: bool = True) -> None:
-        if settle:
-            args = ["keys", "-q"]
-            if text:
-                args.append("--text")
-            args.extend(tokens)
-            self._run_drive(*args)
-            return
-
-        key_rx = re.compile(
-            r"(?:[CMS]-)*(?:Enter|Escape|Tab|BTab|Space|BSpace|DC|IC|Up|Down|Left|Right|Home|End"
-            r"|PageUp|PageDown|F\d\d?|\S)"
-        )
-        mods = {"ctrl": "C-", "alt": "M-", "shift": "S-"}
-        for tok in tokens:
-            if tok.startswith("hex:") and not text:
-                hex_bytes = re.findall(r"[0-9a-fA-F]{2}", tok[4:])
-                self.tmux("send-keys", "-t", self.pane, "-H", *hex_bytes)
-            else:
-                mapped = re.sub(r"(ctrl|alt|shift)\+", lambda m: mods[m.group(1).lower()], tok, flags=re.I)
-                key = mapped if (not text and len(mapped) > 1 and key_rx.fullmatch(mapped)) else None
-                if key:
-                    self.tmux("send-keys", "-t", self.pane, key)
-                    if key == "Escape":
-                        time.sleep(0.15)
-                elif tok:
-                    if tok.endswith(";") or "\n" in tok:
-                        self.tmux("load-buffer", "-b", "drv", "-", input_bytes=tok.encode())
-                        self.tmux("paste-buffer", "-r", "-d", "-b", "drv", "-t", self.pane)
-                    else:
-                        self.tmux("send-keys", "-t", self.pane, "-l", "--", tok)
-            time.sleep(0.02)
+        self._with_drive(lambda s: drive.send_tokens(s, tokens, literal=text), settle=settle)
 
     def type(self, text: str, settle: bool = True) -> None:
-        if settle:
-            self._run_drive("type", "-q", text)
-            return
-        if text.endswith(";") or "\n" in text:
-            self.tmux("load-buffer", "-b", "drv", "-", input_bytes=text.encode())
-            self.tmux("paste-buffer", "-r", "-d", "-b", "drv", "-t", self.pane)
-        else:
-            self.tmux("send-keys", "-t", self.pane, "-l", "--", text)
+        self._with_drive(lambda s: drive.send_text(s, text), settle=settle)
 
     def submit(self, text: str, settle: bool = True) -> None:
-        if settle:
-            self._run_drive("submit", "-q", text)
-            return
-        self.type(text, settle=False)
-        self.tmux("send-keys", "-t", self.pane, "Enter")
+        self._with_drive(lambda s: drive.send_type(s, text, enter=True), settle=settle)
 
-    def paste(self, text: str) -> None:
-        pfile = self.session_dir / "tmp/paste_payload.txt"
-        pfile.parent.mkdir(parents=True, exist_ok=True)
-        pfile.write_text(text, encoding="utf-8")
-        self._run_drive("paste", "-q", "--file", str(pfile))
+    def paste(self, text: str, settle: bool = True) -> None:
+        self._with_drive(lambda s: drive.send_paste(s, text.encode("utf-8")), settle=settle)
 
     def wait_for(
         self,
@@ -683,16 +614,7 @@ class DriverSession:
         return p.stdout
 
     def resize(self, size: str, settle: bool = True) -> None:
-        if settle:
-            self._run_drive("resize", "-q", size)
-            return
-        w, h = (int(x) for x in size.lower().split("x"))
-        self.tmux("resize-window", "-t", "main:0", "-x", str(w), "-y", str(h))
-        meta_file = self.session_dir / "meta.json"
-        if meta_file.is_file():
-            m = json.loads(meta_file.read_text())
-            m["size"] = [w, h]
-            meta_file.write_text(json.dumps(m))
+        self._with_drive(lambda s: drive.resize_pane(s, size), settle=settle)
 
     def mouse(
         self,
@@ -705,24 +627,10 @@ class DriverSession:
         n: int = 3,
         settle: bool = True,
     ) -> None:
-        if settle:
-            args = ["mouse", "-q", action, str(col), str(row)]
-            if action == "drag":
-                args.extend(["--to-col", str(to_col), "--to-row", str(to_row)])
-            if action in ("wheel-up", "wheel-down"):
-                args.extend(["-N", str(n)])
-            self._run_drive(*args)
-            return
-        x, y, tx, ty = col + 1, row + 1, to_col + 1, to_row + 1
-        seqs = {
-            "click": [f"\x1b[<0;{x};{y}M", f"\x1b[<0;{x};{y}m"],
-            "wheel-up": [f"\x1b[<64;{x};{y}M"] * n,
-            "wheel-down": [f"\x1b[<65;{x};{y}M"] * n,
-            "drag": [f"\x1b[<0;{x};{y}M", f"\x1b[<32;{tx};{ty}M", f"\x1b[<0;{tx};{ty}m"],
-        }
-        for q in seqs[action]:
-            self.tmux("send-keys", "-t", self.pane, "-H", *[f"{b:02x}" for b in q.encode()])
-            time.sleep(0.01)
+        self._with_drive(
+            lambda s: drive.send_mouse(s, action, col, row, to_col=to_col, to_row=to_row, n=n),
+            settle=settle,
+        )
 
     def provider(
         self,
@@ -742,14 +650,6 @@ class DriverSession:
             args.extend(["--retry-after", str(retry_after)])
         if delay_ms is not None:
             args.extend(["--delay-ms", str(delay_ms)])
-        return self._run_drive(*args).stdout
-
-    def provider_log(self, tail: int = 0, all_hits: bool = False) -> str:
-        args = ["provider-log"]
-        if tail:
-            args.extend(["--tail", str(tail)])
-        if all_hits:
-            args.append("--all")
         return self._run_drive(*args).stdout
 
     def tui(
@@ -806,13 +706,7 @@ class DriverSession:
         return ScreenSnapshot(raw=raw, header=header, rows=body, ansi=ansi)
 
     def grab_fast(self, *, ansi: bool = False, scrollback: bool = False) -> ScreenSnapshot:
-        args = ["capture-pane", "-p", "-t", self.pane]
-        if ansi:
-            args.append("-e")
-        if scrollback:
-            args.extend(["-S", "-"])
-        p = self.tmux(*args, check=False)
-        raw = p.stdout.decode("utf-8", "replace")
+        raw = drive.grab(self._drive_sess(), ansi=ansi, scrollback=scrollback)
         rows = [r.rstrip() for r in raw.rstrip("\n").split("\n")]
         return ScreenSnapshot(raw=raw, header=f"-- {self.sid} fast --", rows=rows, ansi=ansi)
 
@@ -953,7 +847,6 @@ class TestContext:
         self.bin_dir = bin_dir
         self.keep_on_fail = keep_on_fail
         self.sessions: list[DriverSession] = []
-        self._cleanups: list[Callable[[], None]] = []
         self._seq = 0
         self.failed = False
 
@@ -966,16 +859,8 @@ class TestContext:
         self.sessions.append(sess)
         return sess
 
-    def add_cleanup(self, fn: Callable[[], None]) -> None:
-        self._cleanups.append(fn)
-
     def cleanup(self) -> None:
         keep = self.failed and self.keep_on_fail
-        for fn in reversed(self._cleanups):
-            try:
-                fn()
-            except Exception:
-                pass
         for s in reversed(self.sessions):
             try:
                 s.stop(keep=keep)

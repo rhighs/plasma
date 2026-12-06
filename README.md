@@ -96,7 +96,7 @@ On macOS, ask Plasma to watch something: “Check the local build every minute a
 
 ## Configure a project
 
-Settings layer from `~/.plasma/` down to your working directory. Project `.plasma/config.toml` MCP servers, `[web]` settings, skills, and prompt files apply automatically; `[providers]`, `[tui]`, and `[update]` stay in `~/.plasma/config.toml`.
+Settings layer from `~/.plasma/` down to your working directory. Project `.plasma/config.toml` MCP servers, `[web]` settings, skills, and prompt files apply automatically; `[providers]`, `[resources]`, `[sandbox]`, `[tui]`, and `[update]` stay in `~/.plasma/config.toml`.
 
 ```sh
 plasma init

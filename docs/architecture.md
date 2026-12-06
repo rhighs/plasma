@@ -35,7 +35,7 @@ Dev-era root-level `events.jsonl` remains readable in read-only mode. A writable
 
 There is no scheduled removal of these compatibility paths. Any future removal requires a deprecation announcement and at least one full released version of continued support after that announcement.
 
-Config layers stack from `~/.plasma` down through every `.plasma/` directory to your current working directory. User-level `[providers.<name>]` and `[tui]` live in `~/.plasma/config.toml` (the TUI never edits `[tui]`, while `/settings` `compact at` / `[skills]`, `/connect custom`, and `/mcp` update their own tables in `~/.plasma/config.toml`), and runtime data lives under `~/.local/share/plasma`. See [settings](settings.md).
+Config layers stack from `~/.plasma` down through every `.plasma/` directory to your current working directory. User-level `[providers.<name>]` and `[tui]` live in `~/.plasma/config.toml` (the TUI never edits `[tui]`, while `/settings` `compact at` / `[skills]` / `[resources]`, `/connect custom`, and `/mcp` update their own tables in `~/.plasma/config.toml`), and runtime data lives under `~/.local/share/plasma`. See [settings](settings.md).
 
 ## Providers (Rust)
 
@@ -45,23 +45,7 @@ Config layers stack from `~/.plasma` down through every `.plasma/` directory to 
 - **Four wires**: Anthropic Messages (`anthropic`), Google Gemini (`gemini` via `/models/<model>:streamGenerateContent?alt=sse` and `x-goog-api-key`), OpenAI Chat Completions (`openai-chat`), and OpenAI Responses (`openai-responses`). An `idle` timeout guards both response headers and gaps between chunks.
 - **Reasoning & prompt caching**: `history::request` replays stored reasoning blocks only to the exact model that generated them, preventing encrypted or signed blocks from leaking across models. OpenAI Responses sends `store: false`, requests `reasoning.encrypted_content`, and replays each step's encrypted reasoning across tool calls within the turn. Gemini replays `thought` blocks and `thoughtSignature` metadata on reasoning, text, and `functionCall` parts (injecting Google's `skip_thought_signature_validator` fallback when switching onto Gemini 3/4 with unsigned tool history), normalizes tool schemas for `parametersJsonSchema`, and maps effort levels to `thinkingLevel` (Gemini 3/4) or `thinkingBudget` (Gemini 2.5). OpenAI Responses and first-party OpenAI Chat attach a per-session `prompt_cache_key`; Anthropic marks up to 4 ephemeral cache breakpoints across tools, system prompt, and the last two user messages.
 - **Chat Completions continuity**: Stored tool calls preserve `extra_content` verbatim for the originating model. When no user message follows the latest assistant step, Chat Completions replays `reasoning_content` (and every assistant step of the current turn for DeepSeek with tools) so reasoning models continue their plan across tool calls without re-planning every step; older turns omit it.
-- **Built-in presets and custom gateways**: Seventeen compiled-in presets (`anthropic`, `chatgpt`, `openai`, `google`, `openrouter`, `opencode`, `opencode-go`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `cerebras`, `fireworks`, `ollama`, `lmstudio`, and `openai-compatible` at `localhost:8000`) stay dormant until configured or connected. Custom gateways and preset overrides go in `~/.plasma/config.toml` (or `/connect custom`):
-
-  ```toml
-  [providers.together]
-  wire = "openai-chat"            # or "openai-responses"
-  base_url = "https://api.together.xyz/v1"
-  auth = { env = "TOGETHER_API_KEY" }   # optional; `header = "api-key"` overrides default auth header
-
-  [providers.together.headers]
-  x-team = "core"
-
-  [[providers.together.models]]
-  id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
-  price = { input = 0.88, output = 0.88 }   # USD per million tokens
-  ```
-
-- **Credentials**: Keys resolve from the provider's env var first, then `<cred_dir>/<provider>`, and are never logged. `Auth::ChatGpt` and Anthropic subscription OAuth store OAuth tokens in `<cred_dir>/chatgpt.toml` and `<cred_dir>/anthropic.toml` (mode `0600`) and refresh on demand.
+- **Built-in presets, custom gateways, and credentials**: Compiled-in presets stay dormant until configured or connected, and custom gateways, preset overrides, and env-var / `<cred_dir>` credential and OAuth token paths are documented in [Providers](settings.md#providers).
 - **Command-login API compatibility**: Keep `plasma_protocol::Client`'s public `connect_command` and `command_status` methods, their backend methods, and `CommandAttempt` response type; removing them would break Rust callers. The current local integrations catalog advertises OAuth, key, and custom methods only, and the local kernel does not implement command login. These retained methods are not a supported local login flow. See `crates/plasma-protocol/src/client.rs` for the public API and `crates/plasma-kernel/src/local/login.rs` for the catalog.
 
 ## Step loop (Rust)
@@ -122,9 +106,9 @@ The status bar reserves low-priority space for host CPU%, host RAM%, and availab
 
 - **Workspace disk**: Calls `rustix::fs::statvfs` directly on Unix with zero subprocesses and formats binary units (`1.4T free`, `142G free`, `512M free`).
 - **Linux and Android/Termux**: Reads `/proc/stat` (stateful tick deltas after a single 120 ms priming read) and `/proc/meminfo` (`MemAvailable`) in-process with zero subprocesses.
-- **macOS**: Caches `hw.memsize` and `hw.logicalcpu` once per process, then reads `vm_stat` (Activity-Monitor-style active, wired, and compressed memory) and `ps -A -o %cpu=`.
+- **macOS**: Both `crates/plasma-tui/src/system_stats.rs` and `crates/plasma-kernel/src/host_metrics.rs` cache `hw.memsize` (and `hw.logicalcpu` in the TUI) once per process, then read `vm_stat` using the macOS Activity Monitor memory formula `(anonymous - purgeable) + wired + compressed` (falling back to total minus free, inactive, and speculative pages when those counters are absent) alongside `ps -A -o %cpu=` for CPU% and `sysctl -n vm.loadavg` for load average.
 
-Each CPU and RAM segment shows a label and percentage. Colors escalate from `SystemStats` to `FeedbackWarning` (CPU >= 70%, RAM >= 75%, disk < min(15 GiB, 10% total)) and `FeedbackError` (CPU/RAM >= 90%, disk < min(5 GiB, 5% total)). Unavailable metrics omit cleanly. Narrow viewports drop disk, RAM, then CPU before any core session fields. Telemetry stays strictly in UI memory and never enters transcripts, logs, or model requests.
+Each CPU and RAM segment shows a label and percentage. Colors escalate from `SystemStats` to `FeedbackWarning` (CPU >= 70%, RAM >= 75%, disk < min(15 GiB, 10% total)) and `FeedbackError` (CPU/RAM >= 90%, disk < min(5 GiB, 5% total)). Unavailable metrics omit cleanly. Narrow viewports drop disk, RAM, then CPU before any core session fields. TUI `system_stats.rs` telemetry stays strictly in UI memory and never enters transcripts or logs. Separately, `crates/plasma-kernel/src/runtime_stats.rs` attaches an ephemeral `<plasma-state ... host="load:... ram:...% disk:...G"/>` tag to host model requests (omitted in sandboxes, where `sandbox="/workspace"` is sent instead, and detached immediately so it is never persisted to transcripts).
 
 Note on provider scope: Plasma runs its own native agent loop against configured provider APIs and does not wrap or shell out to external agent CLIs such as Claude Code.
 
@@ -138,7 +122,7 @@ Note on provider scope: Plasma runs its own native agent loop against configured
 
 ## Subagents and tasks (Rust)
 
-Top-level sessions expose an `agent` tool supporting `action` = `spawn` (default), `models`, `set_model`, and `compact`. Spawning creates a child session (`parent_id` set) with `description`, `prompt`, optional `run_in_background`, optional `agent` (custom agent type), optional `name` (board slug), optional `workspace` (`inherit` or isolated git `worktree`), and optional `model` (`<provider>/<model>[#<effort>]`, unique bare model ID, `fast`/`strong` tier from `[agents]`, or `inherit`). Unknown providers or unsupported efforts return a tool error rather than silently falling back.
+Top-level sessions expose an `agent` tool supporting `action` = `spawn` (default), `models`, `set_model`, and `compact`. Spawning creates a child session (`parent_id` set) with `description`, `prompt`, optional `run_in_background`, optional `agent` (custom agent type), optional `name` (board slug), optional `workspace` (`inherit` or isolated git `worktree`), optional `isolation` (`inherit` or `docker` for an empty, disposable container workspace), and optional `model` (`<provider>/<model>[#<effort>]`, unique bare model ID, `fast`/`strong` tier from `[agents]`, or `inherit`). Unknown providers or unsupported efforts return a tool error rather than silently falling back.
 
 `agent models` lists configured models and IDs from saved provider catalogs. A listed model is not proof of account access. `set_model` changes a running child’s next request; it does not replace a request already in flight or restart a failed task.
 

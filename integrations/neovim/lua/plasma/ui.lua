@@ -63,12 +63,6 @@ function M.context_pct(usage)
   return math.min(100, math.max(0, math.floor((usage.used / usage.size) * 100 + 0.5)))
 end
 
-function M.format_percent(used, size)
-  local pct = M.context_pct({ used = used, size = size })
-  if not pct then return nil end
-  return ('%d%%'):format(pct)
-end
-
 function M.pct_hl(pct)
   if not pct then return 'PlasmaMuted' end
   if pct >= 95 then return 'PlasmaToolError' end

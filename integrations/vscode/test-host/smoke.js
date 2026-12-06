@@ -30,9 +30,13 @@ exports.run = async function () {
     await extension.activate();
     const registered = await commands.getCommands();
     const contributions = extension.packageJSON.contributes;
-    for (const name of ['ask', 'openChat', 'settings', 'actions', 'showWhy', 'inline', 'dismissInline', 'reply', 'cancel']) {
-      const id = 'plasma.' + name;
-      assert.ok(contributions.commands.some(c => c.command === id) && registered.includes(id), id);
+    const expectedCommands = [
+      'ask', 'openChat', 'settings', 'actions', 'showWhy', 'inline', 'dismissInline',
+      'reply', 'cancel', 'newConversation', 'attach', 'retry', 'mode',
+    ].map(name => 'plasma.' + name);
+    assert.deepEqual(contributions.commands.map(c => c.command).sort(), [...expectedCommands].sort());
+    for (const id of expectedCommands) {
+      assert.ok(registered.includes(id), id);
     }
     const binding = contributions.keybindings.find(k => k.command === 'plasma.inline');
     assert.equal(binding.mac, 'cmd+k');
@@ -42,9 +46,9 @@ exports.run = async function () {
     const participant = contributions.chatParticipants.find(p => p.id === 'plasma.pair');
     assert.equal(participant.name, 'plasma');
     assert.deepEqual(participant.commands.map(c => c.name).sort(), ['actions', 'settings', 'why']);
-    check.push('Nine command IDs, @plasma with three slash commands, Cmd+K binding and both effective settings verified.');
+    check.push('All 13 command IDs, @plasma with three slash commands, Cmd+K binding and both effective settings verified.');
 
-    const { createTools } = require(path.join(extension.extensionPath, 'editor'));
+    const { readContext } = require(path.join(extension.extensionPath, 'editor'));
     const doc = await workspace.openTextDocument(vscode.Uri.file(sourcePath));
     const source = await window.showTextDocument(doc, vscode.ViewColumn.One);
     const text = 'unsaved value';
@@ -53,30 +57,13 @@ exports.run = async function () {
     assert.ok(doc.isDirty);
     const selection = new vscode.Selection(0, 0, 0, text.length);
     source.selection = selection;
-    const tool = createTools(vscode, folder, source, { allowEdit: false });
-    const context = await tool('context', {});
+    const context = await readContext(vscode, folder, source);
     assert.equal(context.text, text);
     assert.equal(context.path, 'source.txt');
     assert.equal(context.version, doc.version);
     assert.equal(await fs.readFile(sourcePath, 'utf8'), 'disk value\n');
-    await assert.rejects(tool('context', { path: '../data/User/settings.json' }));
+    await assert.rejects(readContext(vscode, folder, source, { path: '../data/User/settings.json' }));
     check.push('Scoped context returned the dirty selection and current version, not disk text; rejected a path outside the workspace.');
-
-    const testPath = 'example.test.txt';
-    const focusChanges = [];
-    const listener = window.onDidChangeActiveTextEditor(editor => focusChanges.push(editor?.document.uri.fsPath));
-    try {
-      await tool('reveal', { path: testPath, start_line: 2, end_line: 3 });
-      const test = window.visibleTextEditors.find(e => e.document.uri.fsPath === path.join(folder.uri.fsPath, testPath));
-      assert.ok(test, 'test document not visible');
-      assert.equal(test.viewColumn, vscode.ViewColumn.Two);
-      assert.equal(test.document.getText(test.selection), 'expected value\ncomparison');
-      assert.equal(source.viewColumn, vscode.ViewColumn.One);
-      assert.equal(window.activeTextEditor, source);
-      assert.ok(source.selection.isEqual(selection));
-      assert.ok(focusChanges.every(file => file === sourcePath), 'focus left source during reveal');
-      check.push('Revealed test lines 2–3 in column two; source kept focus and its selection in column one.');
-    } finally { listener.dispose(); }
 
     const visibleReply = () => window.visibleTextEditors.find(e => e.document.uri.scheme === 'plasma-reply');
     const replyText = 'Deterministic smoke reply.';

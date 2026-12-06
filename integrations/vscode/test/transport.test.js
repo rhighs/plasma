@@ -136,6 +136,39 @@ async function fixture(mode, realPlasma) {
           update({ sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' });
           continue;
         }
+        if (mode === 'agent-message') {
+          update({
+            sessionUpdate: 'agent_message',
+            messageId: 'm1',
+            content: [{ type: 'text', text: 'Part 1 ' }, { type: 'image', data: 'ignored' }, { type: 'text', text: 'Part 2' }],
+          });
+          update({ sessionUpdate: 'agent_message', messageId: 'm1', content: [] });
+          update({ sessionUpdate: 'agent_message', messageId: 'm2', content: { type: 'text', text: ' Final' } });
+          update({ sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' });
+          continue;
+        }
+        if (mode === 'idle-error-data') {
+          update({
+            sessionUpdate: 'state_update',
+            state: 'idle',
+            stopReason: 'error',
+            error: { code: -32603, message: 'Internal error', data: 'Rate limit exceeded' },
+          });
+          continue;
+        }
+        if (mode === 'idle-error-message') {
+          update({
+            sessionUpdate: 'state_update',
+            state: 'idle',
+            stopReason: 'error',
+            error: { code: -32603, message: 'Provider unavailable' },
+          });
+          continue;
+        }
+        if (mode === 'idle-error-empty') {
+          update({ sessionUpdate: 'state_update', state: 'idle', stopReason: 'error' });
+          continue;
+        }
         if (mode === 'oversize-thought') {
           const big = 't'.repeat(512 * 1024);
           for (let i = 0; i < 9; i++) update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: big } });
@@ -268,6 +301,25 @@ if (process.argv[2] === '--fixture') {
       [['model', 'anthropic/claude-sonnet']],
     ]);
     assert.equal(events(opts.root), 'initialize\nsession/new\nsession/prompt\nsession/close\n');
+  });
+  test('handles agent_message text blocks and empty retry resets', { timeout: 8000 }, async t => {
+    const opts = setup(t, 'agent-message'), chunks = [];
+    await run({ ...opts, onText: c => chunks.push(c) });
+    assert.deepEqual(chunks, ['Part 1 Part 2', ' Final']);
+  });
+  test('surfaces error data or message on idle error stopReason', { timeout: 8000 }, async t => {
+    await assert.rejects(run(setup(t, 'idle-error-data')), err => {
+      assert.equal(err.message, 'Rate limit exceeded');
+      return true;
+    });
+    await assert.rejects(run(setup(t, 'idle-error-message')), err => {
+      assert.equal(err.message, 'Provider unavailable');
+      return true;
+    });
+    await assert.rejects(run(setup(t, 'idle-error-empty')), err => {
+      assert.equal(err.message, 'Plasma stopped: error');
+      return true;
+    });
   });
   test('caps oversized thought streams and cleans up', { timeout: 8000 }, async t => {
     const opts = await setup(t, 'oversize-thought');

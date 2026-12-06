@@ -5,8 +5,8 @@ Recorded measurements and commands for checking performance before and after cha
 | Command | What it verifies |
 | --- | --- |
 | `cargo test -p plasma-tui --test idle` | Confirms the TUI schedules zero idle repaints (wall-clock frame-time and RSS gates were removed because thresholds vary by host). |
-| `cargo test -p plasma-kernel --test prompt -- --nocapture` | Measures the first-request prompt prefix and enforces the 1,300-token budget (390 for system prompt alone). |
-| `cargo test -p plasma-kernel --test kernel token_breakdown -- --nocapture` | Captures fake Anthropic requests across multi-step and subagent turns and prints `bytes / 4` per section. |
+| `cargo test -p plasma-tui --test perf_2000 -- --nocapture` | Verifies zero re-wraps on typing and scrolling and 1 tail re-wrap per streaming delta across a 2,000-message session in full and compact modes, printing frame timings. |
+| `cargo test -p plasma-kernel --test prompt -- --nocapture` | Measures the first-request prompt prefix (including always-on `board` and `todo`, plus macOS `monitor`) and enforces the `<= 1,780`-token budget (`<= 1,930` on macOS, `<= 390` for the system prompt alone). |
 
 ## Rust TUI
 
@@ -28,29 +28,27 @@ Recorded by replaying 400 `session.text.delta` events (2 seconds at 200 deltas/s
 
 Caveat: frame timing covers the reducer, layout/commit plan, and ratatui draw into an in-memory buffer. It excludes terminal I/O and GPU rasterization by the host terminal emulator.
 
-## Session history loading
+## Large session frames (2,000 messages)
 
-Median `SessionHistory.load` latency across alternating user and assistant tool messages:
+`crates/plasma-tui/tests/perf_2000.rs` exercises fullscreen transcript layout, wrapping, and rendering against a 2,000-message session (alternating user prompts, multi-tool runs, fenced Rust code blocks, and a live streaming tail at 100x40). In both `full` and `compact` tool modes, it enforces:
 
-| Messages | Tool output size | Latency |
-| --- | --- | --- |
-| 100 | 4 KB | 0.7 ms |
-| 1,000 | 4 KB | 0.9 ms |
-| 5,000 | 4 KB | 5.9 ms |
-| 10,000 | 4 KB | 12.7 ms |
-| 2,000 | 50 KB | 1.6 ms (RSS 432 MiB) |
+- **Typing frames**: 0 re-wraps of unchanged transcript items.
+- **Scroll frames**: 0 re-wraps of unchanged transcript items.
+- **Streaming delta frames**: exactly 1 tail-item re-wrap per incoming `session.text.delta` event.
+
+Run `cargo test -p plasma-tui --test perf_2000 -- --nocapture` to print initial open/measure latency and per-stage frame timings (`update`, `blocks`, `sequence`, `measure`, `view`) on your host.
 
 ## First-request prompt prefix
 
-The prefix covers everything sent ahead of the first user turn: system prompt, environment block, and built-in tool schemas. Every step resends it, so keeping it small lowers both latency and token bills. Estimates use `bytes / 4` in an empty project without user `AGENTS.md` files.
+The prefix covers everything sent ahead of the first user turn: system prompt, environment block, and built-in tool schemas (including always-on `board` and `todo`, plus `monitor` on macOS). Every step resends it, so keeping it small lowers both latency and token bills. Estimates use `bytes.div_ceil(4)` in an empty project without user `AGENTS.md` files (`crates/plasma-kernel/tests/prompt.rs`).
 
 | Prefix component | Current tokens (`bytes / 4`) | Budget |
 | --- | --- | --- |
 | System prompt, environment, and date | 303 | <= 390 |
-| Built-in tool descriptions and JSON schemas (incl. Exa `web_search` and `agent`) | 941 | - |
-| **Total** | **1,244** | **<= 1,300** |
+| Built-in tool descriptions and JSON schemas (core tools, Exa `web_search`, `agent`, `board`, `todo`) | ~1,373 (1,528 on macOS with `monitor`) | - |
+| **Total** | **~1,676 (1,831 on macOS)** | **<= 1,780 (<= 1,930 on macOS)** |
 
-Setting `[web.search] provider = "none"` trims ~85 tokens by omitting the `web_search` tool schema.
+On macOS, `tests/prompt.rs` adds 150 tokens of budget headroom for the macOS-only `monitor` tool (`1,780 + 150 = 1,930`). Setting `[web.search] provider = "none"` trims ~85 tokens by omitting the `web_search` tool schema.
 
 ## Total request tokens per turn
 

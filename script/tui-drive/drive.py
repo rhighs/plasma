@@ -40,11 +40,11 @@ def check_isolated(d):
         die(f"{d} overlaps your real home or plasma directories; set DRIVE_DIR elsewhere")
 
 class Sess:
-    def __init__(self, sid, meta=None):
+    def __init__(self, sid, meta=None, base=None):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", sid):
             die(f"bad session id {sid!r}")
         self.id = sid
-        self.dir = BASE / sid
+        self.dir = (base or BASE) / sid
         check_isolated(self.dir)
         if meta is None:
             f = self.dir / "meta.json"
@@ -193,6 +193,17 @@ def send_text(s, text):
     else:
         s.tmux("send-keys", "-t", s.pane, "-l", "--", text)
 
+def send_type(s, text, enter=False):
+    send_text(s, text)
+    if enter:
+        s.tmux("send-keys", "-t", s.pane, "Enter")
+
+def send_paste(s, data):
+    if isinstance(data, str):
+        data = data.encode()
+    s.tmux("load-buffer", "-b", "drvp", "-", input=data)
+    s.tmux("paste-buffer", "-p", "-r", "-d", "-b", "drvp", "-t", s.pane)
+
 def send_tokens(s, toks, literal=False):
     for tok in toks:
         if tok.startswith("hex:") and not literal:
@@ -204,6 +215,21 @@ def send_tokens(s, toks, literal=False):
         elif tok:
             send_text(s, tok)
         time.sleep(0.02)
+
+def resize_pane(s, size):
+    w, h = (int(x) for x in size.lower().split("x"))
+    s.tmux("resize-window", "-t", "main:0", "-x", str(w), "-y", str(h))
+    s.meta["size"] = [w, h]
+    s.save()
+
+def send_mouse(s, action, col, row, to_col=0, to_row=0, n=3):
+    x, y, tx, ty = col + 1, row + 1, to_col + 1, to_row + 1
+    seqs = {"click": [f"\x1b[<0;{x};{y}M", f"\x1b[<0;{x};{y}m"],
+            "wheel-up": [f"\x1b[<64;{x};{y}M"] * n, "wheel-down": [f"\x1b[<65;{x};{y}M"] * n,
+            "drag": [f"\x1b[<0;{x};{y}M", f"\x1b[<32;{tx};{ty}M", f"\x1b[<0;{tx};{ty}m"]}
+    for q in seqs[action]:
+        s.tmux("send-keys", "-t", s.pane, "-H", *[f"{b:02x}" for b in q.encode()])
+        time.sleep(0.01)
 
 def tui_cmd(s, inline, flags):
     args = (["--inline"] if inline else []) + flags
@@ -310,9 +336,7 @@ def cmd_keys(a):
 
 def cmd_type(a):
     s = pick(a)
-    send_text(s, " ".join(a.text))
-    if a.enter:
-        s.tmux("send-keys", "-t", s.pane, "Enter")
+    send_type(s, " ".join(a.text), enter=a.enter)
     settle(s)
     if not a.quiet:
         show(s, a)
@@ -320,8 +344,7 @@ def cmd_type(a):
 def cmd_paste(a):
     s = pick(a)
     data = Path(a.file).read_bytes() if a.file else " ".join(a.text).replace("\\n", "\n").encode()
-    s.tmux("load-buffer", "-b", "drvp", "-", input=data)
-    s.tmux("paste-buffer", "-p", "-r", "-d", "-b", "drvp", "-t", s.pane)
+    send_paste(s, data)
     settle(s)
     if not a.quiet:
         show(s, a)
@@ -350,23 +373,14 @@ def cmd_wait_for(a):
 
 def cmd_resize(a):
     s = pick(a)
-    w, h = (int(x) for x in a.size.lower().split("x"))
-    s.tmux("resize-window", "-t", "main:0", "-x", str(w), "-y", str(h))
-    s.meta["size"] = [w, h]
-    s.save()
+    resize_pane(s, a.size)
     settle(s)
     if not a.quiet:
         show(s, a)
 
 def cmd_mouse(a):
     s = pick(a)
-    x, y, tx, ty = a.col + 1, a.row + 1, a.to_col + 1, a.to_row + 1
-    seqs = {"click": [f"\x1b[<0;{x};{y}M", f"\x1b[<0;{x};{y}m"],
-            "wheel-up": [f"\x1b[<64;{x};{y}M"] * a.n, "wheel-down": [f"\x1b[<65;{x};{y}M"] * a.n,
-            "drag": [f"\x1b[<0;{x};{y}M", f"\x1b[<32;{tx};{ty}M", f"\x1b[<0;{tx};{ty}m"]}
-    for q in seqs[a.action]:
-        s.tmux("send-keys", "-t", s.pane, "-H", *[f"{b:02x}" for b in q.encode()])
-        time.sleep(0.01)
+    send_mouse(s, a.action, a.col, a.row, a.to_col, a.to_row, a.n)
     settle(s)
     if not a.quiet:
         show(s, a)
@@ -445,7 +459,8 @@ def cmd_tui(a):
         start_tui(s, (["--continue"] if a.cont else []) + (["--session", a.resume] if a.resume else []), True)
         print(f"relaunched; first paint after {first_paint(s, 20)}ms")
     time.sleep(0.6)
-    show(s, a)
+    if not a.quiet:
+        show(s, a)
 
 def cmd_plasma(a):
     s = pick(a)
@@ -567,7 +582,7 @@ def main():
     p.add_argument("-i", action="store_true", help="case-insensitive")
     p.add_argument("--show", action="store_true", help="print the screen on success")
     add("resize", cmd_resize, "resize the terminal (SIGWINCH)").add_argument("size")
-    p = add("mouse", cmd_mouse, "send SGR mouse events (fullscreen)")
+    p = add("mouse", cmd_mouse, "send raw SGR mouse sequences (for negative/wheel tests)")
     p.add_argument("action", choices=["click", "drag", "wheel-up", "wheel-down"])
     p.add_argument("col", type=int, help="0-based column")
     p.add_argument("row", type=int, help="0-based row")

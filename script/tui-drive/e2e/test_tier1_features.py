@@ -181,10 +181,10 @@ def _t1_e2_01(ctx: TestContext) -> None:
     s.submit(prompt, settle=False)
     s.wait_for(r"ok#\d+")
     snap = s.screen(full=True)
-    r0, line0 = snap.find_row(r"❯\s+This is a very long")
+    r0, line0 = snap.find_row(r"›\s+This is a very long")
     text_col = substring_col(line0, "This")
     if text_col is None or text_col == 0:
-        raise TestFailure(f"Could not find 'This' after '❯ ': {line0!r}")
+        raise TestFailure(f"Could not find 'This' after '› ': {line0!r}")
     rows = snap.plain_rows()
     cont = []
     for ln in rows[r0 + 1 :]:
@@ -237,7 +237,7 @@ def _t1_e2_03(ctx: TestContext) -> None:
     compact_rx = r"nothing to compact|compacting the session|compaction (?:running|done|failed)|summar"
     s.wait_for(compact_rx, ignore_case=True)
     snap = s.screen(full=True)
-    _, u_line = snap.find_row(r"❯\s+::reason")
+    _, u_line = snap.find_row(r"›\s+::reason")
     _, r_line = snap.find_row(r"^\s+deliberating step")
     _, p_line = snap.find_row(r"^\s+reasoned answer")
     _, n_line = snap.find_row(re.compile(compact_rx, re.I))
@@ -278,7 +278,7 @@ def _t1_e2_04(ctx: TestContext) -> None:
     s.wait_for("edit finished")
     s.keys("ctrl+o")
     snap = s.screen(full=True)
-    _, u_line = snap.find_row(r"❯\s+\[SC:single_edit\]")
+    _, u_line = snap.find_row(r"›\s+\[SC:single_edit\]")
     _, t_line = snap.find_row(r"●\s+edit\b.*app\.rs")
     _, p_line = snap.find_row("edit finished")
     c_u = substring_col(u_line, "[SC:single_edit]")
@@ -289,7 +289,7 @@ def _t1_e2_04(ctx: TestContext) -> None:
         raise TestFailure(
             f"Tool/prompt rail mismatch: user={c_u}, prose={c_p}, glyph={c_t_glyph}, edit={c_t_edit}.\n{snap.dump()}"
         )
-    diff_rows = [(i, ln) for i, ln in snap.find_rows(r"^\s*[+-]\s+fn f") if "❯" not in ln]
+    diff_rows = [(i, ln) for i, ln in snap.find_rows(r"^\s*[+-]\s+fn f") if "›" not in ln]
     if len(diff_rows) < 2:
         raise TestFailure(f"Expected >= 2 diff lines ('-' and '+'), got {diff_rows}.\n{snap.dump()}")
     for _, dln in diff_rows:
@@ -498,7 +498,7 @@ def _t1_e4_02(ctx: TestContext) -> None:
     glyphs = []
     for f in frames:
         for ln in f.plain_rows():
-            if "Spin todo item" in ln and "❯" not in ln:
+            if "Spin todo item" in ln and "›" not in ln:
                 found = [ch for ch in ln if ch in PULSE_SPINNER]
                 if found:
                     glyphs.append(found[0])
@@ -692,7 +692,7 @@ def _t1_e5_04(ctx: TestContext) -> None:
     post = s.sample_frames(count=4, interval_s=0.33, ansi=True)
     for f in post:
         assert_pinned_banner(f)
-    transcript, _ = post[0].find_row(r"^\s*❯ ::say session-started$")
+    transcript, _ = post[0].find_row(r"^\s*› ::say session-started$")
     norm_post = {normalize_caret("\n".join(f.rows[transcript:-1])) for f in post}
     if len(norm_post) != 1:
         raise TestFailure("Transcript or composer changed across a 1s idle window after settle")
@@ -827,7 +827,7 @@ def _t1_e6_03(ctx: TestContext) -> None:
                     cr = contrast_ratio(sp.fg[1:], (255, 255, 255))
                     if cr < 4.5:
                         raise TestFailure(f"ProseStrong color {sp.fg[1:]} contrast {cr:.2f} < 4.5 on white")
-        if "❯" in ln:
+        if "›" in ln:
             for sp in spans:
                 if sp.fg and sp.fg[0] == "rgb" and sp.text.strip():
                     prompt_checked += 1

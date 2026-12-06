@@ -9,10 +9,10 @@ Run in fullscreen or inline mode via `[tui.terminal] screen`, `--inline`, or the
 Tool output defaults to `compact` in `/settings` across both modes: finished model `shell` and MCP calls render as a single clean header (with failure details when a command fails), while active calls display their live state and elapsed clock. Commands you type yourself in shell mode (`!` and `&`) keep their output preview. Switch to `full` in `/settings` to show previews by default.
 
 - **Fullscreen (default)**: Uses the terminal's alternate screen.
-  - **Scrolling**: Transcript fills the area above the composer and follows live output automatically. Scroll with `pageup` and `pagedown`; while scrolled back, the top composer border displays `↓ N more · end jumps to latest` and incoming chunks keep your viewport stable. Wrapped rows cache per width and message revision so frames re-wrap only changed items.
+  - **Scrolling**: Transcript fills the area above the composer and follows live output automatically. Scroll with `pageup` and `pagedown`; while scrolled back, the top composer border displays `↓ N rows below  latest (end)` and incoming chunks keep your viewport stable. Wrapped rows cache per width and message revision so frames re-wrap only changed items.
   - **Expand/fold**: Press `ctrl+o` to expand or fold tool call details across the transcript.
-  - **Background shell viewer**: Running background shell commands appear in the anchored tasks panel with distinct shell visuals (`▁▃▅▇` activity bar, `$` prefix, and `bg` badge). Highlight a shell row and press `enter` (or open it from `/tasks`) to enter the live `ShellView` stream viewer: read the full command, watch streaming output from the task log tail (up to 512 KiB), scroll with arrows, page keys, `home`, and `end`, prompt to stop with `x` or `ctrl+c` (`y` confirms; `ctrl+c` closes once finished), and return with `esc`.
-  - **Grouped runs**: Compact mode collapses consecutive finished calls into one line such as `✓ ran 2 commands, read 3 files · 4.1s`. Press `ctrl+o` to expand individual calls; active calls remain visible underneath.
+  - **Background shell viewer**: Running background shell commands appear in the anchored tasks panel with distinct shell visuals (pulsing spinner, `$` prefix with shimmering command text, and `bg` badge). Opening a shell row from the tasks panel or `/tasks` enters the live `ShellView` stream viewer to read the full command and follow streaming output from the task log tail (up to 512 KiB). See [Tasks panel and background shell viewer](cheatsheet.md#tasks-panel-and-background-shell-viewer) for keys.
+  - **Grouped runs**: Compact mode collapses consecutive finished calls into one line such as `● ran 2 commands, read 3 files  4.1s`. Press `ctrl+o` to expand individual calls; active calls remain visible underneath.
   - **Tool output & status labels**: In full or expanded view, output hangs under `⎿` (`\` in ASCII), showing three preview lines followed by `… N more lines`. Zero exit status is omitted in previews and shown as `exit 0` when expanded; non-zero exits mark the row failed with `exit N`. Structured tags describe outcomes in plain words (`timed out`, `signal N`, `cancelled`, `truncated`, `no matches`, `started in background`) so color is never required. Expanded calls also note exact byte truncation (`output truncated by the tool (N bytes omitted)`).
   - **Exit**: Leaving Plasma restores the main terminal screen cleanly.
 - **Inline**: Stays on the main terminal screen beneath native scrollback, owning a viewport at the bottom. Its base height is one third of the terminal, bounded to 6–22 rows when space permits. It grows for the subagent list according to the **subagent rows** setting, without hiding the prompt or footer.
@@ -30,11 +30,11 @@ Both screen modes share one top-to-bottom stack (`layout::viewport_layout`):
 
 | Region | Contents | Sizing |
 | --- | --- | --- |
-| Top orb / Agents | Animated plasma orb at the top, plus the live session/subagent/background-shell panel when tasks run (with `in` latest prompt tokens, `out` total output tokens, elapsed time, and `bg` shell indicators). | Up to 10 rows for tasks. |
-| Transcript | Fullscreen: scrollable conversation history. Inline: active uncommitted blocks (open turn, newest tool run, blocks held for a pending request). | Remaining viewport height. |
-| Request zone | Pending agent questions and forms rendered inside the composer box with numbered choices (`1`-`9` select, `0`/`esc` cancels). | Up to 10 rows, scrollable (`↑` `↓` `pgup` `pgdn`). |
+| Transcript / Top orb | Animated plasma orb banner at the top of the conversation. Fullscreen: scrollable conversation history. Inline: active uncommitted blocks (open turn, newest tool run, blocks held for a pending request). | Remaining viewport height. |
+| Request zone | Pending agent questions and forms rendered inside the composer box with numbered choices (see [Questions and forms](cheatsheet.md#questions-and-forms-in-the-composer-box)). | Up to 10 rows, scrollable. |
 | Composer | Rounded border (`╭─╮ │ ╰─╯`, ASCII `+-+ \|`) around the draft with a `›` prompt marker (`>` in ASCII). Long pastes (over 800 chars or 10 lines) fold into italic `[pasted text #1 +42 lines]` pills that edit as one token. Top-right border displays retry countdowns (`retrying in 4s · attempt 2 of 8`); bottom-right displays notices (info clears after ~3 s; errors stay until the next prompt or command). | Grows with the draft while preserving borders and status bar. |
-| Status bar | Model, context bar (`% used/limit`), `↑in ↓out` tokens, cost, host resource monitor (`cpu`, `ram`, `disk` with micro-meter bars), active goal, directory/branch, running agents, and waiting requests. | Always 1 row at the bottom. |
+| Tasks panel | Anchored live subagent and background-shell list below the composer when tasks run (with `in` latest prompt tokens, `out` total output tokens, elapsed time, and `bg` shell indicators). | Controlled by `subagent rows` (default `10`, or `fit`). |
+| Status bar | Model and effort, context (`20% 40k/200k` or `ctx 20%`), cost, directory/branch, running subagents (`N subagent(s)`), background shells (`N bg`), waiting requests/questions, connection/`new output`, `calls expanded`, resource governor (`gov on` / `gov N run M queued ...`), right-aligned host stats (`cpu 42%`, `ram 68%`, `disk 39G free`), and active goal. | Always 1 row at the bottom. |
 
 On short terminals, the tasks panel and request zone shrink before the composer.
 
@@ -73,34 +73,35 @@ To prompt the model to use cards where helpful, add a short note to `~/.plasma/A
 
 ## Home
 
-Running `/home` displays active sessions/tasks under **Now** and saved conversations under **Recent** while keeping the composer focused. On an empty draft, press `tab` or arrow keys to select a row and `enter` to open it, or press `esc` / start typing to return to the conversation. Submitting a prompt from Home starts a new session.
+Running `/home` displays active sessions and tasks under **Now** and saved conversations under **Recent** while keeping the composer focused. Selecting a row opens that session or task; submitting a prompt from Home starts a new session. See [Home](cheatsheet.md#home) for navigation keys.
 
 ## Navigation and status indicators
 
-- **Sessions & children**: `ctrl+s` opens all sessions sorted by latest activity; `ctrl+a` (`/tasks`) lists tasks across the active session's full tree (including nested subagents and background shells) with `x` to stop and `r` to restart finished subagents. Press `enter` on an empty draft to jump into the newest active (`running` or `waiting`) child session; inside a running child, `esc` interrupts the turn first (with a 400 ms cooldown), and `esc` while idle climbs back to the parent one level at a time. Reopening a session also hydrates its persisted checklist (`SessionInfo.todos`) from the root session log.
-- **Activity & attention**: Running tools highlight in the running color with an elapsed clock. Status shows `N agents` while children run, `N waiting` for blocking questions/forms, and `N questions` for non-blocking inbox questions. If new output arrives while scrolled up or unfocused, `new output` appears until you return to the bottom with focus. When `[tui.terminal] title = true`, pending input sets the terminal title to `plasma · input needed`.
-- **Cost & context**: Status displays session cost (`$0.42`) and a 10-cell context bar (`N%` + window size) when the model window is known, with a `│` marker showing the compaction threshold (`[compaction] buffer` or `at`).
-- **Host resources**: Status shows right-aligned `cpu`, `ram`, and workspace `disk` availability refreshed every 5 seconds off the render path, with pressure-colored percentages.
+- **Sessions & children**: `/resume` (`ctrl+s`) opens all sessions sorted by latest activity; `/tasks` (`ctrl+a`) lists tasks across the active session's full tree (including nested subagents and background shells). Starting from an empty draft jumps into the newest active child session, and stepping back from an idle child climbs to its parent one level at a time (see [Global keys](cheatsheet.md#global-keys) and [Overlays](cheatsheet.md#overlays)). Reopening a session also hydrates its persisted checklist (`SessionInfo.todos`) from the root session log.
+- **Activity & attention**: Running tools highlight in the running color with an elapsed clock. Status shows `N subagent` / `N subagents` while children run, `N bg` for active background shells, `N waiting` for blocking questions/forms, and `N question` / `N questions` for non-blocking inbox questions. If new output arrives while scrolled up or unfocused, `new output` appears until you return to the bottom with focus. When `[tui.terminal] title = true`, pending input sets the terminal title to `plasma · input needed`.
+- **Cost & context**: Status displays session cost (`$0.42`) and plain context usage (`20% 40k/200k`, or `ctx 20%` below 60 columns) when the model window is known, shifting to `Warning` above 70% and `Error` above 90%.
+- **Host resources**: Status shows right-aligned `cpu 42%`, `ram 68%`, and workspace `disk 39G free` (bare `39G free` when narrow) refreshed every 5 seconds off the render path, with pressure-colored values.
+- **Resource governor**: When `[resources]` is enabled, status shows `gov on` while idle, `gov N run <used>/<limit>` while governed commands run, and `gov [N run ]M queued <used>/<limit>` when commands are waiting on memory, CPU, or process budgets (collapsing to `gov N run` or `M queued` below 60 columns).
 
 ## Overlays
 
-Overlays stack so only the topmost overlay receives keys; typing filters rows immediately. Every overlay renders fixed-height states for loading, error, empty, and no filter match.
+Overlays stack so only the topmost overlay receives keys; typing filters rows immediately. Every overlay renders fixed-height states for loading, error, empty, and no filter match. See [Overlays](cheatsheet.md#overlays) for navigation and row action keys.
 
 | Overlay | Trigger | Purpose |
 | --- | --- | --- |
-| sessions | `ctrl+s` | All saved sessions with state, agent, cost, and age (`tab` filters to current directory; `r` switches and resumes). |
-| models | `ctrl+t` | Available `provider/model` entries; `enter` switches the active session's model. |
-| tasks | `ctrl+a`, `/tasks` | Subagents and background shells across the active session tree (`enter` opens child session or `ShellView`; `x` stops; `r` restarts finished subagents). |
+| sessions | `ctrl+s` | All saved sessions with state, agent, cost, and age, with current-directory filtering and resume actions. |
+| models | `ctrl+t` | Available `provider/model` entries for switching the active session's model. |
+| tasks | `ctrl+a`, `/tasks` | Subagents and background shells across the active session tree (open child session or `ShellView`, stop, or restart finished subagents). |
 | questions | `/questions` | Unanswered agent questions across sessions. |
 | commands | `ctrl+p` | Searchable palette of slash commands and skills. |
 | help | `?` (empty draft), `ctrl+g`, `f1`, `/help` | Grouped commands with live keybindings plus fixed keys. |
-| settings | `/settings` | Interactive toggles (`screen`, `reasoning`, `theme`, `tools`, `compact at`, `skills`) saved to `state.toml`/`config.toml`, followed by active session details. |
+| settings | `/settings` | Interactive controls (`screen`, `reasoning`, `theme`, `tool calls`, `subagent rows`, `[skills]`, `compact at`, and `[resources]` governor/memory/CPU budgets) saved to `state.toml` or `config.toml` (sandbox resource changes stay session-only), followed by active session details. |
 | theme | **Theme** row in `/settings` | Select active color tier. |
 | skills | `/skills` | User-invocable skills with scope, argument hints, and descriptions (also refreshes completion list). |
-| mcp servers | `/mcp` | Configured MCP servers; `enter` connects/disconnects, plus add/edit/delete/import/OAuth keys. |
-| integrations | `/connect` | Provider login and custom OpenAI-compatible gateway setup. |
+| mcp servers | `/mcp` | Configured MCP servers for connecting/disconnecting, adding, editing, deleting, importing, and OAuth login. |
+| integrations | `/connect` | Provider login and custom OpenAI-, Anthropic-, and Gemini-compatible gateway setup. |
 
-Typing `/` opens fuzzy slash-command and skill completion (e.g. `/toolkit`, `/toolkit:brainstorm`, `/brainstorm`); unknown leading `/paths` submit untouched as regular text. Typing `@` opens the mention popup for custom agent types and workspace files (selected files attach as `file://` while keeping `@path` in text). Inside popups, `tab` accepts, `esc` dismisses, and `enter` accepts mentions or completes and runs leading slash commands.
+Typing `/` opens fuzzy slash-command and skill completion (e.g. `/toolkit`, `/toolkit:brainstorm`, `/brainstorm`); unknown leading `/paths` submit untouched as regular text. Typing `@` opens the mention popup for custom agent types and workspace files (selected files attach as `file://` while keeping `@path` in text). See [Popups](cheatsheet.md#popups) for popup keys.
 
 Input priority (`keys::KeyState::dispatch`): pending leader chord, active popup, pending form/question request, active overlay or `ShellView`, then global keys and composer editing.
 
@@ -108,7 +109,7 @@ Input priority (`keys::KeyState::dispatch`): pending leader chord, active popup,
 
 A blocking question waits for a form reply, not a chat message. There is no timer on your answer. If the turn stops or Plasma restarts before you reply, open `/questions` to answer later. A late reply goes to the session; it does not restart the interrupted tool call. A question posted with `blocking: false` goes straight to the inbox without taking focus.
 
-Open `/questions`, select a question, and press `enter`. From this view, `esc` goes back and keeps your draft; `d` in the list dismisses the question. On a blocking form shown automatically, `esc` dismisses it. Dismissing a question does not grant permission.
+Open `/questions` to inspect, answer, or dismiss pending questions without losing your composer draft (see [Overlays](cheatsheet.md#overlays) and [Questions and forms](cheatsheet.md#questions-and-forms-in-the-composer-box)). Dismissing a question does not grant permission.
 
 ## Skill invocations
 
@@ -116,15 +117,15 @@ Submitting `/name args` keeps your typed command in the transcript with a live `
 
 ## Reasoning toggle
 
-`ctrl+x t` (`session.toggle.thinking`) toggles reasoning visibility for the current session only (kept in memory until exit). `[tui.session] thinking` (`show` or `hide`) sets the initial default for newly opened sessions. When hidden, status shows `reasoning off`. In inline mode, `ctrl+l` can redraw committed blocks that still fit on screen; it does not change native scrollback.
+`ctrl+x t` (`session.toggle.thinking`) toggles reasoning visibility for the current session only (kept in memory until exit, and reflected under **reasoning here** in `/settings`). `[tui.session] thinking` (`show` or `hide`) sets the initial default for newly opened sessions. In inline mode, `ctrl+l` can redraw committed blocks that still fit on screen; it does not change native scrollback.
 
 ## Narrow terminals
 
 Status rendering uses one breakpoint (`NARROW_WIDTH = 60`, `layout::fitted_segments`):
 
-1. Below 60 columns, only primary fields remain: model, `N waiting`, active goal, and connection/`new output` indicators (plus compact resource indicators only if space allows). At 60 columns and above, all fields participate.
-2. When a line overflows, secondary segments drop in order: disk, RAM, CPU, tokens (`↑in ↓out`), cost, directory/branch, agents, then `reasoning off`.
-3. Active goals stay primary (`goal`, `goal paused (reason)`, `goal done` plus dimmed goal text), shortening text and pause reason before dropping. Model always stays visible.
-4. If primary fields still exceed width, the row clips cleanly with an overflow marker (`→` or `>`).
+1. Below 60 columns, effort, cost, directory/branch, and `calls expanded` are omitted. Primary fields remain (`Model` without its `<provider>/` prefix, `N subagent(s)`, `N bg`, `N waiting`, `N question(s)`, connection/`new output`, `M queued` when the resource governor has queued commands, and active goal), along with compact `ctx N%`, host `cpu`/`ram`/bare disk (`39G free`), and `gov on` / `gov N run` when space permits. At 60 columns and above, all fields participate.
+2. When a line overflows, non-primary segments drop in order: disk, RAM, CPU, idle governor (`gov on`), directory/branch, active governor (`gov N run`), context, cost, effort, then `calls expanded`.
+3. Active goals stay primary (`goal active` while active or paused, `goal achieved` when complete).
+4. If primary fields still exceed width, the model segment trims or drops before other primary fields (keeping goal, subagents, and queued governor counts last), and any remaining overflow clips cleanly with the overflow marker (`→` or `>`).
 
 Status lines and code lines never wrap (code clips with the overflow marker). Prose wraps cleanly at grapheme boundaries so multi-byte CJK characters and emoji clusters never split.

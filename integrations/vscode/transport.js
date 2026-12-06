@@ -31,6 +31,22 @@ function extractPlanEntries(u) {
   }));
 }
 
+function textBlocks(content) {
+  if (Array.isArray(content)) {
+    return content.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('');
+  }
+  return content?.type === 'text' && typeof content.text === 'string' ? content.text : '';
+}
+
+function idleError(u) {
+  const raw = typeof u.error?.data === 'string' && u.error.data.trim()
+    ? u.error.data.trim()
+    : typeof u.error?.message === 'string' && u.error.message.trim()
+      ? u.error.message.trim()
+      : '';
+  return raw ? raw.slice(0, 2048) : 'Plasma stopped: error';
+}
+
 function extractToolUpdate(u) {
   if (typeof u.toolCallId !== 'string' || !u.toolCallId) return null;
   const locations = Array.isArray(u.locations)
@@ -81,6 +97,12 @@ async function run({
     try { send(child.stdin, { method, params, id }); return await p.promise; }
     finally { clearTimeout(timer); pending.delete(id); }
   }
+  function emitText(text) {
+    if (typeof text !== 'string' || !text) return;
+    textBytes += Buffer.byteLength(text);
+    if (textBytes > 4 * 1024 * 1024) throw Error('Plasma reply too large');
+    onText(text);
+  }
   function emitThought(text) {
     if (typeof text !== 'string' || !text) return;
     thoughtBytes += Buffer.byteLength(text);
@@ -106,18 +128,13 @@ async function run({
       }
       if (!prompted) return;
       if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' && typeof u.content.text === 'string') {
-        textBytes += Buffer.byteLength(u.content.text);
-        if (textBytes > 4 * 1024 * 1024) throw Error('Plasma reply too large');
-        onText(u.content.text);
+        emitText(u.content.text);
+      } else if (u?.sessionUpdate === 'agent_message') {
+        emitText(textBlocks(u.content));
       } else if (u?.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text' && typeof u.content.text === 'string') {
         emitThought(u.content.text);
       } else if (u?.sessionUpdate === 'agent_thought') {
-        if (Array.isArray(u.content)) {
-          const text = u.content.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('');
-          emitThought(text);
-        } else if (u.content?.type === 'text' && typeof u.content.text === 'string') {
-          emitThought(u.content.text);
-        }
+        emitThought(textBlocks(u.content));
       } else if (u?.sessionUpdate === 'tool_call_update') {
         const update = extractToolUpdate(u);
         if (update) onToolUpdate?.(update);
@@ -147,6 +164,7 @@ async function run({
       } else if (u?.sessionUpdate === 'state_update' && u.state === 'idle') {
         turnDone = true;
         if (u.stopReason === 'cancelled') idle.reject(abortError());
+        else if (u.stopReason === 'error') idle.reject(Error(idleError(u)));
         else if (u.stopReason && u.stopReason !== 'end_turn') idle.reject(Error(`Plasma stopped: ${u.stopReason}`));
         else idle.resolve();
       }

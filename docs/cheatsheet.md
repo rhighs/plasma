@@ -64,7 +64,7 @@ Bracketed pastes strip control bytes so pasted text cannot accidentally submit o
 
 ## Tasks panel and background shell viewer
 
-When subagents or background shell commands run, an anchored panel lists active tasks (subagents show tree rows; background shells show a `$` prefix, animated `▁▃▅▇` activity bar, and `bg` badge). On an empty draft, press `↓` to focus rows, `↑`/`↓` to move, `enter` to open (subagent session or live `ShellView` output stream), and `esc` or typing to leave the panel.
+When subagents or background shell commands run, an anchored panel lists active tasks (subagents show tree rows; background shells show a pulsing spinner, `$` prefix, and `bg` badge). On an empty draft, press `↓` to focus rows, `↑`/`↓` to move, `enter` to open (subagent session or live `ShellView` output stream), and `esc` or typing to leave the panel.
 
 With a panel row selected:
 
@@ -213,7 +213,7 @@ The tables below generate directly from `crates/plasma-tui-core/src/commands.rs`
 ### Command notes
 
 - `/new`: Detaches from the current conversation (keeping it saved); the next prompt opens a fresh session using the active agent and shared model default.
-- `/settings`: Saves preferences under `preferences.settings` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`) without altering `config.toml` (except `compact at` and `[skills]`, which update global config live). CLI `--inline` still wins for that launch.
+- `/settings`: Saves preferences under `preferences.settings` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`) without altering `config.toml` (except `compact at`, `[skills]`, and host `[resources]`, which update global config live; sandbox resource changes apply to the active session only). CLI `--inline` still wins for that launch.
 - `/resume`: Shows sessions across all directories newest first; press `tab` to filter to the current directory. Picking a session in another directory moves the client there (missing directories appear dimmed as `(missing)` and cannot be opened).
 - `/cd <directory>`: Moves the active session (or next session's launch directory) at the next step boundary, expanding `~`, `$NAME`, and `${NAME}` (unset variables error).
 - `/models` and `/effort`: `/models` refreshes provider catalogs and switches only the active session (fully qualified IDs like `/models provider/model` work even if uncached). A prompt rejected for lacking a model opens `/models` while keeping your draft. `/effort <level>` updates the current session and becomes the default for new sessions.

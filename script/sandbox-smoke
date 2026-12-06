@@ -254,7 +254,7 @@ for line in sys.stdin:
                             'headers = { Authorization = "Bearer smoke-only" }\n')
         config.write_text(provider_config + f'\n[sandbox]\nimage = "{image_id}"\n')
         missing = name + '-missing'
-        drive.start_tui(s, ['sandbox', '--context', missing, '--yes'], respawn=True)
+        drive.start_tui(s, ['sandbox', '--context', missing], respawn=True)
         wait(s, 'missing context did not fail', lambda: (drive.pane_info(s) or {}).get('dead'))
         output = s.tmux('capture-pane', '-p', '-J', '-S', '-', '-t', s.pane).stdout.decode('utf-8', 'replace')
         require(drive.pane_info(s)['status'] != '0' and missing in output,
@@ -263,7 +263,7 @@ for line in sys.stdin:
         require(json.loads(row.read_text())['runner'] is None, 'missing context recorded a container')
         cli('discard', row.parent.name, '--yes')
         require(not records(), 'discard left the failed reservation behind')
-        launch('--context', name, '--no-net', '--include', 'selected', '--yes')
+        launch('--context', name, '--no-net', '--include', 'selected')
         rows = records()
         require(len(rows) == 1, f'expected one local sandbox record: {rows}')
         sandbox = rows[0].parent.name
@@ -367,7 +367,7 @@ for line in sys.stdin:
         nested.mkdir()
         (nested / 'inside').write_text('tracked')
         run(['git', 'add', 'subdir/inside'], cwd=repo)
-        cmd = drive.tui_cmd(s, False, ['sandbox', '--temp', '--context', name, '--no-mcp', '--yes'])
+        cmd = drive.tui_cmd(s, False, ['sandbox', '--temp', '--context', name, '--no-mcp'])
         s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(nested), cmd)
         wait(s, 'nested workspace did not launch', lambda: 'SANDBOX' in drive.grab(s))
         row, = records()
@@ -384,7 +384,7 @@ for line in sys.stdin:
         require((nested / 'inside').read_text() == 'tracked', 'temporary sandbox changed the host file')
         pinned = None
         for cwd in (home, plain):
-            cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name, '--yes'])
+            cmd = drive.tui_cmd(s, False, ['sandbox', '--context', name])
             s.tmux('respawn-pane', '-k', '-t', s.pane, '-c', str(cwd), cmd)
             wait(s, 'scratch workspace did not launch', lambda: f'SANDBOX  {image[:12]}' in drive.grab(s))
             row, = records()

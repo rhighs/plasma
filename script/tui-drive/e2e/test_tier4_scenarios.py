@@ -90,7 +90,7 @@ def _t4_01(ctx: TestContext) -> None:
         cand_idx = None
         cand_match = None
         for idx, ln in enumerate(f.plain_rows()):
-            if "Investigate bug" in ln and "❯" not in ln:
+            if "Investigate bug" in ln and "›" not in ln:
                 ch = next((c for c in ln if c in PULSE_SPINNER), None)
                 if ch:
                     todo_spinners.append(ch)
@@ -120,7 +120,7 @@ def _t4_01(ctx: TestContext) -> None:
         raise TestFailure(f"Expected shifting TrueColor shimmer positions across frames: {hue_sigs!r}")
 
     s1 = s.screen(full=True)
-    _, u1 = s1.find_row(r"❯\s+Please investigate")
+    _, u1 = s1.find_row(r"›\s+Please investigate")
     _, h1 = s1.find_row("Root Cause")
     _, h2 = s1.find_row("Summary")
     rail = substring_col(u1, "Please")
@@ -261,7 +261,7 @@ def _t4_02(ctx: TestContext) -> None:
         raise TestFailure(f"Expected inline-turn-done and plain_inline_code after 52x18 resize + Ctrl+L.\n{post.dump()}")
     if max(display_width(ln) for ln in post_rows) > 52:
         raise TestFailure(f"Row exceeded 52 cols after inline resize.\n{post.dump()}")
-    first_turn, _ = post.find_row(r"^\s*❯ ::say inline-init$")
+    first_turn, _ = post.find_row(r"^\s*› ::say inline-init$")
     if len(post.find_rows(r"plasma \d+\.")) != 1 or any(c in ORB_BLOCKS for ln in post_rows[first_turn:] for c in normalize_caret(ln)):
         raise TestFailure(f"Expected a single banner before the resized transcript.\n{post.dump()}")
 

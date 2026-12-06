@@ -27,19 +27,28 @@ function setup(handle, source, state = {}) {
     RelativePattern: class {},
   };
   const api = registerPanel(vscode, { subscriptions: [], workspaceState: state.store }, handle,
-    state.settings || (async () => {}), () => source, state.describe);
+    state.settings || (async () => {}), () => source, state.describe, state.options);
   api.open();
-  return { api, vscode, calls, webview: panel.webview, sent, last: type => sent.filter(m => m.type === type).at(-1) };
+  return { api, panel, vscode, calls, webview: panel.webview, sent, last: type => sent.filter(m => m.type === type).at(-1) };
 }
 
 const editor = { document: { uri: { scheme: 'file', fsPath: '/r/a.js' } } };
 
-test('panel uses a strict CSP and its client script parses', () => {
-  const { webview } = setup(async () => {}, editor);
-  const script = webview.html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
-  new Function(script);
-  assert.match(webview.html, /default-src 'none'/);
-  assert.doesNotMatch(webview.html, /unsafe-inline|unsafe-eval/);
+test('panel uses a strict CSP with cryptographic nonces and its client script parses', () => {
+  const first = setup(async () => {}, editor);
+  const second = setup(async () => {}, editor);
+  const cspNonce = first.webview.html.match(/script-src 'nonce-([^']+)'/)[1];
+  const styleNonce = first.webview.html.match(/<style nonce="([^"]+)">/)[1];
+  const scriptMatch = first.webview.html.match(/<script nonce="([^"]+)">([\s\S]*?)<\/script>/);
+  assert.equal(styleNonce, cspNonce);
+  assert.equal(scriptMatch[1], cspNonce);
+  assert.equal(Buffer.from(cspNonce, 'base64').length, 16);
+  assert.equal(Buffer.from(cspNonce, 'base64').toString('base64'), cspNonce);
+  const secondNonce = second.webview.html.match(/script-src 'nonce-([^']+)'/)[1];
+  assert.notEqual(secondNonce, cspNonce);
+  new Function(scriptMatch[2]);
+  assert.match(first.webview.html, /default-src 'none'/);
+  assert.doesNotMatch(first.webview.html, /unsafe-inline|unsafe-eval/);
 });
 
 test('streams a reply and restores conversation with history', async () => {
@@ -288,6 +297,7 @@ test('openFile reveals workspace-confined files and rejects escapes, absolute pa
   assert.equal(shown.length, 0);
   assert.equal(sent.filter(m => m.type === 'note' && /outside this project/.test(m.text)).length, 5);
 
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   await panel.webview.receive({ type: 'openFile', path: 'src/ok.js', line: 2, endLine: 3 });
   assert.deepEqual(opened, [okFile]);
   assert.equal(shown.length, 1);
@@ -295,8 +305,40 @@ test('openFile reveals workspace-confined files and rejects escapes, absolute pa
   assert.deepEqual(targetEditor.selection.start, new Position(1, 0));
   assert.deepEqual(targetEditor.selection.end, new Position(2, 5));
   assert.equal(decorations.length, 1);
-  decorations[0].mark.dispose();
-  await new Promise(resolve => setTimeout(resolve, 1850));
+  assert.ok(!decorations[0].mark.disposed);
+
+  await panel.webview.receive({ type: 'openFile', path: 'src/ok.js', line: 1, endLine: 1 });
+  assert.equal(decorations.length, 2);
+  assert.ok(decorations[0].mark.disposed);
+  assert.ok(!decorations[1].mark.disposed);
+
+  panel.dispose();
+  assert.ok(decorations[1].mark.disposed);
+  t.mock.timers.tick(2000);
+  assert.equal(decorations.length, 2);
+});
+
+test('async onMessage rejections become notes without unhandled promise rejections', async () => {
+  const { webview, last } = setup(async () => {}, editor, {
+    settings: async () => { throw Error('Settings failed'); },
+  });
+  await webview.receive({ type: 'settings' });
+  assert.deepEqual(last('note'), { type: 'note', text: 'Settings failed' });
+
+  const nonError = setup(async () => {}, editor, {
+    settings: async () => { throw 'plain failure'; },
+  });
+  await nonError.webview.receive({ type: 'settings' });
+  assert.deepEqual(nonError.last('note'), { type: 'note', text: 'plain failure' });
+});
+
+test('uses options.getContext when provided', async () => {
+  const ctx = { file: 'src/app.js', startLine: 4, endLine: 6, selected: true };
+  const { webview, last } = setup(async () => {}, editor, {
+    options: { getContext: () => ctx },
+  });
+  await webview.receive({ type: 'ready' });
+  assert.deepEqual(last('state').context, ctx);
 });
 
 test('registers sidebar WebviewViewProvider when supported and focuses it on open', async () => {

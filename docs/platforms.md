@@ -9,7 +9,13 @@ Plasma runs as a single foreground binary on Linux, macOS, and Windows. For Andr
 | User config | `$HOME/.plasma` | `%USERPROFILE%\.plasma` (`$HOME` takes priority if set) |
 | Secret permissions | Files `0600`, directories `0700` | Windows user profile ACLs |
 
-On Linux and macOS, run `./install.sh` to build and symlink `plasma` into `~/.local/bin`. On Windows, build directly and add `target\release` to your `PATH`:
+On Linux and macOS, run `./install.sh` to build and symlink `plasma` into `~/.local/bin`. On Windows, run `.\install.ps1` from a checkout to build `plasma.exe` with Cargo and install it atomically into `%LOCALAPPDATA%\plasma\bin` (or `$env:PLASMA_INSTALL_DIR`; add that folder to your user `PATH` if prompted):
+
+```powershell
+.\install.ps1
+```
+
+Or build manually and add `target\release` to your `PATH`:
 
 ```sh
 cargo build --release --locked -p plasma-cli --bin plasma
