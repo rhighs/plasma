@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -8,18 +10,8 @@ use std::time::{Duration, Instant};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn plasma_raw(home: &Path, cwd: &Path, args: &[&str]) -> R<Output> {
-    let xdg_cfg = home.join("xdg-config");
-    let xdg_data = home.join("xdg-data");
-    Ok(Command::new(env!("CARGO_BIN_EXE_plasma"))
-        .args(args)
-        .current_dir(cwd)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", xdg_cfg)
-        .env("XDG_DATA_HOME", xdg_data)
-        .output()?)
+fn plasma_raw(env: &common::TestEnv, cwd: &Path, args: &[&str]) -> R<Output> {
+    Ok(env.cmd().args(args).current_dir(cwd).output()?)
 }
 
 fn pid_alive(pid: &str) -> bool {
@@ -46,8 +38,8 @@ done
 
 #[test]
 fn mcp_login_failure_cleans_up_spawned_stdio_subprocess() -> R {
-    let home = tempfile::tempdir()?;
-    let root = home.path().canonicalize()?;
+    let env = common::TestEnv::new()?;
+    let root = env.home();
     let work = root.join("work");
     std::fs::create_dir_all(&work)?;
     std::fs::create_dir_all(root.join(".plasma"))?;
@@ -96,7 +88,7 @@ fn mcp_login_failure_cleans_up_spawned_stdio_subprocess() -> R {
         ),
     )?;
 
-    let out = plasma_raw(&root, &work, &["mcp", "login", "dummy"])?;
+    let out = plasma_raw(&env, &work, &["mcp", "login", "dummy"])?;
     assert!(!out.status.success(), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("HTTP"), "{stderr}");
@@ -108,7 +100,7 @@ fn mcp_login_failure_cleans_up_spawned_stdio_subprocess() -> R {
     );
 
     std::fs::remove_file(&pidfile)?;
-    let out = plasma_raw(&root, &work, &["mcp", "login", "bad_oauth"])?;
+    let out = plasma_raw(&env, &work, &["mcp", "login", "bad_oauth"])?;
     assert!(!out.status.success(), "{out:?}");
     assert!(
         !pidfile.exists(),
@@ -120,8 +112,8 @@ fn mcp_login_failure_cleans_up_spawned_stdio_subprocess() -> R {
 
 #[test]
 fn mcp_test_fails_cleanly_on_hung_server_and_reaps_subprocess() -> R {
-    let home = tempfile::tempdir()?;
-    let root = home.path().canonicalize()?;
+    let env = common::TestEnv::new()?;
+    let root = env.home();
     let work = root.join("work");
     std::fs::create_dir_all(&work)?;
     std::fs::create_dir_all(root.join(".plasma"))?;
@@ -139,7 +131,7 @@ fn mcp_test_fails_cleanly_on_hung_server_and_reaps_subprocess() -> R {
     )?;
 
     let started = Instant::now();
-    let out = plasma_raw(&root, &work, &["mcp", "test", "hung"])?;
+    let out = plasma_raw(&env, &work, &["mcp", "test", "hung"])?;
     assert!(
         started.elapsed() < Duration::from_secs(10),
         "plasma mcp test hung took {:?}",

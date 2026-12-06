@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -135,7 +137,7 @@ async fn start_server(
     Ok((base, handle))
 }
 
-fn run_plasma(
+fn run_plasma_with(
     home: &Path,
     cwd: &Path,
     install_dir: &Path,
@@ -143,26 +145,36 @@ fn run_plasma(
     api_base: Option<&str>,
     args: &[&str],
 ) -> R<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_plasma"));
+    let mut cmd = common::plasma(home);
     cmd.args(args)
         .current_dir(cwd)
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("XDG_DATA_HOME", home.join("data"))
-        .env("XDG_STATE_HOME", home.join("state"))
         .env("PLASMA_INSTALL_DIR", install_dir)
         .env("PLASMA_BIN_DIR", bin_dir)
         .env("PLASMA_SKIP_CODESIGN", "1")
-        .env("NO_COLOR", "1")
-        .env_remove("GITHUB_TOKEN")
-        .env_remove("HTTP_PROXY")
-        .env_remove("HTTPS_PROXY")
-        .env_remove("http_proxy")
-        .env_remove("https_proxy");
+        .env("NO_COLOR", "1");
     if let Some(base) = api_base {
         cmd.env("PLASMA_UPDATE_API_BASE", base);
-    } else {
-        cmd.env_remove("PLASMA_UPDATE_API_BASE");
+    }
+    Ok(cmd.output()?)
+}
+
+fn run_plasma(
+    env: &common::TestEnv,
+    cwd: &Path,
+    install_dir: &Path,
+    bin_dir: &Path,
+    api_base: Option<&str>,
+    args: &[&str],
+) -> R<Output> {
+    let mut cmd = env.cmd();
+    cmd.args(args)
+        .current_dir(cwd)
+        .env("PLASMA_INSTALL_DIR", install_dir)
+        .env("PLASMA_BIN_DIR", bin_dir)
+        .env("PLASMA_SKIP_CODESIGN", "1")
+        .env("NO_COLOR", "1");
+    if let Some(base) = api_base {
+        cmd.env("PLASMA_UPDATE_API_BASE", base);
     }
     Ok(cmd.output()?)
 }
@@ -183,7 +195,7 @@ async fn run_plasma_async(
     let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
     tokio::task::spawn_blocking(move || {
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        run_plasma(
+        run_plasma_with(
             &home,
             &cwd,
             &install_dir,
@@ -195,8 +207,8 @@ async fn run_plasma_async(
     .await?
 }
 
-fn current_binary_version(home: &Path, install_dir: &Path, bin_dir: &Path) -> R<String> {
-    let out = run_plasma(home, home, install_dir, bin_dir, None, &["--version"])?;
+fn current_binary_version(env: &common::TestEnv, install_dir: &Path, bin_dir: &Path) -> R<String> {
+    let out = run_plasma(env, env.home(), install_dir, bin_dir, None, &["--version"])?;
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout)?;
     Ok(text
@@ -212,14 +224,13 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
         return Ok(());
     };
     let bin_name = binary_name();
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().join("home");
-    let install_dir = tmp.path().join("install");
-    let bin_dir = tmp.path().join("bin");
-    std::fs::create_dir_all(&home)?;
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    let install_dir = home.join("install");
+    let bin_dir = home.join("bin");
 
     let asset_name = format!("plasma-{target}.tar.gz");
-    let tarball = make_tar_gz(tmp.path(), "#!/bin/sh\necho updated-plasma-dev\n")?;
+    let tarball = make_tar_gz(home, "#!/bin/sh\necho updated-plasma-dev\n")?;
     let checksum = format!("{}  {asset_name}\n", sha256_hex(&tarball));
 
     let (base, server) = start_server(|base| {
@@ -268,8 +279,8 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
     .await?;
 
     let check = run_plasma_async(
-        &home,
-        &home,
+        home,
+        home,
         &install_dir,
         &bin_dir,
         Some(&base),
@@ -289,8 +300,8 @@ async fn update_check_and_install_verifies_sha256_and_symlinks() -> R {
     assert!(!install_dir.join(&bin_name).exists());
 
     let apply = run_plasma_async(
-        &home,
-        &home,
+        home,
+        home,
         &install_dir,
         &bin_dir,
         Some(&base),
@@ -335,16 +346,15 @@ async fn update_rejects_checksum_mismatch_without_replacing_existing_binary() ->
         return Ok(());
     };
     let bin_name = binary_name();
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().join("home");
-    let install_dir = tmp.path().join("install");
-    let bin_dir = tmp.path().join("bin");
-    std::fs::create_dir_all(&home)?;
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    let install_dir = home.join("install");
+    let bin_dir = home.join("bin");
     std::fs::create_dir_all(&install_dir)?;
     std::fs::write(install_dir.join(&bin_name), "#!/bin/sh\necho old-binary\n")?;
 
     let asset_name = format!("plasma-{target}.tar.gz");
-    let tarball = make_tar_gz(tmp.path(), "#!/bin/sh\necho tampered\n")?;
+    let tarball = make_tar_gz(home, "#!/bin/sh\necho tampered\n")?;
     let wrong_checksum =
         format!("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  {asset_name}\n");
 
@@ -381,8 +391,8 @@ async fn update_rejects_checksum_mismatch_without_replacing_existing_binary() ->
     .await?;
 
     let out = run_plasma_async(
-        &home,
-        &home,
+        home,
+        home,
         &install_dir,
         &bin_dir,
         Some(&base),
@@ -404,13 +414,12 @@ async fn update_reports_up_to_date_when_versions_match() -> R {
     if target_triple().is_none() {
         return Ok(());
     }
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().join("home");
-    let install_dir = tmp.path().join("install");
-    let bin_dir = tmp.path().join("bin");
-    std::fs::create_dir_all(&home)?;
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    let install_dir = home.join("install");
+    let bin_dir = home.join("bin");
 
-    let current = current_binary_version(&home, &install_dir, &bin_dir)?;
+    let current = current_binary_version(&env, &install_dir, &bin_dir)?;
     let (base, server) = start_server(|_| {
         let release = serde_json::json!({
             "tag_name": "dev",
@@ -427,8 +436,8 @@ async fn update_reports_up_to_date_when_versions_match() -> R {
     .await?;
 
     let out = run_plasma_async(
-        &home,
-        &home,
+        home,
+        home,
         &install_dir,
         &bin_dir,
         Some(&base),
@@ -443,23 +452,39 @@ async fn update_reports_up_to_date_when_versions_match() -> R {
     let stdout = String::from_utf8(out.stdout)?;
     assert!(stdout.contains("is up to date (dev)"), "{stdout}");
 
+    std::fs::create_dir_all(home.join(".plasma"))?;
+    std::fs::write(home.join(".plasma/config.toml"), "broken = [")?;
+    let explicit = run_plasma_async(
+        home,
+        home,
+        &install_dir,
+        &bin_dir,
+        Some(&base),
+        &["update", "--check", "--channel", "dev"],
+    )
+    .await?;
+    assert!(
+        explicit.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+
     server.abort();
     Ok(())
 }
 
 #[test]
 fn update_channel_config_key_validates_and_rejects_project_layer() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().join("home");
-    let repo = tmp.path().join("repo");
-    let install_dir = tmp.path().join("install");
-    let bin_dir = tmp.path().join("bin");
-    std::fs::create_dir_all(&home)?;
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    let repo = home.join("repo");
+    let install_dir = home.join("install");
+    let bin_dir = home.join("bin");
     std::fs::create_dir_all(&repo)?;
 
     let set = run_plasma(
-        &home,
-        &home,
+        &env,
+        home,
         &install_dir,
         &bin_dir,
         None,
@@ -472,8 +497,8 @@ fn update_channel_config_key_validates_and_rejects_project_layer() -> R {
     );
 
     let get = run_plasma(
-        &home,
-        &home,
+        &env,
+        home,
         &install_dir,
         &bin_dir,
         None,
@@ -483,8 +508,8 @@ fn update_channel_config_key_validates_and_rejects_project_layer() -> R {
     assert_eq!(String::from_utf8(get.stdout)?.trim(), "dev");
 
     let bad = run_plasma(
-        &home,
-        &home,
+        &env,
+        home,
         &install_dir,
         &bin_dir,
         None,
@@ -498,7 +523,7 @@ fn update_channel_config_key_validates_and_rejects_project_layer() -> R {
         repo.join(".plasma/config.toml"),
         "[update]\nchannel = \"dev\"\n",
     )?;
-    let proj = run_plasma(&home, &repo, &install_dir, &bin_dir, None, &["config"])?;
+    let proj = run_plasma(&env, &repo, &install_dir, &bin_dir, None, &["config"])?;
     assert!(!proj.status.success());
     assert!(String::from_utf8(proj.stderr)?.contains("[update] is only allowed in"));
     Ok(())

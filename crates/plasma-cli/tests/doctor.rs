@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
-use std::path::Path;
+mod common;
+
 use std::process::{Command, Output};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -25,7 +26,8 @@ done
 const HEALTHY: &str = "[mcp.healthy]\ncommand = '/bin/sh'\nargs = ['fake-mcp.sh']\n";
 const BROKEN: &str = "[mcp.broken]\ncommand = './missing-mcp'\n";
 
-fn doctor(home: &Path, mcp: &str) -> R<Output> {
+fn doctor(env: &common::TestEnv, mcp: &str) -> R<Output> {
+    let home = env.home();
     let work = home.join("work");
     std::fs::create_dir_all(&work)?;
     std::fs::create_dir_all(home.join(".plasma"))?;
@@ -41,13 +43,7 @@ fn doctor(home: &Path, mcp: &str) -> R<Output> {
              {mcp}"
         ),
     )?;
-    Ok(Command::new(env!("CARGO_BIN_EXE_plasma"))
-        .arg("doctor")
-        .current_dir(work)
-        .env_clear()
-        .env("HOME", home)
-        .env("PLASMA_TUI_BIN", home.join("missing-tui"))
-        .output()?)
+    Ok(env.cmd().arg("doctor").current_dir(work).output()?)
 }
 
 fn has_row(text: &str, prefix: &[&str]) -> bool {
@@ -60,8 +56,8 @@ fn has_row(text: &str, prefix: &[&str]) -> bool {
 
 #[test]
 fn doctor_prints_the_full_report_when_an_mcp_check_fails() -> R {
-    let home = tempfile::tempdir()?;
-    let out = doctor(&home.path().canonicalize()?, &format!("{BROKEN}{HEALTHY}"))?;
+    let env = common::TestEnv::new()?;
+    let out = doctor(&env, &format!("{BROKEN}{HEALTHY}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(text.contains("mcp:"), "{text}");
@@ -75,8 +71,8 @@ fn doctor_prints_the_full_report_when_an_mcp_check_fails() -> R {
 
 #[test]
 fn doctor_succeeds_when_all_mcp_checks_pass() -> R {
-    let home = tempfile::tempdir()?;
-    let out = doctor(&home.path().canonicalize()?, HEALTHY)?;
+    let env = common::TestEnv::new()?;
+    let out = doctor(&env, HEALTHY)?;
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{out:?}");
     assert!(has_row(&text, &["healthy", "1", "tools,"]), "{text}");
@@ -85,9 +81,8 @@ fn doctor_succeeds_when_all_mcp_checks_pass() -> R {
 
 #[test]
 fn doctor_succeeds_without_mcp_servers() -> R {
-    let home = tempfile::tempdir()?;
-    let root = home.path().canonicalize()?;
-    let out = doctor(&root, "")?;
+    let env = common::TestEnv::new()?;
+    let out = doctor(&env, "")?;
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{out:?}");
     assert!(
@@ -107,9 +102,8 @@ fn doctor_succeeds_without_mcp_servers() -> R {
 
 #[test]
 fn doctor_reports_timeout_failure_reason_and_reaps_hung_mcp_server() -> R {
-    let home = tempfile::tempdir()?;
-    let root = home.path().canonicalize()?;
-    let pidfile = root.join("work/hung.pid");
+    let env = common::TestEnv::new()?;
+    let pidfile = env.home().join("work/hung.pid");
     let hung = format!(
         "[mcp.hung]\n\
          command = '/bin/sh'\n\
@@ -118,7 +112,7 @@ fn doctor_reports_timeout_failure_reason_and_reaps_hung_mcp_server() -> R {
         pidfile.display()
     );
     let started = std::time::Instant::now();
-    let out = doctor(&root, &format!("{hung}{HEALTHY}"))?;
+    let out = doctor(&env, &format!("{hung}{HEALTHY}"))?;
     assert!(
         started.elapsed() < std::time::Duration::from_secs(10),
         "doctor stalled on hung MCP server for {:?}",

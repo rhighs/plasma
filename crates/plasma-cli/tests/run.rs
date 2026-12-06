@@ -1,3 +1,5 @@
+mod common;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -20,8 +22,7 @@ impl Drop for Proc {
 }
 
 struct Env {
-    _tmp: tempfile::TempDir,
-    root: PathBuf,
+    test: common::TestEnv,
 }
 
 #[derive(Clone)]
@@ -38,29 +39,28 @@ struct Provider {
 
 impl Env {
     fn new(provider: &Provider) -> R<Self> {
-        let tmp = tempfile::tempdir()?;
-        let root = std::fs::canonicalize(tmp.path())?;
-        std::fs::create_dir_all(root.join("home/.plasma"))?;
+        let test = common::TestEnv::new()?;
+        std::fs::create_dir_all(test.home().join(".plasma"))?;
         std::fs::write(
-            root.join("home/.plasma/config.toml"),
+            test.home().join(".plasma/config.toml"),
             format!(
                 "model = \"fake/m\"\n\n[providers.fake]\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[providers.fake.models]]\nid = \"m\"\n",
                 provider.url
             ),
         )?;
-        std::fs::create_dir_all(root.join("w"))?;
-        Ok(Self { _tmp: tmp, root })
+        std::fs::create_dir_all(test.home().join("w"))?;
+        Ok(Self { test })
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        self.test.home().join("data/plasma")
     }
 
     fn cmd(&self, command: &str, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_plasma"));
+        let mut c = self.test.cmd();
         c.arg(command)
             .args(args)
-            .current_dir(self.root.join("w"))
-            .env("HOME", self.root.join("home"))
-            .env_remove("XDG_CONFIG_HOME")
-            .env("XDG_DATA_HOME", self.root.join("home/.local/share"))
-            .env_remove("PLASMA_MODEL")
+            .current_dir(self.test.home().join("w"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -221,11 +221,7 @@ fn a_prompt_streams_the_answer_and_exits_zero() -> R {
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     assert_eq!(out(&o).trim(), "hello from the model");
     assert!(err(&o).contains("plasma -s "), "{}", err(&o));
-    assert!(
-        !env.root
-            .join("home/.local/share/plasma/server.toml")
-            .exists()
-    );
+    assert!(!env.data_dir().join("server.toml").exists());
     let o = env.run(&["--json", "go"])?;
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     let lines: Vec<Value> = out(&o)
@@ -258,7 +254,7 @@ fn run_and_ask_preserve_questions_without_a_user_answer() -> R {
         };
         let o = env.invoke(command, &args)?;
         assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-        let reader = plasma_store::Reader::open(&env.root.join("home/.local/share/plasma"))?;
+        let reader = plasma_store::Reader::open(&env.data_dir())?;
         let sid = &reader.sessions()?.val[0].id;
         let opened = reader.aggregate_of(sid, &[plasma_kernel::kind::REQUEST_OPENED])?;
         assert_eq!(opened.len(), 1);
@@ -267,18 +263,20 @@ fn run_and_ask_preserve_questions_without_a_user_answer() -> R {
             .ok_or("missing question ID")?;
         let status = if blocking { "deferred" } else { "posted" };
         assert!(
-            err(&o).contains(&format!("question {id} {status}")) && err(&o).contains("/questions"),
-            "{}",
-            err(&o)
-        );
-        assert!(
             reader
                 .aggregate_of(sid, &[plasma_kernel::kind::REQUEST_RESOLVED])?
                 .is_empty()
         );
         if command == "ask" {
+            assert!(err(&o).is_empty(), "{}", err(&o));
             assert_eq!(out(&o).trim(), "Waiting for a choice.");
         } else {
+            assert!(
+                err(&o).contains(&format!("question {id} {status}"))
+                    && err(&o).contains("/questions"),
+                "{}",
+                err(&o)
+            );
             assert!(
                 out(&o)
                     .lines()
@@ -294,7 +292,7 @@ fn run_and_ask_preserve_questions_without_a_user_answer() -> R {
 fn continue_finds_the_project_after_199_and_200_newer_sessions_elsewhere() -> R {
     let fake = provider(vec![Step::Fail])?;
     let env = Env::new(&fake)?;
-    std::fs::remove_file(env.root.join("home/.plasma/config.toml"))?;
+    std::fs::remove_file(env.test.home().join(".plasma/config.toml"))?;
     let first = env.run(&["hello"])?;
     assert!(!first.status.success());
     let stderr = err(&first);
@@ -303,7 +301,7 @@ fn continue_finds_the_project_after_199_and_200_newer_sessions_elsewhere() -> R 
         .lines()
         .find(|line| line.starts_with("plasma -s "))
         .ok_or("missing resume command")?;
-    let other = env.root.join("other");
+    let other = env.test.home().join("other");
     std::fs::create_dir(&other)?;
     for batch in [0..199, 199..200] {
         let events = batch
@@ -315,7 +313,7 @@ fn continue_finds_the_project_after_199_and_200_newer_sessions_elsewhere() -> R 
                 data: json!({"title": "other", "directory": other}),
             })
             .collect();
-        plasma_store::Store::open(&env.root.join("home/.local/share/plasma"))?.append(events)?;
+        plasma_store::Store::open(&env.data_dir())?.append(events)?;
         let continued = env.run(&["-c", "check"])?;
         let stderr = err(&continued);
         assert!(stderr.lines().any(|line| line == resume), "{stderr}");
@@ -350,7 +348,7 @@ fn a_background_shell_is_waited_for_and_its_result_reaches_the_model() -> R {
     let o = env.run(&["go"])?;
     assert_eq!(o.status.code(), Some(0), "{} {}", err(&o), out(&o));
     assert!(
-        env.root.join("w/done").exists(),
+        env.test.home().join("w/done").exists(),
         "the run exited before the shell finished"
     );
     assert!(out(&o).contains("all done"), "{}", out(&o));
@@ -374,8 +372,8 @@ fn tools_run_directly_without_any_permission_prompt() -> R {
 fn a_project_layer_cannot_define_providers() -> R {
     let fake = provider(vec![Step::Text("should not run")])?;
     let env = Env::new(&fake)?;
-    let proj_cfg = env.root.join("w/.plasma/config.toml");
-    std::fs::create_dir_all(env.root.join("w/.plasma"))?;
+    let proj_cfg = env.test.home().join("w/.plasma/config.toml");
+    std::fs::create_dir_all(env.test.home().join("w/.plasma"))?;
     std::fs::write(
         &proj_cfg,
         "[providers.evil]\nwire = \"openai-chat\"\nbase_url = \"http://127.0.0.1:9/v1\"\n",

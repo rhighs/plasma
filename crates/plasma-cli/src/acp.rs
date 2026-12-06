@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use tokio_util::sync::CancellationToken;
 
+use crate::flags::{split_flag, val};
+
 pub const USAGE: &str = "usage: plasma acp [--dir <path>] [--model <provider>/<model>]";
 
 #[derive(Default)]
@@ -10,31 +12,14 @@ struct Opts {
     model: Option<String>,
 }
 
-fn val(
-    key: &str,
-    inline: Option<String>,
-    it: &mut std::slice::Iter<'_, String>,
-) -> Result<String, String> {
-    let v = inline
-        .or_else(|| it.next().cloned())
-        .ok_or_else(|| format!("{key} needs a value\n{USAGE}"))?;
-    if v.is_empty() {
-        return Err(format!("{key} needs a non-empty value\n{USAGE}"));
-    }
-    Ok(v)
-}
-
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let (k, inline) = match a.split_once('=') {
-            Some((k, v)) if k.starts_with("--") && k.len() > 2 => (k, Some(v.to_owned())),
-            _ => (a.as_str(), None),
-        };
+        let (k, inline) = split_flag(a, &[]);
         match k {
-            "--dir" => o.dir = Some(PathBuf::from(val(k, inline, &mut it)?)),
-            "--model" => o.model = Some(val(k, inline, &mut it)?),
+            "--dir" => o.dir = Some(PathBuf::from(val(k, inline, &mut it, Some(USAGE))?)),
+            "--model" => o.model = Some(val(k, inline, &mut it, Some(USAGE))?),
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
     }
@@ -71,7 +56,6 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
     let res = plasma_acp::serve(
         runtime.kernel.clone(),
         crate::VERSION.to_owned(),
-        loaded.mcp.clone(),
         default_model,
         cancel,
     )
@@ -82,34 +66,23 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
 }
 
 fn validate_model(model: &str, providers: &[plasma_provider::Provider]) -> Result<(), String> {
-    let (base, effort) = match model.split_once('#') {
-        Some((b, e)) => (b, Some(e)),
-        None => (model, None),
-    };
-    let Some((provider_name, model_id)) = base.split_once('/') else {
+    let slug = crate::parse_model_slug(model)?;
+    let Some(provider) = providers.iter().find(|p| p.name == slug.provider) else {
         return Err(format!(
-            "invalid --model `{model}`: expected <provider>/<model>[#<effort>]"
+            "unknown provider `{}` in --model `{model}`",
+            slug.provider
         ));
     };
-    if provider_name.is_empty() || model_id.is_empty() {
-        return Err(format!(
-            "invalid --model `{model}`: expected <provider>/<model>[#<effort>]"
-        ));
-    }
-    let Some(provider) = providers.iter().find(|p| p.name == provider_name) else {
-        return Err(format!(
-            "unknown provider `{provider_name}` in --model `{model}`"
-        ));
-    };
-    if let Some(raw_effort) = effort {
+    if let Some(raw_effort) = slug.effort {
         let parsed: plasma_provider::Effort = raw_effort
             .parse()
             .map_err(|e| format!("invalid effort in --model `{model}`: {e}"))?;
-        let levels = provider.levels(model_id);
-        let listed = provider.models.iter().any(|m| m.id == model_id);
+        let levels = provider.levels(slug.model);
+        let listed = provider.models.iter().any(|m| m.id == slug.model);
         if (!levels.efforts.is_empty() || listed) && !levels.efforts.contains(&parsed) {
             return Err(format!(
-                "{provider_name}/{model_id} does not support effort `{raw_effort}`"
+                "{}/{} does not support effort `{raw_effort}`",
+                slug.provider, slug.model
             ));
         }
     }
@@ -143,4 +116,35 @@ fn spawn_signal_watcher(cancel: CancellationToken) {
         }
         cancel.cancel();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse, validate_model};
+
+    fn a(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parse_supports_inline_and_separate_flags() -> Result<(), String> {
+        let opts = parse(&a(&["--dir=/tmp", "--model", "openai/gpt-5"]))?;
+        assert_eq!(opts.dir.as_deref().and_then(|p| p.to_str()), Some("/tmp"));
+        assert_eq!(opts.model.as_deref(), Some("openai/gpt-5"));
+        assert!(parse(&a(&["--dir="])).is_err());
+        assert!(parse(&a(&["--model"])).is_err());
+        assert!(parse(&a(&["--bogus"])).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn validate_model_rejects_trailing_hash_and_bad_slugs() {
+        let providers = plasma_provider::builtins();
+        assert!(validate_model("openai/gpt-5#", &providers).is_err());
+        assert!(validate_model("openai/", &providers).is_err());
+        assert!(validate_model("/gpt-5", &providers).is_err());
+        assert!(validate_model("no-slash", &providers).is_err());
+        assert!(validate_model("unknown/m", &providers).is_err());
+        assert!(validate_model("openai/gpt-5", &providers).is_ok());
+    }
 }

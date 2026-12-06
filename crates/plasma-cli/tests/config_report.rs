@@ -1,15 +1,12 @@
-use std::path::Path;
-use std::process::Command;
+mod common;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn plasma(home: &Path, args: &[&str], vars: &[(&str, &str)]) -> R<String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_plasma"))
+fn plasma(env: &common::TestEnv, args: &[&str], vars: &[(&str, &str)]) -> R<String> {
+    let out = env
+        .cmd()
         .args(args)
-        .current_dir(home)
-        .env_clear()
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
+        .current_dir(env.home())
         .envs(vars.iter().copied())
         .output()?;
     assert!(out.status.success(), "{out:?}");
@@ -18,16 +15,16 @@ fn plasma(home: &Path, args: &[&str], vars: &[(&str, &str)]) -> R<String> {
 
 #[test]
 fn config_set_preserves_multiline_values_that_look_like_settings() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path();
+    let env = common::TestEnv::new()?;
+    let home = env.home();
     std::fs::create_dir(home.join(".plasma"))?;
     let file = home.join(".plasma/config.toml");
     let seed = "image_model = \"\"\"\nmodel = \"alpha/beta\"\n\"\"\"\n[mcp.demo]\ncommand = 'fake'\nargs = ['''\n[update]\nchannel = \"dev\"\n''']\n";
     std::fs::write(&file, seed)?;
     let before: toml::Table = toml::from_str(seed)?;
     for (key, val) in [("model", "openai/gpt-5"), ("update.channel", "stable")] {
-        plasma(home, &["config", "set", key, val], &[])?;
-        assert_eq!(plasma(home, &["config", "get", key], &[])?.trim(), val);
+        plasma(&env, &["config", "set", key, val], &[])?;
+        assert_eq!(plasma(&env, &["config", "get", key], &[])?.trim(), val);
     }
     let after: toml::Table = toml::from_str(&std::fs::read_to_string(file)?)?;
     assert_eq!(after["image_model"], before["image_model"]);
@@ -37,12 +34,11 @@ fn config_set_preserves_multiline_values_that_look_like_settings() -> R {
 
 #[test]
 fn doctor_distinguishes_broken_anthropic_login_from_missing_and_usable_keys() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path();
-    let creds = home.join("data/plasma/credentials");
+    let env = common::TestEnv::new()?;
+    let creds = env.home().join("data/plasma/credentials");
     std::fs::create_dir_all(&creds)?;
     let row = |vars: &[(&str, &str)]| -> R<String> {
-        let report = plasma(home, &["doctor"], vars)?;
+        let report = plasma(&env, &["doctor"], vars)?;
         assert!(!report.contains("secret-marker"), "{report}");
         Ok(report
             .lines()
@@ -68,9 +64,8 @@ fn doctor_distinguishes_broken_anthropic_login_from_missing_and_usable_keys() ->
 
 #[tokio::test]
 async fn reports_match_the_new_session_model_after_restart() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path();
-    let data = home.join("data/plasma");
+    let env = common::TestEnv::new()?;
+    let data = env.home().join("data/plasma");
     let creds = data.join("credentials");
     std::fs::create_dir_all(&creds)?;
     std::fs::write(creds.join("openai"), "test-key")?;
@@ -97,7 +92,7 @@ async fn reports_match_the_new_session_model_after_restart() -> R {
             (vec![], "none"),
             (vec![("PLASMA_MODEL", "openai/gpt-5")], "openai/gpt-5"),
         ] {
-            let report = plasma(home, &[cmd], &vars)?;
+            let report = plasma(&env, &[cmd], &vars)?;
             for (label, value) in [("model", effective.as_str()), ("configured", configured)] {
                 assert!(
                     report
@@ -113,15 +108,14 @@ async fn reports_match_the_new_session_model_after_restart() -> R {
 
 #[test]
 fn sandbox_image_default_can_be_set_and_cleared_without_docker() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path();
+    let env = common::TestEnv::new()?;
     let key = "sandbox.image";
     let image = "registry.example:5000/dev/rust:1.4";
-    plasma(home, &["config", "set", key, image], &[])?;
-    assert_eq!(plasma(home, &["config", "get", key], &[])?.trim(), image);
-    plasma(home, &["config", "unset", key], &[])?;
+    plasma(&env, &["config", "set", key, image], &[])?;
+    assert_eq!(plasma(&env, &["config", "get", key], &[])?.trim(), image);
+    plasma(&env, &["config", "unset", key], &[])?;
     assert_eq!(
-        plasma(home, &["config", "get", key], &[])?.trim(),
+        plasma(&env, &["config", "get", key], &[])?.trim(),
         "(unset)"
     );
     Ok(())
@@ -129,8 +123,8 @@ fn sandbox_image_default_can_be_set_and_cleared_without_docker() -> R {
 
 #[test]
 fn resource_governor_config_sets_validates_reports_and_blocks_project_override() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path();
+    let env = common::TestEnv::new()?;
+    let home = env.home();
     for (key, val, want) in [
         ("resources.enabled", "true", "true"),
         ("resources.host.memory", "75%", "75%"),
@@ -139,11 +133,11 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
         ("resources.sandbox.cpu", "4", "4"),
         ("resources.sandbox.max_processes", "256", "256"),
     ] {
-        plasma(home, &["config", "set", key, val], &[])?;
-        assert_eq!(plasma(home, &["config", "get", key], &[])?.trim(), want);
+        plasma(&env, &["config", "set", key, val], &[])?;
+        assert_eq!(plasma(&env, &["config", "get", key], &[])?.trim(), want);
     }
     for cmd in ["config", "doctor"] {
-        let report = plasma(home, &[cmd], &[])?;
+        let report = plasma(&env, &[cmd], &[])?;
         assert!(
             report.lines().any(|l| l.starts_with("resources ")
                 && l.contains("on (host 75% mem, 80% cpu; sandbox 8GiB mem, 4 cpu)")),
@@ -151,21 +145,17 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
         );
     }
 
-    let bad = Command::new(env!("CARGO_BIN_EXE_plasma"))
+    let bad = env
+        .cmd()
         .args(["config", "set", "resources.host.memory", "5%"])
         .current_dir(home)
-        .env_clear()
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
         .output()?;
     assert!(!bad.status.success());
 
-    let bad_arg = Command::new(env!("CARGO_BIN_EXE_plasma"))
+    let bad_arg = env
+        .cmd()
         .args(["config", "bogus"])
         .current_dir(home)
-        .env_clear()
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
         .output()?;
     assert!(!bad_arg.status.success());
     let bad_arg_err = String::from_utf8_lossy(&bad_arg.stderr);
@@ -174,12 +164,10 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
         "{bad_arg_err}"
     );
 
-    let bad_val = Command::new(env!("CARGO_BIN_EXE_plasma"))
+    let bad_val = env
+        .cmd()
         .args(["config", "set", "image_model", "no-slash"])
         .current_dir(home)
-        .env_clear()
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
         .output()?;
     assert!(!bad_val.status.success());
     let bad_val_err = String::from_utf8_lossy(&bad_val.stderr);
@@ -194,13 +182,7 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
         proj.join(".plasma/config.toml"),
         "[resources]\nenabled = false\n",
     )?;
-    let proj_err = Command::new(env!("CARGO_BIN_EXE_plasma"))
-        .args(["config"])
-        .current_dir(&proj)
-        .env_clear()
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
-        .output()?;
+    let proj_err = env.cmd().args(["config"]).current_dir(&proj).output()?;
     assert!(!proj_err.status.success());
     assert!(
         String::from_utf8_lossy(&proj_err.stderr).contains("[resources] is only allowed in"),
@@ -212,8 +194,8 @@ fn resource_governor_config_sets_validates_reports_and_blocks_project_override()
 
 #[test]
 fn config_host_resources_reads_replaces_and_unsets_flat_resources_keys() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path();
+    let env = common::TestEnv::new()?;
+    let home = env.home();
     std::fs::create_dir_all(home.join(".plasma"))?;
     let cfg = home.join(".plasma/config.toml");
     std::fs::write(
@@ -221,16 +203,16 @@ fn config_host_resources_reads_replaces_and_unsets_flat_resources_keys() -> R {
         "[resources]\nenabled = true\nmemory = \"60%\"\ncpu = \"70%\"\nmax_processes = 128\n",
     )?;
     assert_eq!(
-        plasma(home, &["config", "get", "resources.host.memory"], &[])?.trim(),
+        plasma(&env, &["config", "get", "resources.host.memory"], &[])?.trim(),
         "60%"
     );
     assert_eq!(
-        plasma(home, &["config", "get", "resources.host.cpu"], &[])?.trim(),
+        plasma(&env, &["config", "get", "resources.host.cpu"], &[])?.trim(),
         "70%"
     );
     assert_eq!(
         plasma(
-            home,
+            &env,
             &["config", "get", "resources.host.max_processes"],
             &[]
         )?
@@ -239,7 +221,7 @@ fn config_host_resources_reads_replaces_and_unsets_flat_resources_keys() -> R {
     );
 
     plasma(
-        home,
+        &env,
         &["config", "set", "resources.host.memory", "80%"],
         &[],
     )?;
@@ -251,30 +233,77 @@ fn config_host_resources_reads_replaces_and_unsets_flat_resources_keys() -> R {
             .is_none()
     );
     assert_eq!(
-        plasma(home, &["config", "get", "resources.host.memory"], &[])?.trim(),
+        plasma(&env, &["config", "get", "resources.host.memory"], &[])?.trim(),
         "80%"
     );
 
-    plasma(home, &["config", "unset", "resources.host.cpu"], &[])?;
+    plasma(&env, &["config", "unset", "resources.host.cpu"], &[])?;
     assert_eq!(
-        plasma(home, &["config", "get", "resources.host.cpu"], &[])?.trim(),
+        plasma(&env, &["config", "get", "resources.host.cpu"], &[])?.trim(),
         "(unset)"
     );
+    Ok(())
+}
+
+#[test]
+fn config_set_allows_missing_search_env_and_staged_searxng_setup() -> R {
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    std::fs::create_dir_all(home.join(".plasma"))?;
+    std::fs::write(
+        home.join(".plasma/config.toml"),
+        "[web.search]\nprovider = \"brave\"\nkey_env = \"BRAVE_API_KEY\"\n",
+    )?;
+    plasma(&env, &["config", "set", "model", "openai/gpt-5"], &[])?;
+    assert_eq!(
+        plasma(&env, &["config", "get", "model"], &[])?.trim(),
+        "openai/gpt-5"
+    );
+
+    plasma(
+        &env,
+        &["config", "set", "web.search.provider", "searxng"],
+        &[],
+    )?;
+    assert_eq!(
+        plasma(&env, &["config", "get", "web.search.provider"], &[])?.trim(),
+        "searxng"
+    );
+    plasma(
+        &env,
+        &["config", "set", "web.search.url", "http://localhost:8080"],
+        &[],
+    )?;
+    assert_eq!(
+        plasma(&env, &["config", "get", "web.search.url"], &[])?.trim(),
+        "http://localhost:8080"
+    );
+
+    let bad_provider = env
+        .cmd()
+        .args(["config", "set", "web.search.provider", "bogus"])
+        .current_dir(home)
+        .output()?;
+    assert!(!bad_provider.status.success());
+
+    let bad_url = env
+        .cmd()
+        .args(["config", "set", "web.search.url", "ftp://localhost:8080"])
+        .current_dir(home)
+        .output()?;
+    assert!(!bad_url.status.success());
     Ok(())
 }
 
 #[cfg(unix)]
 #[test]
 fn sandbox_missing_id_reports_friendly_error_when_sandboxes_dir_absent() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path();
+    let env = common::TestEnv::new()?;
     let id = "00000000-0000-4000-8000-000000000001";
-    let out = Command::new(env!("CARGO_BIN_EXE_plasma"))
+    let out = env
+        .cmd()
         .args(["sandbox", "status", id])
-        .current_dir(home)
-        .env_clear()
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
+        .current_dir(env.home())
         .output()?;
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);

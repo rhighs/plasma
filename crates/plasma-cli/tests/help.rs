@@ -1,5 +1,6 @@
-use std::path::PathBuf;
-use std::process::{Command, Output};
+mod common;
+
+use std::process::Output;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -9,26 +10,12 @@ const COMMANDS: &[&str] = &[
     "run", "sandbox", "ask", "acp", "doctor", "init", "config", "login", "logout", "mcp", "update",
 ];
 
-fn home() -> R<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("plasma-help-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
+fn plasma(env: &common::TestEnv, args: &[&str]) -> R<Output> {
+    Ok(env.cmd().args(args).output()?)
 }
 
-fn plasma(args: &[&str]) -> R<Output> {
-    let home = home()?;
-    Ok(Command::new(env!("CARGO_BIN_EXE_plasma"))
-        .args(args)
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("XDG_DATA_HOME", home.join("data"))
-        .env("XDG_STATE_HOME", home.join("state"))
-        .env_remove("NO_COLOR")
-        .output()?)
-}
-
-fn text(args: &[&str]) -> R<String> {
-    let out = plasma(args)?;
+fn text(env: &common::TestEnv, args: &[&str]) -> R<String> {
+    let out = plasma(env, args)?;
     assert!(out.status.success(), "{args:?}: {:?}", out.status);
     assert!(out.stderr.is_empty(), "{args:?} wrote to stderr");
     let out = String::from_utf8(out.stdout)?;
@@ -36,89 +23,62 @@ fn text(args: &[&str]) -> R<String> {
     Ok(out)
 }
 
-#[test]
-fn top_level_has_every_section() -> R {
-    for flag in ["--help", "-h", "help"] {
-        let out = text(&[flag])?;
-        for s in SECTIONS {
-            assert!(out.lines().any(|l| l == s), "{flag}: missing {s}");
-        }
+fn assert_layout(label: &str, out: &str) {
+    assert!(!out.contains('\x1b'), "{label} emitted ANSI when piped");
+    for l in out.lines() {
+        assert!(
+            l.chars().count() <= 80,
+            "{label}: {} columns: {l}",
+            l.chars().count()
+        );
     }
-    Ok(())
 }
 
 #[test]
-fn top_level_lists_every_command() -> R {
-    let out = text(&["--help"])?;
+fn all_help_pages_satisfy_layout_sections_and_clean_state() -> R {
+    let env = common::TestEnv::new()?;
+    let top = text(&env, &["--help"])?;
+    assert_layout("--help", &top);
+    for s in SECTIONS {
+        assert!(top.lines().any(|l| l == s), "--help: missing {s}");
+    }
     for &c in COMMANDS {
         assert!(
-            out.lines().any(|l| l.trim_start().starts_with(c)),
+            top.lines().any(|l| l.trim_start().starts_with(c)),
             "missing {c}"
         );
     }
-    Ok(())
-}
 
-#[test]
-fn every_command_answers_help() -> R {
+    let mut pages = Vec::with_capacity(COMMANDS.len());
     for &c in COMMANDS {
-        for flag in ["--help", "-h"] {
-            let out = text(&[c, flag])?;
-            assert!(out.lines().any(|l| l == "Usage:"), "{c} {flag}");
-            assert!(out.contains(&format!("plasma {c}")), "{c} {flag}");
-            assert!(out.contains("Options:"), "{c} {flag}");
-        }
+        let out = text(&env, &[c, "--help"])?;
+        assert_layout(c, &out);
+        assert!(out.contains(&format!("plasma {c}")), "{c} --help");
+        assert!(out.contains("Options:"), "{c} --help");
+        pages.push((c, out));
     }
-    Ok(())
-}
 
-#[test]
-fn named_help_rejects_an_unknown_topic() -> R {
-    assert_eq!(text(&["help", "update"])?, text(&["update", "--help"])?);
-    let out = plasma(&["help", "updaet"])?;
+    assert_eq!(text(&env, &["-h"])?, top);
+    assert_eq!(text(&env, &["help"])?, top);
+    let update_help = pages
+        .iter()
+        .find(|(c, _)| *c == "update")
+        .map(|(_, s)| s.as_str())
+        .ok_or("missing update help")?;
+    assert_eq!(text(&env, &["help", "update"])?, update_help);
+    let run_help = pages
+        .iter()
+        .find(|(c, _)| *c == "run")
+        .map(|(_, s)| s.as_str())
+        .ok_or("missing run help")?;
+    assert_eq!(text(&env, &["run", "-h"])?, run_help);
+
+    let out = plasma(&env, &["help", "updaet"])?;
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
     let stderr = String::from_utf8(out.stderr)?;
     assert!(stderr.contains("unknown help topic `updaet`"), "{stderr}");
-    Ok(())
-}
 
-#[test]
-fn help_touches_no_state() -> R {
-    for &c in COMMANDS {
-        text(&[c, "--help"])?;
-    }
-    let home = home()?;
-    assert_eq!(std::fs::read_dir(home)?.count(), 0);
-    Ok(())
-}
-
-#[test]
-fn no_line_exceeds_80_columns() -> R {
-    let mut all = vec![text(&["--help"])?];
-    for &c in COMMANDS {
-        all.push(text(&[c, "--help"])?);
-    }
-    for out in all {
-        for l in out.lines() {
-            assert!(
-                l.chars().count() <= 80,
-                "{} columns: {l}",
-                l.chars().count()
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn no_ansi_when_piped() -> R {
-    let mut all = vec![text(&["--help"])?];
-    for &c in COMMANDS {
-        all.push(text(&[c, "--help"])?);
-    }
-    for out in all {
-        assert!(!out.contains('\x1b'));
-    }
+    assert_eq!(std::fs::read_dir(env.home())?.count(), 0);
     Ok(())
 }

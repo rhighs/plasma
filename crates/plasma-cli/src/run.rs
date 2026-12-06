@@ -5,11 +5,12 @@ use std::time::{Duration, Instant};
 
 use plasma_protocol::{
     Client, Event, EventClient, LocationRef, ModelRef, Order, PromptRequest, SessionCreateRequest,
-    SessionListQuery, SessionOutcome, SessionUpdate, TaskStatus,
+    SessionListQuery, SessionOutcome, SessionUpdate,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::flags::{no_val, split_flag, val};
 use crate::paint::Paint;
 
 mod schema;
@@ -36,42 +37,16 @@ struct Opts {
     prompt: Vec<String>,
 }
 
-fn val(
-    key: &str,
-    inline: Option<String>,
-    it: &mut std::slice::Iter<'_, String>,
-) -> Result<String, String> {
-    let v = inline
-        .or_else(|| it.next().cloned())
-        .ok_or_else(|| format!("{key} needs a value"))?;
-    if v.is_empty() {
-        return Err(format!("{key} needs a non-empty value"));
-    }
-    Ok(v)
-}
-
-fn no_val(key: &str, inline: Option<String>, usage: &str) -> Result<(), String> {
-    if inline.is_some() {
-        return Err(format!("{key} does not take a value\n{usage}"));
-    }
-    Ok(())
-}
-
 fn parse(args: &[String], usage: &str) -> Result<Opts, String> {
     let mut o = Opts::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let (k, inline) = match a.split_once('=') {
-            Some((k, v)) if (k.starts_with("--") && k.len() > 2) || k == "-w" => {
-                (k, Some(v.to_owned()))
-            }
-            _ => (a.as_str(), None),
-        };
+        let (k, inline) = split_flag(a, &["-w"]);
         match k {
-            "--model" => o.model = Some(val(k, inline, &mut it)?),
-            "--dir" => o.dir = Some(PathBuf::from(val(k, inline, &mut it)?)),
-            "-s" | "--session" => o.session = Some(val(k, inline, &mut it)?),
-            "-w" | "--worktree" => o.worktree = Some(inline),
+            "--model" => o.model = Some(val(k, inline, &mut it, None)?),
+            "--dir" => o.dir = Some(PathBuf::from(val(k, inline, &mut it, None)?)),
+            "-s" | "--session" => o.session = Some(val(k, inline, &mut it, None)?),
+            "-w" | "--worktree" => o.worktree = Some(inline.map(str::to_owned)),
             "--archived" => {
                 no_val(k, inline, usage)?;
                 o.archived = true;
@@ -89,7 +64,7 @@ fn parse(args: &[String], usage: &str) -> Result<Opts, String> {
                 o.mcp = true;
             }
             "--max-chars" => {
-                let v = val(k, inline, &mut it)?;
+                let v = val(k, inline, &mut it, None)?;
                 o.max_chars = Some(
                     v.parse()
                         .ok()
@@ -97,11 +72,16 @@ fn parse(args: &[String], usage: &str) -> Result<Opts, String> {
                         .ok_or("--max-chars is a positive number")?,
                 );
             }
-            "--json-schema" => o.schema = Some(val(k, inline, &mut it)?),
+            "--json-schema" => o.schema = Some(val(k, inline, &mut it, None)?),
             "--" => {
                 o.prompt.extend(it.by_ref().cloned());
             }
-            "-" => o.prompt.push(a.clone()),
+            "-" => {
+                if let Some(extra) = it.next() {
+                    return Err(format!("unexpected argument `{extra}` after `-`\n{usage}"));
+                }
+                o.prompt.push(a.clone());
+            }
             f if f.starts_with('-') => {
                 return Err(format!("unknown argument `{f}`\n{usage}"));
             }
@@ -141,21 +121,11 @@ fn prompt_text(words: &[String], usage: &str) -> Result<String, String> {
 }
 
 fn model_ref(s: &str) -> Result<ModelRef, String> {
-    let (m, variant) = match s.rsplit_once('#') {
-        Some((_, "")) => {
-            return Err("--model effort after `#` cannot be empty".into());
-        }
-        Some((m, v)) => (m, Some(v.to_owned())),
-        None => (s, None),
-    };
-    let (provider, id) = m
-        .split_once('/')
-        .filter(|(p, i)| !p.is_empty() && !i.is_empty())
-        .ok_or("--model is <provider>/<model>[#effort]")?;
+    let slug = crate::parse_model_slug(s)?;
     Ok(ModelRef {
-        id: id.to_owned(),
-        provider_id: provider.to_owned(),
-        variant,
+        id: slug.model.to_owned(),
+        provider_id: slug.provider.to_owned(),
+        variant: slug.effort.map(str::to_owned),
     })
 }
 
@@ -263,13 +233,6 @@ struct Run {
     reply: String,
 }
 
-fn terminal(s: TaskStatus) -> bool {
-    matches!(
-        s,
-        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled | TaskStatus::TimedOut
-    )
-}
-
 fn clip(s: &str, n: usize) -> String {
     let one = s.lines().next().unwrap_or("");
     match one.char_indices().nth(n) {
@@ -323,13 +286,13 @@ impl Run {
             .await
             .map_err(err)?
             .iter()
-            .any(|t| !terminal(t.status)))
+            .any(|t| !t.status.is_terminal()))
     }
 
     async fn cancel(&self) {
         let _ = self.client.interrupt(&self.sid).await;
         if let Ok(tasks) = self.client.tasks(&self.sid).await {
-            for t in tasks.iter().filter(|t| !terminal(t.status)) {
+            for t in tasks.iter().filter(|t| !t.status.is_terminal()) {
                 let _ = self.client.cancel_task(&t.id).await;
             }
         }
@@ -397,7 +360,9 @@ impl Run {
         } else {
             ""
         };
-        eprintln!("question {id} {status}{reason}; open /questions in Plasma to answer");
+        if !self.quiet {
+            eprintln!("question {id} {status}{reason}; open /questions in Plasma to answer");
+        }
         if self.json {
             println!(
                 "{}",
@@ -489,20 +454,24 @@ impl Run {
                 self.note(format!("{name} {}", detail(input)).trim_end());
             }
             "session.tool.failed" => {
-                let id = d.get("id").and_then(Value::as_str).unwrap_or("");
-                let name = self.names.get(id).map_or("tool", String::as_str);
-                let m = d
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("failed");
-                eprintln!("{} {name}: {}", self.paint.red("tool failed"), clip(m, 160));
+                if !self.quiet {
+                    let id = d.get("id").and_then(Value::as_str).unwrap_or("");
+                    let name = self.names.get(id).map_or("tool", String::as_str);
+                    let m = d
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("failed");
+                    eprintln!("{} {name}: {}", self.paint.red("tool failed"), clip(m, 160));
+                }
             }
             "session.step.failed" => {
-                let m = d
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("the step failed");
-                eprintln!("{} {m}", self.paint.red("error:"));
+                if !self.quiet {
+                    let m = d
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("the step failed");
+                    eprintln!("{} {m}", self.paint.red("error:"));
+                }
             }
             _ => {}
         }
@@ -1022,6 +991,16 @@ mod tests {
         assert_eq!(o.model.as_deref(), Some("x/y"));
         assert_eq!(o.prompt, ["--json", "hello"]);
         Ok(())
+    }
+
+    #[test]
+    fn stdin_sentinel_rejects_trailing_arguments() {
+        for bad in [&["-", "foo"][..], &["-", "--json"], &["--json", "-", "bar"]] {
+            let err = parse(&a(bad), USAGE).err().unwrap_or_default();
+            assert!(err.contains("after `-`"), "{bad:?}: {err}");
+        }
+        let o = parse(&a(&["--", "-", "foo"]), USAGE).expect("-- - foo");
+        assert_eq!(o.prompt, ["-", "foo"]);
     }
 
     #[tokio::test]

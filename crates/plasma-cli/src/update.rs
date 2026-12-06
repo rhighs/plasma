@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::flags::{no_val, split_flag, val};
 use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma update [--channel stable|dev] [--check] [--source <dir>]";
@@ -135,30 +135,23 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut source = Source::Release;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        match arg.as_str() {
+        let (k, inline) = split_flag(arg, &[]);
+        match k {
             "--channel" | "-c" => {
-                let raw = it
-                    .next()
-                    .ok_or_else(|| format!("--channel needs `stable` or `dev`\n{USAGE}"))?;
+                let raw = val("--channel", inline, &mut it, Some(USAGE))?;
                 channel = Some(raw.parse()?);
             }
-            s if s.starts_with("--channel=") => {
-                let raw = s.strip_prefix("--channel=").unwrap_or_default();
-                channel = Some(raw.parse()?);
+            "--check" => {
+                no_val(k, inline, USAGE)?;
+                mode = Mode::Check;
             }
-            "--check" => mode = Mode::Check,
             "--source" => {
-                let raw = it
-                    .next()
-                    .ok_or_else(|| format!("--source needs a git repository path\n{USAGE}"))?;
-                source = Source::Git(PathBuf::from(raw));
-            }
-            s if s.starts_with("--source=") => {
-                let raw = s.strip_prefix("--source=").unwrap_or_default();
-                if raw.is_empty() {
-                    return Err(format!("--source needs a git repository path\n{USAGE}"));
+                let raw = val(k, inline, &mut it, Some(USAGE))?;
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(format!("--source needs a non-empty value\n{USAGE}"));
                 }
-                source = Source::Git(PathBuf::from(raw));
+                source = Source::Git(PathBuf::from(trimmed));
             }
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
@@ -173,13 +166,15 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 pub async fn run(
     args: &[String],
     current_version: &str,
-    configured_channel: Option<Channel>,
+    configured_channel: impl FnOnce() -> Result<Option<Channel>, String>,
 ) -> Result<u8, String> {
     let parsed = parse_args(args)?;
-    let channel = parsed
-        .channel
-        .or(configured_channel)
-        .unwrap_or_else(|| Channel::default_for_version(current_version));
+    let channel = match parsed.channel {
+        Some(ch) => ch,
+        None => {
+            configured_channel()?.unwrap_or_else(|| Channel::default_for_version(current_version))
+        }
+    };
 
     match parsed.source {
         Source::Release => update_from_release(channel, parsed.mode, current_version).await,
@@ -356,15 +351,7 @@ async fn download_and_hash(
     }
     file.flush()
         .map_err(|e| format!("{}: {e}", dest.display()))?;
-    Ok(hex_lower(&hasher.finalize()))
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(&mut s, "{b:02x}");
-    }
-    s
+    Ok(crate::hex_lower(&hasher.finalize()))
 }
 
 fn parse_checksum(text: &str, asset_name: &str) -> Result<String, String> {
@@ -676,8 +663,7 @@ async fn update_from_source(
 }
 
 async fn resolve_target_dir(repo: &Path) -> PathBuf {
-    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
-        let p = PathBuf::from(dir);
+    if let Some(p) = crate::env_path("CARGO_TARGET_DIR") {
         return if p.is_absolute() { p } else { repo.join(p) };
     }
     if let Ok(out) = run_cmd(
@@ -698,37 +684,17 @@ async fn resolve_target_dir(repo: &Path) -> PathBuf {
 }
 
 fn install_dirs() -> Result<(PathBuf, PathBuf), String> {
-    let default_install = || {
-        #[cfg(windows)]
-        {
-            std::env::var_os("LOCALAPPDATA")
-                .filter(|v| !v.is_empty())
-                .map(|v| PathBuf::from(v).join("plasma").join("bin"))
-                .or_else(|| plasma_store::home_dir().map(|h| h.join(".local/share/plasma/bin")))
-        }
-        #[cfg(not(windows))]
-        {
-            std::env::var_os("XDG_DATA_HOME")
-                .filter(|v| !v.is_empty())
-                .map(|v| PathBuf::from(v).join("plasma/bin"))
-                .or_else(|| plasma_store::home_dir().map(|h| h.join(".local/share/plasma/bin")))
-        }
-    };
-    let install_dir = std::env::var_os("PLASMA_INSTALL_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(default_install)
+    let install_dir = crate::env_path("PLASMA_INSTALL_DIR")
+        .or_else(|| plasma_store::default_dir().map(|d| d.join("bin")))
         .ok_or("set HOME or PLASMA_INSTALL_DIR")?;
-    let bin_dir = std::env::var_os("PLASMA_BIN_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    let bin_dir = crate::env_path("PLASMA_BIN_DIR")
         .or_else(|| {
             if cfg!(windows) {
                 Some(install_dir.clone())
-            } else if std::env::var_os("TERMUX_VERSION").is_some_and(|v| !v.is_empty())
-                && let Some(prefix) = std::env::var_os("PREFIX").filter(|v| !v.is_empty())
+            } else if crate::env_path("TERMUX_VERSION").is_some()
+                && let Some(prefix) = crate::env_path("PREFIX")
             {
-                Some(PathBuf::from(prefix).join("bin"))
+                Some(prefix.join("bin"))
             } else {
                 plasma_store::home_dir().map(|h| h.join(".local/bin"))
             }
@@ -1112,5 +1078,33 @@ mod tests {
         ] {
             assert!(!is_github_https_url(bad), "expected rejected: {bad}");
         }
+    }
+
+    #[test]
+    fn parse_args_rejects_empty_source_and_validates_flags() -> Result<(), String> {
+        let a = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let parsed = parse_args(&a(&["-c", "dev", "--check", "--source", " /tmp/repo "]))?;
+        assert_eq!(parsed.channel, Some(Channel::Dev));
+        assert_eq!(parsed.mode, Mode::Check);
+        assert_eq!(parsed.source, Source::Git(PathBuf::from("/tmp/repo")));
+
+        let parsed = parse_args(&a(&["--channel=stable", "--source=/tmp/repo"]))?;
+        assert_eq!(parsed.channel, Some(Channel::Stable));
+        assert_eq!(parsed.source, Source::Git(PathBuf::from("/tmp/repo")));
+
+        for bad in [
+            &["--source", ""][..],
+            &["--source", "   "],
+            &["--source="],
+            &["--source=   "],
+            &["--source"],
+            &["--channel"],
+            &["--channel="],
+            &["--check=true"],
+            &["--bogus"],
+        ] {
+            assert!(parse_args(&a(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
     }
 }

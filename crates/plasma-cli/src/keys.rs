@@ -158,16 +158,21 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         }
         [c, key] if c == "unset" => {
             let (table, k) = split(key)?;
-            let prev = read(&path)?;
-            let next =
-                apply_unset(&prev, table, k).map_err(|e| format!("{}: {e}", path.display()))?;
-            if next != prev {
-                let prefix = format!("{}: ", path.display());
-                crate::validate_global_config_str(&next).map_err(|e| {
-                    let detail = e.strip_prefix(&prefix).unwrap_or(&e);
-                    format!("invalid value (not saved): {detail}")
+            let prefix = format!("{}: ", path.display());
+            if path
+                .try_exists()
+                .map_err(|e| format!("{}: {e}", path.display()))?
+            {
+                plasma_kernel::config_edit::edit_file(&path, |prev| {
+                    let next = apply_unset(&prev, table, k)?;
+                    if next != prev {
+                        crate::validate_global_config_str(&next).map_err(|e| {
+                            let detail = e.strip_prefix(&prefix).unwrap_or(&e);
+                            format!("invalid value (not saved): {detail}")
+                        })?;
+                    }
+                    Ok(next)
                 })?;
-                plasma_kernel::config_edit::edit_file(&path, |_| Ok(next))?;
             }
             println!("unset {key}");
             Ok(0)

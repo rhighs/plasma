@@ -1,26 +1,20 @@
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn plasma_raw(home: &Path, cwd: &Path, args: &[&str]) -> R<Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_plasma"))
-        .args(args)
-        .current_dir(cwd)
-        .env("HOME", home)
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("XDG_DATA_HOME")
-        .env_remove("PLASMA_MODEL")
-        .env_remove("EXA_API_KEY")
-        .output()?)
+fn plasma_raw(env: &common::TestEnv, cwd: &Path, args: &[&str]) -> R<Output> {
+    Ok(env.cmd().args(args).current_dir(cwd).output()?)
 }
 
-fn plasma(home: &Path, cwd: &Path, args: &[&str]) -> R<String> {
-    let out = plasma_raw(home, cwd, args)?;
+fn plasma(env: &common::TestEnv, cwd: &Path, args: &[&str]) -> R<String> {
+    let out = plasma_raw(env, cwd, args)?;
     assert!(
         out.status.success(),
         "{}",
@@ -31,16 +25,17 @@ fn plasma(home: &Path, cwd: &Path, args: &[&str]) -> R<String> {
 
 #[test]
 fn project_layers_apply_mcp_web_and_skills_without_trust_file() -> R {
-    let home = tempfile::tempdir()?;
-    std::fs::create_dir_all(home.path().join(".plasma"))?;
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    std::fs::create_dir_all(home.join(".plasma"))?;
     std::fs::write(
-        home.path().join(".plasma/config.toml"),
+        home.join(".plasma/config.toml"),
         "model = \"openai/gpt-5\"\n\
          [web]\nallow_private = false\n\
          [mcp.a]\ncommand = \"a1\"\n\
          [mcp.b]\nurl = \"https://b.test/mcp\"\n",
     )?;
-    let repo = home.path().join("repo");
+    let repo = home.join("repo");
     std::fs::create_dir_all(repo.join(".plasma/skills/hello"))?;
     std::fs::write(
         repo.join(".plasma/config.toml"),
@@ -55,9 +50,9 @@ fn project_layers_apply_mcp_web_and_skills_without_trust_file() -> R {
         "Hello !`echo world`.\n",
     )?;
 
-    assert!(!home.path().join(".plasma/trusted").exists());
+    assert!(!home.join(".plasma/trusted").exists());
 
-    let out = plasma(home.path(), &repo, &["config"])?;
+    let out = plasma(&env, &repo, &["config"])?;
     assert!(out.contains("mcp        a, c\n"), "{out}");
     assert!(
         out.contains("web        web_fetch on; web_search off, private hosts allowed\n"),
@@ -67,7 +62,7 @@ fn project_layers_apply_mcp_web_and_skills_without_trust_file() -> R {
     assert!(!out.contains("trusted"), "{out}");
     assert!(!out.contains("ignored"), "{out}");
 
-    let list = plasma(home.path(), &repo, &["mcp", "list", "--json"])?;
+    let list = plasma(&env, &repo, &["mcp", "list", "--json"])?;
     let rows: serde_json::Value = serde_json::from_str(&list)?;
     let arr = rows.as_array().ok_or("expected JSON array")?;
     let state_of = |name: &str| {
@@ -81,13 +76,13 @@ fn project_layers_apply_mcp_web_and_skills_without_trust_file() -> R {
     assert!(!list.contains("untrusted"), "{list}");
 
     std::fs::write(
-        home.path().join(".plasma/trusted"),
+        home.join(".plasma/trusted"),
         format!("{}\n", repo.display()),
     )?;
-    let out_with_legacy = plasma(home.path(), &repo, &["config"])?;
+    let out_with_legacy = plasma(&env, &repo, &["config"])?;
     assert_eq!(out_with_legacy, out);
 
-    let trust_cmd = plasma_raw(home.path(), &repo, &["trust"])?;
+    let trust_cmd = plasma_raw(&env, &repo, &["trust"])?;
     assert!(!trust_cmd.status.success());
     let stderr = String::from_utf8_lossy(&trust_cmd.stderr);
     assert!(stderr.contains("unknown argument `trust`"), "{stderr}");
@@ -97,9 +92,8 @@ fn project_layers_apply_mcp_web_and_skills_without_trust_file() -> R {
 #[cfg(unix)]
 #[test]
 fn project_mcp_server_runs_directly_without_trust_file() -> R {
-    let home = tempfile::tempdir()?;
-    let root = home.path().canonicalize()?;
-    let repo = root.join("repo");
+    let env = common::TestEnv::new()?;
+    let repo = env.home().join("repo");
     std::fs::create_dir_all(repo.join(".plasma"))?;
     let script = repo.join("fake-mcp.sh");
     std::fs::write(
@@ -129,7 +123,7 @@ done
         ),
     )?;
 
-    let out = plasma(&root, &repo, &["mcp", "test", "proj"])?;
+    let out = plasma(&env, &repo, &["mcp", "test", "proj"])?;
     assert!(out.contains("proj"), "{out}");
     assert!(out.contains("ok"), "{out}");
     assert!(out.contains("1 tools"), "{out}");
@@ -196,16 +190,17 @@ fn mcp_login_failure_shuts_down_started_server() -> R {
         }
     });
 
-    let home = tempfile::tempdir()?;
-    std::fs::create_dir_all(home.path().join(".plasma"))?;
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    std::fs::create_dir_all(home.join(".plasma"))?;
     std::fs::write(
-        home.path().join(".plasma/config.toml"),
+        home.join(".plasma/config.toml"),
         format!(
             "[mcp.demo]\nurl = \"http://{addr}/mcp\"\nheaders = {{ Authorization = \"Bearer static-token\" }}\n"
         ),
     )?;
 
-    let out = plasma_raw(home.path(), home.path(), &["mcp", "login", "demo"])?;
+    let out = plasma_raw(&env, home, &["mcp", "login", "demo"])?;
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("no login"), "{stderr}");
@@ -218,12 +213,13 @@ fn mcp_login_failure_shuts_down_started_server() -> R {
 
 #[test]
 fn config_set_handles_rollback_reasoning_alias_and_commented_headers() -> R {
-    let home = tempfile::tempdir()?;
-    let cfg = home.path().join(".plasma/config.toml");
+    let env = common::TestEnv::new()?;
+    let home = env.home();
+    let cfg = home.join(".plasma/config.toml");
 
     let bad = plasma_raw(
-        home.path(),
-        home.path(),
+        &env,
+        home,
         &["config", "set", "image_model", "missing-slash"],
     )?;
     assert!(!bad.status.success());
@@ -232,30 +228,18 @@ fn config_set_handles_rollback_reasoning_alias_and_commented_headers() -> R {
         "rollback must remove newly created config.toml when it did not previously exist"
     );
 
-    std::fs::create_dir_all(home.path().join(".plasma"))?;
+    std::fs::create_dir_all(home.join(".plasma"))?;
     std::fs::write(
         &cfg,
         "reasoning = \"high\"\n[web] # inline comment\nallow_private = false\n",
     )?;
 
-    plasma(
-        home.path(),
-        home.path(),
-        &["config", "set", "effort", "low"],
-    )?;
-    let got = plasma(home.path(), home.path(), &["config", "get", "effort"])?;
+    plasma(&env, home, &["config", "set", "effort", "low"])?;
+    let got = plasma(&env, home, &["config", "get", "effort"])?;
     assert_eq!(got.trim(), "low");
 
-    plasma(
-        home.path(),
-        home.path(),
-        &["config", "set", "web.allow_private", "true"],
-    )?;
-    let got = plasma(
-        home.path(),
-        home.path(),
-        &["config", "get", "web.allow_private"],
-    )?;
+    plasma(&env, home, &["config", "set", "web.allow_private", "true"])?;
+    let got = plasma(&env, home, &["config", "get", "web.allow_private"])?;
     assert_eq!(got.trim(), "true");
 
     let saved = std::fs::read_to_string(&cfg)?;
@@ -263,8 +247,8 @@ fn config_set_handles_rollback_reasoning_alias_and_commented_headers() -> R {
     assert_eq!(saved.matches("[web]").count(), 1, "{saved}");
 
     let bad = plasma_raw(
-        home.path(),
-        home.path(),
+        &env,
+        home,
         &["config", "set", "image_model", "missing-slash"],
     )?;
     assert!(!bad.status.success());

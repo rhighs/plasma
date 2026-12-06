@@ -1,5 +1,7 @@
+mod common;
+
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 
@@ -7,20 +9,14 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[test]
 fn plasma_acp_speaks_v2_on_stdio_and_exits_cleanly_on_eof() -> R {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().join("home");
-    let work = tmp.path().join("work");
-    std::fs::create_dir_all(&home)?;
+    let env = common::TestEnv::new()?;
+    let work = env.home().join("work");
     std::fs::create_dir_all(&work)?;
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_plasma"))
+    let mut child = env
+        .cmd()
         .args(["acp", "--dir"])
         .arg(&work)
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("XDG_DATA_HOME", home.join("data"))
-        .env("XDG_STATE_HOME", home.join("state"))
-        .env("XDG_CACHE_HOME", home.join("cache"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

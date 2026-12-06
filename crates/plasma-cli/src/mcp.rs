@@ -36,16 +36,34 @@ fn state(f: &mcpcfg::Found) -> &'static str {
     }
 }
 
-fn redact_url(url: &str) -> String {
-    let (rest, scheme) = url.split_once("://").map_or((url, ""), |(s, r)| (r, s));
-    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-    let (authority, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
-    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if scheme.is_empty() {
-        format!("{authority}{path}")
-    } else {
-        format!("{scheme}://{authority}{path}")
-    }
+fn transport_label(f: &mcpcfg::Found) -> String {
+    let mut cfg = f.cfg.clone();
+    cfg.enabled = None;
+    plasma_mcp::parse_with(&f.name, cfg, &|_| Some(String::new()), false)
+        .ok()
+        .flatten()
+        .map(|s| s.transport.label())
+        .or_else(|| {
+            f.cfg.command.as_deref().map(|c| {
+                plasma_mcp::Transport::Stdio {
+                    command: c.to_owned(),
+                    args: Vec::new(),
+                    env: Vec::new(),
+                    cwd: None,
+                }
+                .label()
+            })
+        })
+        .or_else(|| {
+            f.cfg.url.as_deref().map(|u| {
+                plasma_mcp::Transport::Http {
+                    url: u.to_owned(),
+                    headers: Vec::new(),
+                }
+                .label()
+            })
+        })
+        .unwrap_or_default()
 }
 
 async fn list(args: &[String]) -> Result<u8, String> {
@@ -55,19 +73,17 @@ async fn list(args: &[String]) -> Result<u8, String> {
         _ => return Err(USAGE.to_owned()),
     };
     let all = mcpcfg::find(&cwd()?)?;
-    let label = |f: &mcpcfg::Found| {
-        plasma_mcp::parse_with(&f.name, f.cfg.clone(), &|_| Some(String::new()), false)
-            .ok()
-            .flatten()
-            .map(|s| s.transport.label())
-            .or_else(|| f.cfg.command.as_ref().map(|c| format!("stdio {c}")))
-            .or_else(|| f.cfg.url.as_deref().map(redact_url))
-            .unwrap_or_default()
-    };
     if json {
         let rows: Vec<_> = all
             .iter()
-            .map(|f| serde_json::json!({ "name": f.name, "state": state(f), "transport": label(f), "file": f.file }))
+            .map(|f| {
+                serde_json::json!({
+                    "name": f.name,
+                    "state": state(f),
+                    "transport": transport_label(f),
+                    "file": f.file,
+                })
+            })
             .collect();
         println!("{}", serde_json::Value::Array(rows));
         return Ok(0);
@@ -85,7 +101,7 @@ async fn list(args: &[String]) -> Result<u8, String> {
         println!(
             "{} {st} {}",
             p.bold(&format!("{:<18}", f.name)),
-            p.dim(&label(f))
+            p.dim(&transport_label(f))
         );
     }
     Ok(0)
@@ -370,8 +386,33 @@ async fn import(args: &[String]) -> Result<u8, String> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{format_ready_tools, select_one};
+    use super::{format_ready_tools, select_one, transport_label};
     use plasma_kernel::mcpcfg;
+
+    #[test]
+    fn disabled_servers_use_transport_label_format() {
+        let stdio = mcpcfg::Found {
+            name: "local".into(),
+            cfg: plasma_mcp::File {
+                command: Some("/usr/local/bin/my-mcp".into()),
+                enabled: Some(false),
+                ..plasma_mcp::File::default()
+            },
+            file: PathBuf::from("/tmp/config.toml"),
+        };
+        assert_eq!(transport_label(&stdio), "stdio my-mcp");
+
+        let http = mcpcfg::Found {
+            name: "remote".into(),
+            cfg: plasma_mcp::File {
+                url: Some("https://user:secret@api.example.com:8443/mcp?token=1".into()),
+                enabled: Some(false),
+                ..plasma_mcp::File::default()
+            },
+            file: PathBuf::from("/tmp/config.toml"),
+        };
+        assert_eq!(transport_label(&http), "api.example.com:8443");
+    }
 
     #[test]
     fn format_ready_tools_omits_empty_parens_and_marks_truncation() {

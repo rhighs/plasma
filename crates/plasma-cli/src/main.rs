@@ -12,6 +12,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 mod acp;
 mod diagnostics;
+mod flags;
 mod help;
 mod keys;
 mod mcp;
@@ -89,7 +90,7 @@ fn main() -> ExitCode {
             Some("config") => config(&args[1..]),
             Some("_monitor-tick") => monitor::exec(&args[1..]).await,
             Some("mcp") => mcp::run(&args[1..]).await,
-            Some("update") => update::run(&args[1..], VERSION, configured_update_channel()?).await,
+            Some("update") => update::run(&args[1..], VERSION, configured_update_channel).await,
             _ => run(&args).await,
         }
     });
@@ -301,6 +302,46 @@ struct SearchCfg {
     url: Option<String>,
 }
 
+pub(crate) fn env_path(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+pub(crate) struct ModelSlug<'a> {
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub effort: Option<&'a str>,
+}
+
+pub(crate) fn parse_model_slug(s: &str) -> Result<ModelSlug<'_>, String> {
+    let (base, effort) = match s.rsplit_once('#') {
+        Some((_, "")) => {
+            return Err("--model effort after `#` cannot be empty".into());
+        }
+        Some((base, effort)) => (base, Some(effort)),
+        None => (s, None),
+    };
+    let (provider, model) = base
+        .split_once('/')
+        .filter(|(p, m)| !p.is_empty() && !m.is_empty())
+        .ok_or_else(|| format!("invalid --model `{s}`: expected <provider>/<model>[#<effort>]"))?;
+    Ok(ModelSlug {
+        provider,
+        model,
+        effort,
+    })
+}
+
 struct Paths {
     data: PathBuf,
     config: PathBuf,
@@ -309,14 +350,8 @@ struct Paths {
 impl Paths {
     fn get() -> Result<Self, String> {
         let data = plasma_store::default_dir().ok_or("set HOME or XDG_DATA_HOME")?;
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("APPDATA")
-                    .filter(|v| !v.is_empty() && cfg!(windows))
-                    .map(PathBuf::from)
-            })
+        let config = env_path("XDG_CONFIG_HOME")
+            .or_else(|| env_path("APPDATA").filter(|_| cfg!(windows)))
             .or_else(|| plasma_store::home_dir().map(|h| h.join(".config")))
             .ok_or("set HOME or XDG_CONFIG_HOME")?
             .join("plasma");
@@ -367,6 +402,12 @@ struct Loaded {
     layers: Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConfigMode {
+    Runtime,
+    Validate,
+}
+
 fn validate_global_config_str(text: &str) -> Result<(), String> {
     let paths = Paths::get()?;
     let file = paths.file();
@@ -382,6 +423,7 @@ fn validate_global_config_str(text: &str) -> Result<(), String> {
         layers,
         &[],
         Some((file.as_path(), text)),
+        ConfigMode::Validate,
     )?;
     Ok(())
 }
@@ -407,7 +449,15 @@ fn load_from(
     layer_dirs: Vec<PathBuf>,
     mcp_all: &[plasma_kernel::mcpcfg::Found],
 ) -> Result<Loaded, String> {
-    load_from_with_override(cwd, paths, global, layer_dirs, mcp_all, None)
+    load_from_with_override(
+        cwd,
+        paths,
+        global,
+        layer_dirs,
+        mcp_all,
+        None,
+        ConfigMode::Runtime,
+    )
 }
 
 fn load_from_with_override(
@@ -417,6 +467,7 @@ fn load_from_with_override(
     layer_dirs: Vec<PathBuf>,
     mcp_all: &[plasma_kernel::mcpcfg::Found],
     override_file: Option<(&Path, &str)>,
+    mode: ConfigMode,
 ) -> Result<Loaded, String> {
     let global_file = global
         .as_deref()
@@ -560,9 +611,14 @@ fn load_from_with_override(
         providers.keys().cloned().collect();
     let providers =
         plasma_provider::catalog(&providers, &global_file).map_err(|e| e.to_string())?;
-    let search = match web.search {
-        Some(s) => search(s, &paths.creds())?,
-        None => Some(Search::exa(
+    let search = match (mode, web.search) {
+        (ConfigMode::Validate, Some(s)) => {
+            validate_search_cfg(&s)?;
+            None
+        }
+        (ConfigMode::Validate, None) => None,
+        (ConfigMode::Runtime, Some(s)) => search(s, &paths.creds())?,
+        (ConfigMode::Runtime, None) => Some(Search::exa(
             std::env::var("EXA_API_KEY")
                 .ok()
                 .map(|k| k.trim().to_owned())
@@ -629,27 +685,41 @@ fn web_text(l: &Loaded) -> String {
     format!("web_fetch on; web_search {search}{private}")
 }
 
-fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
-    let provider_name = s.provider.as_deref().unwrap_or("exa");
-    let provider = match provider_name {
-        "none" => return Ok(None),
-        "exa" => SearchProvider::Exa,
-        "brave" => SearchProvider::Brave,
-        "tavily" => SearchProvider::Tavily,
-        "searxng" => SearchProvider::Searxng,
-        p => {
-            return Err(format!(
-                "web.search: unknown provider `{p}`; use exa, brave, tavily, searxng or none"
-            ));
-        }
-    };
-    if let Some(u) = &s.url
+fn parse_search_provider(name: &str) -> Result<Option<SearchProvider>, String> {
+    match name {
+        "none" => Ok(None),
+        "exa" => Ok(Some(SearchProvider::Exa)),
+        "brave" => Ok(Some(SearchProvider::Brave)),
+        "tavily" => Ok(Some(SearchProvider::Tavily)),
+        "searxng" => Ok(Some(SearchProvider::Searxng)),
+        p => Err(format!(
+            "web.search: unknown provider `{p}`; use exa, brave, tavily, searxng or none"
+        )),
+    }
+}
+
+fn validate_search_url(url: Option<&str>) -> Result<(), String> {
+    if let Some(u) = url
         && !(u.starts_with("http://") || u.starts_with("https://"))
     {
         return Err(format!(
             "web.search: url `{u}` must start with http:// or https://"
         ));
     }
+    Ok(())
+}
+
+fn validate_search_cfg(s: &SearchCfg) -> Result<Option<SearchProvider>, String> {
+    let provider = parse_search_provider(s.provider.as_deref().unwrap_or("exa"))?;
+    validate_search_url(s.url.as_deref())?;
+    Ok(provider)
+}
+
+fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
+    let Some(provider) = validate_search_cfg(&s)? else {
+        return Ok(None);
+    };
+    let provider_name = s.provider.as_deref().unwrap_or("exa");
     let key = if provider == SearchProvider::Searxng {
         if s.url.is_none() {
             return Err("web.search: searxng needs `url`".to_owned());
@@ -909,6 +979,7 @@ async fn run(args: &[String]) -> Result<u8, String> {
     let l = load()?;
     launch.directory = Some(l.dir.clone());
     launch.data_dir = Some(l.paths.data.clone());
+    launch.version = Some(VERSION.to_owned());
     let runtime = start(&l)?;
     let result = plasma_tui::run(runtime.local.client(), runtime.local.events(), launch).await;
     runtime.stop().await;
@@ -923,17 +994,32 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-async fn login(args: &[String]) -> Result<u8, String> {
-    let (provider, force_key) = match args {
-        [p] => (p.as_str(), false),
-        [p, flag] if flag == "--key" => (p.as_str(), true),
-        [_, extra, ..] => {
-            return Err(format!(
-                "unknown argument `{extra}`; usage: plasma login <provider> [--key]"
-            ));
+fn parse_login_args(args: &[String]) -> Result<(&str, bool), String> {
+    const LOGIN_USAGE: &str = "usage: plasma login <provider> [--key]";
+    match args {
+        [] => Err(LOGIN_USAGE.into()),
+        [flag] if flag == "--key" => Err(format!("missing provider; {LOGIN_USAGE}")),
+        [flag] if flag.starts_with('-') => Err(format!("unknown argument `{flag}`; {LOGIN_USAGE}")),
+        [p] => Ok((p.as_str(), false)),
+        [p, flag] | [flag, p] if flag == "--key" && !p.starts_with('-') => Ok((p.as_str(), true)),
+        [flag, p, extra, ..] if flag == "--key" && !p.starts_with('-') => {
+            Err(format!("unknown argument `{extra}`; {LOGIN_USAGE}"))
         }
-        [] => return Err("usage: plasma login <provider> [--key]".into()),
-    };
+        [flag, other, ..] if flag == "--key" => {
+            Err(format!("unknown argument `{other}`; {LOGIN_USAGE}"))
+        }
+        [first, ..] if first.starts_with('-') => {
+            Err(format!("unknown argument `{first}`; {LOGIN_USAGE}"))
+        }
+        [_, flag, extra, ..] if flag == "--key" => {
+            Err(format!("unknown argument `{extra}`; {LOGIN_USAGE}"))
+        }
+        [_, extra, ..] => Err(format!("unknown argument `{extra}`; {LOGIN_USAGE}")),
+    }
+}
+
+async fn login(args: &[String]) -> Result<u8, String> {
+    let (provider, force_key) = parse_login_args(args)?;
     if provider == "anthropic" && !force_key {
         let paths = Paths::get()?;
         let oauth = plasma_provider::OAuth::anthropic();
@@ -1147,9 +1233,10 @@ async fn effort_status(l: &Loaded, model: Option<&str>) {
     let Ok(http) = plasma_provider::http_client() else {
         return;
     };
-    let Some((name, id)) = model.and_then(|m| m.split('#').next()?.split_once('/')) else {
+    let Some(slug) = model.and_then(|m| parse_model_slug(m).ok()) else {
         return;
     };
+    let (name, id) = (slug.provider, slug.model);
     let Some(provider) = l.providers.iter().find(|c| c.name == name) else {
         return;
     };
@@ -1342,6 +1429,97 @@ mod config_tests {
         )?;
         assert!(!loaded.skills.enabled);
         assert!(!loaded.skills.model);
+        Ok(())
+    }
+
+    #[test]
+    fn parse_login_args_accepts_both_key_positions_and_rejects_flag_as_provider() {
+        let a = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            super::parse_login_args(&a(&["openai"])),
+            Ok(("openai", false))
+        );
+        assert_eq!(
+            super::parse_login_args(&a(&["anthropic", "--key"])),
+            Ok(("anthropic", true))
+        );
+        assert_eq!(
+            super::parse_login_args(&a(&["--key", "anthropic"])),
+            Ok(("anthropic", true))
+        );
+        assert!(super::parse_login_args(&a(&[])).is_err());
+        let bare = super::parse_login_args(&a(&["--key"])).unwrap_err();
+        assert!(bare.contains("missing provider"), "{bare}");
+        for bad in [
+            &["--bogus"][..],
+            &["--bogus", "openai"],
+            &["openai", "--bogus"],
+            &["--key", "--key"],
+            &["--key", "--bogus"],
+            &["--key", "openai", "extra"],
+            &["openai", "--key", "extra"],
+        ] {
+            let err = super::parse_login_args(&a(bad)).unwrap_err();
+            assert!(err.contains("unknown argument"), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn parse_model_slug_handles_efforts_and_rejects_trailing_hash() -> Result<(), String> {
+        let slug = super::parse_model_slug("openai/gpt-5#high")?;
+        assert_eq!(slug.provider, "openai");
+        assert_eq!(slug.model, "gpt-5");
+        assert_eq!(slug.effort, Some("high"));
+
+        let slug = super::parse_model_slug("openrouter/anthropic/claude-sonnet-4")?;
+        assert_eq!(slug.provider, "openrouter");
+        assert_eq!(slug.model, "anthropic/claude-sonnet-4");
+        assert_eq!(slug.effort, None);
+
+        for bad in ["openai/gpt-5#", "openai/", "/gpt-5", "gpt-5", "#high", "/"] {
+            assert!(super::parse_model_slug(bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn config_validation_skips_live_search_credentials_and_keeps_schema_checks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let global = tmp.path().join(".plasma");
+        std::fs::create_dir_all(&global)?;
+        let file = global.join("config.toml");
+        let validate = |text: &str| {
+            super::load_from_with_override(
+                &global,
+                super::Paths {
+                    data: tmp.path().join("data"),
+                    config: tmp.path().join("config"),
+                },
+                Some(global.clone()),
+                vec![global.clone()],
+                &[],
+                Some((file.as_path(), text)),
+                super::ConfigMode::Validate,
+            )
+            .map(|_| ())
+        };
+        assert!(validate(
+            "model = \"openai/gpt-5\"\n[web.search]\nprovider = \"brave\"\nkey_env = \"PLASMA_TEST_MISSING_BRAVE_KEY\"\n"
+        )
+        .is_ok());
+        assert!(validate("[web.search]\nprovider = \"searxng\"\n").is_ok());
+        assert!(
+            validate("[web.search]\nprovider = \"searxng\"\nurl = \"http://localhost:8080\"\n")
+                .is_ok()
+        );
+        assert!(validate("[web.search]\nprovider = \"bogus\"\n").is_err());
+        assert!(
+            validate("[web.search]\nprovider = \"searxng\"\nurl = \"ftp://localhost:8080\"\n")
+                .is_err()
+        );
+        assert!(validate("[web.search]\nunknown = true\n").is_err());
+        assert!(validate("[web.search]\nprovider = 123\n").is_err());
         Ok(())
     }
 }

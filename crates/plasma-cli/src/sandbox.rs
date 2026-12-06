@@ -22,7 +22,6 @@ struct Create {
     image: Option<String>,
     network: Option<String>,
     includes: Vec<String>,
-    yes: bool,
     no_mcp: bool,
     temp: bool,
 }
@@ -70,10 +69,6 @@ fn parse(args: &[String]) -> Result<Command<'_>> {
     let mut opts = Create::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        if is_yes(arg) && !opts.yes {
-            opts.yes = true;
-            continue;
-        }
         if arg == "--temp" && !opts.temp {
             opts.temp = true;
             continue;
@@ -658,6 +653,7 @@ async fn launch(
         checked_dir(&store, true)?;
     }
     interrupt.wait(false)?;
+    crate::diagnostics::init();
     let kernel =
         Kernel::open_interactive_sandbox(&store, config, r.clone(), record.mcp).map_err(err)?;
     let stage = kernel
@@ -693,6 +689,7 @@ async fn launch(
         directory: Some(directory),
         continue_session: resume,
         sandbox: Some(r.image.clone()),
+        version: Some(crate::VERSION.to_owned()),
         ..Default::default()
     };
     interrupt.wait(false)?;
@@ -745,7 +742,6 @@ async fn create(mut opts: Create, data: &Path) -> Result<()> {
             return Err("--include requires a project directory inside a Git worktree".into());
         }
     };
-    let _ = opts.yes;
     let network = opts.network();
     let mcp = opts.mcp();
     let registry = registry(data, true)?;
@@ -1205,6 +1201,8 @@ mod tests {
             vec!["resume", ID, "--no-mcp"],
             vec!["resume", ID, "--network=none"],
             vec!["resume", ID, "--temp"],
+            vec!["--yes"],
+            vec!["-y"],
         ] {
             assert!(parse(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err());
         }
@@ -1215,7 +1213,6 @@ mod tests {
             "--include=b",
             "--network",
             "default",
-            "--yes",
             "--temp",
         ]
         .map(str::to_owned);
@@ -1223,7 +1220,7 @@ mod tests {
             panic!()
         };
         assert_eq!(o.includes, ["a", "b"]);
-        assert!(o.yes && o.temp);
+        assert!(o.temp);
         assert!(matches!(parse(&[]), Ok(Command::Create(o)) if !o.temp));
     }
 
@@ -1310,9 +1307,9 @@ mod tests {
                 ));
             }
         }
-        let args = ["-y"].map(str::to_owned);
-        assert!(matches!(parse(&args), Ok(Command::Create(o)) if o.yes));
         for bad in [
+            vec!["-y"],
+            vec!["--yes"],
             vec!["-y", "--yes"],
             vec!["--yes", "-y"],
             vec!["resume", "-y", ID],

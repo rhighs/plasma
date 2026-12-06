@@ -1,17 +1,15 @@
+mod common;
+
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-fn mcp(home: &Path, args: &[&str]) -> R<String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_plasma"))
+fn mcp(env: &common::TestEnv, args: &[&str]) -> R<String> {
+    let out = env
+        .cmd()
         .arg("mcp")
         .args(args)
-        .current_dir(home)
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("XDG_DATA_HOME", home.join("data"))
+        .current_dir(env.home())
         .output()?;
     assert!(out.status.success(), "{args:?}: {out:?}");
     Ok(String::from_utf8(out.stdout)?)
@@ -19,9 +17,9 @@ fn mcp(home: &Path, args: &[&str]) -> R<String> {
 
 #[test]
 fn add_saves_literal_help_arguments() -> R {
-    let home = tempfile::tempdir()?;
+    let env = common::TestEnv::new()?;
     mcp(
-        home.path(),
+        &env,
         &[
             "add",
             "demo",
@@ -33,9 +31,8 @@ fn add_saves_literal_help_arguments() -> R {
             "-h",
         ],
     )?;
-    let cfg: toml::Table = toml::from_str(&fs::read_to_string(
-        home.path().join(".plasma/config.toml"),
-    )?)?;
+    let cfg: toml::Table =
+        toml::from_str(&fs::read_to_string(env.home().join(".plasma/config.toml"))?)?;
     let args = cfg["mcp"]["demo"]["args"]
         .as_array()
         .ok_or("expected args")?;
@@ -50,8 +47,8 @@ fn add_saves_literal_help_arguments() -> R {
 
 #[test]
 fn import_considers_only_selected_source_for_name_conflicts() -> R {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path();
+    let env = common::TestEnv::new()?;
+    let home = env.home();
     fs::create_dir_all(home.join(".codex"))?;
     fs::write(
         home.join(".codex/config.toml"),
@@ -63,7 +60,7 @@ fn import_considers_only_selected_source_for_name_conflicts() -> R {
         r#"{"mcp":{"docs":{"type":"local","command":["cat"]}}}"#,
     )?;
 
-    let preview = mcp(home, &["import", "--from", "opencode"])?;
+    let preview = mcp(&env, &["import", "--from", "opencode"])?;
     assert!(
         preview
             .lines()
@@ -72,16 +69,16 @@ fn import_considers_only_selected_source_for_name_conflicts() -> R {
     );
     assert!(!preview.contains("codex"), "{preview}");
     assert!(!home.join(".plasma/config.toml").exists());
-    mcp(home, &["import", "--from", "opencode", "--yes"])?;
-    let skipped_preview = mcp(home, &["import", "--from", "codex"])?;
+    mcp(&env, &["import", "--from", "opencode", "--yes"])?;
+    let skipped_preview = mcp(&env, &["import", "--from", "codex"])?;
     assert!(
         skipped_preview.contains("all discovered MCP servers are already configured"),
         "{skipped_preview}"
     );
     assert!(!skipped_preview.contains("--yes"), "{skipped_preview}");
-    let skipped = mcp(home, &["import", "--from", "codex", "--yes"])?;
+    let skipped = mcp(&env, &["import", "--from", "codex", "--yes"])?;
     assert!(skipped.contains("already configured"), "{skipped}");
-    let servers: Vec<serde_json::Value> = serde_json::from_str(&mcp(home, &["list", "--json"])?)?;
+    let servers: Vec<serde_json::Value> = serde_json::from_str(&mcp(&env, &["list", "--json"])?)?;
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0]["name"], "docs");
     assert_eq!(servers[0]["transport"], "stdio cat");
@@ -90,16 +87,54 @@ fn import_considers_only_selected_source_for_name_conflicts() -> R {
 
 #[test]
 fn import_names_selected_source_when_nothing_is_found() -> R {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path();
-    let out = mcp(home, &["import", "--from", "codex"])?;
+    let env = common::TestEnv::new()?;
+    let out = mcp(&env, &["import", "--from", "codex"])?;
     assert!(out.contains("no MCP servers found in codex"), "{out}");
-    let out = mcp(home, &["import", "--from", "opencode"])?;
+    let out = mcp(&env, &["import", "--from", "opencode"])?;
     assert!(out.contains("no MCP servers found in opencode"), "{out}");
-    let out = mcp(home, &["import"])?;
+    let out = mcp(&env, &["import"])?;
     assert!(
         out.contains("no MCP servers found in Codex or opencode"),
         "{out}"
+    );
+    Ok(())
+}
+
+#[test]
+fn disabled_servers_keep_short_transport_labels_in_mcp_list() -> R {
+    let env = common::TestEnv::new()?;
+    mcp(
+        &env,
+        &["add", "local", "--command", "/usr/local/bin/my-mcp"],
+    )?;
+    mcp(
+        &env,
+        &[
+            "add",
+            "remote",
+            "--url",
+            "https://user:pass@api.example.com:8443/mcp?token=secret",
+        ],
+    )?;
+    mcp(&env, &["disable", "local"])?;
+    mcp(&env, &["disable", "remote"])?;
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&mcp(&env, &["list", "--json"])?)?;
+    let row = |name: &str| rows.iter().find(|r| r["name"] == name);
+    assert_eq!(
+        row("local").map(|r| &r["state"]),
+        Some(&serde_json::json!("disabled"))
+    );
+    assert_eq!(
+        row("local").map(|r| &r["transport"]),
+        Some(&serde_json::json!("stdio my-mcp"))
+    );
+    assert_eq!(
+        row("remote").map(|r| &r["state"]),
+        Some(&serde_json::json!("disabled"))
+    );
+    assert_eq!(
+        row("remote").map(|r| &r["transport"]),
+        Some(&serde_json::json!("api.example.com:8443"))
     );
     Ok(())
 }

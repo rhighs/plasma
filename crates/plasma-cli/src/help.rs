@@ -249,7 +249,7 @@ fn page(name: &str) -> Option<Page> {
             sections: &[(
                 "Options",
                 &[
-                    ("--channel <stable|dev>", "Release channel to track"),
+                    ("-c, --channel <ch>", "Release channel (stable or dev)"),
                     ("--check", "Check for updates without installing"),
                     ("--source <dir>", "Build and install from a git checkout"),
                     HELP,
@@ -336,7 +336,7 @@ fn takes_value(cmd: Option<&str>, flag: &str) -> bool {
         ),
         Some("sandbox") => matches!(flag, "--context" | "--image" | "--network" | "--include"),
         Some("acp") => matches!(flag, "--dir" | "--model"),
-        Some("update") => matches!(flag, "--channel" | "--source"),
+        Some("update") => matches!(flag, "-c" | "--channel" | "--source"),
         Some("mcp") => matches!(
             flag,
             "--url"
@@ -346,7 +346,6 @@ fn takes_value(cmd: Option<&str>, flag: &str) -> bool {
                 | "--timeout-s"
                 | "--header"
                 | "--env"
-                | "--cwd"
                 | "--from"
         ),
         None => matches!(flag, "-s" | "--session"),
@@ -424,5 +423,15 @@ mod tests {
         assert!(request(&a(&["ask", "what", "does", "--help", "do"]), "0.2.0").is_none());
         assert!(request(&a(&["run", "--dir", "-h", "prompt"]), "0.2.0").is_none());
         assert!(request(&a(&["-s", "-h"]), "0.2.0").is_none());
+        assert!(request(&a(&["update", "-c", "-h"]), "0.2.0").is_none());
+        assert!(request(&a(&["mcp", "--cwd", "-h"]), "0.2.0").is_some());
+        for cmd in [
+            "run", "sandbox", "ask", "acp", "doctor", "init", "config", "login", "logout", "mcp",
+            "update",
+        ] {
+            let long = request(&a(&[cmd, "--help"]), "0.2.0");
+            assert_eq!(request(&a(&[cmd, "-h"]), "0.2.0"), long, "{cmd} -h");
+            assert_eq!(request(&a(&["help", cmd]), "0.2.0"), long, "help {cmd}");
+        }
     }
 }

@@ -449,13 +449,11 @@ for directory,dirs,files,fd in os.fwalk('.',follow_symlinks=False,onerror=lambda
 w.write(bytes(4))
 "#;
 
-fn helper(r: &Runner, script: &str, input: bool) -> Command {
+fn helper(r: &Runner, script: &str) -> Command {
     let mut c = r.cmd();
-    c.arg("exec");
-    if input {
-        c.arg("-i");
-    }
     c.args([
+        "exec",
+        "-i",
         "--user",
         "1000:1000",
         "--workdir",
@@ -507,7 +505,7 @@ pub fn import(manifest: &Manifest, runner: &Runner, state_dir: &Path) -> Result<
     encode(tmp.as_file_mut(), &manifest.tree)?;
     let base = state.join(BASE);
     tmp.persist_noclobber(&base).map_err(err)?;
-    let s = helper(runner, IMPORT, true)
+    let s = helper(runner, IMPORT)
         .stdin(File::open(base).map_err(err)?)
         .stdout(Stdio::null())
         .status()
@@ -522,7 +520,7 @@ pub fn import(manifest: &Manifest, runner: &Runner, state_dir: &Path) -> Result<
 
 fn export(r: &Runner, names: File) -> Result<Tree> {
     r.validate()?;
-    let mut child = helper(r, EXPORT, true)
+    let mut child = helper(r, EXPORT)
         .stdin(names)
         .stdout(Stdio::piped())
         .spawn()
@@ -557,10 +555,7 @@ struct Stamp {
 fn stamp(b: &Blob) -> Stamp {
     Stamp {
         executable: b.exec,
-        sha256: Sha256::digest(&b.data)
-            .iter()
-            .map(|n| format!("{n:02x}"))
-            .collect(),
+        sha256: crate::hex_lower(&Sha256::digest(&b.data)),
     }
 }
 type Changes = BTreeMap<String, (Option<Stamp>, Option<Stamp>)>;
