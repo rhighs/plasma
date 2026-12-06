@@ -425,16 +425,16 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         items
     } else if overlay == Overlay::Palette {
         crate::fuzzy::filter(items, &needle, |row| row.title.as_str())
-    } else if overlay == Overlay::Help && !needle.is_empty() {
-        items
-            .into_iter()
-            .filter(|row| row.kind != RowKind::Header && matches(row, &needle))
-            .collect()
     } else {
-        items
-            .into_iter()
-            .filter(|row| matches(row, &needle))
-            .collect()
+        let items: Vec<Row> = if overlay == Overlay::Help && !needle.is_empty() {
+            items
+                .into_iter()
+                .filter(|row| row.kind != RowKind::Header)
+                .collect()
+        } else {
+            items
+        };
+        crate::fuzzy::filter_with(items, &needle, |row| row.title.as_str(), note_matches)
     };
     if filtered.is_empty() {
         if !needle.is_empty() {
@@ -1324,14 +1324,15 @@ pub fn format_age(now: f64, updated: f64) -> String {
 }
 
 fn matches(row: &Row, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    row.title.to_ascii_lowercase().contains(needle)
-        || row
-            .detail
-            .as_ref()
-            .is_some_and(|detail| detail.to_ascii_lowercase().contains(needle))
+    needle.is_empty()
+        || crate::fuzzy::rank(needle, &row.title).is_some()
+        || note_matches(row, needle)
+}
+
+fn note_matches(row: &Row, needle: &str) -> bool {
+    row.detail
+        .as_ref()
+        .is_some_and(|detail| detail.to_ascii_lowercase().contains(needle))
         || row.id.to_ascii_lowercase().contains(needle)
 }
 

@@ -1,5 +1,7 @@
 const EXACT: f64 = -1_000.0;
 const SWAP_PENALTY: f64 = 5.0;
+const LENGTH_WEIGHT: f64 = 0.3;
+const NOTE_TIER: u8 = 3;
 
 pub fn score(query: &str, text: &str) -> Option<f64> {
     let query: Vec<char> = query.to_lowercase().chars().collect();
@@ -46,26 +48,40 @@ pub fn candidates_query(query: &str) -> String {
 }
 
 pub fn filter<T>(items: Vec<T>, query: &str, key: impl Fn(&T) -> &str) -> Vec<T> {
+    filter_with(items, query, key, |_, _| false)
+}
+
+pub fn filter_with<T>(
+    items: Vec<T>,
+    query: &str,
+    name: impl Fn(&T) -> &str,
+    note: impl Fn(&T, &str) -> bool,
+) -> Vec<T> {
     let query = query.trim();
     if query.is_empty() {
         return items;
     }
-    let lower: Vec<char> = query.to_lowercase().chars().collect();
+    let needle = query.to_lowercase();
+    let lower: Vec<char> = needle.chars().collect();
     let single = !query.contains(|value: char| value.is_whitespace() || value == '/');
     let mut scored: Vec<(u8, f64, T)> = items
         .into_iter()
-        .filter_map(|item| {
-            let text = key(&item);
-            if let Some(found) = rank(query, text) {
-                let tier = u8::from(!has_prefix(&lower, text));
-                return Some((tier, found, item));
-            }
-            let edits = if single { typo(&lower, text) } else { None }?;
-            Some((2, edits as f64, item))
+        .filter_map(|item| match grade(query, &lower, single, name(&item)) {
+            Some((tier, found)) => Some((tier, found, item)),
+            None => note(&item, &needle).then_some((NOTE_TIER, 0.0, item)),
         })
         .collect();
     scored.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.total_cmp(&right.1)));
     scored.into_iter().map(|(_, _, item)| item).collect()
+}
+
+fn grade(query: &str, lower: &[char], single: bool, text: &str) -> Option<(u8, f64)> {
+    if let Some(found) = rank(query, text) {
+        let tier = u8::from(!has_prefix(lower, text));
+        return Some((tier, found + text.chars().count() as f64 * LENGTH_WEIGHT));
+    }
+    let edits = if single { typo(lower, text) } else { None }?;
+    Some((2, edits as f64))
 }
 
 fn has_prefix(query: &[char], text: &str) -> bool {
@@ -194,7 +210,7 @@ fn swap(query: &[char]) -> Option<Vec<char>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{filter, rank, score};
+    use super::{filter, filter_with, rank, score};
 
     fn order<'a>(items: &[&'a str], query: &str) -> Vec<&'a str> {
         filter(items.to_vec(), query, |item| item)
@@ -342,5 +358,67 @@ mod tests {
             ),
             vec!["src/model.rs"]
         );
+    }
+
+    #[test]
+    fn shorter_names_rank_first_among_equal_matches() {
+        assert_eq!(
+            order(&["varco/provider/sonnet", "varco/sonnet"], "sonnet"),
+            vec!["varco/sonnet", "varco/provider/sonnet"]
+        );
+        assert_eq!(
+            order(
+                &[
+                    "varco/provider/sonnet",
+                    "other/sonnet-long-name",
+                    "varco/sonnet"
+                ],
+                "varco/sonnet"
+            )[0],
+            "varco/sonnet"
+        );
+        assert_eq!(
+            order(&["x-sonnet-latest-preview", "x-sonnet"], "son"),
+            vec!["x-sonnet", "x-sonnet-latest-preview"]
+        );
+        assert_eq!(
+            order(&["sonnet-4-5-20250929", "claude-sonnet"], "sonnet")[0],
+            "sonnet-4-5-20250929"
+        );
+    }
+
+    #[test]
+    fn length_never_outranks_an_exact_match() {
+        assert_eq!(
+            order(&["a-sonnet", "sonnet"], "sonnet"),
+            vec!["sonnet", "a-sonnet"]
+        );
+        assert_eq!(
+            order(&["ab", "abcdefghijklmnop"], "abcdefghijklmnop")[0],
+            "abcdefghijklmnop"
+        );
+    }
+
+    #[test]
+    fn notes_match_by_substring_and_rank_after_every_name_match() {
+        let rows = [
+            ("zzz", "sonnet in detail"),
+            ("sonnet", ""),
+            ("qqq", "other"),
+        ];
+        let found = filter_with(
+            rows.to_vec(),
+            "sonnet",
+            |row| row.0,
+            |row, needle| row.1.to_lowercase().contains(needle),
+        );
+        assert_eq!(found, vec![("sonnet", ""), ("zzz", "sonnet in detail")]);
+        let none = filter_with(
+            rows.to_vec(),
+            "snt",
+            |row| row.0,
+            |row, needle| row.1.to_lowercase().contains(needle),
+        );
+        assert_eq!(none, vec![("sonnet", "")]);
     }
 }
