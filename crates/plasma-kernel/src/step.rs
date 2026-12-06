@@ -39,9 +39,14 @@ pub(crate) struct Step {
     pub calls: Vec<Call>,
     pub usage: Option<Usage>,
     pub first: Option<Instant>,
+    reasoning_open: bool,
 }
 
 impl Step {
+    pub fn is_reasoning_open(&self) -> bool {
+        self.reasoning_open
+    }
+
     pub fn push(&mut self, delta: Delta) -> Option<Finish> {
         if self.first.is_none()
             && matches!(
@@ -52,33 +57,53 @@ impl Step {
             self.first = Some(Instant::now());
         }
         match delta {
-            Delta::Text(t) => self.text.push_str(&t),
-            Delta::Reasoning(t) => match self.thoughts.last_mut() {
-                Some(Part::Reasoning {
-                    text,
-                    signature: None,
-                }) => text.push_str(&t),
-                _ => self.thoughts.push(Part::Reasoning {
-                    text: t,
-                    signature: None,
-                }),
-            },
-            Delta::Signature(s) => match self.thoughts.last_mut() {
-                Some(Part::Reasoning { signature, .. }) if signature.is_none() => {
-                    *signature = Some(s);
+            Delta::Text(t) => {
+                self.reasoning_open = false;
+                self.text.push_str(&t);
+            }
+            Delta::Reasoning(t) => {
+                if self.reasoning_open
+                    && let Some(Part::Reasoning {
+                        text,
+                        signature: None,
+                    }) = self.thoughts.last_mut()
+                {
+                    text.push_str(&t);
+                } else {
+                    self.thoughts.push(Part::Reasoning {
+                        text: t,
+                        signature: None,
+                    });
                 }
-                _ => self.thoughts.push(Part::Reasoning {
-                    text: String::new(),
-                    signature: Some(s),
-                }),
-            },
-            Delta::Redacted(d) => self.thoughts.push(Part::Redacted(d)),
-            Delta::ToolStart { id, name, .. } => self.calls.push(Call {
-                id,
-                name,
-                args: String::new(),
-                extra: None,
-            }),
+                self.reasoning_open = true;
+            }
+            Delta::Signature(s) => {
+                if self.reasoning_open
+                    && let Some(Part::Reasoning { signature, .. }) = self.thoughts.last_mut()
+                    && signature.is_none()
+                {
+                    *signature = Some(s);
+                } else {
+                    self.thoughts.push(Part::Reasoning {
+                        text: String::new(),
+                        signature: Some(s),
+                    });
+                }
+                self.reasoning_open = false;
+            }
+            Delta::Redacted(d) => {
+                self.reasoning_open = false;
+                self.thoughts.push(Part::Redacted(d));
+            }
+            Delta::ToolStart { id, name, .. } => {
+                self.reasoning_open = false;
+                self.calls.push(Call {
+                    id,
+                    name,
+                    args: String::new(),
+                    extra: None,
+                });
+            }
             Delta::ToolExtra { idx, extra } => {
                 if let Some(c) = usize::try_from(idx)
                     .ok()
@@ -164,9 +189,53 @@ pub(crate) fn retry_wait(error: &Error, tries: u32) -> Option<Duration> {
 mod tests {
     use std::time::Duration;
 
-    use plasma_provider::Error;
+    use plasma_provider::{Delta, Error, Part};
 
-    use super::{RETRIES, retry_limit, retry_wait};
+    use super::{RETRIES, Step, retry_limit, retry_wait};
+
+    #[test]
+    fn signature_after_text_does_not_attach_to_prior_unsigned_reasoning() {
+        let mut step = Step::default();
+        step.push(Delta::Reasoning("thinking ".into()));
+        step.push(Delta::Reasoning("more".into()));
+        step.push(Delta::Text("answer".into()));
+        step.push(Delta::Signature("text-sig".into()));
+        assert_eq!(step.text, "answer");
+        assert_eq!(
+            step.thoughts,
+            vec![
+                Part::Reasoning {
+                    text: "thinking more".into(),
+                    signature: None,
+                },
+                Part::Reasoning {
+                    text: String::new(),
+                    signature: Some("text-sig".into()),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn signature_immediately_after_reasoning_attaches_and_closes_block() {
+        let mut step = Step::default();
+        step.push(Delta::Reasoning("thinking".into()));
+        step.push(Delta::Signature("thought-sig".into()));
+        step.push(Delta::Signature("extra-sig".into()));
+        assert_eq!(
+            step.thoughts,
+            vec![
+                Part::Reasoning {
+                    text: "thinking".into(),
+                    signature: Some("thought-sig".into()),
+                },
+                Part::Reasoning {
+                    text: String::new(),
+                    signature: Some("extra-sig".into()),
+                },
+            ]
+        );
+    }
 
     #[test]
     fn retry_wait_does_not_retry_idle_timeouts() {

@@ -12,7 +12,6 @@ pub enum Status {
     Open,
     Answered,
     Cancelled,
-    Expired,
 }
 
 impl Status {
@@ -21,7 +20,6 @@ impl Status {
             Self::Open => "open",
             Self::Answered => "answered",
             Self::Cancelled => "cancelled",
-            Self::Expired => "expired",
         }
     }
 }
@@ -150,8 +148,6 @@ fn closed_message(q: &Question) -> &'static str {
     match q.status {
         Status::Answered => "the question was already answered",
         Status::Cancelled => "the question was dismissed",
-        Status::Expired if q.blocking => "the question expired: the turn that asked it has ended",
-        Status::Expired => "the question is stale: the agent that asked it has finished",
         Status::Open => "the question is not open",
     }
 }

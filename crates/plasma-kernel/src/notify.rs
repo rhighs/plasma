@@ -10,9 +10,9 @@ use tokio::sync::Notify;
 use crate::task::{self, Task};
 use crate::{Error, Job, Kernel, Result, Synthetic, ev, id, kind};
 
-const WINDOW: Duration = Duration::from_millis(150);
+pub(crate) const DEFAULT_WINDOW: Duration = Duration::from_millis(150);
 const MINUTE: Duration = Duration::from_secs(60);
-const GAP: Duration = Duration::from_secs(2);
+pub(crate) const DEFAULT_GAP: Duration = Duration::from_secs(2);
 const CAP: usize = 4000;
 const LIMIT: usize = 32_000;
 const OLD: &str = "notify:";
@@ -311,7 +311,8 @@ impl Kernel {
     fn spawn_flusher(&self, sid: String) {
         let k = self.clone();
         tokio::spawn(async move {
-            let mut wait = WINDOW;
+            let window = k.inner.cfg.notify_window;
+            let mut wait = window;
             let mut said = false;
             loop {
                 tokio::time::sleep(wait).await;
@@ -336,7 +337,7 @@ impl Kernel {
                         k.sync_task_lock(&sid);
                         break;
                     }
-                    Ok(true) => wait = WINDOW,
+                    Ok(true) => wait = window,
                     Err(e) => {
                         if !said {
                             said = true;
@@ -379,7 +380,10 @@ impl Kernel {
                 drop(m);
                 self.sync_task_lock(sid);
                 return Ok(false);
-            } else if !held && e.last.is_none_or(|t| t.elapsed() >= GAP) {
+            } else if !held
+                && e.last
+                    .is_none_or(|t| t.elapsed() >= self.inner.cfg.notify_gap)
+            {
                 let n = fit(&e.pending);
                 (id("inbox"), e.pending.drain(..n).collect())
             } else {
@@ -449,49 +453,6 @@ impl Kernel {
                 (None, Vec::new())
             }
         };
-        if inflight.is_some() || !pending.is_empty() {
-            let mut evs = Vec::new();
-            let mut tasks = Vec::new();
-            let mut blocks = Vec::new();
-            if let Some((ref rid, ref batch)) = inflight {
-                let event_id = format!("prompt:{sid}:{rid}");
-                if self.read(|r| Ok(r.has_in(sid, &event_id)?))? {
-                    evs.push(ev(
-                        sid,
-                        kind::PROMPT_CANCELLED,
-                        json!({ "request_id": rid }),
-                    ));
-                }
-                for n in batch {
-                    tasks.push(json!({ "id": n.id, "attempt": n.attempt }));
-                    blocks.push(block(n));
-                }
-            }
-            for n in &pending {
-                tasks.push(json!({ "id": n.id, "attempt": n.attempt }));
-                blocks.push(block(n));
-            }
-            evs.push(ev(sid, kind::TASK_NOTIFIED, json!({ "tasks": tasks })));
-            if let Err(err) = self.append(evs).await {
-                let mut m = self.notes();
-                let e = m.entry(sid.to_owned()).or_default();
-                let mut restored = Vec::new();
-                if let Some((rid, batch)) = inflight {
-                    if e.inflight.is_none() {
-                        e.inflight = Some((rid, batch));
-                    } else {
-                        restored.extend(batch);
-                    }
-                }
-                restored.extend(pending);
-                restored.append(&mut e.pending);
-                e.pending = restored;
-                return Err(err);
-            }
-            self.sync_task_lock(sid);
-            return Ok(Some(blocks.join("\n")));
-        }
-
         let stolen: Vec<Job> = {
             let mut runs = self.runs();
             if let Some(run) = runs.get_mut(sid) {
@@ -510,9 +471,34 @@ impl Kernel {
                 Vec::new()
             }
         };
-        if stolen.is_empty() {
+        if inflight.is_none() && pending.is_empty() && stolen.is_empty() {
             return Ok(None);
         }
+        let restore =
+            |inflight: Option<(String, Vec<Note>)>, pending: Vec<Note>, stolen: Vec<Job>| {
+                if inflight.is_some() || !pending.is_empty() {
+                    let mut m = self.notes();
+                    let e = m.entry(sid.to_owned()).or_default();
+                    let mut restored = Vec::new();
+                    if let Some((rid, batch)) = inflight {
+                        if e.inflight.is_none() {
+                            e.inflight = Some((rid, batch));
+                        } else {
+                            restored.extend(batch);
+                        }
+                    }
+                    restored.extend(pending);
+                    restored.append(&mut e.pending);
+                    e.pending = restored;
+                }
+                if !stolen.is_empty()
+                    && let Some(run) = self.runs().get_mut(sid)
+                {
+                    for job in stolen.into_iter().rev() {
+                        run.queue.push_front(job);
+                    }
+                }
+            };
         let mut evs = Vec::new();
         let mut tasks = Vec::new();
         let mut texts = Vec::new();
@@ -539,17 +525,38 @@ impl Kernel {
                 texts.push(text.clone());
             }
         }
+        if let Some((ref rid, ref batch)) = inflight {
+            let event_id = format!("prompt:{sid}:{rid}");
+            let has_prompt = match self.read(|r| Ok(r.has_in(sid, &event_id)?)) {
+                Ok(has) => has,
+                Err(err) => {
+                    restore(inflight, pending, stolen);
+                    return Err(err);
+                }
+            };
+            if has_prompt {
+                evs.push(ev(
+                    sid,
+                    kind::PROMPT_CANCELLED,
+                    json!({ "request_id": rid }),
+                ));
+            }
+            for n in batch {
+                tasks.push(json!({ "id": n.id, "attempt": n.attempt }));
+                texts.push(block(n));
+            }
+        }
+        for n in &pending {
+            tasks.push(json!({ "id": n.id, "attempt": n.attempt }));
+            texts.push(block(n));
+        }
         if !tasks.is_empty() {
             evs.push(ev(sid, kind::TASK_NOTIFIED, json!({ "tasks": tasks })));
         }
         if !evs.is_empty()
             && let Err(err) = self.append(evs).await
         {
-            if let Some(run) = self.runs().get_mut(sid) {
-                for job in stolen.into_iter().rev() {
-                    run.queue.push_front(job);
-                }
-            }
+            restore(inflight, pending, stolen);
             return Err(err);
         }
         self.sync_task_lock(sid);
@@ -879,6 +886,59 @@ mod tests {
         assert!(log.iter().any(|e| e.kind == kind::PROMPT_CANCELLED));
         assert!(log.iter().any(|e| e.kind == kind::TASK_NOTIFIED));
         k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn take_notes_claims_flushed_and_pending_notes_together_with_unified_rollback() -> Test {
+        let (_dir, k, sid) = open().await?;
+        push(&k, &sid, note("t_flushed"));
+        assert!(!k.flush_notes(&sid).await?);
+        if let Some(run) = k.runs().get_mut(&sid) {
+            run.queue.push_back(Job {
+                request_id: Some("user_req".into()),
+                text: Some("keep me".into()),
+                ..Job::default()
+            });
+        }
+        push(&k, &sid, note("t_pending"));
+
+        let taken = k.take_notes(&sid).await?.ok_or("missing notes")?;
+        let first = taken.find("t_flushed").ok_or("missing flushed note")?;
+        let second = taken.find("t_pending").ok_or("missing pending note")?;
+        assert!(first < second, "{taken}");
+        assert!(k.pending_attempts(&sid).is_empty());
+        let remaining: Vec<Option<String>> = k
+            .runs()
+            .get(&sid)
+            .map(|r| r.queue.iter().map(|j| j.request_id.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(remaining, vec![Some("user_req".into())]);
+        let log = k.reader().await?.aggregate(&sid)?;
+        assert_eq!(
+            log.iter()
+                .filter(|e| e.kind == kind::PROMPT_CANCELLED)
+                .count(),
+            1
+        );
+        let seen = notified(&log);
+        assert!(seen.contains(&("t_flushed".into(), 1)));
+        assert!(seen.contains(&("t_pending".into(), 1)));
+
+        if let Some(e) = k.notes().get_mut(&sid) {
+            e.last = None;
+        }
+        push(&k, &sid, note("t_flushed_2"));
+        assert!(!k.flush_notes(&sid).await?);
+        push(&k, &sid, note("t_pending_2"));
+        k.shutdown().await;
+        assert!(matches!(k.take_notes(&sid).await, Err(Error::Stopped)));
+        assert_eq!(k.pending_attempts(&sid), vec![("t_pending_2".into(), 1)]);
+        assert!(
+            k.runs()
+                .get(&sid)
+                .is_some_and(|r| r.queue.front().is_some_and(is_note))
+        );
         Ok(())
     }
 

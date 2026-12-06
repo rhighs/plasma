@@ -1,3 +1,5 @@
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -7,14 +9,12 @@ use plasma_kernel::{Admission, Config, Error, Kernel, NewSession, Reply, Signal,
 use plasma_provider::{Auth, Effort, Model, Price, Provider, Reasoning, Wire};
 use plasma_store::Event;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-const SSE_HEAD: &str =
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+const SSE_HEAD: &str = common::SSE_HEAD;
 
 struct Script {
     head: &'static str,
@@ -23,18 +23,13 @@ struct Script {
 }
 
 fn chunk(v: Value) -> String {
-    format!("data: {v}\n\n")
+    common::chunk(v)
 }
 
 fn text(t: &str) -> Script {
     Script {
         head: SSE_HEAD,
-        chunks: vec![
-            chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})),
-            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})),
-            chunk(json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}})),
-            "data: [DONE]\n\n".into(),
-        ],
+        chunks: common::sse_text_chunks(t),
         hang: false,
     }
 }
@@ -67,20 +62,9 @@ fn hang(partial: &[&str]) -> Script {
 }
 
 fn calls(cs: &[(&str, &str, Value)]) -> Script {
-    let tool_calls: Vec<Value> = cs
-        .iter()
-        .enumerate()
-        .map(|(i, (id, name, args))| {
-            json!({"index": i, "id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}})
-        })
-        .collect();
     Script {
         head: SSE_HEAD,
-        chunks: vec![
-            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":tool_calls}}]})),
-            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
-            "data: [DONE]\n\n".into(),
-        ],
+        chunks: common::sse_calls_chunks(cs),
         hang: false,
     }
 }
@@ -99,8 +83,7 @@ async fn serve_gated(
     scripts: Vec<Script>,
     mut gate: Option<Gate>,
 ) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&bodies);
     let mut scripts = std::collections::VecDeque::from(scripts);
@@ -109,32 +92,10 @@ async fn serve_gated(
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 8192];
-            let body = loop {
-                let Ok(n) = sock.read(&mut tmp).await else {
-                    return;
-                };
-                buf.extend_from_slice(&tmp[..n]);
-                let text = String::from_utf8_lossy(&buf).to_string();
-                if let Some(end) = text.find("\r\n\r\n") {
-                    let len = text[..end]
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .and_then(|v| v.trim().parse::<usize>().ok())
-                        })
-                        .unwrap_or(0);
-                    if buf.len() >= end + 4 + len {
-                        break buf[end + 4..end + 4 + len].to_vec();
-                    }
-                }
-                if n == 0 {
-                    return;
-                }
+            let Ok(raw) = common::read_http(&mut sock).await else {
+                return;
             };
-            let req = serde_json::from_slice::<Value>(&body).ok();
+            let req = raw.json().ok();
             if let (Some(v), Ok(mut b)) = (&req, seen.lock()) {
                 b.push(v.clone());
             }
@@ -3470,39 +3431,18 @@ async fn each_external_change_gets_one_reminder_before_editing() -> Test {
 }
 
 async fn mcp_server() -> std::io::Result<String> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/mcp", listener.local_addr()?);
+    let (listener, addr, _) = common::Server::bind().await?;
+    let url = format!("http://{addr}/mcp");
     tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
             tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut tmp = [0u8; 4096];
-                let (head_end, len) = loop {
-                    let Ok(n @ 1..) = sock.read(&mut tmp).await else {
-                        return;
-                    };
-                    buf.extend_from_slice(&tmp[..n]);
-                    let text = String::from_utf8_lossy(&buf).to_string();
-                    if let Some(end) = text.find("\r\n\r\n") {
-                        let len = text[..end]
-                            .to_ascii_lowercase()
-                            .lines()
-                            .find_map(|l| {
-                                l.strip_prefix("content-length:")
-                                    .map(|v| v.trim().to_owned())
-                            })
-                            .and_then(|v| v.parse::<usize>().ok())
-                            .unwrap_or(0);
-                        if buf.len() >= end + 4 + len {
-                            break (end + 4, len);
-                        }
-                    }
+                let Ok(raw) = common::read_http(&mut sock).await else {
+                    return;
                 };
-                let req: Value =
-                    serde_json::from_slice(&buf[head_end..head_end + len]).unwrap_or_default();
+                let req: Value = raw.json().unwrap_or_default();
                 let id = req.get("id").cloned();
                 let result = match req["method"].as_str().unwrap_or("") {
                     "initialize" => Some(json!({
@@ -3725,7 +3665,11 @@ async fn a_queued_monitor_does_not_replace_a_goal_continuation() -> Test {
 async fn chat_rejects_a_blocking_form_without_queuing_or_answering_it() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![
-        tool("ask", "question", json!({"questions":[{"question":"ship?"}]})),
+        tool(
+            "ask",
+            "question",
+            json!({"questions":[{"question":"ship?"}]}),
+        ),
         text("done"),
     ])
     .await?;
@@ -5130,8 +5074,7 @@ fn route(needle: &'static str, s: Script) -> Route {
 }
 
 async fn serve_routes(mut routes: Vec<Route>) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&bodies);
     tokio::spawn(async move {
@@ -5139,32 +5082,7 @@ async fn serve_routes(mut routes: Vec<Route>) -> std::io::Result<(String, Arc<Mu
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 8192];
-            let body = loop {
-                let Ok(n) = sock.read(&mut tmp).await else {
-                    return;
-                };
-                buf.extend_from_slice(&tmp[..n]);
-                let head = String::from_utf8_lossy(&buf).to_string();
-                if let Some(end) = head.find("\r\n\r\n") {
-                    let len = head[..end]
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .and_then(|v| v.trim().parse::<usize>().ok())
-                        })
-                        .unwrap_or(0);
-                    if buf.len() >= end + 4 + len {
-                        break buf[end + 4..end + 4 + len].to_vec();
-                    }
-                }
-                if n == 0 {
-                    return;
-                }
-            };
-            let Ok(req) = serde_json::from_slice::<Value>(&body) else {
+            let Ok(req) = common::read_json(&mut sock).await else {
                 return;
             };
             let last = req["messages"]

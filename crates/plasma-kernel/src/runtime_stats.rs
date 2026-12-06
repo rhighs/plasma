@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use plasma_provider::{Message, Part, Role};
 
-use crate::{Kernel, Resolved, history, now, prompt};
+use crate::{Kernel, Resolved, history, host_metrics, now, prompt};
 
 const HOST_CACHE_TTL: Duration = Duration::from_secs(5);
+const HOST_SAMPLE_TIMEOUT: Duration = Duration::from_millis(150);
 const MAX_LISTED_MODELS: usize = 20;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -104,167 +105,9 @@ fn sample_disk_free_gb(_dir: &Path) -> Option<u64> {
     None
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 async fn sample_cpu_ram() -> CpuRam {
-    let load_1m = std::fs::read_to_string("/proc/loadavg")
-        .ok()
-        .and_then(|s| parse_proc_loadavg(&s));
-    let ram_pct = std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|s| parse_proc_meminfo(&s));
+    let (load_1m, ram_pct) = host_metrics::sample_load_and_ram(HOST_SAMPLE_TIMEOUT).await;
     CpuRam { load_1m, ram_pct }
-}
-
-#[cfg(target_os = "macos")]
-async fn sample_cpu_ram() -> CpuRam {
-    use std::process::Stdio;
-    use tokio::process::Command;
-
-    const TIMEOUT: Duration = Duration::from_millis(150);
-
-    let run = async {
-        let sysctl = Command::new("sysctl")
-            .args(["-n", "vm.loadavg", "hw.memsize"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let vm_stat = Command::new("vm_stat")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        tokio::join!(sysctl, vm_stat)
-    };
-
-    let Ok((sysctl_out, vm_out)) = tokio::time::timeout(TIMEOUT, run).await else {
-        return CpuRam::default();
-    };
-
-    let (load_1m, total_bytes) = sysctl_out
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| parse_macos_sysctl(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or((None, None));
-
-    let ram_pct = total_bytes.and_then(|total| {
-        let out = vm_out.ok().filter(|o| o.status.success())?;
-        parse_macos_vm_stat(&String::from_utf8_lossy(&out.stdout), total)
-    });
-
-    CpuRam { load_1m, ram_pct }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-async fn sample_cpu_ram() -> CpuRam {
-    CpuRam::default()
-}
-
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "android", test)),
-    expect(
-        dead_code,
-        reason = "Linux /proc parser also exercised by unit tests on all targets"
-    )
-)]
-fn parse_proc_loadavg(s: &str) -> Option<f64> {
-    s.split_whitespace().next()?.parse::<f64>().ok()
-}
-
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "android", test)),
-    expect(
-        dead_code,
-        reason = "Linux /proc parser also exercised by unit tests on all targets"
-    )
-)]
-fn parse_proc_meminfo(s: &str) -> Option<u8> {
-    let mut total: Option<u64> = None;
-    let mut avail: Option<u64> = None;
-    for line in s.lines() {
-        if let Some(rest) = line.strip_prefix("MemTotal:") {
-            total = rest.split_whitespace().next()?.parse::<u64>().ok();
-        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            avail = rest.split_whitespace().next()?.parse::<u64>().ok();
-        }
-        if total.is_some() && avail.is_some() {
-            break;
-        }
-    }
-    let total = total.filter(|&t| t > 0)?;
-    let avail = avail?.min(total);
-    let pct = ((total - avail).saturating_mul(100)) / total;
-    u8::try_from(pct.min(100)).ok()
-}
-
-#[cfg_attr(
-    not(any(target_os = "macos", test)),
-    expect(
-        dead_code,
-        reason = "macOS sysctl parser also exercised by unit tests on all targets"
-    )
-)]
-fn parse_macos_sysctl(s: &str) -> (Option<f64>, Option<u64>) {
-    let mut lines = s.lines().map(str::trim).filter(|l| !l.is_empty());
-    let load = lines.next().and_then(|l| {
-        l.trim_matches(|c| c == '{' || c == '}' || c == ' ')
-            .split_whitespace()
-            .next()?
-            .parse::<f64>()
-            .ok()
-    });
-    let mem = lines.next().and_then(|l| l.parse::<u64>().ok());
-    (load, mem)
-}
-
-#[cfg_attr(
-    not(any(target_os = "macos", test)),
-    expect(
-        dead_code,
-        reason = "macOS vm_stat parser also exercised by unit tests on all targets"
-    )
-)]
-fn parse_macos_vm_stat(s: &str, total_bytes: u64) -> Option<u8> {
-    if total_bytes == 0 {
-        return None;
-    }
-    let mut page_size: u64 = 4096;
-    let mut active: u64 = 0;
-    let mut wired: u64 = 0;
-    let mut compressed: u64 = 0;
-    let mut saw_any = false;
-    for line in s.lines() {
-        if let Some(rest) = line.split("page size of ").nth(1)
-            && let Some(n) = rest.split_whitespace().next().and_then(|v| v.parse().ok())
-        {
-            page_size = n;
-            continue;
-        }
-        let val = |prefix: &str| -> Option<u64> {
-            line.strip_prefix(prefix)?
-                .trim()
-                .trim_end_matches('.')
-                .parse::<u64>()
-                .ok()
-        };
-        if let Some(v) = val("Pages active:") {
-            active = v;
-            saw_any = true;
-        } else if let Some(v) = val("Pages wired down:") {
-            wired = v;
-            saw_any = true;
-        } else if let Some(v) = val("Pages occupied by compressor:") {
-            compressed = v;
-            saw_any = true;
-        }
-    }
-    if !saw_any {
-        return None;
-    }
-    let used = u128::from(active.saturating_add(wired).saturating_add(compressed))
-        .saturating_mul(u128::from(page_size));
-    let pct = (used.saturating_mul(100) / u128::from(total_bytes)).min(100);
-    u8::try_from(pct).ok()
 }
 
 fn format_elapsed(ms: i64) -> String {
@@ -391,27 +234,34 @@ mod tests {
 
     #[test]
     fn proc_parsers_extract_load_and_ram() {
-        assert_eq!(parse_proc_loadavg("1.42 0.98 0.77 2/512 12345"), Some(1.42));
+        assert_eq!(
+            host_metrics::parse_proc_loadavg("1.42 0.98 0.77 2/512 12345"),
+            Some(1.42)
+        );
         let meminfo = "MemTotal:       16000000 kB\nMemFree:         2000000 kB\nMemAvailable:    4000000 kB\n";
-        assert_eq!(parse_proc_meminfo(meminfo), Some(75));
+        assert_eq!(host_metrics::parse_proc_meminfo_pct(meminfo), Some(75));
     }
 
     #[test]
     fn macos_parsers_extract_load_and_ram() {
-        let sysctl = "{ 2.35 1.90 1.50 }\n17179869184\n";
-        let (load, mem) = parse_macos_sysctl(sysctl);
-        assert_eq!(load, Some(2.35));
-        assert_eq!(mem, Some(17_179_869_184));
+        assert_eq!(
+            host_metrics::parse_macos_loadavg("{ 2.35 1.90 1.50 }\n"),
+            Some(2.35)
+        );
 
         let vm = "\
 Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
-Pages active:                            300000.
+Anonymous pages:                         350000.
+Pages purgeable:                          50000.
 Pages inactive:                          100000.
 Pages wired down:                        150000.
 Pages occupied by compressor:            100000.
 ";
-        assert_eq!(parse_macos_vm_stat(vm, 17_179_869_184), Some(52));
+        assert_eq!(
+            host_metrics::parse_macos_vm_stat_pct(vm, 17_179_869_184),
+            Some(52)
+        );
     }
 
     #[test]

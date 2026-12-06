@@ -3,18 +3,18 @@
     reason = "integration test helpers panic directly on setup failure"
 )]
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{Admission, Buffer, Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::io::AsyncReadExt;
 use tokio::sync::broadcast;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
-type Bodies = Arc<Mutex<Vec<Value>>>;
+type Bodies = common::Seen;
 
 fn response(delta: Value, finish: Option<&str>, input: u64) -> String {
     let frames = [
@@ -22,7 +22,7 @@ fn response(delta: Value, finish: Option<&str>, input: u64) -> String {
         json!({"choices":[{"index":0,"delta":{},"finish_reason":finish}]}),
         json!({"choices":[],"usage":{"prompt_tokens":input,"completion_tokens":50000,"completion_tokens_details":{"reasoning_tokens":49000},"prompt_tokens_details":{"cached_tokens":input / 2}}}),
     ];
-    let mut out: String = frames.iter().map(|v| format!("data: {v}\n\n")).collect();
+    let mut out: String = frames.into_iter().map(common::chunk).collect();
     if finish.is_some() {
         out.push_str("data: [DONE]\n\n");
     }
@@ -53,39 +53,14 @@ async fn serve_gated(
     scripts: Vec<String>,
     summary: Option<Arc<tokio::sync::Notify>>,
 ) -> Result<(String, Bodies), std::io::Error> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&bodies);
     tokio::spawn(async move {
         for (index, script) in scripts.into_iter().enumerate() {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0; 8192];
-            loop {
-                let n = socket.read(&mut chunk).await.unwrap();
-                assert_ne!(n, 0);
-                buf.extend_from_slice(&chunk[..n]);
-                let headers = String::from_utf8_lossy(&buf);
-                if let Some(end) = headers.find("\r\n\r\n") {
-                    let len = headers[..end]
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")?
-                                .trim()
-                                .parse::<usize>()
-                                .ok()
-                        })
-                        .unwrap();
-                    if buf.len() >= end + 4 + len {
-                        seen.lock()
-                            .unwrap()
-                            .push(serde_json::from_slice(&buf[end + 4..end + 4 + len]).unwrap());
-                        break;
-                    }
-                }
-            }
+            let body = common::read_json(&mut socket).await.unwrap();
+            seen.lock().unwrap().push(body);
             if index == 1
                 && let Some(summary) = &summary
             {
@@ -95,9 +70,7 @@ async fn serve_gated(
                     tokio::time::timeout(Duration::from_secs(5), socket.read(&mut closed)).await;
                 continue;
             }
-            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").await.unwrap();
-            socket.write_all(script.as_bytes()).await.unwrap();
-            socket.shutdown().await.unwrap();
+            common::write_sse(&mut socket, &script).await.unwrap();
         }
     });
     Ok((url, bodies))
@@ -121,19 +94,10 @@ async fn open(
     tmp: &tempfile::TempDir,
     url: &str,
 ) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
-    let provider = Provider {
-        name: "local".into(),
-        wire: Wire::OpenaiChat,
-        base_url: url.into(),
-        auth: Auth::None,
-        headers: Vec::new(),
-        models: vec![Model {
-            id: "m".into(),
-            ..Model::default()
-        }],
-        reasoning: Reasoning::default(),
-    };
-    let mut cfg = Config::new(vec![provider], tmp.path().join("cred"));
+    let mut cfg = Config::new(
+        vec![common::provider("local", url, "m")],
+        tmp.path().join("cred"),
+    );
     cfg.model = Some("local/m".into());
     let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
     let sid = kernel

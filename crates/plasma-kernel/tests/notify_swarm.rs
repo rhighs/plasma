@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::Path;
@@ -6,17 +8,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
 use tokio::sync::watch;
 
 type Err = Box<dyn std::error::Error>;
 type Test = Result<(), Err>;
 
-const HEAD: &str =
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+const FAST_WINDOW: Duration = Duration::from_millis(80);
+const FAST_GAP: Duration = Duration::from_millis(300);
 
 enum Reply {
     Text(String),
@@ -34,133 +35,67 @@ struct Gauge {
 }
 
 type Handler = Arc<dyn Fn(&Value) -> Reply + Send + Sync>;
-type Seen = Arc<Mutex<Vec<Value>>>;
-
-fn chunk(v: Value) -> String {
-    format!("data: {v}\n\n")
-}
-
-fn text_chunks(t: &str) -> Vec<String> {
-    vec![
-        chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})),
-        chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})),
-        chunk(json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}})),
-        "data: [DONE]\n\n".into(),
-    ]
-}
+type Seen = common::Seen;
 
 fn call_chunks(cs: &[(String, Value)]) -> Vec<String> {
-    let calls: Vec<Value> = cs
+    let refs: Vec<(&str, &str, Value)> = cs
         .iter()
-        .enumerate()
-        .map(|(i, (id, args))| {
-            json!({"index": i, "id": id, "type": "function", "function": {"name": "agent", "arguments": args.to_string()}})
-        })
+        .map(|(id, args)| (id.as_str(), "agent", args.clone()))
         .collect();
-    vec![
-        chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
-        chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
-        "data: [DONE]\n\n".into(),
-    ]
+    common::sse_calls_chunks(&refs)
 }
 
-async fn read_body(sock: &mut TcpStream) -> std::io::Result<Vec<u8>> {
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 8192];
-    loop {
-        let n = sock.read(&mut tmp).await?;
-        buf.extend_from_slice(&tmp[..n]);
-        let text = String::from_utf8_lossy(&buf).to_string();
-        if let Some(end) = text.find("\r\n\r\n") {
-            let len = text[..end]
-                .lines()
-                .find_map(|l| {
-                    l.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                })
-                .unwrap_or(0);
-            if buf.len() >= end + 4 + len {
-                return Ok(buf[end + 4..end + 4 + len].to_vec());
-            }
-        }
-        if n == 0 {
-            return Err(std::io::ErrorKind::UnexpectedEof.into());
-        }
-    }
-}
-
-async fn answer(mut sock: TcpStream, h: Handler, seen: Seen) -> std::io::Result<()> {
-    let body: Value = serde_json::from_slice(&read_body(&mut sock).await?)?;
-    if let Ok(mut s) = seen.lock() {
-        s.push(body.clone());
-    }
+async fn answer(mut sock: TcpStream, body: Value, h: Handler) -> std::io::Result<()> {
     let chunks = match h(&body) {
-        Reply::Text(t) => text_chunks(&t),
+        Reply::Text(t) => common::sse_text_chunks(&t),
         Reply::Calls(cs) => call_chunks(&cs),
         Reply::After(d, t) => {
             tokio::time::sleep(d).await;
-            text_chunks(&t)
+            common::sse_text_chunks(&t)
         }
         Reply::Gated(mut rx, t) => {
             let _ = rx.wait_for(|open| *open).await;
-            text_chunks(&t)
+            common::sse_text_chunks(&t)
         }
         Reply::Held(g, t) => {
             let open = g.open.fetch_add(1, Ordering::SeqCst) + 1;
             g.peak.fetch_max(open, Ordering::SeqCst);
             tokio::time::sleep(Duration::from_millis(60)).await;
             g.open.fetch_sub(1, Ordering::SeqCst);
-            text_chunks(&t)
+            common::sse_text_chunks(&t)
         }
         Reply::Hang => {
-            sock.write_all(HEAD.as_bytes()).await?;
+            sock.write_all(common::SSE_HEAD.as_bytes()).await?;
             tokio::time::sleep(Duration::from_secs(3600)).await;
             return Ok(());
         }
     };
-    sock.write_all(HEAD.as_bytes()).await?;
-    for c in chunks {
-        sock.write_all(c.as_bytes()).await?;
-    }
-    sock.shutdown().await
+    common::write_sse_chunks(&mut sock, &chunks).await
 }
 
-async fn serve(h: Handler) -> std::io::Result<(String, Seen)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
-    let seen: Seen = Arc::default();
-    let log = Arc::clone(&seen);
-    tokio::spawn(async move {
-        while let Ok((sock, _)) = listener.accept().await {
-            tokio::spawn(answer(sock, Arc::clone(&h), Arc::clone(&log)));
+async fn serve(h: Handler) -> std::io::Result<(common::Server, Seen)> {
+    common::Server::spawn_json(move |body, sock| {
+        let h = Arc::clone(&h);
+        async move {
+            let _ = answer(sock, body, h).await;
         }
-    });
-    Ok((url, seen))
+    })
+    .await
 }
 
 fn cfg(dir: &Path, url: &str) -> Config {
-    let provider = Provider {
-        name: "fake".into(),
-        wire: Wire::OpenaiChat,
-        base_url: url.into(),
-        auth: Auth::None,
-        headers: Vec::new(),
-        models: vec![Model {
-            id: "m1".into(),
-            ..Model::default()
-        }],
-        reasoning: Reasoning::default(),
-    };
-    let mut c = Config::new(vec![provider], dir.join("cred"));
-    c.model = Some("fake/m1".into());
+    common::cfg(dir, url)
+}
+
+fn fast_cfg(dir: &Path, url: &str) -> Config {
+    let mut c = common::cfg(dir, url);
+    c.notify_window = FAST_WINDOW;
+    c.notify_gap = FAST_GAP;
     c
 }
 
 fn is_parent(b: &Value) -> bool {
-    b["tools"]
-        .as_array()
-        .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"))
+    common::is_lead(b)
 }
 
 fn index(b: &Value, pat: &str) -> Option<usize> {
@@ -294,25 +229,31 @@ fn swarm_handler(n: usize, wait: fn(usize) -> Duration) -> Handler {
     })
 }
 
+async fn settle(k: &Kernel, sid: &str) -> Test {
+    until("idle", || async { Ok(!k.running(sid)) }).await?;
+    tokio::time::sleep(FAST_GAP + FAST_WINDOW).await;
+    until("still idle", || async { Ok(!k.running(sid)) }).await
+}
+
 async fn swarm(
     n: usize,
     wait: fn(usize) -> Duration,
-) -> Result<(Kernel, String, Seen, tempfile::TempDir), Err> {
+) -> Result<(Kernel, String, Seen, common::Server, tempfile::TempDir), Err> {
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
     std::fs::create_dir_all(&work)?;
-    let (url, seen) = serve(swarm_handler(n, wait)).await?;
-    let k = Kernel::open(&data, cfg(&data, &url))?;
+    let (srv, seen) = serve(swarm_handler(n, wait)).await?;
+    let k = Kernel::open(&data, fast_cfg(&data, &srv.url))?;
     let sid = session(&k, &work).await?;
     k.prompt(&sid, "r1", "go").await?;
     until("every result", || delivered(&k, &sid, n)).await?;
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    Ok((k, sid, seen, tmp))
+    settle(&k, &sid).await?;
+    Ok((k, sid, seen, srv, tmp))
 }
 
 #[tokio::test]
 async fn a_burst_of_children_delivers_every_result_once_in_few_wakeups() -> Test {
-    let (k, sid, seen, _tmp) = swarm(60, |_| Duration::ZERO).await?;
+    let (k, sid, seen, _srv, _tmp) = swarm(60, |_| Duration::ZERO).await?;
     exactly_once(&k, &sid, &seen, 60).await?;
     let calls = parents(&seen)?.len();
     assert!(calls <= 6, "{calls} parent model calls");
@@ -322,7 +263,8 @@ async fn a_burst_of_children_delivers_every_result_once_in_few_wakeups() -> Test
 
 #[tokio::test]
 async fn staggered_completions_wake_the_parent_a_bounded_number_of_times() -> Test {
-    let (k, sid, seen, _tmp) = swarm(60, |i| Duration::from_millis(100 * (i % 30) as u64)).await?;
+    let (k, sid, seen, _srv, _tmp) =
+        swarm(60, |i| Duration::from_millis(15 * (i % 30) as u64)).await?;
     exactly_once(&k, &sid, &seen, 60).await?;
     let calls = parents(&seen)?.len();
     assert!(calls <= 8, "{calls} parent model calls");
@@ -346,8 +288,8 @@ async fn long_results_are_clipped_and_messages_stay_bounded() -> Test {
         let i = index(b, "swarm-task-").unwrap_or(0);
         Reply::Text(format!("{} {}", done(i), "x".repeat(9000)))
     });
-    let (url, _) = serve(h).await?;
-    let k = Kernel::open(&data, cfg(&data, &url))?;
+    let (srv, _) = serve(h).await?;
+    let k = Kernel::open(&data, fast_cfg(&data, &srv.url))?;
     let sid = session(&k, &work).await?;
     k.prompt(&sid, "r1", "go").await?;
     until("every result", || delivered(&k, &sid, 12)).await?;
@@ -395,12 +337,18 @@ async fn a_restart_mid_burst_neither_repeats_nor_drops_a_result() -> Test {
         };
         Reply::Gated(gate.clone(), done(i))
     });
-    let (url, seen) = serve(h).await?;
-    let k = Kernel::open(&data, cfg(&data, &url))?;
+    let (srv, seen) = serve(h).await?;
+    let k = Kernel::open(&data, fast_cfg(&data, &srv.url))?;
     let sid = session(&k, &work).await?;
     k.prompt(&sid, "r1", "go").await?;
     until("every child", || async {
-        Ok(k.tasks(&sid).await?.len() == 60)
+        Ok(seen
+            .lock()
+            .map_err(|_| "poisoned")?
+            .iter()
+            .filter(|b| !is_parent(b))
+            .count()
+            == 60)
     })
     .await?;
     open_a.send(true)?;
@@ -430,12 +378,13 @@ async fn a_restart_mid_burst_neither_repeats_nor_drops_a_result() -> Test {
     );
     k.shutdown().await;
     drop(k);
+    drop(srv);
 
     let h: Handler = Arc::new(|_| Reply::Text("noted".into()));
-    let (url, seen) = serve(h).await?;
-    let k = Kernel::open(&data, cfg(&data, &url))?;
+    let (srv, seen) = serve(h).await?;
+    let k = Kernel::open(&data, fast_cfg(&data, &srv.url))?;
     until("every result", || delivered(&k, &sid, 60)).await?;
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    settle(&k, &sid).await?;
     exactly_once(&k, &sid, &seen, 60).await?;
     let calls = parents(&seen)?.len();
     assert!(calls <= 6, "{calls} parent model calls");
@@ -448,8 +397,8 @@ async fn a_lone_completion_reaches_the_parent_within_the_coalescing_window() -> 
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
     std::fs::create_dir_all(&work)?;
-    let (url, _) = serve(swarm_handler(1, |_| Duration::from_millis(300))).await?;
-    let k = Kernel::open(&data, cfg(&data, &url))?;
+    let (srv, _) = serve(swarm_handler(1, |_| Duration::from_millis(50))).await?;
+    let k = Kernel::open(&data, cfg(&data, &srv.url))?;
     let sid = session(&k, &work).await?;
     let mut rx = k.subscribe();
     k.prompt(&sid, "r1", "go").await?;
@@ -497,8 +446,8 @@ async fn a_cap_runs_at_most_that_many_children_and_every_one_completes() -> Test
         let i = index(b, "swarm-task-").unwrap_or(0);
         Reply::Held(Arc::clone(&g), done(i))
     });
-    let (url, _) = serve(h).await?;
-    let mut c = cfg(&data, &url);
+    let (srv, _) = serve(h).await?;
+    let mut c = fast_cfg(&data, &srv.url);
     c.max_agents = Some(cap);
     let k = Kernel::open(&data, c)?;
     let sid = session(&k, &work).await?;
@@ -547,8 +496,8 @@ async fn a_child_cancelled_while_it_waits_for_a_place_never_runs() -> Test {
         let i = index(b, "swarm-task-").unwrap_or(0);
         Reply::Gated(gate.clone(), done(i))
     });
-    let (url, seen) = serve(h).await?;
-    let mut c = cfg(&data, &url);
+    let (srv, seen) = serve(h).await?;
+    let mut c = fast_cfg(&data, &srv.url);
     c.max_agents = Some(1);
     let k = Kernel::open(&data, c)?;
     let sid = session(&k, &work).await?;
@@ -605,8 +554,8 @@ async fn running_children_add_no_receivers_to_the_event_bus() -> Test {
         let i = index(b, "swarm-task-").unwrap_or(0);
         Reply::Gated(gate.clone(), done(i))
     });
-    let (url, seen) = serve(h).await?;
-    let k = Kernel::open(&data, cfg(&data, &url))?;
+    let (srv, seen) = serve(h).await?;
+    let k = Kernel::open(&data, fast_cfg(&data, &srv.url))?;
     let base = k.bus_receivers();
     let sid = session(&k, &work).await?;
     k.prompt(&sid, "r1", "go").await?;

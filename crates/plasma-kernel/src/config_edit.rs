@@ -23,14 +23,6 @@ pub fn escape_toml_string(val: &str) -> String {
     out
 }
 
-pub fn header(line: &str) -> Option<&str> {
-    let t = line.split('#').next().unwrap_or(line).trim();
-    if t.starts_with("[[") {
-        return None;
-    }
-    Some(t.strip_prefix('[')?.strip_suffix(']')?.trim())
-}
-
 pub fn assign(
     text: &str,
     table: &str,
@@ -133,7 +125,7 @@ pub fn persist_with_aliases(
 
 #[cfg(test)]
 mod tests {
-    use super::{assign, escape_toml_string, header, persist, persist_with_aliases};
+    use super::{assign, escape_toml_string, persist, persist_with_aliases};
 
     #[test]
     fn assign_replaces_inserts_and_keeps_the_rest() -> Result<(), String> {
@@ -158,13 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn header_recognizes_tables_with_inline_comments() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(header("[web] # comment"), Some("web"));
-        assert_eq!(header("  [ web.search ] # [ignored]"), Some("web.search"));
-        assert_eq!(header("[[rule]] # comment"), None);
-        assert_eq!(header("# [web]"), None);
-        assert_eq!(header("[web] trailing"), None);
-
+    fn assign_recognizes_tables_with_inline_comments() -> Result<(), Box<dyn std::error::Error>> {
         let t = "[web] # comment\nallow_private = false\n";
         let out = assign(t, "web", "allow_private", "true", &[])?;
         assert_eq!(out.matches("[web]").count(), 1, "{out}");

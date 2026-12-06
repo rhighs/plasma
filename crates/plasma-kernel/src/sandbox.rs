@@ -170,7 +170,7 @@ impl Kernel {
         Self::open_validated_sandbox_with_cap(store, cfg, runner, policy, daemon_cap)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by sandbox unit tests"))]
+    #[cfg(all(test, unix))]
     fn open_validated_sandbox(
         store: &Path,
         cfg: Config,

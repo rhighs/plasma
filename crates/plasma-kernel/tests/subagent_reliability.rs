@@ -1,3 +1,5 @@
+mod common;
+
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -5,16 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{ACTIVITY, Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
 
 type Err = Box<dyn std::error::Error>;
 type Test = Result<(), Err>;
-
-const HEAD: &str =
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
 
 enum Reply {
     Text(String),
@@ -25,98 +23,42 @@ enum Reply {
 
 type Handler = Arc<dyn Fn(&Value) -> Reply + Send + Sync>;
 
-fn chunk(v: Value) -> String {
-    format!("data: {v}\n\n")
-}
-
-fn text_chunks(t: &str) -> Vec<String> {
-    vec![
-        chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})),
-        chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})),
-        chunk(json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}})),
-        "data: [DONE]\n\n".into(),
-    ]
-}
-
 fn call_chunks(cs: &[(String, String, Value)]) -> Vec<String> {
-    let calls: Vec<Value> = cs
+    let refs: Vec<(&str, &str, Value)> = cs
         .iter()
-        .enumerate()
-        .map(|(i, (id, name, args))| {
-            json!({
-                "index": i,
-                "id": id,
-                "type": "function",
-                "function": {"name": name, "arguments": args.to_string()}
-            })
-        })
+        .map(|(id, name, args)| (id.as_str(), name.as_str(), args.clone()))
         .collect();
-    vec![
-        chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
-        chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
-        "data: [DONE]\n\n".into(),
-    ]
-}
-
-async fn read_body(sock: &mut TcpStream) -> std::io::Result<Vec<u8>> {
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 8192];
-    loop {
-        let n = sock.read(&mut tmp).await?;
-        buf.extend_from_slice(&tmp[..n]);
-        let text = String::from_utf8_lossy(&buf).to_string();
-        if let Some(end) = text.find("\r\n\r\n") {
-            let len = text[..end]
-                .lines()
-                .find_map(|l| {
-                    l.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                })
-                .unwrap_or(0);
-            if buf.len() >= end + 4 + len {
-                return Ok(buf[end + 4..end + 4 + len].to_vec());
-            }
-        }
-        if n == 0 {
-            return Err(std::io::ErrorKind::UnexpectedEof.into());
-        }
-    }
+    common::sse_calls_chunks(&refs)
 }
 
 async fn answer(mut sock: TcpStream, h: Handler) -> std::io::Result<()> {
-    let body: Value = serde_json::from_slice(&read_body(&mut sock).await?)?;
+    let body = common::read_json(&mut sock).await?;
     let chunks = match h(&body) {
-        Reply::Text(t) => text_chunks(&t),
+        Reply::Text(t) => common::sse_text_chunks(&t),
         Reply::Calls(cs) => call_chunks(&cs),
         Reply::Status {
             status,
             retry_after,
         } => {
-            let payload = r#"{"error":{"message":"transient overload"}}"#;
-            let resp = format!(
-                "HTTP/1.1 {status} Error\r\ncontent-type: application/json\r\nretry-after: {retry_after}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
-                payload.len()
-            );
-            sock.write_all(resp.as_bytes()).await?;
-            return sock.shutdown().await;
+            return common::write_http_error(
+                &mut sock,
+                status,
+                retry_after,
+                r#"{"error":{"message":"transient overload"}}"#,
+            )
+            .await;
         }
         Reply::Hang => {
-            sock.write_all(HEAD.as_bytes()).await?;
+            sock.write_all(common::SSE_HEAD.as_bytes()).await?;
             tokio::time::sleep(Duration::from_secs(3600)).await;
             return Ok(());
         }
     };
-    sock.write_all(HEAD.as_bytes()).await?;
-    for c in chunks {
-        sock.write_all(c.as_bytes()).await?;
-    }
-    sock.shutdown().await
+    common::write_sse_chunks(&mut sock, &chunks).await
 }
 
 async fn serve(h: Handler) -> std::io::Result<String> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     tokio::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
             tokio::spawn(answer(sock, Arc::clone(&h)));
@@ -126,27 +68,11 @@ async fn serve(h: Handler) -> std::io::Result<String> {
 }
 
 fn cfg(dir: &Path, url: &str) -> Config {
-    let provider = Provider {
-        name: "fake".into(),
-        wire: Wire::OpenaiChat,
-        base_url: url.into(),
-        auth: Auth::None,
-        headers: Vec::new(),
-        models: vec![Model {
-            id: "m1".into(),
-            ..Model::default()
-        }],
-        reasoning: Reasoning::default(),
-    };
-    let mut c = Config::new(vec![provider], dir.join("cred"));
-    c.model = Some("fake/m1".into());
-    c
+    common::cfg(dir, url)
 }
 
 fn is_parent(b: &Value) -> bool {
-    b["tools"]
-        .as_array()
-        .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"))
+    common::is_lead(b)
 }
 
 fn is_activity_call(b: &Value) -> bool {

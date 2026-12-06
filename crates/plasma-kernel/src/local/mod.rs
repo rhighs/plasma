@@ -1068,7 +1068,6 @@ impl Backend for Local {
             };
             self.0.k.set_resource_config(next);
             if env == crate::Environment::Sandbox
-                && next.enabled
                 && let Some(runner) = self.0.k.sandbox_runner()
             {
                 let env_cap = self.0.k.governor().env_capacity();

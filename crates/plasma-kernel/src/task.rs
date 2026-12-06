@@ -163,14 +163,9 @@ pub(crate) struct WorktreePlan {
 }
 
 fn plain_path(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    #[cfg(windows)]
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
-        return rest.to_owned();
-    }
-    s.into_owned()
+    plasma_tools::strip_windows_verbatim(p.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
 }
 
 async fn plan_worktree(

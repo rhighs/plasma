@@ -57,8 +57,7 @@ pub(crate) fn spec() -> Tool {
         name: NAME.into(),
         description: "Live checklist shared across the session and any subagents. \
             Use for 3+ step plans: pass `steps` to set/replace the full ordered list, \
-            or `updates` (or `step` + `status`) so parallel teammates update their own slice \
-            (`pending`, `in_progress`, `done`, `skipped`, `failed`) with optional `owner`."
+            or `updates` so parallel teammates update their own slice with optional `owner`."
             .into(),
         schema: json!({
             "type": "object",
@@ -91,12 +90,7 @@ pub(crate) fn spec() -> Tool {
                         },
                         "additionalProperties": false
                     }
-                },
-                "id": { "type": "string" },
-                "step": { "type": "string", "description": "Single-step shorthand: id, number, or title" },
-                "title": { "type": "string" },
-                "status": { "enum": ["pending", "in_progress", "done", "skipped", "failed"] },
-                "owner": { "type": "string" }
+                }
             },
             "additionalProperties": false
         }),

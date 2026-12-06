@@ -3,98 +3,48 @@
     reason = "integration test helpers panic directly on setup failure"
 )]
 
+mod common;
+
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use plasma_kernel::{Admission, Attachment, Config, Error, Kernel, NewSession, kind};
-use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-    sync::Semaphore,
-};
+use tokio::sync::Semaphore;
 
 struct Replay {
-    url: String,
-    requests: Arc<Mutex<Vec<Value>>>,
+    server: common::Server,
+    requests: common::Seen,
     gate: Arc<Semaphore>,
-    task: tokio::task::JoinHandle<()>,
 }
 
 impl Replay {
     async fn new() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let requests = Arc::new(Mutex::new(Vec::new()));
         let gate = Arc::new(Semaphore::new(0));
-        let captured = Arc::clone(&requests);
         let permits = Arc::clone(&gate);
-        let task = tokio::spawn(async move {
-            loop {
-                let Ok((stream, _)) = listener.accept().await else {
-                    break;
-                };
-                let captured = Arc::clone(&captured);
-                let permits = Arc::clone(&permits);
-                tokio::spawn(async move {
-                    let mut stream = stream;
-                    let mut buf = Vec::new();
-                    let mut chunk = [0u8; 8192];
-                    loop {
-                        let n = stream.read(&mut chunk).await.unwrap();
-                        if n == 0 {
-                            return;
-                        }
-                        buf.extend_from_slice(&chunk[..n]);
-                        let text = String::from_utf8_lossy(&buf);
-                        if let Some(end) = text.find("\r\n\r\n") {
-                            let len: usize = text[..end]
-                                .lines()
-                                .find_map(|l| {
-                                    l.to_ascii_lowercase()
-                                        .strip_prefix("content-length:")
-                                        .and_then(|v| v.trim().parse().ok())
-                                })
-                                .unwrap();
-                            if buf.len() >= end + 4 + len {
-                                captured.lock().unwrap().push(
-                                    serde_json::from_slice(&buf[end + 4..end + 4 + len]).unwrap(),
-                                );
-                                break;
-                            }
-                        }
-                    }
-                    permits.acquire().await.unwrap().forget();
-                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n").await;
-                    let _ = stream.shutdown().await;
-                });
+        let (server, requests) = common::Server::spawn_json(move |_, mut stream| {
+            let permits = Arc::clone(&permits);
+            async move {
+                permits.acquire().await.unwrap().forget();
+                let _ = common::write_sse(&mut stream, &common::sse_text("ok")).await;
             }
-        });
+        })
+        .await
+        .unwrap();
         Self {
-            url,
+            server,
             requests,
             gate,
-            task,
         }
     }
 
     fn config(&self, dir: &TempDir) -> Config {
-        let provider = Provider {
-            name: "local".into(),
-            wire: Wire::OpenaiChat,
-            base_url: self.url.clone(),
-            auth: Auth::None,
-            headers: Vec::new(),
-            models: vec![Model {
-                id: "test".into(),
-                ..Model::default()
-            }],
-            reasoning: Reasoning::default(),
-        };
-        let mut cfg = Config::new(vec![provider], dir.path().join("creds"));
+        let mut cfg = Config::new(
+            vec![common::provider("local", &self.server.url, "test")],
+            dir.path().join("creds"),
+        );
         cfg.model = Some("local/test".into());
         cfg
     }
@@ -107,12 +57,6 @@ impl Replay {
         })
         .await
         .unwrap();
-    }
-}
-
-impl Drop for Replay {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

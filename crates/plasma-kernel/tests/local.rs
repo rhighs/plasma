@@ -1,3 +1,5 @@
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,8 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-const SSE_HEAD: &str =
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+const SSE_HEAD: &str = common::SSE_HEAD;
 const WAIT: Duration = Duration::from_secs(10);
 
 struct Script {
@@ -27,7 +28,7 @@ struct Script {
 }
 
 fn chunk(v: Value) -> String {
-    format!("data: {v}\n\n")
+    common::chunk(v)
 }
 
 fn text(parts: &[&str]) -> Script {
@@ -54,16 +55,9 @@ fn tool(id: &str, name: &str, args: Value) -> Script {
 }
 
 fn tools(calls: &[(&str, &str, Value)]) -> Script {
-    let calls: Vec<_> = calls.iter().enumerate().map(|(i, (id, name, args))| {
-        json!({"index":i,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
-    }).collect();
     Script {
         head: None,
-        chunks: vec![
-            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
-            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
-            "data: [DONE]\n\n".into(),
-        ],
+        chunks: common::sse_calls_chunks(calls),
         hang: false,
     }
 }
@@ -109,8 +103,7 @@ async fn gated_provider(
     bodies: Bodies,
     release: Option<CancellationToken>,
 ) -> std::io::Result<String> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     tokio::spawn(async move {
         for s in scripts {
             let Ok((mut sock, _)) = listener.accept().await else {
@@ -157,27 +150,7 @@ async fn gated_provider(
 }
 
 async fn read_request(sock: &mut tokio::net::TcpStream) -> Option<String> {
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 8192];
-    loop {
-        let n = sock.read(&mut tmp).await.ok().filter(|n| *n > 0)?;
-        buf.extend_from_slice(&tmp[..n]);
-        let t = String::from_utf8_lossy(&buf).to_string();
-        let Some(end) = t.find("\r\n\r\n") else {
-            continue;
-        };
-        let len = t[..end]
-            .lines()
-            .find_map(|l| {
-                l.to_ascii_lowercase()
-                    .strip_prefix("content-length:")
-                    .and_then(|v| v.trim().parse::<usize>().ok())
-            })
-            .unwrap_or(0);
-        if buf.len() >= end + 4 + len {
-            return Some(String::from_utf8_lossy(&buf[end + 4..]).into_owned());
-        }
-    }
+    common::read_http(sock).await.ok().map(|req| req.text())
 }
 
 struct Harness {

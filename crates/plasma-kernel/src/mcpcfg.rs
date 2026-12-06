@@ -140,37 +140,24 @@ fn shown(p: &Path) -> String {
     }
 }
 
-fn unique_tmp(file: &Path) -> PathBuf {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = file
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".to_owned());
-    file.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()))
-}
-
 fn private(file: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     let err = |e: std::io::Error| format!("{}: {e}", file.display());
     let dir = file.parent().ok_or("no parent directory")?;
     std::fs::create_dir_all(dir).map_err(err)?;
-    let tmp = unique_tmp(file);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(err)?;
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut f = opts.open(&tmp).map_err(err)?;
-    if let Err(e) = f.write_all(text.as_bytes()).and_then(|()| f.flush()) {
-        drop(f);
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err(e));
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(err)?;
     }
-    drop(f);
-    if let Err(e) = std::fs::rename(&tmp, file) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err(e));
-    }
+    tmp.as_file_mut()
+        .write_all(text.as_bytes())
+        .and_then(|()| tmp.as_file().sync_all())
+        .map_err(err)?;
+    tmp.persist(file).map_err(|e| err(e.error))?;
     Ok(())
 }
 
@@ -232,92 +219,50 @@ fn build(creds: &Path, d: &Draft) -> Result<plasma_mcp::File, String> {
     Ok(f)
 }
 
-fn q(s: &str) -> String {
-    crate::config_edit::escape_toml_string(s)
-}
-
-fn key(k: &str) -> String {
-    if !k.is_empty()
-        && k.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        k.to_owned()
-    } else {
-        q(k)
-    }
-}
-
-fn list(v: &[String]) -> String {
-    format!(
-        "[{}]",
-        v.iter().map(|s| q(s)).collect::<Vec<_>>().join(", ")
-    )
-}
-
-fn render(name: &str, f: &plasma_mcp::File) -> String {
-    let mut o = format!("[mcp.{name}]\n");
+fn build_table(f: &plasma_mcp::File) -> Result<toml_edit::Table, String> {
+    let mut t = toml_edit::Table::new();
     if let Some(c) = &f.command {
-        o.push_str(&format!("command = {}\n", q(c)));
+        t["command"] = toml_edit::value(c.as_str());
     }
     if !f.args.is_empty() {
-        o.push_str(&format!("args = {}\n", list(&f.args)));
+        let mut arr = toml_edit::Array::new();
+        for a in &f.args {
+            arr.push(a.as_str());
+        }
+        t["args"] = toml_edit::value(arr);
     }
     if let Some(c) = &f.cwd {
-        o.push_str(&format!("cwd = {}\n", q(&c.to_string_lossy())));
+        t["cwd"] = toml_edit::value(c.to_string_lossy().as_ref());
     }
     if let Some(u) = &f.url {
-        o.push_str(&format!("url = {}\n", q(u)));
+        t["url"] = toml_edit::value(u.as_str());
     }
     if let Some(e) = f.enabled {
-        o.push_str(&format!("enabled = {e}\n"));
+        t["enabled"] = toml_edit::value(e);
     }
-    if let Some(t) = &f.tools {
-        o.push_str(&format!("tools = {}\n", list(t)));
+    if let Some(tools) = &f.tools {
+        let mut arr = toml_edit::Array::new();
+        for item in tools {
+            arr.push(item.as_str());
+        }
+        t["tools"] = toml_edit::value(arr);
     }
-    if let Some(t) = f.timeout_s {
-        o.push_str(&format!("timeout_s = {t}\n"));
+    if let Some(timeout) = f.timeout_s {
+        let n =
+            i64::try_from(timeout).map_err(|_| format!("timeout_s `{timeout}` is too large"))?;
+        t["timeout_s"] = toml_edit::value(n);
     }
     for (title, m) in [("env", &f.env), ("headers", &f.headers)] {
         if m.is_empty() {
             continue;
         }
-        o.push_str(&format!("\n[mcp.{name}.{title}]\n"));
+        let mut sub = toml_edit::Table::new();
         for (k, v) in m {
-            o.push_str(&format!("{} = {}\n", key(k), q(v)));
+            sub[k.as_str()] = toml_edit::value(v.as_str());
         }
+        t[title] = toml_edit::Item::Table(sub);
     }
-    o
-}
-
-fn header_of(line: &str) -> Option<&str> {
-    crate::config_edit::header(line)
-}
-
-fn is_server_header(header: &str, own: &str, sub: &str) -> bool {
-    header == own || header.starts_with(sub)
-}
-
-fn ranges(text: &str, name: &str) -> Vec<(usize, usize)> {
-    let own = format!("mcp.{name}");
-    let sub = format!("mcp.{name}.");
-    let lines: Vec<&str> = text.lines().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        if header_of(lines[i]).is_some_and(|h| is_server_header(h, &own, &sub)) {
-            let a = i;
-            i += 1;
-            while i < lines.len()
-                && header_of(lines[i]).is_none_or(|h| is_server_header(h, &own, &sub))
-            {
-                i += 1;
-            }
-            out.push((a, i));
-        } else {
-            i += 1;
-        }
-    }
-    out
+    Ok(t)
 }
 
 fn read(file: &Path) -> Result<String, String> {
@@ -329,56 +274,106 @@ fn read(file: &Path) -> Result<String, String> {
 }
 
 pub fn save(file: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
     let err = |e: std::io::Error| format!("{}: {e}", file.display());
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(err)?;
+    let dir = match file.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            std::fs::create_dir_all(p).map_err(err)?;
+            p
+        }
+        _ => Path::new("."),
+    };
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(err)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = std::fs::metadata(file)
+            .map(|m| m.permissions())
+            .unwrap_or_else(|_| std::fs::Permissions::from_mode(0o600));
+        let _ = tmp.as_file().set_permissions(perms);
     }
-    let tmp = unique_tmp(file);
-    if let Err(e) = std::fs::write(&tmp, text) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("{}: {e}", tmp.display()));
-    }
+    #[cfg(not(unix))]
     if let Ok(m) = std::fs::metadata(file) {
-        let _ = std::fs::set_permissions(&tmp, m.permissions());
+        let _ = tmp.as_file().set_permissions(m.permissions());
     }
-    if let Err(e) = std::fs::rename(&tmp, file) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err(e));
-    }
+    tmp.as_file_mut()
+        .write_all(text.as_bytes())
+        .and_then(|()| tmp.as_file().sync_all())
+        .map_err(err)?;
+    tmp.persist(file).map_err(|e| err(e.error))?;
     Ok(())
 }
 
-fn defines(text: &str, name: &str) -> bool {
-    toml::from_str::<Doc>(text).is_ok_and(|d| d.mcp.contains_key(name))
+fn max_position(table: &toml_edit::Table) -> isize {
+    let mut max = table.position().unwrap_or(0);
+    for (_, item) in table.iter() {
+        match item {
+            toml_edit::Item::Table(sub) => max = max.max(max_position(sub)),
+            toml_edit::Item::ArrayOfTables(arr) => {
+                for sub in arr.iter() {
+                    max = max.max(max_position(sub));
+                }
+            }
+            _ => {}
+        }
+    }
+    max
+}
+
+fn assign_positions(table: &mut toml_edit::Table, next: &mut isize) {
+    table.set_position(Some(*next));
+    *next += 1;
+    for (_, item) in table.iter_mut() {
+        if let Some(sub) = item.as_table_mut() {
+            assign_positions(sub, next);
+        }
+    }
 }
 
 fn put(file: &Path, name: &str, f: &plasma_mcp::File) -> Result<(), String> {
     let text = read(file)?;
-    let block = render(name, f);
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let found = ranges(&text, name);
-    if !found.is_empty() {
-        for &(a, b) in found.iter().skip(1).rev() {
-            lines.drain(a..b);
-        }
-        let (a, b) = found[0];
-        let mut rep: Vec<String> = block.lines().map(str::to_owned).collect();
-        if b < lines.len() {
-            rep.push(String::new());
-        }
-        lines.splice(a..b, rep);
-    } else if defines(&text, name) {
-        return Err(format!("{}: edit mcp.{name} by hand", file.display()));
-    } else {
-        if !lines.is_empty() && lines.last().is_some_and(|l| !l.trim().is_empty()) {
-            lines.push(String::new());
-        }
-        lines.extend(block.lines().map(str::to_owned));
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut next_pos = max_position(doc.as_table()) + 1;
+    let mut table = build_table(f)?;
+    if doc.get("mcp").is_none() {
+        let mut mcp = toml_edit::Table::new();
+        mcp.set_implicit(true);
+        doc["mcp"] = toml_edit::Item::Table(mcp);
     }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    let doc: Doc = toml::from_str(&out).map_err(|e| format!("{}: {e}", file.display()))?;
-    if !doc.mcp.contains_key(name) {
+    let mcp_item = doc
+        .get_mut("mcp")
+        .ok_or_else(|| format!("{}: could not write mcp.{name}", file.display()))?;
+    if let Some(inline) = mcp_item.as_inline_table_mut() {
+        inline.insert(
+            name,
+            toml_edit::Value::InlineTable(table.into_inline_table()),
+        );
+    } else if let Some(mcp) = mcp_item.as_table_mut() {
+        if mcp.is_dotted() {
+            mcp.set_dotted(false);
+            mcp.set_implicit(true);
+        }
+        if let Some(pos) = mcp
+            .get(name)
+            .and_then(toml_edit::Item::as_table)
+            .and_then(toml_edit::Table::position)
+        {
+            table.set_position(Some(pos));
+        } else {
+            assign_positions(&mut table, &mut next_pos);
+        }
+        mcp.insert(name, toml_edit::Item::Table(table));
+    } else {
+        return Err(format!("{}: mcp is not a table", file.display()));
+    }
+    let mut out = doc.to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let parsed: Doc = toml::from_str(&out).map_err(|e| format!("{}: {e}", file.display()))?;
+    if !parsed.mcp.contains_key(name) {
         return Err(format!("{}: could not write mcp.{name}", file.display()));
     }
     save(file, &out)
@@ -412,22 +407,25 @@ pub fn remove(cwd: &Path, creds: &Path, name: &str) -> Result<Option<PathBuf>, S
         return Ok(None);
     };
     let text = read(&f.file)?;
-    let found = ranges(&text, name);
-    if found.is_empty() {
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("{}: {e}", f.file.display()))?;
+    let removed = doc
+        .get_mut("mcp")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(|mcp| mcp.remove(name));
+    if removed.is_none() {
         return Err(format!("{}: edit mcp.{name} by hand", f.file.display()));
     }
-    let mut keep: Vec<&str> = text.lines().collect();
-    for &(a, b) in found.iter().rev() {
-        keep.drain(a..b);
-        if a > 0
-            && keep.get(a - 1).is_some_and(|l| l.trim().is_empty())
-            && keep.get(a).is_none_or(|l| l.trim().is_empty())
-        {
-            keep.remove(a - 1);
-        }
+    if doc
+        .get("mcp")
+        .and_then(toml_edit::Item::as_table_like)
+        .is_some_and(toml_edit::TableLike::is_empty)
+    {
+        doc.remove("mcp");
     }
-    let mut out = keep.join("\n");
-    if !out.is_empty() {
+    let mut out = doc.to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
     toml::from_str::<Doc>(&out).map_err(|e| format!("{}: {e}", f.file.display()))?;
@@ -451,35 +449,31 @@ pub fn set_enabled(cwd: &Path, name: &str, on: bool) -> Result<bool, String> {
         return Ok(false);
     };
     let text = read(&f.file)?;
-    let spans = ranges(&text, name);
-    let &(first_a, _) = spans
-        .first()
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("{}: {e}", f.file.display()))?;
+    let server = doc
+        .get_mut("mcp")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(|mcp| mcp.get_mut(name))
         .ok_or_else(|| format!("{}: edit mcp.{name} by hand", f.file.display()))?;
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let own = format!("mcp.{name}");
-    let line = format!("enabled = {on}");
-    if let Some((hdr, b)) = spans.iter().find_map(|&(a, b)| {
-        (a..b)
-            .find(|&i| header_of(&lines[i]) == Some(own.as_str()))
-            .map(|hdr| (hdr, b))
-    }) {
-        let end = (hdr + 1..b)
-            .find(|&i| header_of(&lines[i]).is_some())
-            .unwrap_or(b);
-        match (hdr + 1..end).find(|&i| {
-            lines[i]
-                .trim_start()
-                .strip_prefix("enabled")
-                .is_some_and(|rest| rest.trim_start().starts_with('='))
-        }) {
-            Some(i) => lines[i] = line,
-            None => lines.insert(hdr + 1, line),
-        }
-    } else {
-        lines.splice(first_a..first_a, [format!("[{own}]"), line, String::new()]);
+    if let Some(tbl) = server.as_table_mut()
+        && tbl.is_implicit()
+    {
+        tbl.set_implicit(false);
     }
-    let mut out = lines.join("\n");
-    out.push('\n');
+    let target = server
+        .as_table_like_mut()
+        .ok_or_else(|| format!("{}: edit mcp.{name} by hand", f.file.display()))?;
+    let mut val = toml_edit::Value::from(on);
+    if let Some(old) = target.get("enabled").and_then(toml_edit::Item::as_value) {
+        *val.decor_mut() = old.decor().clone();
+    }
+    target.insert("enabled", toml_edit::Item::Value(val));
+    let mut out = doc.to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
     toml::from_str::<Doc>(&out).map_err(|e| format!("{}: {e}", f.file.display()))?;
     save(&f.file, &out)?;
     Ok(true)
@@ -614,6 +608,47 @@ mod tests {
         }));
         assert!(!dir.path().join(".plasma").exists());
         assert!(!creds.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn toml_edit_handles_inline_tables_dotted_keys_and_set_enabled() -> R {
+        let dir = tempfile::tempdir()?;
+        let creds = dir.path().join("creds");
+        let file = dir.path().join(".plasma/config.toml");
+        std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
+
+        std::fs::write(
+            &file,
+            "# keep comment\nmcp = { alpha = { url = \"https://a.test/mcp\" } }\n",
+        )?;
+        assert!(set_enabled(dir.path(), "alpha", false)?);
+        let found = find_layers(&[dir.path().join(".plasma")])?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].cfg.enabled, Some(false));
+        assert!(std::fs::read_to_string(&file)?.contains("# keep comment"));
+
+        add(
+            dir.path(),
+            &creds,
+            &http("beta", "Bearer tok"),
+            Some(Layer::Project),
+            false,
+        )?;
+        let found = find_layers(&[dir.path().join(".plasma")])?;
+        assert_eq!(found.len(), 2);
+        remove(dir.path(), &creds, "alpha")?;
+        let found = find_layers(&[dir.path().join(".plasma")])?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "beta");
+
+        std::fs::write(&file, "mcp.dotted.url = \"https://d.test/mcp\"\n")?;
+        assert!(set_enabled(dir.path(), "dotted", false)?);
+        let found = find_layers(&[dir.path().join(".plasma")])?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].cfg.enabled, Some(false));
+        remove(dir.path(), &creds, "dotted")?;
+        assert!(find_layers(&[dir.path().join(".plasma")])?.is_empty());
         Ok(())
     }
 }

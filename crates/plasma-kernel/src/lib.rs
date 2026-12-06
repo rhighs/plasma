@@ -8,6 +8,7 @@ mod docker_child;
 mod ends;
 mod goal;
 mod history;
+mod host_metrics;
 mod image;
 mod input;
 pub mod local;
@@ -240,6 +241,8 @@ pub struct Config {
     pub docker_child_image: Option<String>,
     pub(crate) docker_child: bool,
     pub shell_grace: Duration,
+    pub notify_window: Duration,
+    pub notify_gap: Duration,
     pub activity: bool,
     pub recover: bool,
     pub resources: ResourceConfig,
@@ -272,6 +275,8 @@ impl Config {
             docker_child_image: None,
             docker_child: false,
             shell_grace: Duration::from_secs(30),
+            notify_window: notify::DEFAULT_WINDOW,
+            notify_gap: notify::DEFAULT_GAP,
             activity: false,
             recover: true,
             resources: ResourceConfig::default(),
@@ -2176,11 +2181,12 @@ fn recover(
                 json!({ "status": "idle" }),
             ));
             store.append(out)?;
-            started = !waiting && evs.iter().any(|e| {
-                e.kind == kind::TURN_STARTED
-                    && e.data["turn_id"] == turn_id
-                    && e.data.get("kind").is_none()
-            });
+            started = !waiting
+                && evs.iter().any(|e| {
+                    e.kind == kind::TURN_STARTED
+                        && e.data["turn_id"] == turn_id
+                        && e.data.get("kind").is_none()
+                });
         } else if rec.last_turn_restarted {
             let evs = read.aggregate_of(
                 &s.id,

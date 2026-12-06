@@ -1,57 +1,16 @@
+mod common;
+
 use std::time::Duration;
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Discovery, Model, Provider, Reasoning, Wire};
+use plasma_provider::Provider;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::AsyncWriteExt;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-async fn request(socket: &mut TcpStream) -> std::io::Result<(String, Value)> {
-    let mut buf = Vec::new();
-    loop {
-        let mut chunk = [0; 8192];
-        let n = socket.read(&mut chunk).await?;
-        assert_ne!(n, 0, "request ended before its body");
-        buf.extend_from_slice(&chunk[..n]);
-        let headers = String::from_utf8_lossy(&buf);
-        if let Some(end) = headers.find("\r\n\r\n") {
-            let len = headers[..end]
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length:")?
-                        .trim()
-                        .parse::<usize>()
-                        .ok()
-                })
-                .ok_or_else(|| std::io::Error::other("missing content length"))?;
-            let start = end + 4;
-            if buf.len() >= start + len {
-                let route = headers.lines().next().unwrap_or_default().to_owned();
-                return Ok((route, serde_json::from_slice(&buf[start..start + len])?));
-            }
-        }
-    }
-}
-
 fn provider(name: &str, addr: std::net::SocketAddr, model: &str) -> Provider {
-    Provider {
-        name: name.into(),
-        wire: Wire::OpenaiChat,
-        base_url: format!("http://{addr}/{name}/v1"),
-        auth: Auth::None,
-        headers: Vec::new(),
-        models: vec![Model {
-            id: model.into(),
-            ..Model::default()
-        }],
-        reasoning: Reasoning {
-            discovery: Discovery::None,
-            ..Reasoning::default()
-        },
-    }
+    common::provider_no_discovery(name, &format!("http://{addr}/{name}/v1"), model)
 }
 
 fn delegate(index: usize, id: &str, prompt: &str, model: &str) -> Value {
@@ -72,8 +31,7 @@ async fn replay(
     right_effort: &'static str,
     right_selection: &str,
 ) -> Test {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
+    let (listener, addr, _) = common::Server::bind().await?;
     let calls = vec![
         delegate(0, "call_left", "Compute 2 + 3", left_choice),
         delegate(1, "call_right", "Compute 4 + 5", right_choice),
@@ -82,7 +40,9 @@ async fn replay(
         let mut seen = [false; 4];
         while !seen.iter().all(|s| *s) {
             let (mut socket, _) = listener.accept().await?;
-            let (route, body) = request(&mut socket).await?;
+            let req = common::read_http(&mut socket).await?;
+            let route = req.route.clone();
+            let body = req.json()?;
             if route.contains("/responses") {
                 socket
                     .write_all(
@@ -158,13 +118,15 @@ async fn replay(
             );
             assert_eq!(body["model"], model);
             assert_eq!(body["reasoning_effort"], effort);
-            let data = json!({"choices": [{"index": 0, "delta": delta}]});
-            let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]});
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {data}\n\ndata: {end}\n\ndata: [DONE]\n\n"
-            );
-            socket.write_all(response.as_bytes()).await?;
-            socket.shutdown().await?;
+            let body = [
+                common::chunk(json!({"choices": [{"index": 0, "delta": delta}]})),
+                common::chunk(
+                    json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}),
+                ),
+                "data: [DONE]\n\n".into(),
+            ]
+            .concat();
+            common::write_sse(&mut socket, &body).await?;
         }
         assert_eq!(seen, [true; 4]);
         Ok::<(), std::io::Error>(())

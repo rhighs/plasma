@@ -1,20 +1,17 @@
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::skills::Scan;
 use plasma_kernel::{Config, Error, Kernel, NewSession, QuestionStatus, Signal, kind};
-use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use plasma_store::Event;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
-
-const SSE_HEAD: &str =
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
 
 #[derive(Clone)]
 struct Script {
@@ -22,17 +19,9 @@ struct Script {
     hang: bool,
 }
 
-fn chunk(v: Value) -> String {
-    format!("data: {v}\n\n")
-}
-
 fn text(t: &str) -> Script {
     Script {
-        chunks: vec![
-            chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})),
-            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})),
-            "data: [DONE]\n\n".into(),
-        ],
+        chunks: common::sse_text_chunks(t),
         hang: false,
     }
 }
@@ -46,29 +35,19 @@ fn hang() -> Script {
 
 fn tool(id: &str, name: &str, args: Value) -> Script {
     Script {
-        chunks: vec![
-            chunk(
-                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]}),
-            ),
-            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
-            "data: [DONE]\n\n".into(),
-        ],
+        chunks: common::sse_calls_chunks(&[(id, name, args)]),
         hang: false,
     }
 }
 
 fn tools(tag: &str, n: usize, args: &dyn Fn(usize) -> Value) -> Script {
-    let calls: Vec<Value> = (0..n)
-        .map(|i| {
-            json!({"index":i,"id":format!("{tag}{i}"),"type":"function","function":{"name":"question","arguments":args(i).to_string()}})
-        })
+    let owned: Vec<(String, Value)> = (0..n).map(|i| (format!("{tag}{i}"), args(i))).collect();
+    let refs: Vec<(&str, &str, Value)> = owned
+        .iter()
+        .map(|(id, a)| (id.as_str(), "question", a.clone()))
         .collect();
     Script {
-        chunks: vec![
-            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
-            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
-            "data: [DONE]\n\n".into(),
-        ],
+        chunks: common::sse_calls_chunks(&refs),
         hang: false,
     }
 }
@@ -106,8 +85,7 @@ fn any(_: &Value) -> bool {
 async fn serve(
     scripts: Vec<(Pick, Script, bool)>,
 ) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&bodies);
     let scripts = Arc::new(Mutex::new(
@@ -124,32 +102,7 @@ async fn serve(
             let seen = Arc::clone(&seen);
             let scripts = Arc::clone(&scripts);
             tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut tmp = [0u8; 8192];
-                let body = loop {
-                    let Ok(n) = sock.read(&mut tmp).await else {
-                        return;
-                    };
-                    buf.extend_from_slice(&tmp[..n]);
-                    let head = String::from_utf8_lossy(&buf).to_string();
-                    if let Some(end) = head.find("\r\n\r\n") {
-                        let len = head[..end]
-                            .lines()
-                            .find_map(|l| {
-                                l.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .and_then(|v| v.trim().parse::<usize>().ok())
-                            })
-                            .unwrap_or(0);
-                        if buf.len() >= end + 4 + len {
-                            break buf[end + 4..end + 4 + len].to_vec();
-                        }
-                    }
-                    if n == 0 {
-                        return;
-                    }
-                };
-                let req = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+                let req = common::read_json(&mut sock).await.unwrap_or(Value::Null);
                 let script = {
                     let Ok(mut list) = scripts.lock() else {
                         return;
@@ -166,7 +119,7 @@ async fn serve(
                     b.push(req);
                 }
                 let s = script.unwrap_or_else(|| text("ok"));
-                if sock.write_all(SSE_HEAD.as_bytes()).await.is_err() {
+                if sock.write_all(common::SSE_HEAD.as_bytes()).await.is_err() {
                     return;
                 }
                 for c in &s.chunks {
@@ -204,20 +157,7 @@ fn env() -> std::io::Result<Env> {
 }
 
 fn cfg(dir: &Path, url: &str) -> Config {
-    let provider = Provider {
-        name: "fake".into(),
-        wire: Wire::OpenaiChat,
-        base_url: url.into(),
-        auth: Auth::None,
-        headers: Vec::new(),
-        models: vec![Model {
-            id: "m1".into(),
-            ..Model::default()
-        }],
-        reasoning: Reasoning::default(),
-    };
-    let mut cfg = Config::new(vec![provider], dir.join("cred"));
-    cfg.model = Some("fake/m1".into());
+    let mut cfg = common::cfg(dir, url);
     cfg.skill_load = skill_dir;
     cfg
 }

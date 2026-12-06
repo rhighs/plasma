@@ -1,11 +1,12 @@
+mod common;
+
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Discovery, Effort, Model, Provider, Reasoning, Wire};
+use plasma_provider::{Effort, Model, Provider, Wire};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
@@ -18,34 +19,12 @@ struct RecordedReq {
 }
 
 async fn read_http(socket: &mut TcpStream) -> std::io::Result<RecordedReq> {
-    let mut buf = Vec::new();
-    loop {
-        let mut chunk = [0u8; 8192];
-        let n = socket.read(&mut chunk).await?;
-        if n == 0 {
-            return Err(std::io::Error::other("request ended before body"));
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        let headers = String::from_utf8_lossy(&buf);
-        if let Some(end) = headers.find("\r\n\r\n") {
-            let len = headers[..end]
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length:")?
-                        .trim()
-                        .parse::<usize>()
-                        .ok()
-                })
-                .ok_or_else(|| std::io::Error::other("missing content-length"))?;
-            let start = end + 4;
-            if buf.len() >= start + len {
-                let route = headers.lines().next().unwrap_or_default().to_owned();
-                let body = serde_json::from_slice(&buf[start..start + len])?;
-                return Ok(RecordedReq { route, body });
-            }
-        }
-    }
+    let req = common::read_http(socket).await?;
+    let body = req.json()?;
+    Ok(RecordedReq {
+        route: req.route,
+        body,
+    })
 }
 
 async fn send_sse(
@@ -54,14 +33,14 @@ async fn send_sse(
     finish: &str,
     prompt_tokens: u64,
 ) -> std::io::Result<()> {
-    let f1 = json!({ "choices": [{ "index": 0, "delta": delta }] });
-    let f2 = json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }] });
-    let f3 = json!({ "choices": [], "usage": { "prompt_tokens": prompt_tokens, "completion_tokens": 8 } });
-    let body = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {f1}\n\ndata: {f2}\n\ndata: {f3}\n\ndata: [DONE]\n\n"
-    );
-    socket.write_all(body.as_bytes()).await?;
-    socket.shutdown().await
+    let body = [
+        common::chunk(json!({ "choices": [{ "index": 0, "delta": delta }] })),
+        common::chunk(json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }] })),
+        common::chunk(json!({ "choices": [], "usage": { "prompt_tokens": prompt_tokens, "completion_tokens": 8 } })),
+        "data: [DONE]\n\n".into(),
+    ]
+    .concat();
+    common::write_sse(socket, &body).await
 }
 
 fn tool_call(index: usize, id: &str, name: &str, args: &Value) -> Value {
@@ -75,16 +54,8 @@ fn tool_call(index: usize, id: &str, name: &str, args: &Value) -> Value {
 
 fn make_provider(name: &str, addr: SocketAddr, models: Vec<Model>) -> Provider {
     Provider {
-        name: name.into(),
-        wire: Wire::OpenaiChat,
-        base_url: format!("http://{addr}/{name}/v1"),
-        auth: Auth::None,
-        headers: Vec::new(),
         models,
-        reasoning: Reasoning {
-            discovery: Discovery::None,
-            ..Reasoning::default()
-        },
+        ..common::provider_no_discovery(name, &format!("http://{addr}/{name}/v1"), "")
     }
 }
 

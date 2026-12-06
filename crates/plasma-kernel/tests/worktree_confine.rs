@@ -1,87 +1,29 @@
+mod common;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plasma_kernel::skills::Scan;
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-const SSE_HEAD: &str =
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
-
-fn chunk(v: Value) -> String {
-    format!("data: {v}\n\n")
-}
-
 fn text(t: &str) -> String {
-    [
-        chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})),
-        chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})),
-        "data: [DONE]\n\n".into(),
-    ]
-    .concat()
+    common::sse_text(t)
 }
 
 fn calls(cs: &[(&str, &str, Value)]) -> String {
-    let tool_calls: Vec<Value> = cs
-        .iter()
-        .enumerate()
-        .map(|(i, (id, name, args))| {
-            json!({
-                "index": i,
-                "id": id,
-                "type": "function",
-                "function": {"name": name, "arguments": args.to_string()}
-            })
-        })
-        .collect();
-    [
-        chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":tool_calls}}]})),
-        chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
-        "data: [DONE]\n\n".into(),
-    ]
-    .concat()
-}
-
-async fn read_body(sock: &mut tokio::net::TcpStream) -> Option<Value> {
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 8192];
-    loop {
-        let n = sock.read(&mut tmp).await.ok()?;
-        buf.extend_from_slice(&tmp[..n]);
-        let head = String::from_utf8_lossy(&buf).to_string();
-        if let Some(end) = head.find("\r\n\r\n") {
-            let len = head[..end]
-                .lines()
-                .find_map(|l| {
-                    l.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                })
-                .unwrap_or(0);
-            if buf.len() >= end + 4 + len {
-                return serde_json::from_slice(&buf[end + 4..end + 4 + len]).ok();
-            }
-        }
-        if n == 0 {
-            return None;
-        }
-    }
+    common::sse_calls(cs)
 }
 
 async fn serve_routed(
     parent_scripts: Vec<String>,
     child_scripts: Vec<String>,
 ) -> std::io::Result<(String, Arc<Mutex<Vec<(bool, Value)>>>)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&bodies);
     let parent_q = Arc::new(Mutex::new(VecDeque::from(parent_scripts)));
@@ -95,12 +37,10 @@ async fn serve_routed(
             let parent_q = Arc::clone(&parent_q);
             let child_q = Arc::clone(&child_q);
             tokio::spawn(async move {
-                let Some(body) = read_body(&mut sock).await else {
+                let Ok(body) = common::read_json(&mut sock).await else {
                     return;
                 };
-                let is_parent = body["tools"]
-                    .as_array()
-                    .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"));
+                let is_parent = common::is_lead(&body);
                 if let Ok(mut b) = seen.lock() {
                     b.push((is_parent, body));
                 }
@@ -110,35 +50,17 @@ async fn serve_routed(
                     .ok()
                     .and_then(|mut q| q.pop_front())
                     .unwrap_or_else(|| text("done"));
-                let _ = sock.write_all(SSE_HEAD.as_bytes()).await;
-                let _ = sock.write_all(reply.as_bytes()).await;
-                let _ = sock.shutdown().await;
+                let _ = common::write_sse(&mut sock, &reply).await;
             });
         }
     });
     Ok((url, bodies))
 }
 
-fn no_skills(_: &Path) -> Scan {
-    Scan::default()
-}
-
 fn make_cfg(url: String, cred_dir: PathBuf) -> Config {
-    let provider = Provider {
-        name: "fake".into(),
-        wire: Wire::OpenaiChat,
-        base_url: url,
-        auth: Auth::None,
-        headers: Vec::new(),
-        models: vec![Model {
-            id: "m1".into(),
-            ..Model::default()
-        }],
-        reasoning: Reasoning::default(),
-    };
-    let mut cfg = Config::new(vec![provider], cred_dir);
+    let mut cfg = Config::new(vec![common::provider("fake", &url, "m1")], cred_dir);
     cfg.model = Some("fake/m1".into());
-    cfg.skill_load = no_skills;
+    cfg.skill_load = common::no_skills;
     cfg
 }
 

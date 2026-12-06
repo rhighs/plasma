@@ -758,7 +758,7 @@ impl Kernel {
                     schema: t.schema,
                 }),
         );
-        if s0.parent_id.is_none() && !self.inner.cfg.docker_child {
+        if s0.parent_id.is_none() && !self.inner.cfg.docker_child && allows(agent::NAME) {
             let (description, schema) = agent::spec();
             tools.push(Tool {
                 name: agent::NAME.to_owned(),
@@ -807,9 +807,6 @@ impl Kernel {
                 p
             }
         };
-        if let Some(d) = def {
-            tools.retain(|t| !d.denies(&t.name));
-        }
         Ok((system, tools))
     }
 
@@ -1405,39 +1402,15 @@ impl Kernel {
                     .await;
             }
             let permit = if owner.call.name == "shell" {
-                let priority = self.shell_priority(&owner.sid, false);
-                let sid = owner.sid.clone();
-                let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
-                let mid = mid.to_owned();
-                let mut was_queued = false;
-                let permit = self
-                    .governor()
-                    .acquire(priority, cancel, |reason| {
-                        was_queued = true;
-                        self.live(
-                            &sid,
-                            kind::PART_DELTA,
-                            json!({
-                                "message_id": mid,
-                                "part_id": part_id,
-                                "queued": true,
-                                "queue_reason": reason,
-                            }),
-                        );
-                    })
-                    .await?;
-                if was_queued {
-                    self.live(
-                        &sid,
-                        kind::PART_DELTA,
-                        json!({
-                            "message_id": mid,
-                            "part_id": part_id,
-                            "queued": false,
-                        }),
-                    );
-                }
-                Some(permit)
+                Some(
+                    self.acquire_shell_permit(
+                        &owner.sid,
+                        mid,
+                        owner.call.id.as_deref().unwrap_or_default(),
+                        cancel,
+                    )
+                    .await?,
+                )
             } else {
                 None
             };
@@ -1464,10 +1437,10 @@ impl Kernel {
                 && let Some(p) = &permit
                 && p.is_breached()
             {
-                return Err(plasma_tools::Error::Failed(
-                    p.breach_reason()
-                        .unwrap_or_else(|| "sandbox exceeded resource budget".into()),
-                ));
+                let reason = p
+                    .breach_reason()
+                    .unwrap_or_else(|| "sandbox exceeded resource budget".into());
+                return Err(sandbox_breach_error(reason, &res));
             }
             return res;
         }
@@ -1615,7 +1588,13 @@ impl Kernel {
         }
     }
 
-    async fn ask(self, o: Arc<Owner>, req: Request, cancel: CancellationToken, mid: String) -> Reply {
+    async fn ask(
+        self,
+        o: Arc<Owner>,
+        req: Request,
+        cancel: CancellationToken,
+        mid: String,
+    ) -> Reply {
         let sid = o.sid.clone();
         let call_id = o.call.id.clone().unwrap_or_default();
         let rid = id("req");
@@ -1971,10 +1950,12 @@ impl Kernel {
             let data = match d {
                 Delta::Text(t) => json!({ "message_id": mid, "part_id": "text", "delta": t }),
                 Delta::Reasoning(t) if !t.is_empty() => {
-                    if !matches!(
-                        acc.thoughts.last(),
-                        Some(Part::Reasoning { text, signature: None }) if !text.is_empty()
-                    ) {
+                    if !acc.is_reasoning_open()
+                        || !matches!(
+                            acc.thoughts.last(),
+                            Some(Part::Reasoning { text, signature: None }) if !text.is_empty()
+                        )
+                    {
                         visible += 1;
                     }
                     json!({
@@ -2037,7 +2018,7 @@ impl Kernel {
         defs: &'a [agent::Def],
         s: &Session,
     ) -> Result<Option<&'a agent::Def>> {
-        let Some(name) = s.parent_id.as_ref().and(s.agent.as_deref()) else {
+        let Some(name) = s.agent.as_deref() else {
             return Ok(None);
         };
         match agent::find(defs, name) {
@@ -2246,6 +2227,24 @@ fn tool_part(
     part(sid, mid, &format!("tool:{}", c.id), "tool", data)
 }
 
+fn sandbox_breach_error(
+    reason: String,
+    res: &std::result::Result<plasma_tools::Output, plasma_tools::Error>,
+) -> plasma_tools::Error {
+    let msg = match res {
+        Err(err) => {
+            let detail = err.to_string();
+            if let Some(idx) = detail.find("sandbox stop") {
+                format!("{reason}; {}", &detail[idx..])
+            } else {
+                reason
+            }
+        }
+        Ok(_) => reason,
+    };
+    plasma_tools::Error::Failed(msg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2388,5 +2387,88 @@ mod tests {
     fn only_the_unrecorded_signal_counts() {
         let other = live("child", "part.delta", json!({ "turn_id": "t1" }));
         assert!(unrecorded(&other, "child", Some("t1"), None).is_none());
+    }
+
+    #[test]
+    fn sandbox_breach_error_preserves_sandbox_stopped_notice() {
+        let stopped = Err(plasma_tools::Error::Failed(
+            "tool cancelled; sandbox stopped; resume it before running another tool".into(),
+        ));
+        let err = sandbox_breach_error("sandbox exceeded memory budget".into(), &stopped);
+        assert_eq!(
+            err.to_string(),
+            "sandbox exceeded memory budget; sandbox stopped; resume it before running another tool"
+        );
+
+        let unconfirmed = Err(plasma_tools::Error::Failed(
+            "tool cancelled; sandbox stop unconfirmed; verify the container state before resuming"
+                .into(),
+        ));
+        let err = sandbox_breach_error("sandbox exceeded process limit".into(), &unconfirmed);
+        assert_eq!(
+            err.to_string(),
+            "sandbox exceeded process limit; sandbox stop unconfirmed; verify the container state before resuming"
+        );
+
+        let cancelled = Err(plasma_tools::Error::Cancelled);
+        let err = sandbox_breach_error("sandbox exceeded memory budget".into(), &cancelled);
+        assert_eq!(err.to_string(), "sandbox exceeded memory budget");
+    }
+
+    #[tokio::test]
+    async fn top_level_agent_profile_tools_allowlist_excludes_agent_tool()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(work.join(".plasma/agents"))?;
+        std::fs::write(
+            work.join(".plasma/agents/reader.md"),
+            "---\nname: reader\ntools: [read]\n---\nRead only.",
+        )?;
+        std::fs::write(
+            work.join(".plasma/agents/lead.md"),
+            "---\nname: lead\ntools: [read, agent]\n---\nCan delegate.",
+        )?;
+        let k = Kernel::open(
+            &dir.path().join("store"),
+            crate::Config::new(Vec::new(), dir.path().join("creds")),
+        )?;
+        let reader = k
+            .create(crate::NewSession {
+                directory: work.display().to_string(),
+                agent: Some("reader".into()),
+                ..Default::default()
+            })
+            .await?;
+        let (_, reader_tools) = k.prefix(&k.session(&reader)?)?;
+        let names: Vec<String> = reader_tools.into_iter().map(|t| t.name).collect();
+        assert_eq!(names, vec!["read"]);
+
+        let lead = k
+            .create(crate::NewSession {
+                directory: work.display().to_string(),
+                agent: Some("lead".into()),
+                ..Default::default()
+            })
+            .await?;
+        let (_, lead_tools) = k.prefix(&k.session(&lead)?)?;
+        let lead_names: Vec<String> = lead_tools.into_iter().map(|t| t.name).collect();
+        assert_eq!(lead_names, vec!["read", "agent"]);
+
+        let opt = k
+            .create(crate::NewSession {
+                directory: work.display().to_string(),
+                agent: Some("harness-optimizer".into()),
+                ..Default::default()
+            })
+            .await?;
+        let (_, opt_tools) = k.prefix(&k.session(&opt)?)?;
+        assert!(
+            !opt_tools.iter().any(|t| t.name == agent::NAME),
+            "harness-optimizer must not receive agent tool: {:?}",
+            opt_tools.iter().map(|t| &t.name).collect::<Vec<_>>()
+        );
+        k.shutdown().await;
+        Ok(())
     }
 }

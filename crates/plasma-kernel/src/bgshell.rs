@@ -222,27 +222,7 @@ impl Kernel {
                 }
                 Err(err) => {
                     drop(permit);
-                    let _ = tokio::fs::remove_file(&path).await;
-                    task.log = None;
-                    task.background = false;
-                    if let Some(l) = self.live_tasks().get_mut(&task.id) {
-                        l.task.background = false;
-                    }
-                    task.status = if matches!(err, ToolError::Cancelled) {
-                        "cancelled"
-                    } else {
-                        "failed"
-                    }
-                    .into();
-                    task.error = Some(err.to_string());
-                    task.updated = now();
-                    task.completed = Some(task.updated);
-                    if let Err(e) = self.save(&task).await {
-                        self.live_tasks().remove(&task.id);
-                        self.sync_task_lock(sid);
-                        return Err(ToolError::Failed(e.to_string()));
-                    }
-                    return Err(err);
+                    return Err(self.fail_bg_shell_start(sid, task, &path, err).await);
                 }
             }
         }
@@ -269,27 +249,7 @@ impl Kernel {
             }
             Ok(())
         }) {
-            let _ = tokio::fs::remove_file(&path).await;
-            task.log = None;
-            task.background = false;
-            if let Some(l) = self.live_tasks().get_mut(&task.id) {
-                l.task.background = false;
-            }
-            task.status = if matches!(err, ToolError::Cancelled) {
-                "cancelled"
-            } else {
-                "failed"
-            }
-            .into();
-            task.error = Some(err.to_string());
-            task.updated = now();
-            task.completed = Some(task.updated);
-            if let Err(e) = self.save(&task).await {
-                self.live_tasks().remove(&task.id);
-                self.sync_task_lock(sid);
-                return Err(ToolError::Failed(e.to_string()));
-            }
-            return Err(err);
+            return Err(self.fail_bg_shell_start(sid, task, &path, err).await);
         }
         let k = self.clone();
         let bg_ctx = Ctx {
@@ -415,21 +375,49 @@ impl Kernel {
         Ok(bg)
     }
 
-    pub(crate) async fn shell_interactive(
+    async fn fail_bg_shell_start(
+        &self,
+        sid: &str,
+        mut task: Task,
+        path: &std::path::Path,
+        err: ToolError,
+    ) -> ToolError {
+        let _ = tokio::fs::remove_file(path).await;
+        task.log = None;
+        task.background = false;
+        if let Some(l) = self.live_tasks().get_mut(&task.id) {
+            l.task.background = false;
+        }
+        task.status = if matches!(err, ToolError::Cancelled) {
+            "cancelled"
+        } else {
+            "failed"
+        }
+        .into();
+        task.error = Some(err.to_string());
+        task.updated = now();
+        task.completed = Some(task.updated);
+        if let Err(e) = self.save(&task).await {
+            self.live_tasks().remove(&task.id);
+            self.sync_task_lock(sid);
+            return ToolError::Failed(e.to_string());
+        }
+        err
+    }
+
+    pub(crate) async fn acquire_shell_permit(
         &self,
         sid: &str,
         mid: &str,
         call_id: &str,
-        input: Value,
-        ctx: &Ctx,
-        grace: Duration,
-    ) -> Result<Output, ToolError> {
+        cancel: &CancellationToken,
+    ) -> Result<crate::resources::Permit, ToolError> {
         let priority = self.shell_priority(sid, false);
         let part_id = format!("tool:{call_id}");
         let mut was_queued = false;
         let permit = self
             .governor()
-            .acquire(priority, &ctx.cancel, |reason| {
+            .acquire(priority, cancel, |reason| {
                 was_queued = true;
                 self.live(
                     sid,
@@ -454,6 +442,21 @@ impl Kernel {
                 }),
             );
         }
+        Ok(permit)
+    }
+
+    pub(crate) async fn shell_interactive(
+        &self,
+        sid: &str,
+        mid: &str,
+        call_id: &str,
+        input: Value,
+        ctx: &Ctx,
+        grace: Duration,
+    ) -> Result<Output, ToolError> {
+        let permit = self
+            .acquire_shell_permit(sid, mid, call_id, &ctx.cancel)
+            .await?;
         let token = CancellationToken::new();
         let detach = CancellationToken::new();
         let task = self.shell_task(sid, &input);

@@ -3,13 +3,14 @@
     reason = "integration test helpers panic directly on setup failure"
 )]
 
+mod common;
+
 use std::time::Duration;
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
 use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -19,41 +20,16 @@ async fn serve(
     count: usize,
     retry_after: u32,
 ) -> Result<(String, tokio::task::JoinHandle<usize>), std::io::Error> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1?api_key=url-secret", listener.local_addr()?);
+    let (listener, addr, _) = common::Server::bind().await?;
+    let url = format!("http://{addr}/v1?api_key=url-secret");
     let task = tokio::spawn(async move {
         for _ in 0..count {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0; 8192];
-            loop {
-                let n = socket.read(&mut chunk).await.unwrap();
-                assert_ne!(n, 0);
-                buf.extend_from_slice(&chunk[..n]);
-                let headers = String::from_utf8_lossy(&buf);
-                if let Some(end) = headers.find("\r\n\r\n") {
-                    let len = headers[..end]
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length:")?
-                                .trim()
-                                .parse::<usize>()
-                                .ok()
-                        })
-                        .unwrap();
-                    if buf.len() >= end + 4 + len {
-                        break;
-                    }
-                }
-            }
+            let _ = common::read_http(&mut socket).await.unwrap();
             let body = json!({"error":{"message":format!("Authorization: Bearer body-secret {}", "x".repeat(10_000)),"api_key":"key-secret"}}).to_string();
-            let response = format!(
-                "HTTP/1.1 {status} Failure\r\ncontent-type: application/json\r\nretry-after: {retry_after}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-            socket.shutdown().await.unwrap();
+            common::write_http_error(&mut socket, status, retry_after, &body)
+                .await
+                .unwrap();
         }
         count
     });
@@ -203,38 +179,15 @@ async fn responses_transient_failures_retry_before_output_but_permanent_failures
     ] {
         let tmp = tempfile::tempdir()?;
         let retryable = code != "invalid_request_error";
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let url = format!("http://{}/v1", listener.local_addr()?);
+        let (listener, _, url) = common::Server::bind().await?;
         let server = tokio::spawn(async move {
             let count = if retryable { 2 } else { 1 };
             for index in 0..count {
                 let (mut socket, _) = listener.accept().await?;
-                let mut bytes = Vec::new();
-                loop {
-                    let mut buf = [0; 8192];
-                    let n = socket.read(&mut buf).await?;
-                    if n == 0 {
-                        return Err(std::io::Error::other("closed request"));
-                    }
-                    bytes.extend_from_slice(&buf[..n]);
-                    if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-                        let length = String::from_utf8_lossy(&bytes[..end])
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .and_then(|n| n.trim().parse::<usize>().ok())
-                            })
-                            .unwrap_or(0);
-                        if bytes.len() >= end + 4 + length {
-                            break;
-                        }
-                    }
-                }
+                let _ = common::read_http(&mut socket).await?;
                 let body = if index == 0 {
-                    format!(
-                        "data: {}\n\n",
-                        json!({"type":"response.failed","response":{"error":{"code":code,"message":"temporary fixture failure"}}})
+                    common::chunk(
+                        json!({"type":"response.failed","response":{"error":{"code":code,"message":"temporary fixture failure"}}}),
                     )
                 } else {
                     "data: {\"type\":\"response.output_text.delta\",\"delta\":\"done once\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n".into()
@@ -284,8 +237,7 @@ async fn responses_retry_replays_a_committed_tool_result_without_rerunning_it() 
     let tmp = tempfile::tempdir()?;
     let marker = tmp.path().join("retry-invocations.txt");
     let command = r"printf '%s\n' invoked >> retry-invocations.txt && printf '%s\n' 'committed fixture result'";
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     let (k, sid) = open_wire(&tmp, &url, Wire::OpenaiResponses).await?;
 
     let call_id = "call_committed_shell";
@@ -572,33 +524,11 @@ async fn cancellation_during_provider_retry_stays_interrupted() -> Test {
 #[tokio::test]
 async fn usage_spent_by_a_failed_attempt_counts_toward_the_retried_step() -> Test {
     let tmp = tempfile::tempdir()?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (listener, _, url) = common::Server::bind().await?;
     let server = tokio::spawn(async move {
         for index in 0..2 {
             let (mut socket, _) = listener.accept().await?;
-            let mut bytes = Vec::new();
-            loop {
-                let mut buf = [0; 8192];
-                let n = socket.read(&mut buf).await?;
-                if n == 0 {
-                    return Err(std::io::Error::other("closed request"));
-                }
-                bytes.extend_from_slice(&buf[..n]);
-                if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-                    let length = String::from_utf8_lossy(&bytes[..end])
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .and_then(|n| n.trim().parse::<usize>().ok())
-                        })
-                        .unwrap_or(0);
-                    if bytes.len() >= end + 4 + length {
-                        break;
-                    }
-                }
-            }
+            let _ = common::read_http(&mut socket).await?;
             let frames: Vec<String> = if index == 0 {
                 vec![
                     json!({"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":1}})
@@ -615,7 +545,7 @@ async fn usage_spent_by_a_failed_attempt_counts_toward_the_retried_step() -> Tes
                     "[DONE]".to_owned(),
                 ]
             };
-            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").await?;
+            socket.write_all(common::SSE_HEAD.as_bytes()).await?;
             for f in &frames {
                 socket
                     .write_all(format!("data: {f}\n\n").as_bytes())

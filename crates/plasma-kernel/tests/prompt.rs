@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use plasma_kernel::prompt::{Env, build, estimate};
 
-const BUDGET: usize = 1_300 + if cfg!(target_os = "macos") { 150 } else { 0 };
+const BUDGET: usize = 1_780 + if cfg!(target_os = "macos") { 150 } else { 0 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -55,6 +55,8 @@ fn the_first_request_prefix_stays_within_the_budget() {
     let env = empty(PathBuf::from("/work/project"));
     let system = estimate(&build(&env));
     let prefix = prefix(&env);
+    assert!(prefix.contains(r#""name":"board""#));
+    assert!(prefix.contains(r#""name":"todo""#));
     assert_eq!(
         prefix.contains(r#""name":"monitor""#),
         cfg!(target_os = "macos")

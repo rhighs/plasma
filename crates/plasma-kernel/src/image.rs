@@ -42,47 +42,13 @@ struct ResolvedTarget {
 }
 
 fn subject(p: &Path) -> String {
-    let s = p.display().to_string();
+    let s = plasma_tools::strip_windows_verbatim(p.to_path_buf())
+        .display()
+        .to_string();
     if cfg!(windows) {
-        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-            return format!("//{}", rest.replace('\\', "/"));
-        }
-        return s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/");
+        return s.replace('\\', "/");
     }
     s
-}
-
-fn follow(abs: &Path, hops: u8) -> Result<PathBuf, Error> {
-    let mut path = PathBuf::new();
-    let mut parts = abs.components();
-    while let Some(part) = parts.next() {
-        if part == Component::ParentDir && path.metadata().is_ok_and(|m| !m.is_dir()) {
-            path.push(part);
-            path.extend(parts);
-            return Ok(path);
-        }
-        path.push(part);
-        match std::fs::canonicalize(&path) {
-            Ok(found) => path = found,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                if let Ok(to) = std::fs::read_link(&path) {
-                    if hops == 0 {
-                        return Err(Error::Denied("image path symlink loop".into()));
-                    }
-                    let dir = path.parent().unwrap_or(Path::new("/"));
-                    path = follow(&dir.join(to), hops - 1)?;
-                } else if part == Component::ParentDir {
-                    path.pop();
-                    path.pop();
-                }
-            }
-            Err(_) => {
-                path.extend(parts);
-                break;
-            }
-        }
-    }
-    Ok(path)
 }
 
 fn resolve_target(
@@ -91,7 +57,7 @@ fn resolve_target(
     path: &Path,
     confine_writes: bool,
 ) -> Result<ResolvedTarget, Error> {
-    let real_root = follow(root, 40)?;
+    let real_root = plasma_tools::follow_path(root)?;
     let outside_err = || {
         if confine_writes {
             Error::Denied(format!(
@@ -107,7 +73,7 @@ fn resolve_target(
         || path.components().any(|c| matches!(c, Component::ParentDir))
     {
         if confine_writes && !path.as_os_str().is_empty() {
-            let abs = follow(&cwd.join(path), 40)?;
+            let abs = plasma_tools::follow_path(&cwd.join(path))?;
             let unresolved = abs.components().any(|c| matches!(c, Component::ParentDir));
             if unresolved || abs.strip_prefix(&real_root).is_err() {
                 return Err(outside_err());
@@ -117,7 +83,7 @@ fn resolve_target(
             "path must be relative to the working directory, without `..`".into(),
         ));
     }
-    let abs = follow(&cwd.join(path), 40)?;
+    let abs = plasma_tools::follow_path(&cwd.join(path))?;
     if abs.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(outside_err());
     }

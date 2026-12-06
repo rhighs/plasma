@@ -1,56 +1,28 @@
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
-use plasma_provider::{Auth, Discovery, Model, Provider, Reasoning, Wire};
-use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use plasma_provider::{Provider, Wire};
+use serde_json::json;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 type Routes = Arc<Mutex<Vec<String>>>;
 
-async fn request(socket: &mut TcpStream) -> std::io::Result<(String, Value)> {
-    let mut buf = Vec::new();
-    loop {
-        let mut chunk = [0; 8192];
-        let n = socket.read(&mut chunk).await?;
-        if n == 0 {
-            return Err(std::io::ErrorKind::UnexpectedEof.into());
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        let head = String::from_utf8_lossy(&buf).into_owned();
-        let Some(end) = head.find("\r\n\r\n") else {
-            continue;
-        };
-        let len = head[..end]
-            .lines()
-            .find_map(|l| {
-                l.to_ascii_lowercase()
-                    .strip_prefix("content-length:")?
-                    .trim()
-                    .parse::<usize>()
-                    .ok()
-            })
-            .unwrap_or(0);
-        if buf.len() >= end + 4 + len {
-            let route = head.lines().next().unwrap_or_default().to_owned();
-            return Ok((route, serde_json::from_slice(&buf[end + 4..end + 4 + len])?));
-        }
-    }
-}
-
-async fn serve(delegate: bool) -> std::io::Result<(std::net::SocketAddr, Routes)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
+async fn serve(delegate: bool) -> std::io::Result<(common::Server, Routes)> {
     let routes: Routes = Arc::default();
     let seen = Arc::clone(&routes);
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            let Ok((route, body)) = request(&mut socket).await else {
-                continue;
+    let srv = common::Server::spawn(move |mut socket| {
+        let seen = Arc::clone(&seen);
+        async move {
+            let Ok(req) = common::read_http(&mut socket).await else {
+                return;
             };
-            let provider = route.split('/').nth(1).unwrap_or_default().to_owned();
+            let Ok(body) = req.json() else {
+                return;
+            };
+            let provider = req.route.split('/').nth(1).unwrap_or_default().to_owned();
             if let Ok(mut r) = seen.lock() {
                 r.push(format!(
                     "{provider} {}",
@@ -62,51 +34,30 @@ async fn serve(delegate: bool) -> std::io::Result<(std::net::SocketAddr, Routes)
                 .and_then(|m| m.last())
                 .cloned()
                 .unwrap_or_default();
-            let (delta, finish) = if delegate
+            let res = if delegate
                 && last["content"]
                     .as_str()
                     .is_some_and(|s| s == "delegate" || s.starts_with("delegate\n<plasma-state "))
             {
-                let args = json!({"description": "kid", "prompt": "child work"});
-                (
-                    json!({"tool_calls": [{
-                        "index": 0, "id": "call_kid", "type": "function",
-                        "function": {"name": "agent", "arguments": args.to_string()}
-                    }]}),
-                    "tool_calls",
+                common::sse_call(
+                    "call_kid",
+                    "agent",
+                    &json!({"description": "kid", "prompt": "child work"}),
                 )
             } else {
-                (json!({"content": "ok"}), "stop")
+                common::sse_text("ok")
             };
-            let data = json!({"choices": [{"index": 0, "delta": delta}]});
-            let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]});
-            let res = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {data}\n\ndata: {end}\n\ndata: [DONE]\n\n"
-            );
-            let _ = socket.write_all(res.as_bytes()).await;
-            let _ = socket.shutdown().await;
+            let _ = common::write_sse(&mut socket, &res).await;
         }
-    });
-    Ok((addr, routes))
+    })
+    .await?;
+    Ok((srv, routes))
 }
 
 fn provider(name: &str, addr: std::net::SocketAddr) -> Provider {
-    Provider {
-        name: name.into(),
-        wire: Wire::OpenaiChat,
-        base_url: format!("http://{addr}/{name}/v1"),
-        auth: Auth::None,
-        headers: Vec::new(),
-        models: vec![Model {
-            id: "gpt-5.5".into(),
-            wire: Some(Wire::OpenaiChat),
-            ..Model::default()
-        }],
-        reasoning: Reasoning {
-            discovery: Discovery::None,
-            ..Reasoning::default()
-        },
-    }
+    let mut p = common::provider_no_discovery(name, &format!("http://{addr}/{name}/v1"), "gpt-5.5");
+    p.models[0].wire = Some(Wire::OpenaiChat);
+    p
 }
 
 fn config(tmp: &std::path::Path, addr: std::net::SocketAddr) -> Config {
@@ -153,7 +104,8 @@ async fn the_picked_provider_gets_the_requests_and_keeps_them_across_a_restart()
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
     std::fs::create_dir_all(&work)?;
-    let (addr, routes) = serve(false).await?;
+    let (srv, routes) = serve(false).await?;
+    let addr = srv.addr;
 
     let k = Kernel::open(&data, config(tmp.path(), addr))?;
     let sid = k
@@ -198,7 +150,8 @@ async fn a_child_runs_on_its_parents_provider() -> Test {
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
     std::fs::create_dir_all(&work)?;
-    let (addr, routes) = serve(true).await?;
+    let (srv, routes) = serve(true).await?;
+    let addr = srv.addr;
 
     let k = Kernel::open(&data, config(tmp.path(), addr))?;
     let sid = k

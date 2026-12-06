@@ -1,115 +1,35 @@
+mod common;
+
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use plasma_kernel::skills::Scan;
-use plasma_kernel::{Config, Kernel, NewSession};
-use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
-use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use plasma_kernel::{Kernel, NewSession};
+use serde_json::json;
 use tokio::sync::Barrier;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-const HEAD: &str =
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
-
-fn frame(v: &Value) -> String {
-    format!("data: {v}\n\n")
-}
-
-fn text(t: &str) -> String {
-    [
-        frame(&json!({"choices":[{"index":0,"delta":{"content":t}}]})),
-        frame(&json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})),
-        "data: [DONE]\n\n".into(),
-    ]
-    .concat()
-}
-
 fn spawn_calls(n: usize) -> String {
-    let calls: Vec<Value> = (0..n)
+    let calls: Vec<_> = (0..n)
         .map(|i| {
-            let args = json!({
-                "description": format!("child {i}"),
-                "prompt": format!("work {i}"),
-                "run_in_background": true,
-            });
-            json!({"index": i, "id": format!("call_{i}"), "type": "function",
-                "function": {"name": "agent", "arguments": args.to_string()}})
+            (
+                format!("call_{i}"),
+                "agent",
+                json!({
+                    "description": format!("child {i}"),
+                    "prompt": format!("work {i}"),
+                    "run_in_background": true,
+                }),
+            )
         })
         .collect();
-    [
-        frame(&json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
-        frame(&json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
-        "data: [DONE]\n\n".into(),
-    ]
-    .concat()
-}
-
-async fn request_body(sock: &mut TcpStream) -> Option<Value> {
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 8192];
-    loop {
-        let n = sock.read(&mut tmp).await.ok()?;
-        buf.extend_from_slice(&tmp[..n]);
-        let head = String::from_utf8_lossy(&buf).to_string();
-        if let Some(end) = head.find("\r\n\r\n") {
-            let len = head[..end]
-                .lines()
-                .find_map(|l| {
-                    l.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                })
-                .unwrap_or(0);
-            if buf.len() >= end + 4 + len {
-                return serde_json::from_slice(&buf[end + 4..end + 4 + len]).ok();
-            }
-        }
-        if n == 0 {
-            return None;
-        }
-    }
-}
-
-async fn provider(n: usize) -> std::io::Result<String> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
-    let spawned = Arc::new(AtomicBool::new(false));
-    let together = Arc::new(Barrier::new(n));
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                continue;
-            };
-            let spawned = Arc::clone(&spawned);
-            let together = Arc::clone(&together);
-            tokio::spawn(async move {
-                let Some(body) = request_body(&mut sock).await else {
-                    return;
-                };
-                let is_parent = body["tools"]
-                    .as_array()
-                    .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"));
-                let reply = if is_parent && !spawned.swap(true, Ordering::SeqCst) {
-                    spawn_calls(n)
-                } else if is_parent {
-                    text("noted")
-                } else {
-                    let _ = tokio::time::timeout(Duration::from_secs(10), together.wait()).await;
-                    text("done")
-                };
-                let _ = sock.write_all(HEAD.as_bytes()).await;
-                let _ = sock.write_all(reply.as_bytes()).await;
-                let _ = sock.shutdown().await;
-            });
-        }
-    });
-    Ok(url)
+    let refs: Vec<(&str, &str, serde_json::Value)> = calls
+        .iter()
+        .map(|(id, name, args)| (id.as_str(), *name, args.clone()))
+        .collect();
+    common::sse_calls(&refs)
 }
 
 fn cpu() -> Duration {
@@ -126,10 +46,6 @@ fn cpu() -> Duration {
     Duration::from_secs_f64(secs)
 }
 
-fn no_skills(_: &Path) -> Scan {
-    Scan::default()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "load test; run under a low `ulimit -n`"]
 async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
@@ -140,21 +56,29 @@ async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
     let tmp = tempfile::tempdir()?;
     let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
     std::fs::create_dir_all(&work)?;
-    let provider = Provider {
-        name: "fake".into(),
-        wire: Wire::OpenaiChat,
-        base_url: provider(n).await?,
-        auth: Auth::None,
-        headers: Vec::new(),
-        models: vec![Model {
-            id: "m1".into(),
-            ..Model::default()
-        }],
-        reasoning: Reasoning::default(),
-    };
-    let mut cfg = Config::new(vec![provider], data.join("cred"));
-    cfg.model = Some("fake/m1".into());
-    cfg.skill_load = no_skills;
+    let spawned = Arc::new(AtomicBool::new(false));
+    let together = Arc::new(Barrier::new(n));
+    let srv = common::Server::spawn(move |mut sock| {
+        let spawned = Arc::clone(&spawned);
+        let together = Arc::clone(&together);
+        async move {
+            let Ok(body) = common::read_json(&mut sock).await else {
+                return;
+            };
+            let reply = if common::is_lead(&body) && !spawned.swap(true, Ordering::SeqCst) {
+                spawn_calls(n)
+            } else if common::is_lead(&body) {
+                common::sse_text("noted")
+            } else {
+                let _ = tokio::time::timeout(Duration::from_secs(10), together.wait()).await;
+                common::sse_text("done")
+            };
+            let _ = common::write_sse(&mut sock, &reply).await;
+        }
+    })
+    .await?;
+    let mut cfg = common::cfg(&data, &srv.url);
+    cfg.skill_load = common::no_skills;
     let k = Kernel::open(&data, cfg)?;
     let sid = k
         .create(NewSession {

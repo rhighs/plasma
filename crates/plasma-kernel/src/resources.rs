@@ -12,6 +12,8 @@ use plasma_tools::{Error as ToolError, ProcessLimits, ShellControl};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use crate::host_metrics;
+
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
 const GIB: u64 = 1024 * MIB;
@@ -242,10 +244,6 @@ impl ResourceConfig {
         }
     }
 
-    pub fn sandbox_container_limits(&self) -> ContainerLimits {
-        self.sandbox_container_limits_for(MachineCapacity::detect())
-    }
-
     pub fn sandbox_container_limits_for_daemon(
         &self,
         daemon: Option<DaemonCapacity>,
@@ -284,7 +282,8 @@ impl MachineCapacity {
                 .and_then(|n| u32::try_from(n.get()).ok())
                 .filter(|&n| n > 0)
                 .unwrap_or(4);
-            let total_mem_bytes = detect_total_memory().unwrap_or(DEFAULT_FALLBACK_MEM);
+            let total_mem_bytes =
+                host_metrics::total_memory_bytes().unwrap_or(DEFAULT_FALLBACK_MEM);
             Self {
                 total_mem_bytes,
                 total_cpus,
@@ -354,7 +353,6 @@ pub struct Permit {
     limits: Option<ProcessLimits>,
     breach: CancellationToken,
     breach_reason: Arc<Mutex<Option<String>>>,
-    waited: Duration,
 }
 
 impl Permit {
@@ -365,12 +363,7 @@ impl Permit {
             limits: None,
             breach: CancellationToken::new(),
             breach_reason: Arc::new(Mutex::new(None)),
-            waited: Duration::ZERO,
         }
-    }
-
-    pub fn waited(&self) -> Duration {
-        self.waited
     }
 
     pub fn breach_token(&self) -> CancellationToken {
@@ -641,15 +634,8 @@ impl Governor {
             if !can_admit(&self.inner, &st, req_mem, req_cpu) {
                 return None;
             }
-            let (permit, spawn) = admit_locked(
-                &self.inner,
-                &mut st,
-                priority,
-                req_mem,
-                req_cpu,
-                limits,
-                Duration::ZERO,
-            );
+            let (permit, spawn) =
+                admit_locked(&self.inner, &mut st, priority, req_mem, req_cpu, limits);
             (permit, snapshot_locked(&self.inner, &st), spawn)
         };
         if spawn_monitor {
@@ -704,11 +690,7 @@ impl Governor {
         if cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
-        if let Some(permit) = self.try_acquire(priority) {
-            return Ok(permit);
-        }
 
-        let started = Instant::now();
         let (waiter_id, status, reason) = {
             let mut st = self
                 .inner
@@ -724,15 +706,8 @@ impl Governor {
             if queue_allows_immediate(&st, priority) {
                 let (req_mem, req_cpu, limits) = command_request(&self.inner, &st);
                 if can_admit(&self.inner, &st, req_mem, req_cpu) {
-                    let (permit, spawn) = admit_locked(
-                        &self.inner,
-                        &mut st,
-                        priority,
-                        req_mem,
-                        req_cpu,
-                        limits,
-                        Duration::ZERO,
-                    );
+                    let (permit, spawn) =
+                        admit_locked(&self.inner, &mut st, priority, req_mem, req_cpu, limits);
                     let status = snapshot_locked(&self.inner, &st);
                     drop(st);
                     if spawn {
@@ -794,15 +769,8 @@ impl Governor {
                     if can_admit(&self.inner, &st, req_mem, req_cpu) {
                         remove_waiter(&mut st, priority, waiter_id);
                         guard.armed = false;
-                        let (permit, spawn) = admit_locked(
-                            &self.inner,
-                            &mut st,
-                            priority,
-                            req_mem,
-                            req_cpu,
-                            limits,
-                            started.elapsed(),
-                        );
+                        let (permit, spawn) =
+                            admit_locked(&self.inner, &mut st, priority, req_mem, req_cpu, limits);
                         let status = snapshot_locked(&self.inner, &st);
                         drop(st);
                         if spawn {
@@ -1062,7 +1030,6 @@ fn admit_locked(
     req_mem: u64,
     req_cpu: u32,
     limits: Option<ProcessLimits>,
-    waited: Duration,
 ) -> (Permit, bool) {
     st.next_id += 1;
     let id = st.next_id;
@@ -1093,7 +1060,6 @@ fn admit_locked(
             limits,
             breach,
             breach_reason,
-            waited,
         },
         spawn,
     )
@@ -1418,249 +1384,11 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn detect_total_memory() -> Option<u64> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-        for line in text.lines() {
-            if let Some(rest) = line.strip_prefix("MemTotal:") {
-                let kib = rest.split_whitespace().next()?.parse::<u64>().ok()?;
-                return kib.checked_mul(KIB).filter(|&b| b > 0);
-            }
-        }
-        None
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let out = std::process::Command::new("/usr/sbin/sysctl")
-            .args(["-n", "hw.memsize"])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u64>()
-            .ok()
-            .filter(|&b| b > 0)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-    {
-        None
-    }
-}
-
 async fn sample_host_pressure(prev_cpu: Arc<Mutex<Option<[u64; 8]>>>) -> HostPressure {
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let _ = &prev_cpu;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        let mem_pct = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|s| parse_linux_mem_pct(&s));
-        let cpu_pct = std::fs::read_to_string("/proc/stat")
-            .ok()
-            .and_then(|s| parse_linux_cpu_ticks(&s))
-            .and_then(|now| {
-                let mut prev = prev_cpu.lock().unwrap_or_else(PoisonError::into_inner);
-                let out = prev.and_then(|before| linux_cpu_delta(before, now));
-                *prev = Some(now);
-                out
-            });
-        HostPressure { mem_pct, cpu_pct }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let cap = MachineCapacity::detect();
-        let vm = tokio::time::timeout(
-            Duration::from_millis(1500),
-            tokio::process::Command::new("/usr/bin/vm_stat")
-                .env("LC_ALL", "C")
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .output(),
-        );
-        let ps = tokio::time::timeout(
-            Duration::from_millis(1500),
-            tokio::process::Command::new("/bin/ps")
-                .args(["-A", "-o", "%cpu="])
-                .env("LC_ALL", "C")
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .output(),
-        );
-        let (vm_res, ps_res) = tokio::join!(vm, ps);
-        let mem_pct = vm_res
-            .ok()
-            .and_then(Result::ok)
-            .filter(|o| o.status.success())
-            .and_then(|o| {
-                parse_macos_vm_pct(&String::from_utf8_lossy(&o.stdout), cap.total_mem_bytes)
-            });
-        let cpu_pct = ps_res
-            .ok()
-            .and_then(Result::ok)
-            .filter(|o| o.status.success())
-            .and_then(|o| parse_macos_cpu_pct(&String::from_utf8_lossy(&o.stdout), cap.total_cpus));
-        HostPressure { mem_pct, cpu_pct }
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-    {
-        HostPressure::default()
-    }
-}
-
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "android", test)),
-    expect(
-        dead_code,
-        reason = "Linux proc stat parser also exercised by unit tests on all targets"
-    )
-)]
-fn parse_linux_cpu_ticks(output: &str) -> Option<[u64; 8]> {
-    let mut fields = output.lines().next()?.split_whitespace();
-    if fields.next()? != "cpu" {
-        return None;
-    }
-    let mut ticks = [0; 8];
-    for tick in &mut ticks {
-        *tick = fields.next()?.parse().ok()?;
-    }
-    Some(ticks)
-}
-
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "android", test)),
-    expect(
-        dead_code,
-        reason = "Linux proc stat delta also exercised by unit tests on all targets"
-    )
-)]
-fn linux_cpu_delta(before: [u64; 8], after: [u64; 8]) -> Option<u8> {
-    let mut total = 0_u64;
-    let mut idle = 0_u64;
-    for (index, (b, a)) in before.into_iter().zip(after).enumerate() {
-        let delta = a.checked_sub(b)?;
-        total = total.checked_add(delta)?;
-        if index == 3 || index == 4 {
-            idle = idle.checked_add(delta)?;
-        }
-    }
-    if total == 0 {
-        return None;
-    }
-    let busy = total.checked_sub(idle)?;
-    let pct = ((u128::from(busy) * 100 + u128::from(total) / 2) / u128::from(total)).min(100);
-    u8::try_from(pct).ok()
-}
-
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "android", test)),
-    expect(
-        dead_code,
-        reason = "Linux meminfo parser also exercised by unit tests on all targets"
-    )
-)]
-fn parse_linux_mem_pct(s: &str) -> Option<u8> {
-    let mut total: Option<u64> = None;
-    let mut avail: Option<u64> = None;
-    for line in s.lines() {
-        if let Some(rest) = line.strip_prefix("MemTotal:") {
-            total = rest.split_whitespace().next()?.parse::<u64>().ok();
-        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            avail = rest.split_whitespace().next()?.parse::<u64>().ok();
-        }
-        if total.is_some() && avail.is_some() {
-            break;
-        }
-    }
-    let total = total.filter(|&t| t > 0)?;
-    let avail = avail?.min(total);
-    let pct = ((total - avail).saturating_mul(100)) / total;
-    u8::try_from(pct.min(100)).ok()
-}
-
-#[cfg_attr(
-    not(any(target_os = "macos", test)),
-    expect(
-        dead_code,
-        reason = "macOS parsers also exercised by unit tests on all targets"
-    )
-)]
-fn parse_macos_vm_pct(s: &str, total_bytes: u64) -> Option<u8> {
-    if total_bytes == 0 {
-        return None;
-    }
-    let page_size = s
-        .lines()
-        .next()?
-        .strip_prefix("Mach Virtual Memory Statistics: (page size of ")?
-        .strip_suffix(" bytes)")?
-        .parse::<u64>()
-        .ok()?;
-    if !page_size.is_power_of_two() || !(1024..=65536).contains(&page_size) {
-        return None;
-    }
-    let count = |name: &str| {
-        s.lines()
-            .find_map(|line| line.strip_prefix(name))?
-            .trim()
-            .strip_suffix('.')?
-            .parse::<u64>()
-            .ok()
-    };
-    let to_pct = |used: u128| {
-        let pct = ((used.saturating_mul(100) + u128::from(total_bytes) / 2)
-            / u128::from(total_bytes))
-        .min(100);
-        u8::try_from(pct).ok()
-    };
-    if let (Some(anonymous), Some(wired), Some(compressed)) = (
-        count("Anonymous pages:"),
-        count("Pages wired down:"),
-        count("Pages occupied by compressor:"),
-    ) {
-        let purgeable = count("Pages purgeable:").unwrap_or(0);
-        let app = anonymous.saturating_sub(purgeable);
-        let used = u128::from(app.saturating_add(wired).saturating_add(compressed))
-            .saturating_mul(u128::from(page_size))
-            .min(u128::from(total_bytes));
-        return to_pct(used);
-    }
-    let available = u128::from(
-        count("Pages free:")?
-            .checked_add(count("Pages inactive:")?)?
-            .checked_add(count("Pages speculative:")?)?,
-    )
-    .saturating_mul(u128::from(page_size));
-    to_pct(u128::from(total_bytes).saturating_sub(available))
-}
-
-#[cfg_attr(
-    not(any(target_os = "macos", test)),
-    expect(
-        dead_code,
-        reason = "macOS parsers also exercised by unit tests on all targets"
-    )
-)]
-fn parse_macos_cpu_pct(s: &str, cpus: u32) -> Option<u8> {
-    if cpus == 0 {
-        return None;
-    }
-    let mut sum = 0.0_f64;
-    let mut seen = false;
-    for token in s.split_whitespace() {
-        let v = token.parse::<f64>().ok()?;
-        if !v.is_finite() || v < 0.0 {
-            return None;
-        }
-        sum += v;
-        seen = true;
-    }
-    seen.then(|| (sum / f64::from(cpus)).clamp(0.0, 100.0).round() as u8)
+    let cap = MachineCapacity::detect();
+    let (mem_pct, cpu_pct) =
+        host_metrics::sample_pressure(prev_cpu, cap.total_mem_bytes, cap.total_cpus).await;
+    HostPressure { mem_pct, cpu_pct }
 }
 
 #[cfg(test)]
@@ -1735,24 +1463,27 @@ mod tests {
             MemBudget::Bytes(1500 * MIB)
         );
         assert_eq!(
-            parse_linux_mem_pct("MemTotal: 16000 kB\nMemAvailable: 4000 kB\n"),
+            host_metrics::parse_proc_meminfo_pct("MemTotal: 16000 kB\nMemAvailable: 4000 kB\n"),
             Some(75)
         );
-        let before = parse_linux_cpu_ticks("cpu 100 10 30 400 10 5 5 0 0 0\n")
+        let before = host_metrics::parse_proc_stat_cpu_ticks("cpu 100 10 30 400 10 5 5 0 0 0\n")
             .ok_or("missing before ticks")?;
-        let after = parse_linux_cpu_ticks("cpu 120 10 40 460 20 5 5 0 0 0\n")
+        let after = host_metrics::parse_proc_stat_cpu_ticks("cpu 120 10 40 460 20 5 5 0 0 0\n")
             .ok_or("missing after ticks")?;
-        assert_eq!(linux_cpu_delta(before, after), Some(30));
-        assert_eq!(parse_macos_cpu_pct("50.0\n150.0\n", 4), Some(50));
+        assert_eq!(host_metrics::linux_cpu_delta(before, after), Some(30));
         assert_eq!(
-            parse_macos_vm_pct(
+            host_metrics::parse_macos_cpu_pct("50.0\n150.0\n", 4),
+            Some(50)
+        );
+        assert_eq!(
+            host_metrics::parse_macos_vm_stat_pct(
                 "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nAnonymous pages: 250.\nPages purgeable: 50.\nPages wired down: 200.\nPages occupied by compressor: 100.\n",
                 1000 * 16384
             ),
             Some(50)
         );
         assert_eq!(
-            parse_macos_vm_pct(
+            host_metrics::parse_macos_vm_stat_pct(
                 "Pages wired down: 200.\nAnonymous pages: 200.\nPages occupied by compressor: 100.\n",
                 1000 * 16384
             ),
