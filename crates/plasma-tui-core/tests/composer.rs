@@ -28,7 +28,6 @@ fn multiline_editing_preserves_newlines_and_submit_clears_the_draft() -> Test {
         .submit("ses_1")
         .ok_or("a non-empty draft submits")?;
     assert_eq!(submitted.text, "first\nsecond");
-    assert!(!submitted.shell);
     assert_eq!(composer.draft(), "");
     assert_eq!(composer.pending().count(), 1);
     Ok(())
@@ -564,12 +563,7 @@ fn shell_mode_accepts_an_explicit_background_prefix() {
 #[test]
 fn first_prompt_keeps_its_start_time_while_the_session_is_created() -> Test {
     let mut state = AppState::default();
-    update(
-        &mut state,
-        Msg::Connection {
-            status: plasma_tui_core::ConnectionStatus::Connected,
-        },
-    );
+    common::connect(&mut state);
     update(&mut state, Msg::Tick { now: 1000.0 });
     state.composer.set_draft("hello");
     update(&mut state, Msg::SubmitPrompt);

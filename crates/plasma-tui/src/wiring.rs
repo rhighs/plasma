@@ -32,6 +32,7 @@ pub struct LaunchArgs {
     pub continue_session: bool,
     pub screen: Option<String>,
     pub directory: Option<String>,
+    pub version: Option<String>,
 }
 
 pub async fn initial_session(client: &Client, args: &LaunchArgs) -> Result<Option<String>, String> {
@@ -59,70 +60,6 @@ pub async fn initial_session(client: &Client, args: &LaunchArgs) -> Result<Optio
 }
 
 pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
-    match effect {
-        effect @ (Effect::CreateSession { .. }
-        | Effect::FetchSessions { .. }
-        | Effect::FetchSession { .. }
-        | Effect::FetchActive { .. }
-        | Effect::FetchMessages { .. }
-        | Effect::AdmitPrompt { .. }
-        | Effect::RunCommand { .. }
-        | Effect::RunShell { .. }
-        | Effect::Interrupt { .. }
-        | Effect::UpdateSession { .. }
-        | Effect::Compact { .. }
-        | Effect::RetryNow { .. }
-        | Effect::FetchDiff { .. }
-        | Effect::MoveSession { .. }) => execute_session(client, location, effect).await,
-
-        effect @ (Effect::FetchModels
-        | Effect::FetchAgents
-        | Effect::FetchCommands
-        | Effect::FindFiles { .. }
-        | Effect::FetchLocation
-        | Effect::ChangeLocation { .. }
-        | Effect::FetchConfig
-        | Effect::FetchVcs
-        | Effect::FetchModelSelection
-        | Effect::SelectModel(_)
-        | Effect::FetchSkills
-        | Effect::FetchSkillSettings
-        | Effect::SetSkillSettings(_)
-        | Effect::SetCompactionAt(_)
-        | Effect::SetResourceSettings(_)) => execute_config(client, location, effect).await,
-
-        effect @ (Effect::FetchMcp
-        | Effect::FetchMcpConfig { .. }
-        | Effect::FetchMcpCandidates
-        | Effect::SaveMcp { .. }
-        | Effect::RemoveMcp { .. }
-        | Effect::LoginMcp { .. }
-        | Effect::LogoutMcp { .. }
-        | Effect::ImportMcp { .. }
-        | Effect::ToggleMcp { .. }
-        | Effect::FetchIntegrations
-        | Effect::ConnectKey { .. }
-        | Effect::ConnectCustom { .. }
-        | Effect::ConnectOAuth { .. }
-        | Effect::AwaitOAuth { .. }
-        | Effect::CompleteOAuth { .. }
-        | Effect::ConnectCommand { .. }) => execute_integrations(client, location, effect).await,
-
-        effect @ (Effect::FetchForms { .. }
-        | Effect::ReplyForm { .. }
-        | Effect::CancelForm { .. }
-        | Effect::FetchQuestions { .. }
-        | Effect::FetchTasks { .. }
-        | Effect::CancelTasks { .. }
-        | Effect::RestartTask { .. }) => execute_requests(client, effect).await,
-
-        Effect::SetScreen { .. } | Effect::Quit | Effect::PersistSettings(_) => {
-            Msg::ActionCompleted
-        }
-    }
-}
-
-async fn execute_session(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
     match effect {
         Effect::CreateSession { text, agent, model } => {
             let request = SessionCreateRequest {
@@ -319,12 +256,6 @@ async fn execute_session(client: &Client, location: Option<&LocationQuery>, effe
                 ),
             Err(error) => failed(error),
         },
-        _ => Msg::ActionCompleted,
-    }
-}
-
-async fn execute_config(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
-    match effect {
         Effect::FetchModels => client.models(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Models, error),
             Msg::ModelsLoaded,
@@ -417,16 +348,6 @@ async fn execute_config(client: &Client, location: Option<&LocationQuery>, effec
                 Msg::ResourceSettingsSaved,
             )
         }
-        _ => Msg::ActionCompleted,
-    }
-}
-
-async fn execute_integrations(
-    client: &Client,
-    location: Option<&LocationQuery>,
-    effect: Effect,
-) -> Msg {
-    match effect {
         Effect::FetchMcp => client.mcp_servers(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Mcp, error),
             Msg::McpLoaded,
@@ -586,12 +507,6 @@ async fn execute_integrations(
             }
             Err(error) => failed(error.to_string()),
         },
-        _ => Msg::ActionCompleted,
-    }
-}
-
-async fn execute_requests(client: &Client, effect: Effect) -> Msg {
-    match effect {
         Effect::FetchForms {
             session_id,
             generation,
@@ -659,12 +574,14 @@ async fn execute_requests(client: &Client, effect: Effect) -> Msg {
             .restart_task(&task_id)
             .await
             .map_or_else(|error| failed(error.to_string()), |_| Msg::ActionCompleted),
-        _ => Msg::ActionCompleted,
+        Effect::SetScreen { .. } | Effect::Quit | Effect::PersistSettings(_) => {
+            Msg::ActionCompleted
+        }
     }
 }
 
 fn open_browser(url: &str) {
-    let browser = std::env::var("BROWSER").ok();
+    let browser = std::env::var("BROWSER").ok().filter(|v| !v.is_empty());
     let opener = browser.clone().unwrap_or_else(|| {
         if cfg!(target_os = "macos") {
             "open"

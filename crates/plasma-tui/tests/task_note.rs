@@ -1,6 +1,6 @@
 use plasma_protocol::TaskStatus;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui::transcript::{Fold, Renderer};
+use plasma_tui::transcript::Renderer;
 use plasma_tui_core::{Block, BlockId, BlockKind};
 use std::sync::Arc;
 
@@ -51,7 +51,7 @@ fn a_note_is_one_row_until_its_fold_is_toggled_in_every_tier() {
                 assert!(text(&lines[0]).is_ascii());
             }
 
-            r.toggle(Fold::Item(b.id.clone()));
+            r.set_expand_all(true);
             let lines = rows(&mut r, &b, 80);
             assert!(lines.iter().any(|l| text(l).contains("full log: /x.log")));
         }

@@ -35,7 +35,7 @@ fn screen(messages: Vec<SessionMessage>, theme: Theme) -> String {
     let mut state: AppState = fixture::ready();
     fixture::load(&mut state, messages);
     let mut r = Renderer::new(theme);
-    fullscreen_tail(&mut r, &mut state, 5_000.0, 100, 40, theme)
+    fullscreen_tail(&mut r, &mut state, 5_000.0, 100, 40)
         .lines
         .iter()
         .map(ToString::to_string)
@@ -156,7 +156,7 @@ fn a_subagent_row_shows_its_title_and_state() {
     );
     let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let mut r = Renderer::new(theme);
-    let s = fullscreen_tail(&mut r, &mut state, 5_000.0, 100, 40, theme)
+    let s = fullscreen_tail(&mut r, &mut state, 5_000.0, 100, 40)
         .lines
         .iter()
         .map(ToString::to_string)

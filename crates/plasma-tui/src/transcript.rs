@@ -29,6 +29,7 @@ pub struct Plan {
     pub commit_runs: Vec<(BlockId, usize)>,
     pub stream_commit: Vec<Line<'static>>,
     pub stream_advances: Vec<(BlockId, usize)>,
+    pub stream_row_advances: Vec<(BlockId, u16, usize)>,
     pub tail: Vec<Rendered>,
 }
 
@@ -85,10 +86,7 @@ impl SubagentBlock<'_> {
 }
 
 pub fn finished(status: TaskStatus) -> bool {
-    matches!(
-        status,
-        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled | TaskStatus::TimedOut
-    )
+    status.is_terminal()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -360,12 +358,6 @@ enum CacheKey {
     Live,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Fold {
-    Item(BlockId),
-    Call(String),
-}
-
 #[derive(Debug)]
 struct Cached {
     width: u16,
@@ -373,7 +365,6 @@ struct Cached {
     folds: u64,
     highlighted: bool,
     lines: Vec<Line<'static>>,
-    targets: Vec<(Range<usize>, Fold)>,
 }
 
 pub(crate) enum HistoryAnchor {
@@ -408,12 +399,11 @@ pub struct Renderer {
     measured_width: u16,
     reading_anchor: Option<(usize, HistoryAnchor)>,
     wraps: u64,
-    open_items: BTreeSet<BlockId>,
-    open_calls: BTreeSet<String>,
     expand_all: bool,
     folds: u64,
     compact: bool,
     streamed_text_bytes: HashMap<BlockId, usize>,
+    streamed_rows: HashMap<BlockId, (u16, usize)>,
     committed_calls: HashMap<BlockId, usize>,
 }
 
@@ -429,12 +419,11 @@ impl Renderer {
             measured_width: 0,
             reading_anchor: None,
             wraps: 0,
-            open_items: BTreeSet::new(),
-            open_calls: BTreeSet::new(),
             expand_all: false,
             folds: 0,
             compact: false,
             streamed_text_bytes: HashMap::new(),
+            streamed_rows: HashMap::new(),
             committed_calls: HashMap::new(),
         }
     }
@@ -453,23 +442,6 @@ impl Renderer {
             self.folds = self.folds.wrapping_add(1);
             self.offsets.clear();
         }
-    }
-
-    pub fn toggle(&mut self, fold: Fold) {
-        match fold {
-            Fold::Item(id) => {
-                if !self.open_items.remove(&id) {
-                    self.open_items.insert(id);
-                }
-            }
-            Fold::Call(id) => {
-                if !self.open_calls.remove(&id) {
-                    self.open_calls.insert(id);
-                }
-            }
-        }
-        self.folds = self.folds.wrapping_add(1);
-        self.offsets.clear();
     }
 
     pub fn set_expand_all(&mut self, on: bool) {
@@ -504,6 +476,7 @@ impl Renderer {
         self.committed.clear();
         self.committed_calls.clear();
         self.streamed_text_bytes.clear();
+        self.streamed_rows.clear();
         self.markdown.clear();
         self.cache.clear();
         self.offsets.clear();
@@ -519,6 +492,7 @@ impl Renderer {
             self.cache.remove(id);
             self.markdown.forget(id);
             self.streamed_text_bytes.remove(id);
+            self.streamed_rows.remove(id);
         }
         self.offsets.clear();
         self.measured.clear();
@@ -537,6 +511,16 @@ impl Renderer {
     pub fn mark_streamed(&mut self, advances: &[(BlockId, usize)]) {
         for (id, bytes) in advances {
             self.streamed_text_bytes.insert(id.clone(), *bytes);
+        }
+    }
+
+    pub fn mark_streamed_rows(&mut self, advances: &[(BlockId, u16, usize)]) {
+        for (id, width, rows) in advances {
+            if *rows == 0 {
+                self.streamed_rows.remove(id);
+            } else {
+                self.streamed_rows.insert(id.clone(), (*width, *rows));
+            }
         }
     }
 
@@ -685,20 +669,6 @@ impl Renderer {
         out
     }
 
-    pub fn targets(&self, items: &[Item<'_>], range: Range<usize>) -> Vec<Option<Fold>> {
-        let mut out = Vec::with_capacity(range.len());
-        self.visit(items, range, |row| {
-            out.push(row.and_then(|(cached, index)| {
-                cached
-                    .targets
-                    .iter()
-                    .find(|(rows, _)| rows.contains(&index))
-                    .map(|(_, fold)| fold.clone())
-            }));
-        });
-        out
-    }
-
     pub fn append_view(
         &mut self,
         items: &[Item<'_>],
@@ -706,7 +676,6 @@ impl Renderer {
         now: f64,
         width: u16,
         lines: &mut Vec<Line<'static>>,
-        targets: &mut Vec<Option<Fold>>,
     ) {
         if !range.is_empty() && !items.is_empty() {
             let (start_idx, mut row) = if self.offsets.len() == items.len() {
@@ -748,13 +717,6 @@ impl Renderer {
             lines.push(
                 row.map_or_else(Line::default, |(cached, index)| cached.lines[index].clone()),
             );
-            targets.push(row.and_then(|(cached, index)| {
-                cached
-                    .targets
-                    .iter()
-                    .find(|(rows, _)| rows.contains(&index))
-                    .map(|(_, fold)| fold.clone())
-            }));
         });
     }
 
@@ -839,7 +801,7 @@ impl Renderer {
             }
             let needs_hl = item_has_fence(item);
             let inner = width.saturating_sub(GUTTER);
-            let (lines, targets) = match item {
+            let lines = match item {
                 Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
                     BlockKind::ToolRun(run) => {
                         if let Item::Spawner(_, ids) = item {
@@ -850,19 +812,22 @@ impl Renderer {
                                     .filter(|call| !ids.contains(&call.id.as_str()))
                                     .cloned()
                                     .collect(),
-                                ..run.clone()
+                                started: run.started,
+                                completed: run.completed,
+                                live: run.live,
+                                complete: run.complete,
                             };
-                            self.render_tool_run(&block.id, &rest, now, inner)
+                            self.render_tool_run(&rest, now, inner)
                         } else {
-                            self.render_tool_run(&block.id, run, now, inner)
+                            self.render_tool_run(run, now, inner)
                         }
                     }
                     BlockKind::TaskNote { .. } => self.render_task_note(block, inner),
                     BlockKind::Injection { .. } => self.render_injection(block, inner),
                     BlockKind::Skill { .. } => self.render_skill(block, inner),
-                    _ => (self.render_block(block, now, inner, visible), Vec::new()),
+                    _ => self.render_block(block, now, inner, visible),
                 },
-                Item::Subagent(block) => self.render_subagent(block, now, inner, visible),
+                Item::Subagent(block) => self.subagent_lines(block, now, inner, visible),
             };
             let lines = indent(lines, GUTTER);
             self.cache.insert(
@@ -873,7 +838,6 @@ impl Renderer {
                     folds,
                     highlighted: !needs_hl || visible,
                     lines,
-                    targets,
                 },
             );
         }
@@ -891,13 +855,38 @@ impl Renderer {
         width: u16,
         tail_budget: usize,
     ) -> Plan {
+        self.plan_inline_with_keep(
+            blocks,
+            subagents,
+            requests_pending,
+            now,
+            width,
+            tail_budget,
+            tail_budget,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "inline planning needs overflow and keep budgets alongside viewport state"
+    )]
+    pub fn plan_inline_with_keep(
+        &mut self,
+        blocks: &[Arc<Block>],
+        subagents: &[SubagentBlock],
+        requests_pending: bool,
+        now: f64,
+        width: u16,
+        overflow_budget: usize,
+        keep_budget: usize,
+    ) -> Plan {
         self.plan_with(
             blocks,
             subagents,
             requests_pending,
             now,
             width,
-            Some(tail_budget),
+            Some((overflow_budget, keep_budget)),
         )
     }
 
@@ -919,7 +908,7 @@ impl Renderer {
         requests_pending: bool,
         now: f64,
         width: u16,
-        inline_tail_budget: Option<usize>,
+        inline_tail_budget: Option<(usize, usize)>,
     ) -> Plan {
         let items = sequence(blocks, subagents);
         let newest_run = items.iter().rposition(|item| {
@@ -988,13 +977,10 @@ impl Renderer {
                         },
                         calls: extra_calls,
                         live,
-                        complete: settled && !live,
+                        complete: settled,
                     };
                     let inner = width.saturating_sub(GUTTER);
-                    let tail_lines = indent(
-                        self.render_tool_run(&tail_id, &tail_run, now, inner).0,
-                        GUTTER,
-                    );
+                    let tail_lines = indent(self.render_tool_run(&tail_run, now, inner), GUTTER);
                     let rendered = Rendered {
                         id: tail_id,
                         lines: tail_lines,
@@ -1015,8 +1001,13 @@ impl Renderer {
                 let later_blocks = &blocks[after_spawn.saturating_add(1)..];
                 if !child.complete()
                     && later_blocks.iter().any(|block| {
-                        block.complete
-                            && matches!(block.kind, BlockKind::Text { .. } | BlockKind::User { .. })
+                        (block.complete
+                            && matches!(
+                                block.kind,
+                                BlockKind::Text { .. } | BlockKind::User { .. }
+                            ))
+                            || (inline_tail_budget.is_some()
+                                && matches!(&block.kind, BlockKind::Text { text, .. } if !text.is_empty()))
                     })
                 {
                     plan.tail.push(Rendered {
@@ -1050,16 +1041,18 @@ impl Renderer {
                     continue;
                 }
             }
-            if let Some(budget) = inline_tail_budget
+            if let Some((overflow_budget, keep_budget)) = inline_tail_budget
                 && let Item::Block(block) = item
                 && let BlockKind::Text { text, .. } = &block.kind
             {
+                let threshold = overflow_budget.max(1);
+                let keep = keep_budget.max(1).min(threshold);
                 self.plan_inline_text(
                     &mut plan,
                     block,
                     text,
                     width,
-                    (!blocked).then_some(budget.max(1)),
+                    (!blocked).then_some((threshold, keep)),
                 );
                 blocked |= !block.complete;
                 continue;
@@ -1094,7 +1087,7 @@ impl Renderer {
         block: &Block,
         text: &str,
         width: u16,
-        budget: Option<usize>,
+        commit_window: Option<(usize, usize)>,
     ) {
         let clean;
         let source = if crate::sanitise::is_clean(text) {
@@ -1109,32 +1102,59 @@ impl Renderer {
             .copied()
             .unwrap_or(0);
         let mut rest = source.get(start..).unwrap_or_default();
-        if budget.is_some() && block.complete {
+        let mut already = self
+            .streamed_rows
+            .get(&block.id)
+            .copied()
+            .filter(|(saved_width, _)| *saved_width == width)
+            .map_or(0, |(_, rows)| rows);
+        let inner = width.saturating_sub(GUTTER + INDENT);
+        if commit_window.is_some() && block.complete {
+            let lines = if already > 0 {
+                plan.stream_row_advances.push((block.id.clone(), width, 0));
+                self.render_history_text(&block.id, rest, inner)
+                    .into_iter()
+                    .skip(already)
+                    .collect()
+            } else {
+                self.history_text(&block.id, rest, width)
+            };
             plan.commit.push(Rendered {
                 id: block.id.clone(),
-                lines: self.history_text(&block.id, rest, width),
+                lines,
             });
             return;
         }
-        if budget.is_some() {
+        let mut rows_changed = false;
+        if commit_window.is_some() {
             let stable = crate::markdown::committed_boundary(rest);
             if stable > 0 {
-                plan.stream_commit
-                    .extend(self.history_text(&block.id, &rest[..stable], width));
+                let committed = if already > 0 {
+                    let skip = already;
+                    already = 0;
+                    rows_changed = true;
+                    self.render_history_text(&block.id, &rest[..stable], inner)
+                        .into_iter()
+                        .skip(skip)
+                        .collect()
+                } else {
+                    self.history_text(&block.id, &rest[..stable], width)
+                };
+                plan.stream_commit.extend(committed);
                 plan.stream_commit.push(Line::default());
                 rest = &rest[stable..];
             }
         }
-        let inner = width.saturating_sub(GUTTER + INDENT);
         let mut tail =
             self.markdown
                 .render(&block.id, rest, block.complete, inner, self.theme, true);
-        if let Some(budget) = budget
-            && tail.len() > budget
+        if let Some((threshold, keep)) = commit_window
+            && already == 0
+            && tail.len() > threshold
             && literal_prose(rest)
         {
             let mut end = 0;
-            for row in &tail[..tail.len() - budget.min(2)] {
+            for row in &tail[..tail.len() - keep.min(2)] {
                 let remaining = rest[end..].trim_start_matches(char::is_whitespace);
                 let Some(next) = remaining.strip_prefix(&row.to_string()) else {
                     break;
@@ -1143,8 +1163,11 @@ impl Renderer {
             }
             let suffix = rest[end..].trim_start_matches(char::is_whitespace);
             if end > 0 && literal_prose(&rest[..end]) && literal_prose(suffix) {
-                plan.stream_commit
-                    .extend(self.history_text(&block.id, &rest[..end], width));
+                plan.stream_commit.extend(self.render_history_text(
+                    &block.id,
+                    &rest[..end],
+                    UNWRAPPED,
+                ));
                 rest = suffix;
                 tail = self
                     .markdown
@@ -1155,10 +1178,28 @@ impl Renderer {
         if end > start {
             plan.stream_advances.push((block.id.clone(), end));
         }
-        if !rest.is_empty() {
+        let skip = already.min(tail.len());
+        let uncommitted = &tail[skip..];
+        let remaining = if let Some((threshold, keep)) = commit_window
+            && uncommitted.len() > threshold
+        {
+            let commit_n = uncommitted.len().saturating_sub(keep).max(1);
+            plan.stream_commit
+                .extend(indent(uncommitted[..commit_n].to_vec(), GUTTER + INDENT));
+            already = skip + commit_n;
+            rows_changed = true;
+            &uncommitted[commit_n..]
+        } else {
+            uncommitted
+        };
+        if rows_changed {
+            plan.stream_row_advances
+                .push((block.id.clone(), width, already));
+        }
+        if !remaining.is_empty() {
             plan.tail.push(Rendered {
                 id: block.id.clone(),
-                lines: indent(tail, GUTTER + INDENT),
+                lines: indent(remaining.to_vec(), GUTTER + INDENT),
             });
         }
     }
@@ -1167,12 +1208,18 @@ impl Renderer {
         if text.is_empty() {
             return Vec::new();
         }
-        let inner = width.saturating_sub(GUTTER + INDENT);
         let inner = if literal_prose(text) {
             UNWRAPPED
         } else {
-            inner
+            width.saturating_sub(GUTTER + INDENT)
         };
+        self.render_history_text(id, text, inner)
+    }
+
+    fn render_history_text(&mut self, id: &BlockId, text: &str, inner: u16) -> Vec<Line<'static>> {
+        if text.is_empty() {
+            return Vec::new();
+        }
         indent(
             self.markdown
                 .render(id, text, true, inner, self.theme, true),
@@ -1268,7 +1315,7 @@ impl Renderer {
                 ),
                 INDENT,
             ),
-            BlockKind::ToolRun(run) => self.render_tool_run(&block.id, run, now, width).0,
+            BlockKind::ToolRun(run) => self.render_tool_run(run, now, width),
             BlockKind::Notice { text } => indent(
                 wrap_text(
                     text,
@@ -1358,9 +1405,9 @@ impl Renderer {
                 }
                 lines
             }
-            BlockKind::Injection { .. } => self.render_injection(block, width).0,
-            BlockKind::Skill { .. } => self.render_skill(block, width).0,
-            BlockKind::TaskNote { .. } => self.render_task_note(block, width).0,
+            BlockKind::Injection { .. } => self.render_injection(block, width),
+            BlockKind::Skill { .. } => self.render_skill(block, width),
+            BlockKind::TaskNote { .. } => self.render_task_note(block, width),
             BlockKind::McpFailed { server, reason } => {
                 let mark = format!("{} ", self.theme.bullet());
                 let lead = u16::try_from(crate::layout::measure(&mark)).unwrap_or(2);
@@ -1405,13 +1452,9 @@ impl Renderer {
         }
     }
 
-    fn render_task_note(
-        &self,
-        block: &Block,
-        width: u16,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+    fn render_task_note(&self, block: &Block, width: u16) -> Vec<Line<'static>> {
         let BlockKind::TaskNote { text, status, body } = &block.kind else {
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         };
         let theme = self.theme;
         let (_, tone) = task_label(*status);
@@ -1427,9 +1470,9 @@ impl Renderer {
         ));
         let mut lines = vec![clip_line(Line::from(head), width, theme)];
         if body.trim().is_empty() {
-            return (lines, Vec::new());
+            return lines;
         }
-        if self.expand_all || self.open_items.contains(&block.id) {
+        if self.expand_all {
             let mut rows = wrap_text(
                 body,
                 width.saturating_sub(INDENT),
@@ -1442,17 +1485,15 @@ impl Renderer {
                     .map(|line| clip_line(line, width, theme)),
             );
         }
-        let targets = vec![(0..lines.len(), Fold::Item(block.id.clone()))];
-        (lines, targets)
+        lines
     }
 
     fn render_strip(
         &self,
-        id: &BlockId,
         head: Vec<Span<'static>>,
         body: Vec<Line<'static>>,
         width: u16,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+    ) -> Vec<Line<'static>> {
         let theme = self.theme;
         let bar = Span::styled(
             format!("{} ", theme.vertical()),
@@ -1462,26 +1503,21 @@ impl Renderer {
         spans.extend(head);
         let mut lines = vec![clip_line(Line::from(spans), width, theme)];
         if body.is_empty() || body.iter().all(blank) {
-            return (lines, Vec::new());
+            return lines;
         }
-        if self.expand_all || self.open_items.contains(id) {
+        if self.expand_all {
             lines.extend(body.into_iter().map(|line| {
                 let mut spans = vec![bar.clone(), Span::raw(" ".repeat(usize::from(INDENT)))];
                 spans.extend(line.spans);
                 clip_line(Line::from(spans), width, theme)
             }));
         }
-        let targets = vec![(0..lines.len(), Fold::Item(id.clone()))];
-        (lines, targets)
+        lines
     }
 
-    fn render_injection(
-        &self,
-        block: &Block,
-        width: u16,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+    fn render_injection(&self, block: &Block, width: u16) -> Vec<Line<'static>> {
         let BlockKind::Injection { text, body } = &block.kind else {
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         };
         let theme = self.theme;
         let head = vec![
@@ -1506,16 +1542,12 @@ impl Renderer {
             theme.style(TextRole::Dim),
         );
         cap_rows(&mut rows, EXPANDED_LINES, theme);
-        self.render_strip(&block.id, head, rows, width)
+        self.render_strip(head, rows, width)
     }
 
-    fn render_skill(
-        &self,
-        block: &Block,
-        width: u16,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+    fn render_skill(&self, block: &Block, width: u16) -> Vec<Line<'static>> {
         let BlockKind::Skill { name, body } = &block.kind else {
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         };
         let theme = self.theme;
         let n = body.lines().count();
@@ -1541,7 +1573,7 @@ impl Renderer {
             theme.style(TextRole::Dim),
         );
         cap_rows(&mut rows, EXPANDED_LINES, theme);
-        self.render_strip(&block.id, head, rows, width)
+        self.render_strip(head, rows, width)
     }
 
     fn render_user(&mut self, text: &str, width: u16) -> Vec<Line<'static>> {
@@ -1567,14 +1599,8 @@ impl Renderer {
             .collect()
     }
 
-    fn render_tool_run(
-        &mut self,
-        id: &BlockId,
-        run: &ToolRunBlock,
-        now: f64,
-        width: u16,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
-        let (mut lines, targets) = self.render_call_rows(id, run, now, width);
+    fn render_tool_run(&mut self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
+        let mut lines = self.render_call_rows(run, now, width);
         for (session, reason) in run.calls.iter().flat_map(blocked_resumes) {
             lines.extend(indent(
                 wrap_text(
@@ -1585,25 +1611,18 @@ impl Renderer {
                 INDENT,
             ));
         }
-        (lines, targets)
+        lines
     }
 
-    fn render_call_rows(
-        &self,
-        id: &BlockId,
-        run: &ToolRunBlock,
-        now: f64,
-        width: u16,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+    fn render_call_rows(&self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
         let theme = self.theme;
-        let open = self.expand_all || self.open_items.contains(id);
-        let fold = || Fold::Item(id.clone());
+        let open = self.expand_all;
         let kinds: Vec<&str> = run.calls.iter().map(|call| tool_kind(&call.name)).collect();
         let homogeneous = kinds.windows(2).all(|pair| pair[0] == pair[1]);
         let quiet = run.calls.iter().all(is_quiet);
         let grouped = self.compact && !run.calls.is_empty() && !run.calls.iter().any(is_user_shell);
         if grouped && !open {
-            return self.render_summary(id, run, now, width);
+            return self.render_summary(run, now, width);
         }
         if !open && !run.live && run.calls.len() > CALL_ROWS && homogeneous && quiet {
             let mut spans = vec![
@@ -1622,18 +1641,18 @@ impl Renderer {
                     theme.style(TextRole::Faint),
                 ));
             }
-            return (
-                vec![clip_line(Line::from(spans), width, theme)],
-                vec![(0..1, fold())],
-            );
+            return vec![clip_line(Line::from(spans), width, theme)];
         }
         let shown = if open { run.calls.len() } else { CALL_ROWS };
-        let header = grouped && open;
         let mut lines = Vec::new();
-        let mut targets = Vec::new();
-        if header {
-            lines.extend(summary_line(run, true, width, theme));
-            targets.push((0..lines.len(), fold()));
+        let header = if grouped && open {
+            summary_line(run, true, width, theme)
+        } else {
+            None
+        };
+        let has_header = header.is_some();
+        if let Some(line) = header {
+            lines.push(line);
         }
         let always_show = |call: &ToolCall| running(call) || !is_quiet(call);
         let mut prev_multiline = false;
@@ -1641,19 +1660,16 @@ impl Renderer {
             if index >= shown && !always_show(call) {
                 continue;
             }
-            let expanded = self.expand_all || self.open_calls.contains(&call.id);
-            let call_lines = self.render_call(call, expanded, now, width, header);
+            let call_lines = self.render_call(call, self.expand_all, now, width, has_header);
             let is_multiline = call_lines.len() > 1;
-            let after_group_header = header && index == 0;
+            let after_group_header = has_header && index == 0;
             if !lines.is_empty() && !after_group_header && (prev_multiline || is_multiline) {
                 lines.push(Line::default());
             }
-            let start = lines.len();
             lines.extend(call_lines);
-            targets.push((start..lines.len(), Fold::Call(call.id.clone())));
             prev_multiline = is_multiline;
         }
-        let footer = if header || run.calls.len() <= CALL_ROWS || open {
+        let footer = if has_header || run.calls.len() <= CALL_ROWS || open {
             None
         } else {
             let hidden = run.calls[CALL_ROWS..]
@@ -1663,39 +1679,24 @@ impl Renderer {
             (count > 0).then(|| format!("  +{count} more  {}", clean_line(&kinds_text(hidden))))
         };
         if let Some(footer) = footer {
-            targets.push((lines.len()..lines.len() + 1, fold()));
             lines.push(clip_line(
                 Line::from(Span::styled(footer, theme.style(TextRole::Faint))),
                 width,
                 theme,
             ));
         }
-        (lines, targets)
+        lines
     }
 
-    fn render_summary(
-        &self,
-        id: &BlockId,
-        run: &ToolRunBlock,
-        now: f64,
-        width: u16,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+    fn render_summary(&self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
         let theme = self.theme;
         let mut lines: Vec<Line<'static>> =
             summary_line(run, false, width, theme).into_iter().collect();
         let has_summary = !lines.is_empty();
-        let mut targets = if has_summary {
-            vec![(0..lines.len(), Fold::Item(id.clone()))]
-        } else {
-            Vec::new()
-        };
         for call in run.calls.iter().filter(|c| running(c)) {
-            let start = lines.len();
-            let expanded = self.expand_all || self.open_calls.contains(&call.id);
-            lines.extend(self.render_call(call, expanded, now, width, has_summary));
-            targets.push((start..lines.len(), Fold::Call(call.id.clone())));
+            lines.extend(self.render_call(call, self.expand_all, now, width, has_summary));
         }
-        (lines, targets)
+        lines
     }
 
     fn render_call(
@@ -1742,22 +1743,6 @@ impl Renderer {
         } else {
             indent(lines, inset)
         }
-    }
-
-    fn render_subagent(
-        &mut self,
-        block: &SubagentBlock<'_>,
-        now: f64,
-        width: u16,
-        visible: bool,
-    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
-        let lines = self.subagent_lines(block, now, width, visible);
-        let targets = if block.complete() {
-            vec![(0..lines.len(), Fold::Item(block.id.clone()))]
-        } else {
-            Vec::new()
-        };
-        (lines, targets)
     }
 
     fn subagent_lines(
@@ -1824,7 +1809,7 @@ impl Renderer {
                 theme.style(TextRole::Faint),
             ));
         }
-        let open = self.expand_all || self.open_items.contains(&block.id);
+        let open = self.expand_all;
         let mut lines = vec![clip_line(Line::from(header), width, theme)];
         if !block.complete() {
             return lines;
@@ -2642,11 +2627,11 @@ fn is_quiet(call: &ToolCall) -> bool {
 }
 
 fn summary_line(run: &ToolRunBlock, open: bool, width: u16, theme: Theme) -> Option<Line<'static>> {
-    let done: Vec<ToolCall> = run.calls.iter().filter(|c| !running(c)).cloned().collect();
+    let done: Vec<&ToolCall> = run.calls.iter().filter(|c| !running(c)).collect();
     if done.is_empty() {
         return None;
     }
-    let failed = done.iter().filter(|c| is_failed(c)).count();
+    let failed = done.iter().copied().filter(|c| is_failed(c)).count();
     let (glyph, tone) = if failed > 0 {
         (theme.cross(), TextRole::Failed)
     } else {
@@ -2755,7 +2740,7 @@ fn summary_line(run: &ToolRunBlock, open: bool, width: u16, theme: Theme) -> Opt
     Some(clip_line(clipped, width, theme))
 }
 
-fn did_text(calls: &[ToolCall]) -> String {
+fn did_text(calls: &[&ToolCall]) -> String {
     let mut done: Vec<(String, usize)> = Vec::new();
     for call in calls {
         let key = match call.name.strip_prefix("mcp__") {
@@ -2826,7 +2811,7 @@ fn task_label(status: TaskStatus) -> (&'static str, TextRole) {
 }
 
 fn clean_line(input: &str) -> String {
-    one_line(input).replace('\t', " ")
+    one_line(input)
 }
 
 fn first_line(text: &str) -> String {

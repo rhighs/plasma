@@ -3,7 +3,7 @@ mod common;
 use common as fixture;
 use plasma_protocol::{AssistantPart, MessageTime, ToolContent, ToolState};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
-use plasma_tui::transcript::{self, Fold, Renderer};
+use plasma_tui::transcript::{self, Renderer};
 use plasma_tui_core::BlockKind;
 use serde_json::{Value, json};
 
@@ -66,7 +66,7 @@ fn render(part: AssistantPart, open: bool, tier: ColorTier, glyphs: GlyphTier) -
     };
     let mut renderer = Renderer::new(Theme::new(tier, glyphs));
     if open {
-        renderer.toggle(Fold::Call("call_w".to_string()));
+        renderer.set_expand_all(true);
     }
     text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80))
 }

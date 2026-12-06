@@ -51,7 +51,8 @@ fn draw(width: u16, height: u16, agents: u16, status_first: bool) -> Res<Vec<Str
 }
 
 #[test]
-fn short_viewports_give_each_bottom_region_its_own_rows() -> Res<()> {
+fn short_viewports_give_each_bottom_region_its_own_rows_and_keep_queue_strip_on_top_border()
+-> Res<()> {
     for width in [60, 70] {
         for height in 8..=30 {
             let lines = draw(width, height, 3, false)?;
@@ -61,42 +62,23 @@ fn short_viewports_give_each_bottom_region_its_own_rows() -> Res<()> {
             let status = at("STATUS reconnecting").ok_or(msg.clone())?;
             let pending = at("> tighten the error handling").ok_or(msg.clone())?;
             let live = at("LIVE").ok_or(msg.clone())?;
+            let strip = at("queue").ok_or(msg.clone())?;
             assert!(live < pending && pending < input - 1, "{msg}");
+            assert_eq!(strip, input - 1, "{msg}");
+            assert!(at("TRANSCRIPT").ok_or(msg.clone())? < live, "{msg}");
             assert!(
                 lines[pending].trim_end().ends_with('>') || lines[pending].contains("tests for it"),
                 "{msg}"
             );
             assert!(lines[input - 1].starts_with('+'), "{msg}");
             assert!(lines[input + 1].starts_with('+'), "{msg}");
+            assert!(!lines[input + 1].contains("queue"), "{msg}");
             assert!(lines[input + 1].contains("not answering"), "{msg}");
+            assert!(!lines[input + 1].contains("STATUS"), "{msg}");
             assert!(input + 1 < status, "{msg}");
             if let Some(agent) = at("AGENT0") {
                 assert!(agent > input + 1 && agent < status, "{msg}");
             }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn queue_strip_stays_on_the_top_border_with_working_and_notice_rows() -> Res<()> {
-    for width in [60, 70] {
-        for height in 8..=30 {
-            let lines = draw(width, height, 3, false)?;
-            let msg = format!("{width}x{height}\n{}", lines.join("\n"));
-            let at = |needle: &str| lines.iter().position(|l| l.contains(needle));
-            let input = at("INPUT").ok_or(msg.clone())?;
-            let strip = at("queue").ok_or(msg.clone())?;
-            assert_eq!(strip, input - 1, "{msg}");
-            assert!(lines[strip].starts_with('+'), "{msg}");
-            assert!(!lines[input + 1].contains("queue"), "{msg}");
-            assert!(lines[input + 1].contains("not answering"), "{msg}");
-            assert!(!lines[input + 1].contains("STATUS"), "{msg}");
-            assert!(at("LIVE").ok_or(msg.clone())? < strip, "{msg}");
-            assert!(
-                at("TRANSCRIPT").ok_or(msg.clone())? < at("LIVE").ok_or(msg.clone())?,
-                "{msg}"
-            );
         }
     }
     Ok(())

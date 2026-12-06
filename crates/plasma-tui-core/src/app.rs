@@ -18,7 +18,6 @@ const SESSION_TRACKING_LIMIT: usize = 256;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionStatus {
     Disconnected,
-    Connecting,
     Connected,
 }
 
@@ -73,10 +72,6 @@ impl Connection {
             self.seen.forget_live();
         }
         !was_connected
-    }
-
-    pub(crate) fn disconnect(&mut self, status: ConnectionStatus) {
-        self.status = status;
     }
 
     pub(crate) fn shutdown(&mut self) {
@@ -1333,9 +1328,8 @@ impl AppState {
         let Some(active) = self.active_session.as_deref() else {
             return Vec::new();
         };
-        let summaries = self.sessions.summaries();
         let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
-        for summary in &summaries {
+        for summary in self.sessions.iter() {
             if let Some(parent) = summary.parent_id.as_deref() {
                 children
                     .entry(parent)

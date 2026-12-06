@@ -1,3 +1,5 @@
+use plasma_tui::layout::{grapheme_width, measure};
+use plasma_tui::terminal;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme, nearest_256};
 use ratatui::style::{Color, Modifier};
 use std::collections::BTreeMap;
@@ -10,7 +12,7 @@ fn detect(pairs: &[(&str, &str)]) -> Theme {
     Theme::detect(move |name| map.get(name).cloned())
 }
 
-const ROLES: [TextRole; 18] = [
+const ROLES: [TextRole; 24] = [
     TextRole::Dim,
     TextRole::Faint,
     TextRole::Running,
@@ -29,6 +31,12 @@ const ROLES: [TextRole; 18] = [
     TextRole::Prompt,
     TextRole::ModeOn,
     TextRole::Selected,
+    TextRole::Effort(0),
+    TextRole::Effort(1),
+    TextRole::Effort(2),
+    TextRole::Effort(3),
+    TextRole::Effort(4),
+    TextRole::Effort(5),
 ];
 
 #[test]
@@ -106,7 +114,7 @@ fn mono_and_no_color_emit_no_colour_and_keep_emphasis() {
                 "{role:?} should be bold in Mono"
             );
         }
-        for role in [TextRole::Faint, TextRole::Queued, TextRole::OverlayBorder] {
+        for role in [TextRole::Faint, TextRole::Queued] {
             assert!(has(role, Modifier::DIM), "{role:?}");
         }
         assert!(!has(TextRole::Primary, Modifier::DIM));
@@ -304,22 +312,6 @@ fn plasma_emission_roles_and_gradient_respect_all_tiers_and_contrast() -> Result
 }
 
 #[test]
-fn force_color_output_controls_crossterm_sgr_emission() {
-    use ratatui::crossterm::style::{Color as CtColor, SetForegroundColor, force_color_output};
-
-    let prev = !std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty());
-    force_color_output(true);
-    let colored = format!("{}", SetForegroundColor(CtColor::AnsiValue(42)));
-    assert_eq!(colored, "\x1b[38;5;42m");
-
-    force_color_output(false);
-    let suppressed = format!("{}", SetForegroundColor(CtColor::AnsiValue(42)));
-    assert_eq!(suppressed, "\x1b[m");
-
-    force_color_output(prev);
-}
-
-#[test]
 fn transcript_dot_icons_pulse_and_stay_distinct_in_mono_and_ascii() {
     for tier in [
         ColorTier::TrueColor,
@@ -329,7 +321,7 @@ fn transcript_dot_icons_pulse_and_stay_distinct_in_mono_and_ascii() {
     ] {
         let blocks = Theme::new(tier, GlyphTier::Blocks);
         assert_eq!(blocks.check(), "●");
-        assert_eq!(blocks.user_mark(), "❯");
+        assert_eq!(blocks.user_mark(), "›");
         assert_eq!(
             blocks.cross(),
             if tier == ColorTier::Mono { "×" } else { "●" }
@@ -428,4 +420,103 @@ fn inline_code_omits_background_when_non_opaque_and_reads_cleanly_in_all_tiers()
             }
         }
     }
+}
+
+#[test]
+fn the_four_tiers_resolve_console_in_precedence_order() {
+    assert_eq!(
+        detect(&[("COLORTERM", "truecolor"), ("TERM", "xterm-256color")]).color_tier(),
+        ColorTier::TrueColor
+    );
+    assert_eq!(
+        detect(&[("TERM", "xterm-256color")]).color_tier(),
+        ColorTier::Ansi256
+    );
+    assert_eq!(detect(&[("TERM", "xterm")]).color_tier(), ColorTier::Ansi16);
+    assert_eq!(detect(&[]).color_tier(), ColorTier::Ansi16);
+    assert_eq!(detect(&[("NO_COLOR", "1")]).color_tier(), ColorTier::Mono);
+    assert_eq!(detect(&[("TERM", "dumb")]).color_tier(), ColorTier::Mono);
+    assert_eq!(detect(&[("TERM", "dumb")]).glyph_tier(), GlyphTier::Ascii);
+
+    assert_eq!(
+        detect(&[
+            ("PLASMA_COLOR", "256"),
+            ("NO_COLOR", "1"),
+            ("COLORTERM", "truecolor")
+        ])
+        .color_tier(),
+        ColorTier::Ansi256
+    );
+    assert_eq!(
+        detect(&[("PLASMA_COLOR", "mono"), ("COLORTERM", "truecolor")]).color_tier(),
+        ColorTier::Mono
+    );
+}
+
+#[test]
+fn a_dumb_terminal_is_refused_with_a_plain_message() {
+    let get = |name: &str| (name == "TERM").then(|| "dumb".to_string());
+    let message = terminal::require_capable(&get).err().unwrap_or_default();
+    assert!(message.contains("TERM=dumb"));
+    assert!(message.contains("xterm-256color"));
+    assert!(
+        !message.contains('\u{1b}'),
+        "the refusal is plain text: {message:?}"
+    );
+    assert!(
+        terminal::require_capable(&|name: &str| {
+            (name == "TERM").then(|| "xterm-256color".to_string())
+        })
+        .is_ok()
+    );
+}
+
+#[test]
+fn glyph_tiers_follow_the_terminal_and_locale() {
+    assert_eq!(
+        detect(&[("PLASMA_GLYPHS", "blocks"), ("LC_ALL", "C")]).glyph_tier(),
+        GlyphTier::Blocks,
+        "an explicit tier wins over a C locale"
+    );
+    for pairs in [
+        &[("TERM", "linux")][..],
+        &[("TERM", "vt100")],
+        &[("TERM", "vt220")],
+        &[("TERM", "xterm-256color"), ("LANG", "en_US.ISO-8859-1")],
+        &[("TERM", "xterm-256color"), ("LC_CTYPE", "POSIX")],
+        &[
+            ("TERM", "xterm-256color"),
+            ("LC_ALL", "C"),
+            ("LANG", "en_US.UTF-8"),
+        ],
+    ] {
+        let theme = detect(pairs);
+        assert_eq!(theme.glyph_tier(), GlyphTier::Ascii, "{pairs:?}");
+    }
+    for pairs in [
+        &[("TERM", "xterm-256color"), ("LANG", "en_US.UTF-8")][..],
+        &[("TERM", "xterm-256color"), ("LC_ALL", "C.utf8")],
+        &[("TERM", "vte-256color")],
+        &[("TERM", "xterm-256color")],
+    ] {
+        let theme = detect(pairs);
+        assert_eq!(theme.glyph_tier(), GlyphTier::Blocks, "{pairs:?}");
+    }
+}
+
+#[test]
+fn the_width_corrections_match_the_ported_rules() {
+    assert_eq!(measure("☀"), 1);
+    assert_eq!(measure("☀\u{fe0f}"), 2);
+    assert_eq!(measure("❤"), 1);
+    assert_eq!(measure("❤\u{fe0f}"), 2);
+    assert_eq!(measure("👨\u{200d}👩\u{200d}👧"), 2);
+    assert_eq!(measure("🇯🇵"), 2);
+    assert_eq!(measure("1\u{fe0f}\u{20e3}"), 2);
+    assert_eq!(measure("#\u{20e3}"), 1);
+    assert_eq!(measure("中"), 2);
+    assert_eq!(measure("日本語"), 6);
+    assert_eq!(measure("👩🏽"), 2);
+    assert_eq!(grapheme_width("a"), 1);
+    assert_eq!(measure("\x1b[31mred\x1b[0m"), 3, "escapes never count");
 }

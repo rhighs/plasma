@@ -29,14 +29,9 @@ pub fn path() -> Option<PathBuf> {
 }
 
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| {
-            if cfg!(windows) {
-                std::env::var_os("USERPROFILE")
-            } else {
-                None
-            }
-        })
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    var("HOME")
+        .or_else(|| var("USERPROFILE").filter(|_| cfg!(windows)))
         .map(PathBuf::from)
 }
 

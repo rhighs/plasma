@@ -53,7 +53,7 @@ fn frame(
     state: &mut AppState,
     terminal: &mut Terminal<TestBackend>,
 ) -> Result<(), Box<dyn Error>> {
-    let tail = fullscreen_tail(renderer, state, 9_000_000.0, WIDTH, ROWS, theme());
+    let tail = fullscreen_tail(renderer, state, 9_000_000.0, WIDTH, ROWS);
     let screen = Screen {
         tail: tail.lines,
         ..Screen::default()

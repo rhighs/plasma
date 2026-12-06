@@ -20,7 +20,7 @@ fn rows(call: AssistantPart, expand: bool, width: u16, theme: Theme) -> String {
     );
     let mut renderer = Renderer::new(theme);
     renderer.set_expand_all(expand);
-    fullscreen_tail(&mut renderer, &mut state, 5_000.0, width, 40, theme)
+    fullscreen_tail(&mut renderer, &mut state, 5_000.0, width, 40)
         .lines
         .iter()
         .map(ToString::to_string)

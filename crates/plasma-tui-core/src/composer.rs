@@ -79,7 +79,6 @@ pub struct Submitted {
     pub intent: plasma_protocol::InputIntent,
     pub session_id: String,
     pub text: String,
-    pub shell: bool,
     pub files: Vec<AttachedFile>,
 }
 
@@ -151,13 +150,13 @@ pub fn slash_command(text: &str) -> Option<(&str, &str)> {
 pub fn is_known_command(commands: &[CommandInfo], name: &str) -> bool {
     commands
         .iter()
-        .any(|command| command.name.to_lowercase() == name.to_lowercase())
+        .any(|command| command.name.eq_ignore_ascii_case(name))
 }
 
 pub fn is_known_skill(skills: &[SkillInfo], name: &str) -> bool {
     skills
         .iter()
-        .any(|skill| skill.user_invocable && skill.name.to_lowercase() == name.to_lowercase())
+        .any(|skill| skill.user_invocable && skill.name.eq_ignore_ascii_case(name))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -280,9 +279,8 @@ impl Editor {
     }
 
     pub fn insert_char(&mut self, value: char) {
-        let mut buffer = String::new();
-        buffer.push(value);
-        self.insert(&buffer);
+        let mut buffer = [0u8; 4];
+        self.insert(value.encode_utf8(&mut buffer));
     }
 
     pub fn insert_newline(&mut self) {
@@ -896,10 +894,9 @@ impl Composer {
     }
 
     pub fn submit(&mut self, session_id: &str) -> Option<Submitted> {
-        let shell = self.editor.mode() == Mode::Shell;
         let text = self.take_for_command()?;
         let files = mentioned(&std::mem::take(&mut self.picked), &text);
-        Some(self.enqueue(session_id, text, shell, files))
+        Some(self.enqueue(session_id, text, files))
     }
 
     pub fn take_for_command(&mut self) -> Option<String> {
@@ -954,16 +951,10 @@ impl Composer {
             self.histories
                 .insert(session_id.to_string(), editor.history);
         }
-        self.enqueue(session_id, text, false, files)
+        self.enqueue(session_id, text, files)
     }
 
-    fn enqueue(
-        &mut self,
-        session_id: &str,
-        text: String,
-        shell: bool,
-        files: Vec<AttachedFile>,
-    ) -> Submitted {
+    fn enqueue(&mut self, session_id: &str, text: String, files: Vec<AttachedFile>) -> Submitted {
         let mut entry = self.outbox.enqueue(session_id, text, files);
         entry.intent = self.delivery();
         if let Some(pending) = self.outbox.get_mut(&entry.client_id) {
@@ -975,7 +966,6 @@ impl Composer {
             intent: entry.intent,
             session_id: entry.session_id,
             text: entry.text,
-            shell,
             files: entry.files,
         }
     }

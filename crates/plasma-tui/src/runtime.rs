@@ -14,7 +14,7 @@ use crate::screen::{
 };
 use crate::terminal::{self, TerminalSession};
 use crate::theme::{ColorTier, TextRole, Theme};
-use crate::transcript::{self, Fold, Renderer};
+use crate::transcript::{self, Renderer};
 use crate::wiring::{self, LaunchArgs};
 use plasma_protocol::{Client, EventClient, LocationQuery};
 use plasma_tui_core::{
@@ -360,7 +360,8 @@ impl View {
 
     fn back(&mut self, state: &AppState) -> BackOutcome {
         let overlay = !state.overlays.is_empty();
-        let form = state.requests.form_in(&state.request_scope()).is_some();
+        let form = !state.requests.forms().is_empty()
+            && state.requests.form_in(&state.request_scope()).is_some();
         if !overlay && !form && self.popup.take().is_some() {
             self.popup_dismissed = true;
             return BackOutcome::DismissedPopup;
@@ -508,6 +509,7 @@ pub(crate) struct Runtime {
     reasoning_default: bool,
     reasoning_touched: BTreeSet<String>,
     log: Logger,
+    version: String,
     started_at: Option<Instant>,
 }
 
@@ -562,11 +564,16 @@ impl Runtime {
             mode,
         )
         .map_err(|error| format!("could not start the terminal: {error}"))?;
+        let version = args
+            .version
+            .clone()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| wiring::VERSION.to_string());
         if sandbox.is_none() {
             crate::logging::install_panic_hook(log.clone());
             log.event(&format!(
                 "start plasma {} built={} pid={} session={}",
-                wiring::VERSION,
+                version,
                 std::env::current_exe()
                     .and_then(std::fs::metadata)
                     .and_then(|metadata| metadata.modified())
@@ -658,8 +665,15 @@ impl Runtime {
             reasoning_default,
             reasoning_touched: BTreeSet::new(),
             log,
+            version,
             started_at: Some(started_at),
         })
+    }
+
+    fn display_version(&self) -> &str {
+        self.version
+            .split_once('+')
+            .map_or(self.version.as_str(), |(v, _)| v)
     }
 
     pub(crate) async fn run(mut self, mut events: EventClient) -> Result<(), String> {
@@ -1041,7 +1055,7 @@ impl Runtime {
         }
         if self.history_view {
             match action {
-                Action::Back => {
+                Action::Back | Action::ClearDraft => {
                     self.history_view = false;
                     self.send(Msg::FollowTranscript);
                 }
@@ -1124,6 +1138,7 @@ impl Runtime {
                     let now = self.state.connection.now();
                     let banner_rows = fullscreen_banner_rows(
                         &self.state,
+                        self.display_version(),
                         self.last_width,
                         self.page_rows,
                         self.theme,
@@ -1134,7 +1149,6 @@ impl Runtime {
                         now,
                         self.last_width,
                         self.page_rows,
-                        self.theme,
                         banner_rows,
                         |renderer| renderer.set_expand_all(!renderer.expand_all()),
                     );
@@ -1214,7 +1228,11 @@ impl Runtime {
                     (n, 0) => format!("{n} subagents"),
                     (0, 1) => "1 background command".to_owned(),
                     (0, n) => format!("{n} background commands"),
-                    (s, b) => format!("{} background tasks ({s} subagent, {b} bg)", s + b),
+                    (s, b) => format!(
+                        "{} background tasks ({s} {}, {b} bg)",
+                        s + b,
+                        if s == 1 { "subagent" } else { "subagents" }
+                    ),
                 };
                 self.send(Msg::AskStop { tasks, label });
             }
@@ -1591,7 +1609,6 @@ impl Runtime {
                 now,
                 self.last_width,
                 self.page_rows,
-                self.theme,
             );
         }
         self.send(Msg::ScrollTranscript { delta });
@@ -1601,6 +1618,9 @@ impl Runtime {
     }
 
     fn form_id(&self) -> Option<String> {
+        if self.state.requests.forms().is_empty() {
+            return None;
+        }
         self.state
             .requests
             .form_in(&self.state.request_scope())
@@ -2081,9 +2101,7 @@ impl Runtime {
     fn welcome_banner(&self, width: u16, max_height: u16) -> Vec<Line<'static>> {
         crate::home::welcome_lines_in(
             &self.state,
-            wiring::VERSION
-                .split_once('+')
-                .map_or(wiring::VERSION, |(v, _)| v),
+            self.display_version(),
             now_ms(),
             width,
             max_height,
@@ -2201,7 +2219,7 @@ impl Runtime {
         }
         let now = self.state.connection.now();
         let panel = agents::panel(&self.state);
-        let (_, mut screen) = self.screen(size, &panel);
+        let (_, mut screen) = self.screen(size, &panel, true);
 
         let area = Rect::new(0, 0, width, size.height);
         let view = layout::viewport_with_pending(
@@ -2229,7 +2247,6 @@ impl Runtime {
             now,
             width,
             height,
-            theme,
             banner,
         );
         let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
@@ -2285,7 +2302,6 @@ impl Runtime {
                 now,
                 width,
                 self.page_rows,
-                self.theme,
             );
             let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
             self.note_output(grew, self.state.scroll.following() && self.focused);
@@ -2334,10 +2350,12 @@ impl Runtime {
         }
 
         let panel = agents::panel(&self.state);
-        let (inline, mut screen) = self.screen(size, &panel);
+        let (inline, mut screen) = self.screen(size, &panel, false);
         self.terminal.begin_frame(size, inline)?;
         let above = size.height.saturating_sub(inline);
         let can_commit = above >= 2;
+        let mut welcome = (!self.banner_committed && !self.state.home_visible())
+            .then(|| self.welcome_banner(width, above.max(1)));
         let preview_view = layout::viewport_with_pending(
             Rect::new(0, 0, width, inline),
             u16::try_from(screen.prompt.len()).unwrap_or(1),
@@ -2369,7 +2387,7 @@ impl Runtime {
             self.reemit_all = false;
             if !page.rows.is_empty() {
                 if !self.banner_committed && !self.state.home_visible() {
-                    let banner = self.welcome_banner(width, above.max(1));
+                    let banner = welcome.take().unwrap_or_default();
                     let mut after = Vec::with_capacity(page.rows.len() + 1);
                     if !banner.is_empty() {
                         after.push(Line::default());
@@ -2396,7 +2414,7 @@ impl Runtime {
             usize::from(above.saturating_sub(self.terminal.top_filled()))
         } else {
             let banner_rows =
-                u16::try_from(self.welcome_banner(width, above.max(1)).len()).unwrap_or(u16::MAX);
+                u16::try_from(welcome.as_ref().map_or(0, Vec::len)).unwrap_or(u16::MAX);
             let origin = if banner_rows == 0 {
                 0
             } else if above >= banner_rows {
@@ -2414,20 +2432,21 @@ impl Runtime {
         let hold_commits = !can_commit || holds_commits(&self.state, self.emitted.as_deref());
         let blocks = self.state.blocks();
 
-        let mut plan = self.renderer.plan_inline(
+        let mut plan = self.renderer.plan_inline_with_keep(
             &blocks,
             &transcript::subagents(&self.state.tasks, self.state.active_session()),
             hold_commits,
             now,
             width,
             plan_budget,
+            tail_budget,
         );
         let did_commit = !plan.commit.is_empty() || !plan.stream_commit.is_empty();
         if did_commit {
             let committed = transcript::commit_lines(&plan);
             if !committed.is_empty() {
                 if !self.banner_committed && !self.state.home_visible() {
-                    let banner = self.welcome_banner(width, above.max(1));
+                    let banner = welcome.take().unwrap_or_default();
                     let mut after = Vec::with_capacity(committed.len() + 1);
                     if !banner.is_empty() {
                         after.push(Line::default());
@@ -2446,6 +2465,7 @@ impl Runtime {
             self.renderer.mark_committed(&plan.commit_ids());
             self.renderer.mark_committed_runs(&plan.commit_runs);
             self.renderer.mark_streamed(&plan.stream_advances);
+            self.renderer.mark_streamed_rows(&plan.stream_row_advances);
         }
 
         let mut tail_lines = transcript::tail_lines(&plan);
@@ -2457,13 +2477,14 @@ impl Runtime {
                 tail_budget.saturating_add(post_above_free)
             };
             if tail_lines.len() > post_budget {
-                plan = self.renderer.plan_inline(
+                plan = self.renderer.plan_inline_with_keep(
                     &blocks,
                     &transcript::subagents(&self.state.tasks, self.state.active_session()),
                     false,
                     now,
                     width,
                     post_budget,
+                    tail_budget,
                 );
                 if !plan.commit.is_empty() || !plan.stream_commit.is_empty() {
                     let committed = transcript::commit_lines(&plan);
@@ -2476,6 +2497,7 @@ impl Runtime {
                     self.renderer.mark_committed(&plan.commit_ids());
                     self.renderer.mark_committed_runs(&plan.commit_runs);
                     self.renderer.mark_streamed(&plan.stream_advances);
+                    self.renderer.mark_streamed_rows(&plan.stream_row_advances);
                 }
                 tail_lines = transcript::tail_lines(&plan);
             }
@@ -2492,7 +2514,7 @@ impl Runtime {
             self.terminal.clear_live_above()?;
             self.banner_visible = false;
         } else if !self.banner_committed {
-            let welcome = self.welcome_banner(width, above.max(1));
+            let welcome = welcome.take().unwrap_or_default();
             if !welcome.is_empty()
                 && self.terminal.inserted() == 0
                 && above >= u16::try_from(welcome.len()).unwrap_or(u16::MAX)
@@ -2554,7 +2576,12 @@ impl Runtime {
         Ok(())
     }
 
-    fn screen(&mut self, size: ratatui::layout::Size, panel: &agents::AgentPanel) -> (u16, Screen) {
+    fn screen(
+        &mut self,
+        size: ratatui::layout::Size,
+        panel: &agents::AgentPanel,
+        include_status: bool,
+    ) -> (u16, Screen) {
         let width = size.width;
         let height = match self.mode {
             ScreenMode::Inline => {
@@ -2573,13 +2600,16 @@ impl Runtime {
             ScreenMode::Fullscreen => size.height,
         };
         let now = self.state.connection.now();
-        let pending_requests = pending(&self.state);
         let interrupt = self.keymap.interrupt.label();
         let live = agents::working(&self.state, now, &interrupt, width, self.theme);
         let agent_index = self.view.active_agent_index(&self.state, panel);
         let preferred_rows = panel.preferred_rows(self.state.subagent_rows(), width);
-        let scope = self.state.request_scope();
-        let requested = self.state.requests.form_in(&scope).is_some();
+        let requested = !self.state.requests.forms().is_empty()
+            && self
+                .state
+                .requests
+                .form_in(&self.state.request_scope())
+                .is_some();
         let pending = self.state.pending_prompts();
         let pending_rows = u16::try_from(pending.len()).unwrap_or(3).min(3);
         let rows = dialog_height(
@@ -2648,7 +2678,7 @@ impl Runtime {
         self.view.agent_space = Some((budget, width));
         if budget == 0 && agent_index.is_some() {
             self.view.clear_agent_focus();
-            return self.screen(size, panel);
+            return self.screen(size, panel, include_status);
         }
         let shown = agents::window(
             panel,
@@ -2690,7 +2720,11 @@ impl Runtime {
                 prompt,
                 prompt_cursor,
                 status_first: self.monitors.enabled(),
-                status: self.status_line(pending_requests, width, panel),
+                status: if include_status {
+                    self.status_line(self::pending(&self.state), width, panel)
+                } else {
+                    Line::default()
+                },
             },
         )
     }
@@ -2710,9 +2744,7 @@ impl Runtime {
             .saturating_sub(u16::from(screen.breadcrumb.is_some()));
         crate::home::lines(
             &self.state,
-            wiring::VERSION
-                .split_once('+')
-                .map_or(wiring::VERSION, |(version, _)| version),
+            self.display_version(),
             area.width,
             height,
             self.theme,
@@ -2998,55 +3030,56 @@ pub fn rendered_resources(state: &AppState) -> RenderedResources {
 }
 
 pub fn tick_redraws(state: &AppState) -> bool {
-    let running = state
-        .active_session()
-        .is_some_and(|session_id| state.sessions.is_running(session_id));
-    let waiting = state
-        .active_session()
-        .is_some_and(|session_id| state.requests.pending_for(session_id) > 0);
-    let agents = agents::panel(state).running() > 0;
-    let active_todo = state
-        .active_todos()
-        .iter()
-        .any(|item| item.status == plasma_tui_core::TodoStatus::InProgress);
-    let live_tools = state
-        .blocks()
-        .iter()
-        .any(|block| matches!(&block.kind, BlockKind::ToolRun(run) if run.live));
-    let session_tree_running = state.overlays.top() == Some(Overlay::Sessions)
-        && state
-            .sessions
-            .summaries()
+    if !state.connection.is_connected() {
+        return false;
+    }
+    if state.starting_turn().is_some()
+        || state
+            .active_session()
+            .is_some_and(|session_id| state.sessions.is_running(session_id))
+        || state
+            .active_session()
+            .is_some_and(|session_id| state.requests.pending_for(session_id) > 0)
+        || state.home_live()
+        || state
+            .active_todos()
             .iter()
-            .any(|s| state.sessions.is_running(&s.id));
-    let submitting = state.pending_prompts().iter().any(|item| {
-        matches!(
-            item.phase,
-            plasma_tui_core::prompt::PendingPhase::Submitting
-                | plasma_tui_core::prompt::PendingPhase::Preparing
-        )
-    });
-    state.connection.is_connected()
-        && (state.home_live()
-            || running
-            || waiting
-            || agents
-            || active_todo
-            || live_tools
-            || session_tree_running
-            || submitting
-            || state.starting_turn().is_some())
+            .any(|item| item.status == plasma_tui_core::TodoStatus::InProgress)
+        || (state.overlays.top() == Some(Overlay::Sessions)
+            && state
+                .sessions
+                .iter()
+                .any(|s| s.status == plasma_tui_core::SessionStatus::Running))
+        || state.pending_prompts().iter().any(|item| {
+            matches!(
+                item.phase,
+                plasma_tui_core::prompt::PendingPhase::Submitting
+                    | plasma_tui_core::prompt::PendingPhase::Preparing
+            )
+        })
+    {
+        return true;
+    }
+    agents::panel(state).running() > 0
+        || state
+            .blocks()
+            .iter()
+            .any(|block| matches!(&block.kind, BlockKind::ToolRun(run) if run.live))
 }
 
-fn fullscreen_banner_rows(state: &AppState, width: u16, height: usize, theme: Theme) -> usize {
+fn fullscreen_banner_rows(
+    state: &AppState,
+    version: &str,
+    width: u16,
+    height: usize,
+    theme: Theme,
+) -> usize {
     if state.home_visible() {
         return 0;
     }
     crate::home::welcome_lines_in(
         state,
-        wiring::VERSION
-            .split_once('+')
-            .map_or(wiring::VERSION, |(v, _)| v),
+        version,
         0.0,
         width,
         u16::try_from(height).unwrap_or(u16::MAX),
@@ -3055,44 +3088,24 @@ fn fullscreen_banner_rows(state: &AppState, width: u16, height: usize, theme: Th
     .len()
 }
 
-pub fn toggle_fold(
-    renderer: &mut Renderer,
-    state: &mut AppState,
-    fold: Fold,
-    now: f64,
-    width: u16,
-    height: usize,
-    theme: Theme,
-) {
-    refold_with_banner(renderer, state, now, width, height, theme, 0, |renderer| {
-        renderer.toggle(fold);
-    });
-}
-
 pub fn toggle_expand_all(
     renderer: &mut Renderer,
     state: &mut AppState,
     now: f64,
     width: u16,
     height: usize,
-    theme: Theme,
 ) {
-    refold_with_banner(renderer, state, now, width, height, theme, 0, |renderer| {
+    refold_with_banner(renderer, state, now, width, height, 0, |renderer| {
         renderer.set_expand_all(!renderer.expand_all());
     });
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal refold helper threads screen geometry and banner state"
-)]
 fn refold_with_banner(
     renderer: &mut Renderer,
     state: &mut AppState,
     now: f64,
     width: u16,
     height: usize,
-    _theme: Theme,
     banner_rows: usize,
     apply: impl FnOnce(&mut Renderer),
 ) {
@@ -3270,9 +3283,9 @@ mod runtime_tests {
                 .map(|block| block.id.clone())
                 .collect::<Vec<_>>(),
         );
-        let _ = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8, theme);
+        let _ = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8);
         update(&mut state, Msg::ScrollTranscript { delta: -1000 });
-        let before = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8, theme).lines;
+        let before = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8).lines;
         update(&mut state, Msg::LoadOlder);
         state
             .transcript
@@ -3285,7 +3298,7 @@ mod runtime_tests {
             .map(|block| block.id.clone())
             .collect::<Vec<_>>();
         renderer.mark_committed(&ids);
-        let after = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8, theme).lines;
+        let after = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8).lines;
         assert_eq!(&before[2..], &after[2..]);
         let blocks = state.blocks();
         let plan = renderer.plan(&blocks, &[], false, 100.0, 80);

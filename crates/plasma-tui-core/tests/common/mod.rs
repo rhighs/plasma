@@ -3,12 +3,46 @@
     reason = "shared test fixture module; each integration test uses a subset of helpers"
 )]
 
-use plasma_protocol::{Event, InboxUser, SessionMessage};
-use plasma_tui_core::{AppState, ConnectionStatus, Effect, Msg, update};
+use plasma_protocol::{Event, InboxUser, InputReceipt, SessionMessage};
+use plasma_tui_core::{AppState, Effect, Msg, update};
 use serde_json::json;
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_EVENT: AtomicU64 = AtomicU64::new(1);
+
+fn next_id(prefix: &str) -> String {
+    format!("{prefix}_{}", NEXT_EVENT.fetch_add(1, Ordering::Relaxed))
+}
+
+pub fn connect(state: &mut AppState) -> Vec<Effect> {
+    let event = Event {
+        id: next_id("evt_ready"),
+        event_type: "kernel.ready".to_string(),
+        created: state.connection.now(),
+        durable: None,
+        location: None,
+        metadata: None,
+        data: json!({}),
+    };
+    send(state, event)
+}
+
+pub fn send_receipt(state: &mut AppState, receipt: &InputReceipt) -> Vec<Effect> {
+    let data = serde_json::to_value(receipt).unwrap_or_default();
+    let event = Event {
+        id: next_id("evt_receipt"),
+        event_type: "session.input.updated".to_string(),
+        created: state.connection.now(),
+        durable: None,
+        location: None,
+        metadata: None,
+        data,
+    };
+    send(state, event)
+}
 
 pub type Test = Result<(), Box<dyn Error>>;
 
@@ -32,12 +66,7 @@ pub fn ready() -> AppState {
             session_id: "ses_1".to_string(),
         },
     );
-    update(
-        &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-        },
-    );
+    connect(&mut state);
     update(&mut state, Msg::Tick { now: 1000.0 });
     state
 }

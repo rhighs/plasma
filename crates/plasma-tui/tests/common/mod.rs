@@ -12,6 +12,18 @@ use plasma_protocol::{
 use plasma_tui_core::{AppState, Msg, update};
 use serde_json::{Value, json};
 
+pub fn connect(state: &mut AppState) {
+    update(
+        state,
+        Msg::Event(Box::new(event(
+            "evt_kernel_ready",
+            "kernel.ready",
+            0.0,
+            json!({}),
+        ))),
+    );
+}
+
 pub fn ready() -> AppState {
     let mut state = AppState::default();
     update(
@@ -20,12 +32,7 @@ pub fn ready() -> AppState {
             session_id: "ses_1".to_string(),
         },
     );
-    update(
-        &mut state,
-        Msg::Connection {
-            status: plasma_tui_core::ConnectionStatus::Connected,
-        },
-    );
+    connect(&mut state);
     update(&mut state, Msg::Tick { now: 5_000.0 });
     state
 }

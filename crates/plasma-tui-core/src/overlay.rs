@@ -74,7 +74,7 @@ impl Overlay {
             Self::Questions => "no questions waiting",
             Self::Palette => "no commands",
             Self::Skills => "no skills installed",
-            Self::Mcp => "no mcp servers; a adds one, i imports from Codex or opencode",
+            Self::Mcp => "no mcp servers",
             Self::Form => "no form",
             Self::Import => "no servers found in Codex or opencode",
             Self::Connect => "no integrations",
@@ -622,23 +622,39 @@ pub fn task_tree_root<'a>(state: &'a AppState, start: &'a str) -> &'a str {
 }
 
 fn task_tree_owners(state: &AppState, root: &str) -> HashSet<String> {
-    let mut owners: HashSet<String> = HashSet::from([root.to_owned()]);
-    let mut queue: Vec<String> = vec![root.to_owned()];
-    while let Some(owner) = queue.pop() {
-        for summary in state.sessions.summaries() {
-            let child_of_owner = summary.parent_id.as_deref() == Some(owner.as_str())
-                || state.resumed_parent(&summary.id) == Some(owner.as_str());
-            if child_of_owner && owners.insert(summary.id.clone()) {
-                queue.push(summary.id.clone());
-            }
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for summary in state.sessions.iter() {
+        if let Some(parent) = summary.parent_id.as_deref() {
+            children
+                .entry(parent)
+                .or_default()
+                .push(summary.id.as_str());
         }
-        for task in state.tasks.tasks() {
-            if task.parent_id == owner
-                && task.kind.as_deref() != Some("shell")
-                && let Some(child_id) = &task.session_id
-                && owners.insert(child_id.clone())
-            {
-                queue.push(child_id.clone());
+        if let Some(parent) = state.resumed_parent(&summary.id) {
+            children
+                .entry(parent)
+                .or_default()
+                .push(summary.id.as_str());
+        }
+    }
+    for task in state.tasks.tasks() {
+        if task.kind.as_deref() != Some("shell")
+            && let Some(child_id) = task.session_id.as_deref()
+        {
+            children
+                .entry(task.parent_id.as_str())
+                .or_default()
+                .push(child_id);
+        }
+    }
+    let mut owners: HashSet<String> = HashSet::from([root.to_owned()]);
+    let mut queue: Vec<&str> = vec![root];
+    while let Some(owner) = queue.pop() {
+        if let Some(kids) = children.get(owner) {
+            for &child in kids {
+                if owners.insert(child.to_owned()) {
+                    queue.push(child);
+                }
             }
         }
     }
@@ -930,13 +946,17 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
         "ctrl+x t",
         "toggle reasoning",
     ),
+    (
+        Some("transcript.expand"),
+        "ctrl+o",
+        "expand or fold tool calls",
+    ),
     (Some("session.retry"), "ctrl+r", "retry rejected prompt"),
     (None, "ctrl+u", "clear draft"),
     (Some("session.page.up"), "pageup", "scroll up"),
     (Some("session.page.down"), "pagedown", "scroll down"),
     (None, "tab", "next field"),
     (None, "space · left · right", "toggle or step option"),
-    (None, "esc", "dismiss popup, dialog or child"),
 ];
 
 pub fn skill_rows(state: &AppState) -> Vec<Row> {
@@ -1133,11 +1153,26 @@ pub fn effort_rows(state: &AppState) -> Vec<Row> {
     let Some(model) = crate::slash::current_model(state) else {
         return Vec::new();
     };
-    crate::slash::efforts(state, &model)
-        .into_iter()
-        .map(|level| {
-            let selected = model.variant.as_deref() == Some(level.as_str());
-            Row::new(level.clone(), level).state(if selected {
+    let Some(item) = state
+        .catalog
+        .models
+        .items
+        .iter()
+        .find(|item| item.provider_id == model.provider_id && item.model_id == model.id)
+    else {
+        return Vec::new();
+    };
+    let active = model.variant.as_deref().or_else(|| {
+        item.variants
+            .iter()
+            .find(|variant| variant.default)
+            .map(|variant| variant.id.as_str())
+    });
+    item.variants
+        .iter()
+        .map(|variant| {
+            let selected = active == Some(variant.id.as_str());
+            Row::new(variant.id.clone(), variant.id.clone()).state(if selected {
                 RowState::Running
             } else {
                 RowState::Ready
@@ -1203,19 +1238,15 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
             .detail(crate::settings::format_cpu_budget(&res.cpu))
             .state(RowState::Ready),
     );
-    let modes = state.modes();
-    let mut session: Vec<(&str, String)> = [
-        ("model", "models"),
-        ("effort", "effort"),
-        ("goal", "goal"),
-        ("agent", "agents"),
-    ]
-    .into_iter()
-    .filter_map(|(label, name)| {
-        let (_, mode) = modes.iter().find(|(command, _)| *command == name)?;
-        Some((label, mode.text.clone()))
-    })
-    .collect();
+    let footer = state.footer();
+    let modes = crate::modes::modes_from_footer(&footer);
+    let mut session: Vec<(&str, String)> = [("model", "models"), ("goal", "goal")]
+        .into_iter()
+        .filter_map(|(label, name)| {
+            let (_, mode) = modes.iter().find(|(command, _)| *command == name)?;
+            Some((label, mode.text.clone()))
+        })
+        .collect();
     session.push((
         "reasoning here",
         if state.reasoning_shown() {
@@ -1225,7 +1256,6 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
         }
         .to_string(),
     ));
-    let footer = state.footer();
     session.extend(footer.directory.map(|directory| ("directory", directory)));
     session.extend(footer.branch.map(|branch| ("branch", branch)));
     let config = [(

@@ -1,7 +1,7 @@
 use crate::layout::clip_line;
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::{AppState, Mode, ModeState, commands, fuzzy};
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::collections::BTreeSet;
 use unicode_segmentation::UnicodeSegmentation;
@@ -406,12 +406,8 @@ fn wrapped_rows(
 }
 
 fn known_command(state: &AppState, name: &str) -> bool {
-    state
-        .catalog
-        .commands
-        .items
-        .iter()
-        .any(|command| command.name == name)
+    plasma_tui_core::composer::is_known_command(&state.catalog.commands.items, name)
+        || plasma_tui_core::composer::is_known_skill(&state.catalog.skills.items, name)
         || commands::find(name).is_some()
 }
 
@@ -447,7 +443,7 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
     }
 }
 
-fn delivery_label(state: &AppState, width: u16, _theme: Theme) -> Option<String> {
+fn delivery_label(state: &AppState, width: u16) -> Option<String> {
     let label = if state.composer.mode() == Mode::Shell {
         state.active_session()?;
         "shell"
@@ -473,7 +469,7 @@ pub(crate) fn delivery_rule(
     if width == 0 {
         return Line::default();
     }
-    if show_intent && let Some(label) = delivery_label(state, width, theme) {
+    if show_intent && let Some(label) = delivery_label(state, width) {
         return titled_rule(&label, width, theme);
     }
     clip_line(rule_line(width, theme), width, theme)
@@ -666,6 +662,27 @@ fn line_spans(
     let text: String = line.iter().collect();
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut cursor_span: Option<usize> = None;
+    let push_span = |spans: &mut Vec<Span<'static>>,
+                     cursor_span: &mut Option<usize>,
+                     chunk: String,
+                     style: Style,
+                     is_cursor: bool| {
+        if is_cursor {
+            *cursor_span = Some(spans.len());
+            spans.push(Span::styled(chunk, style));
+            return;
+        }
+        let last_idx = spans.len().checked_sub(1);
+        if last_idx.is_some()
+            && *cursor_span != last_idx
+            && let Some(last) = spans.last_mut()
+            && last.style == style
+        {
+            last.content.to_mut().push_str(&chunk);
+            return;
+        }
+        spans.push(Span::styled(chunk, style));
+    };
     let mut index = 0usize;
     let mut column = 0usize;
     for grapheme in text.graphemes(true) {
@@ -690,35 +707,44 @@ fn line_spans(
         if grapheme == "\t" {
             let stop = 4 - column % 4;
             column += stop;
-            if under_cursor {
-                cursor_span = Some(spans.len());
-            }
             if under_cursor && caret {
-                spans.push(Span::styled(
+                push_span(
+                    &mut spans,
+                    &mut cursor_span,
                     " ".to_string(),
                     style
                         .add_modifier(Modifier::REVERSED)
                         .add_modifier(Modifier::BOLD),
-                ));
+                    true,
+                );
                 if stop > 1 {
-                    spans.push(Span::styled(" ".repeat(stop - 1), style));
+                    push_span(
+                        &mut spans,
+                        &mut cursor_span,
+                        " ".repeat(stop - 1),
+                        style,
+                        false,
+                    );
                 }
             } else {
-                spans.push(Span::styled(" ".repeat(stop), style));
+                push_span(
+                    &mut spans,
+                    &mut cursor_span,
+                    " ".repeat(stop),
+                    style,
+                    under_cursor,
+                );
             }
         } else {
             let clean = crate::sanitise::sanitise(grapheme);
             if !clean.is_empty() {
                 column += crate::layout::measure(&clean);
-                if under_cursor {
-                    cursor_span = Some(spans.len());
-                }
                 if under_cursor && caret {
                     style = style
                         .add_modifier(Modifier::REVERSED)
                         .add_modifier(Modifier::BOLD);
                 }
-                spans.push(Span::styled(clean, style));
+                push_span(&mut spans, &mut cursor_span, clean, style, under_cursor);
             }
         }
         index = end - offset;
@@ -875,13 +901,10 @@ mod completion_tests {
 
         for draft in ["/", "//path", "/unregistered example"] {
             state.composer.set_draft(draft);
-            assert_eq!(
-                super::delivery_label(&state, 24, theme).as_deref(),
-                Some("queue")
-            );
+            assert_eq!(super::delivery_label(&state, 24).as_deref(), Some("queue"));
         }
         state.composer.set_draft("/help");
-        assert_eq!(super::delivery_label(&state, 80, theme), None);
+        assert_eq!(super::delivery_label(&state, 80), None);
     }
 
     #[test]
@@ -907,6 +930,28 @@ mod completion_tests {
         };
         complete_for_submit(&mut state, &menu);
         assert_eq!(state.composer.draft(), "text /hel");
+    }
+
+    #[test]
+    fn accepting_a_slash_command_mid_word_replaces_the_whole_token() {
+        for (draft, cursor, expected) in [
+            ("/help", 4, "/help"),
+            ("/help", 2, "/help"),
+            ("/help later", 4, "/help later"),
+        ] {
+            let mut state = AppState::default();
+            state.composer.set_draft(draft);
+            state.composer.editor_mut().set_cursor(cursor);
+            let Some(mut menu) = popup(&state, 0) else {
+                unreachable!("slash menu for {draft}");
+            };
+            let Some(help) = menu.items.iter().position(|item| item.value == "help") else {
+                unreachable!("help command");
+            };
+            menu.selected = help;
+            assert!(super::accept(&mut state, &menu));
+            assert_eq!(state.composer.draft(), expected, "{draft} at {cursor}");
+        }
     }
 
     #[test]

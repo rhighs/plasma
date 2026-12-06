@@ -2,10 +2,11 @@ mod common;
 
 use common as fixture;
 use plasma_protocol::{SessionMessage, TaskStatus};
-use plasma_tui::runtime::{Screen, fullscreen_tail, render_screen, toggle_fold};
+use plasma_tui::layout;
+use plasma_tui::runtime::{Screen, fullscreen_tail, render_screen, toggle_expand_all};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
-use plasma_tui::transcript::{Fold, Renderer};
-use plasma_tui_core::{AppState, Msg, update};
+use plasma_tui::transcript::Renderer;
+use plasma_tui_core::{AppState, Msg, Overlay, update};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::text::Line;
@@ -46,7 +47,7 @@ fn conversation(turns: usize) -> Vec<SessionMessage> {
 }
 
 fn view(renderer: &mut Renderer, state: &mut AppState) -> Vec<String> {
-    fullscreen_tail(renderer, state, 5_000.0, WIDTH, ROWS, theme())
+    fullscreen_tail(renderer, state, 5_000.0, WIDTH, ROWS)
         .lines
         .iter()
         .map(text)
@@ -122,7 +123,7 @@ fn resizing_history_keeps_the_first_visible_word_in_view() -> Test {
         ],
     );
     let mut renderer = Renderer::new(theme());
-    let wide = fullscreen_tail(&mut renderer, &mut state, 5_000.0, WIDTH, 200, theme());
+    let wide = fullscreen_tail(&mut renderer, &mut state, 5_000.0, WIDTH, 200);
     let row = wide
         .lines
         .iter()
@@ -134,7 +135,7 @@ fn resizing_history_keeps_the_first_visible_word_in_view() -> Test {
     let first = old_line.split_whitespace().next().ok_or("first word")?;
     assert!(first.starts_with("read"), "{old_line}");
     for width in [39, 57, 31, WIDTH] {
-        let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, width, ROWS, theme());
+        let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, width, ROWS);
         let line = text(&tail.lines[0]);
         assert!(
             line.contains(first),
@@ -149,11 +150,11 @@ fn resizing_history_keeps_the_first_visible_word_in_view() -> Test {
         .next()
         .ok_or("new first word")?;
     assert_ne!(moved, first);
-    let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, 31, ROWS, theme());
+    let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, 31, ROWS);
     assert!(text(&tail.lines[0]).contains(moved));
     state.scroll.follow();
     for width in [WIDTH, 31] {
-        let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, width, ROWS, theme());
+        let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, width, ROWS);
         assert!(
             tail.lines
                 .last()
@@ -178,7 +179,7 @@ fn unchanged_items_reuse_their_wrapped_rows() -> Test {
         first,
         "a second frame wraps nothing again"
     );
-    fullscreen_tail(&mut renderer, &mut state, 5_000.0, 60, ROWS, theme());
+    fullscreen_tail(&mut renderer, &mut state, 5_000.0, 60, ROWS);
     assert_eq!(renderer.wraps(), first * 2);
     Ok(())
 }
@@ -546,7 +547,7 @@ fn a_waiting_agent_shows_it_needs_the_operator() {
 }
 
 #[test]
-fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
+fn expand_all_toggles_drawn_call_output_and_keeps_scroll_valid() -> Test {
     let mut state = fixture::ready();
     let output = (1..=12)
         .map(|line| format!("out {line}"))
@@ -571,7 +572,7 @@ fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
     ));
     fixture::load(&mut state, messages);
     let mut renderer = Renderer::new(theme());
-    let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS, theme());
+    let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS);
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, 16))?;
     let screen = Screen {
         tail: tail.lines.clone(),
@@ -584,41 +585,110 @@ fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
     let row = (0..16)
         .find(|y| drawn(*y).contains("make check"))
         .ok_or("the call row is drawn")?;
-    let fold = tail.targets[usize::from(row)]
-        .clone()
-        .ok_or("the drawn call row is clickable")?;
-    assert_eq!(fold, Fold::Call("call_x".to_string()));
 
-    toggle_fold(
-        &mut renderer,
-        &mut state,
-        fold.clone(),
-        5_000.0,
-        WIDTH,
-        ROWS,
-        theme(),
-    );
+    toggle_expand_all(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS);
     let open = view(&mut renderer, &mut state);
-    assert!(
-        open[usize::from(row)].contains("make check"),
-        "stays under the pointer: {open:?}"
-    );
+    assert!(open[usize::from(row)].contains("make check"), "{open:?}");
     assert!(open[usize::from(row) + 4].contains("out 4"), "{open:?}");
     assert!(!state.scroll.following());
 
-    toggle_fold(
-        &mut renderer,
-        &mut state,
-        fold,
-        5_000.0,
-        WIDTH,
-        ROWS,
-        theme(),
-    );
+    toggle_expand_all(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS);
     let closed = view(&mut renderer, &mut state);
     assert!(
         !closed.iter().any(|line| line.contains("out 4")),
         "{closed:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn latest_rule_fits_tiny_layouts_in_every_tier() {
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph);
+            for width in 0..=100 {
+                for below in [1, 37, usize::MAX] {
+                    let line = layout::latest_rule(below, width, theme);
+                    assert!(line.width() <= usize::from(width));
+                }
+            }
+            let text = layout::latest_rule(37, 100, theme).to_string();
+            assert!(text.contains("37 rows below"));
+            assert!(text.contains("latest (end)"));
+        }
+    }
+}
+
+#[test]
+fn palette_latest_preserves_draft_selection_and_does_not_reemit_inline_history() -> Test {
+    use plasma_tui_core::transcript::{MessageKind, TranscriptMessage};
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
+    let mut state = AppState::default();
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "s1".into(),
+        },
+    );
+    state.transcript.replace_messages(
+        "s1",
+        vec![TranscriptMessage {
+            id: "m1".into(),
+            created: 1.0,
+            local: false,
+            revision: 0,
+            kind: MessageKind::User {
+                text: "retained output".into(),
+            },
+        }],
+        None,
+        0,
+    );
+    let mut renderer = Renderer::new(theme);
+    let blocks = state.blocks();
+    renderer.mark_committed(
+        &blocks
+            .iter()
+            .map(|block| block.id.clone())
+            .collect::<Vec<_>>(),
+    );
+    state.composer.set_draft("unfinished draft");
+
+    for overlay in [Overlay::Palette, Overlay::Help] {
+        state.scroll.measure(100, 8);
+        state.scroll.scroll(-20);
+        state.catalog.commands.loaded = true;
+        update(&mut state, Msg::PushOverlay { overlay });
+        update(
+            &mut state,
+            Msg::OverlayFilter {
+                filter: "latest".into(),
+            },
+        );
+        let surface = state.overlays.top_surface().ok_or("surface")?;
+        let index = plasma_tui_core::surface_rows(&state, surface)
+            .items()
+            .iter()
+            .position(|row| row.id == "latest")
+            .ok_or("latest")?;
+        update(
+            &mut state,
+            Msg::OverlayMove {
+                delta: index as isize,
+            },
+        );
+        assert!(update(&mut state, Msg::OverlayAccept).is_empty());
+        assert!(state.scroll.following(), "{overlay:?}");
+        assert_eq!(state.composer.draft(), "unfinished draft");
+        assert!(state.overlays.is_empty());
+        let plan = renderer.plan(&state.blocks(), &[], false, 1.0, 80);
+        assert!(plan.commit.is_empty());
+        assert!(plan.tail.is_empty());
+    }
     Ok(())
 }

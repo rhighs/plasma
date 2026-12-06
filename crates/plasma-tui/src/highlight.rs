@@ -112,10 +112,10 @@ impl Highlighter {
         theme: Theme,
         visible: bool,
     ) -> Vec<Line<'static>> {
-        let revision = revision(code.text);
         if !visible {
             return plain(code.text, width, theme);
         }
+        let revision = revision(code.text);
         let key = Key {
             block: code.block.clone(),
             fence: code.fence,

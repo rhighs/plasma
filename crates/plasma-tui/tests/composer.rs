@@ -721,3 +721,52 @@ fn composer_sanitises_completions_and_expands_tabs_with_cursor_on_first_space() 
     assert_eq!(cursor_spans[0].content.as_ref(), " ");
     Ok(())
 }
+
+#[test]
+fn prompt_highlights_user_invocable_skills_and_case_insensitive_commands() -> Test {
+    use plasma_tui::theme::TextRole;
+
+    let mut state = ready();
+    let skills: Vec<plasma_protocol::SkillInfo> = serde_json::from_value(serde_json::json!([
+        {
+            "id": "deploy",
+            "name": "Deploy",
+            "path": "/skills/deploy/SKILL.md",
+            "userInvocable": true
+        },
+        {
+            "id": "internal",
+            "name": "internal",
+            "path": "/skills/internal/SKILL.md",
+            "userInvocable": false
+        }
+    ]))?;
+    update(&mut state, Msg::SkillsLoaded(skills));
+    update(
+        &mut state,
+        Msg::CommandsLoaded(vec![fixture::command("Review")]),
+    );
+    state.composer.set_draft("/deploy /review /internal");
+    let t = theme();
+    let command_style = t.style(TextRole::ComposerCommand);
+    let lines = composer::prompt_lines_focused(&state, 80, t, false, true);
+    let highlighted: Vec<String> = lines
+        .iter()
+        .flat_map(|line| &line.spans)
+        .filter(|span| span.style == command_style)
+        .map(|span| span.content.to_string())
+        .collect();
+    assert!(
+        highlighted.iter().any(|s| s == "/deploy"),
+        "expected /deploy highlighted: {highlighted:?}"
+    );
+    assert!(
+        highlighted.iter().any(|s| s == "/review"),
+        "expected /review highlighted: {highlighted:?}"
+    );
+    assert!(
+        !highlighted.iter().any(|s| s.contains("/internal")),
+        "non-user-invocable skill must not be highlighted: {highlighted:?}"
+    );
+    Ok(())
+}

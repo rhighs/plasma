@@ -1,4 +1,4 @@
-use crate::app::{CatalogPart, ConnectionStatus};
+use crate::app::CatalogPart;
 use crate::composer::AttachedFile;
 use crate::config::ScreenMode;
 use crate::overlay::Overlay;
@@ -13,9 +13,6 @@ use serde_json::Value;
 #[derive(Debug, Clone)]
 pub enum Msg {
     Event(Box<Event>),
-    Connection {
-        status: ConnectionStatus,
-    },
     Tick {
         now: f64,
     },
@@ -46,7 +43,6 @@ pub enum Msg {
     PromptChecking {
         client_id: String,
     },
-    InputReceiptLoaded(plasma_protocol::InputReceipt),
     RetryPrompt {
         rejection_id: String,
     },
@@ -72,9 +68,6 @@ pub enum Msg {
         message: String,
     },
     LoadOlder,
-    HoldTranscript {
-        session_id: String,
-    },
     FormsLoaded {
         generation: u64,
         session_id: String,
@@ -128,9 +121,6 @@ pub enum Msg {
         form_id: String,
     },
     CancelForm {
-        form_id: String,
-    },
-    OpenQuestion {
         form_id: String,
     },
     DismissQuestion {

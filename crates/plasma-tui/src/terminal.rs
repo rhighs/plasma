@@ -739,44 +739,6 @@ impl<W: Write> Backend for FrameBackend<W> {
         }
         Backend::flush(&mut self.inner)
     }
-
-    fn scroll_region_up(
-        &mut self,
-        region: std::ops::Range<u16>,
-        line_count: u16,
-    ) -> io::Result<()> {
-        if line_count == 0 || region.end <= region.start.saturating_add(1) {
-            return Ok(());
-        }
-        self.open()?;
-        write!(
-            self.output(),
-            "\x1b[{};{}r\x1b[{}S\x1b[r",
-            region.start + 1,
-            region.end,
-            line_count
-        )?;
-        self.flush()
-    }
-
-    fn scroll_region_down(
-        &mut self,
-        region: std::ops::Range<u16>,
-        line_count: u16,
-    ) -> io::Result<()> {
-        if line_count == 0 || region.end <= region.start.saturating_add(1) {
-            return Ok(());
-        }
-        self.open()?;
-        write!(
-            self.output(),
-            "\x1b[{};{}r\x1b[{}T\x1b[r",
-            region.start + 1,
-            region.end,
-            line_count
-        )?;
-        self.flush()
-    }
 }
 
 pub struct TerminalSession {

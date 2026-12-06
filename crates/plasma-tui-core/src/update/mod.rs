@@ -3,7 +3,7 @@ mod events;
 mod overlay;
 mod session;
 
-use crate::app::{AppState, ConnectionStatus};
+use crate::app::AppState;
 use crate::msg::{Effect, Msg};
 use crate::slash::{tell, warn};
 
@@ -18,7 +18,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         state.home_return = None;
         state.home_return_rev = None;
     }
-    let had_form = state.requests.form_in(&state.request_scope()).is_some();
+    let had_form = (state.stop_ask.is_some() || matches!(msg, Msg::AskStop { .. }))
+        && !state.requests.forms().is_empty()
+        && state.requests.form_in(&state.request_scope()).is_some();
     let mut effects = reduce(state, msg);
     effects.retain(|effect| {
         let Effect::FetchForms {
@@ -39,6 +41,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     if !had_form
         && state.overlays.is_empty()
         && state.stop_ask.is_some()
+        && !state.requests.forms().is_empty()
         && state.requests.form_in(&state.request_scope()).is_some()
     {
         state.stop_ask = None;
@@ -86,7 +89,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             effects
         }
-        Msg::Connection { status } => apply_connection(state, status),
         Msg::Tick { now } => tick(state, now),
         Msg::Shutdown => {
             state.connection.shutdown();
@@ -106,7 +108,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             composer::session_create_failed(state, text, &message)
         }
         Msg::PromptChecking { client_id } => composer::prompt_checking(state, &client_id),
-        Msg::InputReceiptLoaded(receipt) => composer::apply_receipt(state, receipt),
         Msg::RetryPrompt { rejection_id } => composer::retry_prompt(state, &rejection_id),
 
         Msg::FilesFound {
@@ -138,10 +139,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             message,
         } => session::older_messages_failed(state, &session_id, &message),
         Msg::LoadOlder => session::load_older(state),
-        Msg::HoldTranscript { session_id } => {
-            state.transcript.hold(&session_id);
-            Vec::new()
-        }
         Msg::FormsLoaded {
             session_id,
             forms,
@@ -235,7 +232,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SessionsLoaded(sessions) => session::sessions_loaded(state, &sessions),
         Msg::ReplyForm { form_id } => session::reply_form(state, &form_id),
         Msg::CancelForm { form_id } => session::cancel_form(state, &form_id),
-        Msg::OpenQuestion { form_id } => session::open_question(state, &form_id),
         Msg::DismissQuestion { form_id } => session::dismiss_question(state, &form_id),
         Msg::Interrupt => session::interrupt(state),
         Msg::HomeMove { delta } => {
@@ -342,14 +338,6 @@ fn tick(state: &mut AppState, now: f64) -> Vec<Effect> {
     } else {
         Vec::new()
     }
-}
-
-fn apply_connection(state: &mut AppState, status: ConnectionStatus) -> Vec<Effect> {
-    if status == ConnectionStatus::Connected {
-        return connected(state);
-    }
-    state.connection.disconnect(status);
-    Vec::new()
 }
 
 pub(super) fn connected(state: &mut AppState) -> Vec<Effect> {

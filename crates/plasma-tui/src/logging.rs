@@ -8,7 +8,6 @@ pub const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Logger {
     path: Option<PathBuf>,
-    transcript: bool,
     cap: u64,
     client: String,
 }
@@ -18,24 +17,25 @@ impl Logger {
         let Some(path) = path() else {
             return Self::disabled();
         };
-        let transcript = std::env::var("PLASMA_LOG_TRANSCRIPT")
-            .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
-        Self::new(path, transcript, MAX_LOG_BYTES)
+        Self::new(path, MAX_LOG_BYTES)
     }
 
     pub fn disabled() -> Self {
         Self {
             path: None,
-            transcript: false,
             cap: MAX_LOG_BYTES,
             client: client_id(),
         }
     }
 
-    pub fn new(path: PathBuf, transcript: bool, cap: u64) -> Self {
+    pub fn new(path: PathBuf, cap: u64) -> Self {
+        let _ = prepare_parent(&path);
+        #[cfg(unix)]
+        if path.exists() {
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
         Self {
             path: Some(path),
-            transcript,
             cap: cap.max(1),
             client: client_id(),
         }
@@ -71,37 +71,39 @@ impl Logger {
         self.event(&format!("event {kind} {sid}"));
     }
 
-    pub fn transcript(&self, body: &str) {
-        if !self.transcript {
-            return;
-        }
-        self.event(&format!("transcript {body}"));
-    }
-
     fn append(&self, line: &str) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-            #[cfg(unix)]
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        let fresh = self.rotate_if_needed(path)?;
+        if fresh {
+            prepare_parent(path)?;
         }
-        self.rotate_if_needed(path)?;
         let mut options = std::fs::OpenOptions::new();
         options.create(true).append(true);
         #[cfg(unix)]
         options.mode(0o600);
-        let mut file = options.open(path)?;
+        let mut file = match options.open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                prepare_parent(path)?;
+                options.open(path)?
+            }
+            Err(error) => return Err(error),
+        };
         #[cfg(unix)]
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        if fresh {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        }
         file.write_all(line.as_bytes())
     }
 
-    fn rotate_if_needed(&self, path: &Path) -> io::Result<()> {
-        let size = std::fs::metadata(path).map_or(0, |metadata| metadata.len());
-        if size < self.cap {
-            return Ok(());
+    fn rotate_if_needed(&self, path: &Path) -> io::Result<bool> {
+        let Ok(metadata) = std::fs::metadata(path) else {
+            return Ok(true);
+        };
+        if metadata.len() < self.cap {
+            return Ok(false);
         }
         let rotated = path.with_file_name(format!(
             "{}.1",
@@ -111,8 +113,17 @@ impl Logger {
         if std::fs::remove_file(&rotated).is_ok() || !rotated.exists() {
             std::fs::rename(path, &rotated)?;
         }
-        Ok(())
+        Ok(true)
     }
+}
+
+fn prepare_parent(path: &Path) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
 }
 
 fn client_id() -> String {

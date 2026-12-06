@@ -307,9 +307,12 @@ async fn check_resumed_history(client: &Client, session: &str) -> R {
     );
     let _ = update(
         &mut state,
-        Msg::Connection {
-            status: plasma_tui_core::ConnectionStatus::Connected,
-        },
+        Msg::Event(Box::new(serde_json::from_value(serde_json::json!({
+            "id": "evt_ready",
+            "type": "kernel.ready",
+            "created": 0.0,
+            "data": {}
+        }))?)),
     );
     let fetch = update(
         &mut state,

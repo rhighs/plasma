@@ -91,21 +91,26 @@ fn multi_agent_todos_show_item_status_and_align_owners() {
     let rows = plain(&todo::lines(&state, 0.0, 80, theme));
     assert_eq!(rows[0], " Tasks  1/3");
     assert!(
-        rows[1].contains("● Audit API routes") && rows[1].contains("@api-scout"),
+        rows[1].contains("○ Verify surface tests") && !rows[1].contains('@'),
         "{rows:?}"
     );
     assert!(
-        rows[2].contains(&format!("{} Build TUI checklist", theme.spinner(0.0)))
-            && rows[2].contains("@tui-worker"),
+        rows[2].contains("@api-scout") && rows[2].contains("1/1"),
         "{rows:?}"
     );
     assert!(
-        rows[3].contains("○ Verify surface tests") && rows[3].contains("@lead"),
+        rows[3].contains("└─") && rows[3].contains("● Audit API routes"),
         "{rows:?}"
     );
-    let col = |r: &str| r.find('@');
-    assert_eq!(col(&rows[1]), col(&rows[2]), "{rows:?}");
-    assert_eq!(col(&rows[2]), col(&rows[3]), "{rows:?}");
+    assert!(
+        rows[4].contains(&format!("{} @tui-worker", theme.spinner(0.0))) && rows[4].contains("0/1"),
+        "{rows:?}"
+    );
+    assert!(
+        rows[5].contains("└─")
+            && rows[5].contains(&format!("{} Build TUI checklist", theme.spinner(0.0))),
+        "{rows:?}"
+    );
     assert!(
         rows.iter().all(|r| !r.contains('…') && !r.contains('·')),
         "{rows:?}"
@@ -170,7 +175,7 @@ fn todo_panel_preserves_rails_and_owner_alignment_at_40_and_160_cols() {
             state.todos.insert("ses_1".into(), items);
 
             let active = plain(&todo::lines(&state, 0.0, width, theme));
-            assert_eq!(active.len(), 7, "header + 5 items + +2 more: {active:?}");
+            assert_eq!(active.len(), 7, "header + 5 rows + +4 more: {active:?}");
             for row in &active {
                 assert!(
                     measure(row) <= usize::from(width),
@@ -185,18 +190,17 @@ fn todo_panel_preserves_rails_and_owner_alignment_at_40_and_160_cols() {
             for item_row in &active[1..=5] {
                 assert!(
                     item_row.starts_with("   ") && !item_row.starts_with("    "),
-                    "w={width} item glyph at col 3: {item_row:?}"
+                    "w={width} row glyph at col 3: {item_row:?}"
                 );
             }
-            let owner_cols: Vec<Option<usize>> =
-                active[1..=5].iter().map(|r| r.find('@')).collect();
-            assert!(owner_cols.iter().all(Option::is_some), "{active:?}");
             assert!(
-                owner_cols.windows(2).all(|w| w[0] == w[1]),
-                "w={width} @owner aligned to one column: {active:?}"
+                active[1..=5]
+                    .iter()
+                    .any(|r| r.contains("@worker") && r.contains("0/3")),
+                "w={width} missing @worker header: {active:?}"
             );
             assert!(
-                active[6].starts_with("   +2 more"),
+                active[6].starts_with("   +4 more"),
                 "w={width} +N more at col 3: {:?}",
                 active[6]
             );

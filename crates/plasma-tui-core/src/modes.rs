@@ -32,28 +32,31 @@ impl AppState {
     }
 
     pub fn modes(&self) -> Vec<(&'static str, ModeState)> {
-        let footer = self.footer();
-        let model = footer.model.clone();
-        let goal = match &footer.goal {
-            Some(goal) if goal.state == GoalState::Active => ModeState {
-                text: goal.text.clone(),
-                on: Some(true),
-            },
-            Some(goal) => ModeState::value(format!(
-                "{}: {}",
-                if goal.state == GoalState::Paused {
-                    "paused"
-                } else {
-                    "done"
-                },
-                goal.text
-            )),
-            None => ModeState::flag(false),
-        };
-        let mut rows = vec![("goal", goal)];
-        if let Some(model) = model {
-            rows.push(("models", ModeState::value(model)));
-        }
-        rows
+        modes_from_footer(&self.footer())
     }
+}
+
+pub(crate) fn modes_from_footer(footer: &crate::footer::Footer) -> Vec<(&'static str, ModeState)> {
+    let model = footer.model.clone();
+    let goal = match &footer.goal {
+        Some(goal) if goal.state == GoalState::Active => ModeState {
+            text: goal.text.clone(),
+            on: Some(true),
+        },
+        Some(goal) => ModeState::value(format!(
+            "{}: {}",
+            if goal.state == GoalState::Paused {
+                "paused"
+            } else {
+                "done"
+            },
+            goal.text
+        )),
+        None => ModeState::flag(false),
+    };
+    let mut rows = vec![("goal", goal)];
+    if let Some(model) = model {
+        rows.push(("models", ModeState::value(model)));
+    }
+    rows
 }

@@ -4,7 +4,7 @@ use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
 use plasma_tui::layout;
 use plasma_tui::runtime::{Screen, key_context, render_screen};
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui_core::{AppState, ConnectionStatus, Msg, update};
+use plasma_tui_core::{AppState, Msg, update};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -50,9 +50,12 @@ fn connected() -> Result<AppState, Box<dyn Error>> {
     };
     update(
         &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-        },
+        Msg::Event(Box::new(serde_json::from_value(json!({
+            "id": "evt_ready",
+            "type": "kernel.ready",
+            "created": 0.0,
+            "data": {}
+        }))?)),
     );
     update(&mut state, Msg::Tick { now: 100_000_000.0 });
     update(

@@ -7,7 +7,7 @@ use plasma_tui::markdown::Markdown;
 use plasma_tui::overlays::request_zone;
 use plasma_tui::sanitise::sanitise;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui::transcript::{self, Fold, Renderer};
+use plasma_tui::transcript::{self, Renderer};
 use plasma_tui_core::{Block, BlockId, BlockKind, Msg, SessionStatus, update};
 use serde_json::json;
 use std::error::Error;
@@ -563,7 +563,7 @@ fn committed_rows_are_read_only_and_an_expanded_call_reads_the_source() -> Test 
         .find(|block| block.id == run)
         .ok_or("the run is still a block")?;
     let mut expanded = Renderer::new(theme());
-    expanded.toggle(Fold::Call("call_1".to_string()));
+    expanded.set_expand_all(true);
     let detail = all_text(&expanded.render_item(transcript::Item::Block(block), 5_100.0, 80));
     assert!(
         detail.contains("edited output"),
@@ -629,7 +629,7 @@ fn untrusted_strings_never_reach_a_cell() -> Test {
 }
 
 #[test]
-fn a_click_expands_one_call_in_place_and_a_second_click_collapses_it() -> Test {
+fn expand_all_opens_tool_calls_and_collapses_them_back() -> Test {
     let mut state = fixture::ready();
     let output = (1..=8)
         .map(|line| format!("line {line}"))
@@ -660,16 +660,15 @@ fn a_click_expands_one_call_in_place_and_a_second_click_collapses_it() -> Test {
     let blocks = state.blocks();
     let items = transcript::sequence(&blocks, &[]);
     let mut renderer = Renderer::new(theme());
-    let view = |renderer: &mut Renderer| {
+    let view = |renderer: &mut Renderer| -> Vec<String> {
         let total = renderer.measure(&items, 5_000.0, 80);
-        let rows: Vec<String> = renderer
+        renderer
             .rows(&items, 0..total)
             .iter()
             .map(line_text)
-            .collect();
-        (rows, renderer.targets(&items, 0..total))
+            .collect()
     };
-    let (collapsed, targets) = view(&mut renderer);
+    let collapsed = view(&mut renderer);
     assert_eq!(
         collapsed
             .iter()
@@ -678,28 +677,25 @@ fn a_click_expands_one_call_in_place_and_a_second_click_collapses_it() -> Test {
         2,
         "{collapsed:?}"
     );
-    let row = collapsed
-        .iter()
-        .position(|row| row.contains("make b"))
-        .ok_or("the second call's row")?;
-    let fold = targets[row].clone().ok_or("a call row is clickable")?;
-    assert_eq!(fold, Fold::Call("call_b".to_string()));
 
-    renderer.toggle(fold.clone());
-    let (open, _) = view(&mut renderer);
-    assert_eq!(open[..row + 1], collapsed[..row + 1], "rows above stay put");
-    assert!(open.iter().any(|row| row.trim() == "line 8"), "{open:?}");
+    renderer.set_expand_all(true);
+    let open = view(&mut renderer);
+    assert_eq!(
+        open.iter().filter(|row| row.trim() == "line 8").count(),
+        2,
+        "{open:?}"
+    );
     assert_eq!(
         open.iter().filter(|row| row.contains("more lines")).count(),
-        1,
-        "the other call stays collapsed: {open:?}"
+        0,
+        "{open:?}"
     );
 
-    renderer.toggle(fold);
+    renderer.set_expand_all(false);
     assert_eq!(
-        view(&mut renderer).0,
+        view(&mut renderer),
         collapsed,
-        "a second click collapses it"
+        "clearing expand_all collapses both calls"
     );
     Ok(())
 }
@@ -930,20 +926,11 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview_that_expands()
         "a finished subagent reuses its rows"
     );
 
-    let fold = Fold::Item(subagents[0].id.clone());
     let item = transcript::Item::Subagent(&subagents[0]);
     let preview = all_text(&renderer.render_item(item.clone(), 5_000.0, 100));
     assert!(preview.contains("The date is"), "{preview}");
     assert!(!preview.contains("click to expand"), "{preview}");
-    let total = renderer.measure(std::slice::from_ref(&item), 5_000.0, 100);
-    assert!(
-        renderer
-            .targets(std::slice::from_ref(&item), 0..total)
-            .iter()
-            .all(|target| target.as_ref() == Some(&fold)),
-        "every row of a finished subagent toggles it"
-    );
-    renderer.toggle(fold);
+    renderer.set_expand_all(true);
     let detail = all_text(&renderer.render_item(item, 5_000.0, 100));
     assert!(detail.contains("Source four."), "{detail}");
     Ok(())
@@ -1063,7 +1050,7 @@ fn a_held_tool_stays_named_and_private_in_inline_and_fullscreen() {
             let plan = inline.plan(&state.blocks(), &[], false, now, 24);
             check(&all_text(&transcript::tail_lines(&plan)));
             state.screen = ScreenMode::Fullscreen;
-            let view = fullscreen_tail(&mut fullscreen, state, now, 24, 40, theme);
+            let view = fullscreen_tail(&mut fullscreen, state, now, 24, 40);
             assert!(view.lines.iter().all(|line| line.width() <= 24));
             check(&all_text(&view.lines));
         };
@@ -2118,7 +2105,7 @@ fn prose_wraps_at_the_prose_width_and_code_keeps_its_width() {
         true,
     );
     let text: Vec<String> = lines.iter().map(line_text).collect();
-    let bar = format!("{} ", theme().pipe());
+    let bar = format!("{} ", theme().vertical());
     let surface = |line: &ratatui::text::Line<'_>| {
         line.spans.iter().any(|span| span.style.bg.is_some()) || line_text(line).starts_with(&bar)
     };
@@ -2949,7 +2936,7 @@ fn wrapped_user_prompt_keeps_hanging_indent_and_compact_calls_stack_tightly() ->
     assert!(user_rows.len() > 1, "{user_rows:?}");
     let first = line_text(&user_rows[0]);
     let second = line_text(&user_rows[1]);
-    assert!(first.starts_with(" ❯ "), "{first:?}");
+    assert!(first.starts_with(" › "), "{first:?}");
     assert!(
         second.starts_with("   "),
         "continuation aligns under text: {second:?}"
@@ -3383,21 +3370,25 @@ fn all_transcript_blocks_align_to_unified_rails_at_40_and_160_cols() -> Test {
 
                 let mut grouped_r = Renderer::new(t);
                 grouped_r.set_compact(true);
-                grouped_r.toggle(Fold::Item(single_stack.id.clone()));
+                grouped_r.set_expand_all(true);
                 let grouped_open =
                     grouped_r.render_item(transcript::Item::Block(&single_stack), 2_000.0, width);
                 assert_eq!(
                     grouped_open.len(),
-                    4,
-                    "summary + 3 stacked calls: {grouped_open:?}"
+                    9,
+                    "summary + 3 expanded calls: {grouped_open:?}"
                 );
                 check_bounds(&grouped_open, usize::from(width), "ToolRun grouped open");
                 assert!(line_text(&grouped_open[0]).starts_with(&format!(" {} ", t.check())));
-                for nested in &grouped_open[1..] {
+                for call_name in ["read", "grep", "shell"] {
+                    let nested = grouped_open[1..]
+                        .iter()
+                        .map(line_text)
+                        .find(|line| line.contains(call_name))
+                        .ok_or_else(|| format!("missing expanded {call_name}: {grouped_open:?}"))?;
                     assert!(
-                        line_text(nested).starts_with(&format!("   {} ", t.check())),
-                        "nested call col 3/5: {:?}",
-                        line_text(nested)
+                        nested.starts_with(&format!("   {} ", t.check())),
+                        "nested call col 3/5: {nested:?}"
                     );
                 }
 
@@ -3690,10 +3681,6 @@ fn narrow_overflow_mixed_tool_stack_and_tab_sanitisation() -> Test {
             assert!(
                 !mixed_rows[0].is_empty() && !mixed_rows[6].is_empty() && !mixed_rows[7].is_empty()
             );
-            let targets = full_r.targets(&[transcript::Item::Block(&mixed)], 0..mixed_rows.len());
-            assert_eq!(targets[1], None);
-            assert_eq!(targets[5], None);
-            assert!(targets[0].is_some() && targets[6].is_some() && targets[7].is_some());
 
             let sub_none_task = fixture::task(
                 "sub_none",
@@ -3953,28 +3940,21 @@ fn compact_mode_collapses_all_settled_non_diff_model_tools_to_one_row() -> Test 
                 "{name} leaked body/card in compact mode: {row:?}"
             );
 
-            let fold = renderer.targets(&items, 0..total)[0]
-                .clone()
-                .ok_or("compact summary row should be foldable")?;
-            renderer.toggle(fold.clone());
-            let open_total = renderer.measure(&items, 2_000.0, 60);
-            assert!(open_total > 1, "{name} failed to expand on toggle");
-            renderer.toggle(fold);
-            assert_eq!(renderer.measure(&items, 2_000.0, 60), 1);
-
             renderer.set_expand_all(true);
             assert!(
                 renderer.measure(&items, 2_000.0, 60) > 1,
                 "{name} failed to expand under expand_all"
             );
+            renderer.set_expand_all(false);
+            assert_eq!(renderer.measure(&items, 2_000.0, 60), 1);
         }
     }
     Ok(())
 }
 
 #[test]
-fn runtime_toggle_fold_and_toggle_expand_all_keep_scroll_anchor_valid() -> Test {
-    use plasma_tui::runtime::{fullscreen_tail, toggle_expand_all, toggle_fold};
+fn runtime_toggle_expand_all_keeps_scroll_anchor_valid() -> Test {
+    use plasma_tui::runtime::{fullscreen_tail, toggle_expand_all};
     use plasma_tui_core::ScreenMode;
 
     let mut state = fixture::ready();
@@ -4026,27 +4006,14 @@ fn runtime_toggle_fold_and_toggle_expand_all_keep_scroll_anchor_valid() -> Test 
     let mut renderer = Renderer::new(t);
     renderer.set_compact(true);
 
-    let collapsed = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
-    let fold = collapsed
-        .targets
-        .iter()
-        .flatten()
-        .next()
-        .cloned()
-        .ok_or("expected fold target")?;
-    toggle_fold(&mut renderer, &mut state, fold.clone(), 2_000.0, 80, 24, t);
-    let opened = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
-    assert!(opened.rows > collapsed.rows, "{opened:?}");
+    let collapsed = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24);
     assert!(state.scroll.following());
 
-    toggle_fold(&mut renderer, &mut state, fold, 2_000.0, 80, 24, t);
-    let refolded = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
-    assert_eq!(refolded.rows, collapsed.rows);
-
-    toggle_expand_all(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    toggle_expand_all(&mut renderer, &mut state, 2_000.0, 80, 24);
     assert!(renderer.expand_all());
-    let expanded_all = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    let expanded_all = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24);
     assert!(expanded_all.rows > collapsed.rows);
+    assert!(state.scroll.following());
     assert!(
         expanded_all
             .lines
@@ -4056,9 +4023,9 @@ fn runtime_toggle_fold_and_toggle_expand_all_keep_scroll_anchor_valid() -> Test 
         expanded_all.lines.iter().map(line_text).collect::<Vec<_>>()
     );
 
-    toggle_expand_all(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    toggle_expand_all(&mut renderer, &mut state, 2_000.0, 80, 24);
     assert!(!renderer.expand_all());
-    let collapsed_again = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24, t);
+    let collapsed_again = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 24);
     assert_eq!(collapsed_again.rows, collapsed.rows);
     Ok(())
 }
@@ -4162,7 +4129,7 @@ fn measure_skips_offscreen_highlighting_and_prunes_frozen_markdown() -> Test {
         "measure() must skip syntax highlighting for off-screen code fences"
     );
 
-    let _tail = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 12, t);
+    let _tail = fullscreen_tail(&mut renderer, &mut state, 2_000.0, 80, 12);
     let highlighted = renderer.highlighter().computed();
     assert!(
         highlighted > 0 && highlighted < 10,
@@ -4346,7 +4313,7 @@ fn shell_rows_always_show_command_or_wait_across_streaming_running_wait_and_user
     Ok(())
 }
 
-fn render_parts(parts: Vec<plasma_protocol::AssistantPart>, open: &[&str]) -> String {
+fn render_parts(parts: Vec<plasma_protocol::AssistantPart>, expand: bool) -> String {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -4356,9 +4323,7 @@ fn render_parts(parts: Vec<plasma_protocol::AssistantPart>, open: &[&str]) -> St
         ],
     );
     let mut renderer = Renderer::new(theme());
-    for id in open {
-        renderer.toggle(transcript::Fold::Call((*id).to_string()));
-    }
+    renderer.set_expand_all(expand);
     let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
     let mut lines = transcript::commit_lines(&plan);
     lines.extend(transcript::tail_lines(&plan));
@@ -4377,11 +4342,11 @@ fn mcp_calls_expand_to_input_and_result() {
             1_100.0,
         )
     };
-    let closed = render_parts(vec![call()], &[]);
+    let closed = render_parts(vec![call()], false);
     assert!(closed.contains("docs"), "{closed}");
     assert!(closed.contains("search"), "{closed}");
     assert!(!closed.contains("\"query\": \"retry\""), "{closed}");
-    let open = render_parts(vec![call()], &["m1"]);
+    let open = render_parts(vec![call()], true);
     assert!(open.contains("\"query\": \"retry\""), "{open}");
     assert!(open.contains("\"limit\": 3"), "{open}");
     assert!(open.contains("found 3 pages"), "{open}");
@@ -4395,7 +4360,7 @@ fn mcp_calls_expand_to_input_and_result() {
             "server down",
             json!({}),
         )],
-        &["m2"],
+        true,
     );
     assert!(failed.contains("server down"), "{failed}");
     assert!(failed.contains("\"query\": \"x\""), "{failed}");

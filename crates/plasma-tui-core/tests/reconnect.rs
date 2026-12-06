@@ -2,7 +2,7 @@ mod common;
 
 use common::{Test, event, form, ready, send, session_info};
 use plasma_protocol::{TaskInfo, TaskStatus};
-use plasma_tui_core::{AppState, BlockKind, ConnectionStatus, Effect, MessageKind, Msg, update};
+use plasma_tui_core::{AppState, BlockKind, Effect, MessageKind, Msg, update};
 use serde_json::json;
 
 #[test]
@@ -125,12 +125,7 @@ fn opening_an_unseen_child_discovers_its_ancestor_task_lists() -> Test {
             session_id: "ses_child".into(),
         },
     );
-    update(
-        &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-        },
-    );
+    common::connect(&mut state);
 
     for (id, parent) in [("ses_child", "ses_branch"), ("ses_branch", "ses_1")] {
         let effects = update(

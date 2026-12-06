@@ -185,7 +185,10 @@ pub fn import_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> 
             let on = i == selected;
             let (mark, role) = match row.state {
                 RowState::Completed => (format!("{} ", theme.checkbox(true)), TextRole::Done),
-                RowState::Blocked => ("  ".to_string(), TextRole::Faint),
+                RowState::Blocked => (
+                    " ".repeat(crate::layout::measure(theme.checkbox(false)) + 1),
+                    TextRole::Faint,
+                ),
                 _ => (format!("{} ", theme.checkbox(false)), TextRole::Dim),
             };
             let mut spans = vec![

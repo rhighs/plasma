@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Test, admitted_item, ready, replay, submitted};
+use common::{Test, admitted_item, ready, replay, send_receipt, submitted};
 use plasma_tui_core::{BlockKind, Effect, Msg, SessionStatus, update};
 use std::error::Error;
 
@@ -24,7 +24,7 @@ fn prompt_then_replay() -> Result<plasma_tui_core::AppState, Box<dyn Error>> {
         "intent": "steer", "state": "consumed", "revision": 3,
         "firstStepID": "step_1", "turnID": "turn_1"
     }))?;
-    update(&mut state, Msg::InputReceiptLoaded(receipt));
+    send_receipt(&mut state, &receipt);
     replay(&mut state, "stream.jsonl")?;
     Ok(state)
 }

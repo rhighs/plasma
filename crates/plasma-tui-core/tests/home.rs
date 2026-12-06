@@ -1,9 +1,9 @@
 mod common;
 
-use common::{Test, send_json};
+use common::{Test, connect, send_json};
 use plasma_protocol::{SessionInfo, TaskInfo};
 use plasma_tui_core::home::{self, Kind, PanelId, Target};
-use plasma_tui_core::{AppState, ConnectionStatus, Effect, Msg, update};
+use plasma_tui_core::{AppState, Effect, Msg, update};
 use serde_json::json;
 
 fn session_in(
@@ -42,12 +42,7 @@ fn start() -> Result<AppState, Box<dyn std::error::Error>> {
         home_on: true,
         ..AppState::default()
     };
-    update(
-        &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-        },
-    );
+    connect(&mut state);
     update(&mut state, Msg::Tick { now: 10_000.0 });
     update(
         &mut state,

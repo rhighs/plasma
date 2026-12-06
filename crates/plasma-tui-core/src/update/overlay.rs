@@ -376,7 +376,6 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
     };
     match id {
         "info:model" => slash::run_named(state, "models"),
-        "info:effort" => slash::run_named(state, "effort"),
         "info:reasoning here" => {
             if let Some(session_id) = state.active_session.clone() {
                 state.overlays.toggle_reasoning(&session_id);
@@ -405,10 +404,6 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
                 state,
                 "set it with plasma config set model <provider>/<model>, then restart plasma",
             );
-            Vec::new()
-        }
-        "info:agent" => {
-            tell(state, "agent type is set when a session starts");
             Vec::new()
         }
         "skill:enabled" | "skill:model" => {
@@ -581,20 +576,24 @@ pub(super) fn capture_settings_custom_missing(state: &mut AppState) {
 }
 
 fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {
+    let Some(surface) = state
+        .overlays
+        .top_surface()
+        .filter(|s| matches!(s.kind(), Overlay::Settings | Overlay::Help))
+    else {
+        return;
+    };
+    let items = surface_rows(state, surface);
     let mut step = delta.signum();
     if step == 0 {
         step = 1;
     }
+    let Some(surface) = state.overlays.top_surface_mut() else {
+        return;
+    };
     for _ in 0..rows {
-        let Some(surface) = state
-            .overlays
-            .top_surface()
-            .filter(|s| matches!(s.kind(), Overlay::Settings | Overlay::Help))
-        else {
-            return;
-        };
         let selected = surface.selected();
-        let title = surface_rows(state, surface)
+        let title = items
             .items()
             .get(selected)
             .is_some_and(|row| row.kind == RowKind::Header);
@@ -608,9 +607,7 @@ fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {
                 step = -1;
             }
         }
-        if let Some(surface) = state.overlays.top_surface_mut() {
-            surface.move_selection(step, rows);
-        }
+        surface.move_selection(step, rows);
     }
 }
 
@@ -768,24 +765,24 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
         return Vec::new();
     };
     let kind = surface.kind();
-    if kind == Overlay::Goal {
-        state.overlays.pop();
-        return Vec::new();
-    }
     let selected = surface.selected();
-    let row = surface_rows(state, surface).items().get(selected).cloned();
-    let Some(row) = row else {
-        return Vec::new();
-    };
-    match kind {
-        Overlay::Sessions if row.missing => {
+    let row = (kind != Overlay::Goal)
+        .then(|| surface_rows(state, surface).items().get(selected).cloned())
+        .flatten();
+    match (kind, row) {
+        (Overlay::Goal, _) => {
+            state.overlays.pop();
+            Vec::new()
+        }
+        (_, None) => Vec::new(),
+        (Overlay::Sessions, Some(row)) if row.missing => {
             state.set_notice(Notice::error(
                 "that session's directory no longer exists; /cd to another directory first"
                     .to_string(),
             ));
             Vec::new()
         }
-        Overlay::Agents if row.id.starts_with("task:") => {
+        (Overlay::Agents, Some(row)) if row.id.starts_with("task:") => {
             let task_id = row.id.strip_prefix("task:").unwrap_or(&row.id);
             state.overlays.pop();
             let msg = state.tasks.tasks().find(|t| t.id == task_id).map(|task| {
@@ -808,14 +805,14 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Overlay::Sessions | Overlay::Agents => {
+        (Overlay::Sessions | Overlay::Agents, Some(row)) => {
             let mut effects = select_session(state, &row.id);
             if resume && state.connection.is_connected() {
                 effects.push(Effect::RetryNow { session_id: row.id });
             }
             effects
         }
-        Overlay::Models => {
+        (Overlay::Models, Some(row)) => {
             let Some(model) = state
                 .catalog
                 .models
@@ -829,12 +826,13 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             state.overlays.pop();
             switch_model(state, &model.provider_id, &model.model_id, None)
         }
-        Overlay::Palette | Overlay::Help if row.id == "latest" => {
+        (Overlay::Palette | Overlay::Help, Some(row)) if row.id == "latest" => {
             state.overlays.pop();
             super::follow_transcript(state);
             Vec::new()
         }
-        Overlay::Palette => {
+        (Overlay::Help, Some(row)) if row.kind != RowKind::Command => Vec::new(),
+        (Overlay::Palette | Overlay::Help | Overlay::Skills, Some(row)) => {
             let name = crate::composer::sanitize_token(&row.id);
             if !name.is_empty() {
                 state.composer.editor_mut().set_mode(crate::Mode::Prompt);
@@ -843,35 +841,15 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             state.overlays.pop();
             Vec::new()
         }
-        Overlay::Help => {
-            if row.kind == RowKind::Command {
-                let name = crate::composer::sanitize_token(&row.id);
-                if !name.is_empty() {
-                    state.composer.editor_mut().set_mode(crate::Mode::Prompt);
-                    state.composer.set_draft(format!("/{name} "));
-                }
-                state.overlays.pop();
-            }
-            Vec::new()
-        }
-        Overlay::Skills => {
-            state.overlays.pop();
-            let name = crate::composer::sanitize_token(&row.id);
-            if !name.is_empty() {
-                state.composer.editor_mut().set_mode(crate::Mode::Prompt);
-                state.composer.set_draft(format!("/{name} "));
-            }
-            Vec::new()
-        }
-        Overlay::Questions => open_question(state, &row.id),
-        Overlay::Form => crate::manage::accept_form(state, selected),
-        Overlay::Import => crate::manage::import_accept(state),
-        Overlay::Mcp if row.id.starts_with('@') => match row.id.as_str() {
+        (Overlay::Questions, Some(row)) => open_question(state, &row.id),
+        (Overlay::Form, Some(_)) => crate::manage::accept_form(state, selected),
+        (Overlay::Import, Some(_)) => crate::manage::import_accept(state),
+        (Overlay::Mcp, Some(row)) if row.id.starts_with('@') => match row.id.as_str() {
             "@add" => crate::manage::open_mcp(state, None),
             "@import" => crate::manage::open_import(state),
             _ => Vec::new(),
         },
-        Overlay::Mcp => {
+        (Overlay::Mcp, Some(row)) => {
             let Some(server) = state
                 .catalog
                 .mcp
@@ -896,22 +874,18 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
             );
             vec![Effect::ToggleMcp { name, connect }]
         }
-        Overlay::Connect => {
+        (Overlay::Connect, Some(row)) => {
             state.overlays.pop();
             slash::connect_interactive(state, &row.id)
         }
-        Overlay::Effort => {
+        (Overlay::Effort, Some(row)) => {
             state.overlays.pop();
             crate::slash::effort(state, &row.id)
         }
-        Overlay::Settings => match Setting::from_id(&row.id) {
+        (Overlay::Settings, Some(row)) => match Setting::from_id(&row.id) {
             Some(setting) => change_setting(state, setting, 1),
             None => session_setting(state, &row.id),
         },
-        Overlay::Goal => {
-            state.overlays.pop();
-            Vec::new()
-        }
     }
 }
 
@@ -938,13 +912,7 @@ fn agent_overlay_stop(state: &mut AppState) -> Vec<Effect> {
         }
         return Vec::new();
     };
-    if matches!(
-        task.status,
-        plasma_protocol::TaskStatus::Completed
-            | plasma_protocol::TaskStatus::Failed
-            | plasma_protocol::TaskStatus::Cancelled
-            | plasma_protocol::TaskStatus::TimedOut
-    ) {
+    if task.status.is_terminal() {
         tell(state, "task is already finished");
         return Vec::new();
     }
@@ -967,14 +935,7 @@ fn agent_overlay_restart(state: &mut AppState) -> Vec<Effect> {
         tell(state, "resumed tasks cannot be restarted");
         return Vec::new();
     }
-    if !matches!(
-        task.status,
-        plasma_protocol::TaskStatus::Completed
-            | plasma_protocol::TaskStatus::Failed
-            | plasma_protocol::TaskStatus::Cancelled
-            | plasma_protocol::TaskStatus::TimedOut
-    ) || state.sessions.is_running(&row.id)
-    {
+    if !task.status.is_terminal() || state.sessions.is_running(&row.id) {
         tell(state, "task is already running");
         return Vec::new();
     }

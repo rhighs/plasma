@@ -113,14 +113,17 @@ fn omitted_tasks_survive_one_read_without_preventing_deletes() -> Test {
 #[test]
 fn step_usage_ignores_untracked_root_sessions_and_tracks_then_prunes_task_sessions() -> Test {
     use plasma_protocol::{DurableEvent, Event};
-    use plasma_tui_core::{AppState, ConnectionStatus, Msg, update};
+    use plasma_tui_core::{AppState, Msg, update};
 
     let mut state = AppState::default();
     update(
         &mut state,
-        Msg::Connection {
-            status: ConnectionStatus::Connected,
-        },
+        Msg::Event(Box::new(serde_json::from_value(serde_json::json!({
+            "id": "evt_ready",
+            "type": "kernel.ready",
+            "created": 1_000.0,
+            "data": {}
+        }))?)),
     );
     let step_event =
         |id: &str, session_id: &str, seq: u64, output: f64| -> Result<Event, Box<dyn Error>> {

@@ -474,3 +474,47 @@ fn overlay_accept_strips_escape_control_bidi_and_tag_chars_from_external_names()
     assert_eq!(state.composer.draft(), "/deploy ");
     Ok(())
 }
+
+#[test]
+fn effort_overlay_marks_default_effort_when_variant_is_unset_and_help_lists_expand() -> Test {
+    use plasma_tui_core::RowState;
+    let mut state = ready();
+    let model: plasma_protocol::ModelInfo = serde_json::from_value(json!({
+        "id": "gpt-5",
+        "providerID": "openai",
+        "modelID": "gpt-5",
+        "name": "GPT-5",
+        "enabled": true,
+        "limit": { "context": 200000 },
+        "variants": [
+            { "id": "low" },
+            { "id": "medium", "default": true },
+            { "id": "high" }
+        ]
+    }))?;
+    update(&mut state, Msg::ModelsLoaded(vec![model]));
+    state.location.config.model = Some("openai/gpt-5".into());
+    let rows = plasma_tui_core::overlay::effort_rows(&state);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].state, RowState::Ready);
+    assert_eq!(rows[1].id, "medium");
+    assert_eq!(rows[1].state, RowState::Running);
+    assert_eq!(rows[2].state, RowState::Ready);
+
+    state.location.config.model = Some("openai/gpt-5#high".into());
+    let rows = plasma_tui_core::overlay::effort_rows(&state);
+    assert_eq!(rows[1].state, RowState::Ready);
+    assert_eq!(rows[2].state, RowState::Running);
+
+    let help = plasma_tui_core::help_rows(&state);
+    assert!(
+        help.iter()
+            .any(|row| row.id == "key:transcript.expand" && row.title == "ctrl+o")
+    );
+    assert_eq!(
+        help.iter().filter(|row| row.title == "esc").count(),
+        1,
+        "esc should appear only once in /help"
+    );
+    Ok(())
+}

@@ -83,14 +83,43 @@ impl AppState {
     }
 
     pub fn home_navigates(&self) -> bool {
-        self.home_visible()
-            && self.composer.draft().is_empty()
-            && self.composer.mode() != crate::composer::Mode::Shell
-            && !home(self).selectable().is_empty()
+        if !self.home_visible()
+            || !self.composer.draft().is_empty()
+            || self.composer.mode() == crate::composer::Mode::Shell
+        {
+            return false;
+        }
+        self.sessions
+            .iter()
+            .any(|s| s.parent_id.is_none() && self.resumed_parent(&s.id).is_none())
+            || self.tasks.tasks().any(|t| {
+                matches!(t.status, TaskStatus::Running | TaskStatus::Waiting)
+                    && t.kind.as_deref() != Some("resumed")
+                    && t.session_id.is_some()
+            })
     }
 
     pub fn home_live(&self) -> bool {
-        self.home_visible() && !home(self).now.rows.is_empty()
+        if !self.home_visible() {
+            return false;
+        }
+        let is_root = |s: &crate::session::SessionSummary| {
+            s.parent_id.is_none() && self.resumed_parent(&s.id).is_none()
+        };
+        self.sessions.iter().any(|s| {
+            if is_root(s) {
+                self.sessions.is_running(&s.id) || self.requests.pending_for(&s.id) > 0
+            } else {
+                s.parent_id
+                    .as_deref()
+                    .and_then(|parent_id| self.sessions.get(parent_id))
+                    .is_some_and(is_root)
+                    && self.requests.pending_for(&s.id) > 0
+            }
+        }) || self.tasks.tasks().any(|t| {
+            matches!(t.status, TaskStatus::Running | TaskStatus::Waiting)
+                && t.kind.as_deref() != Some("resumed")
+        })
     }
 }
 
@@ -287,6 +316,9 @@ pub(crate) fn step(state: &mut AppState, delta: isize) {
     }
     let all = home(state);
     let rows = all.selectable();
+    if rows.is_empty() {
+        return;
+    }
     let cur = state.home_selected().and_then(|sel| {
         rows.iter()
             .position(|(p, i)| all.is_selected(*p, i, Some(sel)))

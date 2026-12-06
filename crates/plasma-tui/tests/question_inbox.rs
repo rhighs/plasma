@@ -180,10 +180,11 @@ fn a_question_opened_from_the_inbox_shows_who_asked_and_owns_the_keys() -> Test 
         .replace_questions(vec![question("q_b", "ses_2", 2_000.0, false, "open")?]);
     update(
         &mut state,
-        Msg::OpenQuestion {
-            form_id: "q_b".to_string(),
+        Msg::PushOverlay {
+            overlay: Overlay::Questions,
         },
     );
+    update(&mut state, Msg::OverlayAccept);
     let scope = state.request_scope();
     assert_eq!(request_head(&state).as_deref(), Some("q_b"));
     assert!(key_context(&state, false).form);
@@ -225,10 +226,11 @@ fn a_pulled_question_replaces_the_home_prompt_and_esc_goes_back() -> Test {
         .replace_questions(vec![question("q_home", "ses_2", 100.0, true, "open")?]);
     update(
         &mut state,
-        Msg::OpenQuestion {
-            form_id: "q_home".into(),
+        Msg::PushOverlay {
+            overlay: Overlay::Questions,
         },
     );
+    update(&mut state, Msg::OverlayAccept);
     let shown = text(&plasma_tui::screen::composer_contents(
         &state,
         90,

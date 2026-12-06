@@ -227,6 +227,10 @@ impl Sessions {
         self.status(session_id) == Some(SessionStatus::Running)
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = &SessionSummary> {
+        self.entries.values()
+    }
+
     pub fn summaries(&self) -> Vec<&SessionSummary> {
         let mut summaries: Vec<&SessionSummary> = self.entries.values().collect();
         summaries.sort_by(|left, right| {
@@ -250,8 +254,9 @@ impl Sessions {
 pub fn parse_model_slug(slug: &str) -> Option<ModelRef> {
     let (provider, rest) = slug.split_once('/')?;
     let (id, variant) = match rest.rsplit_once('#') {
-        Some((id, variant)) if !variant.is_empty() => (id, Some(variant.to_string())),
-        _ => (rest, None),
+        Some((_, "")) => return None,
+        Some((id, variant)) => (id, Some(variant.to_string())),
+        None => (rest, None),
     };
     (!provider.is_empty() && !id.is_empty()).then(|| ModelRef {
         id: id.to_string(),
@@ -264,5 +269,32 @@ pub fn model_slug(model: &ModelRef) -> String {
     match &model.variant {
         Some(variant) => format!("{}/{}#{variant}", model.provider_id, model.id),
         None => format!("{}/{}", model.provider_id, model.id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_model_slug_rejects_trailing_hash() {
+        assert_eq!(parse_model_slug("openai/gpt-5#"), None);
+        assert_eq!(parse_model_slug("openai/#high"), None);
+        assert_eq!(
+            parse_model_slug("openai/gpt-5#high"),
+            Some(ModelRef {
+                provider_id: "openai".to_owned(),
+                id: "gpt-5".to_owned(),
+                variant: Some("high".to_owned()),
+            })
+        );
+        assert_eq!(
+            parse_model_slug("openai/gpt-5"),
+            Some(ModelRef {
+                provider_id: "openai".to_owned(),
+                id: "gpt-5".to_owned(),
+                variant: None,
+            })
+        );
     }
 }

@@ -1048,7 +1048,10 @@ impl Emitter<'_> {
         } else {
             TextRole::Faint
         };
-        Span::styled(format!("{} ", self.theme.pipe()), self.theme.style(role))
+        Span::styled(
+            format!("{} ", self.theme.vertical()),
+            self.theme.style(role),
+        )
     }
 
     fn open_named_callout(&mut self) {
@@ -1069,7 +1072,7 @@ impl Emitter<'_> {
         }
         self.callout = Some(callout);
         self.raw.push(Raw::CalloutTop(callout));
-        let bar = format!("{} ", self.theme.pipe());
+        let bar = format!("{} ", self.theme.vertical());
         if let Some(span) = self.prefix.iter_mut().find(|span| span.content == bar) {
             span.style = self.theme.style(callout.role);
         }
@@ -1085,7 +1088,7 @@ impl Emitter<'_> {
         }
         let lead = std::mem::take(&mut self.prefix);
         self.consume_list_markers();
-        let bar = format!("{} ", self.theme.pipe());
+        let bar = format!("{} ", self.theme.vertical());
         let hang = lead
             .iter()
             .map(|span| {
@@ -1243,7 +1246,7 @@ impl Emitter<'_> {
                 Raw::Heading { spans, heavy } => heading(spans, heavy, prose, self.theme),
                 Raw::CalloutTop(callout) => vec![callout_top(callout, prose, self.theme)],
                 Raw::CalloutGap(callout) => vec![Line::from(Span::styled(
-                    self.theme.pipe(),
+                    self.theme.vertical(),
                     self.theme.style(callout.role),
                 ))],
                 Raw::CalloutBottom(callout) => {
@@ -1279,7 +1282,10 @@ fn panel(
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let Some(color) = theme.style(TextRole::InlineCode).bg else {
-        let bar = Span::styled(format!("{} ", theme.pipe()), theme.style(TextRole::Faint));
+        let bar = Span::styled(
+            format!("{} ", theme.vertical()),
+            theme.style(TextRole::Faint),
+        );
         if lines.is_empty() {
             return vec![clip_line(Line::from(bar), width, theme)];
         }

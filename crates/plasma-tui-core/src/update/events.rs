@@ -705,13 +705,7 @@ fn reduce_request_or_task_event(state: &mut AppState, event: &Event) -> Vec<Effe
         }
         "task.updated" => match decode::<TaskUpdated>(state, event) {
             Some(data) => {
-                let ended = matches!(
-                    data.task.status,
-                    TaskStatus::Completed
-                        | TaskStatus::Failed
-                        | TaskStatus::Cancelled
-                        | TaskStatus::TimedOut
-                );
+                let ended = data.task.status.is_terminal();
                 if let Some(id) = data.task.session_id.as_deref() {
                     if data.task.status == TaskStatus::Running {
                         let at = if event.created.is_finite() && event.created > 0.0 {

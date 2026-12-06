@@ -98,20 +98,18 @@ pub struct CliConfig {
 impl CliConfig {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut doc: toml::Table = toml::from_str(text).map_err(|error| error.to_string())?;
-        let value = match doc.remove("tui") {
-            Some(tui) => serde_json::to_value(tui).map_err(|error| error.to_string())?,
-            None => serde_json::Value::Object(serde_json::Map::new()),
+        let table = match doc.remove("tui") {
+            Some(toml::Value::Table(table)) => table,
+            Some(_) => return Err("`tui` in config.toml is not a table".to_string()),
+            None => toml::Table::new(),
         };
-        let object = value
-            .as_object()
-            .ok_or_else(|| "`tui` in config.toml is not a table".to_string())?;
         Ok(Self {
-            subagent_rows: object
+            subagent_rows: table
                 .get("subagent_rows")
-                .and_then(|value| serde_json::from_value(value.clone()).ok()),
-            keybinds: object
+                .and_then(|value| value.clone().try_into().ok()),
+            keybinds: table
                 .get("keybinds")
-                .and_then(serde_json::Value::as_object)
+                .and_then(toml::Value::as_table)
                 .map(|keybinds| {
                     keybinds
                         .iter()
@@ -121,8 +119,8 @@ impl CliConfig {
                         .collect()
                 })
                 .unwrap_or_default(),
-            session: parse_session(object.get("session")),
-            terminal: parse_terminal(object.get("terminal")),
+            session: parse_session(table.get("session")),
+            terminal: parse_terminal(table.get("terminal")),
         })
     }
 
@@ -135,12 +133,12 @@ impl CliConfig {
     }
 }
 
-fn parse_session(value: Option<&serde_json::Value>) -> SessionPreferences {
-    let Some(session) = value.and_then(serde_json::Value::as_object) else {
+fn parse_session(value: Option<&toml::Value>) -> SessionPreferences {
+    let Some(session) = value.and_then(toml::Value::as_table) else {
         return SessionPreferences::default();
     };
     SessionPreferences {
-        thinking: match session.get("thinking").and_then(serde_json::Value::as_str) {
+        thinking: match session.get("thinking").and_then(toml::Value::as_str) {
             Some("show") => Some(true),
             Some("hide") => Some(false),
             _ => None,
@@ -148,35 +146,35 @@ fn parse_session(value: Option<&serde_json::Value>) -> SessionPreferences {
     }
 }
 
-fn parse_terminal(value: Option<&serde_json::Value>) -> TerminalPreferences {
-    let Some(terminal) = value.and_then(serde_json::Value::as_object) else {
+fn parse_terminal(value: Option<&toml::Value>) -> TerminalPreferences {
+    let Some(terminal) = value.and_then(toml::Value::as_table) else {
         return TerminalPreferences::default();
     };
     TerminalPreferences {
-        title: terminal.get("title").and_then(serde_json::Value::as_bool),
+        title: terminal.get("title").and_then(toml::Value::as_bool),
         kitty_keyboard: terminal
             .get("kitty_keyboard")
-            .and_then(serde_json::Value::as_bool),
+            .and_then(toml::Value::as_bool),
         screen: terminal
             .get("screen")
-            .and_then(serde_json::Value::as_str)
+            .and_then(toml::Value::as_str)
             .and_then(ScreenMode::parse),
     }
 }
 
-fn keybind_value(value: &serde_json::Value) -> Option<KeybindValue> {
+fn keybind_value(value: &toml::Value) -> Option<KeybindValue> {
     match value {
-        serde_json::Value::Bool(false) => Some(KeybindValue::Disabled),
-        serde_json::Value::Array(items) => Some(keybind_items(items)),
-        serde_json::Value::String(text) => Some(keybind_text(text)),
-        serde_json::Value::Object(_) => binding_item(value)
+        toml::Value::Boolean(false) => Some(KeybindValue::Disabled),
+        toml::Value::Array(items) => Some(keybind_items(items)),
+        toml::Value::String(text) => Some(keybind_text(text)),
+        toml::Value::Table(_) => binding_item(value)
             .map(|chord| KeybindValue::Chords(vec![chord]))
             .or(Some(KeybindValue::Disabled)),
         _ => None,
     }
 }
 
-fn keybind_items(items: &[serde_json::Value]) -> KeybindValue {
+fn keybind_items(items: &[toml::Value]) -> KeybindValue {
     let chords: Vec<String> = items.iter().filter_map(binding_item).collect();
     if chords.is_empty() {
         return KeybindValue::Disabled;
@@ -197,24 +195,24 @@ fn keybind_text(text: &str) -> KeybindValue {
     KeybindValue::Chords(chords)
 }
 
-fn binding_item(value: &serde_json::Value) -> Option<String> {
+fn binding_item(value: &toml::Value) -> Option<String> {
     match value {
-        serde_json::Value::String(text) => {
+        toml::Value::String(text) => {
             let text = text.trim();
             (!text.is_empty() && !text.eq_ignore_ascii_case("none")).then(|| text.to_string())
         }
-        serde_json::Value::Object(binding) => {
+        toml::Value::Table(binding) => {
             let key = binding.get("key")?;
             let (name, stroke) = match key {
-                serde_json::Value::String(name) => (name.as_str(), binding),
-                serde_json::Value::Object(stroke) => (stroke.get("name")?.as_str()?, stroke),
+                toml::Value::String(name) => (name.as_str(), binding),
+                toml::Value::Table(stroke) => (stroke.get("name")?.as_str()?, stroke),
                 _ => return None,
             };
             if name.eq_ignore_ascii_case("none") {
                 return None;
             }
             let modifier =
-                |name: &str| stroke.get(name).and_then(serde_json::Value::as_bool) == Some(true);
+                |name: &str| stroke.get(name).and_then(toml::Value::as_bool) == Some(true);
             let mut parts: Vec<&str> = Vec::new();
             for (modifier_name, part) in [
                 ("ctrl", "ctrl"),

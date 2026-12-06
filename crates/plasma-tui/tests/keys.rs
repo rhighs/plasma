@@ -726,3 +726,38 @@ leader = "ctrl+x"
     );
     Ok(())
 }
+
+#[test]
+fn altgr_ctrl_alt_characters_are_not_hijacked_by_ctrl_shortcuts_or_leader() {
+    let map = KeyMap::default();
+    let altgr =
+        |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL | KeyModifiers::ALT);
+    for ctx in [KeyContext::idle(), drafting()] {
+        let mut keys = KeyState::default();
+        assert_eq!(
+            keys.dispatch(altgr('c'), &map, &ctx),
+            Some(Action::Insert('c'))
+        );
+        assert_eq!(
+            keys.dispatch(altgr('x'), &map, &ctx),
+            Some(Action::Insert('x'))
+        );
+        assert!(!keys.pending(), "AltGr+x must not start leader sequence");
+        assert_eq!(
+            keys.dispatch(altgr('j'), &map, &ctx),
+            Some(Action::Insert('j'))
+        );
+        assert_eq!(
+            keys.dispatch(altgr('@'), &map, &ctx),
+            Some(Action::Insert('@'))
+        );
+    }
+    let overlay = KeyContext {
+        overlay: true,
+        ..KeyContext::idle()
+    };
+    assert_eq!(
+        KeyState::default().dispatch(altgr('c'), &map, &overlay),
+        Some(Action::Insert('c'))
+    );
+}

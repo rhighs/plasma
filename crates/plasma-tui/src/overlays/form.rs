@@ -108,7 +108,7 @@ fn render(
                     theme.style(TextRole::FormSelected),
                 ),
                 Span::styled(
-                    one_line(&question).replace('\t', " "),
+                    one_line(&question),
                     theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
                 ),
             ],
@@ -126,10 +126,7 @@ fn render(
         lines.extend(wrap_spans(
             &[
                 Span::styled(format!("{} ", theme.cross()), theme.style(TextRole::Failed)),
-                Span::styled(
-                    one_line(error).replace('\t', " "),
-                    theme.style(TextRole::Failed),
-                ),
+                Span::styled(one_line(error), theme.style(TextRole::Failed)),
             ],
             width,
         ));
@@ -166,7 +163,7 @@ fn tabs(
 ) -> Line<'static> {
     let tab_label = |index: usize, field: &FormField| {
         if field_description(field).is_some() {
-            one_line(&field_label(field)).replace('\t', " ")
+            one_line(&field_label(field))
         } else {
             (index + 1).to_string()
         }
@@ -276,10 +273,7 @@ fn answer(
             vec![clip_line(
                 Line::from(vec![
                     Span::styled("open ", theme.style(TextRole::Faint)),
-                    Span::styled(
-                        one_line(url).replace('\t', " "),
-                        theme.style(TextRole::Link),
-                    ),
+                    Span::styled(one_line(url), theme.style(TextRole::Link)),
                 ]),
                 width,
                 theme,
@@ -338,14 +332,14 @@ fn answer(
         } else {
             theme.style(role)
         };
-        lead.push(Span::styled(one_line(label).replace('\t', " "), style));
+        lead.push(Span::styled(one_line(label), style));
         lines.push(clip_line(Line::from(lead), width, theme));
         if let Some(description) = option_description(field, choice).filter(|_| current || !compact)
         {
             let room = u16::try_from(usize::from(width).saturating_sub(indent)).unwrap_or(width);
             for line in wrap_spans(
                 &[Span::styled(
-                    one_line(description).replace('\t', " "),
+                    one_line(description),
                     theme.style(TextRole::Faint),
                 )],
                 room,

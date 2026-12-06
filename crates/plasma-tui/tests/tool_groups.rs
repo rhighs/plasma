@@ -119,7 +119,7 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
 }
 
 #[test]
-fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
+fn expand_all_opens_and_closes_the_grouped_run() -> Result<(), String> {
     let mut state = fixture::ready();
     answer(&mut state, read_b());
     let blocks = state.blocks();
@@ -127,27 +127,16 @@ fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
     let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     renderer.set_compact(true);
     let summary = "ran 2 commands, read 2 files, called tracker 2 times";
-    let click = |renderer: &mut Renderer| -> Result<Vec<String>, String> {
+    let render = |renderer: &mut Renderer| -> Vec<String> {
         let total = renderer.measure(&items, 5_000.0, 100);
-        let rows: Vec<String> = renderer
+        renderer
             .rows(&items, 0..total)
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
-            .collect();
-        let fold = rows
-            .iter()
-            .position(|l| l.contains(summary))
-            .and_then(|i| renderer.targets(&items, 0..total)[i].clone())
-            .ok_or(format!("the summary row is clickable: {rows:#?}"))?;
-        renderer.toggle(fold);
-        let total = renderer.measure(&items, 5_000.0, 100);
-        Ok(renderer
-            .rows(&items, 0..total)
-            .iter()
-            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
-            .collect())
+            .collect()
     };
-    let open = click(&mut renderer)?;
+    renderer.set_expand_all(true);
+    let open = render(&mut renderer);
     let group = open
         .iter()
         .find(|l| l.contains(summary))
@@ -160,7 +149,8 @@ fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
         command.len() - command.trim_start().len(),
         group.len() - group.trim_start().len() + 2
     );
-    let closed = click(&mut renderer)?;
+    renderer.set_expand_all(false);
+    let closed = render(&mut renderer);
     assert!(!closed.iter().any(|l| l.contains("pwd")), "{closed:#?}");
     assert!(closed.iter().any(|l| l.contains(summary)), "{closed:#?}");
     Ok(())
@@ -255,10 +245,6 @@ fn compact_singletons_clip_to_one_row_and_fullscreen_clicks_restore_output() -> 
         assert_eq!(total, 1, "{name}: {rows:?}");
         assert!(rows[0].to_string().contains(summary_label), "{rows:?}");
         assert!(plasma_tui::layout::measured(&rows[0]) <= 32, "{rows:?}");
-        let fold = renderer.targets(&items, 0..total)[0]
-            .clone()
-            .ok_or("the compact row is foldable")?;
-        renderer.toggle(fold.clone());
         renderer.set_expand_all(true);
         let open = renderer.measure(&items, 5_000.0, 32);
         assert!(
@@ -268,7 +254,6 @@ fn compact_singletons_clip_to_one_row_and_fullscreen_clicks_restore_output() -> 
                 .any(|row| row.to_string().contains("last output"))
         );
         renderer.set_expand_all(false);
-        renderer.toggle(fold);
         assert_eq!(renderer.measure(&items, 5_000.0, 32), 1);
     }
     Ok(())
@@ -437,19 +422,14 @@ fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_expand_all() -> R
                 "{color:?} {glyphs:?}: {row:?}"
             );
 
-            let fold = collapsed
-                .iter()
-                .position(|l| l.contains(summary))
-                .and_then(|i| renderer.targets(&items, 0..total)[i].clone())
-                .ok_or("missing summary fold target")?;
-            renderer.toggle(fold.clone());
-            let open_total = renderer.measure(&items, 5_000.0, 120);
-            let open_rows: Vec<String> = renderer
-                .rows(&items, 0..open_total)
+            renderer.set_expand_all(true);
+            let exp_total = renderer.measure(&items, 5_000.0, 120);
+            let exp_rows: Vec<String> = renderer
+                .rows(&items, 0..exp_total)
                 .iter()
                 .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
                 .collect();
-            let open_summary = open_rows
+            let open_summary = exp_rows
                 .iter()
                 .find(|l| l.contains(summary))
                 .ok_or("missing open summary")?;
@@ -457,7 +437,7 @@ fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_expand_all() -> R
                 open_summary.ends_with(theme.chevron(true)),
                 "{color:?} {glyphs:?}: {open_summary:?}"
             );
-            let nested = open_rows
+            let nested = exp_rows
                 .iter()
                 .find(|l| l.contains("pwd"))
                 .ok_or("missing nested command")?;
@@ -465,9 +445,11 @@ fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_expand_all() -> R
                 nested.len() - nested.trim_start().len(),
                 open_summary.len() - open_summary.trim_start().len() + 2
             );
+            assert!(exp_rows.iter().any(|l| l.contains("ok")), "{exp_rows:#?}");
 
-            renderer.toggle(fold);
+            renderer.set_expand_all(false);
             let reclosed_total = renderer.measure(&items, 5_000.0, 120);
+            assert_eq!(reclosed_total, total);
             let reclosed: Vec<String> = renderer
                 .rows(&items, 0..reclosed_total)
                 .iter()
@@ -479,25 +461,6 @@ fn grouped_summary_shows_chevron_across_tiers_and_toggles_with_expand_all() -> R
                     .find(|l| l.contains(summary))
                     .is_some_and(|l| l.ends_with(theme.chevron(false)))
             );
-
-            renderer.set_expand_all(true);
-            let exp_total = renderer.measure(&items, 5_000.0, 120);
-            let exp_rows: Vec<String> = renderer
-                .rows(&items, 0..exp_total)
-                .iter()
-                .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
-                .collect();
-            assert!(
-                exp_rows
-                    .iter()
-                    .find(|l| l.contains(summary))
-                    .is_some_and(|l| l.ends_with(theme.chevron(true))),
-                "{exp_rows:#?}"
-            );
-            assert!(exp_rows.iter().any(|l| l.contains("ok")), "{exp_rows:#?}");
-
-            renderer.set_expand_all(false);
-            assert_eq!(renderer.measure(&items, 5_000.0, 120), total);
         }
     }
     Ok(())
@@ -743,31 +706,18 @@ fn render_summary_running_call_toggle_and_expand_all_preserve_privacy() -> Resul
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
     let expected_name = format!("tracker {} lookup  3.1s", theme.arrow());
-    let call_idx = rows
-        .iter()
-        .position(|l| l.contains(&expected_name))
-        .ok_or(format!("missing running call: {rows:#?}"))?;
-    let fold = renderer.targets(&items, 0..total)[call_idx]
-        .clone()
-        .ok_or("missing Fold::Call on running call")?;
-    assert!(matches!(fold, plasma_tui::transcript::Fold::Call(ref id) if id == "c6"));
-    renderer.toggle(fold);
-
-    let toggled_total = renderer.measure(&items, 5_000.0, 100);
-    let toggled_rows: Vec<String> = renderer
-        .rows(&items, 0..toggled_total)
-        .iter()
-        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
-        .collect();
     assert!(
-        toggled_rows
-            .iter()
-            .any(|l| l.contains("ran 2 commands, read 1 file, called tracker 2 times")),
-        "{toggled_rows:#?}"
+        rows.iter().any(|l| l.contains(&expected_name)),
+        "missing running call: {rows:#?}"
     );
     assert!(
-        !toggled_rows.iter().any(|l| l.contains("secret-token-xyz")),
-        "running call must stay private even when toggled: {toggled_rows:#?}"
+        rows.iter()
+            .any(|l| l.contains("ran 2 commands, read 1 file, called tracker 2 times")),
+        "{rows:#?}"
+    );
+    assert!(
+        !rows.iter().any(|l| l.contains("secret-token-xyz")),
+        "running call must stay private: {rows:#?}"
     );
 
     renderer.set_expand_all(true);
@@ -874,10 +824,7 @@ fn grouped_summary_keeps_chevron_and_rails_at_narrow_width() -> Result<(), Strin
             );
             assert!(row.contains("0.4s"), "{color:?} {glyphs:?}: {row:?}");
 
-            let fold = renderer.targets(&items, 0..total)[summary_idx]
-                .clone()
-                .ok_or("missing Fold::Item on 40-col summary")?;
-            renderer.toggle(fold.clone());
+            renderer.set_expand_all(true);
 
             let open_total = renderer.measure(&items, 5_000.0, 40);
             let open_rows: Vec<String> = renderer
@@ -919,25 +866,6 @@ fn grouped_summary_keeps_chevron_and_rails_at_narrow_width() -> Result<(), Strin
                 "nested col-3 rail: {nested_cmd:?}"
             );
 
-            renderer.toggle(fold);
-            let reclosed_total = renderer.measure(&items, 5_000.0, 40);
-            assert_eq!(reclosed_total, total);
-
-            renderer.set_expand_all(true);
-            let exp_total = renderer.measure(&items, 5_000.0, 40);
-            let exp_rows: Vec<String> = renderer
-                .rows(&items, 0..exp_total)
-                .iter()
-                .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
-                .collect();
-            assert!(
-                exp_rows
-                    .iter()
-                    .find(|l| l.contains("ran 1 command"))
-                    .is_some_and(|l| plasma_tui::layout::measure(l) <= 40
-                        && l.ends_with(&format!("  {}", theme.chevron(true)))),
-                "{exp_rows:#?}"
-            );
             renderer.set_expand_all(false);
             assert_eq!(renderer.measure(&items, 5_000.0, 40), total);
         }

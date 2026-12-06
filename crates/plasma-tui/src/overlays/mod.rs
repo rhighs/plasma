@@ -184,7 +184,7 @@ pub fn view_in(
     })
 }
 
-pub(crate) fn key_hints(parts: &[String], _theme: Theme) -> String {
+pub(crate) fn key_hints(parts: &[String]) -> String {
     parts.join("   ")
 }
 
@@ -319,6 +319,9 @@ pub fn request_zone_for_state(
     rows: usize,
     theme: Theme,
 ) -> Vec<Line<'static>> {
+    if state.requests.forms().is_empty() {
+        return Vec::new();
+    }
     let scope = state.request_scope();
     request_zone_with_origin(&state.requests, &scope, width, rows, theme, |sid| {
         let task = state
@@ -518,7 +521,7 @@ pub fn row_line(
         } else {
             Modifier::empty()
         });
-    let title = crate::sanitise::one_line(&row.title).replace('\t', " ");
+    let title = crate::sanitise::one_line(&row.title);
     let mut spans = vec![Span::styled(
         marker(selected, theme),
         theme.style(TextRole::Primary),
@@ -537,7 +540,7 @@ pub fn row_line(
         if let Some(detail) = &row.detail {
             spans.push(Span::styled(
                 theme
-                    .chrome_text(&crate::sanitise::one_line(detail).replace('\t', " "))
+                    .chrome_text(&crate::sanitise::one_line(detail))
                     .into_owned(),
                 theme.style(TextRole::Faint),
             ));
@@ -562,7 +565,7 @@ pub fn row_line(
         {
             let text = format!(
                 "  {}",
-                theme.chrome_text(&crate::sanitise::one_line(detail).replace('\t', " "))
+                theme.chrome_text(&crate::sanitise::one_line(detail))
             );
             used += crate::layout::measure(&text);
             spans.push(Span::styled(text, theme.style(TextRole::Faint)));
@@ -594,7 +597,7 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
                 } else {
                     Modifier::empty()
                 });
-            let title = crate::sanitise::one_line(&row.title).replace('\t', " ");
+            let title = crate::sanitise::one_line(&row.title);
             let mut spans = vec![Span::styled(
                 marker(selected, theme),
                 theme.style(TextRole::Primary),
@@ -607,7 +610,7 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
                 if let Some(detail) = &row.detail {
                     spans.push(Span::styled(
                         theme
-                            .chrome_text(&crate::sanitise::one_line(detail).replace('\t', " "))
+                            .chrome_text(&crate::sanitise::one_line(detail))
                             .into_owned(),
                         theme.style(TextRole::Faint),
                     ));
@@ -618,8 +621,7 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
                     spans.push(Span::styled(
                         format!(
                             "  {}",
-                            theme
-                                .chrome_text(&crate::sanitise::one_line(detail).replace('\t', " "))
+                            theme.chrome_text(&crate::sanitise::one_line(detail))
                         ),
                         theme.style(TextRole::Faint),
                     ));
@@ -654,7 +656,7 @@ fn window(rows: &[Row], selected: usize, height: usize) -> (&[Row], usize, usize
 fn status(message: &str, role: TextRole, width: u16, theme: Theme) -> Vec<Line<'static>> {
     vec![clip_line(
         Line::from(Span::styled(
-            crate::sanitise::one_line(message).replace('\t', " "),
+            crate::sanitise::one_line(message),
             theme.style(role),
         )),
         width,

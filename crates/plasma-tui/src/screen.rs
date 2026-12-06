@@ -2,7 +2,7 @@ use crate::composer;
 use crate::layout;
 use crate::overlays::{self, OverlayView};
 use crate::theme::{TextRole, Theme};
-use crate::transcript::{self, Fold, Renderer};
+use crate::transcript::{self, Renderer};
 use plasma_tui_core::AppState;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -326,7 +326,6 @@ fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
 #[derive(Debug, Clone, Default)]
 pub struct FullscreenTail {
     pub lines: Vec<Line<'static>>,
-    pub targets: Vec<Option<Fold>>,
     pub rows: usize,
 }
 
@@ -336,9 +335,8 @@ pub fn fullscreen_tail(
     now: f64,
     width: u16,
     height: usize,
-    theme: Theme,
 ) -> FullscreenTail {
-    fullscreen_tail_with_banner(renderer, state, now, width, height, theme, Vec::new()).0
+    fullscreen_tail_with_banner(renderer, state, now, width, height, Vec::new()).0
 }
 
 pub(crate) fn fullscreen_tail_with_banner(
@@ -347,7 +345,6 @@ pub(crate) fn fullscreen_tail_with_banner(
     now: f64,
     width: u16,
     height: usize,
-    _theme: Theme,
     banner: Vec<Line<'static>>,
 ) -> (FullscreenTail, bool) {
     let banner_rows = banner.len();
@@ -379,20 +376,12 @@ pub(crate) fn fullscreen_tail_with_banner(
     let banner_visible = banner_rows > 0 && start < banner_rows;
     let shown = start.min(head.len())..end.min(head.len());
     let mut lines: Vec<Line<'static>> = head
-        .get(shown.clone())
+        .get(shown)
         .map(<[Line<'static>]>::to_vec)
         .unwrap_or_default();
-    let mut targets = vec![None; shown.len()];
     let rows = start.saturating_sub(head.len())..end.saturating_sub(head.len());
-    renderer.append_view(&items, rows, now, width, &mut lines, &mut targets);
-    (
-        FullscreenTail {
-            lines,
-            targets,
-            rows: total,
-        },
-        banner_visible,
-    )
+    renderer.append_view(&items, rows, now, width, &mut lines);
+    (FullscreenTail { lines, rows: total }, banner_visible)
 }
 
 #[cfg(test)]
@@ -526,7 +515,7 @@ mod tests {
         let banner: Vec<Line<'static>> =
             (0..7).map(|i| Line::from(format!("orb row {i}"))).collect();
         let (view, _) =
-            fullscreen_tail_with_banner(&mut renderer, &mut state, 100.0, 80, 4, theme, banner);
+            fullscreen_tail_with_banner(&mut renderer, &mut state, 100.0, 80, 4, banner);
         assert_eq!(view.lines.len(), 4);
         assert_eq!(view.lines[0].to_string(), "orb row 0");
         assert_eq!(view.lines[3].to_string(), "orb row 3");

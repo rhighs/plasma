@@ -941,7 +941,7 @@ impl Transcript {
             .map_or(0, |session| session.holds)
     }
 
-    pub(crate) fn hold(&mut self, session_id: &str) {
+    pub fn hold(&mut self, session_id: &str) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
         session.holds = session.holds.saturating_add(1);
     }
@@ -1908,9 +1908,6 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     if tool.name == "patch" {
         return patch_target(&value);
     }
-    if tool.name == "execute" {
-        return Some(code_calls(&value));
-    }
     Some(value)
 }
 
@@ -2054,44 +2051,6 @@ fn question_detail(tool: &ToolPart) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-fn code_calls(code: &str) -> String {
-    let ident = |text: &str| -> String {
-        text.chars()
-            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
-            .collect()
-    };
-    let calls = code
-        .split("tools.")
-        .skip(1)
-        .fold(Vec::new(), |mut calls: Vec<String>, rest| {
-            let namespace = ident(rest);
-            let after = &rest[namespace.len()..];
-            let tool = match (after.strip_prefix('.'), after.strip_prefix("[\"")) {
-                (Some(dotted), _) => ident(dotted),
-                (_, Some(quoted)) => quoted.chars().take_while(|ch| *ch != '"').collect(),
-                _ => String::new(),
-            };
-            let call = [namespace, tool]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(".");
-            if !call.is_empty() && !calls.contains(&call) {
-                calls.push(call);
-            }
-            calls
-        });
-    if calls.is_empty() {
-        return code
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or_default()
-            .to_string();
-    }
-    calls.join(", ")
-}
-
 pub(crate) fn task_status(metadata: &serde_json::Value) -> Option<TaskStatus> {
     let list = metadata.get("tasks")?.as_array()?;
     let has = |s: &str| {
@@ -2189,7 +2148,7 @@ pub fn task_notification(text: &str) -> Option<String> {
 
 fn board_detail(tool: &ToolPart) -> Option<String> {
     let input = match &tool.input {
-        ToolInput::Ready(v) => v.clone(),
+        ToolInput::Ready(v) => v,
         ToolInput::Streaming(text) => {
             return partial_string(text, "text");
         }
@@ -2383,7 +2342,6 @@ fn detail_key(name: &str) -> &'static str {
         "webfetch" | "web_fetch" | "fetch" => "url",
         "websearch" | "web_search" => "query",
         "skill" => "id",
-        "execute" => "code",
         _ => "path",
     }
 }
@@ -2649,11 +2607,11 @@ fn assistant_blocks(
                     kind: BlockKind::ToolRun(ToolRunBlock {
                         calls,
                         live,
-                        complete: settled && !live,
+                        complete: settled,
                         started,
                         completed,
                     }),
-                    complete: settled && !live && message_complete,
+                    complete: settled && message_complete,
                     version: message.revision,
                 });
             }
@@ -2735,11 +2693,6 @@ mod tests {
                 "skill",
                 json!({ "id": "frontend-design" }),
                 "frontend-design",
-            ),
-            (
-                "execute",
-                json!({ "code": "const a = await tools.fs.read({ path: \"x\" })\nawait tools.git[\"show-log\"](a)\nawait tools.fs.read({})" }),
-                "fs.read, git.show-log",
             ),
             ("shell", json!({ "command": "cargo test" }), "cargo test"),
             (

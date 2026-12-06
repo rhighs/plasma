@@ -19,7 +19,7 @@ fn directory(label: &str) -> Result<PathBuf, std::io::Error> {
 fn successful_turn_does_not_touch_diagnostic_log() -> Result<(), Box<dyn std::error::Error>> {
     let dir = directory("turn")?;
     let path = dir.join("tui.log");
-    let logger = Logger::new(path.clone(), false, MAX_LOG_BYTES);
+    let logger = Logger::new(path.clone(), MAX_LOG_BYTES);
     logger.event("connection Connected");
     let before = std::fs::read_to_string(&path)?;
     let mtime = std::fs::metadata(&path)?.modified()?;
@@ -150,11 +150,10 @@ fn invalid_mentions_do_not_hide_later_assignments() {
 }
 
 #[test]
-fn the_log_is_owner_only_redacted_and_bodies_are_opt_in() -> Result<(), Box<dyn std::error::Error>>
-{
+fn the_log_is_owner_only_and_redacted() -> Result<(), Box<dyn std::error::Error>> {
     let directory = directory("mode")?;
     let path = directory.join("tui.log");
-    let logger = Logger::new(path.clone(), false, MAX_LOG_BYTES);
+    let logger = Logger::new(path.clone(), MAX_LOG_BYTES);
     logger.event("start session=sess_1");
     logger.event("Authorization: Basic cGxhc21hOnN1cGVyc2VjcmV0");
     logger.event(r#"password field; {"password":"synthetic\"secret-tail"}"#);
@@ -168,17 +167,6 @@ fn the_log_is_owner_only_redacted_and_bodies_are_opt_in() -> Result<(), Box<dyn 
     assert!(!text.contains("synthetic"));
     assert!(!text.contains("secret-tail"));
     assert!(text.contains("[redacted]"));
-    logger.transcript("assistant prose that must not be recorded");
-    assert!(!std::fs::read_to_string(&path)?.contains("assistant prose"));
-
-    let enabled = Logger::new(path.clone(), true, MAX_LOG_BYTES);
-    enabled.transcript("assistant prose token=topsecret");
-    let text = std::fs::read_to_string(&path)?;
-    assert!(text.contains("assistant prose"));
-    assert!(
-        !text.contains("topsecret"),
-        "even opt-in bodies are redacted"
-    );
     let _ = std::fs::remove_dir_all(directory);
     Ok(())
 }
@@ -187,7 +175,7 @@ fn the_log_is_owner_only_redacted_and_bodies_are_opt_in() -> Result<(), Box<dyn 
 fn the_log_rotates_once_at_its_cap() -> Result<(), Box<dyn std::error::Error>> {
     let directory = directory("rotation")?;
     let path = directory.join("tui.log");
-    let logger = Logger::new(path.clone(), false, 64);
+    let logger = Logger::new(path.clone(), 64);
     for index in 0..8 {
         logger.event(&format!("line {index}"));
     }
@@ -218,8 +206,8 @@ fn a_crash_message_names_the_log_file() {
 fn clients_sharing_the_log_stay_apart() -> Result<(), Box<dyn std::error::Error>> {
     let directory = directory("clients")?;
     let path = directory.join("tui.log");
-    let first = Logger::new(path.clone(), false, MAX_LOG_BYTES);
-    let second = Logger::new(path.clone(), false, MAX_LOG_BYTES);
+    let first = Logger::new(path.clone(), MAX_LOG_BYTES);
+    let second = Logger::new(path.clone(), MAX_LOG_BYTES);
     assert_ne!(first.client(), second.client(), "each client is distinct");
     first.event("one");
     second.event("two");

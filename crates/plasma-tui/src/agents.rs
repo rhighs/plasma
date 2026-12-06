@@ -171,7 +171,7 @@ fn queued(status: TaskStatus) -> bool {
 }
 
 fn visible(task: &TaskInfo) -> bool {
-    live(task.status) || queued(task.status)
+    !task.status.is_terminal()
 }
 
 pub fn panel(state: &AppState) -> AgentPanel {
@@ -491,7 +491,7 @@ pub fn window(
     let anchor = panel
         .agents
         .iter()
-        .rposition(|agent| live(agent.status) || queued(agent.status))
+        .rposition(|agent| !agent.status.is_terminal())
         .map_or(count, |index| index + 1);
     let end = anchor.max(room.min(count));
     let start = end.saturating_sub(room);
@@ -680,9 +680,9 @@ fn row(
                 .add_modifier(Modifier::BOLD),
         ));
         let cmd = if !agent.title.trim().is_empty() {
-            one_line(&agent.title).replace('\t', " ")
+            one_line(&agent.title)
         } else {
-            one_line(&agent.name).replace('\t', " ")
+            one_line(&agent.name)
         };
         if agent.status == TaskStatus::Running {
             spans.extend(shimmer(&cmd, now, theme));
@@ -697,7 +697,7 @@ fn row(
             spans.push(Span::styled(cmd, cmd_style));
         }
     } else {
-        let name = one_line(&agent.name).replace('\t', " ");
+        let name = one_line(&agent.name);
         if agent.status == TaskStatus::Running && !retrying && stalled_ms.is_none() {
             spans.extend(shimmer(&name, now, theme));
         } else {
@@ -732,10 +732,7 @@ fn row(
         .flatten()
         {
             spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
-            spans.push(Span::styled(
-                one_line(label).replace('\t', " "),
-                theme.style(TextRole::Dim),
-            ));
+            spans.push(Span::styled(one_line(label), theme.style(TextRole::Dim)));
         }
     }
     if agent.status == TaskStatus::Waiting {
@@ -779,7 +776,7 @@ fn row(
             theme.style(TextRole::Warning),
         ));
     } else if let Some(activity) = &agent.activity {
-        let label = one_line(&pending_tool_label(activity, theme)).replace('\t', " ");
+        let label = one_line(&pending_tool_label(activity, theme));
         spans.push(Span::styled(separator, theme.style(TextRole::Faint)));
         if agent.status == TaskStatus::Running {
             spans.extend(shimmer(&label, now, theme));
@@ -902,7 +899,7 @@ pub fn working(
             label,
             waiting,
             since,
-            format!("  {} interrupt", one_line(interrupt).replace('\t', " ")),
+            format!("  {} interrupt", one_line(interrupt)),
         )
     };
     let age = (now - since).max(0.0);
@@ -917,7 +914,7 @@ pub fn working(
     };
     let prefix = format!(" {} ", theme.spinner(now));
     let mut spans = vec![Span::styled(prefix.clone(), spinner_style)];
-    let label = one_line(&label).replace('\t', " ");
+    let label = one_line(&label);
     let bare_tail = format!("{}{hint}", duration(age));
     let tail = if label.is_empty() {
         bare_tail

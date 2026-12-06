@@ -2,7 +2,7 @@ use crate::layout::{clip_line, duration, expand_tabs, wrap_spans, wrap_text};
 use crate::overlays;
 use crate::sanitise::{one_line, sanitise};
 use crate::theme::{TextRole, Theme};
-use crate::transcript::{elapsed_between, finished};
+use crate::transcript::elapsed_between;
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::TranscriptScroll;
 use ratatui::style::Modifier;
@@ -227,7 +227,7 @@ pub fn queued(task: Option<&TaskInfo>) -> bool {
 }
 
 pub fn stoppable(task: Option<&TaskInfo>) -> bool {
-    task.is_some_and(|t| !finished(t.status))
+    task.is_some_and(|t| !t.status.is_terminal())
 }
 
 fn status_parts(
@@ -258,7 +258,7 @@ pub fn header_line(
 ) -> Line<'static> {
     let (mark, status_label, status_role) = status_parts(task, now, theme);
     let title = task
-        .map(|t| one_line(&t.title).replace('\t', " "))
+        .map(|t| one_line(&t.title))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| one_line(task_id));
     let is_live = live(task);

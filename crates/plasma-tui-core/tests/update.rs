@@ -88,7 +88,7 @@ fn consumed(state: &mut plasma_tui_core::AppState, session_id: &str, id: &str) -
         "intent": "steer", "state": "consumed", "revision": 3,
         "firstStepID": "step_1", "turnID": "turn_1"
     }))?;
-    update(state, Msg::InputReceiptLoaded(receipt));
+    common::send_receipt(state, &receipt);
     Ok(())
 }
 
@@ -900,12 +900,7 @@ fn manual_retry_feedback_expires_without_a_transcript_notice() {
 
 fn fresh() -> plasma_tui_core::AppState {
     let mut state = plasma_tui_core::AppState::default();
-    update(
-        &mut state,
-        Msg::Connection {
-            status: plasma_tui_core::ConnectionStatus::Connected,
-        },
-    );
+    common::connect(&mut state);
     update(&mut state, Msg::Tick { now: 1000.0 });
     state
 }

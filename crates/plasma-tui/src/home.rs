@@ -355,11 +355,11 @@ fn hint(
             }
         }
     }
-    while parts.len() > 1 && measure(&key_hints(&parts, theme)) > usize::from(inner) {
+    while parts.len() > 1 && measure(&key_hints(&parts)) > usize::from(inner) {
         parts.pop();
     }
     Line::from(Span::styled(
-        key_hints(&parts, theme),
+        key_hints(&parts),
         theme.style(TextRole::Faint),
     ))
 }
@@ -568,7 +568,7 @@ fn side_by_side(
 }
 
 fn clean_line(input: &str) -> String {
-    one_line(input).replace('\t', " ")
+    one_line(input)
 }
 
 fn pad(text: &str, width: usize) -> String {

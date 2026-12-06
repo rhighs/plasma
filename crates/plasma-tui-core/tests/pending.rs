@@ -1,6 +1,8 @@
 mod common;
 
-use common::{Test, assistant_message, load_messages, ready, send_json, submitted, user_message};
+use common::{
+    Test, assistant_message, load_messages, ready, send_json, send_receipt, submitted, user_message,
+};
 use plasma_protocol::{InputIntent, InputReceipt, InputState};
 use plasma_tui_core::{Effect, Msg, prompt::PendingPhase, update};
 
@@ -94,20 +96,17 @@ fn acceptance_and_assignment_are_not_consumption_and_intent_is_snapshotted() -> 
             ..
         }]
     ));
-    update(
-        &mut state,
-        Msg::InputReceiptLoaded(receipt(prompt_id, InputState::Delivered, 2)),
-    );
+    send_receipt(&mut state, &receipt(prompt_id, InputState::Delivered, 2));
     assert_eq!(state.pending_prompts()[0].label, "preparing");
     let consumed = receipt(prompt_id, InputState::Consumed, 3);
-    update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
+    send_receipt(&mut state, &consumed);
     assert_eq!(state.pending_prompts()[0].label, "checking delivery");
     assert!(state.blocks().is_empty());
     let mut consumed = consumed;
     consumed.first_step_id = Some("step_1".into());
     consumed.revision = 4;
-    update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
-    update(&mut state, Msg::InputReceiptLoaded(consumed));
+    send_receipt(&mut state, &consumed);
+    send_receipt(&mut state, &consumed);
     assert_eq!(state.blocks().len(), 1);
     assert_eq!(state.pending_prompts().len(), 1);
     assert_eq!(state.pending_prompts()[0].text, "later prompt");
@@ -130,7 +129,7 @@ fn receipt_before_admission_and_history_keeps_one_copy() -> Test {
     };
     let mut consumed = receipt(prompt_id, InputState::Consumed, 3);
     consumed.first_step_id = Some("step_1".into());
-    update(&mut state, Msg::InputReceiptLoaded(consumed));
+    send_receipt(&mut state, &consumed);
     let wire = serde_json::json!({
         "id": prompt_id, "sessionID": "ses_1", "type": "user", "text": "do not duplicate", "time": {"created": 1000.0}
     });
@@ -167,10 +166,7 @@ fn receipt_before_admission_and_history_keeps_one_copy() -> Test {
             generation,
         },
     );
-    update(
-        &mut state,
-        Msg::InputReceiptLoaded(receipt(prompt_id, InputState::Admitted, 1)),
-    );
+    send_receipt(&mut state, &receipt(prompt_id, InputState::Admitted, 1));
     assert_eq!(state.blocks().len(), 1);
     assert!(state.pending_prompts().is_empty());
     Ok(())
@@ -181,7 +177,7 @@ fn remote_receipt_before_content_is_reapplied() -> Test {
     let mut state = busy()?;
     let mut consumed = receipt("msg_remote", InputState::Consumed, 4);
     consumed.first_step_id = Some("step_1".into());
-    update(&mut state, Msg::InputReceiptLoaded(consumed));
+    send_receipt(&mut state, &consumed);
     send_json(
         &mut state,
         "remote",
@@ -206,7 +202,7 @@ fn actual_delivery_wins_and_history_does_not_promote_pending() -> Test {
     };
     let mut queued = receipt(prompt_id, InputState::Admitted, 1);
     queued.actual_delivery = Some(plasma_protocol::InputDelivery::NextTurn);
-    update(&mut state, Msg::InputReceiptLoaded(queued));
+    send_receipt(&mut state, &queued);
     let generation = state
         .message_fetches
         .get("ses_1")
@@ -266,13 +262,13 @@ fn internal_message_id_never_becomes_the_transcript_id() -> Test {
     };
     let mut pending = receipt(prompt_id, InputState::Delivered, 1);
     pending.message_id = Some("internal_message".into());
-    update(&mut state, Msg::InputReceiptLoaded(pending.clone()));
+    send_receipt(&mut state, &pending);
     history(&mut state, &[prompt_id])?;
     assert!(state.blocks().is_empty());
     pending.state = InputState::Consumed;
     pending.first_step_id = Some("step_1".into());
     pending.revision = 2;
-    update(&mut state, Msg::InputReceiptLoaded(pending));
+    send_receipt(&mut state, &pending);
     assert!(state.transcript.message("ses_1", prompt_id).is_some());
     assert!(
         state
@@ -293,7 +289,7 @@ fn fresh_history_is_visible_until_receipts_demote_it_and_legacy_stays_visible() 
     assert_eq!(state.blocks().len(), 2);
     let mut pending = receipt("persisted_pending", InputState::Delivered, 1);
     pending.message_id = Some("internal_message".into());
-    update(&mut state, Msg::InputReceiptLoaded(pending.clone()));
+    send_receipt(&mut state, &pending);
     assert_eq!(state.blocks().len(), 1);
     assert_eq!(state.pending_prompts().len(), 1);
     assert_eq!(state.pending_prompts()[0].text, "persisted_pending");
@@ -302,7 +298,7 @@ fn fresh_history_is_visible_until_receipts_demote_it_and_legacy_stays_visible() 
     pending.state = InputState::Consumed;
     pending.first_step_id = Some("step_1".into());
     pending.revision = 2;
-    update(&mut state, Msg::InputReceiptLoaded(pending));
+    send_receipt(&mut state, &pending);
     history(&mut state, &["persisted_pending", "legacy"])?;
     assert_eq!(state.blocks().len(), 2);
     assert!(state.pending_prompts().is_empty());
@@ -328,10 +324,7 @@ fn rejected_or_cancelled_persisted_user_never_returns_and_retry_keeps_attachment
             return Err("missing admission".into());
         };
         history(&mut state, &[prompt_id])?;
-        update(
-            &mut state,
-            Msg::InputReceiptLoaded(receipt(prompt_id, terminal, 2)),
-        );
+        send_receipt(&mut state, &receipt(prompt_id, terminal, 2));
         history(&mut state, &[prompt_id])?;
         assert!(state.pending_prompts().is_empty());
         let messages = state.transcript.messages("ses_1");
@@ -356,15 +349,9 @@ fn remote_rejection_demotes_existing_history_and_survives_refresh() -> Test {
     for terminal in [InputState::Rejected, InputState::Cancelled] {
         let mut state = busy()?;
         history(&mut state, &["remote_rejected"])?;
-        update(
-            &mut state,
-            Msg::InputReceiptLoaded(receipt("remote_rejected", terminal, 1)),
-        );
+        send_receipt(&mut state, &receipt("remote_rejected", terminal, 1));
         history(&mut state, &["remote_rejected"])?;
-        update(
-            &mut state,
-            Msg::InputReceiptLoaded(receipt("remote_rejected", terminal, 1)),
-        );
+        send_receipt(&mut state, &receipt("remote_rejected", terminal, 1));
         let messages = state.transcript.messages("ses_1");
         assert_eq!(messages.len(), 1);
         assert!(matches!(
@@ -448,7 +435,7 @@ fn history_before_consumption_reveals_the_original_prompt_slot_once() -> Test {
         load_messages(&mut state, "ses_1", messages.clone());
         let mut pending = receipt(id, InputState::Admitted, 1);
         pending.actual_delivery = Some(plasma_protocol::InputDelivery::NextTurn);
-        update(&mut state, Msg::InputReceiptLoaded(pending));
+        send_receipt(&mut state, &pending);
         for _ in 0..2 {
             load_messages(&mut state, "ses_1", messages.clone());
             assert_eq!(state.pending_prompts().len(), 1);
@@ -474,19 +461,19 @@ fn history_before_consumption_reveals_the_original_prompt_slot_once() -> Test {
             assert!(state.emission().is_none());
         }
         let mut consumed = receipt(id, InputState::Consumed, 2);
-        update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
+        send_receipt(&mut state, &consumed);
         assert_eq!(state.pending_prompts().len(), 1);
         assert!(state.emission().is_none());
         consumed.first_step_id = Some("step_1".into());
         consumed.revision = 3;
-        update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
+        send_receipt(&mut state, &consumed);
         let mut block_ids = None;
         for refresh in 0..3 {
             if refresh > 0 {
                 load_messages(&mut state, "ses_1", messages.clone());
             }
             if refresh == 2 {
-                update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
+                send_receipt(&mut state, &consumed);
             }
             let blocks = state.blocks();
             let ids = blocks
@@ -547,7 +534,7 @@ fn local_pending_blocks_inline_commit_before_its_history_slot_is_known() -> Test
     assert!(!state.blocks()[0].complete);
     let mut consumed = receipt(prompt_id, InputState::Consumed, 1);
     consumed.first_step_id = Some("step_1".into());
-    update(&mut state, Msg::InputReceiptLoaded(consumed));
+    send_receipt(&mut state, &consumed);
     let blocks = state.blocks();
     assert_eq!(
         blocks
@@ -602,7 +589,7 @@ fn pending_history_refresh_keeps_the_streamed_answer() -> Test {
     load_messages(&mut state, "ses_1", messages);
     let mut consumed = receipt(prompt_id, InputState::Consumed, 1);
     consumed.first_step_id = Some("step_1".into());
-    update(&mut state, Msg::InputReceiptLoaded(consumed));
+    send_receipt(&mut state, &consumed);
     let blocks = state.blocks();
     assert_eq!(
         blocks
@@ -628,7 +615,7 @@ fn a_direct_prompt_confirmed_queued_does_not_show_starting_after_idle() -> Test 
     assert!(state.starting_turn().is_some());
     let mut queued = receipt(prompt_id, InputState::Admitted, 1);
     queued.admission = Some(plasma_protocol::InputAdmission::Queued);
-    update(&mut state, Msg::InputReceiptLoaded(queued));
+    send_receipt(&mut state, &queued);
     for status in ["busy", "idle"] {
         send_json(
             &mut state,
@@ -700,7 +687,7 @@ fn a_consumed_steer_sits_before_the_step_that_answers_it() -> Test {
         update(&mut state, Msg::Tick { now: 1300.0 });
         let mut consumed = receipt(&id, InputState::Consumed, 3);
         consumed.first_step_id = Some("answer".into());
-        update(&mut state, Msg::InputReceiptLoaded(consumed));
+        send_receipt(&mut state, &consumed);
         assert_eq!(message_ids(&state), ["first", id.as_str(), "answer"]);
     }
     Ok(())
@@ -768,13 +755,13 @@ fn terminal_input_receipts_are_bounded_while_non_terminal_receipts_remain() {
     let mut state = ready();
     let active_1 = receipt("active_1", InputState::Admitted, 1);
     let active_2 = receipt("active_2", InputState::Consumed, 1);
-    update(&mut state, Msg::InputReceiptLoaded(active_1));
-    update(&mut state, Msg::InputReceiptLoaded(active_2));
+    send_receipt(&mut state, &active_1);
+    send_receipt(&mut state, &active_2);
 
     for i in 0..320 {
         let mut done = receipt(&format!("done_{i}"), InputState::Consumed, 2);
         done.first_step_id = Some(format!("step_{i}"));
-        update(&mut state, Msg::InputReceiptLoaded(done));
+        send_receipt(&mut state, &done);
     }
 
     assert!(state.input_receipts.contains_key("active_1"));

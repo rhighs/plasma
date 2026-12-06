@@ -11,9 +11,9 @@ const COLUMN: usize = 24;
 pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
     let inner = usize::from(width).saturating_sub(2);
     let col = if usize::from(width) >= 52 {
-        None
+        COLUMN
     } else {
-        Some((inner * 44 / 100).clamp(10, COLUMN))
+        (inner * 44 / 100).clamp(10, COLUMN)
     };
     rows.iter()
         .enumerate()
@@ -30,18 +30,9 @@ pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Lin
                 );
             }
             let raw_title = theme.chrome_text(&one_line(&row.title)).into_owned();
-            let title = match col {
-                None => {
-                    let fitted = fit_end(&raw_title, COLUMN, theme.overflow());
-                    let pad = COLUMN.saturating_sub(measure(&fitted));
-                    format!("{fitted}{}", " ".repeat(pad))
-                }
-                Some(col) => {
-                    let fitted = fit_end(&raw_title, col, theme.overflow());
-                    let pad = col.saturating_sub(measure(&fitted));
-                    format!("{fitted}{}", " ".repeat(pad))
-                }
-            };
+            let fitted = fit_end(&raw_title, col, theme.overflow());
+            let pad = col.saturating_sub(measure(&fitted));
+            let title = format!("{fitted}{}", " ".repeat(pad));
             let mut spans = vec![
                 Span::styled(marker(chosen, theme), theme.style(TextRole::Primary)),
                 Span::styled(

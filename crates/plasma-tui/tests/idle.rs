@@ -221,7 +221,7 @@ async fn interrupted_and_failed_streaming_tool_calls_settle_tick_redraws_after_i
     use plasma_kernel::{Config, Kernel};
     use plasma_protocol::{PromptRequest, SessionCreateRequest};
     use plasma_provider::{Auth, Model, Provider, Reasoning, Wire};
-    use plasma_tui_core::{AppState, BlockKind, ConnectionStatus, ToolStatus};
+    use plasma_tui_core::{AppState, BlockKind, ToolStatus};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -367,12 +367,7 @@ async fn interrupted_and_failed_streaming_tool_calls_settle_tick_redraws_after_i
             .await?;
 
         let mut state = AppState::default();
-        update(
-            &mut state,
-            Msg::Connection {
-                status: ConnectionStatus::Connected,
-            },
-        );
+        common::connect(&mut state);
         update(
             &mut state,
             Msg::SelectSession {
@@ -442,73 +437,6 @@ async fn interrupted_and_failed_streaming_tool_calls_settle_tick_redraws_after_i
 
     run_case(Behavior::HangAfterStart { id: "c_int" }, true, "c_int").await?;
     run_case(Behavior::FailAfterStart { id: "c_err" }, false, "c_err").await?;
-    Ok(())
-}
-
-#[test]
-fn step_failed_and_execution_interrupted_settle_open_tools_and_stop_redraws()
--> Result<(), serde_json::Error> {
-    for (end_type, end_data) in [
-        (
-            "session.step.failed",
-            serde_json::json!({
-                "sessionID": "ses_1",
-                "assistantMessageID": "msg_1",
-                "error": { "type": "provider", "message": "boom" },
-                "finish": "error",
-                "cost": 0.0
-            }),
-        ),
-        (
-            "session.execution.interrupted",
-            serde_json::json!({ "sessionID": "ses_1" }),
-        ),
-    ] {
-        let mut state = common::ready();
-        let send = |state: &mut _, id: &str, ty: &str, data| -> Result<(), serde_json::Error> {
-            update(
-                state,
-                Msg::Event(Box::new(serde_json::from_value(serde_json::json!({
-                    "id": id,
-                    "type": ty,
-                    "created": 2_000.0,
-                    "data": data,
-                }))?)),
-            );
-            Ok(())
-        };
-        send(
-            &mut state,
-            "e_step",
-            "session.step.started",
-            serde_json::json!({
-                "sessionID": "ses_1",
-                "assistantMessageID": "msg_1",
-                "model": { "id": "m", "providerID": "p" },
-                "started": 2_000.0
-            }),
-        )?;
-        send(
-            &mut state,
-            "e_tool",
-            "session.tool.input.started",
-            serde_json::json!({
-                "sessionID": "ses_1",
-                "assistantMessageID": "msg_1",
-                "id": "call_1",
-                "name": "bash"
-            }),
-        )?;
-        assert!(
-            tick_redraws(&state),
-            "{end_type}: streaming tool schedules redraws"
-        );
-        send(&mut state, "e_end", end_type, end_data)?;
-        assert!(
-            !tick_redraws(&state),
-            "{end_type}: open tool must settle and stop redraw ticks"
-        );
-    }
     Ok(())
 }
 
@@ -588,7 +516,15 @@ fn late_tool_called_after_settle_or_fail_keeps_error_and_stops_tick_redraws()
                 "name": "bash"
             }),
         )?;
+        assert!(
+            tick_redraws(&state),
+            "{label}: streaming tool schedules redraws"
+        );
         send(&mut state, "e_end", end_type, 2_002.0, end_data)?;
+        assert!(
+            !tick_redraws(&state),
+            "{label}: open tool must settle and stop redraw ticks"
+        );
         send(
             &mut state,
             "e_late_called",

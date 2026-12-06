@@ -24,7 +24,7 @@ pub fn lines(
                 RowState::Blocked => Some(("stale", TextRole::FeedbackWarning)),
                 _ => None,
             };
-            let raw_title = one_line(&row.title).replace('\t', " ");
+            let raw_title = one_line(&row.title);
             let fitted_title = if let Some((label, _)) = badge {
                 let badge_w = crate::layout::measure(label) + 2;
                 let room = usize::from(width).saturating_sub(2 + badge_w);
@@ -62,10 +62,7 @@ pub fn lines(
             if let Some(detail) = &row.detail
                 && used + 3 <= usize::from(width)
             {
-                let text = format!(
-                    "  {}",
-                    theme.chrome_text(&one_line(detail).replace('\t', " "))
-                );
+                let text = format!("  {}", theme.chrome_text(&one_line(detail)));
                 used += crate::layout::measure(&text);
                 spans.push(Span::styled(text, theme.style(TextRole::Faint)));
             }
@@ -92,14 +89,14 @@ pub fn origin(form: &FormInfo, theme: Theme) -> Line<'static> {
             .and_then(|m| m.get(key))
             .and_then(serde_json::Value::as_str)
     };
-    let session = one_line(meta("sessionTitle").unwrap_or("session")).replace('\t', " ");
+    let session = one_line(meta("sessionTitle").unwrap_or("session"));
     let mut spans = vec![Span::styled(
         format!("{} ", theme.check()),
         theme.style(TextRole::Waiting),
     )];
     if let Some(agent) = meta("agent") {
         spans.push(Span::styled(
-            one_line(agent).replace('\t', " "),
+            one_line(agent),
             theme.style(TextRole::AgentName),
         ));
         spans.push(Span::styled(

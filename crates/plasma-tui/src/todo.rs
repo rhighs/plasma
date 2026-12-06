@@ -20,11 +20,6 @@ pub fn lines(state: &AppState, now: f64, width: u16, theme: Theme) -> Vec<Line<'
         return Vec::new();
     }
 
-    let show_owners = items.iter().any(|i| {
-        i.owner
-            .as_deref()
-            .is_some_and(|o| !o.eq_ignore_ascii_case("lead"))
-    });
     let mut out = Vec::new();
     out.push(clip_line(
         Line::from(vec![
@@ -41,10 +36,17 @@ pub fn lines(state: &AppState, now: f64, width: u16, theme: Theme) -> Vec<Line<'
         theme,
     ));
 
-    let window = visible_window(items);
-    let hidden = items.len().saturating_sub(window.len());
-    for item in &items[window] {
-        out.push(item_line(item, show_owners, now, width, theme));
+    let rows = tree_rows(items);
+    let window = visible_window(&rows);
+    let hidden = rows.len().saturating_sub(window.len());
+    for row in &rows[window] {
+        out.push(match row {
+            Row::Item {
+                item,
+                more_siblings,
+            } => item_line(item, *more_siblings, now, width, theme),
+            Row::Owner { name, items } => owner_line(name, items, now, width, theme),
+        });
     }
     if hidden > 0 {
         out.push(clip_line(
@@ -59,30 +61,115 @@ pub fn lines(state: &AppState, now: f64, width: u16, theme: Theme) -> Vec<Line<'
     out
 }
 
-fn visible_window(items: &[TodoItem]) -> std::ops::Range<usize> {
-    let total = items.len();
+enum Row<'a> {
+    Item {
+        item: &'a TodoItem,
+        more_siblings: Option<bool>,
+    },
+    Owner {
+        name: &'a str,
+        items: Vec<&'a TodoItem>,
+    },
+}
+
+impl Row<'_> {
+    fn status(&self) -> TodoStatus {
+        match self {
+            Row::Item { item, .. } => item.status,
+            Row::Owner { items, .. } => group_status(items),
+        }
+    }
+}
+
+fn group_status(items: &[&TodoItem]) -> TodoStatus {
+    let any = |status| items.iter().any(|item| item.status == status);
+    if any(TodoStatus::InProgress) {
+        TodoStatus::InProgress
+    } else if any(TodoStatus::Failed) {
+        TodoStatus::Failed
+    } else if any(TodoStatus::Pending) {
+        TodoStatus::Pending
+    } else {
+        TodoStatus::Done
+    }
+}
+
+fn owner_of(item: &TodoItem) -> Option<&str> {
+    item.owner
+        .as_deref()
+        .map(str::trim)
+        .filter(|owner| !owner.is_empty() && !owner.eq_ignore_ascii_case("lead"))
+}
+
+fn tree_rows(items: &[TodoItem]) -> Vec<Row<'_>> {
+    let mut rows: Vec<Row> = items
+        .iter()
+        .filter(|item| owner_of(item).is_none())
+        .map(|item| Row::Item {
+            item,
+            more_siblings: None,
+        })
+        .collect();
+    let mut groups: Vec<(&str, Vec<&TodoItem>)> = Vec::new();
+    for item in items {
+        let Some(owner) = owner_of(item) else {
+            continue;
+        };
+        match groups
+            .iter_mut()
+            .find(|(name, _)| name.eq_ignore_ascii_case(owner))
+        {
+            Some((_, members)) => members.push(item),
+            None => groups.push((owner, vec![item])),
+        }
+    }
+    for (name, members) in groups {
+        let last = members.len() - 1;
+        let children: Vec<Row> = members
+            .iter()
+            .enumerate()
+            .map(|(index, item)| Row::Item {
+                item,
+                more_siblings: Some(index != last),
+            })
+            .collect();
+        rows.push(Row::Owner {
+            name,
+            items: members,
+        });
+        rows.extend(children);
+    }
+    rows
+}
+
+fn visible_window(rows: &[Row]) -> std::ops::Range<usize> {
+    let total = rows.len();
     if total <= MAX_VISIBLE {
         return 0..total;
     }
-    let focus = items
+    let focus = rows
         .iter()
-        .position(|i| i.status == TodoStatus::InProgress)
-        .or_else(|| items.iter().position(|i| i.status == TodoStatus::Failed))
-        .or_else(|| items.iter().position(|i| i.status == TodoStatus::Pending))
+        .position(|row| row.status() == TodoStatus::InProgress)
+        .or_else(|| {
+            rows.iter()
+                .position(|row| row.status() == TodoStatus::Failed)
+        })
+        .or_else(|| {
+            rows.iter()
+                .position(|row| row.status() == TodoStatus::Pending)
+        })
         .unwrap_or(total.saturating_sub(1));
     let half = MAX_VISIBLE / 2;
     let start = focus.saturating_sub(half).min(total - MAX_VISIBLE);
     start..(start + MAX_VISIBLE)
 }
 
-fn item_line(
-    item: &TodoItem,
-    show_owners: bool,
+fn status_look(
+    status: TodoStatus,
     now: f64,
-    width: u16,
     theme: Theme,
-) -> Line<'static> {
-    let (glyph, glyph_role, title_role, bold) = match item.status {
+) -> (&'static str, TextRole, TextRole, bool) {
+    match status {
         TodoStatus::Done => (theme.check(), TextRole::Done, TextRole::Faint, false),
         TodoStatus::InProgress => (
             theme.spinner(now),
@@ -98,42 +185,139 @@ fn item_line(
         ),
         TodoStatus::Skipped => (theme.range(), TextRole::Faint, TextRole::Faint, false),
         TodoStatus::Failed => (theme.cross(), TextRole::Failed, TextRole::Failed, false),
-    };
+    }
+}
+
+fn owner_line(
+    name: &str,
+    items: &[&TodoItem],
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Line<'static> {
+    let (glyph, glyph_role, _, _) = status_look(group_status(items), now, theme);
+    let done = items
+        .iter()
+        .filter(|item| matches!(item.status, TodoStatus::Done | TodoStatus::Skipped))
+        .count();
+    let count = format!("  {done}/{}", items.len());
+    let room = usize::from(width)
+        .saturating_sub(5 + measure(&count))
+        .max(4);
+    let label = format!("@{}", one_line(name));
+    clip_line(
+        Line::from(vec![
+            Span::styled(format!("   {glyph} "), theme.style(glyph_role)),
+            Span::styled(
+                crate::layout::fit_end(&label, room, theme.overflow()),
+                theme
+                    .style(TextRole::AgentName)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(count, theme.style(TextRole::Faint)),
+        ]),
+        width,
+        theme,
+    )
+}
+
+fn item_line(
+    item: &TodoItem,
+    more_siblings: Option<bool>,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Line<'static> {
+    let (glyph, glyph_role, title_role, bold) = status_look(item.status, now, theme);
     let mut title_style = theme.style(title_role);
     if bold {
         title_style = title_style.add_modifier(Modifier::BOLD);
     }
-    let owner = item
-        .owner
-        .as_deref()
-        .filter(|o| !o.is_empty() && (show_owners || !o.eq_ignore_ascii_case("lead")));
-    const OWNER_COL: usize = 16;
-    let mut spans = vec![Span::styled(
-        format!("   {glyph} "),
-        theme.style(glyph_role),
-    )];
-    let clean = |input: &str| one_line(input).replace('\t', " ");
-    if show_owners && usize::from(width) >= 40 {
-        let title_col = usize::from(width).saturating_sub(5 + 2 + OWNER_COL).max(8);
-        let title = crate::layout::fit_end(&clean(&item.title), title_col, theme.overflow());
-        let used = measure(&title);
-        spans.push(Span::styled(title, title_style));
-        if let Some(owner) = owner {
-            let tag =
-                crate::layout::fit_end(&format!("@{}", clean(owner)), OWNER_COL, theme.overflow());
-            let pad = title_col.saturating_sub(used);
-            spans.push(Span::raw(" ".repeat(pad + 2)));
-            spans.push(Span::styled(tag, theme.style(TextRole::AgentName)));
-        }
-    } else {
-        let owner_tag = owner.map(|o| format!("  @{}", clean(o)));
-        let owner_w = owner_tag.as_deref().map_or(0, measure);
-        let title_room = usize::from(width).saturating_sub(5 + owner_w).max(4);
-        let title = crate::layout::fit_end(&clean(&item.title), title_room, theme.overflow());
-        spans.push(Span::styled(title, title_style));
-        if let Some(tag) = owner_tag {
-            spans.push(Span::styled(tag, theme.style(TextRole::AgentName)));
+    let (lead, lead_width) = match more_siblings {
+        Some(more) => (
+            format!("   {}", theme.tree_branch(more, true)),
+            3 + measure(theme.tree_branch(more, true)),
+        ),
+        None => ("   ".to_owned(), 3),
+    };
+    let title_room = usize::from(width)
+        .saturating_sub(lead_width + measure(glyph) + 1)
+        .max(4);
+    let title = crate::layout::fit_end(&one_line(&item.title), title_room, theme.overflow());
+    clip_line(
+        Line::from(vec![
+            Span::styled(lead, theme.style(TextRole::Faint)),
+            Span::styled(format!("{glyph} "), theme.style(glyph_role)),
+            Span::styled(title, title_style),
+        ]),
+        width,
+        theme,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{ColorTier, GlyphTier};
+
+    fn item(id: &str, title: &str, status: TodoStatus, owner: Option<&str>) -> TodoItem {
+        TodoItem {
+            id: id.into(),
+            title: title.into(),
+            status,
+            owner: owner.map(Into::into),
         }
     }
-    clip_line(Line::from(spans), width, theme)
+
+    fn render(items: &[TodoItem], glyph: GlyphTier) -> Vec<String> {
+        let theme = Theme::new(ColorTier::Mono, glyph);
+        tree_rows(items)
+            .iter()
+            .map(|row| match row {
+                Row::Item {
+                    item,
+                    more_siblings,
+                } => item_line(item, *more_siblings, 0.0, 60, theme).to_string(),
+                Row::Owner { name, items } => owner_line(name, items, 0.0, 60, theme).to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn owned_items_nest_under_their_owner_with_tree_branches() {
+        let items = [
+            item("1", "Plan", TodoStatus::Done, Some("lead")),
+            item("2", "Fix cli", TodoStatus::Done, Some("cli")),
+            item("3", "Fix tui", TodoStatus::InProgress, Some("CLI")),
+            item("4", "Docs", TodoStatus::Pending, Some("docs")),
+        ];
+        let rows = render(&items, GlyphTier::Blocks);
+        assert_eq!(rows.len(), 6);
+        assert!(rows[0].contains("Plan") && !rows[0].contains('@'));
+        assert!(rows[1].contains("@cli") && rows[1].contains("1/2"));
+        assert!(rows[2].contains("├─") && rows[2].contains("Fix cli"));
+        assert!(rows[3].contains("└─") && rows[3].contains("Fix tui"));
+        assert!(rows[4].contains("@docs") && rows[4].contains("0/1"));
+        assert!(rows[5].contains("└─") && rows[5].contains("Docs"));
+    }
+
+    #[test]
+    fn ascii_theme_uses_ascii_branches() {
+        let items = [item("1", "Fix cli", TodoStatus::Pending, Some("cli"))];
+        let rows = render(&items, GlyphTier::Ascii);
+        assert!(rows[1].contains("+-"), "{rows:?}");
+        assert!(rows.iter().all(|row| row.is_ascii()), "{rows:?}");
+    }
+
+    #[test]
+    fn a_group_shows_its_most_urgent_child_status() {
+        let items = [
+            item("1", "a", TodoStatus::Done, Some("w")),
+            item("2", "b", TodoStatus::Failed, Some("w")),
+            item("3", "c", TodoStatus::Pending, Some("w")),
+        ];
+        let owned: Vec<&TodoItem> = items.iter().collect();
+        assert_eq!(group_status(&owned), TodoStatus::Failed);
+        assert_eq!(group_status(&owned[..1]), TodoStatus::Done);
+    }
 }

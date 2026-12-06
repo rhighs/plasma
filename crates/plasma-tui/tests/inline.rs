@@ -238,23 +238,10 @@ fn notices_and_connection_states_use_their_roles() {
             .map(|part| (part.text, part.role))
             .collect::<Vec<_>>()
     };
-    for (status, label, role) in [
-        (
-            ConnectionStatus::Disconnected,
-            "offline",
-            TextRole::FeedbackError,
-        ),
-        (
-            ConnectionStatus::Connecting,
-            "connecting",
-            TextRole::Waiting,
-        ),
-    ] {
-        assert!(
-            roles(status).contains(&(label.to_string(), role)),
-            "{label}"
-        );
-    }
+    assert!(
+        roles(ConnectionStatus::Disconnected)
+            .contains(&("offline".to_string(), TextRole::FeedbackError,))
+    );
     assert!(
         !roles(ConnectionStatus::Connected)
             .iter()

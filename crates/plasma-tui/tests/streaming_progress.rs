@@ -261,6 +261,7 @@ fn inline_streaming_commits_long_responses_and_final_answers_without_clipping_or
         committed_all.extend(emitted);
         renderer.mark_committed(&plan.commit_ids());
         renderer.mark_streamed(&plan.stream_advances);
+        renderer.mark_streamed_rows(&plan.stream_row_advances);
         let tail = plain(&transcript::tail_lines(&plan));
         assert!(
             tail.len() <= 4,
@@ -311,6 +312,7 @@ fn inline_streaming_commits_long_responses_and_final_answers_without_clipping_or
     committed_all.extend(plain(&transcript::commit_lines(&final_plan)));
     renderer.mark_committed(&final_plan.commit_ids());
     renderer.mark_streamed(&final_plan.stream_advances);
+    renderer.mark_streamed_rows(&final_plan.stream_row_advances);
     assert!(
         transcript::tail_lines(&final_plan).is_empty(),
         "final completed response must be fully committed, not trapped in inline tail"
@@ -333,4 +335,178 @@ fn inline_streaming_commits_long_responses_and_final_answers_without_clipping_or
         );
     }
     Ok(())
+}
+
+#[test]
+fn inline_streaming_commits_long_markdown_lists_and_open_code_fences_progressively()
+-> Result<(), Box<dyn std::error::Error>> {
+    let plain = |lines: &[Line<'static>]| -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    };
+
+    for (case, chunks, needles) in [
+        (
+            "bullet_list",
+            (0..6)
+                .map(|g| {
+                    let a = g * 2 + 1;
+                    let b = g * 2 + 2;
+                    format!(
+                        "- **Item {a:02}**: check `module_{a:02}`\n- **Item {b:02}**: check `module_{b:02}`\n"
+                    )
+                })
+                .collect::<Vec<_>>(),
+            (1..=12)
+                .map(|n| format!("Item {n:02}: check module_{n:02}"))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "open_code_fence",
+            {
+                let mut parts = vec![
+                    "```rust\nfn line_01() {}\nfn line_02() {}\nfn line_03() {}\nfn line_04() {}\n"
+                        .to_string(),
+                ];
+                for chunk in 1..5 {
+                    let start = chunk * 4 + 1;
+                    parts.push(format!(
+                        "fn line_{:02}() {{}}\nfn line_{:02}() {{}}\nfn line_{:02}() {{}}\nfn line_{:02}() {{}}\n",
+                        start,
+                        start + 1,
+                        start + 2,
+                        start + 3
+                    ));
+                }
+                parts.push("```".to_string());
+                parts
+            },
+            (1..=20)
+                .map(|n| format!("fn line_{n:02}() {{}}"))
+                .collect::<Vec<_>>(),
+        ),
+    ] {
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+        let mut renderer = Renderer::new(theme);
+        let mut text = String::new();
+        let mut committed = Vec::new();
+        let mut streamed_before_end = false;
+
+        for (step, chunk) in chunks.iter().enumerate() {
+            text.push_str(chunk);
+            let block = std::sync::Arc::new(plasma_tui_core::Block {
+                id: plasma_tui_core::BlockId::new(case, 0),
+                kind: plasma_tui_core::BlockKind::Text {
+                    text: text.clone(),
+                    streaming: true,
+                },
+                complete: false,
+                version: (step + 1) as u64,
+            });
+            let plan = renderer.plan_inline(&[block], &[], false, 100.0 + step as f64, 80, 4);
+            if !plan.stream_commit.is_empty() {
+                streamed_before_end = true;
+            }
+            committed.extend(plain(&transcript::commit_lines(&plan)));
+            renderer.mark_committed(&plan.commit_ids());
+            renderer.mark_streamed(&plan.stream_advances);
+            renderer.mark_streamed_rows(&plan.stream_row_advances);
+            let tail = plain(&transcript::tail_lines(&plan));
+            assert!(
+                tail.len() <= 4,
+                "{case} step {step} exceeded budget 4: len={} tail={tail:?}",
+                tail.len()
+            );
+        }
+        assert!(
+            streamed_before_end,
+            "{case} did not commit progressively while streaming"
+        );
+
+        let complete_block = std::sync::Arc::new(plasma_tui_core::Block {
+            id: plasma_tui_core::BlockId::new(case, 0),
+            kind: plasma_tui_core::BlockKind::Text {
+                text,
+                streaming: false,
+            },
+            complete: true,
+            version: 99,
+        });
+        let final_plan = renderer.plan_inline(&[complete_block], &[], false, 200.0, 80, 4);
+        committed.extend(plain(&transcript::commit_lines(&final_plan)));
+        renderer.mark_committed(&final_plan.commit_ids());
+        renderer.mark_streamed(&final_plan.stream_advances);
+        renderer.mark_streamed_rows(&final_plan.stream_row_advances);
+        assert!(
+            transcript::tail_lines(&final_plan).is_empty(),
+            "{case}: final completed block must leave empty inline tail"
+        );
+        let joined = committed.join("\n");
+        for needle in &needles {
+            assert_eq!(
+                joined.matches(needle.as_str()).count(),
+                1,
+                "{case}: expected {needle:?} once in:\n{joined}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inline_streaming_overflow_commits_to_keep_budget_and_ignores_incomplete_subagent() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
+    let mut renderer = Renderer::new(theme);
+    let list_10 = (1..=10)
+        .map(|n| format!("- **Row {n:02}** with `code`"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let block = std::sync::Arc::new(plasma_tui_core::Block {
+        id: plasma_tui_core::BlockId::new("keep_test", 0),
+        kind: plasma_tui_core::BlockKind::Text {
+            text: list_10,
+            streaming: true,
+        },
+        complete: false,
+        version: 1,
+    });
+    let plan = renderer.plan_inline_with_keep(&[block], &[], false, 100.0, 80, 8, 4);
+    assert_eq!(plan.stream_commit.len(), 6);
+    assert_eq!(transcript::tail_lines(&plan).len(), 4);
+
+    let mut sub_renderer = Renderer::new(theme);
+    let task = common::task(
+        "task_1",
+        "ses_1",
+        "ses_sub",
+        "checking",
+        plasma_protocol::TaskStatus::Running,
+        90.0,
+        0.0,
+    );
+    let subagent = transcript::SubagentBlock {
+        id: plasma_tui_core::BlockId::new("sub_1", 0),
+        name: "worker".into(),
+        task: &task,
+    };
+    let text = (1..=10)
+        .map(|n| format!("- **Step {n:02}** detail"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let streaming_text = std::sync::Arc::new(plasma_tui_core::Block {
+        id: plasma_tui_core::BlockId::new("after_sub", 1),
+        kind: plasma_tui_core::BlockKind::Text {
+            text,
+            streaming: true,
+        },
+        complete: false,
+        version: 1,
+    });
+    let plan = sub_renderer.plan_inline(&[streaming_text], &[subagent], false, 110.0, 80, 4);
+    assert!(
+        !plan.stream_commit.is_empty(),
+        "incomplete subagent must not block later streaming text from committing"
+    );
 }

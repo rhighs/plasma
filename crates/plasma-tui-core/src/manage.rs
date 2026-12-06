@@ -159,7 +159,7 @@ impl Form {
                 .command
                 .iter()
                 .chain(&c.args)
-                .cloned()
+                .map(|word| quote_word(word))
                 .collect::<Vec<_>>()
                 .join(" ");
         }
@@ -293,7 +293,9 @@ impl Form {
         if !f.secret {
             return f.value.clone();
         }
-        if let Some(at) = f.value.find(['=', ':']) {
+        if (f.key.starts_with("header") || f.key.starts_with("env"))
+            && let Some(at) = f.value.find(['=', ':'])
+        {
             let sep = &f.value[at..at + 1];
             let k = &f.value[..at];
             let rest = &f.value[at + 1..];
@@ -432,21 +434,25 @@ impl Form {
             return Err("name is required".into());
         }
         let url = self.val("type") == "url";
-        let mut words = self.val("command").split_whitespace().map(str::to_owned);
-        let command = if url { None } else { words.next() };
         if url && self.val("url").is_empty() {
             return Err("url is required".into());
         }
-        if !url && command.is_none() {
-            return Err("command is required".into());
-        }
+        let (command, args) = if url {
+            (None, Vec::new())
+        } else {
+            let mut words = split_words(self.val("command"))?.into_iter();
+            let Some(command) = words.next() else {
+                return Err("command is required".into());
+            };
+            (Some(command), words.collect())
+        };
         Ok(McpSave {
             name: name.to_owned(),
             edit: self.kind == Kind::McpEdit,
             layer: (self.kind == Kind::McpAdd).then(|| self.val("where").to_owned()),
             url: url.then(|| self.val("url").to_owned()),
             command,
-            args: if url { Vec::new() } else { words.collect() },
+            args,
             env: if url {
                 Vec::new()
             } else {
@@ -756,4 +762,172 @@ pub(crate) fn import_accept(state: &mut AppState) -> Vec<Effect> {
     }
     tell(state, &format!("importing {}", ids.len()));
     vec![Effect::ImportMcp { ids }]
+}
+
+enum Quote {
+    None,
+    Single,
+    Double,
+}
+
+fn quote_word(word: &str) -> String {
+    if word.is_empty() {
+        return "\"\"".to_owned();
+    }
+    if !word
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
+    {
+        return word.to_owned();
+    }
+    let mut out = String::with_capacity(word.len() + 2);
+    out.push('"');
+    for c in word.chars() {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+fn split_words(input: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut has_word = false;
+    let mut quote = Quote::None;
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Quote::Single => {
+                if c == '\'' {
+                    quote = Quote::None;
+                } else {
+                    current.push(c);
+                }
+            }
+            Quote::Double => match c {
+                '"' => quote = Quote::None,
+                '\\' => match chars.peek().copied() {
+                    Some(next @ ('"' | '\\')) => {
+                        chars.next();
+                        current.push(next);
+                    }
+                    Some(_) => current.push('\\'),
+                    None => return Err("command has a trailing backslash".into()),
+                },
+                other => current.push(other),
+            },
+            Quote::None => match c {
+                '\'' => {
+                    quote = Quote::Single;
+                    has_word = true;
+                }
+                '"' => {
+                    quote = Quote::Double;
+                    has_word = true;
+                }
+                '\\' => {
+                    let Some(next) = chars.next() else {
+                        return Err("command has a trailing backslash".into());
+                    };
+                    current.push(next);
+                    has_word = true;
+                }
+                c if c.is_whitespace() => {
+                    if has_word {
+                        words.push(std::mem::take(&mut current));
+                        has_word = false;
+                    }
+                }
+                other => {
+                    current.push(other);
+                    has_word = true;
+                }
+            },
+        }
+    }
+    if !matches!(quote, Quote::None) {
+        return Err("command has an unclosed quote".into());
+    }
+    if has_word {
+        words.push(current);
+    }
+    Ok(words)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_key_fields_with_equals_or_colons_are_masked_wholly() {
+        let mut form = Form::connect_key("openai");
+        form.fields[0].value = "abc123def456==".to_owned();
+        assert_eq!(form.show_with(&form.fields[0], "*"), "**************");
+
+        form.fields[0].value = "tenant:secret-token-value".to_owned();
+        assert_eq!(form.show_with(&form.fields[0], "*"), "********************");
+
+        form.fields[0].value = "${OPENAI_API_KEY}".to_owned();
+        assert_eq!(form.show_with(&form.fields[0], "*"), "${OPENAI_API_KEY}");
+
+        let mut mcp = Form::mcp(None);
+        let header = mcp
+            .fields
+            .iter_mut()
+            .find(|f| f.key == "header0")
+            .unwrap_or_else(|| panic!("header0 field"));
+        header.value = "Authorization: Bearer secret".to_owned();
+        let shown = {
+            let field = header.clone();
+            mcp.show_with(&field, "*")
+        };
+        assert_eq!(shown, "Authorization: ************");
+
+        let env = mcp
+            .fields
+            .iter_mut()
+            .find(|f| f.key == "env0")
+            .unwrap_or_else(|| panic!("env0 field"));
+        env.value = "API_TOKEN=topsecret".to_owned();
+        let shown = {
+            let field = env.clone();
+            mcp.show_with(&field, "*")
+        };
+        assert_eq!(shown, "API_TOKEN=*********");
+    }
+
+    #[test]
+    fn mcp_stdio_command_and_args_round_trip_spaces_and_quotes() -> Result<(), String> {
+        let cfg = McpConfig {
+            name: "docs".to_owned(),
+            file: String::new(),
+            url: None,
+            command: Some("/Applications/My Server/bin".to_owned()),
+            args: vec![
+                "--dir".to_owned(),
+                "path with spaces".to_owned(),
+                "--label=say \"hi\"".to_owned(),
+                "it's fine".to_owned(),
+                r"back\slash".to_owned(),
+                String::new(),
+            ],
+            env: Vec::new(),
+            headers: Vec::new(),
+            tools: Vec::new(),
+            timeout_seconds: None,
+        };
+        let form = Form::mcp(Some(&cfg));
+        let saved = form.save_mcp()?;
+        assert_eq!(saved.command, cfg.command);
+        assert_eq!(saved.args, cfg.args);
+
+        let parsed = split_words(r#"npx -y 'my pkg' --arg="a b" foo\ bar"#)?;
+        assert_eq!(parsed, vec!["npx", "-y", "my pkg", "--arg=a b", "foo bar"]);
+        assert!(split_words("npx \"unclosed").is_err());
+        assert!(split_words("npx 'unclosed").is_err());
+        Ok(())
+    }
 }

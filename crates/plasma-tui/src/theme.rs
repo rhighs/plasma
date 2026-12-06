@@ -128,8 +128,6 @@ pub enum TextRole {
     Failed,
     Queued,
     Blocked,
-    BarFill,
-    BarTrack,
     Code,
     InlineCode,
     Warning,
@@ -156,7 +154,6 @@ pub enum TextRole {
     FeedbackWarning,
     FeedbackError,
     Attention,
-    OverlayBorder,
     Selected,
     Injection,
     CommandPrompt,
@@ -177,14 +174,13 @@ impl TextRole {
             Self::Prompt => (0xff, 0x94, 0x36),
             Self::Dim | Self::SystemStats => (0x8f, 0x95, 0xa3),
             Self::Faint => (0x6d, 0x74, 0x82),
-            Self::Running | Self::BarFill => (0xf0, 0xa8, 0x42),
+            Self::Running => (0xf0, 0xa8, 0x42),
             Self::ResumedRunning => (0xc2, 0xa4, 0xff),
             Self::Waiting | Self::SandboxBorder => (0x7a, 0xa7, 0xff),
             Self::Done | Self::ModeOn => (0x5f, 0xd7, 0x9a),
             Self::Failed => (0xf2, 0x6d, 0x6d),
             Self::Queued => (0x8b, 0x90, 0x9c),
             Self::Blocked => (0xd9, 0x8c, 0x5f),
-            Self::BarTrack => (0x5c, 0x63, 0x70),
             Self::Code => (0xd4, 0xd8, 0xe2),
             Self::InlineCode => (0x26, 0x8b, 0x99),
             Self::Warning => (0xe5, 0xc0, 0x7b),
@@ -210,7 +206,6 @@ impl TextRole {
             Self::FeedbackWarning => (0xe5, 0xc0, 0x7b),
             Self::FeedbackError => (0xef, 0x6f, 0x6b),
             Self::Attention => (0x5f, 0xc8, 0xd8),
-            Self::OverlayBorder => (0x8b, 0x90, 0x9c),
             Self::Selected | Self::ComposerCommand => (0x7a, 0xa7, 0xff),
             Self::Effort(level) => match level {
                 0 => (0x8b, 0x90, 0x9c),
@@ -229,11 +224,10 @@ impl TextRole {
             | Self::SystemStats
             | Self::Queued
             | Self::ComposerBorder
-            | Self::OverlayBorder
             | Self::FormOrdinal => (0x5f, 0x66, 0x72),
             Self::ProseStrong => (0x26, 0x5d, 0x72),
             Self::Link => (0x43, 0x38, 0xca),
-            Self::Running | Self::BarFill => (0xa3, 0x5c, 0x00),
+            Self::Running => (0xa3, 0x5c, 0x00),
             Self::Waiting
             | Self::SandboxBorder
             | Self::FormSelected
@@ -259,8 +253,15 @@ impl TextRole {
             Self::DiffHunk => (0x3d, 0x5a, 0x99),
             Self::DiffAddedEmphasis => (0x0d, 0x5c, 0x33),
             Self::DiffRemovedEmphasis => (0x8f, 0x1f, 0x1a),
-            Self::BarTrack => (0xb8, 0xbc, 0xc4),
             Self::InlineCode => (0x0d, 0x6e, 0x7d),
+            Self::Effort(level) => match level {
+                0 => (0x5f, 0x66, 0x72),
+                1 => (0x1a, 0x7f, 0x4b),
+                2 => (0x2f, 0x62, 0xc9),
+                3 => (0x6a, 0x3e, 0xab),
+                4 => (0xa3, 0x5c, 0x00),
+                _ => (0xc0, 0x36, 0x2f),
+            },
             other => other.rgb(),
         }
     }
@@ -277,7 +278,6 @@ impl TextRole {
             | Self::Faint
             | Self::Queued
             | Self::ComposerBorder
-            | Self::OverlayBorder
             | Self::Info
             | Self::ModeValue
             | Self::ComposerPaste => Color::Gray,
@@ -287,8 +287,7 @@ impl TextRole {
             Self::Error | Self::FeedbackError => Color::LightRed,
             Self::FeedbackWarning => Color::LightYellow,
             Self::Blocked => Color::Magenta,
-            Self::BarTrack => Color::DarkGray,
-            Self::Running | Self::BarFill => Color::Yellow,
+            Self::Running => Color::Yellow,
             Self::ResumedRunning => Color::LightMagenta,
             Self::Waiting | Self::SandboxBorder => Color::LightBlue,
             Self::Done | Self::ModeOn => Color::LightGreen,
@@ -529,7 +528,6 @@ impl Theme {
             | TextRole::SystemStats
             | TextRole::Queued
             | TextRole::ComposerBorder
-            | TextRole::OverlayBorder
                 if self.color == ColorTier::Mono =>
             {
                 style.add_modifier(Modifier::DIM)
@@ -572,10 +570,7 @@ impl Theme {
     }
 
     pub fn user_mark(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "❯",
-            GlyphTier::Ascii => ">",
-        }
+        self.arrow()
     }
 
     pub fn cross(self) -> &'static str {
@@ -746,13 +741,6 @@ impl Theme {
         match self.glyph {
             GlyphTier::Blocks => "−",
             GlyphTier::Ascii => "-",
-        }
-    }
-
-    pub fn pipe(self) -> &'static str {
-        match self.glyph {
-            GlyphTier::Blocks => "│",
-            GlyphTier::Ascii => "|",
         }
     }
 

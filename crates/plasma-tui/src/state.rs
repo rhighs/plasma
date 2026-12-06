@@ -67,6 +67,19 @@ fn read_document(path: &Path) -> Result<StateFile, String> {
     }
 }
 
+struct TempGuard<'a> {
+    path: &'a Path,
+    armed: bool,
+}
+
+impl Drop for TempGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(self.path);
+        }
+    }
+}
+
 fn write_document(path: &Path, document: &StateFile) -> Result<(), String> {
     let parent = path
         .parent()
@@ -79,21 +92,28 @@ fn write_document(path: &Path, document: &StateFile) -> Result<(), String> {
     let temporary = parent.join(format!(".state-{}-{unique}.tmp", std::process::id()));
     let text =
         toml::to_string(document).map_err(|error| format!("could not encode state: {error}"))?;
-    let write = || -> std::io::Result<()> {
+    let mut guard = TempGuard {
+        path: &temporary,
+        armed: false,
+    };
+    let write = |guard: &mut TempGuard<'_>| -> std::io::Result<()> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
         let mut file = options.open(&temporary)?;
+        guard.armed = true;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         Ok(())
     };
-    write().map_err(|error| format!("could not write {}: {error}", temporary.display()))?;
+    write(&mut guard)
+        .map_err(|error| format!("could not write {}: {error}", temporary.display()))?;
     #[cfg(unix)]
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("could not restrict {}: {error}", temporary.display()))?;
     std::fs::rename(&temporary, path)
         .map_err(|error| format!("could not replace {}: {error}", path.display()))?;
+    guard.armed = false;
     Ok(())
 }

@@ -259,12 +259,13 @@ fn a_stale_question_cannot_be_opened_only_dismissed() -> Test {
         &mut state,
         vec![question("q_stale", "ses_3", 20.0, false, "expired")?],
     );
-    let effects = update(
+    update(
         &mut state,
-        Msg::OpenQuestion {
-            form_id: "q_stale".to_string(),
+        Msg::PushOverlay {
+            overlay: Overlay::Questions,
         },
     );
+    let effects = update(&mut state, Msg::OverlayAccept);
     assert!(effects.is_empty());
     assert_eq!(state.requests.opened(), None);
 

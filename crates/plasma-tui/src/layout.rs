@@ -549,7 +549,7 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme
         };
         segments.push(Segment::plain(
             SegmentKind::Model,
-            one_line(name).replace('\t', " "),
+            one_line(name),
             TextRole::Primary,
         ));
         if let Some(effort) = effort.filter(|effort| !effort.is_empty()) {
@@ -564,7 +564,7 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme
             };
             segments.push(Segment::plain(
                 SegmentKind::Reasoning,
-                one_line(effort).replace('\t', " "),
+                one_line(effort),
                 role,
             ));
         }
@@ -614,7 +614,7 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme
         };
         segments.push(Segment::plain(
             SegmentKind::Place,
-            one_line(&place).replace('\t', " "),
+            one_line(&place),
             TextRole::Faint,
         ));
     }
@@ -664,7 +664,6 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool, theme: Theme
     }
     let connection = input.connection.and_then(|status| match status {
         plasma_tui_core::ConnectionStatus::Connected => None,
-        plasma_tui_core::ConnectionStatus::Connecting => Some(("connecting", TextRole::Waiting)),
         plasma_tui_core::ConnectionStatus::Disconnected => {
             Some(("offline", TextRole::FeedbackError))
         }
@@ -1132,7 +1131,7 @@ pub fn shorten(directory: &str, room: usize) -> String {
 }
 
 fn shorten_with(directory: &str, room: usize, overflow: &str) -> String {
-    let clean = crate::sanitise::one_line(directory).replace('\t', " ");
+    let clean = crate::sanitise::one_line(directory);
     if measure(&clean) <= room {
         return clean;
     }
@@ -1244,7 +1243,7 @@ pub fn border_notice(
     theme: Theme,
 ) -> Option<Line<'static>> {
     let text = theme
-        .chrome_text(&crate::sanitise::one_line(&notice.text).replace('\t', " "))
+        .chrome_text(&crate::sanitise::one_line(&notice.text))
         .into_owned();
     if room == 0 || text.is_empty() {
         return None;
@@ -1285,11 +1284,7 @@ pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
     }
     let [left, right, _, _] = theme.corners();
     let title_room = usize::from(width - 5);
-    let title = fit_end(
-        &one_line(title).replace('\t', " "),
-        title_room,
-        theme.overflow(),
-    );
+    let title = fit_end(&one_line(title), title_room, theme.overflow());
     let rest = usize::from(width).saturating_sub(measure(&title) + 5);
     let border = theme.composer_border();
     Line::from(vec![
@@ -1359,14 +1354,6 @@ pub fn latest_rule(below: usize, width: u16, theme: Theme) -> Line<'static> {
         Span::styled(label, theme.style(TextRole::ComposerText)),
         Span::styled(format!("{}{right}", theme.rule(rest)), border),
     ])
-}
-
-pub fn latest_area(rule: Rect, below: usize, theme: Theme) -> Option<Rect> {
-    if rule.height == 0 || below == 0 {
-        return None;
-    }
-    let label = latest_label(below, rule.width, theme)?;
-    Some(Rect::new(rule.x + 2, rule.y, measure(&label) as u16, 1))
 }
 
 fn latest_label(below: usize, width: u16, theme: Theme) -> Option<String> {

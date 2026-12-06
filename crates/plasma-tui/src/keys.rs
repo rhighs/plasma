@@ -665,7 +665,9 @@ fn plain(key: KeyEvent) -> bool {
 }
 
 fn is_ctrl(key: KeyEvent, code: KeyCode) -> bool {
-    key.code == code && key.modifiers.contains(KeyModifiers::CONTROL)
+    key.code == code
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
 }
 
 fn parse_chord(text: &str, leader: KeyCode) -> Result<Option<Chord>, KeybindError> {

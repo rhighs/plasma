@@ -1,4 +1,4 @@
-use plasma_protocol::{TaskInfo, TaskStatus, TokenUsage};
+use plasma_protocol::{TaskInfo, TokenUsage};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,15 +94,7 @@ fn merge_task_usage(
 }
 
 pub(crate) fn is_resumed_attachment(task: &TaskInfo) -> bool {
-    task.kind.as_deref() == Some("resumed")
-        && matches!(
-            task.status,
-            TaskStatus::Pending
-                | TaskStatus::Blocked
-                | TaskStatus::Ready
-                | TaskStatus::Running
-                | TaskStatus::Waiting
-        )
+    task.kind.as_deref() == Some("resumed") && !task.status.is_terminal()
 }
 
 impl TaskState {

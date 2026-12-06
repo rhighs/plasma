@@ -14,8 +14,8 @@ impl Sampler {
     }
 
     pub async fn sample(&mut self, directory: &Path) -> SystemStats {
-        let (disk_available, disk_total) = disk(directory);
-        let (cpu_percent, memory_percent) = self.cpu_and_memory().await;
+        let ((disk_available, disk_total), (cpu_percent, memory_percent)) =
+            tokio::join!(sample_disk(directory), self.cpu_and_memory());
         SystemStats {
             cpu_percent,
             memory_percent,
@@ -43,16 +43,24 @@ impl Sampler {
 }
 
 #[cfg(unix)]
+async fn sample_disk(directory: &Path) -> (Option<u64>, Option<u64>) {
+    let dir = directory.to_path_buf();
+    tokio::task::spawn_blocking(move || disk(&dir))
+        .await
+        .unwrap_or((None, None))
+}
+
+#[cfg(not(unix))]
+async fn sample_disk(_directory: &Path) -> (Option<u64>, Option<u64>) {
+    (None, None)
+}
+
+#[cfg(unix)]
 fn disk(directory: &Path) -> (Option<u64>, Option<u64>) {
     let Ok(stat) = rustix::fs::statvfs(directory) else {
         return (None, None);
     };
     statvfs_bytes(stat.f_frsize, stat.f_bsize, stat.f_bavail, stat.f_blocks)
-}
-
-#[cfg(not(unix))]
-fn disk(_directory: &Path) -> (Option<u64>, Option<u64>) {
-    (None, None)
 }
 
 #[cfg(any(unix, test))]
@@ -86,8 +94,16 @@ mod linux {
     use std::time::Duration;
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
+    async fn read_proc(path: &'static str) -> Option<String> {
+        tokio::task::spawn_blocking(move || std::fs::read_to_string(path).ok())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(super) async fn cpu(prev: &mut Option<[u64; 8]>) -> Option<u8> {
-        let first_text = tokio::fs::read_to_string("/proc/stat").await.ok()?;
+        let first_text = read_proc("/proc/stat").await?;
         let current = parse_cpu_ticks(&first_text)?;
         if let Some(before) = *prev {
             *prev = Some(current);
@@ -96,7 +112,7 @@ mod linux {
             }
         }
         tokio::time::sleep(Duration::from_millis(120)).await;
-        let second_text = tokio::fs::read_to_string("/proc/stat").await.ok()?;
+        let second_text = read_proc("/proc/stat").await?;
         let after = parse_cpu_ticks(&second_text)?;
         *prev = Some(after);
         cpu_delta(current, after)
@@ -104,7 +120,7 @@ mod linux {
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(super) async fn memory() -> Option<u8> {
-        let text = tokio::fs::read_to_string("/proc/meminfo").await.ok()?;
+        let text = read_proc("/proc/meminfo").await?;
         parse_linux_memory(&text)
     }
 

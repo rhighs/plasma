@@ -167,7 +167,7 @@ fn line(
 }
 
 fn read_only(id: &str, sandbox: bool) -> bool {
-    matches!(id, "info:branch" | "info:agent" | "info:configured model")
+    matches!(id, "info:branch" | "info:configured model")
         || (sandbox && id == "info:directory")
         || id.starts_with("key:")
 }
