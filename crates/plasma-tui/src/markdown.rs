@@ -821,13 +821,17 @@ impl Emitter<'_> {
                         .width
                         .saturating_sub(self.container_prefix_width())
                         .max(1);
-                    if language.as_deref() == Some("ui")
+                    if matches!(language.as_deref(), Some("ui" | "mermaid"))
                         && (self.final_text
                             || source.ends_with('\n')
                             || self.source[range.end..].starts_with('\n')
                             || self.source[range.end..].starts_with("\r\n"))
                         && fence_closed(source)
-                        && let Some(lines) = crate::cards::fence(&code, block_width, self.theme)
+                        && let Some(lines) = if language.as_deref() == Some("mermaid") {
+                            mermaid(&code, block_width, self.theme)
+                        } else {
+                            crate::cards::fence(&code, block_width, self.theme)
+                        }
                     {
                         let lines = self.wrap_fixed_block(lines);
                         self.raw.push(Raw::Fixed(lines));
@@ -1660,6 +1664,32 @@ fn fence_closed(source: &str) -> bool {
     lines
         .next_back()
         .is_some_and(|line| is_fence_close(line, ch, count))
+}
+
+fn mermaid(code: &str, width: u16, theme: Theme) -> Option<Vec<Line<'static>>> {
+    if code.len() > 4096 || code.lines().count() > 100 {
+        return None;
+    }
+    let format = match theme.glyph_tier() {
+        GlyphTier::Blocks => mmdflux::OutputFormat::Text,
+        GlyphTier::Ascii => mmdflux::OutputFormat::Ascii,
+    };
+    let diagram = mmdflux::render_diagram(code, format, &mmdflux::RenderConfig::default()).ok()?;
+    let [tl, tr, bl, br] = theme.corners();
+    let mut lines = Vec::new();
+    for row in diagram.trim_end_matches('\n').lines() {
+        let row = row.trim_end();
+        if !is_clean(row) || row.contains('\t') || measure(row) > usize::from(width) {
+            return None;
+        }
+        let row = row
+            .replace('┌', tl)
+            .replace('┐', tr)
+            .replace('└', bl)
+            .replace('┘', br);
+        lines.push(Line::styled(row, theme.style(TextRole::Primary)));
+    }
+    (!lines.is_empty()).then_some(lines)
 }
 
 fn paragraph_boundaries(text: &str) -> (usize, Option<usize>) {

@@ -2393,7 +2393,7 @@ fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test 
     let terminated = format!("{pending_close}  \r\n");
     assert!(text(md.render(&id, &terminated, false, 80, ascii, true)).contains("| Checks: 3"));
     assert!(text(md.render(&id, &pending_close, true, 80, ascii, true)).contains("| Checks: 3"));
-    let closed = format!("{source}\n```\n\n```mermaid\nflowchart TD\nA --> B\n```");
+    let closed = format!("{source}\n```\n\n```example\nflowchart TD\nA --> B\n```");
     let wide = md.render(&id, &closed, true, 80, ascii, true);
     let text = all_text(&wide);
     assert!(text.contains("| Checks: 3"));
@@ -2415,6 +2415,38 @@ fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test 
         let raw = all_text(&md.render(&id, &invalid, true, 80, ascii, true));
         assert!(raw.contains("\"key-value\""));
         assert!(!raw.contains("| Checks: 3"));
+    }
+    Ok(())
+}
+
+#[test]
+fn mermaid_uses_composer_corners_when_closed_and_wide_enough() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
+    let id = state
+        .blocks()
+        .first()
+        .ok_or("missing user block")?
+        .id
+        .clone();
+    let mut md = Markdown::new();
+    let source = "```mermaid\nflowchart LR\nA[Read] --> B[Write]\n```";
+    for tier in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let theme = Theme::new(ColorTier::Mono, tier);
+        let render = |md: &mut Markdown, closed, width| {
+            all_text(&md.render(&id, source, closed, width, theme, true))
+        };
+        assert!(render(&mut md, false, 80).contains("flowchart LR"));
+        let drawn = render(&mut md, true, 80);
+        assert!(
+            !drawn.contains("flowchart LR") && drawn.contains("Read") && drawn.contains("Write"),
+            "{drawn}"
+        );
+        assert!(
+            theme.corners().iter().all(|corner| drawn.contains(corner)),
+            "{drawn}"
+        );
+        assert!(render(&mut md, true, 14).contains("flowchart LR"));
     }
     Ok(())
 }
