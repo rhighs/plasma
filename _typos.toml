@@ -10,4 +10,5 @@ extend-ignore-re = [
   '"/?(sesions|modles|sttings|reanme-it|setings|settin|claer)"',
   '"(text /)?[Hh]el"',
   '\|summar"',
+  'MIS-[0-9]+',
 ]

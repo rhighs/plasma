@@ -12,11 +12,11 @@ log = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 ignore = "0.4"
-plasma-mcp = { path = "../plasma-mcp", version = "=0.3.1" }
-plasma-protocol = { path = "../plasma-protocol", version = "=0.3.1" }
-plasma-provider = { path = "../plasma-provider", version = "=0.3.1" }
-plasma-store = { path = "../plasma-store", version = "=0.3.1" }
-plasma-tools = { path = "../plasma-tools", version = "=0.3.1" }
+plasma-mcp = { path = "../plasma-mcp", version = "=0.4.0" }
+plasma-protocol = { path = "../plasma-protocol", version = "=0.4.0" }
+plasma-provider = { path = "../plasma-provider", version = "=0.4.0" }
+plasma-store = { path = "../plasma-store", version = "=0.4.0" }
+plasma-tools = { path = "../plasma-tools", version = "=0.4.0" }
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
