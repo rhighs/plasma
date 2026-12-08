@@ -10,7 +10,7 @@ Commit titles use `type(scope): summary` (see [AGENTS.md](../AGENTS.md)), and `g
 
 1. Update `[workspace.package].version` in the root `Cargo.toml` and all exact internal dependency pins (`version = "=X.Y.Z"`) in `crates/*/Cargo.toml`.
 2. Regenerate the changelog: `git cliff --tag vX.Y.Z -o CHANGELOG.md`.
-3. Verify tests, lints, comments, and packaging: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `./script/check-comments`, and `cargo package --workspace`.
+3. Verify tests, lints, comments, and packaging: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `ast-grep scan -c .ast-grep/sgconfig.yml --no-ignore hidden`, and `cargo package --workspace`.
 4. Commit with `chore(release): vX.Y.Z`, create tag `vX.Y.Z`, and push both `main` and the tag.
 5. Publish workspace crates in dependency order with your crates.io token:
 

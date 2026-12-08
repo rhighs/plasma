@@ -127,7 +127,7 @@ PRs welcome. Run the workspace checks before pushing:
 
 ```sh
 cargo test --workspace
-./script/check-comments
+ast-grep scan -c .ast-grep/sgconfig.yml --no-ignore hidden
 ```
 
 For bigger changes, open an issue first so we can agree on the shape. Keep it fast, lightweight and minimal — see [AGENTS.md](AGENTS.md) for the house rules.

@@ -24,7 +24,7 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 ## Checks
 
 - Test real implementations rather than copies; use a local provider replay server instead of mocks where possible.
-- Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and `script/check-comments` before pushing (`script/check-comments` enforces the zero-comments rule across code and config files).
+- Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and `ast-grep scan -c .ast-grep/sgconfig.yml --no-ignore hidden` before pushing.
 
 ## Git
 
